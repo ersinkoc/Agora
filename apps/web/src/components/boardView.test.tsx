@@ -39,6 +39,19 @@ describe('untrusted task text', () => {
     expect(Array.from(cut)).toHaveLength(TITLE_MAX);
     expect(cut.endsWith('…')).toBe(true);
   });
+  it('ends a cut line of emoji in the ellipsis, keeps one that fits, and never leaves half an emoji', () => {
+    const smile = '\u{1f600}';
+    for (const max of [3, 24, 48, TITLE_MAX]) {
+      const cut = plain(smile.repeat(max + 1), max);
+      expect(cut).toBe(`${smile.repeat(max - 1)}…`);
+    }
+    expect(plain(smile.repeat(24), 24)).toBe(smile.repeat(24));
+    expect(plain('x'.repeat(25), 24)).toBe(`${'x'.repeat(23)}…`);
+    // The cut falls inside a pair: only whole characters are kept.
+    const split = plain(`a${smile.repeat(48)}`, 24);
+    expect(split).toBe(`a${smile.repeat(22)}…`);
+    expect(split).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/);
+  });
   for (const lang of ['en', 'tr'] as const) {
     it(`renders markup and links as text (${lang})`, () => {
       setLanguage(lang);

@@ -32,6 +32,8 @@ export const visible = (text: string): string => text.replace(HIDDEN, '');
 // Plain text, one line, cut to `max` characters (by code point) with an ellipsis.
 export function plain(text: string, max: number): string {
   const clean = showHidden(text).replace(/\s+/g, ' ').trim();
-  const chars = Array.from(clean.length > max * 2 ? clean.slice(0, max * 2) : clean);
+  // A long text is cut before it is split into characters. One unit more than two per character keeps more than `max` of them even
+  // when every one is a pair (an emoji), so a cut text always ends in the ellipsis; half a pair at the end is past what is kept.
+  const chars = Array.from(clean.length > max * 2 ? clean.slice(0, max * 2 + 1) : clean);
   return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : chars.join('');
 }
