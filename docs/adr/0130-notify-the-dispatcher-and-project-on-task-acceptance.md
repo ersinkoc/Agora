@@ -100,17 +100,26 @@ Decision 6 asks for separate schema approval of the dispatcher half; this is the
   `project_id = 2`, `task_id = 3`, `report_revision = 4`, `accepted_ms = 5`, `created_ms = 6`. The signed-in person's own notices only,
   oldest first after the cursor; a notice of a project the person can no longer read is left out of every page (access checked per page).
   No reviewer identity.
-- The refresh hint is the existing `ProjectNoticesChanged { project_id }` (arm 98): a window that can read the project reads its personal
-  page as well as the channel page. No new event.
+- `PersonalNoticesChanged {}` (event arm 101, hub only, no fields): admitted by scope only to the recipient's own sessions (as preview
+  events reach only their opener), after which that window reads its personal page. `ProjectNoticesChanged` stays owner-only, so nobody
+  else learns that something was accepted, and a member who dispatched still hears of their own notice (review of the shape).
 - **Capability** `task.dispatch_ref.v1`: a node announces that it carries the reference into its claim; the hub writes a reference only
   for such a node. `ProjectNoticesSettings.dispatcher` (field 2, already there) turns the personal notices on per project.
 
 **Hub rules** (not schema, stated for the review):
 
-- A reference is bound when issued to the authenticated person, the project, the task, the target node and agent, and one attempt; it
+- A reference is 16 to 32 random bytes from the hub (unguessable, so its lookup needs no constant-time compare), held in the hub's memory
+  only: a hub restart loses one not yet consumed, and that dispatch goes on as a legacy one.
+- A reference is bound when issued to the authenticated person, the project, the task, the target node and agent, and one attempt. A
+  dispatch always names its agent: starting a new agent for a task is an `AgentStart` and then a `TaskDispatch` naming the agent it started
+  (`apps/web/src/net/give.ts`), so the reference is issued with that agent known. It
   is written where `prepare_dispatch` (`dispatch.rs`) already writes `by_user`, lasts until that routed request is answered or given up
   (a later claim cannot use it), and is consumed once, by the successful `task_claim` of that node for that agent and task, which
-  then records the claim's identity with the run of `from_run_id` and the person as its *pending* provenance.
+  then records the claim's identity with the run of `from_run_id` and the person as its *pending* provenance. The hub checks
+  `from_run_id` against its own view: it must be the claiming agent's current run on that node (as `task_take_next` does, ADR-0131); an
+  unknown or stale run makes the dispatch a legacy one, so the node's word alone never names the run the provenance sits on.
+- **The reference never leaves the hub → node → hub path:** not in the node's `TaskDispatched` event (the event log is readable), the
+  prompt, the agent's arguments or environment, or any log or audit row.
 - The provenance is *verified* only when the matching `TaskDispatchResult` comes back on that route (either order: a report that comes
   first waits for it). A failed or missing result leaves it unverified, and acceptance then writes no personal notice.
 - Decision 3: the provenance belongs to that claim only. A handoff to another run, a return to Backlog, a new claim or a replacement run
@@ -121,7 +130,8 @@ Decision 6 asks for separate schema approval of the dispatcher half; this is the
   revision and recipient; decision 4's limits: 50 per recipient, the shared 10,000-row cap and 30-day expiry), in the same transaction as
   the accepted revision.
 
-**Tests to append:** fixtures for the new fields and messages; a forged reference, a reference from another person, node or task, a
+**Tests to append:** fixtures for the new fields and messages; the reference absent from `TaskDispatched`, the prompt and the logs; a
+member's window hearing `PersonalNoticesChanged` for their own notice and nobody else's; a stale or unknown `from_run_id`; a forged reference, a reference from another person, node or task, a
 reused one, both report/result orders, a handoff, a return to Backlog and a reattachment, identical retries, an older node (no
 capability, legacy dispatch), and a member who loses access no longer reading their notices.
 
