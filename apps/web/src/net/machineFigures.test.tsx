@@ -17,7 +17,7 @@ afterEach(() => { act(() => root.unmount()); host.remove(); });
 describe('machine figures', () => {
   it('are read from a report, nothing from an older node, and a report without them keeps the last', () => {
     expect(machineFiguresOf({}, 1)).toBeUndefined();
-    const f = machineFiguresOf({ cpuCount: 8, cpuBusyPermille: 4000, memoryTotalBytes: 10, memoryAvailableBytes: 99, disks: [{ mount: '/', totalBytes: 100, freeBytes: 500, holdsData: true }, { mount: '/x', totalBytes: 0 }] }, 7);
+    const f = machineFiguresOf({ cpuCount: 8, cpuBusyPermille: 4000, memoryTotalBytes: 10, memoryAvailableBytes: 99, disks: [{ mount: '/', totalBytes: 100, freeBytes: 500, holdsData: true }, { mount: '/x', totalBytes: 0 }, { mount: '/boot/efi', totalBytes: 96e6, freeBytes: 58e6 }, { mount: '/boot', totalBytes: 1e9 }] }, 7);
     expect(f).toEqual({ cpuCount: 8, cpuBusy: 1000, memTotal: 10, memAvailable: 10, workspaces: 0, atMs: 7, disks: [{ mount: '/', total: 100, free: 100, data: true, workspaces: false }] });
     const v = emptyView();
     applyEvent(v, 1, { producerId: 'n1', body: 'nodeOnline', nodeOnline: { nodeId: 'n1', hostname: 'box' } } as never);

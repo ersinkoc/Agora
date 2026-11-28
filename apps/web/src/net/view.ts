@@ -38,9 +38,13 @@ export function machineFiguresOf(w: FiguresWire, atMs: number): MachineFigures |
   const n = (x: unknown) => Math.max(0, Number(x ?? 0) || 0);
   const memTotal = n(w.memoryTotalBytes);
   const disks = (w.disks ?? []).slice(0, 8).map((d) => ({ mount: d.mount ?? '', total: n(d.totalBytes), free: Math.min(n(d.freeBytes), n(d.totalBytes)), data: !!d.holdsData, workspaces: !!d.holdsWorkspaces }))
-    .filter((d) => d.total > 0);
+    .filter((d) => d.total > 0 && !isBootMount(d.mount));
   if (!n(w.cpuCount) && !memTotal && disks.length === 0) return undefined;
   return { cpuCount: n(w.cpuCount), cpuBusy: Math.min(1000, n(w.cpuBusyPermille)), memTotal, memAvailable: Math.min(n(w.memoryAvailableBytes), memTotal), disks, workspaces: n(w.workspacesBytes), atMs };
+}
+/** ADR-0136: a firmware boot partition (`/boot`, `/boot/efi`, `/efi`) holds no data; older Linux nodes still report it. */
+function isBootMount(mount: string): boolean {
+  return mount === '/boot' || mount === '/efi' || mount.startsWith('/boot/');
 }
 const GB = 1024 ** 3;
 /** ADR-0136: a disk is low under 10 % of its size or 5 GB free, critical under 3 GB. */

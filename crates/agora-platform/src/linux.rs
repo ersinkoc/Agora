@@ -1283,7 +1283,12 @@ const DATA_FILE_SYSTEMS: &[&str] = &[
     "ntfs", "ntfs3", "fuseblk", "vfat", "exfat", "hfsplus",
 ];
 
-/// The mounts of `/proc/self/mountinfo` that hold data, as `(mount point, source)`, octal escapes (`\040` for a space) decoded.
+/// A firmware boot partition (`/boot`, `/boot/efi`, `/efi`): small by design and holding no data, so never a disk to watch.
+fn is_boot_mount(mount: &str) -> bool {
+    mount == "/boot" || mount == "/efi" || mount.starts_with("/boot/")
+}
+
+/// The mounts of `/proc/self/mountinfo` that hold data (not a boot partition), as `(mount point, source)`, octal escapes (`\040` for a space) decoded.
 fn parse_mountinfo(text: &str) -> Vec<(String, String)> {
     let unescape = |s: &str| {
         let b = s.as_bytes();
@@ -1311,9 +1316,9 @@ fn parse_mountinfo(text: &str) -> Vec<(String, String)> {
             let mut r = right.split_whitespace();
             let fstype = r.next()?;
             let source = r.next().unwrap_or("");
-            DATA_FILE_SYSTEMS
-                .contains(&fstype)
-                .then(|| (unescape(mount), unescape(source)))
+            let mount = unescape(mount);
+            (DATA_FILE_SYSTEMS.contains(&fstype) && !is_boot_mount(&mount))
+                .then(|| (mount, unescape(source)))
         })
         .collect()
 }
@@ -1401,11 +1406,13 @@ mod machine_tests {
 33 29 259:7 /@home /home rw - btrfs /dev/sdb1 rw
 34 29 259:7 /@data /mnt/my\\040disk rw - btrfs /dev/sdb1 rw
 35 29 0:40 / /snap/x ro - squashfs /dev/loop0 ro
+36 29 259:2 / /boot rw - ext4 /dev/nvme0n1p2 rw
+37 29 259:3 / /efi rw - vfat /dev/nvme0n1p3 rw
 ";
         let mounts = parse_mountinfo(info);
         assert_eq!(
             mounts.iter().map(|(m, _)| m.as_str()).collect::<Vec<_>>(),
-            ["/", "/boot/efi", "/home", "/mnt/my disk"]
+            ["/", "/home", "/mnt/my disk"]
         );
         let marks = [
             std::path::PathBuf::from("/home/me/.agora"),
@@ -1413,11 +1420,7 @@ mod machine_tests {
         ];
         assert_eq!(
             group_mounts(&mounts, &marks),
-            [
-                ("/".to_string(), vec![1]),
-                ("/home".to_string(), vec![0]),
-                ("/boot/efi".to_string(), vec![]),
-            ]
+            [("/".to_string(), vec![1]), ("/home".to_string(), vec![0]),]
         );
     }
 
