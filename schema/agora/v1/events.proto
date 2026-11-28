@@ -86,6 +86,7 @@ message Event {
     // ADR-0131, hub only: an open task marked (or no longer marked) for automatic pickup, and a pickup made by the rule.
     TaskPickupEligible task_pickup_eligible = 99;
     TaskPickedUp task_picked_up = 100;
+    PersonalNoticesChanged personal_notices_changed = 101; // ADR-0130 Amendment B.
     // ADR-0095, capability `task.dispatch`: a person gave a task to an agent (the audit record of `TaskDispatch`).
     TaskDispatched task_dispatched = 68;
     // ADR-0057: the node refused an agent's `agent_start` before any approval was asked (limits, folder, kind).
@@ -190,6 +191,10 @@ message TaskPickedUp {
 message ProjectNoticesChanged {
   string project_id = 1;
 }
+
+// ADR-0130 Amendment B: a content-free hint that the recipient's own notices changed (`PersonalNoticesPage` reads them). The hub only;
+// admitted by scope to that person's own sessions, so nobody else learns that a task was accepted.
+message PersonalNoticesChanged {}
 
 // ADR-0132: the capabilities a node's link negotiated, of the few the hub publishes to windows (an allow-list: `task.dispatch` first),
 // sorted, at most 16.

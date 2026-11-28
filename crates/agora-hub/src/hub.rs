@@ -4035,6 +4035,7 @@ mod tests {
                         task_id: "t".into(),
                         agent_id: "a".into(),
                         by_user: String::new(),
+                        dispatch_ref: Vec::new(),
                     },
                 )),
                 ..Default::default()

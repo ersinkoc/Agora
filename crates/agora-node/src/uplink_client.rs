@@ -370,6 +370,7 @@ impl crate::mesh_server::RemoteLink for MeshOut {
             from_agent: from_agent.to_string(),
             from_run_id: run.to_vec(),
             request_seq: seq,
+            dispatch_ref: Vec::new(),
         };
         self.request(
             command_request::Command::BoardCall(call),
@@ -959,6 +960,8 @@ where
                                 // ADR-0131: only `task_take_next` carries the run and sequence (a later step).
                                 from_run_id: Vec::new(),
                                 request_seq: 0,
+                                // ADR-0130 Amendment B: a dispatch's claim carries its reference (a later step).
+                                dispatch_ref: Vec::new(),
                             })
                         }
                         None => command_request::Command::MeshPost(agora_protocol::v1::MeshPost {

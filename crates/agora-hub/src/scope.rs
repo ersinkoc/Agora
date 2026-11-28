@@ -426,6 +426,8 @@ impl Scope {
             // ADR-0131: the board's pickup facts name a node, an agent and a run; the owner's, as the rest of the board.
             | Body::TaskPickupEligible(_)
             | Body::TaskPickedUp(_) => false,
+            // ADR-0130 Amendment B: never through the log; the hub hands it to the recipient's own connections only.
+            Body::PersonalNoticesChanged(_) => false,
             // ADR-0122: shared items are the owner's (they reach every agent on every machine).
             Body::ShareItemChanged(_) | Body::ShareItemRefused(_) => false,
             // ADR-0095: a dispatch is about one agent of the producer; it is theirs when that agent is.

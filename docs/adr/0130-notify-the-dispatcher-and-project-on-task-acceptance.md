@@ -85,9 +85,9 @@ keep the existing board behavior. Test expiry and all three row limits. Append p
 - Settings are hub-side state, unsigned (they widen nothing on a node); while Review is off or the project is not shared they are kept
   and no notice is written, and the settings read says why.
 
-## Amendment B (Proposed, 2026-11-29): the exact shape of the dispatcher half (decisions 2, 3 and 6)
+## Amendment B (2026-11-29, schema approved by the maintainer in chat): the exact shape of the dispatcher half (decisions 2, 3 and 6)
 
-Decision 6 asks for separate schema approval of the dispatcher half; this is the shape, for that approval. Nothing of it is built yet.
+Decision 6 asks for separate schema approval of the dispatcher half; this is the shape it was given for (agora-ac reviewed it first).
 
 **Messages** (append-only; every new field is empty or absent from an older side, which keeps today's behaviour):
 

@@ -751,6 +751,7 @@ pub fn give_request(a: &AgentSnapshot, project_id: &str, task_id: &str) -> (Stri
             task_id: task_id.to_string(),
             agent_id: local(&a.agent_id).to_string(),
             by_user: String::new(),
+            dispatch_ref: Vec::new(),
         }),
     )
 }
@@ -1413,6 +1414,7 @@ mod tests {
                 task_id: "t1".into(),
                 agent_id: "agent-3".into(),
                 by_user: String::new(),
+                dispatch_ref: Vec::new(),
             })
         );
     }

@@ -207,6 +207,14 @@ notices when it connects and again from the start after each hint (at most four 
 the channel on the project's board card from the `#name`s that project's agents wrote to in its recent messages (the saved one always
 kept); a refusal stops its reads until the next connection.
 
+Dispatcher notices (ADR-0130 Amendment B, schema step; nothing offers them yet): `TaskDispatch.dispatch_ref` (field 5) is the hub's
+reference for a person's dispatch to a node that announced `task.dispatch_ref.v1`, and `BoardCall.dispatch_ref` (field 8) is the node
+carrying it into the `task_claim` it makes for that dispatch, with `from_run_id` naming the run. The reference never goes into
+`TaskDispatched`, the prompt, the agent or a log. `PersonalNoticesPage` (command 140; result 50 `PersonalNoticesPageResult`) reads the
+signed-in person's own notices (`PersonalNotice`: project, task, report revision, accepted and created times; no reviewer), oldest first
+after a cursor, at most 50 a page, a project the person can no longer read left out. `PersonalNoticesChanged {}` (event arm 101, hub only)
+never goes into the log: the hub hands it to the recipient's own connections.
+
 Automatic pickup (ADR-0131 Amendment A): `TaskPickupSettingsSet` / `TaskPickupSettingsGet` (commands 137, 138; result 49
 `TaskPickupSettings`) save and read the owner's pickup settings of a project (`enabled`, the allow-lists `node_ids` and `agent_kinds`:
 at most 32 entries each, every entry 1 to 64 of `[A-Za-z0-9._-]`, else `protocol.invalid_message` naming the list); the read says

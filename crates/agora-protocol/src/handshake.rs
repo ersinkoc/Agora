@@ -14,6 +14,9 @@ pub const BOARD_SUBTASKS_V1: &str = "board.subtasks.v1";
 /// ADR-0131: the link carries `BoardCall { tool: "task_take_next" }` (an idle agent's automatic pickup) with the node's run id and
 /// request sequence. Named in the schema step; no node or hub offers it until the build steps.
 pub const BOARD_TAKE_NEXT_V1: &str = "board.take_next.v1";
+/// ADR-0130 Amendment B: the node carries the hub's `TaskDispatch.dispatch_ref` into the claim it makes (`BoardCall.dispatch_ref`), so the
+/// hub can tell the person who gave the task when it is accepted. Named in the schema step; offered by nobody until the build steps.
+pub const TASK_DISPATCH_REF_V1: &str = "task.dispatch_ref.v1";
 /// ADR-0128: a node can durably deliver notices to a verified parent run's inbox.
 pub const TASK_ACCEPTANCE_NOTICE_V1: &str = "board.task_acceptance_notice.v1";
 /// ADR-0119: a helper started on another machine (`HelperStart`, `HelperStartResult`, `HelperFollow`, `HelperRelease`). Named in the

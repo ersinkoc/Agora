@@ -1241,6 +1241,7 @@ fn a_task_given_with_the_project_in_another_case_of_its_github_path_is_given() {
             task_id: task.clone(),
             agent_id: worker.clone(),
             by_user: "u-test".into(),
+            dispatch_ref: Vec::new(),
         }))
         .unwrap()
     };
@@ -1301,6 +1302,7 @@ fn a_task_given_to_an_agent_arrives_as_data_and_refusals_move_nothing() {
             task_id: task.into(),
             agent_id: agent.into(),
             by_user: "u-test".into(),
+            dispatch_ref: Vec::new(),
         }))
         .unwrap()
     };
@@ -1540,6 +1542,7 @@ fn terminal_dispatches_need_a_paste_are_held_while_busy_and_lost_prompts_give_th
             task_id: task.into(),
             agent_id: agent.into(),
             by_user: String::new(),
+            dispatch_ref: Vec::new(),
         }))
         .unwrap()
     };

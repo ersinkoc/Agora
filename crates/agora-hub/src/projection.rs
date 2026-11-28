@@ -549,6 +549,7 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         Body::TaskReviewChanged(_) => return Err("task_review_changed"),
         Body::TaskReviewEnabled(_) => return Err("task_review_enabled"),
         Body::ProjectNoticesChanged(_) => return Err("project_notices_changed"),
+        Body::PersonalNoticesChanged(_) => return Err("personal_notices_changed"),
         Body::TaskPickupEligible(_) => return Err("task_pickup_eligible"),
         Body::TaskPickedUp(_) => return Err("task_picked_up"),
         Body::TaskParentLinked(_) => return Err("task_parent_linked"),
@@ -1452,7 +1453,7 @@ impl View {
             }
             Body::TaskReviewEnabled(_) | Body::TaskReviewChanged(_) => {}
             // ADR-0130: a hint for windows to read the notices again; the view keeps nothing of it.
-            Body::ProjectNoticesChanged(_) => {}
+            Body::ProjectNoticesChanged(_) | Body::PersonalNoticesChanged(_) => {}
             Body::TaskParentLinked(e) if producer == RESERVED_HUB_ID => {
                 if let Some(child) = self.tasks.get_mut(&format!("{}/{}", e.project_id, e.task_id)) {
                     child.parent_task_id = Some(e.parent_task_id.clone());

@@ -828,6 +828,7 @@ mod tests {
                     task_id: "t".into(),
                     agent_id: "a".into(),
                     by_user: by.into(),
+                    dispatch_ref: Vec::new(),
                 }),
             )
         };
