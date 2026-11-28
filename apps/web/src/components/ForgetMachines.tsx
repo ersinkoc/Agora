@@ -26,10 +26,15 @@ export function ForgetMachines({ machines, now, cleanup, onForget, onClose }: {
   const toggle = (id: string) => setChosen((c) => { const n = new Set(c); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const forget = async () => {
     setBusy(true);
-    const answers = await onForget(machines.filter((m) => chosen.has(m.id)).map((m) => m.id), refuse);
-    setBusy(false);
-    const left = new Map([...answers].filter((e): e is [string, string] => e[1] !== undefined));
-    if (left.size === 0) onClose(); else setFailed(left);
+    try {
+      const answers = await onForget(machines.filter((m) => chosen.has(m.id)).map((m) => m.id), refuse);
+      const left = new Map([...answers].filter((e): e is [string, string] => e[1] !== undefined));
+      if (left.size === 0) onClose(); else setFailed(left);
+    } catch {
+      // rejection leaves the dialog open for retry
+    } finally {
+      setBusy(false);
+    }
   };
   // A row is a label only when it has a box to tick (a clean-up); one machine is simply shown.
   const Row = cleanup ? 'label' : 'div';

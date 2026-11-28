@@ -106,10 +106,15 @@ export function SessionBar({ agentKey, session, choose, setConfig, disabled, sta
     const gen = agentGen.current;
     setWaits((w) => w.filter((x) => x.control !== kind));
     setBusy(true);
-    const r = await choose(agentKey, kind, id);
-    if (agentGen.current !== gen) return;
-    setBusy(false);
-    settle(r, kind, id);
+    try {
+      const r = await choose(agentKey, kind, id);
+      if (agentGen.current !== gen) return;
+      settle(r, kind, id);
+    } catch {
+      if (agentGen.current === gen) setFailed('session-change-failed');
+    } finally {
+      if (agentGen.current === gen) setBusy(false);
+    }
   };
   const pick = (kind: OptionKind, id: string) => {
     if (!isChange(kind === 'mode' ? session.currentMode : session.currentModel, id)) return; // the placeholder and the one in use are not choices
@@ -144,10 +149,15 @@ export function SessionBar({ agentKey, session, choose, setConfig, disabled, sta
     setFailed(false);
     setWaits((w) => w.filter((x) => x.control !== o.id));
     setBusy(true);
-    const r = await setConfig(agentKey, o.id, value);
-    if (agentGen.current !== gen) return;
-    setBusy(false);
-    settle(r, o.id, value);
+    try {
+      const r = await setConfig(agentKey, o.id, value);
+      if (agentGen.current !== gen) return;
+      settle(r, o.id, value);
+    } catch {
+      if (agentGen.current === gen) setFailed('session-change-failed');
+    } finally {
+      if (agentGen.current === gen) setBusy(false);
+    }
   };
   const choiceName = (o: ConfigOptionModel, c: { id: string; name: string; skipsPermissions: boolean }): string => {
     const base = o.type === 'boolean' ? t(c.id === 'true' ? 'session-on' : 'session-off') : visible(c.name || c.id);

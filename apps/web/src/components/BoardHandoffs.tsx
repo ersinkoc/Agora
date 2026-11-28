@@ -18,6 +18,7 @@ function Delivery({ delivery }: { delivery: HandoffDeliveryModel }) {
       await acknowledge(delivery.id);
     } catch {
       setFailed(true);
+    } finally {
       setBusy(false);
     }
   }

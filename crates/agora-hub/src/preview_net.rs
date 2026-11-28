@@ -162,10 +162,62 @@ impl PreviewNet {
 
     /// The forwards a node announced, as the hub knows them (for the window, slice 4).
     pub fn forward(&self, node: &str, forward: &str) -> Option<Forward> {
-        self.lock()
-            .forwards
+        let mut g = self.lock();
+        self.sweep_expired_locked(&mut g, now_ms());
+        g.forwards
             .get(&(node.to_string(), forward.to_string()))
             .cloned()
+    }
+
+    /// Ends all forwards and carried ports for a node (for example when it is forgotten).
+    pub fn end_node(&self, node: &str) {
+        let mut g = self.lock();
+        g.forwards.retain(|(n, _), _| n != node);
+        let ports: Vec<u16> = g
+            .carried
+            .iter()
+            .filter(|(_, c)| c.node == node)
+            .map(|(p, _)| *p)
+            .collect();
+        let any = !ports.is_empty();
+        for port in ports {
+            Self::drop_port_locked(&mut g, port);
+        }
+        drop(g);
+        if any {
+            self.revoked();
+        }
+    }
+
+    fn drop_port_locked(g: &mut Inner, port: u16) {
+        g.carried.remove(&port);
+        g.gate.end_port(port);
+        if let Some(pool) = g.pool.as_mut() {
+            pool.release(port);
+        }
+        if let Some(task) = g.listeners.remove(&port) {
+            task.abort();
+        }
+    }
+
+    fn sweep_expired_locked(&self, g: &mut Inner, now: u64) {
+        let expired: Vec<(String, String)> = g
+            .forwards
+            .iter()
+            .filter(|(_, f)| f.ends_ms <= now)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for (node, forward) in expired {
+            g.forwards.remove(&(node.clone(), forward.clone()));
+            let port = g
+                .carried
+                .iter()
+                .find(|(_, c)| c.node == node && c.forward == forward)
+                .map(|(p, _)| *p);
+            if let Some(port) = port {
+                Self::drop_port_locked(g, port);
+            }
+        }
     }
 
     fn end_forward(&self, node: &str, forward: &str) {
@@ -176,14 +228,7 @@ impl PreviewNet {
             .find(|(_, c)| c.node == node && c.forward == forward)
             .map(|(p, _)| *p);
         if let Some(port) = port {
-            g.carried.remove(&port);
-            g.gate.end_port(port);
-            if let Some(pool) = g.pool.as_mut() {
-                pool.release(port);
-            }
-            if let Some(task) = g.listeners.remove(&port) {
-                task.abort();
-            }
+            Self::drop_port_locked(&mut g, port);
             drop(g);
             self.revoked();
         }
@@ -231,16 +276,19 @@ impl PreviewNet {
         host: &str,
     ) -> Result<(u16, String), Refused> {
         let now = now_ms();
-        let f = self
-            .forward(node, forward)
+        let mut g = self.lock();
+        self.sweep_expired_locked(&mut g, now);
+        let f = g
+            .forwards
+            .get(&(node.to_string(), forward.to_string()))
             .filter(|f| f.ends_ms > now)
+            .cloned()
             .ok_or(refused(404, "preview.unknown", ""))?;
         // Only the person whose device opened it (point 2). A forward opened on the node's own control socket has no device: nobody
         // enters it through the hub.
         if f.creator == "owner" || device_user(&f.creator).as_deref() != Some(user) {
             return Err(refused(403, "auth.forbidden", "preview"));
         }
-        let mut g = self.lock();
         let Some(config) = g.config.as_ref() else {
             return Err(refused(409, "preview.unavailable", "no_origin"));
         };
@@ -268,9 +316,12 @@ impl PreviewNet {
             .ok_or(refused(409, "preview.unavailable", "no_origin"))?;
         if let Some(listener) = bound {
             // A port newly given to this forward: its own cookie tag, its listener.
-            let tag = gate::random_hex()
-                .map(|t| t[..8].to_string())
-                .ok_or(refused(503, "preview.unavailable", "random"))?;
+            let Some(tag) = gate::random_hex().map(|t| t[..8].to_string()) else {
+                if let Some(pool) = g.pool.as_mut() {
+                    pool.release(port);
+                }
+                return Err(refused(503, "preview.unavailable", "random"));
+            };
             let started = listener
                 .set_nonblocking(true)
                 .and_then(|()| tokio::net::TcpListener::from_std(listener));

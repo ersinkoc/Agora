@@ -160,6 +160,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- `hub_streams::a_negotiated_handoff_returns_one_receipt_and_rejects_a_different_run` (tests/hub_streams.rs:725, `handoffs_in(&n, ..) ==
+  1`): 1 in 1 full `agora-node` run on blackview on 2026-11-29 (the shared checkout's eighth audit batch, which does not touch handoffs),
+  3 of 3 alone; the count is read once, likely before a late write lands under load.
+
 - `crates/agora/tests/hub_link.rs` `a_resync_keeps_a_running_agents_shared_board_work` failed once on Ubuntu CI (c88b1564: a `lease_acquire` for `alpha/agent-1` answered `agent.not_found` right after the links came up), passes locally 3/3; and `crates/agora-node/tests/agent_spawn.rs` `a_decision_handled_as_the_node_stops_starts_no_helper` failed once on Ubuntu CI (b6305592). Both look like a race between a link coming up and the hub knowing the node's agents; reproduce under load before changing either.
 
 - `crates/agora/tests/hub_dial.rs` `a_clients_terminal_is_relayed_through_the_hub_with_input_and_close`: 1 in 1 full

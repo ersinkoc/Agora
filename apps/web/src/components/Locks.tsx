@@ -27,11 +27,14 @@ export function ScreenPasswordSettings({ passwordSet, onSet, idle, onIdle }: {
     if (next.length < MIN_PASSWORD) { setResult('password-too-short'); return; }
     if (next !== again) { setResult('password-mismatch'); return; }
     setBusy(true);
-    void onSet(next, passwordSet ? current : undefined).then((r) => {
-      setBusy(false);
-      setResult(r.ok ? 'password-saved' : notice(r));
-      if (r.ok) { setCurrent(''); setNext(''); setAgain(''); }
-    });
+    void onSet(next, passwordSet ? current : undefined).then(
+      (r) => {
+        setBusy(false);
+        setResult(r.ok ? 'password-saved' : notice(r));
+        if (r.ok) { setCurrent(''); setNext(''); setAgain(''); }
+      },
+      () => { setBusy(false); },
+    );
   };
   const field = (name: 'current' | 'new' | 'again', label: string, value: string, set: (v: string) => void, auto: string) => (
     <div className="set-form__row">

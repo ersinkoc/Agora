@@ -716,12 +716,13 @@ fn step(ws: &Workspace, action: &Action) -> Option<Workspace> {
                     root: activate_in(root, pane),
                 },
                 focus: Some(pane.clone()),
-                zoom: ws.zoom.clone(),
+                zoom: ws.zoom.as_ref().filter(|z| z.as_str() == pane).cloned(),
             })
         }
         Action::Focus { pane } => {
             (has(pane) && ws.focus.as_deref() != Some(pane)).then(|| Workspace {
                 focus: Some(pane.clone()),
+                zoom: ws.zoom.as_ref().filter(|z| z.as_str() == pane).cloned(),
                 ..ws.clone()
             })
         }

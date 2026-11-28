@@ -39,7 +39,7 @@ function AskApproval({ ask }: { ask: () => Promise<boolean> }) {
   const [state, setState] = useState<'idle' | 'busy' | 'asked' | 'failed'>('idle');
   return <div className="flex flex-wrap items-center gap-2">
     <Button variant="primary" disabled={state === 'busy' || state === 'asked'}
-      onClick={() => { setState('busy'); void ask().then((ok) => setState(ok ? 'asked' : 'failed')); }}>{t('trust-ask')}</Button>
+      onClick={() => { setState('busy'); void ask().then((ok) => setState(ok ? 'asked' : 'failed'), () => setState('failed')); }}>{t('trust-ask')}</Button>
     {state === 'asked' && <span role="status" className="text-body text-muted">{t('trust-asked')}</span>}
     {state === 'failed' && <span role="alert" className="text-body text-danger">{t('device-ask-failed')}</span>}
   </div>;
@@ -183,9 +183,15 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
   const go = async () => {
     if (!info || !chosenKind?.installed) return;
     setBusy(true);
-    const failure = await onStart(node, info, kind, separate, acceptIdentityChange, { ids: chosenIds(launch, offered), confirmed: confirmedIds(launch, offered), settings: sending });
-    if (!failure) remember(node, kind, sending, takes);
-    setError(failure); setBusy(false);
+    try {
+      const failure = await onStart(node, info, kind, separate, acceptIdentityChange, { ids: chosenIds(launch, offered), confirmed: confirmedIds(launch, offered), settings: sending });
+      if (!failure) remember(node, kind, sending, takes);
+      setError(failure);
+    } catch {
+      // rejection keeps the dialog interactive
+    } finally {
+      setBusy(false);
+    }
   };
   // The chosen kind; one the machine cannot find can be chosen (to read why) but offers nothing and never starts.
   const chosenKind = Array.isArray(kinds) ? kinds.find((k) => k.kind === kind) : undefined;

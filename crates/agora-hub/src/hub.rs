@@ -969,6 +969,7 @@ impl Hub {
             crate::log_line!("node.forget: {node}: its board notices stay: {e}");
         }
         drop(g);
+        self.previews.end_node(node);
         // ADR-0108: nothing is owed to a machine the owner forgot (its files go by retention, as before).
         if let Err(e) = self.forgets.drop_node(node) {
             // Operational log, not UI text.

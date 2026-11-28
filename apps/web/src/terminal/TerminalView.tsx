@@ -132,7 +132,9 @@ export function TerminalView({ source, label }: { source: TerminalSource; label:
   const canPaste = typeof navigator !== 'undefined' && !!navigator.clipboard?.readText;
   const paste = () => {
     setCtrlBoth(false);
-    void navigator.clipboard.readText().then((text) => { if (text) renderer.current?.paste(text); }, () => undefined);
+    const r = renderer.current;
+    if (!r) return;
+    void navigator.clipboard.readText().then((text) => { if (text && renderer.current === r) r.paste(text); }, () => undefined);
   };
   return (
     <div className="terminal-touch">

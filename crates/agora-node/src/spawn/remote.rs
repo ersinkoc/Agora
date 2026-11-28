@@ -1164,8 +1164,12 @@ impl Spawner {
                     FromLink::Accepted(id, Ok(ok)) => {
                         if let Some(v1::command_ok::Result::HelperStartAccepted(a)) = ok.result {
                             if let Some(x) = st.remote.asked.get_mut(&id) {
+                                let total =
+                                    Duration::from_millis(a.ttl_ms).saturating_add(RESULT_GRACE);
                                 x.deadline =
-                                    Instant::now() + Duration::from_millis(a.ttl_ms) + RESULT_GRACE;
+                                    Instant::now().checked_add(total).unwrap_or_else(|| {
+                                        Instant::now() + Duration::from_secs(86_400 * 365)
+                                    });
                             }
                         }
                     }

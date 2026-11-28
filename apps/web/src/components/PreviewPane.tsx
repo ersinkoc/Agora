@@ -58,12 +58,17 @@ export function PreviewPane({ state, actions, machines, fleet }: {
   const open = async (n: string, p: number) => {
     setBusy(true);
     setError(undefined);
-    const r = await actions.open(n, p, hours * 3600);
-    setBusy(false);
-    if (!r.ok) { setError(previewErrorKey(r.code, r.reason)); return; }
-    setChosen(keyOf(r.forward));
-    setPort('');
-    setAdding(false);
+    try {
+      const r = await actions.open(n, p, hours * 3600);
+      if (!r.ok) { setError(previewErrorKey(r.code, r.reason)); return; }
+      setChosen(keyOf(r.forward));
+      setPort('');
+      setAdding(false);
+    } catch {
+      setError('preview-unavailable');
+    } finally {
+      setBusy(false);
+    }
   };
   const portNumber = Number(port);
   const portOk = Number.isInteger(portNumber) && portNumber >= 1 && portNumber <= 65535;
@@ -74,11 +79,15 @@ export function PreviewPane({ state, actions, machines, fleet }: {
     if (!current) return;
     const tab = window.open('', '_blank');
     if (tab) tab.opener = null;
-    const r = await actions.enter(current);
-    if (r.ok && tab) tab.location.href = entryUrl(state.hostname, r.port, r.ticket);
-    else {
+    try {
+      const r = await actions.enter(current);
+      if (r.ok && tab) tab.location.href = entryUrl(state.hostname, r.port, r.ticket);
+      else {
+        tab?.close();
+        if (!r.ok) setError(previewErrorKey(r.code, r.reason));
+      }
+    } catch {
       tab?.close();
-      if (!r.ok) setError(previewErrorKey(r.code, r.reason));
     }
   };
   const close = async (f: Forward) => {

@@ -310,10 +310,15 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   // ADR-0060: Resume or Start again, and why it did not happen, per agent.
   const [resumeError, setResumeError] = useState<{ id: string; code: string } | undefined>();
   const [resuming, setResuming] = useState<string | undefined>();
+  const resumeGen = useRef(0);
   const resume = onResume ? (a: AgentTileModel, action: ResumeAction) => {
+    const gen = ++resumeGen.current;
     setResumeError(undefined);
     setResuming(a.id);
-    void onResume(a, action).then((code) => { setResuming(undefined); if (code) setResumeError({ id: a.id, code }); });
+    void onResume(a, action).then(
+      (code) => { if (resumeGen.current !== gen) return; setResuming(undefined); if (code) setResumeError({ id: a.id, code }); },
+      () => { if (resumeGen.current === gen) setResuming(undefined); },
+    );
   } : undefined;
 
   // The + of a tab group: start something, or open a tool beside the agent in focus.

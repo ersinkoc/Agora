@@ -30,7 +30,13 @@ export function HelperGrants({ view, list, revoke, refresh }: {
       .then((g) => { if (gen.current === current) { setGrants(g); setFailed(false); } })
       .catch(() => { if (gen.current === current) setFailed(true); });
   }, []);
+  const prevView = useRef(view);
   useEffect(() => {
+    if (prevView.current !== view) {
+      prevView.current = view;
+      setGrants([]);
+      setFailed(false);
+    }
     load();
     return () => { gen.current += 1; };
   }, [load, view, refresh]);

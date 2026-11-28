@@ -49,19 +49,23 @@ export function PluginsDialog({ onClose }: { onClose: () => void }) {
   // The hub plugin a development plugin of this id stands in for (or would), by its name.
   const hubTwin = (id: string) => [...replaced, ...plugins].find((p) => !p.dev && p.plugin.manifest.id === id)?.plugin.manifest.name;
   const [screen, setScreen] = useState<Screen>({ at: 'list' });
+  const screenGen = useRef(0);
+  const goScreen = (next: Screen) => { screenGen.current++; setScreen(next); };
   const file = useRef<HTMLInputElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const titleId = useId();
 
   const choose = async (f: File | undefined, handle?: WatchedFile) => {
     if (!f) return;
+    const gen = screenGen.current;
     const r = await pluginStore.check(f);
     if (file.current) file.current.value = '';
-    if (!r.ok) { setScreen({ at: 'list', error: packageErrorText(r.code, r.detail) }); return; }
+    if (screenGen.current !== gen) return;
+    if (!r.ok) { goScreen({ at: 'list', error: packageErrorText(r.code, r.detail) }); return; }
     // A plugin loaded again keeps what the person allowed it, for the capabilities it still asks for.
     // A development plugin never takes a hub plugin's grant, even with the same id.
     const before = plugins.find((p) => p.dev && p.plugin.manifest.id === r.plugin.manifest.id)?.grant?.granted ?? [];
-    setScreen({ at: 'grant', plugin: r.plugin, text: r.text, allow: r.plugin.manifest.capabilities.filter((c) => before.includes(c)), dev: true, ...(handle ? { watch: { handle, file: f } } : {}) });
+    goScreen({ at: 'grant', plugin: r.plugin, text: r.text, allow: r.plugin.manifest.capabilities.filter((c) => before.includes(c)), dev: true, ...(handle ? { watch: { handle, file: f } } : {}) });
   };
   // The picker that lets this page read the file again where there is one (reload on save), else the file input.
   const load = async () => {
@@ -72,14 +76,16 @@ export function PluginsDialog({ onClose }: { onClose: () => void }) {
   };
   const save = async (s: Extract<Screen, { at: 'grant' }>) => {
     if (s.text === undefined) {
+      const gen = screenGen.current;
       const kept = await pluginStore.regrant(s.plugin.manifest.id, s.allow);
-      setScreen(kept ? { at: 'list' } : { at: 'list', error: t('plugin-grant-failed') });
+      if (screenGen.current !== gen) return;
+      goScreen(kept ? { at: 'list' } : { at: 'list', error: t('plugin-grant-failed') });
       return;
     }
     const kept = pluginStore.install(s.plugin, s.text, s.allow);
-    if (kept === 'full') { setScreen({ at: 'list', error: packageErrorText('full') }); return; }
+    if (kept === 'full') { goScreen({ at: 'list', error: packageErrorText('full') }); return; }
     if (s.watch) devReload.watch(s.plugin.manifest.id, s.watch.handle, s.watch.file); else devReload.unwatch(s.plugin.manifest.id);
-    setScreen({ at: 'list', note: t(kept === 'kept' ? 'plugin-added' : 'plugin-added-visit', { name: s.plugin.manifest.name }) });
+    goScreen({ at: 'list', note: t(kept === 'kept' ? 'plugin-added' : 'plugin-added-visit', { name: s.plugin.manifest.name }) });
   };
 
   return (
@@ -119,10 +125,10 @@ export function PluginsDialog({ onClose }: { onClose: () => void }) {
                     {p.dev && reload.watching.includes(m.id) && <p className="m-0 text-xs text-muted" data-plugin-reload={m.id}>{t('plugin-reload-on')}</p>}
                     {p.dev && reload.problems[m.id] && <p role="alert" className="m-0 text-xs text-danger">{reloadProblemText(m.name, reload.problems[m.id]!)}</p>}
                     <div className="flex flex-wrap gap-2">
-                      <Button size="sm" onClick={() => setScreen({ at: 'grant', plugin: p.plugin, allow: [...p.granted], dev: p.dev, fresh: p.state === 'new' })}>{t(p.state === 'new' ? 'plugin-look' : p.state === 'held' ? 'plugin-review' : 'plugin-change')}</Button>
+                      <Button size="sm" onClick={() => goScreen({ at: 'grant', plugin: p.plugin, allow: [...p.granted], dev: p.dev, fresh: p.state === 'new' })}>{t(p.state === 'new' ? 'plugin-look' : p.state === 'held' ? 'plugin-review' : 'plugin-change')}</Button>
                       {/* A hub plugin is the owner's to remove, on the hub's machine; a person can stop showing it. */}
                       {p.dev ? <Button size="sm" variant="danger-ghost" onClick={() => removePlugin(m.id)}>{t('plugin-remove')}</Button>
-                        : p.state !== 'new' && <Button size="sm" variant="danger-ghost" onClick={() => void pluginStore.hide(m.id).then((ok) => { if (!ok) setScreen({ at: 'list', error: t('plugin-grant-failed') }); })}>{t('plugin-hide')}</Button>}
+                        : p.state !== 'new' && <Button size="sm" variant="danger-ghost" onClick={() => { const gen = screenGen.current; void pluginStore.hide(m.id).then((ok) => { if (screenGen.current === gen && !ok) goScreen({ at: 'list', error: t('plugin-grant-failed') }); }, () => { if (screenGen.current === gen) goScreen({ at: 'list', error: t('plugin-grant-failed') }); }); }}>{t('plugin-hide')}</Button>}
                     </div>
                   </li>
                 );

@@ -2,7 +2,7 @@
 // Asked for once when the editor opens (no polling), only while the window is connected; nothing is drawn while the catalog is off,
 // the hub cannot say, or there is no connection. Installing copies the theme into the person's own themes, and an installed theme
 // changes only when the person picks its newer version ("Update"). Every text from the catalog is shown as text.
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import { Tag } from '../components/kit/Pill';
 import { type CatalogAsk, type CatalogEntry, type CatalogList, catalogSource, fetchCatalogTheme, installedOf, loadCatalog, subscribeCatalogSource } from './catalog';
@@ -28,6 +28,8 @@ function CatalogSection({ ask }: { ask: CatalogAsk }) {
   const [shown, setShown] = useState<string | undefined>();
   const [busy, setBusy] = useState<Set<string>>(() => new Set());
   const [problems, setProblems] = useState<{ id: string; lines: string[] } | undefined>();
+  const askRef = useRef(ask);
+  askRef.current = ask;
   const markBusy = (id: string, on: boolean) => setBusy((prev) => {
     const next = new Set(prev);
     if (on) next.add(id); else next.delete(id);
@@ -38,6 +40,11 @@ function CatalogSection({ ask }: { ask: CatalogAsk }) {
 
   useEffect(() => {
     let stop = false;
+    setList(undefined);
+    setPreviews({});
+    setShown(undefined);
+    setBusy(new Set());
+    setProblems(undefined);
     void loadCatalog(ask).then((l) => { if (!stop) setList(l); });
     return () => { stop = true; };
   }, [ask]);
@@ -45,7 +52,9 @@ function CatalogSection({ ask }: { ask: CatalogAsk }) {
 
   // Fetches a theme's file and reads it with the window's own rules; the read is kept for the preview.
   const read = async (e: CatalogEntry): Promise<{ data: string; theme: ThemeData } | undefined> => {
-    const got = await fetchCatalogTheme(ask, e.id);
+    const currentAsk = ask;
+    const got = await fetchCatalogTheme(currentAsk, e.id);
+    if (askRef.current !== currentAsk) return undefined;
     if (!got.ok) { setPreviews((p) => ({ ...p, [e.id]: { ok: false, lines: [fetchProblem(got.code)] } })); return undefined; }
     const r = deserialise(got.data);
     setPreviews((p) => ({ ...p, [e.id]: r.ok ? { ok: true, theme: r.theme } : { ok: false, lines: [t('theme-catalog-refused'), ...r.issues.map(issueText)] } }));
@@ -54,14 +63,24 @@ function CatalogSection({ ask }: { ask: CatalogAsk }) {
   const preview = async (e: CatalogEntry) => {
     if (shown === e.id) { setShown(undefined); return; }
     setShown(e.id);
-    if (!previews[e.id]) { markBusy(e.id, true); await read(e); markBusy(e.id, false); }
+    if (!previews[e.id]) {
+      const currentAsk = ask;
+      markBusy(e.id, true);
+      try { await read(e); } finally { if (askRef.current === currentAsk) markBusy(e.id, false); }
+    }
   };
   const report = (id: string, r: Saved) => setProblems(r.ok ? undefined : { id, lines: 'full' in r ? [fullText()] : r.issues.map(issueText) });
   const install = async (e: CatalogEntry, into?: string) => {
+    const currentAsk = ask;
     markBusy(e.id, true);
     setProblems(undefined);
-    const got = await read(e);
-    markBusy(e.id, false);
+    let got: { data: string; theme: ThemeData } | undefined;
+    try {
+      got = await read(e);
+    } finally {
+      if (askRef.current === currentAsk) markBusy(e.id, false);
+    }
+    if (askRef.current !== currentAsk) return;
     if (!got) { setShown(e.id); return; }
     const origin = { id: e.id, version: e.version };
     report(e.id, into ? themeStore.upgrade(into, got.data, origin) : themeStore.install(got.data, origin));

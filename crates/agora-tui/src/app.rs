@@ -463,6 +463,7 @@ impl App {
 
     /// Takes `ws` as the arrangement in use: as the tabs when it is one group of agents' tabs (or nothing), tiled otherwise.
     pub fn set_workspace(&mut self, ws: layout_engine::Workspace) {
+        let before = self.active_agent().map(str::to_string);
         match classic_of(&ws) {
             Some((tabs, active)) => {
                 self.tabs = tabs;
@@ -476,8 +477,18 @@ impl App {
                 self.tiled = Some(Tiled { ws, bindings });
             }
         }
-        if self.active_agent().is_none() && self.focus == Focus::Terminal {
-            self.focus = Focus::Tree;
+        let after = self.active_agent().map(str::to_string);
+        if after != before {
+            self.selection = None;
+            self.selecting = false;
+            self.scroll = 0;
+            self.drag = None;
+        }
+        if after.is_none() {
+            self.pane = None;
+            if self.focus == Focus::Terminal {
+                self.focus = Focus::Tree;
+            }
         }
     }
 
@@ -1113,6 +1124,7 @@ impl App {
 
     /// `i`: hides the inspector when it is in view, shows it (even in a narrow window) when it is not.
     fn toggle_inspector(&mut self, area: Rect) {
+        self.drag = None;
         self.inspector = if self.areas(area).inspector.width > 0 {
             Panel::Hidden
         } else {
@@ -1494,8 +1506,11 @@ impl App {
         };
         match k {
             Key::Esc | Key::Ctrl('k') => self.palette = None,
-            Key::Up => p.selected = p.selected.saturating_sub(1),
-            Key::Down => p.selected = (p.selected + 1).min(count.saturating_sub(1)),
+            Key::Up => p.selected = p.selected.min(count.saturating_sub(1)).saturating_sub(1),
+            Key::Down => {
+                p.selected =
+                    (p.selected.min(count.saturating_sub(1)) + 1).min(count.saturating_sub(1))
+            }
             Key::Backspace => {
                 p.query.pop();
                 p.selected = 0;
@@ -1505,7 +1520,8 @@ impl App {
                 p.selected = 0;
             }
             Key::Enter => {
-                let chosen = commands.into_iter().nth(p.selected).map(|(c, _)| c);
+                let sel = p.selected.min(count.saturating_sub(1));
+                let chosen = commands.into_iter().nth(sel).map(|(c, _)| c);
                 self.palette = None;
                 match chosen {
                     Some(Command::Open(id)) => {
@@ -1737,7 +1753,7 @@ impl App {
     }
 
     fn mouse(&mut self, m: Mouse, cx: &Ctx<'_>, area: Rect, out: &mut Vec<Action>) {
-        if !self.mouse {
+        if !self.mouse || self.palette.is_some() || cx.covered {
             return;
         }
         let a = self.areas(area);
@@ -2350,14 +2366,11 @@ impl App {
             }
             // The rows under the query line; the list scrolls so the chosen command stays in view.
             let shown = usize::from(inner.height.saturating_sub(1)).max(1);
-            let first = p.selected.saturating_sub(shown - 1);
+            let sel = p.selected.min(items.len().saturating_sub(1));
+            let first = sel.saturating_sub(shown - 1);
             for (i, (_, label)) in items.iter().enumerate().skip(first).take(shown) {
                 let line = Line::raw(format!("  {label}"));
-                lines.push(if i == p.selected {
-                    line.style(chosen)
-                } else {
-                    line
-                });
+                lines.push(if i == sel { line.style(chosen) } else { line });
             }
             Paragraph::new(lines).render(inner, buf);
             let typed = u16::try_from(p.query.chars().count() + 2).unwrap_or(u16::MAX);

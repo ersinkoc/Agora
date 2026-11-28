@@ -3,7 +3,7 @@
 // (nothing is ticked at first). Themes are added to the person's own (none is chosen for them), layouts are added as saved layouts (never
 // replacing one), and keybindings are merged only after a step that shows what they would change. Every text from a pack is shown as text.
 import * as Dialog from '@radix-ui/react-dialog';
-import { type ReactNode, useMemo, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { Button } from '../components/kit';
@@ -181,6 +181,7 @@ export function ImportPack({ onClose, themes: store = themeStore, keys = keyStor
   const [layouts, setLayouts] = useState<ReadonlySet<number>>(new Set());
   const [withKeys, setWithKeys] = useState(false);
   const [problem, setProblem] = useState<string | undefined>();
+  const readGen = useRef(0);
   const keyState = useSyncExternalStore(keys.subscribe, keys.state, keys.state);
 
   const preview = () => {
@@ -303,7 +304,7 @@ export function ImportPack({ onClose, themes: store = themeStore, keys = keyStor
       <p className="muted m-0 text-xs">{t('pack-import-hint')}</p>
       <label className="grid gap-1">{t('pack-import-paste')}
         <textarea className="min-h-32 rounded-s border border-line bg-surface-0 p-2 font-mono text-xs text-ink" value={text} spellCheck={false}
-          aria-invalid={issues.length > 0} aria-describedby={issues.length ? 'pack-import-problems' : undefined} onChange={(e) => { setText(e.target.value); setIssues([]); }} />
+          aria-invalid={issues.length > 0} aria-describedby={issues.length ? 'pack-import-problems' : undefined} onChange={(e) => { readGen.current++; setText(e.target.value); setIssues([]); }} />
       </label>
       <label className="grid gap-1">{t('pack-import-file')}
         <input type="file" accept=".json,application/json" className="text-xs" onChange={(e) => {
@@ -311,8 +312,12 @@ export function ImportPack({ onClose, themes: store = themeStore, keys = keyStor
           e.target.value = '';
           if (!f) return;
           // Refused before it is read: a file over the cap is never loaded into the page.
-          if (f.size > MAX_PACK_BYTES) { setIssues([{ code: 'too-large', max: MAX_PACK_BYTES / 1024 }]); return; }
-          void f.text().then((s) => { setText(s); setIssues([]); }).catch(() => setIssues([{ code: 'json' }]));
+          if (f.size > MAX_PACK_BYTES) { readGen.current++; setIssues([{ code: 'too-large', max: MAX_PACK_BYTES / 1024 }]); return; }
+          const gen = ++readGen.current;
+          void f.text().then(
+            (s) => { if (readGen.current === gen) { setText(s); setIssues([]); } },
+            () => { if (readGen.current === gen) setIssues([{ code: 'json' }]); },
+          );
         }} />
       </label>
       {issues.length > 0 && (
