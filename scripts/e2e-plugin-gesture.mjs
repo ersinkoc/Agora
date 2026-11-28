@@ -115,10 +115,11 @@ try {
     }
     return undefined;
   };
-  const waitFor = async (what, n, limitMs = 5000) => {
+  // The first entry after `n` of this kind that `ok` accepts (a tick logged while a click is still on its way is passed over).
+  const waitFor = async (what, n, limitMs = 5000, ok = () => true) => {
     const end = Date.now() + limitMs;
     while (Date.now() < end) {
-      const hit = since(n).find((e) => e.what === what);
+      const hit = since(n).find((e) => e.what === what && ok(e));
       if (hit) return hit;
       await sleep(20);
     }
@@ -140,7 +141,7 @@ try {
   let n = log.length;
   const clickedAt = Date.now();
   await page.mouse.click(x, y);
-  const firstTick = await waitFor('tick', n);
+  const firstTick = await waitFor('tick', n, 5000, (e) => e.active);
   check(firstTick?.active === true && firstTick.inert === false, 'the click that puts the frame in use gives the window activation, and the frame is no longer inert');
   const quiet1 = await waitQuiet(n);
   check(!!quiet1, 'that activation runs out with no further input');
@@ -170,7 +171,7 @@ try {
   // count as the frame's turn.
   n = log.length;
   await page.locator('#elsewhere').click();
-  const after = await waitFor('tick', n);
+  const after = await waitFor('tick', n, 5000, (e) => e.active);
   check(after?.active === true && after.inert === true && after.focused === false,
     'a click elsewhere gives the window activation while the frame is inert and unfocused (so the window checks both)');
   const quiet5 = await waitQuiet(n);

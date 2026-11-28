@@ -233,11 +233,12 @@ frame with grants and safe mode (#1218, #1236, #1238), and its evidence audit (#
   wrong machine
 - [ ] **M5.4 Plugins can act** (ADR-0114 Amendment B accepted for P1 and P2, starting with the user-gesture proof.
   P3 to P5 each need a further **decision**)
-  - [x] the gesture proof (build step 1, B3): `scripts/e2e-plugin-gesture.mjs`, in CI under Chromium and WebKit. Under the hub's frame policy,
+  - [ ] the gesture proof (build step 1, B3), the desktop webviews left: `scripts/e2e-plugin-gesture.mjs`, in CI under Chromium and
+    WebKit. Under the hub's frame policy,
     a click or a key inside the opaque frame gives the window activation, and a message the frame sends from a timer finds none. A click
     elsewhere also gives the window activation while the frame is inert, so the window checks that the frame is in use and focused too.
-    Activation lasted about 5 s in both engines (2026-11-28, Playwright's builds). WebView2 is Chromium, and WebKitGTK is the WebKit engine
-    proven here.
+    Activation lasted about 5 s in both engines (2026-11-28, Playwright's builds). Not yet run in the desktop app's own webviews
+    (WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux): until it is, an engine where it fails answers `no-gesture` (B3).
   - [ ] P1 UI actions: open a pane, focus an agent, prepare a prompt the person reads and sends
   - [ ] P2 palette commands and keybindings declared by a plugin (the safe-mode key stays unbindable)
   - [ ] P3 a status-line segment and notifications the host draws
