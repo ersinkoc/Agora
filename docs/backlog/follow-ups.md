@@ -183,5 +183,3 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - `unix::exclusive_bind_tests::the_panel_port_cannot_be_shared_while_it_is_open_and_is_free_again_after` on Linux (unix.rs:1395,
   the negative control `squat(port)` after the drop): 2 in 4 full `agora-platform` runs, never alone; likely another test of the run
   takes the freed port.
-- `linux::held_output_tests::output_left_by_a_collected_agent_is_read_in_every_order` (linux.rs:2220): 1 in 7 full `agora-platform`
-  runs on blackview, never alone; the panic line was not kept.

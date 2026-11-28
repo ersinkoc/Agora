@@ -2429,6 +2429,17 @@ mod held_output_tests {
         t
     }
 
+    /// Drains until the terminal's end, as the holder does on each tick: a process another test spawns with a plain `Command` (not
+    /// under the spawn lock) can inherit the terminal's program side and hold it open a while, so one drain may find the output but
+    /// not yet the end.
+    fn drain_to_end(t: &HeldTerminal, b: &mut HeldBuffer) {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !t.drain(b).unwrap() {
+            assert!(Instant::now() < end, "the drain never saw the end");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     /// The holder may collect an agent's end before it reads the agent's last output: Linux keeps that output readable on the master
     /// after the last close of the terminal's program side, so it is kept whichever way it is read (the holder's reader to the end;
     /// a drain alone; a reader ended at once, then a drain, as `attach` does). macOS keeps it only 0.6 s (holder-link.md decision 5),
@@ -2447,14 +2458,14 @@ mod held_output_tests {
 
             let t = ended_unread();
             let mut b = HeldBuffer::default();
-            assert!(t.drain(&mut b).unwrap(), "the drain saw the end");
+            drain_to_end(&t, &mut b);
             assert_eq!(b.into_vec(), b"bye", "drain");
 
             let t = ended_unread();
             let c = t.start_reader().unwrap().end();
             let mut b = c.buffer;
             if !c.ended {
-                assert!(t.drain(&mut b).unwrap(), "the drain saw the end");
+                drain_to_end(&t, &mut b);
             }
             assert_eq!(b.into_vec(), b"bye", "reader ended at once, then a drain");
         }
