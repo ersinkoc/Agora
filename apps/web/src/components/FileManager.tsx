@@ -73,6 +73,18 @@ export function FileManager({ files, rootName, onTerminal, terminalWhy }: {
     );
     attempt(0);
   }, [files]);
+  useEffect(() => {
+    generation.current++;
+    for (const r of retries.current) clearTimeout(r);
+    retries.current.clear();
+    setDir('');
+    setListings(new Map());
+    setExpanded(new Set(['']));
+    setQuery('');
+    setCursor(undefined);
+    setPreview(undefined);
+    setContent('loading');
+  }, [files]);
   useEffect(() => { if (!listings.has(dir)) list(dir); }, [dir, listings, list]);
   const refresh = () => { generation.current++; setListings(new Map()); };
 

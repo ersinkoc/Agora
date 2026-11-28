@@ -415,8 +415,10 @@ impl Mesh {
     /// Whether `n` more ids are reserved. Every id (`m-`, `t-`, `l-`, `h-`) is checked before anything changes: a kept agent holds
     /// task and lease ids across a restart as it holds its cursor.
     fn ids_open(&self, n: u64) -> bool {
-        self.id_ceiling
-            .is_none_or(|c| self.next.checked_add(n).is_some_and(|end| end <= c))
+        let Some(end) = self.next.checked_add(n) else {
+            return false;
+        };
+        self.id_ceiling.is_none_or(|c| end <= c)
     }
 
     fn message_ids_open(&self) -> bool {
@@ -425,7 +427,7 @@ impl Mesh {
 
     fn id(&mut self, prefix: &str) -> String {
         let n = self.next;
-        self.next += 1;
+        self.next = self.next.saturating_add(1);
         format!("{prefix}-{n}")
     }
 
@@ -1461,19 +1463,25 @@ impl Mesh {
     /// the task changed.
     pub fn reassign_task(&mut self, id: &str, from: &AgentId, to: &AgentId) -> bool {
         let tid = TaskId::new(id);
-        let target_is_live = self.agents.contains_key(to);
+        let (project, deps_done) = {
+            let Some(rec) = self.tasks.get(&tid) else {
+                return false;
+            };
+            (rec.project.clone(), self.deps_done(id, rec).is_ok())
+        };
+        let target_is_live = self.agents.get(to).is_some_and(|a| a.project == project);
         let Some(rec) = self.tasks.get_mut(&tid) else {
             return false;
         };
         let changed = match rec.task.state() {
             TaskState::Claimed(owner) if owner == from => {
                 let _ = rec.task.release(from);
-                if target_is_live {
+                if target_is_live && deps_done {
                     let _ = rec.task.claim(to);
                 }
                 true
             }
-            TaskState::Open if target_is_live => rec.task.claim(to).is_ok(),
+            TaskState::Open if target_is_live && deps_done => rec.task.claim(to).is_ok(),
             _ => false,
         };
         if changed {
@@ -1765,6 +1773,9 @@ impl Mesh {
         let project = self.caller(by)?.project.clone();
         if !self.ids_open(1) {
             return Err(MeshError::IdsUnreserved);
+        }
+        if ttl_ms == 0 {
+            return Err(MeshError::LeaseZeroTtl);
         }
         // `LeaseTable::acquire` drops ended leases silently: end them here first, so each is recorded and leaves its grant.
         self.expire_leases(now_ms);

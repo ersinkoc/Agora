@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useState } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
 import type { NoticeSettings } from '../net/notices';
@@ -23,13 +23,15 @@ export function BoardNotices({ projectId }: { projectId: string }) {
   const id = useId();
   const [settings, setSettings] = useState<NoticeSettings>();
   const [state, setState] = useState<'reading' | 'ready' | 'unread' | 'saving' | 'failed'>('reading');
+  const gen = useRef(0);
   useEffect(() => {
     if (!api) return;
     let stop = false;
+    gen.current++;
     setState('reading');
     setSettings(undefined);
     api.read(projectId).then((s) => { if (!stop) { setSettings(s); setState('ready'); } }).catch(() => { if (!stop) setState('unread'); });
-    return () => { stop = true; };
+    return () => { stop = true; gen.current++; };
   }, [api?.read, projectId]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!api || state === 'reading' || state === 'unread' || !settings) return null;
   // The saved channel is always offered, also once it has rolled out of recent Team chat: opening this never changes it.
@@ -38,8 +40,11 @@ export function BoardNotices({ projectId }: { projectId: string }) {
   const choose = (channel: string) => {
     const save = api.save;
     if (!save || channel === settings.channel) return;
+    const g = gen.current;
     setState('saving');
-    save(projectId, settings, channel).then((s) => { setSettings(s); setState('ready'); }).catch(() => setState('failed'));
+    save(projectId, settings, channel)
+      .then((s) => { if (gen.current === g) { setSettings(s); setState('ready'); } })
+      .catch(() => { if (gen.current === g) setState('failed'); });
   };
   const paused = settings.channel && !settings.active;
   return (

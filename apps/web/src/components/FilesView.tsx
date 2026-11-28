@@ -79,6 +79,15 @@ export function FilesView({ files, load, changed, compact = false }: {
     attempt(0);
   }, [files]);
   useEffect(() => {
+    setTabs([]);
+    setActive(undefined);
+    setContents(new Map());
+    setOpen(new Set());
+    setFinding(false);
+    setNeedle('');
+    setHit(0);
+  }, [files]);
+  useEffect(() => {
     generation.current++;
     setListings(new Map());
     list('');

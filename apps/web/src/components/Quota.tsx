@@ -22,7 +22,7 @@ export function QuotaProvider({ obs, machines, children, fixedNow }: { obs: read
     setNow(Date.now());
     const id = setInterval(() => setNow(Date.now()), TICK_MS);
     return () => clearInterval(id);
-  }, [obs.length === 0]);
+  }, [obs.length === 0, fixedNow]);
   const value = useMemo(() => ({ obs, machines, now }), [obs, machines, now]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

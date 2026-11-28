@@ -107,9 +107,11 @@ export function SharedSettings({ source, machineName, projects, canSign }: {
     if (!draft) return;
     const item = draftItem(draft);
     if (typeof item === 'string') { setError(item); return; }
+    const gen = loadGen.current;
     setBusy(true);
     const before = list.find((x) => x.name === item.name);
     const r = await source.publish(item, { projectId: draft.projectId, kinds: [] }, before?.issuedMs);
+    if (loadGen.current !== gen) return;
     setBusy(false);
     if (!r.ok) { setError(publishErrorKey(r)); return; }
     setDraft(undefined);
@@ -120,8 +122,10 @@ export function SharedSettings({ source, machineName, projects, canSign }: {
     const item = removing;
     setRemoving(undefined);
     if (!item) return;
+    const gen = loadGen.current;
     setBusy(true);
     const r = await source.remove(item);
+    if (loadGen.current !== gen) return;
     setBusy(false);
     setError(r.ok ? undefined : publishErrorKey(r));
     void load();

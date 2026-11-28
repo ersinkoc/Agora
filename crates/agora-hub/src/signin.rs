@@ -80,12 +80,13 @@ impl<'a> SignIn<'a> {
     /// As [`Self::create_code`], for a person of the team (ADR-0049): the session it is exchanged for is theirs.
     pub fn create_code_for(&self, user: Option<&str>, now_ms: u64) -> Result<String, SignInError> {
         let code = new_code()?;
-        let conn = self.store.lock()?;
-        conn.execute(
+        let mut conn = self.store.lock()?;
+        let tx = crate::store::write_tx(&mut conn)?;
+        tx.execute(
             "DELETE FROM signin_codes WHERE expires_ms <= ?1",
             [to_i64(now_ms)],
         )?;
-        conn.execute(
+        tx.execute(
             "INSERT INTO signin_codes (code_hash, expires_ms, user_id) VALUES (?1, ?2, ?3)",
             params![
                 hash(&code),
@@ -93,6 +94,7 @@ impl<'a> SignIn<'a> {
                 user
             ],
         )?;
+        tx.commit()?;
         Ok(code)
     }
 
@@ -191,12 +193,13 @@ impl<'a> SignIn<'a> {
         origin: &str,
     ) -> Result<String, SignInError> {
         let token = new_token()?;
-        let conn = self.store.lock()?;
-        conn.execute(
+        let mut conn = self.store.lock()?;
+        let tx = crate::store::write_tx(&mut conn)?;
+        tx.execute(
             "DELETE FROM sessions WHERE expires_ms <= ?1",
             [to_i64(now_ms)],
         )?;
-        conn.execute(
+        tx.execute(
             "INSERT INTO sessions (token_hash, created_ms, expires_ms, user_id) VALUES (?1, ?2, ?3, ?4)",
             params![
                 token_hash(&token),
@@ -205,6 +208,7 @@ impl<'a> SignIn<'a> {
                 user
             ],
         )?;
+        tx.commit()?;
         drop(conn);
         let _ = crate::audit::Audit::new(self.store).record_in(
             &crate::audit::session_id(&token_hash(&token)),

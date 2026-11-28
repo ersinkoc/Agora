@@ -125,8 +125,9 @@ impl<'a> MetricsTokens<'a> {
             "{PREFIX}{}",
             raw.iter().map(|b| format!("{b:02x}")).collect::<String>()
         );
-        let conn = self.store.lock()?;
-        let existing: Option<(Vec<u8>, i64, i64)> = conn
+        let mut conn = self.store.lock()?;
+        let tx = crate::store::write_tx(&mut conn)?;
+        let existing: Option<(Vec<u8>, i64, i64)> = tx
             .query_row(
                 "SELECT token_hash, expires_ms, revoked_ms FROM metrics_tokens WHERE name = ?1",
                 [name],
@@ -138,12 +139,13 @@ impl<'a> MetricsTokens<'a> {
         }) {
             return Err(TokenError::Exists);
         }
-        conn.execute("DELETE FROM metrics_tokens WHERE name = ?1", [name])?;
-        conn.execute(
+        tx.execute("DELETE FROM metrics_tokens WHERE name = ?1", [name])?;
+        tx.execute(
             "INSERT INTO metrics_tokens (name, token_hash, created_ms, expires_ms, last_used_ms, revoked_ms)
              VALUES (?1, ?2, ?3, ?4, 0, 0)",
             params![name, hash(&token), to_i64(now_ms), to_i64(expires_ms.unwrap_or(0))],
         )?;
+        tx.commit()?;
         drop(conn);
         let _ = crate::audit::Audit::new(self.store).record(
             now_ms,

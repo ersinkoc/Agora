@@ -564,7 +564,7 @@ impl Gate {
                 port,
                 user: user.to_string(),
                 session: session.to_string(),
-                until: now_ms + TICKET_MS,
+                until: now_ms.saturating_add(TICKET_MS),
             },
         );
         Some(t)
@@ -588,7 +588,7 @@ impl Gate {
         self.tokens.insert(
             token.clone(),
             Grant {
-                until: (now_ms + TOKEN_MS).min(forward_ends_ms),
+                until: now_ms.saturating_add(TOKEN_MS).min(forward_ends_ms),
                 ..g
             },
         );

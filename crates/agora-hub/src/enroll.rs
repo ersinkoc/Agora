@@ -226,16 +226,18 @@ impl<'a> Enrollment<'a> {
     /// A new one-time code, shown as `XXXX-XXXX`. about 39 bits of randomness.
     pub fn create_code(&self, now_ms: u64) -> Result<String, EnrollError> {
         let code = new_code()?;
-        let conn = self.store.lock()?;
+        let mut conn = self.store.lock()?;
+        let tx = crate::store::write_tx(&mut conn)?;
         // Expired codes are of no use to anyone; drop them as we go.
-        conn.execute(
+        tx.execute(
             "DELETE FROM enrollment_codes WHERE expires_ms <= ?1",
             [to_i64(now_ms)],
         )?;
-        conn.execute(
+        tx.execute(
             "INSERT INTO enrollment_codes (code_hash, expires_ms) VALUES (?1, ?2)",
             params![hash(&code), to_i64(now_ms.saturating_add(CODE_TTL_MS))],
         )?;
+        tx.commit()?;
         Ok(code)
     }
 
