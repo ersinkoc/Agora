@@ -203,31 +203,52 @@ fn header_ok(name: &str, value: &str) -> bool {
         && !value.contains(['\r', '\n', '\0'])
 }
 
-/// What `curl` reads on its standard input for one POST: the URL, the headers (the item's, with their secrets, only here) and the
-/// message.
+/// The three requests of MCP's HTTP transport the bridge makes: a message (POST), the server's own event stream for messages it starts
+/// (GET), and the end of the session (DELETE).
+pub(crate) enum Ask<'a> {
+    Post(&'a str),
+    Listen,
+    End,
+}
+
+/// What `curl` reads on its standard input for one request: the URL, the method, the headers (the item's, with their secrets, only
+/// here) and, for a POST, the message.
 pub(crate) fn config(
     t: &Target,
     headers: &[(String, String)],
     session: Option<&str>,
-    message: &str,
+    ask: &Ask<'_>,
 ) -> String {
-    let mut c = format!("url = {}\nrequest = \"POST\"\n", config_quote(&t.url));
+    let method = match ask {
+        Ask::Post(_) => "POST",
+        Ask::Listen => "GET",
+        Ask::End => "DELETE",
+    };
+    let mut c = format!("url = {}\nrequest = \"{method}\"\n", config_quote(&t.url));
     let mut header = |line: String| {
         c.push_str("header = ");
         c.push_str(&config_quote(&line));
         c.push('\n');
     };
-    header("Content-Type: application/json".into());
-    header("Accept: application/json, text/event-stream".into());
+    match ask {
+        Ask::Post(_) => {
+            header("Content-Type: application/json".into());
+            header("Accept: application/json, text/event-stream".into());
+        }
+        Ask::Listen => header("Accept: text/event-stream".into()),
+        Ask::End => {}
+    }
     if let Some(s) = session {
         header(format!("Mcp-Session-Id: {s}"));
     }
     for (k, v) in headers.iter().filter(|(k, v)| header_ok(k, v)) {
         header(format!("{k}: {v}"));
     }
-    c.push_str("data-binary = ");
-    c.push_str(&config_quote(message));
-    c.push('\n');
+    if let Ask::Post(message) = ask {
+        c.push_str("data-binary = ");
+        c.push_str(&config_quote(message));
+        c.push('\n');
+    }
     c
 }
 
@@ -340,6 +361,100 @@ fn failed(id: &Value, status: u16) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32603, "message": "share.bridge_failed", "data": {"code": "share.bridge_failed", "status": status}}})
 }
 
+/// Starts `curl` for one request and hands its answer, at most [`MAX_BODY`] of it, to be read.
+fn request(
+    program: &std::path::Path,
+    t: &Target,
+    headers: &[(String, String)],
+    session: Option<&str>,
+    ask: &Ask<'_>,
+) -> Option<(
+    std::process::Child,
+    BufReader<std::io::Take<std::process::ChildStdout>>,
+)> {
+    let mut cmd = Command::new(program);
+    // Nothing of the agent's environment reaches the process that holds the secret: no loader variables, no key log, no trust store
+    // or proxy of its choosing.
+    cmd.args(curl_args(t))
+        .env_clear()
+        .envs(agora_platform::system_env())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = cmd.spawn().ok()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(config(t, headers, session, ask).as_bytes());
+    }
+    let Some(stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    };
+    Some((child, BufReader::new(stdout.take(MAX_BODY))))
+}
+
+/// How the server's own event stream went: it gave one until it ended (listen again), or it offers none (never ask again).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Listened {
+    Ended,
+    NoStream,
+}
+
+/// One GET of the server's own event stream (MCP: messages the server starts, a notification or a request of its own), each message a
+/// line through `say`. A server that answers 405 (or 404, or anything but an event stream) offers none.
+/// `current` holds the listening `curl` while its stream lasts, so the bridge's end can stop it at once ([`stop_listening`]): it read the
+/// item's secret headers, and a quiet stream would keep it alive until its time limit.
+fn listen_once(
+    program: &std::path::Path,
+    t: &Target,
+    headers: &[(String, String)],
+    session: &str,
+    say: &(dyn Fn(&Value) + Sync),
+    current: &Mutex<Option<std::process::Child>>,
+) -> Listened {
+    let Some((child, mut r)) = request(program, t, headers, Some(session), &Ask::Listen) else {
+        return Listened::Ended;
+    };
+    *current.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
+    let outcome = match read_head(&mut r) {
+        Some((status, h)) if (200..300).contains(&status) => {
+            if h.iter()
+                .any(|(k, v)| k == "content-type" && v.starts_with("text/event-stream"))
+            {
+                read_events(&mut r, |v| say(&v));
+                Listened::Ended
+            } else {
+                Listened::NoStream
+            }
+        }
+        Some((405 | 404 | 400 | 501, _)) => Listened::NoStream,
+        _ => Listened::Ended,
+    };
+    stop_listening(current);
+    outcome
+}
+
+/// Ends the listening `curl`, if one runs, and waits for it.
+fn stop_listening(current: &Mutex<Option<std::process::Child>>) {
+    if let Some(mut child) = current.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+/// The end of the session (MCP: DELETE with its id); the answer is not looked at (a server may refuse it with 405).
+fn end_session(program: &std::path::Path, t: &Target, headers: &[(String, String)], session: &str) {
+    if let Some((mut child, mut r)) = request(program, t, headers, Some(session), &Ask::End) {
+        let _ = read_head(&mut r);
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+/// How long the bridge waits before it listens again after the server's stream ended: from [`LISTEN_FIRST`], doubling to [`LISTEN_MAX`].
+const LISTEN_FIRST: Duration = Duration::from_secs(1);
+const LISTEN_MAX: Duration = Duration::from_secs(30);
+
 /// Carries one message and writes what comes back, each message a line, through `say`.
 fn carry(
     program: &std::path::Path,
@@ -359,27 +474,11 @@ fn carry(
         }
     };
     let held = session.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let mut cmd = Command::new(program);
-    // Nothing of the agent's environment reaches the process that holds the secret: no loader variables, no key log, no trust store
-    // or proxy of its choosing.
-    cmd.args(curl_args(t))
-        .env_clear()
-        .envs(agora_platform::system_env())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let Ok(mut child) = cmd.spawn() else {
+    let Some((mut child, mut r)) =
+        request(program, t, headers, held.as_deref(), &Ask::Post(message))
+    else {
         return fail(0);
     };
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(config(t, headers, held.as_deref(), message).as_bytes());
-    }
-    let Some(stdout) = child.stdout.take() else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return fail(0);
-    };
-    let mut r = BufReader::new(stdout.take(MAX_BODY));
     match read_head(&mut r) {
         Some((status, h)) if (200..300).contains(&status) => {
             let header = |n: &str| h.iter().find(|(k, _)| k == n).map(|(_, v)| v.as_str());
@@ -486,16 +585,68 @@ pub(crate) fn mcp_bridge(say: &Say, o: &Opts) -> ExitCode {
     }
     let input_done = Arc::new(AtomicBool::new(false));
     let in_flight = Arc::new(AtomicUsize::new(0));
+    let session = Arc::new(Mutex::new(None::<String>));
+    let headers = Arc::new(headers);
+    let curl = Arc::new(curl);
+    let out = Arc::new(Mutex::new(std::io::stdout()));
+    let listening = Arc::new(Mutex::new(None::<std::process::Child>));
+    // The server's own event stream, once it named a session: one listener, again after it ends (with backoff), never again after the
+    // server said it offers none, never once the bridge is ending.
+    {
+        let (t, headers, session, out, curl, close, input_done, listening) = (
+            t.clone(),
+            Arc::clone(&headers),
+            Arc::clone(&session),
+            Arc::clone(&out),
+            Arc::clone(&curl),
+            Arc::clone(&close),
+            Arc::clone(&input_done),
+            Arc::clone(&listening),
+        );
+        let _ = std::thread::Builder::new()
+            .name("mcp-bridge-listen".into())
+            .spawn(move || {
+                let mut wait = LISTEN_FIRST;
+                let ending = || close.load(Ordering::Acquire) || input_done.load(Ordering::Acquire);
+                while !ending() {
+                    let held = session.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    let Some(held) = held else {
+                        std::thread::sleep(Duration::from_millis(100));
+                        continue;
+                    };
+                    let say = |v: &Value| {
+                        let mut o = out.lock().unwrap_or_else(|e| e.into_inner());
+                        let _ = writeln!(o, "{v}");
+                        let _ = o.flush();
+                    };
+                    let started = std::time::Instant::now();
+                    if listen_once(&curl, &t, &headers, &held, &say, &listening)
+                        == Listened::NoStream
+                    {
+                        return;
+                    }
+                    // A stream that held for a while starts the backoff again.
+                    if started.elapsed() > LISTEN_MAX {
+                        wait = LISTEN_FIRST;
+                    }
+                    let until = std::time::Instant::now() + wait;
+                    while !ending() && std::time::Instant::now() < until {
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                    wait = (wait * 2).min(LISTEN_MAX);
+                }
+            });
+    }
     {
         let (t, headers, input_done, in_flight, curl) = (
             t.clone(),
-            Arc::new(headers),
+            Arc::clone(&headers),
             Arc::clone(&input_done),
             Arc::clone(&in_flight),
-            Arc::new(curl),
+            Arc::clone(&curl),
         );
-        let session = Arc::new(Mutex::new(None::<String>));
-        let out = Arc::new(Mutex::new(std::io::stdout()));
+        let session = Arc::clone(&session);
+        let out = Arc::clone(&out);
         let _ = std::thread::Builder::new()
             .name("mcp-bridge-in".into())
             .spawn(move || {
@@ -546,6 +697,12 @@ pub(crate) fn mcp_bridge(say: &Say, o: &Opts) -> ExitCode {
         && !(input_done.load(Ordering::Acquire) && in_flight.load(Ordering::Acquire) == 0)
     {
         std::thread::sleep(Duration::from_millis(50));
+    }
+    // The listening curl ends with the bridge (it holds the secret headers); then the session ends, as MCP asks of a client that is done.
+    stop_listening(&listening);
+    let held = session.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some(held) = held {
+        end_session(&curl, &t, &headers, &held);
     }
     notice(
         &mut conn,
@@ -682,7 +839,9 @@ mod tests {
                 ("X-Split".into(), "a\r\nInjected: 1".into()),
             ],
             Some("sess-1"),
-            r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"q":"a \"b\" \\ c"}}"#,
+            &Ask::Post(
+                r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"q":"a \"b\" \\ c"}}"#,
+            ),
         );
         assert!(c.contains("header = \"Authorization: Bearer s3cret\"\n"));
         assert!(c.contains("header = \"Mcp-Session-Id: sess-1\"\n"));
@@ -718,6 +877,117 @@ mod tests {
             Some(302)
         );
         assert_eq!(failed(&json!(7), 302)["error"]["data"]["status"], 302);
+    }
+
+    /// ADR-0133: the server's own event stream is a GET with the session and no body; the session's end a DELETE with nothing else.
+    #[test]
+    fn the_listen_and_end_requests_carry_the_session_and_no_body() {
+        let t = target("https://mcp.example.com/mcp", resolves(&["93.184.216.34"])).unwrap();
+        let h = [("Authorization".to_string(), "Bearer s3cret".to_string())];
+        let get = config(&t, &h, Some("sess-1"), &Ask::Listen);
+        assert!(get.contains("request = \"GET\"\n"));
+        assert!(get.contains("header = \"Accept: text/event-stream\"\n"));
+        assert!(get.contains("header = \"Mcp-Session-Id: sess-1\"\n"));
+        assert!(get.contains("Authorization: Bearer s3cret"));
+        assert!(!get.contains("data-binary") && !get.contains("Content-Type"));
+        let end = config(&t, &h, Some("sess-1"), &Ask::End);
+        assert!(end.contains("request = \"DELETE\"\n"));
+        assert!(
+            end.contains("Mcp-Session-Id: sess-1")
+                && !end.contains("data-binary")
+                && !end.contains("Accept")
+        );
+    }
+
+    /// ADR-0133: a server that offers no stream of its own (405) is never asked again; one that does has each of its messages carried
+    /// out; the session's end goes as a DELETE.
+    #[cfg(unix)]
+    #[test]
+    fn the_servers_own_stream_is_carried_or_left_and_the_session_ends_with_a_delete() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("agora-bridge-listen-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake = dir.join("curl");
+        let input = dir.join("input");
+        let t = target("https://mcp.example.com/mcp", resolves(&["93.184.216.34"])).unwrap();
+        let write = |answer: &str| {
+            std::fs::write(
+                &fake,
+                format!(
+                    "#!/bin/sh\ncat > '{}'\nprintf '{answer}'\n",
+                    input.display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let got = Mutex::new(Vec::new());
+        let say = |v: &Value| got.lock().unwrap().push(v.clone());
+        write("HTTP/1.1 405 Method Not Allowed\\r\\n\\r\\n");
+        assert_eq!(
+            listen_once(&fake, &t, &[], "s-1", &say, &Mutex::new(None)),
+            Listened::NoStream
+        );
+        assert!(std::fs::read_to_string(&input)
+            .unwrap()
+            .contains("request = \"GET\""));
+        write("HTTP/1.1 200 OK\\r\\nContent-Type: text/event-stream\\r\\n\\r\\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}\\r\\n\\r\\n");
+        assert_eq!(
+            listen_once(&fake, &t, &[], "s-1", &say, &Mutex::new(None)),
+            Listened::Ended
+        );
+        assert_eq!(
+            got.lock().unwrap().clone(),
+            [json!({"jsonrpc":"2.0","method":"notifications/tools/list_changed"})]
+        );
+        write("HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n{}");
+        assert_eq!(
+            listen_once(&fake, &t, &[], "s-1", &say, &Mutex::new(None)),
+            Listened::NoStream,
+            "not a stream: none offered"
+        );
+        // A stream that never ends: the bridge's end stops its curl at once.
+        std::fs::write(
+            &fake,
+            format!("#!/bin/sh\ncat > '{}'\necho $$ > '{}'\nprintf 'HTTP/1.1 200 OK\\r\\nContent-Type: text/event-stream\\r\\n\\r\\n'\nexec sleep 30\n", input.display(), dir.join("pid").display()),
+        )
+        .unwrap();
+        let current = Arc::new(Mutex::new(None));
+        let listener = {
+            let (fake, t, current) = (fake.clone(), t.clone(), Arc::clone(&current));
+            std::thread::spawn(move || {
+                listen_once(&fake, &t, &[], "s-1", &|_: &Value| {}, &current)
+            })
+        };
+        let started = std::time::Instant::now();
+        while current.lock().unwrap().is_none() {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "the listener never started"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        stop_listening(&current);
+        assert_eq!(listener.join().unwrap(), Listened::Ended);
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the quiet stream was stopped at once"
+        );
+        let pid = std::fs::read_to_string(dir.join("pid")).unwrap();
+        assert!(
+            !std::path::Path::new(&format!("/proc/{}", pid.trim())).exists()
+                || cfg!(not(target_os = "linux")),
+            "curl is gone"
+        );
+        write("HTTP/1.1 204 No Content\\r\\n\\r\\n");
+        end_session(&fake, &t, &[], "s-1");
+        let sent = std::fs::read_to_string(&input).unwrap();
+        assert!(
+            sent.contains("request = \"DELETE\"") && sent.contains("Mcp-Session-Id: s-1"),
+            "{sent}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The whole of one request through a stand-in for `curl` (Unix: a shell script) that records what it was given and answers.

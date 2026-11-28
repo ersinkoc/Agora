@@ -1,0 +1,1 @@
+- A shared MCP server at a URL behind the node's bridge can now send messages of its own to the agent (its event stream), and the bridge ends the server's session when it stops (ADR-0133).

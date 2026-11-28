@@ -102,5 +102,11 @@ stream, up to 8 MiB for the whole answer (a longer event stream is cut there and
 error with `share.bridge_failed` and the HTTP status (never a header), and holds the binding like the launcher (its own pid; it ends
 on the node's close or when its connection ends). Tests: `a_url_server_with_a_secret_header_goes_through_the_bridge_only_to_a_listed_origin`,
 the policy line, and the bridge's own (destinations, what reaches `curl` where, answers, and a whole request through a stand-in
-`curl`; review of ddab2c73 by agora-ac: the fixed `curl` and the cleared environment). Not built: the server's own event stream (GET) for messages it starts, and a session `DELETE` at the end. Threat-model T81.
+`curl`; review of ddab2c73 by agora-ac: the fixed `curl` and the cleared environment). The server's own event stream and the session's end: built (2026-11-29). Once the server names a session (`Mcp-Session-Id`), one
+listener GETs the stream (`Accept: text/event-stream`, the session, the item's headers on `curl`'s input as for a POST, the same pinned
+address and limits, 8 MiB per connection) and carries each message out; when it ends the bridge listens again after 1 s, doubling to 30 s;
+a server that answers 405, 404, 400, 501 or anything but an event stream offers none and is never asked again. When the bridge ends (the
+agent's tool closed its side and every request is answered, or the node said stop) a session it holds ends with a `DELETE` (its answer not
+looked at). Tests: `mcpbridge.rs` `the_listen_and_end_requests_carry_the_session_and_no_body`,
+`the_servers_own_stream_is_carried_or_left_and_the_session_ends_with_a_delete`. Threat-model T81.
 
