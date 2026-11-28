@@ -1,1 +1,0 @@
-- Settings → Shared with agents shares skills too (when to use it and the instructions); Claude Code agents get them at their next start, as a plugin folder the machine writes outside the project (ADR-0122).

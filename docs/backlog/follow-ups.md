@@ -138,6 +138,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- `crates/agora-tui/tests/history_replay.rs:166` `a_fresh_pane_holds_the_replayed_history_and_a_resize_refeed_does_not_repeat_it`: once on
+  CI macos (run 46143422617, ea6982e5, a web-only commit; 6e01c433's macos passed): after the resize to 60x7 the screen still lacked
+  "probe redrawn" (the redraw had not arrived when it was read). Prove whether the test reads before the refeed lands before widening
+  any wait.
+
 - `control::a_prompt_never_given_to_a_full_adapter_input_is_taken_back` (tests/control.rs:2721, "the adapter's input never filled"): 1 in
   1 full `agora-node` run on blackview on 2026-11-28 (the shared checkout's audit changes on 6e01c433+), 3 of 3 alone; the setup's
   5 s wait for the adapter's input to fill likely loses to a loaded machine.

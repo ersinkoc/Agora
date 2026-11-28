@@ -6,6 +6,45 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.44
+
+- Pairing now works when the hub is started with a `--name` that ends in a dot (ADR-0065).
+- A shared MCP server URL with no host is now refused when an item is published (ADR-0122).
+- A plugin that keeps taking the keyboard while you are not using it is stopped, so the safe-mode key always reaches the window; the first click into a plugin now gives it the keyboard at once.
+- An agent can be given a name of your own from the agent list: the pencil beside its row (or F2) turns the name into a field. The name is kept in this browser.
+- Idle agents can take tasks on a Review-enabled shared board (ADR-0131): the owner turns it on per project on its board card,
+  chooses the machines and agent kinds, and offers tasks one by one from the Backlog; an idle agent then calls `task_take_next` and gets
+  the next offered task, one at a time, and the card says an idle agent took it. A machine offers the tool to its agents only with
+  `mesh.take_next = true` in its policy, and never to an agent that acts without asking.
+- The owner can choose, on a Review-enabled project's board card, a channel where accepted tasks are posted; the hub keeps a notice
+  for each accepted report (30 days, 50 per channel) and they show as rows in Team chat (ADR-0130).
+- The window no longer offers "Give to an agent" for a machine whose Agora cannot take tasks; it knows from the hub before you try (ADR-0132).
+- A shared MCP server that needs a secret can start again within the same agent run (after a crash or a reconnect), one at a time and at most six times a minute; it is closed when its item is removed or changed (ADR-0133).
+- Each machine's card shows its CPU, memory and every disk, and a disk running low (under 10 % or 5 GB free, critical under 3 GB) leads Home's "Needs you" and is counted on My machines; Linux, Windows and macOS machines report them (ADR-0136).
+- Settings → Shared with agents shares skills too (when to use it and the instructions); Claude Code agents get them at their next start, as a plugin folder the machine writes outside the project (ADR-0122).
+- An agent's pane says which servers shared with agents it was started with ("2 shared", the names in its tooltip); a change reaches it at its next start.
+- Agents can tell you their app is running: the mesh tool `preview_suggest` (a port and a short note) shows a card in the Preview pane
+  with an Open button. It never opens anything by itself (ADR-0088).
+- Sound settings changed in one window apply in the others at once, and a waiting sound for an agent the window no longer knows is not played.
+- A sound or notification still waiting for its gap is dropped when the window stops knowing the fleet (signed out, another hub), instead of playing afterwards.
+- Clones whose remote spells the `.git` suffix in capitals (`Repo.GIT`) no longer appear as a separate project on
+  GitHub, GitLab, Bitbucket or Codeberg; the suffix is dropped like lowercase `.git` there, and older project ids with that
+  spelling fold to the same board.
+- A theme removed on another device no longer comes back when the saved list has more than 400 earlier removal marks (ADR-0113)
+- `agora node trust --from-hub` run where nobody can answer (a script, Claude Code's `!`) now prints the ready command that trusts
+  exactly the devices it listed, to run after comparing their fingerprints. The web window no longer logs a Content-Security-Policy
+  error at every load (a probe for WebAssembly in a bundled library is gone; the page policy is unchanged).
+- A shared MCP server whose environment needs a secret is now given to agents on machines that allow it: list the secret in the
+  machine's policy (`share.secrets = DOCS_TOKEN`) and store it there (`agora node secret set DOCS_TOKEN`). The machine fills it in only
+  when the server starts, through its own launcher, and never writes it to a file (ADR-0122 Amendment A).
+- `install.sh` (Linux, macOS) and `install.ps1` (Windows) install the newest release in one line: they check its checksum and release
+  signature, install it for your user, add it to PATH, pin the release key for `agora update`, and on a machine already set up
+  offer to start Agora at login.
+- A **Map** pane draws the fleet live: the hub, your machines around it, each machine's agents and the helpers they started; messages
+  between agents travel along the lines as they are sent. Click an agent to open it, a machine to see its page (ADR-0129).
+  Tasks given to agents and handoffs delivered to them move on the map too, as small cards from the hub.
+- Pick from 30 included themes across the web, desktop and terminal clients. Ten new starter themes add five light and five dark palettes (ADR-0113).
+
 ## 0.3.43
 
 - A **Preview** pane shows an agent's local web app from any of your machines in the window, on an origin of its own: open the port it

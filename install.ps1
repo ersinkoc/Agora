@@ -1,7 +1,7 @@
 # Installs the newest Agora release for this user on Windows, checked before anything changes:
 #
 #   irm https://raw.githubusercontent.com/ersinkoc/Agora/main/install.ps1 | iex
-#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/ersinkoc/Agora/main/install.ps1))) -Version 0.3.43 -Service
+#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/ersinkoc/Agora/main/install.ps1))) -Version 0.3.44 -Service
 #
 # - Downloads the program for Windows from the release, with its `.sha256` and `.sig`, and checks both: the checksum, and the
 #   signature against the release key below (`ssh-keygen -Y verify` from Windows' OpenSSH client, the same check `agora update` makes).

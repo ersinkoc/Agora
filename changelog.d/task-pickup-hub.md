@@ -1,1 +1,0 @@
-- An idle agent can take the next task the project's owner marked on a shared board with Review (ADR-0131): the hub keeps the owner's settings and marks and answers `task_take_next`; a machine offers the tool to its agents only with `mesh.take_next = true` in its policy. The window's controls come in a later step.

@@ -2,7 +2,7 @@
 # Installs the newest Agora release for this user on Linux or macOS, checked before anything changes:
 #
 #   curl -fsSL https://raw.githubusercontent.com/ersinkoc/Agora/main/install.sh | sh
-#   curl -fsSL https://raw.githubusercontent.com/ersinkoc/Agora/main/install.sh | sh -s -- --version 0.3.43 --service
+#   curl -fsSL https://raw.githubusercontent.com/ersinkoc/Agora/main/install.sh | sh -s -- --version 0.3.44 --service
 #
 # - Downloads the program for this system from the release, with its `.sha256` and `.sig`, and checks both: the checksum, and the
 #   signature against the release key below (`ssh-keygen -Y verify`, the same check `agora update` makes).
