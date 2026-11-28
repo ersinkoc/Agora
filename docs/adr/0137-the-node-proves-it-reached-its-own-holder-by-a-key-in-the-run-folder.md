@@ -1,6 +1,7 @@
 # 0137. The node proves it reached its own holder by a key in the run folder
-Status: Proposed
+Status: Accepted
 Date: 2026-11-28
+Accepted: 2026-11-28 (maintainer approval in chat, as proposed; a version-1/2 holder is still taken up on Unix for one release).
 
 ## Context
 
