@@ -82,6 +82,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `scripts/e2e-plugin-gesture.mjs` and `scripts/e2e-plugin-actions.mjs` once in the desktop app's own webviews (WKWebView on macOS,
   WebView2 on Windows, WebKitGTK on Linux), not only in Playwright's builds (agora-ac's review of 7b0292c4).
 
+- Holder link v1/v2 on Unix (ADR-0137 decision 3): a v3 node still takes an older holder, until the release that drops the fallback.
+  Holders can live for a long time: mac's holder from the 0.3.40 era is still running (agora-ac, 2026-11-28). After the drop, the node
+  refuses such a holder, and its agents are lost unless the node first moves onto a new holder. So the release that drops v1/v2 needs
+  both:
+  - a release note telling people to restart each node onto the new holder before updating (`agora down --agents`, then up);
+  - a `doctor` check that names a running holder older than v3.
+
 ## Windows (**win**)
 
 - **Shared skill file names Windows reserves** (ADR-0122 step 5): `valid_skill_path` allows a part like `nul` or `con.md`; on a Windows
