@@ -1276,6 +1276,14 @@ pub fn always_by_policy(policy: SkipPermissions, confinement: Confinement) -> bo
 }
 
 impl AdapterEntry {
+    /// [`RichState::forget`] for this entry, and the prompt held for its settle (P2-16, [`TURN_SETTLE`]) with it: none of them goes to a
+    /// restarted process. Their tags, for the notice.
+    fn forget_turns(&mut self) -> Vec<u64> {
+        let mut dropped = self.rich.forget();
+        dropped.extend(self.settling.take().map(|(next, _)| next.0.tag));
+        dropped
+    }
+
     /// ADR-0101: the adapter declared `approval_scopes`: its requests' `scopes` are read, and it never answers a single Allow with a
     /// remembered option.
     fn strict_scopes(&self) -> bool {
@@ -1361,7 +1369,16 @@ struct AdapterEntry {
     /// P2-16 (security review of #1244, F1): set when the node stops this run for what it has in use, before its process is ended, so
     /// a prompt call cut off by that end is answered with the refusal (`agent.option_forbidden`), not as a failure.
     refusal: Arc<std::sync::OnceLock<SkipVerdict>>,
+    /// P2-16: the queued prompt that became due when a turn ended, held until [`TURN_SETTLE`] has passed, so a report the agent sent in
+    /// the same burst as the turn's end (the mode it switched to) is judged first even when it is read by a later tick.
+    settling: Option<(Next, Instant)>,
 }
+
+/// P2-16: how long a queued prompt waits after the turn that frees it ends. An adapter writes a turn's end and a report of what it now
+/// has in use one line after the other, and the node may read them in two ticks (a pipe hands them over apart); the prompt goes out only
+/// after the reports of at least one more tick were judged. A report sent later than this is judged after the prompt went, as any report
+/// is judged when it comes.
+const TURN_SETTLE: Duration = Duration::from_millis(150);
 
 /// ADR-0094: how often a plain terminal's foreground program is looked at.
 const FOREGROUND_EVERY: Duration = Duration::from_secs(2);
@@ -2761,6 +2778,7 @@ impl Supervisor {
                     awaiting,
                     verdict: None,
                     refusal: Arc::default(),
+                    settling: None,
                 },
             );
         } else {
@@ -3092,6 +3110,7 @@ impl Supervisor {
                 awaiting,
                 verdict: None,
                 refusal: Arc::default(),
+                settling: None,
             },
         );
         self.publish_run(&id);
@@ -3247,7 +3266,12 @@ impl Supervisor {
                         // out when it ends, one per end.
                         if e.capabilities.iter().any(|c| c == "turns") {
                             if let Some(next) = e.rich.observe(state, now).filter(|_| !letting_go) {
-                                sends.push((id.clone(), next));
+                                // P2-16: held for TURN_SETTLE, so what the agent reports in the same burst is judged first.
+                                if let Some((earlier, _)) =
+                                    e.settling.replace((next, now + TURN_SETTLE))
+                                {
+                                    sends.push((id.clone(), earlier));
+                                }
                             }
                         }
                         apply_state(
@@ -3313,7 +3337,7 @@ impl Supervisor {
                     AdapterEvent::Exited => {
                         e.running = false;
                         e.options = SessionOptions::default();
-                        let dropped = e.rich.forget();
+                        let dropped = e.forget_turns();
                         if !dropped.is_empty() {
                             events.push(SupervisorEvent::PromptsDropped {
                                 agent: id.clone(),
@@ -3398,6 +3422,31 @@ impl Supervisor {
         }
         for id in ended {
             self.notify_run(&id, "", None);
+        }
+        // P2-16: a held prompt goes once its settle has passed, after this tick's reports were judged; one whose agent was refused, stopped
+        // or ended meanwhile goes to the check below and is dropped there.
+        // Never sent while the node lets go of its agents (`letting_go`): a held prompt then ends as not sent, with its notice, as it
+        // would otherwise belong to no queue.
+        if letting_go {
+            for (id, e) in &mut self.adapters {
+                if let Some((next, _)) = e.settling.take() {
+                    events.push(SupervisorEvent::PromptsDropped {
+                        agent: id.clone(),
+                        tags: vec![next.0.tag],
+                    });
+                }
+            }
+        }
+        for (id, e) in self.adapters.iter_mut().filter(|_| !letting_go) {
+            let due = e
+                .settling
+                .as_ref()
+                .is_some_and(|(_, at)| now >= *at || !e.running || e.adapter.is_none());
+            if due {
+                if let Some((next, _)) = e.settling.take() {
+                    sends.push((id.clone(), next));
+                }
+            }
         }
         // The prompts due this tick, to agents still running; one whose agent was stopped or ended meanwhile is dropped (its entry
         // leaves with a notice), never sent.
@@ -3495,7 +3544,7 @@ impl Supervisor {
                 // What the old process reported does not carry over: a mode that skips permissions is checked against what the new
                 // one reports.
                 e.options = SessionOptions::default();
-                e.rich.forget();
+                e.forget_turns();
                 e.running = true;
                 e.agent.process_restarted();
                 e.state_reported = false;
@@ -3706,7 +3755,19 @@ impl Supervisor {
         let now = Instant::now();
         self.adapters
             .get_mut(id)
-            .map(|e| e.rich.cancelled(generation, now, drop_queue))
+            .map(|e| {
+                let current = generation == e.rich.generation;
+                let mut dropped = e.rich.cancelled(generation, now, drop_queue);
+                // P2-16: a prompt held for its settle (TURN_SETTLE) is the turn this cancel stops, and nothing of it reached the adapter:
+                // it never goes, and the turn is free at once.
+                if current {
+                    if let Some((next, _)) = e.settling.take() {
+                        dropped.insert(0, next.0.tag);
+                        e.rich.turn = Turn::Idle;
+                    }
+                }
+                dropped
+            })
             .unwrap_or_default()
     }
 
@@ -4833,7 +4894,7 @@ impl Supervisor {
                 &mut events,
             );
             // ADR-0090: the prompts that waited for its turn will never be sent.
-            let dropped = e.rich.forget();
+            let dropped = e.forget_turns();
             if !dropped.is_empty() {
                 events.push(SupervisorEvent::PromptsDropped {
                     agent: id.clone(),
@@ -4925,6 +4986,7 @@ impl Supervisor {
                     awaiting: (false, false),
                     verdict: None,
                     refusal: Arc::default(),
+                    settling: None,
                 },
             );
             return Ok(());
@@ -5884,7 +5946,7 @@ fn refuse_skipping(
             });
     }
     e.options = SessionOptions::default();
-    let dropped = e.rich.forget();
+    let dropped = e.forget_turns();
     apply_state(
         &mut e.agent,
         &mut e.state_reported,
@@ -7642,6 +7704,76 @@ mod adapter_option_tests {
                 Ok(_) => panic!("an entry without an adapter process was called"),
             }
         }
+    }
+
+    /// P2-16 (TURN_SETTLE, review of e24b873f): a prompt held for its settle is the turn: a cancel of that turn drops it unsent (with or
+    /// without the queue) and frees the turn, a cancel of an older turn leaves it, and a node letting go of its agents ends it as not
+    /// sent, with its notice, rather than losing it.
+    #[test]
+    fn a_prompt_held_for_its_settle_is_dropped_by_a_cancel_and_when_the_node_lets_go() {
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        sup.register(
+            Manifest::parse(
+                "kind = \"acp\"\ndisplay_name = \"A\"\nversion = \"1\"\nmin_engine = 1\n[structured]\nacp = { argv = [\"opencode\", \"acp\"] }\n",
+            )
+            .unwrap(),
+        );
+        let id = AgentId::new("agent-1");
+        sup.restore(Restore {
+            id: id.clone(),
+            kind: "acp".into(),
+            project: agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap(),
+            folder: std::env::temp_dir(),
+            directory: true,
+            branch: String::new(),
+            session: None,
+            carry_on: false,
+            private_config: None,
+        })
+        .unwrap();
+        let hold = |sup: &mut Supervisor, tag: u64| {
+            let e = sup.adapters.get_mut(&id).unwrap();
+            e.running = true;
+            e.rich.busy(Instant::now(), false);
+            let generation = e.rich.generation;
+            e.settling = Some((
+                (
+                    Queued {
+                        text: "next".into(),
+                        tag,
+                    },
+                    generation,
+                ),
+                Instant::now() + TURN_SETTLE,
+            ));
+            generation
+        };
+        let generation = hold(&mut sup, 7);
+        assert!(sup
+            .adapter_turn_cancelled(&id, generation - 1, true)
+            .is_empty());
+        assert!(
+            sup.adapters[&id].settling.is_some(),
+            "an older turn's cancel"
+        );
+        assert_eq!(sup.adapter_turn_cancelled(&id, generation, false), vec![7]);
+        assert!(sup.adapters[&id].settling.is_none());
+        assert!(matches!(sup.adapters[&id].rich.turn, Turn::Idle));
+        let generation = hold(&mut sup, 8);
+        assert_eq!(sup.adapter_turn_cancelled(&id, generation, true), vec![8]);
+        hold(&mut sup, 9);
+        let mut events = Vec::new();
+        sup.poll_adapters(Instant::now(), &mut events, true);
+        assert!(sup.adapters[&id].settling.is_none());
+        assert!(
+            events.iter().any(|e| matches!(e, SupervisorEvent::PromptsDropped { agent, tags } if agent == &id && tags == &[9])),
+            "{events:?}"
+        );
     }
 
     /// ADR-0101, Codex review of PR #1007: a result about the agent's process is applied only to the run the call was made to: a

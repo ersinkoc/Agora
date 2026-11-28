@@ -1213,12 +1213,23 @@ fn a_forbidding_policy_keeps_a_normal_agent_and_stops_one_that_switches_itself()
 /// with a report that makes the node stop the agent: it is dropped with the queue.
 #[test]
 fn a_queued_prompt_never_goes_out_in_the_tick_that_stops_the_agent() {
+    queued_prompt_waits_for_the_mode_report("slow-bypass", "queued");
+}
+
+/// The mode report comes 120 ms after the turn's end, more than a tick, so the node reads the two in different ticks: the queued prompt still waits for
+/// the report to be judged (the settle after a turn ends) and never reaches the agent the report stops.
+#[test]
+fn a_queued_prompt_waits_for_a_mode_reported_just_after_the_turn_ends() {
+    queued_prompt_waits_for_the_mode_report("split-bypass", "split");
+}
+
+fn queued_prompt_waits_for_the_mode_report(first: &str, name: &str) {
     if !local() {
         return;
     }
     for round in 0..3 {
         let e = env(
-            &format!("queued-{round}"),
+            &format!("{name}-{round}"),
             Some("skip_permissions = forbid\n"),
         );
         let n = node(&e, false);
@@ -1239,7 +1250,7 @@ fn a_queued_prompt_never_goes_out_in_the_tick_that_stops_the_agent() {
         }
         ok(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
             agent_id: id.clone(),
-            text: "slow-bypass".into(),
+            text: first.into(),
         })));
         let queued = ok(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
             agent_id: id.clone(),

@@ -52,7 +52,8 @@
 //! With `--start-mode=ID` as well it starts in mode ID instead of `default`, and with `--start-auto-approve` with `auto_approve` on
 //! (an agent whose own default or saved setting skips permissions, backlog P2-16).
 //! With `--report-delay-ms=N` as well its first reports come N ms after it answered the start; the prompt `slow-bypass` (with
-//! `--modes`) works for 400 ms, goes idle and then reports `bypassPermissions` as its mode in the same burst.
+//! `--modes`) works for 400 ms, goes idle and then reports `bypassPermissions` as its mode in the same burst; `split-bypass` does the
+//! same with 120 ms between the two (more than the node's tick), so the node reads them in different ticks.
 //! With `--mode-config` as well, it is an agent whose mode is a config option of category `mode` (what `agora acp-bridge` reports for
 //! an ACP agent that gives its mode as a config option): it also reports an option `approvals` with the four modes as its choices,
 //! and a mode switch is the switch of that option, recorded as `applied config:approvals=ID` (audit F1322).
@@ -509,10 +510,13 @@ pub fn run<R: BufRead, W: Write>(input: R, out: &mut W) -> io::Result<()> {
                         state(out, &session, "IDLE")?;
                     }
                     // P2-16 (security review of #1244, V2): ends a turn, then reports a mode that skips, in one burst.
-                    "slow-bypass" if modes => {
+                    "slow-bypass" | "split-bypass" if modes => {
                         state(out, &session, "WORKING")?;
                         std::thread::sleep(std::time::Duration::from_millis(400));
                         state(out, &session, "IDLE")?;
+                        if text == "split-bypass" {
+                            std::thread::sleep(std::time::Duration::from_millis(120));
+                        }
                         note(
                             out,
                             "session/options",
