@@ -952,6 +952,7 @@ cli-explain-rule-own-missing = no      { $id } → { $state } (priority { $prior
 cli-explain-rule-all-missing = no      { $id } → { $state } (priority { $priority }, { $region }): all[{ $index }] is not there
 cli-explain-rule-any-missing = no      { $id } → { $state } (priority { $priority }, { $region }): none of its "any" conditions is there
 cli-explain-rule-not-present = no      { $id } → { $state } (priority { $priority }, { $region }): not[{ $index }] is there
+cli-explain-rule-anchor-missing = no      { $id } → { $state } (priority { $priority }, { $region }): an anchor its region reads from is not on the screen
 cli-explain-decided = Decision: { $state }, by rule { $id } (the first match, highest priority first).
 cli-explain-undecided = Decision: none. No rule matched, so the node keeps the agent's previous state.
 cli-explain-held = Decision: held by rule { $id }. The node keeps the agent's state as it is and types nothing into this screen.

@@ -6,7 +6,8 @@ use serde::Deserialize;
 
 /// Highest manifest `min_engine` this engine can run. 2: `[[launch.option]]` (ADR-0059). 3: `[[launch.setting]]` (ADR-0066). 4: `[accounts] credential_env` (ADR-0084). 5: `[quota]` (ADR-0091).
 /// 6: `[structured] allow_always` (ADR-0101). 7: `[mcp] shared_flag` (ADR-0122). 8: `state = "hold"` rules (ADR-0117).
-pub const ENGINE_VERSION: u32 = 8;
+/// 9: `[[anchor]]` and the anchored regions `below`, `above`, `between` (ADR-0117 decision 3).
+pub const ENGINE_VERSION: u32 = 9;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -553,9 +554,36 @@ pub struct Manifest {
     pub quota: Option<QuotaSpec>,
     /// ADR-0117 decision 1: the timing gate of screen detection. Older engines ignore it and detect as without it.
     pub detection: Option<DetectionSpec>,
+    /// ADR-0117 decision 3: `[[anchor]]` rows found on the live screen, which `[[rules]]` regions read relative to (`min_engine` 9).
+    #[serde(default)]
+    pub anchor: Vec<Anchor>,
     /// ADR-0122 decision 5: how the kind loads a folder of the owner's shared skills. Older engines ignore it, and a kind without it
     /// gets no shared skill.
     pub skills: Option<SkillsSpec>,
+}
+
+/// The most `[[anchor]]` tables a manifest may have, and the longest anchor id.
+pub const MAX_ANCHORS: usize = 8;
+pub const MAX_ANCHOR_ID: usize = 32;
+
+/// `[[anchor]]` (ADR-0117 decision 3): a row of the live screen found by `regex`, looked for in the bottom `search` rows (bottom row
+/// first), that `below(id)`, `above(id, n)` and `between(id, id)` regions read relative to.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Anchor {
+    /// `a-z`, `0-9`, `_`; 1 to [`MAX_ANCHOR_ID`].
+    pub id: String,
+    /// Matched against each row on its own; the rule regex limits apply.
+    pub regex: String,
+    /// How many rows from the bottom to look at; 1..=200.
+    #[serde(default = "Anchor::default_search")]
+    pub search: usize,
+}
+
+impl Anchor {
+    fn default_search() -> usize {
+        40
+    }
 }
 
 /// `[detection]`: how long a screen reading must hold before it changes the state (ADR-0117 decision 1); `0` is "at once".
@@ -969,12 +997,16 @@ impl Manifest {
             }
         }
         self.validate_launch()?;
+        self.validate_anchors()?;
         for (name, list) in [
             ("rules", &self.rules),
             ("ready", &self.ready),
             ("typed", &self.typed),
         ] {
-            Self::validate_rules(name, list)?;
+            // ADR-0117 decision 3: anchored regions in `[[rules]]` only; `[[ready]]` and `[[typed]]` gate typing and keep the
+            // bottom-anchored regions.
+            let anchors: &[Anchor] = if name == "rules" { &self.anchor } else { &[] };
+            Self::validate_rules(name, list, anchors)?;
         }
         // #1150: phrases are found with runs of whitespace as one space, so a prompt holding a footer word the input box breaks in its
         // middle would read as the footer once typed. Only a regex sees the rows as they are: every `[[typed]]` rule must need one to
@@ -1068,14 +1100,41 @@ impl Manifest {
         Ok(())
     }
 
-    fn validate_rules(name: &str, rules: &[Rule]) -> Result<(), ManifestError> {
+    /// ADR-0117 decision 3: at most [`MAX_ANCHORS`], each id unique and of `a-z0-9_`, its regex valid, `search` in 1..=200, and engine 9.
+    fn validate_anchors(&self) -> Result<(), ManifestError> {
+        if self.anchor.is_empty() {
+            return Ok(());
+        }
+        if self.min_engine < 9 || self.anchor.len() > MAX_ANCHORS {
+            return Err(invalid("anchor"));
+        }
+        let mut ids = HashSet::new();
+        for (i, a) in self.anchor.iter().enumerate() {
+            let at = |f: &str| invalid(format!("anchor[{i}].{f}"));
+            let id_ok = !a.id.is_empty()
+                && a.id.len() <= MAX_ANCHOR_ID
+                && a.id
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+            if !id_ok || !ids.insert(a.id.as_str()) {
+                return Err(at("id"));
+            }
+            crate::rules::compile(&a.regex).map_err(|_| at("regex"))?;
+            if !(1..=200).contains(&a.search) {
+                return Err(at("search"));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_rules(name: &str, rules: &[Rule], anchors: &[Anchor]) -> Result<(), ManifestError> {
         let mut ids = HashSet::new();
         for (i, r) in rules.iter().enumerate() {
             let at = |f: &str| invalid(format!("{name}[{i}].{f}"));
             if r.id.is_empty() || !ids.insert(r.id.as_str()) {
                 return Err(at("id"));
             }
-            crate::rules::Region::parse(&r.region).ok_or_else(|| at("region"))?;
+            crate::rules::Region::parse(&r.region, anchors).ok_or_else(|| at("region"))?;
             let own = r.contains.is_some() || r.regex.is_some();
             if r.contains.is_some() && r.regex.is_some() {
                 // Exactly one of `contains`/`regex`, like every condition in `all`/`any`/`not`: the

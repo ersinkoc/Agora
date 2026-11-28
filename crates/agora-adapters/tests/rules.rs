@@ -489,7 +489,7 @@ contains = "ready"
     let regions: Vec<&Region> = why.regions.iter().map(|(r, _)| r).collect();
     assert_eq!(regions.len(), 2, "each region read once: {regions:?}");
     assert_eq!(why.regions[1].1, "busy done");
-    assert_eq!(why.regions[0].0.name(), "bottom_lines(4)");
+    assert_eq!(why.regions[0].0.name(&why.anchors), "bottom_lines(4)");
 }
 
 /// ADR-0117 decision 2: a hold rule that matches first stops detection there (the state stays as it is), even when a lower rule would
@@ -537,4 +537,124 @@ fn a_hold_rule_stops_detection_below_every_blocked_rule() {
     // Hold is not allowed where a prompt is typed.
     let ready = format!("{}[[ready]]\nid = \"r\"\nstate = \"hold\"\npriority = 1\nregion = \"bottom_lines(1)\"\ncontains = \"> \"\n", manifest(8, 850));
     assert!(Manifest::parse(&ready).is_err());
+}
+
+const ANCHORED: &str = "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 9\n[process]\nlaunch = [\"k\"]\n\
+[[anchor]]\nid = \"box_top\"\nregex = '^╭─'\n\
+[[anchor]]\nid = \"box_bottom\"\nregex = '^╰─'\n\
+[[rules]]\nid = \"permission_in_box\"\nstate = \"blocked\"\npriority = 900\nregion = \"between(box_top, box_bottom)\"\ncontains = \"Do you want\"\n\
+[[rules]]\nid = \"footer_busy\"\nstate = \"working\"\npriority = 800\nregion = \"below(box_bottom)\"\ncontains = \"esc to interrupt\"\n\
+[[rules]]\nid = \"answered_above\"\nstate = \"idle\"\npriority = 700\nregion = \"above(box_top, 2)\"\ncontains = \"Do you want\"\n\
+[[rules]]\nid = \"empty_box\"\nstate = \"idle\"\npriority = 600\nregion = \"between(box_top, box_bottom)\"\nregex = '^│ > *│?$'\n";
+
+#[test]
+fn anchored_regions_read_relative_to_rows_found_on_the_live_screen() {
+    let m = Manifest::parse(ANCHORED).unwrap();
+    let d = Detector::new(&m);
+    let state = |bytes: &[u8]| d.detect(&term_with(bytes)).map(|x| (x.state, x.rule_id));
+    // A question inside the box: blocked.
+    assert_eq!(
+        state("╭──────╮\r\n│ Do you want to run it? │\r\n╰──────╯".as_bytes()),
+        Some((AgentState::Blocked, "permission_in_box".into()))
+    );
+    // The same question answered and left above an empty box: not blocked (a bottom-only region would read it as blocked).
+    let answered = "Do you want to run it? yes\r\n╭──────╮\r\n│ > │\r\n╰──────╯";
+    assert_eq!(
+        state(answered.as_bytes()),
+        Some((AgentState::Idle, "answered_above".into()))
+    );
+    // The footer under the box: working.
+    assert_eq!(
+        state("╭──────╮\r\n│ > │\r\n╰──────╯\r\n  esc to interrupt".as_bytes()),
+        Some((AgentState::Working, "footer_busy".into()))
+    );
+    // `between` uses the lowest bottom border and the lowest top border above it: an old box higher up is not read.
+    let two = "╭─╮\r\n│ Do you want x │\r\n╰─╯\r\nlater output\r\n╭─╮\r\n│ > │\r\n╰─╯";
+    assert_eq!(
+        state(two.as_bytes()),
+        Some((AgentState::Idle, "empty_box".into()))
+    );
+    // No box on the screen: every anchored region is absent, so no rule matches, even a regex that matches empty text.
+    assert_eq!(state(b"plain output\r\nDo you want it?"), None);
+    let why = d.explain(&term_with(b"plain output"));
+    assert!(why
+        .checks
+        .iter()
+        .all(|c| c.outcome == agora_adapters::RuleOutcome::AnchorMissing));
+    assert_eq!(why.anchors, ["box_top", "box_bottom"]);
+    assert_eq!(
+        why.checks[0].region.name(&why.anchors),
+        "between(box_top, box_bottom)"
+    );
+    // `above(a, n)` is `n` non-empty rows, however many blank rows lie between them and the anchor (beyond the snapshot too).
+    let gap = format!(
+        "Do you want to run it? yes\r\n{}╭──────╮\r\n│ > │\r\n╰──────╯",
+        "\r\n".repeat(12)
+    );
+    assert_eq!(
+        state(gap.as_bytes()),
+        Some((AgentState::Idle, "answered_above".into()))
+    );
+    // Both anchors with `search = 4`: the snapshot is 6 rows, and the question 15 rows up is still read.
+    let tight = ANCHORED
+        .replace("regex = '^╭─'\n", "regex = '^╭─'\nsearch = 4\n")
+        .replace("regex = '^╰─'\n", "regex = '^╰─'\nsearch = 4\n");
+    let dt = Detector::new(&Manifest::parse(&tight).unwrap());
+    assert_eq!(
+        dt.detect(&term_with(gap.as_bytes())).map(|x| x.rule_id),
+        Some("answered_above".into())
+    );
+    // An anchor is looked for only in its bottom `search` rows: the box scrolled up out of a `search = 3` window is not found.
+    let narrow = ANCHORED.replace("regex = '^╰─'\n", "regex = '^╰─'\nsearch = 3\n");
+    let dn = Detector::new(&Manifest::parse(&narrow).unwrap());
+    let scrolled = "╭─╮\r\n│ Do you want x │\r\n╰─╯\r\none\r\ntwo\r\nthree";
+    assert_eq!(dn.detect(&term_with(scrolled.as_bytes())), None);
+}
+
+#[test]
+fn anchors_are_bounded_named_once_and_only_for_rules() {
+    let ok = |m: &str| Manifest::parse(m).is_ok();
+    assert!(ok(ANCHORED));
+    assert!(
+        !ok(&ANCHORED.replace("min_engine = 9", "min_engine = 8")),
+        "needs engine 9"
+    );
+    assert!(
+        !ok(&ANCHORED.replace("between(box_top, box_bottom)", "between(box_top, nowhere)")),
+        "unknown anchor"
+    );
+    assert!(
+        !ok(&ANCHORED.replace("id = \"box_bottom\"", "id = \"box_top\"")),
+        "duplicate id"
+    );
+    assert!(
+        !ok(&ANCHORED.replace("id = \"box_bottom\"", "id = \"Box-Bottom\"")),
+        "id charset"
+    );
+    assert!(
+        !ok(&ANCHORED.replace("regex = '^╰─'", "regex = '(('")),
+        "regex compiles"
+    );
+    assert!(
+        !ok(&ANCHORED.replace("regex = '^╰─'\n", "regex = '^╰─'\nsearch = 201\n")),
+        "search 1..=200"
+    );
+    assert!(
+        !ok(&ANCHORED.replace("regex = '^╰─'\n", "regex = '^╰─'\nsearch = 0\n")),
+        "search 1..=200"
+    );
+    assert!(
+        !ok(&ANCHORED.replace("above(box_top, 2)", "above(box_top, 201)")),
+        "above n 1..=200"
+    );
+    assert!(
+        !ok(&ANCHORED.replace("below(box_bottom)", "below(box_bottom, box_top)")),
+        "below takes one anchor"
+    );
+    let nine: String = (0..9)
+        .map(|i| format!("[[anchor]]\nid = \"a{i}\"\nregex = 'x'\n"))
+        .collect();
+    assert!(!ok(&format!("{ANCHORED}{nine}")), "at most 8 anchors");
+    let ready = format!("{ANCHORED}[[ready]]\nid = \"r\"\nstate = \"idle\"\npriority = 1\nregion = \"below(box_bottom)\"\ncontains = \"> \"\n");
+    assert!(!ok(&ready), "not in [[ready]]");
 }

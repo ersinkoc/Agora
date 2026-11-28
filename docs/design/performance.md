@@ -89,6 +89,13 @@ Release build, Linux development machine, 300 ticks:
 This is the baseline every later ADR-0117 step (the timing gate, hold rules, anchored regions and their per-tick row snapshot)
 reports against.
 
+ADR-0117 step 4 (anchored regions and the per-check row snapshot), same machine and build, 300 ticks: tick p50 854 µs (max 1.40 ms),
+one terminal p50 18.8 µs (max 97.7 µs); the new third figure, one terminal's detection by a four-rule anchored manifest
+(`bench/src/detection.rs` `ANCHORED`) on the same screens, p50 19.2 µs (max 68.6 µs). At the largest bounds a manifest may set (both
+anchors `search = 200`, `above(box_top, 200)`) it is p50 19.5 µs (max 63.8 µs): the snapshot never holds more rows than the screen
+has, so one check reads each row of the live screen at most once, as `bottom_non_empty_lines` already does; `above` reads further
+rows only while blank rows keep it short of its `n`.
+
 ### Hub cold start against history size (architecture review R4, 2026-11-14)
 
 The hub rebuilds its view by replaying its whole event log at start (`View::rebuild`), so its cold start grows with history. Measured

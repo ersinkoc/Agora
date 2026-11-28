@@ -935,6 +935,7 @@ cli-explain-rule-own-missing = hayır   { $id } → { $state } (öncelik { $prio
 cli-explain-rule-all-missing = hayır   { $id } → { $state } (öncelik { $priority }, { $region }): all[{ $index }] ekranda yok
 cli-explain-rule-any-missing = hayır   { $id } → { $state } (öncelik { $priority }, { $region }): "any" koşullarının hiçbiri ekranda yok
 cli-explain-rule-not-present = hayır   { $id } → { $state } (öncelik { $priority }, { $region }): not[{ $index }] ekranda var
+cli-explain-rule-anchor-missing = hayır   { $id } → { $state } (öncelik { $priority }, { $region }): bölgesinin dayandığı çapa ekranda yok
 cli-explain-decided = Karar: { $state }, { $id } kuralıyla (en yüksek öncelikten başlayarak ilk eşleşen).
 cli-explain-undecided = Karar: yok. Hiçbir kural eşleşmedi; node ajanın önceki durumunu korur.
 cli-explain-held = Karar: { $id } kuralı durumu koruyor. Node ajanın durumunu olduğu gibi bırakır ve bu ekrana bir şey yazmaz.

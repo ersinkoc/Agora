@@ -142,7 +142,7 @@ pub(crate) fn render(
     for (region, text) in &why.regions {
         out.push(say.text(
             key!("cli-explain-region"),
-            &[("region", region.name().into())],
+            &[("region", region.name(&why.anchors).into())],
         ));
         let lines: Vec<&str> = text.lines().collect();
         if lines.iter().all(|l| l.trim().is_empty()) {
@@ -173,6 +173,7 @@ pub(crate) fn render(
             RuleOutcome::AllMissing(i) => (key!("cli-explain-rule-all-missing"), Some(i)),
             RuleOutcome::AnyMissing => (key!("cli-explain-rule-any-missing"), None),
             RuleOutcome::NotPresent(i) => (key!("cli-explain-rule-not-present"), Some(i)),
+            RuleOutcome::AnchorMissing => (key!("cli-explain-rule-anchor-missing"), None),
         };
         let mut args = vec![
             ("id", diagnostic_inline(&c.id).into()),
@@ -181,7 +182,7 @@ pub(crate) fn render(
                 if c.hold { "hold" } else { state_name(c.state) }.into(),
             ),
             ("priority", i64::from(c.priority).into()),
-            ("region", c.region.name().into()),
+            ("region", c.region.name(&why.anchors).into()),
         ];
         if let Some(i) = index {
             args.push(("index", (i as i64).into()));
@@ -399,6 +400,29 @@ mod tests {
     }
 
     #[test]
+    fn an_anchored_region_is_named_by_its_anchors_and_a_missing_anchor_is_said() {
+        let say = Say(Catalog::for_locale("en"));
+        let region = agora_adapters::Region::Between(0, 1);
+        let why = Explanation {
+            checks: vec![agora_adapters::RuleCheck {
+                id: "permission_in_box".into(),
+                state: agora_core::AgentState::Blocked,
+                hold: false,
+                priority: 900,
+                region,
+                outcome: RuleOutcome::AnchorMissing,
+            }],
+            regions: vec![(region, String::new())],
+            decided: None,
+            held: None,
+            anchors: vec!["box_top".into(), "box_bottom".into()],
+        };
+        let out = render(&say, "k", "folder", DEFAULT_SIZE, &why).join("\n");
+        assert!(out.contains("between(box_top, box_bottom)"), "{out}");
+        assert!(out.contains("not on the screen"), "{out}");
+    }
+
+    #[test]
     fn where_the_kind_comes_from_is_said_in_the_person_s_language() {
         let say = Say(Catalog::for_locale("tr"));
         let size = DEFAULT_SIZE;
@@ -407,6 +431,7 @@ mod tests {
             regions: Vec::new(),
             decided: None,
             held: None,
+            anchors: Vec::new(),
         };
         for (source, want) in [
             ("built-in", "yerleşik"),

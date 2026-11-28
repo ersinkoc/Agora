@@ -258,8 +258,8 @@ fn detection(args: &[String]) -> ExitCode {
         }
     };
     println!(
-        "detection: {} screens on {} terminals, {} ticks: tick p50 {:.1} us max {:.1} us; one terminal p50 {:.2} us max {:.2} us",
-        r.screens, r.terminals, r.ticks, r.tick_p50_us, r.tick_max_us, r.one_p50_us, r.one_max_us
+        "detection: {} screens on {} terminals, {} ticks: tick p50 {:.1} us max {:.1} us; one terminal p50 {:.2} us max {:.2} us; anchored p50 {:.2} us max {:.2} us",
+        r.screens, r.terminals, r.ticks, r.tick_p50_us, r.tick_max_us, r.one_p50_us, r.one_max_us, r.anchored_p50_us, r.anchored_max_us
     );
     if let Some(path) = out {
         match serde_json::to_string_pretty(&r) {

@@ -1,25 +1,33 @@
 //! Screen rules: evaluate a manifest's rules against the live bottom of a terminal.
 //!
 //! Detection reads only [`Terminal::title`], [`Terminal::bottom_lines`] and
-//! [`Terminal::bottom_non_empty_lines`], which never return scrollback (AGENTS.md).
+//! [`Terminal::bottom_non_empty_lines`], which never return scrollback (AGENTS.md). Anchored regions (ADR-0117 decision 3) read one
+//! snapshot of the screen's bottom rows per check, taken with `bottom_lines`.
 
 use regex::{Regex, RegexBuilder};
 
 use agora_core::AgentState;
 use agora_vt::Terminal;
 
-use crate::manifest::{Condition, Manifest, Rule, RuleState};
+use crate::manifest::{Anchor, Condition, Manifest, Rule, RuleState};
 
-/// Which text a rule looks at.
+/// Which text a rule looks at. An anchored region names its anchors by their place in the manifest's `[[anchor]]` list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Region {
     Title,
     BottomLines(usize),
     BottomNonEmptyLines(usize),
+    /// ADR-0117 decision 3: every row under the lowest row matching the anchor.
+    Below(usize),
+    /// The `n` non-empty rows right above the lowest row matching the anchor.
+    Above(usize, usize),
+    /// The rows strictly between the lowest row matching the second anchor and the lowest row matching the first above it.
+    Between(usize, usize),
 }
 
 impl Region {
-    pub(crate) fn parse(s: &str) -> Option<Self> {
+    /// A region as a manifest writes it; anchored ones only name `anchors` (empty for `[[ready]]`/`[[typed]]`, which may not use them).
+    pub(crate) fn parse(s: &str, anchors: &[Anchor]) -> Option<Self> {
         let s = s.trim();
         if s == "title" {
             return Some(Self::Title);
@@ -31,6 +39,31 @@ impl Region {
                 .ok()
                 .filter(|n| (1..=200).contains(n))
         };
+        let anchor = |id: &str| anchors.iter().position(|a| a.id == id.trim());
+        let args = |name: &str| {
+            s.strip_prefix(name)
+                .and_then(|r| r.strip_prefix('('))
+                .and_then(|r| r.strip_suffix(')'))
+                .map(|inner| inner.split(',').collect::<Vec<_>>())
+        };
+        if let Some(a) = args("below") {
+            return match a[..] {
+                [x] => anchor(x).map(Self::Below),
+                _ => None,
+            };
+        }
+        if let Some(a) = args("above") {
+            return match a[..] {
+                [x, k] => Some(Self::Above(anchor(x)?, n(k)?)),
+                _ => None,
+            };
+        }
+        if let Some(a) = args("between") {
+            return match a[..] {
+                [x, y] => Some(Self::Between(anchor(x)?, anchor(y)?)),
+                _ => None,
+            };
+        }
         if let Some(arg) = s
             .strip_prefix("bottom_lines(")
             .and_then(|r| r.strip_suffix(')'))
@@ -46,21 +79,146 @@ impl Region {
         None
     }
 
-    /// The region as a manifest writes it (`title`, `bottom_lines(8)`): data, shown by `agora agent explain`.
-    pub fn name(self) -> String {
+    /// The region as a manifest writes it (`title`, `bottom_lines(8)`, `between(box_top, box_bottom)`), its anchors named from
+    /// `anchors` (the ids of [`Explanation::anchors`]): data, shown by `agora agent explain`.
+    pub fn name(self, anchors: &[String]) -> String {
+        let id = |i: usize| anchors.get(i).map_or("?", String::as_str);
         match self {
             Self::Title => "title".to_string(),
             Self::BottomLines(n) => format!("bottom_lines({n})"),
             Self::BottomNonEmptyLines(n) => format!("bottom_non_empty_lines({n})"),
+            Self::Below(a) => format!("below({})", id(a)),
+            Self::Above(a, n) => format!("above({}, {n})", id(a)),
+            Self::Between(a, b) => format!("between({}, {})", id(a), id(b)),
         }
     }
 
-    fn text(self, term: &dyn Terminal) -> String {
+    /// The region's text, or `None` for an anchored region whose anchor is not on the screen (no rule reading it can match).
+    fn text(self, term: &dyn Terminal, rows: &mut Rows<'_>) -> Option<String> {
         match self {
-            Self::Title => term.title().unwrap_or_default(),
-            Self::BottomLines(n) => term.bottom_lines(n).join("\n"),
-            Self::BottomNonEmptyLines(n) => term.bottom_non_empty_lines(n).join("\n"),
+            Self::Title => Some(term.title().unwrap_or_default()),
+            Self::BottomLines(n) => Some(term.bottom_lines(n).join("\n")),
+            Self::BottomNonEmptyLines(n) => Some(term.bottom_non_empty_lines(n).join("\n")),
+            Self::Below(a) => {
+                let (snap, at) = rows.find(term, a)?;
+                Some(snap[at + 1..].join("\n"))
+            }
+            Self::Above(a, n) => {
+                let (snap, at) = rows.find(term, a)?;
+                let mut v: Vec<String> = snap[..at]
+                    .iter()
+                    .rev()
+                    .filter(|l| !l.is_empty())
+                    .take(n)
+                    .cloned()
+                    .collect();
+                // Blank rows above the anchor can leave fewer than `n` non-empty rows in the snapshot: read on up the live screen
+                // (never scrollback) for the rest.
+                let screen = usize::from(term.size().rows);
+                let mut row = screen.saturating_sub(snap.len());
+                while v.len() < n && row > 0 {
+                    row -= 1;
+                    let line = u16::try_from(row).map_or_else(|_| String::new(), |r| term.line(r));
+                    if !line.is_empty() {
+                        v.push(line);
+                    }
+                }
+                v.reverse();
+                Some(v.join("\n"))
+            }
+            Self::Between(a, b) => {
+                let (_, bottom) = rows.find(term, b)?;
+                let (snap, top) = rows.find_above(term, a, bottom)?;
+                Some(snap[top + 1..bottom].join("\n"))
+            }
         }
+    }
+}
+
+/// A manifest's anchors compiled, and how many bottom rows one check's snapshot holds: the largest `search` plus the largest
+/// `above(_, n)`, so every anchored region is cut from the same rows.
+struct Anchors {
+    list: Vec<(Regex, usize)>,
+    depth: usize,
+}
+
+impl Anchors {
+    fn new(anchors: &[Anchor], rules: &[CompiledRule]) -> Self {
+        let list: Vec<(Regex, usize)> = anchors
+            .iter()
+            .filter_map(|a| compile(&a.regex).ok().map(|r| (r, a.search)))
+            .collect();
+        let above = rules
+            .iter()
+            .filter_map(|r| match r.region {
+                Region::Above(_, n) => Some(n),
+                _ => None,
+            })
+            .max()
+            .unwrap_or(0);
+        let search = list.iter().map(|(_, s)| *s).max().unwrap_or(0);
+        Self {
+            depth: search + above,
+            list,
+        }
+    }
+}
+
+/// One check's snapshot of the bottom rows, taken the first time an anchored region is read, and where each anchor was found in it.
+struct Rows<'a> {
+    anchors: &'a Anchors,
+    snap: Option<Vec<String>>,
+    /// Per anchor: not looked for yet, or the lowest matching row (`None`: not on the screen).
+    found: Vec<Option<Option<usize>>>,
+}
+
+impl<'a> Rows<'a> {
+    fn new(anchors: &'a Anchors) -> Self {
+        Self {
+            anchors,
+            snap: None,
+            found: vec![None; anchors.list.len()],
+        }
+    }
+
+    fn snap(&mut self, term: &dyn Terminal) -> &[String] {
+        let depth = self.anchors.depth;
+        self.snap.get_or_insert_with(|| term.bottom_lines(depth))
+    }
+
+    /// The lowest row matching anchor `a` among the bottom `search` rows (before `limit`, a row index of the snapshot), bottom first.
+    fn lowest(&mut self, term: &dyn Terminal, a: usize, limit: Option<usize>) -> Option<usize> {
+        let anchors: &'a Anchors = self.anchors;
+        let (re, search) = anchors.list.get(a)?;
+        let search = *search;
+        let snap = self.snap(term);
+        let end = limit.unwrap_or(snap.len()).min(snap.len());
+        let start = snap.len().saturating_sub(search);
+        (start..end).rev().find(|&i| re.is_match(&snap[i]))
+    }
+
+    fn find(&mut self, term: &dyn Terminal, a: usize) -> Option<(&[String], usize)> {
+        let at = match self.found.get(a).copied().flatten() {
+            Some(at) => at,
+            None => {
+                let at = self.lowest(term, a, None);
+                if let Some(slot) = self.found.get_mut(a) {
+                    *slot = Some(at);
+                }
+                at
+            }
+        }?;
+        Some((self.snap(term), at))
+    }
+
+    fn find_above(
+        &mut self,
+        term: &dyn Terminal,
+        a: usize,
+        below: usize,
+    ) -> Option<(&[String], usize)> {
+        let at = self.lowest(term, a, Some(below))?;
+        Some((self.snap(term), at))
     }
 }
 
@@ -78,13 +236,16 @@ pub(crate) fn compile(pattern: &str) -> Result<Regex, regex::Error> {
 /// found: a wrong Idle is the dangerous direction, an agent waiting for the user would look free.
 struct RegionText {
     raw: String,
+    /// ADR-0117 decision 3: an anchored region whose anchor is not on the screen; no rule reading it matches.
+    absent: bool,
     collapsed: std::cell::OnceCell<String>,
 }
 
 impl RegionText {
-    fn new(raw: String) -> Self {
+    fn new(raw: Option<String>) -> Self {
         Self {
-            raw,
+            absent: raw.is_none(),
+            raw: raw.unwrap_or_default(),
             collapsed: std::cell::OnceCell::new(),
         }
     }
@@ -177,7 +338,8 @@ struct CompiledRule {
 
 impl CompiledRule {
     fn matches(&self, text: &RegionText) -> bool {
-        self.own.as_ref().is_none_or(|m| m.is_match(text))
+        !text.absent
+            && self.own.as_ref().is_none_or(|m| m.is_match(text))
             && self.all.iter().all(|m| m.is_match(text))
             && (self.any.is_empty() || self.any.iter().any(|m| m.is_match(text)))
             && !self.not.iter().any(|m| m.is_match(text))
@@ -188,6 +350,9 @@ impl CompiledRule {
     /// The first condition that kept the rule from matching, checked in the order [`CompiledRule::matches`] reads them, or
     /// [`RuleOutcome::Matched`]. Only `agora agent explain` asks; detection uses `matches`.
     fn outcome(&self, text: &RegionText) -> RuleOutcome {
+        if text.absent {
+            return RuleOutcome::AnchorMissing;
+        }
         if self.own.as_ref().is_some_and(|m| !m.is_match(text)) {
             return RuleOutcome::OwnMissing;
         }
@@ -217,6 +382,8 @@ pub enum RuleOutcome {
     AnyMissing,
     /// This `not` condition was found.
     NotPresent(usize),
+    /// ADR-0117 decision 3: an anchor the rule's region reads from is not on the screen.
+    AnchorMissing,
 }
 
 /// One rule checked against a screen, in the order detection reads them (highest priority first, file order on ties).
@@ -241,6 +408,8 @@ pub struct Explanation {
     pub decided: Option<Detection>,
     /// ADR-0117: the hold rule detection stopped at (then `decided` is `None` and the state stays as it is).
     pub held: Option<String>,
+    /// ADR-0117 decision 3: the manifest's anchor ids, in order, to name anchored regions with ([`Region::name`]).
+    pub anchors: Vec<String>,
 }
 
 fn state_of(s: RuleState) -> AgentState {
@@ -263,14 +432,14 @@ pub struct Detection {
 /// Compiled rules of one manifest. Build once per agent, evaluate on every detection tick.
 pub struct Detector {
     rules: Vec<CompiledRule>,
+    anchors: Anchors,
+    anchor_ids: Vec<String>,
 }
 
 impl Detector {
     /// Compile a validated manifest. Rules are ordered by descending priority (stable: file order breaks ties).
     pub fn new(manifest: &Manifest) -> Self {
-        let mut rules: Vec<CompiledRule> = manifest.rules.iter().filter_map(compile_rule).collect();
-        rules.sort_by_key(|r| std::cmp::Reverse(r.priority));
-        Self { rules }
+        Self::build(&manifest.rules, &manifest.anchor)
     }
 
     /// ADR-0057: the manifest's `[[ready]]` rules (the input box is empty and waiting), compiled the same way. Matches nothing when the
@@ -285,9 +454,20 @@ impl Detector {
     }
 
     fn from_rules(list: &[crate::manifest::Rule]) -> Self {
-        let mut rules: Vec<CompiledRule> = list.iter().filter_map(compile_rule).collect();
+        Self::build(list, &[])
+    }
+
+    fn build(list: &[Rule], anchors: &[Anchor]) -> Self {
+        let mut rules: Vec<CompiledRule> = list
+            .iter()
+            .filter_map(|r| compile_rule(r, anchors))
+            .collect();
         rules.sort_by_key(|r| std::cmp::Reverse(r.priority));
-        Self { rules }
+        Self {
+            anchors: Anchors::new(anchors, &rules),
+            anchor_ids: anchors.iter().map(|a| a.id.clone()).collect(),
+            rules,
+        }
     }
 
     /// ADR-0057: the text a manifest's `input_box` regex captures on the screen's bottom (its last match), or `None`.
@@ -304,11 +484,15 @@ impl Detector {
     /// built once per distinct region.
     pub fn detect(&self, term: &dyn Terminal) -> Option<Detection> {
         let mut cache: Vec<(Region, RegionText)> = Vec::new();
+        let mut rows = Rows::new(&self.anchors);
         for rule in &self.rules {
             let idx = match cache.iter().position(|(r, _)| *r == rule.region) {
                 Some(i) => i,
                 None => {
-                    cache.push((rule.region, RegionText::new(rule.region.text(term))));
+                    cache.push((
+                        rule.region,
+                        RegionText::new(rule.region.text(term, &mut rows)),
+                    ));
                     cache.len() - 1
                 }
             };
@@ -334,11 +518,15 @@ impl Detector {
         let mut checks = Vec::with_capacity(self.rules.len());
         let mut decided = None;
         let mut held = None;
+        let mut rows = Rows::new(&self.anchors);
         for rule in &self.rules {
             let idx = match regions.iter().position(|(r, _)| *r == rule.region) {
                 Some(i) => i,
                 None => {
-                    regions.push((rule.region, RegionText::new(rule.region.text(term))));
+                    regions.push((
+                        rule.region,
+                        RegionText::new(rule.region.text(term, &mut rows)),
+                    ));
                     regions.len() - 1
                 }
             };
@@ -367,18 +555,19 @@ impl Detector {
             regions: regions.into_iter().map(|(r, t)| (r, t.raw)).collect(),
             decided,
             held,
+            anchors: self.anchor_ids.clone(),
         }
     }
 }
 
-fn compile_rule(r: &Rule) -> Option<CompiledRule> {
+fn compile_rule(r: &Rule, anchors: &[Anchor]) -> Option<CompiledRule> {
     let list = |v: &[Condition]| v.iter().map(Matcher::from).collect::<Option<Vec<_>>>();
     Some(CompiledRule {
         id: r.id.clone(),
         state: state_of(r.state),
         hold: r.state == RuleState::Hold,
         priority: r.priority,
-        region: Region::parse(&r.region)?,
+        region: Region::parse(&r.region, anchors)?,
         own: if r.contains.is_some() || r.regex.is_some() {
             Some(Matcher::of(r.contains.as_deref(), r.regex.as_deref())?)
         } else {

@@ -283,3 +283,16 @@ The maintainer resolved these questions on 2026-11-27.
    test reads `hold <rule id>`. Test: `crates/agora-adapters/tests/rules.rs` `a_hold_rule_stops_detection_below_every_blocked_rule`.
    Detection benchmark: tick p50 915 µs, one terminal p50 19.9 µs (baseline 886 µs and 19.6 µs). Left: captured `transcript.screen` and
    `model_picker.screen` for Claude Code (and Codex's equivalents) with their hold rules.
+4. Step 4: anchored regions are built (2026-11-28), not yet used by a shipped manifest. `[[anchor]]` (`Anchor`, `ENGINE_VERSION` 9, so a
+   manifest with anchors needs `min_engine = 9`; at most 8, ids `a-z0-9_` up to 32 and unique, `search` 1..=200, default 40) and the
+   regions `below(a)`, `above(a, n)` and `between(a, b)` in `[[rules]]` only (an unknown anchor, and any anchored region in `[[ready]]` or
+   `[[typed]]`, refuse the manifest). Each check takes one snapshot of the bottom rows (the largest `search` plus the largest `above`
+   count), finds each anchor in it once, and cuts every anchored region from it; an anchor not found makes its regions absent, so no rule
+   reading them matches and `agora agent explain` says so (`RuleOutcome::AnchorMissing`). Tests: `crates/agora-adapters/tests/rules.rs`
+   `anchored_regions_read_relative_to_rows_found_on_the_live_screen` (the answered approval above an empty box reads idle, the old box
+   higher up is not read, `search` bounds the look) and `anchors_are_bounded_named_once_and_only_for_rules`. Detection benchmark: tick
+   p50 854 µs, one terminal p50 18.8 µs, and a four-rule anchored manifest on the same screens p50 19.2 µs per terminal (baseline 886 µs
+   and 19.6 µs), p50 19.5 µs at the largest bounds (`search` 200, `above` 200; the snapshot never exceeds the screen's rows). Review of
+   9cad8a73 (agora-ac): `above(a, n)` reads on up the live screen when blank rows leave the snapshot short of `n` non-empty rows, and the
+   worst-case bounds are measured. Left: the anchored fixtures and rules in the shipped Claude Code manifest from real captures, and moving matching after
+   the terminal lock is released (the snapshot makes that possible; today detection still reads the grid under the lock).

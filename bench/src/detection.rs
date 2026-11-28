@@ -2,7 +2,9 @@
 //! the shipped terminal manifests (`manifests/agents/fixtures/<kind>/*.screen`) is replayed onto its own terminal, 50 terminals in all
 //! (the screens repeated), and one detection tick, a `Detector::detect` on every terminal, is timed. Two figures: the time of a whole
 //! tick (what the supervisor spends per check of 50 agents) and the time of one terminal's detection (what the node holds that
-//! terminal's lock for today, since detection reads the grid under it), p50 and max of each over the runs.
+//! terminal's lock for today, since detection reads the grid under it), p50 and max of each over the runs. ADR-0117 step 4 adds a third:
+//! one terminal's detection by a manifest of anchored regions (a prompt box's borders as anchors, rules `between`, `below`, `above`),
+//! on the same screens, so the per-check row snapshot is measured even before a shipped manifest uses anchors.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -27,7 +29,21 @@ pub struct DetectionReport {
     /// One terminal's detection, the time its lock is held (p50, max).
     pub one_p50_us: f64,
     pub one_max_us: f64,
+    /// ADR-0117 step 4: one terminal's detection by [`ANCHORED`] (p50, max); 0 in reports made before it.
+    #[serde(default)]
+    pub anchored_p50_us: f64,
+    #[serde(default)]
+    pub anchored_max_us: f64,
 }
+
+/// Two anchors and four anchored rules, the shape a prompt-box manifest takes (ADR-0117 decision 3).
+const ANCHORED: &str = "kind = \"bench\"\ndisplay_name = \"Bench\"\nversion = \"1\"\nmin_engine = 9\n[process]\nlaunch = [\"bench\"]\n\
+[[anchor]]\nid = \"box_top\"\nregex = '^\\s*╭─'\n\
+[[anchor]]\nid = \"box_bottom\"\nregex = '^\\s*╰─'\n\
+[[rules]]\nid = \"ask\"\nstate = \"blocked\"\npriority = 900\nregion = \"between(box_top, box_bottom)\"\nany = [{ contains = \"Do you want\" }, { contains = \"Allow\" }]\n\
+[[rules]]\nid = \"busy\"\nstate = \"working\"\npriority = 800\nregion = \"below(box_bottom)\"\ncontains = \"esc to interrupt\"\n\
+[[rules]]\nid = \"answered\"\nstate = \"idle\"\npriority = 700\nregion = \"above(box_top, 6)\"\nregex = '(?i)do you want'\n\
+[[rules]]\nid = \"empty\"\nstate = \"idle\"\npriority = 600\nregion = \"between(box_top, box_bottom)\"\nregex = '^│\\s*>\\s*│?$'\n";
 
 fn size_of(f: &Path) -> Size {
     let stem = f
@@ -114,6 +130,10 @@ pub fn run(commit: &str, ticks: usize) -> std::io::Result<DetectionReport> {
         Vec::with_capacity(ticks),
         Vec::with_capacity(ticks * TERMINALS),
     );
+    let anchored = Detector::new(
+        &Manifest::parse(ANCHORED).map_err(|e| std::io::Error::other(format!("{e:?}")))?,
+    );
+    let mut anchored_one = Vec::with_capacity(ticks * TERMINALS);
     let mut seen = 0usize;
     for _ in 0..ticks.max(1) {
         let start = Instant::now();
@@ -124,6 +144,12 @@ pub fn run(commit: &str, ticks: usize) -> std::io::Result<DetectionReport> {
             seen += usize::from(d.is_some());
         }
         tick.push(start.elapsed().as_secs_f64() * 1e6);
+        for (_, t) in &terms {
+            let at = Instant::now();
+            let d = anchored.detect(t as &dyn Terminal);
+            anchored_one.push(at.elapsed().as_secs_f64() * 1e6);
+            seen += usize::from(d.is_some());
+        }
     }
     std::hint::black_box(seen);
     Ok(DetectionReport {
@@ -135,5 +161,7 @@ pub fn run(commit: &str, ticks: usize) -> std::io::Result<DetectionReport> {
         tick_max_us: percentile(&mut tick, 1.0),
         one_p50_us: percentile(&mut one.clone(), 0.5),
         one_max_us: percentile(&mut one, 1.0),
+        anchored_p50_us: percentile(&mut anchored_one.clone(), 0.5),
+        anchored_max_us: percentile(&mut anchored_one, 1.0),
     })
 }

@@ -45,7 +45,7 @@ kind = "example-agent"          # stable id, lowercase, used in protocol and UI
 display_name = "Example Agent"  # brand name, not translated
 provider = "example-provider"   # ADR-0123: who serves its models, [a-z0-9-] at most 32; omit when it can use many
 version = "2026.11.06.1"        # manifest version
-min_engine = 2                  # 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
+min_engine = 2                  # 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
 
 [process]
 names = ["example-agent", "exa"]        # foreground process names (ADR-0094): a plain terminal running one runs this kind
@@ -209,6 +209,31 @@ Engine details (`agora-adapters`):
 - Regexes match per line (`^`/`$` are line anchors), use a linear-time engine (no catastrophic backtracking),
   and are size-limited.
 - `state = "hold"` (ADR-0117 decision 2, `min_engine = 8`): when a hold rule is the highest-priority matching rule, detection stops there and the state stays as it is (the node keeps the state, drops a change the timing gate was confirming, and types nothing into that screen). It is for a full-screen view (a transcript viewer, a picker) whose old text lower rules would read. A hold rule must rank below every `blocked` rule of the manifest (a permission question drawn over the view still reads as blocked), and is not allowed in `[[ready]]` or `[[typed]]`. `agora agent explain` says "held by rule X"; a fixture expecting it says `hold <rule id>`.
+- Anchored regions (ADR-0117 decision 3, `min_engine = 9`): `[[anchor]]` tables (`id` of `a-z0-9_`, at most 32; `regex`, matched
+  against each row on its own with the rule regex limits; `search`, how many rows from the bottom to look in, 1..=200, default 40; at
+  most 8 anchors, ids unique) name rows of the live screen, found bottom row first. A `[[rules]]` region can then be `below(a)` (every
+  row under the lowest row matching `a`), `above(a, n)` (the `n` non-empty rows right above it, `n` 1..=200) or `between(a, b)` (the
+  rows strictly between the lowest row matching `b` and the lowest row matching `a` above it); anchor rows are not in the region.
+  Anchors are looked for in the screen grid only, never scrollback. An anchor that is not found makes its regions absent: no rule
+  reading them matches (even a regex that matches empty text), and `agora agent explain` says the anchor is not on the screen. An
+  unknown anchor in a region refuses the manifest. Anchored regions are for `[[rules]]` only, never `[[ready]]`, `[[typed]]` or
+  `input_box`, which gate typing a prompt. Each check takes one snapshot of the bottom rows (the largest `search` plus the largest
+  `above` count, never more than the screen has) and cuts every anchored region from it; `above` reads on up the live screen when
+  blank rows leave it short of its `n` non-empty rows.
+  ```toml
+  [[anchor]]
+  id = "box_top"
+  regex = '^╭─'
+  [[anchor]]
+  id = "box_bottom"
+  regex = '^╰─'
+  [[rules]]
+  id = "permission_in_box"
+  state = "blocked"
+  priority = 900
+  region = "between(box_top, box_bottom)"
+  contains = "Do you want"
+  ```
 - Ties in priority are broken by file order. No matching rule means "no opinion", not `idle`. A shipped manifest never relies on that order to choose a state: on every captured screen, the matching rules at the highest matching priority say one state (`crates/agora-adapters/tests/shipped_manifests.rs`, ADR-0117 decision 5).
 - Sections the engine does not interpret yet are ignored, so newer manifests still load; unknown keys inside
   `[[rules]]` are an error. `min_engine` above the engine's version is rejected.
