@@ -69,8 +69,8 @@ For an SSH-only machine, the hub can maintain a reverse tunnel and install and e
   [Task board](docs/ux/task-board.md) · [Mesh tools](docs/specs/mesh-tools.md) ·
   [Board and dispatch decision](docs/adr/0095-a-project-has-a-kanban-board-and-a-task-can-be-dispatched-to-an-agent.md)
 - **Reconnect to live agents.** Closing a client or losing the hub link leaves agent processes running.
-  On Linux and macOS, unconfined terminal and structured agents launched through the background holder
-  can also survive a node restart. Windows and confined agents rely on session resume when available.
+  On Linux, macOS and Windows, unconfined terminal and structured agents launched through the background holder
+  can also survive a node restart. Confined agents rely on session resume when available.
   [Restart and resume behavior](docs/getting-started.md)
 - **Script it.** `agora agent prompt ID TEXT --wait` waits for the turn and exits with a code for idle, blocked
   (it needs you), exited or timeout; `agora agent wait ID --until blocked` and `agora events --json` follow agents

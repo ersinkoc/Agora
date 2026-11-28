@@ -1889,9 +1889,9 @@ pub fn system_env() -> Vec<(String, String)> {
 /// a command hook is not checked yet (cmd.exe or PowerShell would not read the quoting), so no hooks file is written there.
 pub const HOOK_COMMANDS_POSIX: bool = cfg!(unix);
 
-/// Whether this build has the terminal holder (ADR-0079): Unix. Where it is `false` nothing starts one, and the node runs its agents
-/// itself (Windows joins in a later step).
-pub const HOLDER_BUILT: bool = cfg!(unix);
+/// Whether this build has the terminal holder (ADR-0079): Unix, and Windows since M2.6 (the terminal travels inside the link frame,
+/// [`TERMINAL_IN_BAND`]). Where it is `false` nothing starts one, and the node runs its agents itself.
+pub const HOLDER_BUILT: bool = cfg!(any(unix, windows));
 
 /// Whether a held terminal travels to the node inside a holder-link frame (M2.6, the link's `StartedRef`/`TerminalRef`): on Windows,
 /// as a reference to handles the holder duplicated into the node ([`TerminalHandle::export_to`], [`TerminalHandle::import`]). On Unix
@@ -3081,7 +3081,8 @@ pub struct ServiceSpec {
     /// Stopping or restarting the service ends only its supervisor (and, through it, the role); processes the role started in a session
     /// of their own (the terminal holder and its agents, ADR-0079) keep running. systemd: `KillMode=process` instead of
     /// `control-group`. macOS already leaves them (`AbandonProcessGroup` false, and each agent is in its own session, measured) and
-    /// Windows has no holder yet: both ignore it.
+    /// Windows does too (the holder breaks away from the supervisor's job, and the logon task's job ends nothing when the task stops,
+    /// measured for M2.6): both ignore it.
     pub keep_children_on_stop: bool,
 }
 

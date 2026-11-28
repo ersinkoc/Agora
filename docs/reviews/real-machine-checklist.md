@@ -559,7 +559,7 @@ not built: nothing to check.
   needed `~/.gitconfig` readable); LAN run L10 (Windows commit under the profile).
 
 ### RM-34 A terminal holder keeps agents alive when the node stops
-- **OS:** Linux, macOS (unconfined agents started through the holder); Windows: not built.
+- **OS:** Linux, macOS, Windows (unconfined agents started through the holder; Windows since M2.6).
 - **Do:** start a Shell; in it run a counter (`i=0; while :; do i=$((i+1)); echo $i; sleep 1; done`). `agora down`; `agora status`;
   wait 30 s; `agora`.
 - **See:** `status` counts the agent while the node is down; after `agora` the same agent (same id, same process) is back with the
@@ -660,7 +660,7 @@ not built: nothing to check.
 - **Evidence so far:** none recorded.
 
 ### RM-47 Structured agents survive a node restart
-- **OS:** Linux, macOS (unconfined agents through a holder of link version 2); Windows: not built.
+- **OS:** Linux, macOS, Windows (unconfined agents through a holder of link version 2 or later; Windows since M2.6).
 - **Do:** start `rm-acp`; send `hello`; `agora down`; `agora`; send `hello again`.
 - **See:** the same agent and session, shown running in the window and the terminal client (not "Finished", #907) with the mode
   and settings it had (#932), not under

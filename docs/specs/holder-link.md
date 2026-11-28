@@ -1,8 +1,8 @@
 # The holder link (ADR-0079 decision 5)
 
 Status: built for Unix in W2 step 1 (`crates/agora-node/src/holder_link.rs`, the server in `crates/agora/src/hold.rs`) and used by the node in
-W2 step 2 (`crates/agora-node/src/holder.rs`, see "How the node uses it" below). Windows joins in a later step with the same frames and
-a named pipe.
+W2 step 2 (`crates/agora-node/src/holder.rs`, see "How the node uses it" below). Windows (M2.6) uses the same frames over a named pipe,
+with a held terminal handed over inside the frame ("Terminals inside the frame" below).
 
 The link is **private to Agora**: a node and its own terminal holder (`agora hold`) talk over it on one machine. It is not a protocol message
 (`schema/` is for the wire between nodes, hubs and windows), and nothing outside this machine speaks it. It is versioned, small and has
@@ -103,14 +103,18 @@ next frame's.
   Both are tested, the first with a holder started with extra non-close-on-exec descriptors.
 - A write to a node that does not read gives up after `FRAME_TIMEOUT` (5 s in all, each blocked send waits `WRITE_SLICE`, 1 s, or what
   is left of the 5 s when that is less, and is given at most 2 KiB, one kernel buffer even at the smallest `SO_SNDBUF`, so it
-  waits only once). `write_frame` sets the stream's write timeout to `WRITE_SLICE` itself, so the bound holds whatever the caller set (none, or a longer one; tested). In the frame's last two `WRITE_SLICE`s a send is first waited for with `LocalStream::wait_writable` (`poll(2)` on Unix, rounded up to a millisecond, at most a slice and what is left), so the frame ends at `FRAME_TIMEOUT` and not when a late socket timer fires after it (a 1 s send timeout fired 24-27 ms late on Linux; the late-timer case is reasoned, not reproduced by a test); earlier sends are not polled, since `poll` reports room only once three quarters of the buffer are free and that halves a large frame's rate. On Windows the pipe is not polled (the call returns at once); the write timeout bounds each send instead: a pending pipe write is cancelled at it, and while a timeout is set a send writes at most 16 KiB, because only a write no larger than the pipe's buffer is sure to have sent nothing when cancelled (measured, #1089; a larger one can be partly taken and still report 0). The holder link runs on Unix only until ADR-0079 W2. A receive on a stream whose peer has already shut the connection (macOS refuses a new read timeout with `EINVAL`) goes on without the timeout, decided in `LocalStream::set_read_timeout_or_closed`, which takes `EINVAL` for that case only when `poll(2)` shows the stream hung up; every other failure of that call, and `EINVAL` on a stream still open, fails the read. The holder drops that node: a node that stops reading, or takes a frame bit by bit, cannot hang it (tested).
+  waits only once). `write_frame` sets the stream's write timeout to `WRITE_SLICE` itself, so the bound holds whatever the caller set (none, or a longer one; tested). In the frame's last two `WRITE_SLICE`s a send is first waited for with `LocalStream::wait_writable` (`poll(2)` on Unix, rounded up to a millisecond, at most a slice and what is left), so the frame ends at `FRAME_TIMEOUT` and not when a late socket timer fires after it (a 1 s send timeout fired 24-27 ms late on Linux; the late-timer case is reasoned, not reproduced by a test); earlier sends are not polled, since `poll` reports room only once three quarters of the buffer are free and that halves a large frame's rate. On Windows the pipe is not polled (the call returns at once); the write timeout bounds each send instead: a pending pipe write is cancelled at it, and while a timeout is set a send writes at most 16 KiB, because only a write no larger than the pipe's buffer is sure to have sent nothing when cancelled (measured, #1089; a larger one can be partly taken and still report 0). A receive on a stream whose peer has already shut the connection (macOS refuses a new read timeout with `EINVAL`) goes on without the timeout, decided in `LocalStream::set_read_timeout_or_closed`, which takes `EINVAL` for that case only when `poll(2)` shows the stream hung up; every other failure of that call, and `EINVAL` on a stream still open, fails the read. The holder drops that node: a node that stops reading, or takes a frame bit by bit, cannot hang it (tested).
 - `agora hold` refuses to start (it exits 1, `hold-failed`) when it cannot become a session leader (`setsid` fails with `EPERM` in a
   process-group leader); it never runs on in its starter's session.
 
 ## How the node uses it (W2 step 2)
 - **Where:** `agora_node::holder` (`HolderHub`, `HolderSession`), `Supervisor::launch_held`, `Supervisor::adopt_held`, and
-  `agora_platform::held_pty` (the terminal of a held agent as a `Pty`). Unix only (`agora_platform::HOLDER_BUILT`); elsewhere nothing
-  here runs and the node runs its agents itself.
+  `agora_platform::held_pty` (the terminal of a held agent as a `Pty`). Unix and Windows (`agora_platform::HOLDER_BUILT`); elsewhere
+  nothing here runs and the node runs its agents itself.
+- **Windows, a known limit (M2.6):** a planned stop ends the node outright there (`agora down` uses `TerminateProcess`; no clean stop
+  on Windows, ADR-0104 O2), so what the node still held of a kept agent's last turn is lost at every `agora down`, and so at every
+  update restart: the usage it was still gathering first. The agent keeps running and the next node takes it up. A stop request the
+  node can hear on Windows is the next step (`docs/backlog/follow-ups.md`).
 - **Waiting:** a start that needs the holder holds the supervisor while it connects (`Busy` for at most 1 s) and while a holder it
   started comes up (at most 3 s); when it cannot be had the node does not try again for 30 seconds. The supervision tick reads the
   holder's identity without waiting for a start.
@@ -382,7 +386,7 @@ wants to write that cannot fit one frame fails that write on the node's side, be
   holder gets `SIGTERM` (`agora down --agents`).
   A node of this build never does this to itself.
 - Confinement (ADR-0093 decision 6) is as for terminals: a confined adapter is the node's own.
-- Windows has no holder (step 3).
+- Windows (M2.6): the same, with the pipe agent a `HeldProcess` on pipes, in a kill-on-close job of its own.
 
 ### Telling the person about an older holder (ADR-0093 "Build status")
 A holder started before link version 2 keeps running until every agent it keeps has ended, so a node of this build can negotiate down to

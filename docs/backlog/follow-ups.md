@@ -99,8 +99,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     documented limit.
   - The node has no clean stop on Windows either (ADR-0104 O2: `agora down` ends it with `TerminateProcess`), so with the holder on,
     every `agora down` (and so every update) loses what the node still held of a kept agent's last turn, the usage it was still
-    gathering first (`front_door.rs`, the clean-stop test: the usage checks are Unix only). **decision:** the same stop request for the
-    node (its control socket or a named event), or this as a documented limit of the flip.
+    gathering first (`front_door.rs`, the clean-stop test: the usage checks are Unix only). Decided 2026-11-28: the flip documents it
+    as a known limit (holder-link spec), and a stop request the node can hear on Windows follows as its own step: a named event per
+    process, approved by the main developer on comms the same day.
 - **Shutdown-safe state:** a real log-off / `shutdown /r` run of #1231's session-end window (on hold until the maintainer says go).
 - **Store PowerShell leaves the terminal's job:** `pwsh` installed from the Store (WindowsApps, the default install) started in a terminal,
   and everything it starts, is outside that terminal's job object (WHITE 2026-11-27: `cmd` -> `pwsh` -> `claude`/`codex`, the job lists
