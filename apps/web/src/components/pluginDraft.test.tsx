@@ -37,6 +37,13 @@ function draw(a: AgentTileModel) {
 }
 
 describe('a prepared prompt', () => {
+  it('waiting before its box is drawn (the pane was just brought forward), it lands when the box mounts and stays', () => {
+    act(() => drafts.put('n/chat', 'Prepared before the box', { name: 'P', dev: false }));
+    draw(agent());
+    expect(box().value).toBe('Prepared before the box');
+    expect(host.querySelector('[data-plugin-draft]')).not.toBeNull();
+  });
+
   it('lands in an empty box, marked, and goes only after the person puts the keyboard in the box and the dwell', async () => {
     const sent = draw(agent());
     act(() => drafts.put('n/chat', 'Please run the tests', { name: 'Test helper', dev: false }));

@@ -156,6 +156,22 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
   const offered = agent.session?.commands;
   const commands = useMemo(() => uniqueCommands(offered ?? []), [offered]);
 
+  const sendGen = useRef(0);
+  // Another agent in the same box: what was being sent, typed or asked belongs to the one before. Not on the first draw: a plugin's text
+  // prepared before the box was drawn is taken by then (the drafts effect above runs first) and must stay.
+  const shownAgent = useRef(agent.id);
+  useEffect(() => {
+    if (shownAgent.current === agent.id) return;
+    shownAgent.current = agent.id;
+    sendGen.current++;
+    setBusy(false);
+    setSent(undefined);
+    setSentMark(0);
+    setText('');
+    setStopping(undefined);
+    setStopFailed(undefined);
+    setDropAsk(false);
+  }, [agent.id]);
   useEffect(() => {
     if (!source) return;
     setHeld({ lines: [], trimmed: 0 }); setShown(PAGE); setFollow(start); seen.current = 0;
@@ -256,9 +272,11 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
     // `/exit` and `/quit` end this agent (after a confirm in the page); they are never sent as text, unless the agent offers a command of that name.
     if (canClose && !agent.closed && isCloseCommand(body, commands)) { closeAsk.ask(agent.id, 'pane'); setText(''); return; }
     if (!body || !send || busy || agent.closed) return;
+    const gen = ++sendGen.current;
     setBusy(true);
     setSentMark(lines.length ? (lines[lines.length - 1] as ChatLine).id : 0);
     const r = await send(agent, body);
+    if (sendGen.current !== gen) return;
     setBusy(false);
     const res: PromptResult = typeof r === 'boolean' ? { ok: r } : r;
     setSent(res.ok ? (res.queued ? 'queued' : 'ok') : promptFailure(res.code));
