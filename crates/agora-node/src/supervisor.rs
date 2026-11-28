@@ -6464,8 +6464,8 @@ fn launch_held_adapter(
 ///
 /// #933: its launch's Git file (`git_config`) is removed only once the adapter is ended and collected, on that same thread.
 fn discard_adapter(adapter: Adapter, git_config: Option<crate::gitconfig::LaunchFile>) {
-    // Unix: every process found below the adapter, each only while it is still the process that was found (ADR-0060). Elsewhere the
-    // adapter alone is ended, as by any stop.
+    // Every process found below the adapter, each only while it is still the process that was found (ADR-0060; Unix and Windows, where
+    // a process's identity is read). Elsewhere the adapter alone is ended, as by any stop.
     let tree = |root| agora_platform::process_tree(root).unwrap_or_default();
     let below: Vec<agora_platform::ProcessIdentity> = tree(adapter.pid())
         .iter()

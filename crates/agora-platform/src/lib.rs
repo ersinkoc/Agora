@@ -2223,14 +2223,14 @@ pub struct ProcessIdentity {
     pub name: String,
 }
 
-/// The [`ProcessIdentity`] of a running process. `Unsupported` on Windows, where a node's agents are in a job object that ends them
-/// with the node, so none can outlive it to be found again.
+/// The [`ProcessIdentity`] of a running process. Windows (M2.6): the agents a node runs itself are in a job object that ends them with
+/// the node, so none of them can outlive it to be found again; one the holder keeps is, and a held agent's run id is made from it.
 pub fn process_identity(pid: u32) -> io::Result<ProcessIdentity> {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     {
         procinfo::identity(pid)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         let _ = pid;
         Err(unsupported())
@@ -2249,8 +2249,14 @@ pub fn process_still_running(id: &ProcessIdentity) -> bool {
 
 /// Ends the process `id` names (ADR-0060), and with it its process group when it leads one (an agent's terminal does), only if it
 /// still runs with the same start time: a pid that was given to another process is never touched. `Ok(false)` when it was not
-/// running. Never this process's own group.
+/// running. Never this process's own group. Windows (no process groups): the process itself, checked and ended through one handle;
+/// what it started lives on until the job it is in closes.
 pub fn kill_process_if_same(id: &ProcessIdentity) -> io::Result<bool> {
+    #[cfg(windows)]
+    {
+        procinfo::kill_if_same(id)
+    }
+    #[cfg(not(windows))]
     if !process_still_running(id) {
         return Ok(false);
     }
@@ -2272,7 +2278,7 @@ pub fn kill_process_if_same(id: &ProcessIdentity) -> io::Result<bool> {
         }
         Ok(true)
     }
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     {
         Err(unsupported())
     }
