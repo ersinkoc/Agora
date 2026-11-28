@@ -6022,8 +6022,11 @@ mod tests {
         }
     }
 
+    /// One board call as [`RefLink`] saw it: the tool, the run and the reference it carried.
+    type SeenCall = (String, Vec<u8>, Vec<u8>);
+
     /// ADR-0130 Amendment B: a hub board that records what each claim carried (the reference and the run of a dispatch's claim).
-    struct RefLink(BoardLink, Mutex<Vec<(String, Vec<u8>, Vec<u8>)>>);
+    struct RefLink(BoardLink, Mutex<Vec<SeenCall>>);
 
     impl RemoteLink for RefLink {
         fn post(
