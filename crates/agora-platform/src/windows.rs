@@ -1594,6 +1594,17 @@ pub(crate) fn session_ending() -> bool {
     SESSION_ENDING.load(Ordering::SeqCst)
 }
 
+/// See [`crate::wait_unreaped`] on Windows: until `child`'s process has ended, on the handle it keeps.
+pub(crate) fn wait_child(child: &std::process::Child) -> io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::WAIT_FAILED;
+    // SAFETY: the child's own process handle, open while `child` lives.
+    if unsafe { WaitForSingleObject(child.as_raw_handle().cast(), INFINITE) } == WAIT_FAILED {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 unsafe extern "system" fn session_window(
     hwnd: windows_sys::Win32::Foundation::HWND,
     msg: u32,

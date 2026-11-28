@@ -2619,14 +2619,18 @@ pub fn end_with_supervisor() {
 }
 
 /// Waits until `child` has ended without reaping it (Unix `waitid` with `WNOWAIT`): its pid stays its own, so a stop request passed
-/// on by pid between this and the reaping [`std::process::Child::wait`] cannot reach a process that got the pid again. Windows
-/// passes nothing on by pid and returns at once; the caller's `wait` does the waiting.
+/// on by pid between this and the reaping [`std::process::Child::wait`] cannot reach a process that got the pid again. Windows: waits
+/// on the child's process handle, which `child` keeps open, so its pid is not given to another process meanwhile either.
 pub fn wait_unreaped(child: &std::process::Child) -> io::Result<()> {
     #[cfg(unix)]
     {
         unix::wait_unreaped(child.id())
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        windows::wait_child(child)
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = child;
         Ok(())
