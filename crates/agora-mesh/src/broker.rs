@@ -108,6 +108,34 @@ pub struct Message {
     /// `message`, `ask`, `reply`, `handoff`, `delivery_failed` or `presence`.
     pub kind: &'static str,
     pub task_acceptance: Option<Box<TaskAcceptance>>,
+    /// ADR-0074: for a message from another node, that node and its id for the message (`MeshPost.message_id`), so a reply can name
+    /// it as its sender knows it.
+    pub remote: Option<Box<RemoteId>>,
+}
+
+/// ADR-0074: a message as another node knows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteId {
+    pub node: String,
+    pub id: String,
+}
+
+/// ADR-0074: what a post from another node says about itself and the message it answers (empty from an older node).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PostLink<'a> {
+    pub message_id: &'a str,
+    pub reply_to: &'a str,
+    pub reply_to_node: &'a str,
+}
+
+/// ADR-0074: how many messages sent to other nodes are remembered, so a reply naming one of them can be told from a made-up one.
+const SENT_REMOTE_KEPT: usize = 4096;
+
+/// ADR-0074: an id or node name as a post may carry it: 1 to 64 visible ASCII characters.
+fn plain_id(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= agora_protocol::MAX_MESH_MESSAGE_ID_BYTES
+        && s.bytes().all(|b| b.is_ascii_graphic())
 }
 
 /// What the node knows about an agent besides [`AgentInfo`], for `agents_list` and `workspace_status`: facts, never what the agent
@@ -313,6 +341,9 @@ struct LeaseBatch {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outbound {
     pub message_id: String,
+    /// ADR-0074: the message this one answers, as its original sender knows it (both empty when it answers nothing).
+    pub reply_to: String,
+    pub reply_to_node: String,
     pub from: AgentId,
     pub to_node: String,
     pub to_agent: String,
@@ -360,6 +391,8 @@ pub struct Mesh {
     presence_sent: BTreeMap<AgentId, VecDeque<u64>>,
     /// Ids are handed out below this only (`None`: no bound). A node bounds them by the ids it reserved on disk (#965).
     id_ceiling: Option<u64>,
+    /// ADR-0074: the ids of the latest messages sent to other nodes, with the node each went to.
+    sent_remote: VecDeque<(String, String)>,
 }
 
 impl Mesh {
@@ -383,6 +416,7 @@ impl Mesh {
             files: BTreeMap::new(),
             presence_sent: BTreeMap::new(),
             id_ceiling: None,
+            sent_remote: VecDeque::new(),
         }
     }
 
@@ -453,6 +487,33 @@ impl Mesh {
         refs: &[String],
         now_ms: u64,
     ) -> Result<String, MeshError> {
+        self.deliver_remote_linked(
+            origin,
+            from_agent,
+            to,
+            body,
+            refs,
+            &PostLink::default(),
+            "",
+            now_ms,
+        )
+    }
+
+    /// [`Self::deliver_remote`] with what the post says about itself (ADR-0074). Its `message_id` is kept with the inbox item; its
+    /// `reply_to` is shown as this node's own id when `reply_to_node` is `here` and this node sent that message to `origin`, as
+    /// `<node>:<id>` when it names another node, and dropped otherwise (a reply naming a message never sent here is a plain message).
+    #[allow(clippy::too_many_arguments)]
+    pub fn deliver_remote_linked(
+        &mut self,
+        origin: &str,
+        from_agent: &str,
+        to: &AgentId,
+        body: &str,
+        refs: &[String],
+        link: &PostLink<'_>,
+        here: &str,
+        now_ms: u64,
+    ) -> Result<String, MeshError> {
         if origin.is_empty() || from_agent.is_empty() || from_agent.contains('/') {
             return Err(MeshError::RecipientUnknown(to.as_str().to_string()));
         }
@@ -479,13 +540,34 @@ impl Mesh {
             // and an already qualified ref is qualified again, never taken for a local one (ADR-0035).
             refs: refs.iter().map(|r| format!("{origin}:{r}")).collect(),
             at_ms: now_ms,
-            reply_to: None,
+            reply_to: self.remote_reply_to(origin, link, here),
             kind: "message",
             task_acceptance: None,
+            remote: plain_id(link.message_id).then(|| {
+                Box::new(RemoteId {
+                    node: origin.to_string(),
+                    id: link.message_id.to_string(),
+                })
+            }),
         };
         let id = m.id.clone();
         self.deliver(std::slice::from_ref(&recipient.id), &m);
         Ok(id)
+    }
+
+    /// ADR-0074: what an inbox item from `origin` shows as the message it answers.
+    fn remote_reply_to(&self, origin: &str, link: &PostLink<'_>, here: &str) -> Option<String> {
+        if !plain_id(link.reply_to) || !plain_id(link.reply_to_node) {
+            return None;
+        }
+        if link.reply_to_node == here {
+            return self
+                .sent_remote
+                .iter()
+                .any(|(id, node)| id == link.reply_to && node == origin)
+                .then(|| link.reply_to.to_string());
+        }
+        Some(format!("{}:{}", link.reply_to_node, link.reply_to))
     }
 
     /// Tells `from` that its message `message_id` (the id `send_message` answered with) to another node did not arrive. It lands
@@ -522,6 +604,7 @@ impl Mesh {
             reply_to: (!message_id.is_empty()).then(|| message_id.to_string()),
             kind: "delivery_failed",
             task_acceptance: None,
+            remote: None,
         };
         let inbox = self.inboxes.entry(info.id).or_default();
         inbox.push_back(m);
@@ -642,6 +725,7 @@ impl Mesh {
                 reply_to: None,
                 kind: "presence",
                 task_acceptance: None,
+                remote: None,
             };
             let inbox = self.inboxes.entry(r.id).or_default();
             inbox.push_back(m);
@@ -925,9 +1009,30 @@ impl Mesh {
                     reply_to: reply_to.map(str::to_string),
                     kind,
                     task_acceptance: None,
+                    remote: None,
                 };
+                // ADR-0074: a reply names the message as its sender knows it: a message from another node by that node's id, any
+                // other by this node's.
+                let (reply_to, reply_to_node) = match reply_to {
+                    None => (String::new(), String::new()),
+                    Some(r) => match self
+                        .inboxes
+                        .get(&info.id)
+                        .and_then(|inbox| inbox.iter().find(|x| x.id == r))
+                        .and_then(|x| x.remote.as_deref())
+                    {
+                        Some(remote) => (remote.id.clone(), remote.node.clone()),
+                        None => (r.to_string(), m.provenance.node.clone()),
+                    },
+                };
+                self.sent_remote.push_back((m.id.clone(), node.to_string()));
+                while self.sent_remote.len() > SENT_REMOTE_KEPT {
+                    self.sent_remote.pop_front();
+                }
                 self.outbox.push(Outbound {
                     message_id: m.id.clone(),
+                    reply_to,
+                    reply_to_node,
                     from: info.id,
                     to_node: node.to_string(),
                     to_agent: agent.to_string(),
@@ -960,6 +1065,7 @@ impl Mesh {
             reply_to: reply_to.map(str::to_string),
             kind,
             task_acceptance: None,
+            remote: None,
         };
         self.deliver(&recipients, &m);
         Ok((m, recipients))
@@ -3035,6 +3141,144 @@ mod tests {
             m.register(info("a1", "n1"));
             m.register(info("a2", "n1"));
             m
+        }
+
+        /// ADR-0074: a reply keeps its link to the message it answers across machines. `mac`'s a1 pings `win`'s w1; w1 replies to its
+        /// inbox id; the reply carries mac's id for the ping, and mac shows it as its own id. A link naming a message mac never sent to
+        /// win is dropped, one naming a third machine's message is shown with that machine's name, and an older post has none.
+        #[test]
+        fn a_reply_names_the_message_it_answers_as_its_sender_knows_it() {
+            let mut mac = Mesh::new(Limits::default());
+            mac.register(info("a1", "mac"));
+            let mut win = Mesh::new(Limits::default());
+            win.register(info("w1", "win"));
+            // win has numbered messages of its own already, so its id for the ping differs from mac's.
+            for _ in 0..3 {
+                win.send_message(&AgentId::new("w1"), "gmk/g1", "earlier", &[], None, 0)
+                    .unwrap();
+            }
+            win.take_outbound();
+            let ping = mac
+                .send_message(&AgentId::new("a1"), "win/w1", "ping", &[], None, 1)
+                .unwrap();
+            let out = mac.take_outbound().remove(0);
+            assert_eq!(
+                (out.reply_to.as_str(), out.reply_to_node.as_str()),
+                ("", "")
+            );
+            let link = PostLink {
+                message_id: &out.message_id,
+                ..PostLink::default()
+            };
+            let seen = win
+                .deliver_remote_linked(
+                    "mac",
+                    "a1",
+                    &AgentId::new("w1"),
+                    "ping",
+                    &[],
+                    &link,
+                    "win",
+                    2,
+                )
+                .unwrap();
+            assert_ne!(seen, ping, "each node numbers its own inbox");
+            win.send_message(&AgentId::new("w1"), "mac/a1", "pong", &[], Some(&seen), 3)
+                .unwrap();
+            let reply = win.take_outbound().remove(0);
+            assert_eq!(
+                (reply.reply_to.as_str(), reply.reply_to_node.as_str()),
+                (ping.as_str(), "mac")
+            );
+            let link = PostLink {
+                message_id: &reply.message_id,
+                reply_to: &reply.reply_to,
+                reply_to_node: &reply.reply_to_node,
+            };
+            mac.deliver_remote_linked(
+                "win",
+                "w1",
+                &AgentId::new("a1"),
+                "pong",
+                &[],
+                &link,
+                "mac",
+                4,
+            )
+            .unwrap();
+            let last =
+                |m: &Mesh, a: &str| m.inbox(&AgentId::new(a), None, 50).unwrap().pop().unwrap();
+            assert_eq!(last(&mac, "a1").reply_to.as_deref(), Some(ping.as_str()));
+            // The same link from a machine mac never sent that message to: a plain message.
+            mac.deliver_remote_linked("gmk", "g1", &AgentId::new("a1"), "x", &[], &link, "mac", 5)
+                .unwrap();
+            assert_eq!(last(&mac, "a1").reply_to, None);
+            // An id mac never handed out: dropped too.
+            let made_up = PostLink {
+                reply_to: "m-999",
+                reply_to_node: "mac",
+                ..PostLink::default()
+            };
+            mac.deliver_remote_linked(
+                "win",
+                "w1",
+                &AgentId::new("a1"),
+                "x",
+                &[],
+                &made_up,
+                "mac",
+                6,
+            )
+            .unwrap();
+            assert_eq!(last(&mac, "a1").reply_to, None);
+            // A third machine's message: named with that machine.
+            let third = PostLink {
+                reply_to: "m-4",
+                reply_to_node: "gmk",
+                ..PostLink::default()
+            };
+            mac.deliver_remote_linked("win", "w1", &AgentId::new("a1"), "x", &[], &third, "mac", 7)
+                .unwrap();
+            assert_eq!(last(&mac, "a1").reply_to.as_deref(), Some("gmk:m-4"));
+            // Too long, or not plain: dropped. An older post (nothing said) answers nothing and keeps no id.
+            let long = "m".repeat(65);
+            for bad in [
+                PostLink {
+                    reply_to: &long,
+                    reply_to_node: "gmk",
+                    ..PostLink::default()
+                },
+                PostLink {
+                    reply_to: "m 4",
+                    reply_to_node: "gmk",
+                    ..PostLink::default()
+                },
+            ] {
+                mac.deliver_remote_linked(
+                    "win",
+                    "w1",
+                    &AgentId::new("a1"),
+                    "x",
+                    &[],
+                    &bad,
+                    "mac",
+                    8,
+                )
+                .unwrap();
+                assert_eq!(last(&mac, "a1").reply_to, None);
+            }
+            mac.deliver_remote("win", "w1", &AgentId::new("a1"), "old", &[], 9)
+                .unwrap();
+            let old = last(&mac, "a1");
+            assert_eq!((old.reply_to, old.remote), (None, None));
+            // A reply to that older post names it by this node's own id (all mac can say).
+            mac.send_message(&AgentId::new("a1"), "win/w1", "re", &[], Some(&old.id), 10)
+                .unwrap();
+            let re = mac.take_outbound().remove(0);
+            assert_eq!(
+                (re.reply_to.as_str(), re.reply_to_node.as_str()),
+                (old.id.as_str(), "mac")
+            );
         }
 
         #[test]

@@ -126,6 +126,19 @@ pub trait RemoteLink: Send + Sync {
         done: Box<dyn FnOnce(Result<(), String>) + Send>,
     );
 
+    /// [`Self::post`] with the message's own id and the message it answers (ADR-0074). The default drops them, as an older link would.
+    fn post_linked(
+        &self,
+        from_agent: &str,
+        to: &str,
+        body: &str,
+        refs: &[String],
+        _link: &agora_mesh::broker::PostLink<'_>,
+        done: Box<dyn FnOnce(Result<(), String>) + Send>,
+    ) {
+        self.post(from_agent, to, body, refs, done);
+    }
+
     /// Asks the hub to run a mesh tool on a project's shared board (ADR-0039). `done` is called once. Must not block.
     /// The default says the hub cannot be reached, so a link that does not know boards leaves everything local.
     fn board(
@@ -608,11 +621,16 @@ fn dispatch_outbound(mesh: &Arc<Mutex<Mesh>>, remote: &RemoteSlot, allowed: &Ato
         match &link {
             Some(l) => {
                 let failed = failed.clone();
-                l.post(
+                l.post_linked(
                     o.from.as_str(),
                     &to,
                     &o.body,
                     &o.refs,
+                    &agora_mesh::broker::PostLink {
+                        message_id: &o.message_id,
+                        reply_to: &o.reply_to,
+                        reply_to_node: &o.reply_to_node,
+                    },
                     Box::new(move |r| {
                         if let Err(code) = r {
                             failed(code);
@@ -1580,6 +1598,7 @@ fn handoff_message(record: &crate::handoff_store::Record) -> agora_mesh::broker:
         reply_to: None,
         kind: "handoff",
         task_acceptance: None,
+        remote: None,
     }
 }
 
@@ -1608,6 +1627,7 @@ fn acceptance_message(
             report_revision: notice.report_revision,
             accepted_at_ms: notice.accepted_at_ms,
         })),
+        remote: None,
     }
 }
 
@@ -2367,7 +2387,7 @@ impl MeshServer {
         Ok(receipt)
     }
 
-    /// A message from an agent on another node, as the hub vouched for it (ADR-0031).
+    /// A message from an agent on another node, as the hub vouched for it (ADR-0031), saying nothing about itself (an older node).
     pub fn deliver_remote(
         &self,
         origin: &str,
@@ -2375,6 +2395,21 @@ impl MeshServer {
         to: &AgentId,
         body: &str,
         refs: &[String],
+    ) -> Result<(), agora_protocol::Error> {
+        self.deliver_remote_linked(origin, from_agent, to, body, refs, &Default::default(), "")
+    }
+
+    /// [`Self::deliver_remote`] with what the post says about itself and the message it answers (ADR-0074; `here` is this node's id).
+    #[allow(clippy::too_many_arguments)]
+    pub fn deliver_remote_linked(
+        &self,
+        origin: &str,
+        from_agent: &str,
+        to: &AgentId,
+        body: &str,
+        refs: &[String],
+        link: &agora_mesh::broker::PostLink<'_>,
+        here: &str,
     ) -> Result<(), agora_protocol::Error> {
         if !self.remote_allowed.load(Ordering::Acquire) {
             return Err(
@@ -2385,7 +2420,7 @@ impl MeshServer {
         }
         let mut m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
         let limits = m.limits();
-        m.deliver_remote(origin, from_agent, to, body, refs, now_ms())
+        m.deliver_remote_linked(origin, from_agent, to, body, refs, link, here, now_ms())
             .map(|_| ())
             .map_err(|e| e.to_error(&limits))
     }

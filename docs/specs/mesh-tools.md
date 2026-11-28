@@ -125,6 +125,17 @@ and a reply to an open `ask` is what answers it; `agents_list` items also carry 
 and `summary`; `inbox` items carry `kind` (`message`, `ask`, `reply`, `handoff`), `reply_to` and a `provenance` object. `reason` on
 `lease_acquire` is accepted but only the audit trail of the call would hold it (not stored yet).
 
+**A reply across machines (ADR-0074).** Message ids are per node, so a reply to a message from another machine names it as that machine
+knows it. The node keeps, with each inbox item from another machine, that machine's id for it (`MeshPost.message_id`); a
+`send_message(reply_to = <that inbox id>)` to another machine carries the original sender's id and machine (`MeshPost.reply_to`,
+`reply_to_node`). The receiving machine shows `reply_to` as its own id when it sent that message to the replying machine (the last
+4096 messages it sent to other machines are remembered), as `<machine>:<id>` when it names a third machine's message, and drops it
+otherwise: a reply naming a message never sent there arrives as a plain message. Ids longer than 64 bytes or with spaces or control
+characters are dropped (the hub refuses one over 64 bytes). `reply_to` is a hint for following a thread and never grants anything. A `<machine>:<id>` link cannot be checked by the receiver:
+a client shows it as plain text and never resolves or opens it, and anything that splits it does so at the last `:` (a machine name
+may hold one). A
+message from a machine on an older version carries none of this and answers nothing.
+
 **Message ids.** `message_id` is `m-<number>`, numbered by the node's broker, and `inbox(since)` returns the messages numbered above
 `since`. Ids never go back across a node restart: before it hands out any id (messages, and the task, lease and handoff ids that
 share its counter), each run of the broker reserves a range on disk (`<data>/sessions/mesh-ids`, beside the ledger, holds the end of

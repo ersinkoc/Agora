@@ -1166,6 +1166,11 @@ async fn a_client_asks_the_hub_for_usage_and_gets_tokens_with_a_price_only_where
 }
 
 fn mesh_post(id: &str, to: &str, origin: &str) -> Frame {
+    mesh_post_answering(id, to, origin, "m-1")
+}
+
+/// ADR-0074: a post that names its own id (`m-3`) and the message it answers (`reply_to` on `n2`).
+fn mesh_post_answering(id: &str, to: &str, origin: &str, reply_to: &str) -> Frame {
     let req = v1::CommandRequest {
         request_id: id.into(),
         idempotency_key: String::new(),
@@ -1176,6 +1181,9 @@ fn mesh_post(id: &str, to: &str, origin: &str) -> Frame {
             origin: origin.into(),
             from_agent: "a1".into(),
             refs: vec!["src/lib.rs".into(), "commit:abc".into()],
+            message_id: "m-3".into(),
+            reply_to: reply_to.into(),
+            reply_to_node: "n2".into(),
         })),
     };
     f(STREAM_COMMANDS, 0, req.encode_to_vec())
@@ -1223,6 +1231,15 @@ async fn a_nodes_mesh_post_is_routed_with_the_origin_the_hub_saw_and_nothing_els
         ["src/lib.rs", "commit:abc"],
         "refs travel as written; the receiver qualifies them"
     );
+    // ADR-0074: the post's own id and the message it answers travel as written; the hub writes neither.
+    assert_eq!(
+        (
+            p.message_id.as_str(),
+            p.reply_to.as_str(),
+            p.reply_to_node.as_str()
+        ),
+        ("m-3", "m-1", "n2")
+    );
     let answer = v1::CommandResponse {
         request_id: forwarded.request_id,
         result: Some(command_response::Result::Ok(v1::CommandOk::default())),
@@ -1244,6 +1261,15 @@ async fn a_nodes_mesh_post_is_routed_with_the_origin_the_hub_saw_and_nothing_els
         let r = response(&mut n1).await;
         assert_eq!((r.request_id.as_str(), err_code(&r)), (id, code));
     }
+    // ADR-0074: an id longer than an id may be is refused, never cut.
+    n1.send(&mesh_post_answering("p6", "n2/b1", "", &"m".repeat(65)))
+        .await
+        .unwrap();
+    let r = response(&mut n1).await;
+    assert_eq!(
+        (r.request_id.as_str(), err_code(&r)),
+        ("p6", "protocol.invalid_message")
+    );
     n1.send(&routed("p5", "n2")).await.unwrap();
     let r = response(&mut n1).await;
     assert_eq!(
@@ -1318,6 +1344,7 @@ async fn a_command_the_hub_enlarges_past_the_frame_limit_is_refused_and_its_targ
             origin: origin.into(),
             from_agent: String::new(),
             refs: Vec::new(),
+            ..Default::default()
         })),
     };
     let st = state(None);

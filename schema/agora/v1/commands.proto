@@ -588,6 +588,15 @@ message MeshPost {
   string from_agent = 4;
   // ADR-0035: the sender's refs (paths, commits, task ids) as written. The receiving broker stores each as `<origin>:<ref>`.
   repeated string refs = 5;
+  // ADR-0074: the sending node's id for this message (`m-N`, what `send_message` answered its sender with); a node can only vouch for
+  // its own ids. The receiving node keeps it with the inbox item, so a reply can name it. Empty from an older node.
+  string message_id = 6;
+  // ADR-0074: the message this one answers, as the original sender knows it: that node's id for it (`reply_to`) and that node
+  // (`reply_to_node`). Both empty for a message that answers nothing, or from an older node. A hint for correlation only: the
+  // receiver shows it as its own id when it sent that message to this post's origin, as `<node>:<id>` for another node, and
+  // drops it otherwise; it never grants anything. The hub refuses either longer than 64 bytes and never writes them.
+  string reply_to = 7;
+  string reply_to_node = 8;
 }
 
 // ADR-0039. `tool` is one of task_list, task_create, task_claim, task_complete, lease_acquire, lease_release, handoff.

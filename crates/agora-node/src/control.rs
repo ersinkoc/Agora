@@ -895,12 +895,18 @@ fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
             let Some(mesh) = &ctx.mesh else {
                 return Err(Error::new(ErrorCode::MeshRecipientUnknown).with("to", p.to.as_str()));
             };
-            mesh.deliver_remote(
+            mesh.deliver_remote_linked(
                 &p.origin,
                 &p.from_agent,
                 &AgentId::new(&p.to),
                 &p.body,
                 &p.refs,
+                &agora_mesh::broker::PostLink {
+                    message_id: &p.message_id,
+                    reply_to: &p.reply_to,
+                    reply_to_node: &p.reply_to_node,
+                },
+                &ctx.node_id,
             )?;
             Ok(v1::CommandOk {
                 result: Some(Ok_::Empty(v1::Empty {})),

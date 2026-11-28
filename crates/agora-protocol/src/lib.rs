@@ -21,6 +21,9 @@ pub const MAX_RETAINED_AGENT_RUNS: usize = 1024;
 /// ADR-0124: maximum byte length of a retained run's node-local agent ID.
 pub const MAX_RETAINED_AGENT_ID_BYTES: usize = 256;
 
+/// ADR-0074: the longest `MeshPost.message_id`, `reply_to` or `reply_to_node` the hub forwards (a node id is at most 64 bytes too).
+pub const MAX_MESH_MESSAGE_ID_BYTES: usize = 64;
+
 /// Messages of protocol generation 1, generated from `schema/agora/v1/*.proto`.
 #[allow(clippy::all, clippy::pedantic, missing_docs)]
 pub mod v1 {

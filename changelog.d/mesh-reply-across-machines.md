@@ -1,0 +1,1 @@
+- A reply to a message from an agent on another machine keeps its link to that message: the original sender sees which of its messages was answered.

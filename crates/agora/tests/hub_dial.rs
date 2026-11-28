@@ -1479,7 +1479,7 @@ fn an_agent_messages_an_agent_on_another_node_through_the_hub_and_a_failure_come
     };
     let (cert, key) = (hub.enroll("alpha"), hub.enroll("beta"));
     let (a, _ua, a1, a_sock) = start("alpha", cert.0, cert.1);
-    let (b, _ub, b1, _b_sock) = start("beta", key.0, key.1);
+    let (b, _ub, b1, b_sock) = start("beta", key.0, key.1);
     for n in ["alpha", "beta"] {
         wait("a node to be online", || {
             hub.state
@@ -1532,6 +1532,62 @@ fn an_agent_messages_an_agent_on_another_node_through_the_hub_and_a_failure_come
     // Its refs mean something on alpha only: they arrive with alpha's name in front.
     assert_eq!(got[0].refs, ["alpha:src/auth.rs", "alpha:commit:abc123"]);
 
+    // ADR-0074: b1 answers it by its own inbox id; the answer reaches a1 naming alpha's id for the first message.
+    let sent_id = serde_json::from_str::<serde_json::Value>(
+        sent["content"][0]["text"].as_str().unwrap_or("{}"),
+    )
+    .ok()
+    .and_then(|v| v["message_id"].as_str().map(str::to_string))
+    .or_else(|| {
+        sent["structuredContent"]["message_id"]
+            .as_str()
+            .map(str::to_string)
+    })
+    .expect("send_message answers with the message id");
+    let mut b_conn = agora_platform::local_connect(&b_sock).unwrap();
+    mcp(
+        &mut b_conn,
+        1,
+        "initialize",
+        serde_json::json!({"protocolVersion": "2025-03-26"}),
+    );
+    let answered = mcp(
+        &mut b_conn,
+        2,
+        "tools/call",
+        serde_json::json!({"name": "send_message", "arguments": {"to": "alpha/a1", "body": "pong", "reply_to": got[0].id}}),
+    );
+    assert_ne!(answered["isError"], true, "{answered}");
+    wait("the answer to arrive on the first node", || {
+        a.mesh
+            .mesh()
+            .lock()
+            .unwrap()
+            .inbox(&a1, None, 10)
+            .unwrap()
+            .iter()
+            .any(|m| m.body == "pong")
+    });
+    let pong = a
+        .mesh
+        .mesh()
+        .lock()
+        .unwrap()
+        .inbox(&a1, None, 10)
+        .unwrap()
+        .into_iter()
+        .find(|m| m.body == "pong")
+        .unwrap();
+    assert_eq!(pong.reply_to.as_deref(), Some(sent_id.as_str()), "{pong:?}");
+    let before = a
+        .mesh
+        .mesh()
+        .lock()
+        .unwrap()
+        .inbox(&a1, None, 10)
+        .unwrap()
+        .len();
+
     // A node the hub does not know, and an agent the target does not have: the sender is told.
     call(&mut conn, 3, "nowhere/x", "lost");
     call(&mut conn, 4, "beta/ghost", "lost");
@@ -1543,9 +1599,18 @@ fn an_agent_messages_an_agent_on_another_node_through_the_hub_and_a_failure_come
             .inbox(&a1, None, 10)
             .unwrap()
             .len()
-            == 2
+            == before + 2
     });
-    let notices = a.mesh.mesh().lock().unwrap().inbox(&a1, None, 10).unwrap();
+    let notices: Vec<_> = a
+        .mesh
+        .mesh()
+        .lock()
+        .unwrap()
+        .inbox(&a1, None, 10)
+        .unwrap()
+        .into_iter()
+        .skip(before)
+        .collect();
     assert!(notices.iter().all(|m| m.kind == "delivery_failed"));
     let codes: Vec<&str> = notices.iter().map(|m| m.body.as_str()).collect();
     assert!(

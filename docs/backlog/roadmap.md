@@ -52,7 +52,7 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   ([ADR-0130](../adr/0130-notify-the-dispatcher-and-project-on-task-acceptance.md), **schema**) and opt-in task pickup
   ([ADR-0131](../adr/0131-an-idle-agent-can-ask-for-the-next-task.md), **schema**).
 - [ ] **M8.3 Messages that arrive**: a person's input ends an `inbox_wait` (built); a reply keeps its link across machines (M3.6,
-  **schema**); completion notices in the inbox. Handoff delivery and acknowledgment are built on the web board (ADR-0121 Accepted)
+  built); completion notices in the inbox. Handoff delivery and acknowledgment are built on the web board (ADR-0121 Accepted)
 - [ ] **M8.4 Shared skills and MCP servers through the hub** (ADR-0122 Accepted 2026-11-27): the owner publishes a skill or an MCP server
   definition to every agent or to one project; each node installs it into the agents' own configuration under its policy (the hub
   cannot widen it); secrets stay on the node (ADR-0084). Built: the hub's store, the node's verification and launch-time injection for
@@ -191,7 +191,7 @@ checkpoint and retention decision.
   - [x] the "Claude Code in Shell" chip in the windows and the TUI line
   - [x] the **win** lookup (step 3, measured on WHITE first; ADR-0094 Amendment A)
 - [ ] **M3.5 The diff names every changed file** (ADR-0071, **schema**): `GitDiffResult.paths`, the review screen says what is not shown
-- [ ] **M3.6 A reply keeps its link across machines** (ADR-0074, **schema**): `MeshPost.message_id` / `reply_to`, the broker and hub checks
+- [x] **M3.6 A reply keeps its link across machines** (ADR-0074, schema approved 2026-11-28): `MeshPost.message_id` / `reply_to`, the broker and hub checks
 - [ ] **M3.7 Workspace clean-up and disk limits** (ADR-0064): the node cleans what it created, "Clean up workspaces", build output apart, disk watch, the cap
   - [x] the node records its worktrees and removes them after the grace period when nothing would be lost; `agora workspaces [clean]`;
     build output of left-behind worktrees; the cap and the free-disk minimum refuse a new worktree (ADR-0064 "Build status")

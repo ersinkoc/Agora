@@ -271,6 +271,37 @@ impl MeshOut {
 }
 
 impl crate::mesh_server::RemoteLink for MeshOut {
+    /// ADR-0074: the post as a whole command, so it carries its own id and the message it answers.
+    fn post_linked(
+        &self,
+        from_agent: &str,
+        to: &str,
+        body: &str,
+        refs: &[String],
+        link: &agora_mesh::broker::PostLink<'_>,
+        done: Box<dyn FnOnce(Result<(), String>) + Send>,
+    ) {
+        let command = command_request::Command::MeshPost(agora_protocol::v1::MeshPost {
+            to: to.to_string(),
+            body: body.to_string(),
+            origin: String::new(),
+            from_agent: from_agent.to_string(),
+            refs: refs.to_vec(),
+            message_id: link.message_id.to_string(),
+            reply_to: link.reply_to.to_string(),
+            reply_to_node: link.reply_to_node.to_string(),
+        });
+        self.queue(PostJob {
+            from_agent: from_agent.to_string(),
+            to: to.to_string(),
+            body: String::new(),
+            refs: Vec::new(),
+            board: None,
+            raw: Some((command, String::new())),
+            done: Some(Box::new(move |r| done(r.map(|_| ())))),
+        });
+    }
+
     fn post(
         &self,
         from_agent: &str,
@@ -936,6 +967,7 @@ where
                             origin: String::new(),
                             from_agent,
                             refs,
+                            ..Default::default()
                         }),
                     }}),
                 };

@@ -601,6 +601,10 @@ the ADR's "Build status"), saying `WorktreeRemoved` for it. The node policy `wor
 (`resource` = `workspaces_gb` or `free_disk_gb`, `limit` in GB). `agora workspaces [clean]` lists and cleans them on the machine.
 
 `MeshPost.refs` (ADR-0035, field 5): the sender's refs as written; the receiving broker qualifies them with the hub-vouched `origin`.
+`MeshPost.message_id` (6), `reply_to` (7) and `reply_to_node` (8), ADR-0074: the sending node's id for the post, and the message it
+answers as its original sender knows it (that node's id and the node). Optional; the hub forwards them as written, never writes them,
+and refuses any longer than 64 bytes (`protocol.invalid_message`, `field`). The receiving node keeps `message_id` with the inbox item
+and shows `reply_to` only for a message it sent to the post's `origin`, or as `<node>:<id>` for another node's (`docs/specs/mesh-tools.md`).
 
 `BoardCall` (command 62, node → hub on the stream-1 request path like `MeshPost`) and `BoardResult` (`CommandOk` field 16), ADR-0039: a mesh tool on a shared
 project's board; see `docs/specs/mesh-tools.md#shared-board-adr-0039`. New error code `board.unavailable`. ADR-0112 adds one tool value, no new

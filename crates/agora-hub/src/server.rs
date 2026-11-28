@@ -2116,6 +2116,16 @@ fn post_for_node(
     let Some((target, agent)) = target else {
         return refuse(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "to"));
     };
+    // ADR-0074: the hub forwards a post's own id and the message it answers as written, never longer than an id may be.
+    for (field, value) in [
+        ("message_id", &post.message_id),
+        ("reply_to", &post.reply_to),
+        ("reply_to_node", &post.reply_to_node),
+    ] {
+        if value.len() > agora_protocol::MAX_MESH_MESSAGE_ID_BYTES {
+            return refuse(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field));
+        }
+    }
     if !hub.node_known(target) {
         return refuse(Error::new(ErrorCode::NodeUnknown).with("node_id", target));
     }
@@ -2137,6 +2147,9 @@ fn post_for_node(
             origin: node_id.to_string(),
             from_agent: post.from_agent.clone(),
             refs: post.refs.clone(),
+            message_id: post.message_id.clone(),
+            reply_to: post.reply_to.clone(),
+            reply_to_node: post.reply_to_node.clone(),
         })),
     };
     let reply = match hub.router().send(target, forwarded) {
@@ -2489,6 +2502,7 @@ pub(crate) fn board_notice(hub: &Hub, n: &crate::board::Notice) {
             origin: crate::ca::RESERVED_HUB_ID.to_string(),
             from_agent: "board".to_string(),
             refs: Vec::new(),
+            ..Default::default()
         })),
     };
     let _ = hub.router().send(&n.to_node, post);
@@ -2558,6 +2572,7 @@ fn board_for_node(
                     origin: f.from_node.clone(),
                     from_agent: f.from_agent.clone(),
                     refs: f.refs.clone(),
+                    ..Default::default()
                 })),
             };
             let _ = hub.router().send(&to_node, post);
@@ -2581,6 +2596,7 @@ fn board_for_node(
             origin: h.from_node.clone(),
             from_agent: h.from_agent.clone(),
             refs: h.refs.clone(),
+            ..Default::default()
         })),
     };
     let reply = match hub.router().send(&h.to_node, forwarded) {
