@@ -1213,6 +1213,17 @@ pub(crate) fn current_user_sid_text() -> io::Result<String> {
 
 /// Whether process `pid` may be taken for this user's own (M2.6, T79: the node checks that the pipe it reached is served by its own
 /// user's holder): [`trusted_as_this_user`] on both tokens. A process whose token cannot be read (another user's, as a rule) is not.
+/// [`process_runs_as_this_user`] for a process already opened (a handle with PROCESS_QUERY_LIMITED_INFORMATION): the check runs on that
+/// handle, so it cannot reach another process than the one the handle names (review of M2.6, finding 3a).
+pub(crate) fn handle_runs_as_this_user(process: HANDLE) -> bool {
+    // SAFETY: the pseudo handle of this process needs no closing.
+    let mine = token_facts_of(unsafe { GetCurrentProcess() });
+    match (token_facts_of(process), mine) {
+        (Ok(theirs), Ok(mine)) => trusted_as_this_user(&theirs, &mine),
+        _ => false,
+    }
+}
+
 pub(crate) fn process_runs_as_this_user(pid: u32) -> bool {
     use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
     // SAFETY: plain call; the handle is closed below.
@@ -2424,6 +2435,8 @@ mod holder_trust_tests {
             io::Error::last_os_error()
         );
         let passes = process_runs_as_this_user(pi.dwProcessId);
+        // The same check on a handle already open (the node's `ProcessWatch`, review finding 3a): refused too.
+        let passes_on_handle = handle_runs_as_this_user(pi.hProcess);
         // SAFETY: handles from CreateProcessAsUserW, ended and closed once.
         unsafe {
             TerminateProcess(pi.hProcess, 1);
@@ -2434,5 +2447,12 @@ mod holder_trust_tests {
             !passes,
             "a restricted Low process passed for this user's holder"
         );
+        assert!(
+            !passes_on_handle,
+            "a restricted Low process passed on its handle"
+        );
+        // This process passes on its own handle.
+        // SAFETY: the pseudo handle of this process needs no closing.
+        assert!(handle_runs_as_this_user(unsafe { GetCurrentProcess() }));
     }
 }

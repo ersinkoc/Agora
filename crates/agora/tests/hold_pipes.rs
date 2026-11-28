@@ -724,7 +724,9 @@ fn a_new_node_falls_back_to_version_one_against_a_holder_that_only_speaks_it() {
                 Reply::HelloOk {
                     version: LINK_VERSION,
                     holder_pid: std::process::id(),
-                    holder_start: 2,
+                    // Its real start time: the node pins the holder by it before it trusts the link.
+                    holder_start: agora_platform::process_start_time(std::process::id())
+                        .expect("own start time"),
                 }
             } else {
                 Reply::Refused {

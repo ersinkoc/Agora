@@ -388,6 +388,13 @@ impl ProcessWatch {
         self.pid
     }
 
+    /// Whether the watched process may pass for this user's own (T79). Unix: yes. The holder's socket is in the owner-only `run`
+    /// folder that confined agents cannot reach, and the kernel's peer credentials already said this user serves it
+    /// (`LocalStream::server`).
+    pub fn runs_as_this_user(&self) -> bool {
+        true
+    }
+
     /// Whether the process has ended (an ended one nobody reaped yet counts), without waiting.
     pub fn ended(&self) -> bool {
         #[cfg(target_os = "linux")]

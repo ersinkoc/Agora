@@ -77,6 +77,11 @@ impl OtherProcess {
         self.pid
     }
 
+    /// The handle opened and checked by start time in [`Self::open`] (PROCESS_QUERY_LIMITED_INFORMATION among its rights).
+    pub(crate) fn handle(&self) -> HANDLE {
+        self.handle
+    }
+
     /// When this process started (100 ns units since 1601), read from the handle itself.
     pub(crate) fn start_time(&self) -> io::Result<u64> {
         // SAFETY: all-zero FILETIMEs are valid out-buffers.

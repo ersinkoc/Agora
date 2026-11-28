@@ -141,6 +141,12 @@ impl ProcessWatch {
         self.0.ended(timeout)
     }
 
+    /// Whether the watched process may pass for this user's own (T79): its token, read through the handle opened and checked by start
+    /// time, is this user's, not restricted, not an AppContainer, and at this process's integrity level or higher.
+    pub fn runs_as_this_user(&self) -> bool {
+        crate::winconfine::handle_runs_as_this_user(self.0.handle())
+    }
+
     /// The opened process, for handing it a terminal ([`crate::TerminalHandle::export_to`]).
     pub(crate) fn process(&self) -> &crate::winhold::OtherProcess {
         &self.0
@@ -164,6 +170,9 @@ impl ProcessWatch {
     }
     pub fn wait(&self, _timeout: Duration) -> bool {
         true
+    }
+    pub fn runs_as_this_user(&self) -> bool {
+        false
     }
 }
 

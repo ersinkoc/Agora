@@ -12,7 +12,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use agora_platform::{HeldSignal, LocalStream, ReadTimeout, TerminalHandle};
+use agora_platform::{HeldSignal, LocalStream, ProcessWatch, ReadTimeout, TerminalHandle};
 
 /// The version of the holder link this build speaks. A holder and a node that differ do nothing together (decision 5).
 pub const LINK_VERSION: u16 = 1;
@@ -1149,7 +1149,15 @@ impl Client {
         stream.set_read_timeout(Some(REPLY_WAIT))?;
         stream.set_write_timeout(Some(WRITE_SLICE))?;
         write_frame(&mut stream, &Request::Hello { version }.encode(), None)?;
-        match Self::read_reply(&mut stream)?.0 {
+        // The answer to `Hello` comes before the node knows who serves the endpoint: it is decoded without taking anything it names. A
+        // terminal reference here (`StartedRef`/`TerminalRef`) is never imported: it is `Malformed` below, and the handles it names,
+        // which may be the node's own for something else, are neither taken nor closed (review of M2.6, finding 1). A terminal that
+        // came beside the frame (Unix) is this process's own new descriptor, closed as it is dropped.
+        let answer = match read_frame(&mut stream, REPLY_WAIT)? {
+            Some((payload, _beside)) => Reply::decode(&payload)?,
+            None => return Err(LinkError::Io(io::Error::from(io::ErrorKind::TimedOut))),
+        };
+        match answer {
             Reply::HelloOk {
                 version: spoken,
                 holder_pid,
@@ -1160,6 +1168,13 @@ impl Client {
                 // that process by its start time (`ProcessWatch::open(holder_pid, holder_start)`) on the handle it keeps.
                 let server = stream.server()?;
                 if server.pid != holder_pid || !server.same_user {
+                    return Err(LinkError::NotHolder);
+                }
+                // The token check that decides runs on the handle that pins the process by its start time, never on a second open of
+                // the pid, which could name another process by then (review of M2.6, finding 3a).
+                let watch = ProcessWatch::open(holder_pid, holder_start)
+                    .map_err(|_| LinkError::NotHolder)?;
+                if !watch.runs_as_this_user() {
                     return Err(LinkError::NotHolder);
                 }
                 Ok(Self {
@@ -1459,7 +1474,7 @@ mod holder_identity_tests {
             let ok = Reply::HelloOk {
                 version,
                 holder_pid: claimed,
-                holder_start: 1,
+                holder_start: agora_platform::process_start_time(claimed).unwrap_or(1),
             };
             write_frame(&mut s, &ok.encode(), None).unwrap();
             // Keep the connection until the client is done with it.
