@@ -152,6 +152,20 @@ pub trait RemoteLink: Send + Sync {
         done(Err("node.offline".into()));
     }
 
+    /// ADR-0130 Amendment B: the `task_claim` of a person's dispatch, carrying the hub's reference and the claiming run. The default
+    /// drops both and makes the plain claim, as a link that does not know references would. `done` is called once. Must not block.
+    fn claim_dispatched(
+        &self,
+        from_agent: &str,
+        project: &str,
+        arguments_json: &str,
+        _run: [u8; 16],
+        _dispatch_ref: &[u8],
+        done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+    ) {
+        self.board(from_agent, project, "task_claim", arguments_json, done);
+    }
+
     /// ADR-0131: asks the hub's board for the next task for run `run` of `from_agent`, with the node's request sequence `seq` (0 asks
     /// only for what the hub committed). `done` is called once. Must not block.
     fn take_next(
@@ -2534,6 +2548,18 @@ impl MeshServer {
     /// One board tool call as `agent`, routed as the agent's own call would be (`board_reply`): the hub's board for a project it says
     /// is shared, the node's broker otherwise. Waits for the hub at most [`BOARD_WAIT`]; never called on the supervision thread.
     fn board_call(&self, agent: &AgentId, project: &str, tool: &str, args: &Value) -> BoardRoute {
+        let args = args.to_string();
+        self.board_route(project, |link, done| {
+            link.board(agent.as_str(), project, tool, &args, done)
+        })
+    }
+
+    /// [`Self::board_call`] with the call the link makes given by `ask` (the plain `board`, or a dispatch's claim with its reference).
+    fn board_route(
+        &self,
+        project: &str,
+        ask: impl FnOnce(&Arc<dyn RemoteLink>, Box<dyn FnOnce(Result<BoardReply, String>) + Send>),
+    ) -> BoardRoute {
         let known = self.shares.get(project);
         let Some(link) = self
             .remote
@@ -2552,11 +2578,8 @@ impl MeshServer {
         }
         let (tx, rx) = std::sync::mpsc::channel();
         let asked = Instant::now();
-        link.board(
-            agent.as_str(),
-            project,
-            tool,
-            &args.to_string(),
+        ask(
+            &link,
             Box::new(move |r| {
                 let _ = tx.send(r);
             }),
@@ -2580,11 +2603,14 @@ impl MeshServer {
     /// task. `agent` must be registered here in `project` (`mesh.recipient_unknown`). On the node's own broker this is
     /// `Mesh::dispatch`; on a shared project the agent's own board calls do it (`task_list` for the task's text, then `task_claim`),
     /// with the board's refusals passed on, and the prompt is still built here, never by the hub. Nothing moves on a refusal.
+    /// `dispatch`: the hub's reference of this dispatch and the agent's run (ADR-0130 Amendment B), carried into the shared board's claim
+    /// only, never into the prompt or an event.
     pub fn dispatch_claim(
         &self,
         project: &str,
         agent: &AgentId,
         task_id: &str,
+        dispatch: Option<(&[u8], [u8; 16])>,
     ) -> Result<DispatchClaim, agora_protocol::Error> {
         let limits = {
             let m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
@@ -2644,7 +2670,16 @@ impl MeshServer {
                 .to_string()
         };
         let (title, detail) = (text("title"), text("detail"));
-        match self.board_call(agent, project, "task_claim", &json!({ "task_id": task_id })) {
+        let claim_args = json!({ "task_id": task_id }).to_string();
+        let claimed = match dispatch {
+            Some((reference, run)) => self.board_route(project, |link, done| {
+                link.claim_dispatched(agent.as_str(), project, &claim_args, run, reference, done)
+            }),
+            None => self.board_route(project, |link, done| {
+                link.board(agent.as_str(), project, "task_claim", &claim_args, done)
+            }),
+        };
+        match claimed {
             BoardRoute::Shared(v) => {
                 answer(&v)?;
             }
@@ -5987,6 +6022,111 @@ mod tests {
         }
     }
 
+    /// ADR-0130 Amendment B: a hub board that records what each claim carried (the reference and the run of a dispatch's claim).
+    struct RefLink(BoardLink, Mutex<Vec<(String, Vec<u8>, Vec<u8>)>>);
+
+    impl RemoteLink for RefLink {
+        fn post(
+            &self,
+            a: &str,
+            b: &str,
+            c: &str,
+            d: &[String],
+            done: Box<dyn FnOnce(Result<(), String>) + Send>,
+        ) {
+            self.0.post(a, b, c, d, done);
+        }
+        fn board(
+            &self,
+            from_agent: &str,
+            project: &str,
+            tool: &str,
+            arguments_json: &str,
+            done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+        ) {
+            self.1
+                .lock()
+                .unwrap()
+                .push((tool.to_string(), Vec::new(), Vec::new()));
+            self.0
+                .board(from_agent, project, tool, arguments_json, done);
+        }
+        fn claim_dispatched(
+            &self,
+            from_agent: &str,
+            project: &str,
+            arguments_json: &str,
+            run: [u8; 16],
+            dispatch_ref: &[u8],
+            done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+        ) {
+            self.1
+                .lock()
+                .unwrap()
+                .push(("task_claim".into(), run.to_vec(), dispatch_ref.to_vec()));
+            self.0
+                .board(from_agent, project, "task_claim", arguments_json, done);
+        }
+    }
+
+    /// ADR-0130 Amendment B: a dispatch with the hub's reference claims with it and the agent's run, the listing before it carries
+    /// neither, and the prompt holds nothing of it; a link that does not know references makes the plain claim.
+    #[test]
+    fn a_dispatch_claims_with_the_hubs_reference_and_the_run_and_nothing_else_carries_it() {
+        let dir = std::env::temp_dir().join(format!("agora-tdref-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        let info = |id: &str| AgentInfo {
+            id: AgentId::new(id),
+            kind: "fixture".into(),
+            node: "local".into(),
+            project: "p".into(),
+            label: String::new(),
+            worktree: String::new(),
+            state: "idle".into(),
+        };
+        server.mesh().lock().unwrap().register(info("w"));
+        let mut hub = Mesh::new(Limits::default());
+        hub.register(info("w"));
+        hub.register(info("author"));
+        let author = AgentId::new("author");
+        let t1 = hub.task_create(&author, "One", "", &[]).unwrap();
+        let t2 = hub.task_create(&author, "Two", "", &[]).unwrap();
+        server.shares.set("p", true);
+        let link = Arc::new(RefLink(BoardLink(Mutex::new(hub)), Mutex::new(Vec::new())));
+        server.set_remote(link.clone());
+        let w = AgentId::new("w");
+        let reference = [0xAB_u8; 24];
+        let claim = server
+            .dispatch_claim("p", &w, t1.as_str(), Some((&reference, [7; 16])))
+            .unwrap();
+        assert!(claim.shared);
+        assert_eq!(
+            *link.1.lock().unwrap(),
+            vec![
+                ("task_list".to_string(), Vec::new(), Vec::new()),
+                ("task_claim".to_string(), vec![7; 16], reference.to_vec())
+            ]
+        );
+        let hex: String = reference.iter().map(|b| format!("{b:02x}")).collect();
+        assert!(!claim.prompt.contains(&hex) && !claim.prompt.to_lowercase().contains("abab"));
+        // A link that does not know references: the plain claim, the dispatch goes on.
+        let plain = Arc::new(BoardLink(Mutex::new(std::mem::replace(
+            &mut *link.0 .0.lock().unwrap(),
+            Mesh::new(Limits::default()),
+        ))));
+        server.set_remote(plain);
+        assert!(
+            server
+                .dispatch_claim("p", &w, t2.as_str(), Some((&reference, [7; 16])))
+                .unwrap()
+                .shared
+        );
+        drop(server);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// ADR-0095: on a shared project the task is claimed on the hub's board as the agent itself, the prompt is still built on the node
     /// around the board's text, and the board's refusals come back as the same codes; a project known shared with no hub link is
     /// `board.unavailable`, and an agent of another project is refused before the hub is asked.
@@ -6026,20 +6166,24 @@ mod tests {
         let w = AgentId::new("w");
         // Known shared, no link: refused closed, nothing local is touched.
         server.shares.set("p", true);
-        let e = server.dispatch_claim("p", &w, t1.as_str()).unwrap_err();
+        let e = server
+            .dispatch_claim("p", &w, t1.as_str(), None)
+            .unwrap_err();
         assert_eq!(e.code, agora_protocol::ErrorCode::BoardUnavailable);
         let link = Arc::new(BoardLink(Mutex::new(hub)));
         server.set_remote(link.clone());
         // Another project's agent: refused here.
         let e = server
-            .dispatch_claim("p", &AgentId::new("x"), t1.as_str())
+            .dispatch_claim("p", &AgentId::new("x"), t1.as_str(), None)
             .unwrap_err();
         assert_eq!(e.code, agora_protocol::ErrorCode::MeshRecipientUnknown);
-        let e = server.dispatch_claim("p", &w, after.as_str()).unwrap_err();
+        let e = server
+            .dispatch_claim("p", &w, after.as_str(), None)
+            .unwrap_err();
         assert_eq!(e.code, agora_protocol::ErrorCode::TaskBlocked);
-        let e = server.dispatch_claim("p", &w, "t-none").unwrap_err();
+        let e = server.dispatch_claim("p", &w, "t-none", None).unwrap_err();
         assert_eq!(e.code, agora_protocol::ErrorCode::TaskNotFound);
-        let claim = server.dispatch_claim("p", &w, t1.as_str()).unwrap();
+        let claim = server.dispatch_claim("p", &w, t1.as_str(), None).unwrap();
         assert!(claim.shared);
         assert!(claim.prompt.contains("untrusted-task-data"));
         assert!(claim.prompt.contains("title: Fix the login"));
@@ -6055,7 +6199,9 @@ mod tests {
                 .owner
         };
         assert_eq!(owner, Some(w.clone()));
-        let e = server.dispatch_claim("p", &w, t1.as_str()).unwrap_err();
+        let e = server
+            .dispatch_claim("p", &w, t1.as_str(), None)
+            .unwrap_err();
         assert_eq!(e.code, agora_protocol::ErrorCode::TaskNotOpen);
         // The node's own broker was never used for it.
         assert!(server
@@ -6093,11 +6239,11 @@ mod tests {
             }
             m.task_create(&author, "T", "d", &[]).unwrap()
         };
-        let claim = server.dispatch_claim("p", &w, t.as_str()).unwrap();
+        let claim = server.dispatch_claim("p", &w, t.as_str(), None).unwrap();
         assert!(!claim.shared);
         assert!(server.dispatch_release(&w, t.as_str()));
         // Open again: it can be given anew.
-        assert!(server.dispatch_claim("p", &w, t.as_str()).is_ok());
+        assert!(server.dispatch_claim("p", &w, t.as_str(), None).is_ok());
         drop(server);
         let _ = std::fs::remove_dir_all(dir);
     }

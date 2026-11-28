@@ -391,7 +391,7 @@ fn task_dispatch(ctx: &ControlContext, d: &v1::TaskDispatch) -> Result<v1::Comma
     // ADR-0115: the command may name the project in another case of a GitHub, GitLab, Bitbucket or Codeberg path than the agent's own
     // id (an agent that started before this node folded it, or a window that was shown the folded id): the same project. From here
     // on the agent's own id is used, which is the one the node's broker and board calls know it by.
-    let (terminal, skips, paste, project) = {
+    let (terminal, skips, paste, project, run) = {
         let sup = ctx.sup();
         let view = sup
             .list()
@@ -408,6 +408,7 @@ fn task_dispatch(ctx: &ControlContext, d: &v1::TaskDispatch) -> Result<v1::Comma
             sup.skips_permissions_now(&id),
             paste,
             view.project.to_string(),
+            view.run_id,
         )
     };
     let dispatches = mesh.dispatches();
@@ -422,7 +423,12 @@ fn task_dispatch(ctx: &ControlContext, d: &v1::TaskDispatch) -> Result<v1::Comma
     } else {
         None
     };
-    let claim = match mesh.dispatch_claim(&project, &id, &d.task_id) {
+    // ADR-0130 Amendment B: the hub's reference goes into the shared board's claim with the agent's run, and nowhere else.
+    let dispatch = (!d.dispatch_ref.is_empty())
+        .then_some(run)
+        .flatten()
+        .map(|run| (d.dispatch_ref.as_slice(), run));
+    let claim = match mesh.dispatch_claim(&project, &id, &d.task_id, dispatch) {
         Ok(c) => c,
         Err(e) => {
             if let Some(t) = token {

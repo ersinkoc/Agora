@@ -372,6 +372,40 @@ impl crate::mesh_server::RemoteLink for MeshOut {
             request_seq: seq,
             dispatch_ref: Vec::new(),
         };
+        self.board_request(call, done);
+    }
+
+    fn claim_dispatched(
+        &self,
+        from_agent: &str,
+        project: &str,
+        arguments_json: &str,
+        run: [u8; 16],
+        dispatch_ref: &[u8],
+        done: Box<dyn FnOnce(Result<crate::mesh_server::BoardReply, String>) + Send>,
+    ) {
+        // ADR-0130 Amendment B: the hub's reference of the dispatch and the claiming run go with the claim, and only with it.
+        let call = agora_protocol::v1::BoardCall {
+            project_id: project.to_string(),
+            tool: "task_claim".to_string(),
+            arguments_json: arguments_json.to_string(),
+            origin: String::new(),
+            from_agent: from_agent.to_string(),
+            from_run_id: run.to_vec(),
+            request_seq: 0,
+            dispatch_ref: dispatch_ref.to_vec(),
+        };
+        self.board_request(call, done);
+    }
+}
+
+impl MeshOut {
+    /// A board call the node builds itself (`task_take_next`, a dispatch's claim), answered as [`RemoteLink::board`] is.
+    fn board_request(
+        &self,
+        call: agora_protocol::v1::BoardCall,
+        done: Box<dyn FnOnce(Result<crate::mesh_server::BoardReply, String>) + Send>,
+    ) {
         self.request(
             command_request::Command::BoardCall(call),
             "",
@@ -388,9 +422,7 @@ impl crate::mesh_server::RemoteLink for MeshOut {
             }),
         );
     }
-}
 
-impl MeshOut {
     /// ADR-0119: hands one request of the node's own to the hub (`target_node` in its envelope, for a follow or a release). `done` is
     /// called once with the hub's answer, or the error code (`node.offline` when no hub connection is up). Must not block.
     pub fn request(
