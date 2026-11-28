@@ -1410,20 +1410,36 @@ mod exclusive_bind_tests {
 
     #[test]
     fn the_panel_port_cannot_be_shared_while_it_is_open_and_is_free_again_after() {
-        let l = super::bind_loopback_exclusive(0).unwrap();
-        let port = l.local_addr().unwrap().port();
-        assert!(l.local_addr().unwrap().ip().is_loopback());
-        assert!(!super::reuse_port(&l).unwrap());
-        // A second socket with SO_REUSEADDR and SO_REUSEPORT cannot bind beside it.
-        let e = squat(port).unwrap_err();
-        assert_eq!(e.kind(), std::io::ErrorKind::AddrInUse, "{e}");
-        // Neither can a second exclusive bind.
-        assert!(super::bind_loopback_exclusive(port).is_err());
-        drop(l);
-        // Negative control: the same squatter binds once the port is closed, and so does the next run.
-        squat(port).unwrap();
-        let again = super::bind_loopback_exclusive(port).unwrap();
-        assert!(again.as_raw_fd() >= 0);
+        // The claim holds on every attempt. The negative control (the port binds again once closed) needs one attempt where no other
+        // test of the run took the freed port in between: an ephemeral port another test's bind(0) picks is in use for a moment.
+        let mut freed = None;
+        for _ in 0..5 {
+            let l = super::bind_loopback_exclusive(0).unwrap();
+            let port = l.local_addr().unwrap().port();
+            assert!(l.local_addr().unwrap().ip().is_loopback());
+            assert!(!super::reuse_port(&l).unwrap());
+            // A second socket with SO_REUSEADDR and SO_REUSEPORT cannot bind beside it.
+            let e = squat(port).unwrap_err();
+            assert_eq!(e.kind(), std::io::ErrorKind::AddrInUse, "{e}");
+            // Neither can a second exclusive bind.
+            assert!(super::bind_loopback_exclusive(port).is_err());
+            drop(l);
+            // Negative control: the same squatter binds once the port is closed, and so does the next run.
+            match squat(port) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => continue,
+                Err(e) => panic!("{e}"),
+            }
+            let Ok(again) = super::bind_loopback_exclusive(port) else {
+                continue;
+            };
+            freed = Some(again);
+            break;
+        }
+        assert!(
+            freed.is_some_and(|again| again.as_raw_fd() >= 0),
+            "a closed port never bound again in 5 attempts"
+        );
     }
 }
 
