@@ -114,7 +114,23 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    match play(&script, &mut io::stdout().lock(), std::thread::sleep) {
+    // ADR-0118: a frame's `report` runs `$AGORA_FAKE_REPORTER agent report --state STATE --event fake`, as a hook would (the agent's
+    // AGORA_AGENT_SOCKET and AGORA_REPORT_TOKEN pass on to it); without the variable a report is skipped.
+    let reporter = std::env::var_os("AGORA_FAKE_REPORTER");
+    let report = |state: &str| {
+        if let Some(program) = &reporter {
+            let _ = std::process::Command::new(program)
+                .args(["agent", "report", "--state", state, "--event", "fake"])
+                .stdin(std::process::Stdio::null())
+                .status();
+        }
+    };
+    match play(
+        &script,
+        &mut io::stdout().lock(),
+        std::thread::sleep,
+        report,
+    ) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("agora-fake-agent: {e}");

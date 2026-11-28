@@ -34,6 +34,10 @@ pub struct Frame {
     /// Clear the screen before drawing (default true). Set false to append, like scrolling output.
     #[serde(default = "default_clear")]
     pub clear: bool,
+    /// ADR-0118: after drawing, report this state as a terminal agent's hook would (`agora agent report --state ...`; the program
+    /// that runs it is the caller's, see [`play`]).
+    #[serde(default)]
+    pub report: Option<String>,
 }
 
 fn default_clear() -> bool {
@@ -74,6 +78,7 @@ pub fn play<W: Write>(
     script: &Script,
     out: &mut W,
     mut sleep: impl FnMut(Duration),
+    mut report: impl FnMut(&str),
 ) -> io::Result<()> {
     for frame in &script.frames {
         if frame.clear {
@@ -81,6 +86,9 @@ pub fn play<W: Write>(
         }
         out.write_all(frame.text.replace('\n', "\r\n").as_bytes())?;
         out.flush()?;
+        if let Some(state) = &frame.report {
+            report(state);
+        }
         if frame.delay_ms > 0 {
             sleep(Duration::from_millis(frame.delay_ms));
         }
@@ -137,8 +145,26 @@ mod tests {
         .expect("valid script");
         let mut out = Vec::new();
         let mut sleeps = Vec::new();
-        play(&script, &mut out, |d| sleeps.push(d)).expect("write to vec");
+        let mut reports = Vec::new();
+        play(
+            &script,
+            &mut out,
+            |d| sleeps.push(d),
+            |s| reports.push(s.to_string()),
+        )
+        .expect("write to vec");
         assert_eq!(out, b"\x1b[2J\x1b[Ha\r\nbc");
         assert_eq!(sleeps, vec![Duration::from_millis(5)]);
+        assert!(reports.is_empty());
+        let script =
+            Script::parse("[[frame]]\ntext = \"q\"\nreport = \"blocked\"\n").expect("valid script");
+        play(
+            &script,
+            &mut Vec::new(),
+            |_| {},
+            |s| reports.push(s.to_string()),
+        )
+        .expect("write to vec");
+        assert_eq!(reports, ["blocked"]);
     }
 }

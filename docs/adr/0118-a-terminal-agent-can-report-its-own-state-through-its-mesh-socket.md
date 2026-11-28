@@ -267,4 +267,9 @@ The maintainer resolved these questions on 2026-11-27.
    `agent.report_refused`, threat-model row T80. Tests: `crates/agora-node/tests/self_report.rs`, `report_reply`'s unit test,
    `crates/agora/src/reportcmd.rs`, the policy line in `daemon.rs`. Reviewed by agora-ac (f3811dfd); a report line over 4 KiB is refused without being parsed. Not checked yet: which confinement profiles keep a confined agent
    out of a neighbour's environment (decision 2's note).
+3. Step 3: done (2026-11-28). `agora-fake-agent` script frames take `report = "<state>"`, which runs `$AGORA_FAKE_REPORTER agent report
+   --state <state> --event fake` as a hook would. `crates/agora/tests/self_report.rs`: through a real node and the real command, a
+   kind with `[hooks]` whose screen matches no rule goes blocked, working, idle as it reports; the same script under a kind without
+   `[hooks]` changes nothing (no token was given). Next: step 4, the `claude_settings_json` writer and `flag`, and Claude Code's hooks
+   after a check on a real version (**human**: the check needs a real Claude Code run).
 

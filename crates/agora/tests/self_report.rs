@@ -1,0 +1,191 @@
+//! ADR-0118 step 3: a terminal agent's hook reports its state end to end, through a real node and the real `agora agent report`. The
+//! agent is `agora-fake-agent --script` (never a real one); a frame's `report` runs `agora agent report` as a hook would, with the
+//! socket and token the node gave the agent. Its screen matches no rule, so every state seen is the report's.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+const AGORA: &str = env!("CARGO_BIN_EXE_agora");
+
+fn fake_agent() -> String {
+    let mut p = PathBuf::from(AGORA);
+    p.pop();
+    let target = p.parent().map(Path::to_path_buf).unwrap_or_default();
+    p.push(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
+    static FRESH: std::sync::Once = std::sync::Once::new();
+    FRESH.call_once(|| {
+        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+        let mut build = Command::new(cargo);
+        build
+            .args(["build", "-q", "-p", "agora-fake-agent", "--target-dir"])
+            .arg(&target);
+        if p.parent().is_some_and(|d| d.ends_with("release")) {
+            build.arg("--release");
+        }
+        assert!(
+            build.status().expect("run cargo").success(),
+            "building agora-fake-agent failed"
+        );
+    });
+    p.to_string_lossy().into_owned()
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let ok = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@example.com")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@example.com")
+        .status()
+        .expect("git")
+        .success();
+    assert!(ok, "git {args:?}");
+}
+
+struct Rig {
+    node: Option<Child>,
+    home: PathBuf,
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        if self.node.is_some() {
+            let _ = self.cli(&["agent", "stop", "agent-1"]);
+        }
+        if let Some(mut n) = self.node.take() {
+            let _ = n.kill();
+            let _ = n.wait();
+        }
+        let _ = std::fs::remove_dir_all(&self.home);
+    }
+}
+
+impl Rig {
+    fn cli(&self, args: &[&str]) -> (i32, String, String) {
+        let out = Command::new(AGORA)
+            .args(args)
+            .current_dir(self.home.join("demo"))
+            .env("AGORA_HOME", &self.home)
+            .env("AGORA_LANG", "en")
+            .output()
+            .expect("run agora");
+        (
+            out.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    }
+
+    fn state(&self) -> String {
+        let (_, out, _) = self.cli(&["agent", "list"]);
+        out.lines()
+            .find(|l| l.starts_with("agent-1\t"))
+            .and_then(|l| l.split('\t').nth(2))
+            .unwrap_or_default()
+            .to_string()
+    }
+
+    fn wait_state(&self, want: &str) {
+        let end = Instant::now() + Duration::from_secs(40);
+        let mut last = String::new();
+        while Instant::now() < end {
+            last = self.state();
+            if last == want {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("agent-1 never became {want} (last {last:?})");
+    }
+}
+
+fn rig(tag: &str, hooks: bool, script: &str) -> Option<Rig> {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return None;
+    }
+    let home = std::env::temp_dir().join(format!("agora-selfrep-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let repo = home.join("demo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    std::fs::create_dir_all(home.join("manifests")).unwrap();
+    let script_path = home.join("script.toml");
+    std::fs::write(&script_path, script).unwrap();
+    let q = |s: &str| serde_json::to_string(s).unwrap();
+    let launch = serde_json::to_string(&[
+        fake_agent(),
+        "--script".into(),
+        script_path.display().to_string(),
+    ])
+    .unwrap();
+    let hooks = if hooks {
+        "[hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{hooks_file}\"]\n\
+         [[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\n"
+    } else {
+        ""
+    };
+    std::fs::write(
+        home.join("manifests/hooky.toml"),
+        format!(
+            "kind = \"hooky\"\ndisplay_name = \"Hooky\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = {launch}\n\
+             [process.env]\nAGORA_FAKE_REPORTER = {}\n{hooks}\
+             [[rules]]\nid = \"never\"\nstate = \"working\"\npriority = 1\nregion = \"bottom_lines(2)\"\ncontains = \"NEVER-ON-SCREEN\"\n",
+            q(AGORA)
+        ),
+    )
+    .unwrap();
+    let mut rig = Rig { node: None, home };
+    rig.node = Some(
+        Command::new(AGORA)
+            .args(["node", "run", "--project"])
+            .arg(&repo)
+            .env("AGORA_HOME", &rig.home)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start node"),
+    );
+    let sock = rig.home.join("node.sock");
+    let end = Instant::now() + Duration::from_secs(60);
+    while !sock.exists() {
+        assert!(Instant::now() < end, "node did not create its socket");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let (code, out, err) = rig.cli(&["agent", "start", "hooky", "--project", "demo"]);
+    assert_eq!(code, 0, "{out}{err}");
+    Some(rig)
+}
+
+const SCRIPT: &str = "[[frame]]\ntext = \"Quiet screen\"\nreport = \"blocked\"\ndelay_ms = 3000\n\
+[[frame]]\ntext = \"Still quiet\"\nreport = \"working\"\ndelay_ms = 3000\n\
+[[frame]]\ntext = \"Quiet again\"\nreport = \"idle\"\ndelay_ms = 120000\n";
+
+#[test]
+fn a_hook_report_reaches_the_node_and_sets_the_state_the_screen_does_not_contradict() {
+    let Some(rig) = rig("on", true, SCRIPT) else {
+        return;
+    };
+    rig.wait_state("blocked");
+    rig.wait_state("working");
+    rig.wait_state("idle");
+}
+
+#[test]
+fn a_kind_without_hooks_reports_nothing() {
+    let Some(rig) = rig("off", false, SCRIPT) else {
+        return;
+    };
+    // The same script runs the same command, but the node gave this agent no token: its state stays what the screen says (nothing).
+    std::thread::sleep(Duration::from_secs(8));
+    let state = rig.state();
+    assert!(
+        !["blocked", "working", "idle"].contains(&state.as_str()),
+        "{state}"
+    );
+}
