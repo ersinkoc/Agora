@@ -444,17 +444,20 @@ Holder to node: `StartedRef`(73: agent, pid, `terminal: bytes`) and `TerminalRef
 The server and token checks above take the holder's word for its pid and start time; a process that can serve the endpoint and name an
 unrestricted process of this user could pass them (ADR-0137 Context). Version 3 makes the holder prove it can read the home's `run` folder.
 
-- **The key.** A holder makes 32 random bytes when it starts and writes them, owner-only, to `<home>/run/hold.key` (`key_path`) before it
-  listens, replacing a key an earlier holder left. It keeps the key in memory and removes the file when it ends. Only an unconfined process of
-  this user can read the `run` folder (T47, ADR-0050).
+- **The key.** A holder makes 32 random bytes when it starts and writes them, owner-only, to `<home>/run/hold.key` (`key_path`) once it
+  listens (a second holder of the home fails to listen first and so never replaces the serving holder's key; a node that connects in between
+  waits for an answer that comes only after the write), replacing a key an earlier holder left. It keeps the key in memory and removes the file
+  when it ends. Only an unconfined process of this user can read the `run` folder (T47, ADR-0050; on Windows `winsandbox.rs` shows a confined
+  process reads nothing outside its grants).
 - **Frames.** Node to holder: `Challenge`(13: `nonce`, 32 bytes, no length before them), sent right after `Hello(3)` on the same connection.
   Holder to node: `HelloOkProof`(75: version, holder pid, holder start time, `proof`, 32 bytes), the answer to `Hello(3)` in place of
   `HelloOk`. A field of the wrong length is `Malformed`. Golden fixtures: `challenge`, `hello-ok-proof`.
-- **The proof** is HMAC-SHA256 under the key over the bytes `agora-holder-v1` and a zero byte, the nonce, the holder pid (`u32` BE) and the
+- **The proof** is HMAC-SHA256 under the key over the bytes `agora-holder-v1` (ADR-0137's label) and a zero byte that ends it, the nonce, the holder pid (`u32` BE) and the
   holder start time (`u64` BE) (`holder_proof`). The node reads `hold.key`, which must be 32 bytes, and compares in constant time
   (`proof_matches`). A key it cannot read, of another length, or a proof that does not match is `NotHolder`, before anything the answer names is
   used; the server and token checks then run as before, as a second layer.
-- **Order.** The node sends `Hello(3)` and its `Challenge` together. A holder that speaks 3 reads the `Challenge` (closing a connection whose
+- **Order.** The node sends `Hello(3)` and its `Challenge` together; a failed `Challenge` write is not an error, since an older holder may
+  already have refused and closed, and the answer is read all the same. A holder that speaks 3 reads the `Challenge` (closing a connection whose
   next frame is not one, without an answer) and answers `HelloOkProof`. A `HelloOk` to `Hello(3)`, or a `HelloOkProof` to an older hello, is
   `Malformed`. After the hello a `Challenge` is `Refused(BadRequest)`, as a second `Hello` is.
 - **Older holders.** A holder of version 1 or 2 answers `Hello(3)` with `Refused(VersionMismatch, 1)` and never reads the `Challenge`. On
@@ -462,7 +465,9 @@ unrestricted process of this user could pass them (ADR-0137 Context). Version 3 
   no older Windows holder exists. On Unix it says `Hello(2)`, then `Hello(1)`, on new connections as before, for one release (ADR-0137 "Not
   decided here"): the socket is in the owner-only folder already. Versions 1 and 2 are unchanged; a holder speaks all three.
 - **Tested:** the frames keep their form; a proof matches only its key, nonce, pid and start; a running holder whose `hold.key` is replaced is
-  `NotHolder` and is taken again with the right key; a version 2 holder is refused on Windows after one hello and taken on Unix with version 2.
+  `NotHolder` and is taken again with the right key; a second holder of the home exits and leaves the key alone (seen failing with the key
+  written before listening); a version 2 holder that refuses and closes at once is refused on Windows after one hello and taken on Unix with
+  version 2.
 - **Limits, plainly:** an unconfined process of this user can read the key and so pass, as it can already do anything the user can (T79). The
   key is read from disk on every connect; a holder that loses its file (deleted by hand) can no longer be taken, and the node runs agents
   itself, as when the holder cannot be used, until that holder ends.

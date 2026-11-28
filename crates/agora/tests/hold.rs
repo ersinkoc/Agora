@@ -670,7 +670,7 @@ fn a_version_mismatch_changes_nothing() {
 
 /// ADR-0137: the node takes the holder only when it proves it holds the key in the run folder. With the key there replaced (what a
 /// holder that is not this home's would face: it cannot read the real one), the node refuses the endpoint, and with the right key it
-/// is served.
+/// is served. A second holder of the same home cannot listen and leaves the first one's key alone.
 #[test]
 fn a_holder_that_cannot_prove_it_holds_the_runs_key_is_not_taken() {
     let rig = Rig::new("proof");
@@ -678,6 +678,28 @@ fn a_holder_that_cannot_prove_it_holds_the_runs_key_is_not_taken() {
     let key = agora_node::holder_link::key_path(&rig.socket());
     let real = std::fs::read(&key).expect("the holder wrote its key");
     assert_eq!(real.len(), agora_node::holder_link::PROOF_KEY_LEN);
+    assert!(Client::connect(&rig.socket()).is_ok());
+    std::thread::sleep(Duration::from_millis(400));
+
+    let log = std::fs::File::create(rig.home.join("second-holder.log")).expect("log");
+    let mut second = start_holder(&rig.home, log);
+    let end = Instant::now() + Duration::from_secs(15);
+    let status = loop {
+        if let Some(status) = second.try_wait().expect("try_wait") {
+            break status;
+        }
+        assert!(
+            Instant::now() < end,
+            "a second holder of the home kept running"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(!status.success());
+    assert_eq!(
+        std::fs::read(&key).expect("key"),
+        real,
+        "the second holder replaced the key"
+    );
     assert!(Client::connect(&rig.socket()).is_ok());
     std::thread::sleep(Duration::from_millis(400));
 

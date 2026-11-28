@@ -288,13 +288,14 @@ impl Holder {
         if let Some(dir) = socket.parent() {
             agora_platform::ensure_private_dir(dir)?;
         }
-        // ADR-0137: the key first, so a node that finds the endpoint finds the key too. Made anew by every holder (one left by an
-        // earlier holder is replaced), owner-only in the owner-only folder.
+        let listener = agora_platform::local_listen(&socket)?;
+        listener.set_nonblocking(true)?;
+        // ADR-0137: the key only once the endpoint is this holder's, so a second holder of the home, which fails to listen, never
+        // replaces the key of the one that serves. A node that connects meanwhile waits for its answer, which comes after this. Made
+        // anew by every holder (one left by an earlier holder is replaced), owner-only in the owner-only folder.
         let mut key = [0u8; PROOF_KEY_LEN];
         getrandom::getrandom(&mut key).map_err(std::io::Error::other)?;
         agora_platform::write_private(&key_path(&socket), &key)?;
-        let listener = agora_platform::local_listen(&socket)?;
-        listener.set_nonblocking(true)?;
         let pid = std::process::id();
         let start = agora_platform::process_start_time(pid).unwrap_or(0);
         Ok(Self {

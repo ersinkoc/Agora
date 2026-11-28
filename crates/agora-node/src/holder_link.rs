@@ -1252,11 +1252,13 @@ impl Client {
         stream.set_read_timeout(Some(REPLY_WAIT))?;
         stream.set_write_timeout(Some(WRITE_SLICE))?;
         write_frame(&mut stream, &Request::Hello { version }.encode(), None)?;
-        // ADR-0137: the nonce the holder's proof must cover, sent at once (an older holder refuses the `Hello` and never reads it).
+        // ADR-0137: the nonce the holder's proof must cover, sent at once. An older holder refuses the `Hello` and never reads it, and
+        // may have closed the link by now: the write may then fail, and the answer is read all the same (its refusal is what tells the
+        // node to say an older hello).
         let nonce = if version == LINK_VERSION_PROOF {
             let mut nonce = [0u8; PROOF_KEY_LEN];
             getrandom::getrandom(&mut nonce).map_err(|e| LinkError::Io(io::Error::other(e)))?;
-            write_frame(&mut stream, &Request::Challenge { nonce }.encode(), None)?;
+            let _ = write_frame(&mut stream, &Request::Challenge { nonce }.encode(), None);
             Some(nonce)
         } else {
             None
@@ -1645,7 +1647,7 @@ mod holder_identity_tests {
     }
 
     /// ADR-0137: a holder of version 2 refuses `Hello` of version 3 as the released holder does (`VersionMismatch` with its oldest
-    /// version) and serves version 2. Where the proof is required (Windows) the node does not take it and says no second hello; on
+    /// version, then it closes the connection without reading the `Challenge`) and serves version 2. Where the proof is required (Windows) the node does not take it and says no second hello; on
     /// Unix it takes it, for one release, with version 2.
     #[test]
     fn a_holder_that_speaks_no_proof_is_taken_only_where_none_is_required() {
@@ -1684,7 +1686,9 @@ mod holder_identity_tests {
                     }
                 };
                 write_frame(&mut s, &answer.encode(), None).unwrap();
-                let _ = read_frame(&mut s, Duration::from_secs(2));
+                if version == LINK_VERSION_PIPES {
+                    let _ = read_frame(&mut s, Duration::from_secs(2));
+                }
             }
             seen
         });
