@@ -53,8 +53,10 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   the owner's window; left the dispatcher half (decisions 2 and 3), and members' reads, which wait on scoped people having board access
   at all. Opt-in task pickup ([ADR-0131](../adr/0131-an-idle-agent-can-ask-for-the-next-task.md), Accepted, schema approved): built
   (hub, node, owner's window); left end-to-end tests of a reply lost after commit across a hub restart and of a reattachment.
-- [ ] **M8.3 Messages that arrive**: a person's input ends an `inbox_wait` (built); a reply keeps its link across machines (M3.6,
-  built); completion notices in the inbox. Handoff delivery and acknowledgment are built on the web board (ADR-0121 Accepted)
+- [x] **M8.3 Messages that arrive**: a person's input ends an `inbox_wait` (built); a reply keeps its link across machines (M3.6,
+  built); completion notices: an accepted task reaches the verified parent agent's inbox (ADR-0128, built) and the project's channel
+  (ADR-0130, built); the dispatcher's personal notice is ADR-0130 decision 2, tracked under M8.2. Handoff delivery and acknowledgment are
+  built on the web board (ADR-0121 Accepted)
 - [ ] **M8.4 Shared skills and MCP servers through the hub** (ADR-0122 Accepted 2026-11-27): the owner publishes a skill or an MCP server
   definition to every agent or to one project; each node installs it into the agents' own configuration under its policy (the hub
   cannot widen it); secrets stay on the node (ADR-0084). Built: the hub's store, the node's verification and launch-time injection for
