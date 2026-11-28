@@ -46,6 +46,49 @@ pub struct SharePolicy {
     /// ADR-0122 Amendment A: the secret names a shared MCP server may receive on this machine (`share.secrets`, default none). A
     /// server that names any other is not given here, whatever the owner signed.
     pub secrets: BTreeSet<String>,
+    /// ADR-0133 decision 4: the exact HTTPS origins (`https://host[:port]`, [`https_origin`]) a shared MCP server at a URL may be given
+    /// secret headers for, through the node's bridge (`share.secret_urls`, default none).
+    pub secret_urls: BTreeSet<String>,
+}
+
+/// ADR-0133 decision 4: the origin of an `https://` URL as `share.secret_urls` lists it: `https://` and the host in lower case, with
+/// its port unless 443. `None` for any other scheme, a URL with user information, or one without a host.
+pub fn https_origin(url: &str) -> Option<String> {
+    let rest = url
+        .get(..8)
+        .filter(|p| p.eq_ignore_ascii_case("https://"))
+        .map(|_| &url[8..])?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty()
+        || authority.contains('@')
+        || authority
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
+    {
+        return None;
+    }
+    let (host, port) = if let Some(v6) = authority.strip_prefix('[') {
+        let (h, tail) = v6.split_once(']')?;
+        (format!("[{h}]"), tail.strip_prefix(':'))
+    } else {
+        match authority.rsplit_once(':') {
+            Some((h, p)) => (h.to_string(), Some(p)),
+            None => (authority.to_string(), None),
+        }
+    };
+    if host.is_empty() || host == "[]" {
+        return None;
+    }
+    let port = match port {
+        None => 443,
+        Some(p) => p.parse::<u16>().ok().filter(|p| *p != 0)?,
+    };
+    let host = host.to_ascii_lowercase();
+    Some(if port == 443 {
+        format!("https://{host}")
+    } else {
+        format!("https://{host}:{port}")
+    })
 }
 
 impl Default for SharePolicy {
@@ -55,6 +98,7 @@ impl Default for SharePolicy {
             mcp_commands: None,
             mcp_urls: true,
             secrets: BTreeSet::new(),
+            secret_urls: BTreeSet::new(),
         }
     }
 }
@@ -200,6 +244,8 @@ pub struct SharedItems {
     secret: Mutex<Option<SecretReader>>,
     /// The program the agent's tool starts for a server that names a secret: this node's own binary (`mcp-launch`).
     launcher: PathBuf,
+    /// ADR-0133 decision 4: the bridge cannot run here (agents are kept off the network, `worktree-offline`).
+    bridge_off: std::sync::atomic::AtomicBool,
 }
 
 /// What one launch id was given for: the agent, the item and its version, and the project and kind the agent runs in.
@@ -500,6 +546,7 @@ impl SharedItems {
             launches: Mutex::new(BTreeMap::new()),
             secret: Mutex::new(None),
             launcher: std::env::current_exe().unwrap_or_else(|_| PathBuf::from("agora")),
+            bridge_off: std::sync::atomic::AtomicBool::new(false),
         };
         let kept: Vec<ShareItemSigned> = std::fs::read_dir(&me.dir)
             .into_iter()
@@ -578,11 +625,26 @@ impl SharedItems {
             // ADR-0122 Amendment A: a program whose environment names secrets is given through the node's launcher, only when
             // this machine lets every one of them go to shared servers and holds it; a server at a URL whose headers name one
             // waits for a later step. Each refusal is said once per version.
+            // ADR-0133 decision 4: a server at a URL whose headers name secrets goes through the node's bridge, only to an origin this
+            // machine lists in `share.secret_urls` and where the bridge can run.
             let header_secrets = m.headers.iter().any(|v| v.value.contains("{secret:"));
-            let names: Vec<String> = m.env.iter().flat_map(|v| secret_names(&v.value)).collect();
+            let mut names: Vec<String> =
+                m.env.iter().flat_map(|v| secret_names(&v.value)).collect();
+            names.extend(m.headers.iter().flat_map(|v| secret_names(&v.value)));
             if header_secrets || !names.is_empty() {
-                let refusal = if header_secrets {
-                    Some(("share.refused", "secret_needs_launcher".to_string()))
+                let bridge_refusal = header_secrets.then(|| {
+                    if self.bridge_off.load(std::sync::atomic::Ordering::Acquire) {
+                        Some(("share.refused", "bridge_unavailable".to_string()))
+                    } else if !https_origin(&m.url)
+                        .is_some_and(|o| self.st().policy.secret_urls.contains(&o))
+                    {
+                        Some(("share.refused", "secret_url_not_allowed".to_string()))
+                    } else {
+                        None
+                    }
+                });
+                let refusal = if let Some(Some(r)) = bridge_refusal {
+                    Some(r)
                 } else {
                     let st = self.st();
                     let allowed = &st.policy.secrets;
@@ -643,7 +705,12 @@ impl SharedItems {
                     name: w.name.clone(),
                     command: self.launcher.to_string_lossy().into_owned(),
                     args: vec![
-                        "mcp-launch".into(),
+                        if header_secrets {
+                            "mcp-bridge"
+                        } else {
+                            "mcp-launch"
+                        }
+                        .into(),
                         "--socket".into(),
                         socket.to_string_lossy().into_owned(),
                         w.name.clone(),
@@ -888,7 +955,7 @@ impl SharedItems {
             kind: &given.2,
         };
         self.rejudge();
-        let (m, allowed) = {
+        let m = {
             let st = self.st();
             if !st.policy.on {
                 return Err("unknown_item");
@@ -909,15 +976,38 @@ impl SharedItems {
                 .as_ref()
                 .and_then(|i| i.mcp.clone())
                 .ok_or("unknown_item")?;
-            (m, st.policy.secrets.clone())
+            (m, st.policy.secrets.clone(), st.policy.secret_urls.clone())
         };
-        if m.command.is_empty() {
-            return Err("unknown_item");
-        }
+        let (m, allowed, urls) = (m.0, m.1, m.2);
         let reader = self.secret.lock().unwrap_or_else(|e| e.into_inner());
         let Some(read) = reader.as_ref() else {
             return Err("secret_missing");
         };
+        // ADR-0133 decision 4: a server at a URL is the bridge's: its origin judged again against today's list, its headers filled.
+        if !m.url.is_empty() {
+            if self.bridge_off.load(std::sync::atomic::Ordering::Acquire) {
+                return Err("bridge_unavailable");
+            }
+            if !https_origin(&m.url).is_some_and(|o| urls.contains(&o)) {
+                return Err("secret_url_not_allowed");
+            }
+            let mut headers = Vec::with_capacity(m.headers.len());
+            for v in &m.headers {
+                if secret_names(&v.value).iter().any(|n| !allowed.contains(n)) {
+                    return Err("secret_not_allowed");
+                }
+                let filled = fill_secrets(&v.value, &|n| read(n)).map_err(|_| "secret_missing")?;
+                headers.push((v.name.clone(), filled));
+            }
+            return Ok(crate::mesh_server::LaunchPlan {
+                url: m.url,
+                headers,
+                ..Default::default()
+            });
+        }
+        if m.command.is_empty() {
+            return Err("unknown_item");
+        }
         let mut env = Vec::with_capacity(m.env.len());
         for v in &m.env {
             if secret_names(&v.value).iter().any(|n| !allowed.contains(n)) {
@@ -930,8 +1020,14 @@ impl SharedItems {
             command: m.command,
             args: m.args,
             env,
-            instance: 0,
+            ..Default::default()
         })
+    }
+
+    /// ADR-0133 decision 4: whether the bridge may run here (not when agents are kept off the network).
+    pub fn set_bridge_available(&self, available: bool) {
+        self.bridge_off
+            .store(!available, std::sync::atomic::Ordering::Release);
     }
 
     /// ADR-0133: the launcher started the server of the binding `launch_id` as process `pid`.
@@ -1607,7 +1703,7 @@ mod tests {
         );
         let said = s.take_events();
         assert!(
-            matches!(&said[..], [Body::ShareItemRefused(r)] if r.reason == "secret_needs_launcher" && r.name == "docs"),
+            matches!(&said[..], [Body::ShareItemRefused(r)] if r.reason == "secret_url_not_allowed" && r.name == "docs"),
             "once: {said:?}"
         );
         s.agent_ended("agent-1");
@@ -1799,6 +1895,95 @@ mod tests {
         let mut lower = skill("---\nname: r\n---\n");
         lower.files[0].path = "skill.md".into();
         assert!(!skill_header_ok(&lower), "the file is SKILL.md exactly");
+    }
+
+    /// ADR-0133 decision 4: a server at a URL whose headers name a secret is given through the bridge only to an origin this machine
+    /// lists, with a secret it lets go and holds, and where the bridge can run; the file names the bridge, never the secret, and the
+    /// launch answers with the URL and the filled headers, judged again with today's list.
+    #[test]
+    fn a_url_server_with_a_secret_header_goes_through_the_bridge_only_to_a_listed_origin() {
+        assert_eq!(
+            https_origin("https://MCP.Example.com/mcp?x=1").as_deref(),
+            Some("https://mcp.example.com")
+        );
+        assert_eq!(
+            https_origin("https://mcp.example.com:443/").as_deref(),
+            Some("https://mcp.example.com")
+        );
+        assert_eq!(
+            https_origin("https://mcp.example.com:8443").as_deref(),
+            Some("https://mcp.example.com:8443")
+        );
+        assert_eq!(
+            https_origin("https://[::1]:9/").as_deref(),
+            Some("https://[::1]:9")
+        );
+        for bad in [
+            "http://mcp.example.com",
+            "https://u@mcp.example.com",
+            "https://",
+            "https://x:0",
+            "https://x:99999",
+            "mcp.example.com",
+        ] {
+            assert_eq!(https_origin(bad), None, "{bad}");
+        }
+        let d = temp("bridge");
+        let with_docs = |urls: &[&str]| {
+            let s = open(
+                &d,
+                SharePolicy {
+                    secrets: ["DOCS".to_string()].into(),
+                    secret_urls: urls.iter().map(|x| x.to_string()).collect(),
+                    ..SharePolicy::default()
+                },
+            );
+            let mut docs = item("docs", "", "https://mcp.example.com/mcp");
+            docs.mcp.as_mut().unwrap().headers = vec![v1::ShareValue {
+                name: "Authorization".into(),
+                value: "Bearer {secret:DOCS}".into(),
+            }];
+            s.take(word("docs", Some(docs), 1, ShareScope::default()));
+            s.set_secrets(Box::new(|n| (n == "DOCS").then(|| "t0k".to_string())));
+            s
+        };
+        let sock = Path::new("/run/m/agent-1.sock");
+        // Another origin listed: refused.
+        let s = with_docs(&["https://other.example.com"]);
+        assert!(s.servers_for("agent-1", "p", "k", sock).is_empty());
+        assert!(
+            matches!(&s.take_events()[..], [Body::ShareItemRefused(r)] if r.reason == "secret_url_not_allowed")
+        );
+        // Its origin listed: the bridge, its single-use id, and nothing of the URL's headers in the file.
+        let s = with_docs(&["https://mcp.example.com"]);
+        let got = s.servers_for("agent-1", "p", "k", sock);
+        assert_eq!(got.len(), 1);
+        assert_eq!(
+            &got[0].args[..4],
+            ["mcp-bridge", "--socket", "/run/m/agent-1.sock", "docs"]
+        );
+        assert!(got[0].url.is_empty() && got[0].headers.is_empty() && got[0].env.is_empty());
+        assert!(!format!("{:?}", got[0]).contains("t0k"));
+        let id = got[0].args[4].clone();
+        let plan = s.launch("agent-1", "docs", &id).unwrap();
+        assert_eq!(plan.url, "https://mcp.example.com/mcp");
+        assert_eq!(
+            plan.headers,
+            [("Authorization".to_string(), "Bearer t0k".to_string())]
+        );
+        assert!(plan.command.is_empty());
+        // Where agents are kept off the network the bridge cannot run: refused at the launch and at the next start.
+        s.instance_ended("agent-1", "docs", &id, plan.instance, true);
+        s.set_bridge_available(false);
+        assert_eq!(s.launch("agent-1", "docs", &id), Err("bridge_unavailable"));
+        assert!(s
+            .servers_for("agent-2", "p", "k", Path::new("/run/m/agent-2.sock"))
+            .is_empty());
+        assert!(s
+            .take_events()
+            .iter()
+            .any(|b| matches!(b, Body::ShareItemRefused(r) if r.reason == "bridge_unavailable")));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// ADR-0122 Amendment A: a program that names a secret is given through the launcher only where this machine lets that secret

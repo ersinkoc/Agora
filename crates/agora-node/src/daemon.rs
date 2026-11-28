@@ -1955,6 +1955,18 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
                         p.problems.push(line.chars().take(80).collect());
                     }
                 }
+                // ADR-0133 decision 4: the HTTPS origins a shared server at a URL may get secret headers for (none unless listed);
+                // a value that is not an `https://` origin is a line not understood and adds nothing.
+                "share.secret_urls" => {
+                    for u in v.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                        match crate::shared_items::https_origin(unquote(u)) {
+                            Some(o) => {
+                                p.share.secret_urls.insert(o);
+                            }
+                            None => p.problems.push(line.chars().take(80).collect()),
+                        }
+                    }
+                }
                 // ADR-0122 Amendment A: the secrets a shared server may receive here (none unless listed).
                 "share.secrets" => {
                     p.share.secrets = v
@@ -2617,6 +2629,10 @@ impl Node {
                     })
                 }));
             events.set_shared(Arc::clone(&shared));
+            // ADR-0133 decision 4: the bridge reaches the network from the agent's own process, so not where agents are kept off it.
+            shared.set_bridge_available(
+                policy.sandbox.level != crate::sandbox::Level::WorktreeOffline,
+            );
             // A start that fails after the launch hook ran also drops what it was given: its servers' file, its skills, its launch ids.
             let for_abort = Arc::clone(&mesh);
             let shared_abort = Arc::clone(&shared);
@@ -4920,6 +4936,14 @@ mod announce_tests {
         sweep_hooks_files(&hooks, &["agent-2"]);
         assert!(!hooks.join("agent-1.json").exists());
         assert!(hooks.join("agent-2.json").exists() && hooks.join("notes.txt").exists());
+        // ADR-0133 decision 4: only https origins, normalised; anything else adds nothing and is a problem.
+        let urls = reg("share.secret_urls = https://MCP.example.com/mcp, \"https://b.example:8443\", http://c.example\n");
+        assert_eq!(
+            urls.share.secret_urls.iter().map(String::as_str).collect::<Vec<_>>(),
+            ["https://b.example:8443", "https://mcp.example.com"]
+        );
+        assert_eq!(urls.problems.len(), 1);
+        assert!(read_policy(&dir.join("absent")).share.secret_urls.is_empty());
         // ADR-0118: on by default; `off` and a typo switch it off.
         assert!(read_policy(&dir.join("absent")).self_report);
         assert!(!reg("agents.self_report = off\n").self_report);

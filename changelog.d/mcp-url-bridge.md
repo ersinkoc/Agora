@@ -1,0 +1,1 @@
+- A shared MCP server at a URL whose headers need a secret can now be given to agents through the node's bridge, to the HTTPS origins a machine lists in `share.secret_urls`; the secret never reaches a file the agent reads.

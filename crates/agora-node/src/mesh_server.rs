@@ -286,12 +286,15 @@ pub const SHARED_LAUNCH_STARTED: &str = "agora/shared_launch_started";
 pub const SHARED_LAUNCH_ENDED: &str = "agora/shared_launch_ended";
 pub const SHARED_LAUNCH_CLOSE: &str = "agora/shared_launch_close";
 
-/// What a launcher starts: the item's program, its arguments and its environment with the secrets filled.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What a launcher starts: the item's program, its arguments and its environment with the secrets filled; or, for the bridge
+/// (ADR-0133 decision 4), the server's URL and its headers with the secrets filled.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LaunchPlan {
     pub command: String,
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
     /// ADR-0133: the generation of the instance this grant is (notices about another change nothing).
     pub instance: u64,
 }
@@ -563,11 +566,18 @@ fn launch_reply(
             });
             Message::Response {
                 id,
-                result: json!({
-                    "command": plan.command,
-                    "args": plan.args,
-                    "env": plan.env.into_iter().map(|(k, v)| (k, Value::String(v))).collect::<serde_json::Map<String, Value>>(),
-                }),
+                result: if plan.url.is_empty() {
+                    json!({
+                        "command": plan.command,
+                        "args": plan.args,
+                        "env": plan.env.into_iter().map(|(k, v)| (k, Value::String(v))).collect::<serde_json::Map<String, Value>>(),
+                    })
+                } else {
+                    json!({
+                        "url": plan.url,
+                        "headers": plan.headers.into_iter().map(|(k, v)| json!([k, v])).collect::<Vec<Value>>(),
+                    })
+                },
             }
         }
         Err(reason) => Message::ErrorResponse {
@@ -4094,6 +4104,7 @@ mod tests {
                         args: vec!["db".into()],
                         env: vec![("T".into(), "s".into())],
                         instance: 1,
+                        ..Default::default()
                     })
                 } else {
                     Err("unknown_launch")

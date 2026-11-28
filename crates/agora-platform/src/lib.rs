@@ -1847,6 +1847,44 @@ pub const CONTROL_TOKEN_REQUIRED: bool = cfg!(target_os = "linux");
 /// instead of a `cfg`.
 pub const PROTECTED_PATHS_BY_REFUSAL: bool = cfg!(target_os = "linux");
 
+/// ADR-0133 decision 4: the system's own `curl`, looked for in fixed places only (never through `PATH`, which an agent's tool may
+/// have extended with a project's folders): `/usr/bin`, `/bin`, `/usr/local/bin`, `/opt/homebrew/bin` on Unix, the system folder on
+/// Windows. `None` when it is in none of them.
+pub fn system_curl() -> Option<std::path::PathBuf> {
+    #[cfg(windows)]
+    let places = windows::system_dir()
+        .map(|d| d.join("curl.exe"))
+        .into_iter()
+        .collect::<Vec<_>>();
+    #[cfg(not(windows))]
+    let places = [
+        "/usr/bin/curl",
+        "/bin/curl",
+        "/usr/local/bin/curl",
+        "/opt/homebrew/bin/curl",
+    ]
+    .iter()
+    .map(std::path::PathBuf::from)
+    .collect::<Vec<_>>();
+    places.into_iter().find(|p| p.is_file())
+}
+
+/// ADR-0133 decision 4: the whole environment a system program started with a cleared one needs to work: nothing on Unix; on Windows
+/// `SystemRoot` (its sockets need it), taken from the system itself, not from the inherited environment.
+pub fn system_env() -> Vec<(String, String)> {
+    #[cfg(windows)]
+    {
+        windows::system_dir()
+            .and_then(|d| d.parent().map(|r| r.display().to_string()))
+            .map(|root| vec![("SystemRoot".to_string(), root)])
+            .unwrap_or_default()
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
 /// ADR-0118 step 4: whether a hooks file's commands, quoted for a POSIX shell, are run by one here: Unix. On Windows how the tool runs
 /// a command hook is not checked yet (cmd.exe or PowerShell would not read the quoting), so no hooks file is written there.
 pub const HOOK_COMMANDS_POSIX: bool = cfg!(unix);

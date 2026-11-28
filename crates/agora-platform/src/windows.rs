@@ -2690,3 +2690,18 @@ mod server_identity_tests {
         assert!(!crate::winconfine::process_runs_as_this_user(0xFFFF_FFF0));
     }
 }
+
+/// ADR-0133 decision 4: the system folder (`C:\\Windows\\System32`), as the system says it.
+pub(crate) fn system_dir() -> Option<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    let mut buf = [0u16; 260];
+    // SAFETY: the buffer and its length in u16 units are passed as the API asks; it writes at most that many and returns the count.
+    let n = unsafe {
+        windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW(
+            buf.as_mut_ptr(),
+            buf.len() as u32,
+        )
+    } as usize;
+    (n > 0 && n < buf.len())
+        .then(|| std::path::PathBuf::from(std::ffi::OsString::from_wide(&buf[..n])))
+}

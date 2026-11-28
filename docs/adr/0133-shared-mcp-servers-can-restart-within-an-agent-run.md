@@ -84,5 +84,23 @@ end said is a drop: a server whose process the node can tell (pid, start time, b
 Windows the server is in the launcher's kill-on-close job (`agora_platform::spawn_bound`), so the drop is its end. Asked while the node
 still lets the previous server go, the launcher asks again for up to 8 s. Review of 905cd3fe: each grant has a generation, and the launcher's notices count only for the grant its connection was given (a stale connection cannot free a newer instance); the server leads a process group of its own on Unix and is killed with all it started (on close, and after it ends); the launcher closes its server when its connection to the node ends (the agent ended, or the node stopped or restarted: a held agent's secret servers stop with a node restart and come back when the agent restarts; the node's own close notice at the end is best effort); a server that can neither be bound to the launcher nor told again by its process is not run (`unbound`). **Residual:** on Unix a launcher killed between starting its server and saying so leaves that server running unseen while the node frees the binding (a window of one write); the server leads its own process group, so a launcher killed outright (SIGKILL, or a signal to the tool's group) leaves its server running until its input closes, with the binding kept taken while it runs. Outcomes are logged on the node with agent, item and reason,
 never a value. Tests: `a_shared_server_restarts_within_its_agents_run_within_bounds`, `launcher_notices_follow_the_instances_its_connection_holds`,
-`crates/agora/tests/mcp_launch.rs`. Not built: recovering a binding after a node restart for a holder-backed run (the agent restarts), the
-URL bridge (decision 4), and an audit record beyond the node's log.
+`crates/agora/tests/mcp_launch.rs`. Not built: recovering a binding after a node restart for a holder-backed run (the agent restarts), and an audit record beyond the node's log (the URL bridge is built, below).
+
+URL bridge (decision 4): built (2026-11-28). Node policy `share.secret_urls = https://host[:port], ...` (exact origins, default none;
+`shared_items::https_origin`). `SharedItems::servers_for` gives a server at a URL whose headers name secrets as `agora mcp-bridge --socket
+<agent's socket> <item> <launch id>` (the same run-scoped binding as the launcher) only when its origin is listed, every secret is in
+`share.secrets` and held, and agents are not kept off the network (`worktree-offline`: `bridge_unavailable`); otherwise
+`secret_url_not_allowed`. The launch answers `{url, headers}` with the secrets filled, judged again against today's list. The bridge
+(`crates/agora/src/mcpbridge.rs`) checks the URL (`https://`, no user information), resolves the name itself and keeps the first public
+address (loopback, private, link-local, 100.64/10, multicast, documentation, benchmarking, 0/8, 240/4, ULA, site-local, NAT64, and the IPv4 inside IPv4-mapped, IPv4-compatible and 6to4 forms refused),
+and carries each MCP message as one POST through the system's own `curl` (already how `agora update` and agent installs fetch), found
+only at fixed places (`/usr/bin`, `/bin`, `/usr/local/bin`, `/opt/homebrew/bin`; Windows' system folder), never through the agent's
+`PATH`, and started with a cleared environment (Windows: only `SystemRoot`, from the system): `-q` (no `.curlrc`),
+`--noproxy *`, `--proto =https`, `--max-redirs 0`, `--connect-timeout 10`, `--max-time 600`, `--resolve host:port:<checked address>` (not needed for an address in the URL),
+and the URL, headers and message on `curl`'s standard input (`--config -`), never its command line. It reads a JSON answer or an event
+stream, up to 8 MiB for the whole answer (a longer event stream is cut there and the request said failed), keeps `Mcp-Session-Id`, carries at most 8 requests at once, says a request it could not carry as a JSON-RPC
+error with `share.bridge_failed` and the HTTP status (never a header), and holds the binding like the launcher (its own pid; it ends
+on the node's close or when its connection ends). Tests: `a_url_server_with_a_secret_header_goes_through_the_bridge_only_to_a_listed_origin`,
+the policy line, and the bridge's own (destinations, what reaches `curl` where, answers, and a whole request through a stand-in
+`curl`; review of ddab2c73 by agora-ac: the fixed `curl` and the cleared environment). Not built: the server's own event stream (GET) for messages it starts, and a session `DELETE` at the end. Threat-model T81.
+

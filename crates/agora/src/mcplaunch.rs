@@ -31,6 +31,11 @@ pub(crate) enum Answer {
         args: Vec<String>,
         env: Vec<(String, String)>,
     },
+    /// ADR-0133 decision 4: a server at a URL, for the bridge: its URL and its headers with the secrets filled.
+    Bridge {
+        url: String,
+        headers: Vec<(String, String)>,
+    },
     Refused(String),
 }
 
@@ -40,6 +45,30 @@ pub(crate) fn read_answer(line: &str) -> Answer {
         return Answer::Refused("unreadable".into());
     };
     if let Some(r) = v.get("result") {
+        if let Some(url) = r
+            .get("url")
+            .and_then(Value::as_str)
+            .filter(|u| !u.is_empty())
+        {
+            let headers = r
+                .get("headers")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|p| {
+                            Some((
+                                p.get(0)?.as_str()?.to_string(),
+                                p.get(1)?.as_str()?.to_string(),
+                            ))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            return Answer::Bridge {
+                url: url.to_string(),
+                headers,
+            };
+        }
         let command = r
             .get("command")
             .and_then(Value::as_str)
@@ -87,13 +116,13 @@ const WAIT_FOR_ROOM: Duration = Duration::from_secs(8);
 /// How long the launcher waits for the node's answer.
 const ANSWER_WAIT: Duration = Duration::from_secs(10);
 /// The longest line the node sends after its answer (a close notice).
-const MAX_NOTICE: u64 = 64 * 1024;
+pub(crate) const MAX_NOTICE: u64 = 64 * 1024;
 
 /// The node's side of the launcher's connection: what it reads (buffered past the answer, so a notice right after it is kept) and
 /// what it writes.
-struct Link {
-    reader: BufReader<agora_platform::LocalStream>,
-    writer: agora_platform::LocalStream,
+pub(crate) struct Link {
+    pub(crate) reader: BufReader<agora_platform::LocalStream>,
+    pub(crate) writer: agora_platform::LocalStream,
 }
 
 /// Asks the node over `socket` for `item`'s program; the connection stays open for the server's life.
@@ -115,7 +144,11 @@ fn ask(socket: &Path, item: &str, launch_id: &str) -> std::io::Result<(Answer, L
 }
 
 /// Asks, and asks again for a few seconds while the node is still letting the previous server go.
-fn ask_with_room(socket: &Path, item: &str, launch_id: &str) -> std::io::Result<(Answer, Link)> {
+pub(crate) fn ask_with_room(
+    socket: &Path,
+    item: &str,
+    launch_id: &str,
+) -> std::io::Result<(Answer, Link)> {
     let until = Instant::now() + WAIT_FOR_ROOM;
     loop {
         let (answer, conn) = ask(socket, item, launch_id)?;
@@ -132,7 +165,7 @@ fn ask_with_room(socket: &Path, item: &str, launch_id: &str) -> std::io::Result<
 }
 
 /// One notice to the node on the launcher's connection (best effort: the server runs whether or not the node hears it).
-fn notice(conn: &mut agora_platform::LocalStream, method: &str, params: Value) {
+pub(crate) fn notice(conn: &mut agora_platform::LocalStream, method: &str, params: Value) {
     let line = json!({"jsonrpc": "2.0", "method": method, "params": params});
     let _ = conn.write_all(format!("{line}\n").as_bytes());
 }
@@ -165,6 +198,17 @@ pub(crate) fn mcp_launch(say: &Say, o: &Opts) -> ExitCode {
     };
     let (command, args, env) = match answer {
         Answer::Run { command, args, env } => (command, args, env),
+        // A URL is the bridge's, never a program to run.
+        Answer::Bridge { .. } => {
+            say.err(
+                key!("cli-mcp-launch-refused"),
+                &[
+                    ("item", item.as_str().into()),
+                    ("reason", "unreadable".into()),
+                ],
+            );
+            return ExitCode::from(1);
+        }
         // A launch id lives as long as the agent's run: one this node does not know (the agent's run ended, or the node restarted since
         // and could not take it up) needs the agent restarted.
         Answer::Refused(reason) if reason == "unknown_launch" => {
@@ -294,6 +338,15 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32001,"data":{"code":"share.refused","reason":"unknown_launch"}}}"#,
         );
         assert_eq!(refused, Answer::Refused("unknown_launch".into()));
+        assert_eq!(
+            read_answer(
+                r#"{"result":{"url":"https://mcp.example.com/mcp","headers":[["Authorization","Bearer s3"]]}}"#
+            ),
+            Answer::Bridge {
+                url: "https://mcp.example.com/mcp".into(),
+                headers: vec![("Authorization".into(), "Bearer s3".into())]
+            }
+        );
         assert_eq!(
             read_answer("not json"),
             Answer::Refused("unreadable".into())
