@@ -926,7 +926,7 @@ fn agent_id_in(out: &str) -> String {
 /// holder that does not answer (stopped by the test): the node still stops within its deadline and `agora down` succeeds.
 #[test]
 fn agora_down_stops_the_node_cleanly_and_its_kept_agent_loses_nothing() {
-    if !cfg!(unix) || !agora_platform::HOLDER_BUILT || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+    if !agora_platform::HOLDER_BUILT || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
         return;
     }
     let (home, repo) = node_home_with_an_adapter_kind("o2");
@@ -965,43 +965,52 @@ fn agora_down_stops_the_node_cleanly_and_its_kept_agent_loses_nothing() {
     let id = agent_id_in(&out);
     turn(&id, "first");
     down();
-    assert_eq!(
-        logged_usage(&home, &id),
-        (10, 5),
-        "the usage the node was still gathering when it stopped"
-    );
+    // Windows has no clean stop (ADR-0104 O2: `agora down` ends the node with `TerminateProcess`), so the usage still being gathered
+    // is lost there; the agent is still kept and taken up.
+    if cfg!(unix) {
+        assert_eq!(
+            logged_usage(&home, &id),
+            (10, 5),
+            "the usage the node was still gathering when it stopped"
+        );
+    }
 
-    // The next node takes the agent up; this time its holder does not answer when the node stops.
+    // The next node takes the agent up; this time its holder does not answer when the node stops (Unix: paused with `SIGSTOP`; on
+    // Windows the node is stopped the same way with a holder that answers).
     up();
     turn(&id, "second");
-    let holder: u32 = std::fs::read_to_string(home.join("run/hold.pid"))
-        .unwrap()
-        .split_whitespace()
-        .next()
-        .unwrap()
-        .parse()
-        .unwrap();
-    let pause = |signal: &str| {
-        assert!(Command::new("kill")
-            .args([signal, &holder.to_string()])
-            .status()
+    if cfg!(unix) {
+        let holder: u32 = std::fs::read_to_string(home.join("run/hold.pid"))
             .unwrap()
-            .success());
-    };
-    pause("-STOP");
-    struct Resume(u32);
-    impl Drop for Resume {
-        fn drop(&mut self) {
-            let _ = Command::new("kill")
-                .args(["-CONT", &self.0.to_string()])
-                .status();
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let pause = |signal: &str| {
+            assert!(Command::new("kill")
+                .args([signal, &holder.to_string()])
+                .status()
+                .unwrap()
+                .success());
+        };
+        pause("-STOP");
+        struct Resume(u32);
+        impl Drop for Resume {
+            fn drop(&mut self) {
+                let _ = Command::new("kill")
+                    .args(["-CONT", &self.0.to_string()])
+                    .status();
+            }
         }
+        let resume = Resume(holder);
+        std::thread::sleep(Duration::from_millis(300));
+        down();
+        drop(resume);
+        assert_eq!(logged_usage(&home, &id), (20, 11));
+    } else {
+        down();
     }
-    let resume = Resume(holder);
-    std::thread::sleep(Duration::from_millis(300));
-    down();
-    drop(resume);
-    assert_eq!(logged_usage(&home, &id), (20, 11));
     let (code, out, err) = run(&home, &["down", "--agents"]);
     assert_eq!(code, 0, "{out}{err}");
     let _ = std::fs::remove_dir_all(home);
