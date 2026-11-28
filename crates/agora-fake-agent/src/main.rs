@@ -69,6 +69,7 @@ fn main() -> ExitCode {
     }
     let mut args = std::env::args().skip(1);
     let mut path = None;
+    let mut settings: Option<String> = None;
     if std::env::args().nth(1).as_deref() == Some("--adapter") {
         // L3 adapter mode: JSON-RPC over stdio (docs/specs/adapter-protocol.md).
         return match agora_fake_agent::adapter::run(
@@ -94,6 +95,8 @@ fn main() -> ExitCode {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--script" => path = args.next(),
+            // ADR-0118: a hooks settings file, as Claude Code takes one (`[hooks] flag`); frames with `hook` run its commands.
+            "--settings" => settings = args.next(),
             _ => {
                 eprintln!("usage: agora-fake-agent --script <file.toml>");
                 return ExitCode::from(2);
@@ -117,12 +120,49 @@ fn main() -> ExitCode {
     // ADR-0118: a frame's `report` runs `$AGORA_FAKE_REPORTER agent report --state STATE --event fake`, as a hook would (the agent's
     // AGORA_AGENT_SOCKET and AGORA_REPORT_TOKEN pass on to it); without the variable a report is skipped.
     let reporter = std::env::var_os("AGORA_FAKE_REPORTER");
-    let report = |state: &str| {
-        if let Some(program) = &reporter {
+    let hooks: serde_json::Value = settings
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    let report = |frame: &agora_fake_agent::Frame| {
+        if let (Some(program), Some(state)) = (&reporter, &frame.report) {
             let _ = std::process::Command::new(program)
                 .args(["agent", "report", "--state", state, "--event", "fake"])
                 .stdin(std::process::Stdio::null())
                 .status();
+        }
+        // As Claude Code runs a command hook: through the shell, the event's JSON on its standard input.
+        let Some(event) = &frame.hook else {
+            return;
+        };
+        let entries = hooks["hooks"][event.as_str()]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        for entry in entries {
+            if entry["matcher"].as_str() != frame.matcher.as_deref() {
+                continue;
+            }
+            for h in entry["hooks"].as_array().cloned().unwrap_or_default() {
+                let Some(command) = h["command"].as_str() else {
+                    continue;
+                };
+                let child = std::process::Command::new("sh")
+                    .args(["-c", command])
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::null())
+                    .spawn();
+                if let Ok(mut child) = child {
+                    if let Some(mut input) = child.stdin.take() {
+                        let _ = input.write_all(
+                            serde_json::json!({"session_id": "fake-session", "hook_event_name": event})
+                                .to_string()
+                                .as_bytes(),
+                        );
+                    }
+                    let _ = child.wait();
+                }
+            }
         }
     };
     match play(

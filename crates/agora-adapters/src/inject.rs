@@ -155,6 +155,58 @@ pub fn skills_args(
     spec.flag.iter().map(|a| expand(a, &vars)).collect()
 }
 
+/// ADR-0118 decision 8: the arguments that give an agent its hooks file (`[hooks] flag` with `{hooks_file}`).
+pub fn hooks_args(
+    spec: &crate::manifest::HooksSpec,
+    file: &Path,
+) -> Result<Vec<String>, InjectError> {
+    let vars = [("hooks_file", file.to_string_lossy().into_owned())];
+    spec.flag.iter().map(|a| expand(a, &vars)).collect()
+}
+
+/// ADR-0118 decision 9: the hooks file of `format = "claude_settings_json"`: for each `[[hooks.event]]`, a command hook (5 s) that runs
+/// `<agora> agent report --state STATE --event NAME [--session-from PATH]`, every word quoted for a POSIX shell. The command prints
+/// nothing and always exits 0, so a hook can never block or allow a tool. Events of one name are kept in the manifest's order.
+pub fn claude_settings_json(spec: &crate::manifest::HooksSpec, agora: &Path) -> String {
+    let quote = |w: &str| format!("'{}'", w.replace('\'', "'\\''"));
+    let mut events: Vec<(String, Vec<serde_json::Value>)> = Vec::new();
+    for e in &spec.event {
+        let state = match e.state {
+            crate::manifest::HookState::Working => "working",
+            crate::manifest::HookState::Blocked => "blocked",
+            crate::manifest::HookState::Idle => "idle",
+            crate::manifest::HookState::Done => "done",
+        };
+        let mut words = vec![
+            quote(&agora.to_string_lossy()),
+            "agent".into(),
+            "report".into(),
+            "--state".into(),
+            state.into(),
+            "--event".into(),
+            quote(&e.name),
+        ];
+        if let Some(path) = &spec.session {
+            words.extend(["--session-from".to_string(), quote(path)]);
+        }
+        let hook = json!({"type": "command", "command": words.join(" "), "timeout": 5});
+        let mut entry = serde_json::Map::new();
+        if let Some(m) = &e.matcher {
+            entry.insert("matcher".into(), json!(m));
+        }
+        entry.insert("hooks".into(), json!([hook]));
+        match events.iter_mut().find(|(n, _)| *n == e.name) {
+            Some((_, list)) => list.push(serde_json::Value::Object(entry)),
+            None => events.push((e.name.clone(), vec![serde_json::Value::Object(entry)])),
+        }
+    }
+    let hooks: serde_json::Map<String, serde_json::Value> = events
+        .into_iter()
+        .map(|(n, list)| (n, serde_json::Value::Array(list)))
+        .collect();
+    serde_json::to_string_pretty(&json!({ "hooks": hooks })).unwrap_or_default()
+}
+
 /// `s` as a TOML basic string, quotes included.
 fn toml_string(s: &str) -> String {
     let mut out = String::from("\"");

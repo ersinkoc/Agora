@@ -183,6 +183,8 @@ pub struct EventSink {
     ledger: std::sync::OnceLock<Arc<crate::ledger::Ledger>>,
     /// ADR-0122: the shared items each agent was given at its launch (`AgentStarted.shared_items`). Set once.
     shared: std::sync::OnceLock<Arc<crate::shared_items::SharedItems>>,
+    /// ADR-0118 step 4: the folder of the agents' hooks files, each removed when its agent ends.
+    hooks_dir: std::sync::OnceLock<PathBuf>,
     /// Usage reports gathered before they are logged ([`crate::usage_merge`]). Never held with `log`.
     usage: Mutex<crate::usage_merge::UsageMerge>,
     /// #1147 (audit of #1157): the node's secret values, replaced in the agent's own words an event carries (see `redact_body`).
@@ -461,6 +463,7 @@ impl EventSink {
             set_aside,
             ledger: std::sync::OnceLock::new(),
             shared: std::sync::OnceLock::new(),
+            hooks_dir: std::sync::OnceLock::new(),
             usage: Mutex::new(crate::usage_merge::UsageMerge::default()),
             secrets: std::sync::OnceLock::new(),
             trusted: Mutex::new(None),
@@ -532,6 +535,11 @@ impl EventSink {
     }
 
     /// ADR-0122: where an agent's `AgentStarted.shared_items` come from. Set once; a second call is ignored.
+    /// ADR-0118 step 4: where the agents' hooks files are (the supervisor's `set_hooks_root`).
+    pub fn set_hooks_dir(&self, dir: PathBuf) {
+        let _ = self.hooks_dir.set(dir);
+    }
+
     pub fn set_shared(&self, shared: Arc<crate::shared_items::SharedItems>) {
         let _ = self.shared.set(shared);
     }
@@ -947,6 +955,9 @@ impl EventSink {
                     );
                 if let (Some(shared), false) = (self.shared.get(), restarts) {
                     shared.agent_ended(agent.as_str());
+                }
+                if let (Some(dir), false) = (self.hooks_dir.get(), restarts) {
+                    let _ = std::fs::remove_file(dir.join(format!("{}.json", agent.as_str())));
                 }
             }
             match e {
@@ -1623,6 +1634,23 @@ pub const AUTO_RESUME_TOTAL: usize = 16;
 pub const AUTO_RESUME_COOLDOWN_MS: u64 = 10 * 60 * 1000;
 /// ADR-0062 item 4: the time between two rounds of agents brought back by themselves.
 pub const AUTO_RESUME_GAP: Duration = Duration::from_secs(5);
+
+/// ADR-0118 step 4: removes every `<agent>.json` in `dir` but those of `keep`.
+fn sweep_hooks_files(dir: &Path, keep: &[&str]) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let path = e.path();
+        let agent = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        if path.extension().is_some_and(|x| x == "json") && !keep.contains(&agent) {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
 
 /// ADR-0118: the agents' own state reports, judged by the supervisor and told as its other state changes are.
 struct HookReports {
@@ -2307,6 +2335,8 @@ impl Node {
         // #1150: registry kinds that start through a package runner (`npx`, `uvx`) start it in an empty folder of their own here, not
         // in the project, whose package-manager configuration it would otherwise read.
         sup.set_runner_root(cfg.data_dir.join("runner"));
+        sup.set_hooks_root(cfg.data_dir.join("hooks"));
+        events.set_hooks_dir(cfg.data_dir.join("hooks"));
         // ADR-0064: the worktrees this node makes are recorded, capped and cleaned up after their agents.
         let workspaces = Arc::new(crate::workspaces::Workspaces::open(
             &cfg.data_dir,
@@ -2400,6 +2430,9 @@ impl Node {
         {
             let keep: Vec<&str> = taken_up.iter().map(|(id, _)| id.as_str()).collect();
             ledger.forget_kept_except(&keep);
+            // ADR-0118 step 4: a hooks file left by a node that ended without its agents' ends (a crash, a kill) goes now; the agents
+            // taken up keep theirs (they were started naming it).
+            sweep_hooks_files(&cfg.data_dir.join("hooks"), &keep);
         }
         // ADR-0039: every agent the holder kept has joined the mesh again and got its renewed leases back; the rest are not taken up.
         mesh.forget_unadopted_lease_renewals();
@@ -4878,6 +4911,15 @@ mod announce_tests {
         let fleet_typo = reg("mesh.fleet = flase\n");
         assert!(!fleet_typo.mesh_fleet && fleet_typo.problems.is_empty());
         assert!(reg("agents.registry = off\n").registry.off);
+        // ADR-0118 step 4: a hooks file of an agent not taken up is swept; another file is left alone.
+        let hooks = dir.join("hooks-sweep");
+        std::fs::create_dir_all(&hooks).unwrap();
+        for f in ["agent-1.json", "agent-2.json", "notes.txt"] {
+            std::fs::write(hooks.join(f), "{}").unwrap();
+        }
+        sweep_hooks_files(&hooks, &["agent-2"]);
+        assert!(!hooks.join("agent-1.json").exists());
+        assert!(hooks.join("agent-2.json").exists() && hooks.join("notes.txt").exists());
         // ADR-0118: on by default; `off` and a typo switch it off.
         assert!(read_policy(&dir.join("absent")).self_report);
         assert!(!reg("agents.self_report = off\n").self_report);

@@ -1,0 +1,71 @@
+{
+  "hooks": {
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "command": "'/opt/it'\\''s here/agora' agent report --state blocked --event 'Notification' --session-from 'session_id'",
+            "timeout": 5,
+            "type": "command"
+          }
+        ],
+        "matcher": "permission_prompt"
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "'/opt/it'\\''s here/agora' agent report --state working --event 'PostToolUse' --session-from 'session_id'",
+            "timeout": 5,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "'/opt/it'\\''s here/agora' agent report --state working --event 'PreToolUse' --session-from 'session_id'",
+            "timeout": 5,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "command": "'/opt/it'\\''s here/agora' agent report --state idle --event 'SessionStart' --session-from 'session_id'",
+            "timeout": 5,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "command": "'/opt/it'\\''s here/agora' agent report --state idle --event 'Stop' --session-from 'session_id'",
+            "timeout": 5,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "command": "'/opt/it'\\''s here/agora' agent report --state working --event 'UserPromptSubmit' --session-from 'session_id'",
+            "timeout": 5,
+            "type": "command"
+          }
+        ]
+      }
+    ]
+  }
+}

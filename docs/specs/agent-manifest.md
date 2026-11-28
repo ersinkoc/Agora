@@ -117,8 +117,9 @@ format = "json"                         # only json for now
 
 [hooks]
 # ADR-0118 (optional; older engines ignore it): the agent's hooks report its state through `agora agent report`. A kind with it is
-# given AGORA_AGENT_SOCKET and AGORA_REPORT_TOKEN at each launch (docs/specs/mesh-tools.md). The per-run hooks file and `flag` are
-# written by a later step; today the section enables the reports and sets `trust_ms`.
+# given AGORA_AGENT_SOCKET and AGORA_REPORT_TOKEN at each launch (docs/specs/mesh-tools.md). The node writes the hooks file
+# ({hooks_file}, `<data>/hooks/<agent>.json`, owner-only, removed when the agent ends) and appends `flag`; not for a confined agent
+# and not on Windows yet.
 format = "claude_settings_json"         # the writer of the hooks file
 flag = ["--settings", "{hooks_file}"]   # added to the launch command
 session = "session_id"                  # optional: dotted path in the hook's input JSON that holds the session id
@@ -487,6 +488,7 @@ from the environment the node inherited, for every agent whose kind is not liste
 A fault in the field (too many or malformed names, a reserved name) refuses the manifest (`accounts.credential_env`).
 
 `[hooks]` (ADR-0118 decision 8): `format` is one of the known writers (`claude_settings_json`); `flag` must hold `{hooks_file}`;
-`session` and each event's `name` and `matcher` are at most 64 printable characters; `trust_ms` is 1000..=60000 (default 5000); at
+each event's `name` is at most 64 of `A-Za-z0-9_`, `session` at most 64 of `A-Za-z0-9_.` (both go into a shell command), and a
+`matcher` at most 64 printable characters (JSON only); `trust_ms` is 1000..=60000 (default 5000); at
 most 16 `[[hooks.event]]`, each with `state` one of `working`, `blocked`, `idle`, `done` (never `unknown`); unknown keys refuse the
 section (the old `install = "builtin:..."` was never read and is refused now).

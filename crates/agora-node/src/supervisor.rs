@@ -1449,6 +1449,8 @@ pub struct Supervisor {
     workspaces: Option<Arc<crate::workspaces::Workspaces>>,
     /// ADR-0118: the owner's `agents.self_report = off`: no report token is given and every report is refused.
     self_report_off: bool,
+    /// ADR-0118 step 4: the folder of the agents' hooks files (`<data>/hooks`); `None` writes none (tests).
+    hooks_root: Option<PathBuf>,
 }
 
 impl Supervisor {
@@ -1478,7 +1480,50 @@ impl Supervisor {
             kept_launch: BTreeSet::new(),
             workspaces: None,
             self_report_off: false,
+            hooks_root: None,
         }
+    }
+
+    /// ADR-0118 step 4: where each agent's hooks file is written (`<root>/<agent>.json`, readable by this user only and by that agent).
+    pub fn set_hooks_root(&mut self, root: PathBuf) {
+        self.hooks_root = Some(std::path::absolute(&root).unwrap_or(root));
+    }
+
+    /// ADR-0118 step 4: the hooks file of a kind with `[hooks]`, written for this launch, and the arguments that name it; nothing when
+    /// reports are off, the agent has no mesh endpoint, the node has no folder for them, or agents are confined here: the file lives in
+    /// the node's data folder, which a confined agent is kept out of (decision 8), so a confined agent keeps to its screen until a
+    /// place of its own is settled.
+    fn hooks_for(
+        &self,
+        id: &AgentId,
+        kind: &str,
+        endpoint: Option<&agora_adapters::inject::Endpoint>,
+    ) -> Result<(Vec<String>, Option<PathBuf>), SupervisorError> {
+        let spec = self.kinds.get(kind).and_then(|k| k.manifest.hooks.as_ref());
+        let confined = self.sandbox.level != crate::sandbox::Level::Off
+            || !agora_platform::HOOK_COMMANDS_POSIX;
+        let (Some(endpoint), Some(spec), Some(root), false, false) = (
+            endpoint,
+            spec,
+            self.hooks_root.as_ref(),
+            self.self_report_off,
+            confined,
+        ) else {
+            return Ok((Vec::new(), None));
+        };
+        let text = match spec.format.as_str() {
+            "claude_settings_json" => {
+                agora_adapters::inject::claude_settings_json(spec, &endpoint.command)
+            }
+            _ => return Ok((Vec::new(), None)),
+        };
+        let file = root.join(format!("{}.json", id.as_str()));
+        std::fs::create_dir_all(root).map_err(|e| SupervisorError::Spawn(e.to_string()))?;
+        agora_platform::write_private(&file, text.as_bytes())
+            .map_err(|e| SupervisorError::Spawn(e.to_string()))?;
+        let args = agora_adapters::inject::hooks_args(spec, &file)
+            .map_err(|e| SupervisorError::Spawn(format!("hooks: {e}")))?;
+        Ok((args, Some(file)))
     }
 
     /// ADR-0118: the owner's `agents.self_report` policy (on unless the policy file says `off`). Applies to launches after it; a report
@@ -2856,11 +2901,18 @@ impl Supervisor {
         // some other way); only a manifest with `[mcp]` gets anything injected.
         let endpoint = self.join_mesh(id, kind, project, worktree, identity.clone());
         let socket = endpoint.as_ref().map(|e| e.socket.clone());
+        // ADR-0118 step 4: the hooks that report the agent's state, for a kind with `[hooks]`, with or without `[mcp]`.
+        let (hook_args, hook_file) = self.hooks_for(id, kind, endpoint.as_ref())?;
         let (Some(endpoint), Some(spec)) = (
             endpoint,
             self.kinds.get(kind).and_then(|k| k.manifest.mcp.clone()),
         ) else {
-            return Ok(Extras { socket, ..none() });
+            return Ok(Extras {
+                socket,
+                argv: hook_args,
+                read: hook_file.into_iter().collect(),
+                ..none()
+            });
         };
         let mut plan = agora_adapters::inject::plan(&spec, worktree, &endpoint)
             .map_err(|e| SupervisorError::Spawn(format!("mcp injection: {e}")))?;
@@ -2943,6 +2995,8 @@ impl Supervisor {
                 }
             }
         }
+        argv.extend(hook_args);
+        read.extend(hook_file);
         Ok(Extras {
             read,
             argv,

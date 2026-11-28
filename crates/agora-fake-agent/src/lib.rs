@@ -38,6 +38,12 @@ pub struct Frame {
     /// that runs it is the caller's, see [`play`]).
     #[serde(default)]
     pub report: Option<String>,
+    /// ADR-0118: after drawing, run this hook event's commands from the settings file the agent was started with (`--settings`), as
+    /// Claude Code would; `matcher` picks the entries with that matcher.
+    #[serde(default)]
+    pub hook: Option<String>,
+    #[serde(default)]
+    pub matcher: Option<String>,
 }
 
 fn default_clear() -> bool {
@@ -78,7 +84,7 @@ pub fn play<W: Write>(
     script: &Script,
     out: &mut W,
     mut sleep: impl FnMut(Duration),
-    mut report: impl FnMut(&str),
+    mut report: impl FnMut(&Frame),
 ) -> io::Result<()> {
     for frame in &script.frames {
         if frame.clear {
@@ -86,8 +92,8 @@ pub fn play<W: Write>(
         }
         out.write_all(frame.text.replace('\n', "\r\n").as_bytes())?;
         out.flush()?;
-        if let Some(state) = &frame.report {
-            report(state);
+        if frame.report.is_some() || frame.hook.is_some() {
+            report(frame);
         }
         if frame.delay_ms > 0 {
             sleep(Duration::from_millis(frame.delay_ms));
@@ -145,12 +151,12 @@ mod tests {
         .expect("valid script");
         let mut out = Vec::new();
         let mut sleeps = Vec::new();
-        let mut reports = Vec::new();
+        let mut reports: Vec<String> = Vec::new();
         play(
             &script,
             &mut out,
             |d| sleeps.push(d),
-            |s| reports.push(s.to_string()),
+            |f| reports.push(f.report.clone().unwrap_or_default()),
         )
         .expect("write to vec");
         assert_eq!(out, b"\x1b[2J\x1b[Ha\r\nbc");
@@ -162,7 +168,7 @@ mod tests {
             &script,
             &mut Vec::new(),
             |_| {},
-            |s| reports.push(s.to_string()),
+            |f| reports.push(f.report.clone().unwrap_or_default()),
         )
         .expect("write to vec");
         assert_eq!(reports, ["blocked"]);

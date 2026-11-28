@@ -1828,6 +1828,10 @@ pub const CONTROL_TOKEN_REQUIRED: bool = cfg!(target_os = "linux");
 /// instead of a `cfg`.
 pub const PROTECTED_PATHS_BY_REFUSAL: bool = cfg!(target_os = "linux");
 
+/// ADR-0118 step 4: whether a hooks file's commands, quoted for a POSIX shell, are run by one here: Unix. On Windows how the tool runs
+/// a command hook is not checked yet (cmd.exe or PowerShell would not read the quoting), so no hooks file is written there.
+pub const HOOK_COMMANDS_POSIX: bool = cfg!(unix);
+
 /// Whether this build has the terminal holder (ADR-0079): Unix. Where it is `false` nothing starts one, and the node runs its agents
 /// itself (Windows joins in a later step).
 pub const HOLDER_BUILT: bool = cfg!(unix);

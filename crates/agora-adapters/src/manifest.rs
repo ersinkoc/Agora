@@ -1152,7 +1152,8 @@ impl Manifest {
     }
 
     /// ADR-0118 decision 8: a known format, a flag that holds `{hooks_file}`, `trust_ms` in 1000..=60000, at most [`MAX_HOOK_EVENTS`]
-    /// events, and names, matchers and the session path of at most [`MAX_HOOK_TEXT`] printable characters.
+    /// events; event names of `A-Za-z0-9_` and a session path of `A-Za-z0-9_.` (they go into a shell command, quoted, and stay plain
+    /// words on any shell), and matchers of printable characters (they go into JSON only), each at most [`MAX_HOOK_TEXT`].
     fn validate_hooks(&self) -> Result<(), ManifestError> {
         let Some(h) = &self.hooks else {
             return Ok(());
@@ -1161,6 +1162,12 @@ impl Manifest {
             !t.is_empty()
                 && t.chars().count() <= MAX_HOOK_TEXT
                 && t.chars().all(|c| !c.is_control())
+        };
+        let word = |t: &str, extra: &[u8]| {
+            !t.is_empty()
+                && t.len() <= MAX_HOOK_TEXT
+                && t.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || extra.contains(&b))
         };
         let at = |f: &str| invalid(format!("hooks.{f}"));
         if !HOOK_FORMATS.contains(&h.format.as_str()) {
@@ -1171,7 +1178,7 @@ impl Manifest {
         {
             return Err(at("flag"));
         }
-        if h.session.as_deref().is_some_and(|s| !text(s)) {
+        if h.session.as_deref().is_some_and(|s| !word(s, b".")) {
             return Err(at("session"));
         }
         if !(1000..=60_000).contains(&h.trust_ms) {
@@ -1181,7 +1188,7 @@ impl Manifest {
             return Err(at("event"));
         }
         for (i, e) in h.event.iter().enumerate() {
-            if !text(&e.name) || e.matcher.as_deref().is_some_and(|m| !text(m)) {
+            if !word(&e.name, b"") || e.matcher.as_deref().is_some_and(|m| !text(m)) {
                 return Err(at(&format!("event[{i}]")));
             }
         }
@@ -2765,6 +2772,10 @@ mod hooks_tests {
             HOOKS.replace("[hooks]\n", "[hooks]\ninstall = \"builtin:example\"\n"),
             HOOKS.replace("UserPromptSubmit", &"x".repeat(65)),
             HOOKS.replace("permission_prompt", "a\u{7}b"),
+            HOOKS.replace("UserPromptSubmit", "X & calc"),
+            HOOKS.replace("UserPromptSubmit", "$(id)"),
+            HOOKS.replace("session = \"session_id\"", "session = \"a b\""),
+            HOOKS.replace("session = \"session_id\"", "session = \"x;rm\""),
             format!("{HOOKS}{}", STOP.repeat(15)),
         ] {
             assert!(parse(&bad).is_err(), "{bad}");

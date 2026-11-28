@@ -272,4 +272,19 @@ The maintainer resolved these questions on 2026-11-27.
    kind with `[hooks]` whose screen matches no rule goes blocked, working, idle as it reports; the same script under a kind without
    `[hooks]` changes nothing (no token was given). Next: step 4, the `claude_settings_json` writer and `flag`, and Claude Code's hooks
    after a check on a real version (**human**: the check needs a real Claude Code run).
+4. Step 4, the writer: built (2026-11-28), not yet used by a shipped manifest. `agora_adapters::inject::claude_settings_json` writes the
+   `{"hooks": {EVENT: [{"matcher"?, "hooks": [{"type": "command", "command", "timeout": 5}]}]}}` file, each command
+   `'<agora>' agent report --state STATE --event 'NAME' [--session-from 'PATH']` with every word from the manifest or the path quoted
+   for a POSIX shell (golden file `crates/agora-adapters/tests/fixtures/hooks/claude_settings.json`); `hooks_args` expands `flag`. The
+   node writes it at each launch as `<data>/hooks/<agent>.json` (owner-only), appends `flag`, and removes it when the agent ends (not
+   for an exit that is restarted). **Placement:** only for unconfined agents: the data folder is closed to confined agents (#1114) and
+   decision 8 wants a place of their own, so a confined agent keeps to its screen until that is settled per platform (follow-up). The
+   fake agent takes `--settings FILE` and runs a frame's `hook` event's commands through `sh` with the event's JSON on standard input,
+   as Claude Code does: `crates/agora/tests/self_report.rs` `the_written_hooks_file_drives_the_reports_and_goes_with_the_agent`
+   (blocked, working, idle through the written file, and the file gone after the stop). Left (**human**): Claude Code's `[hooks]` in its
+   shipped manifest after the check on a real version, including how it runs a command hook on Windows. Review of ae8c609a (agora-ac):
+   event names are `A-Za-z0-9_` and the session path `A-Za-z0-9_.` at load, so they stay plain words on any shell; no hooks file is
+   written on Windows yet (`agora_platform::HOOK_COMMANDS_POSIX`: cmd.exe or PowerShell would not read the POSIX quoting); the node
+   sweeps `<data>/hooks` at start, keeping only the files of agents taken up from the holder. Confinement is node-wide
+   (`sandbox` level), so the node's level decides.
 

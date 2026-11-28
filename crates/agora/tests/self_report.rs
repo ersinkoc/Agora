@@ -104,7 +104,43 @@ impl Rig {
     }
 }
 
+const CLAUDE_LIKE_HOOKS: &str = "[hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{hooks_file}\"]\nsession = \"session_id\"\n\
+[[hooks.event]]\nname = \"UserPromptSubmit\"\nstate = \"working\"\n\
+[[hooks.event]]\nname = \"Notification\"\nmatcher = \"permission_prompt\"\nstate = \"blocked\"\n\
+[[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\n";
+
+fn sh_on_path() -> bool {
+    std::env::var_os("PATH").is_some_and(|p| {
+        std::env::split_paths(&p).any(|d| d.join("sh").is_file() || d.join("sh.exe").is_file())
+    })
+}
+
+/// Every file under `dir` whose path ends with `tail`.
+fn find(dir: &Path, tail: &str) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return out;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(find(&p, tail));
+        } else if p.to_string_lossy().replace('\\', "/").ends_with(tail) {
+            out.push(p);
+        }
+    }
+    out
+}
+
 fn rig(tag: &str, hooks: bool, script: &str) -> Option<Rig> {
+    rig_with(tag, if hooks { DIRECT_HOOKS } else { "" }, script)
+}
+
+const DIRECT_HOOKS: &str =
+    "[hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{hooks_file}\"]\n\
+[[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\n";
+
+fn rig_with(tag: &str, hooks: &str, script: &str) -> Option<Rig> {
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
         return None;
     }
@@ -124,12 +160,6 @@ fn rig(tag: &str, hooks: bool, script: &str) -> Option<Rig> {
         script_path.display().to_string(),
     ])
     .unwrap();
-    let hooks = if hooks {
-        "[hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{hooks_file}\"]\n\
-         [[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\n"
-    } else {
-        ""
-    };
     std::fs::write(
         home.join("manifests/hooky.toml"),
         format!(
@@ -188,4 +218,38 @@ fn a_kind_without_hooks_reports_nothing() {
         !["blocked", "working", "idle"].contains(&state.as_str()),
         "{state}"
     );
+}
+
+/// Step 4: the node writes the kind's hooks file, adds `--settings FILE` to the launch, and the agent's hooks (run through the shell, as
+/// Claude Code runs them) report through the real command; the file goes when the agent ends.
+#[test]
+fn the_written_hooks_file_drives_the_reports_and_goes_with_the_agent() {
+    if !sh_on_path() || !agora_platform::HOOK_COMMANDS_POSIX {
+        eprintln!("skipped: no `sh` on PATH, or hooks files are not written on this system");
+        return;
+    }
+    let script = "[[frame]]\ntext = \"Quiet screen\"\nhook = \"Notification\"\nmatcher = \"permission_prompt\"\ndelay_ms = 3000\n\
+        [[frame]]\ntext = \"Still quiet\"\nhook = \"UserPromptSubmit\"\ndelay_ms = 3000\n\
+        [[frame]]\ntext = \"Quiet again\"\nhook = \"Stop\"\ndelay_ms = 120000\n";
+    let Some(rig) = rig_with("file", CLAUDE_LIKE_HOOKS, script) else {
+        return;
+    };
+    rig.wait_state("blocked");
+    let files = find(&rig.home, "hooks/agent-1.json");
+    assert_eq!(files.len(), 1, "{files:?}");
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&files[0]).unwrap()).unwrap();
+    assert_eq!(
+        written["hooks"]["Notification"][0]["matcher"],
+        "permission_prompt"
+    );
+    rig.wait_state("working");
+    rig.wait_state("idle");
+    let (code, _, err) = rig.cli(&["agent", "stop", "agent-1"]);
+    assert_eq!(code, 0, "{err}");
+    let end = Instant::now() + Duration::from_secs(10);
+    while files[0].exists() {
+        assert!(Instant::now() < end, "the hooks file outlived its agent");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
