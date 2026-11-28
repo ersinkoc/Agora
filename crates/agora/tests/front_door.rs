@@ -431,7 +431,14 @@ fn kill_outright(pid: u32) {
             .unwrap()
             .success());
     } else {
-        agora_platform::terminate_process(pid).unwrap();
+        // Not `terminate_process`: that asks a process with a stop event to stop (M2.6). `taskkill /F` is `TerminateProcess`.
+        assert!(Command::new("taskkill")
+            .args(["/F", "/PID", &pid.to_string()])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success());
     }
 }
 
@@ -965,15 +972,12 @@ fn agora_down_stops_the_node_cleanly_and_its_kept_agent_loses_nothing() {
     let id = agent_id_in(&out);
     turn(&id, "first");
     down();
-    // Windows has no clean stop (ADR-0104 O2: `agora down` ends the node with `TerminateProcess`), so the usage still being gathered
-    // is lost there; the agent is still kept and taken up.
-    if cfg!(unix) {
-        assert_eq!(
-            logged_usage(&home, &id),
-            (10, 5),
-            "the usage the node was still gathering when it stopped"
-        );
-    }
+    // A clean stop on every system (ADR-0104 O2; Windows: the node's stop event, M2.6): the usage still being gathered is logged.
+    assert_eq!(
+        logged_usage(&home, &id),
+        (10, 5),
+        "the usage the node was still gathering when it stopped"
+    );
 
     // The next node takes the agent up; this time its holder does not answer when the node stops (Unix: paused with `SIGSTOP`; on
     // Windows the node is stopped the same way with a holder that answers).
@@ -1007,10 +1011,10 @@ fn agora_down_stops_the_node_cleanly_and_its_kept_agent_loses_nothing() {
         std::thread::sleep(Duration::from_millis(300));
         down();
         drop(resume);
-        assert_eq!(logged_usage(&home, &id), (20, 11));
     } else {
         down();
     }
+    assert_eq!(logged_usage(&home, &id), (20, 11));
     let (code, out, err) = run(&home, &["down", "--agents"]);
     assert_eq!(code, 0, "{out}{err}");
     let _ = std::fs::remove_dir_all(home);

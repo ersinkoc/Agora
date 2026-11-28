@@ -593,11 +593,8 @@ fn down_keeps_the_agents_and_down_agents_stops_them() {
     assert!(text.contains("Stopped 1 agent"), "{text}");
     wait_for("the agent to end", || !alive(pid));
     assert!(!alive(holder), "the holder was left running");
-    // Unix: asked to stop (`SIGTERM`), the holder ends its agents and removes its file. Windows: it is ended outright and its agents
-    // with their jobs, and the file it could not remove names a process that is gone (`agora status` reads it as stale).
-    if cfg!(unix) {
-        assert!(!rig.hold_pid_file().exists(), "the holder left its file");
-    }
+    // Asked to stop (`SIGTERM` on Unix, its stop event on Windows), the holder ends its agents and removes its file.
+    assert!(!rig.hold_pid_file().exists(), "the holder left its file");
 }
 
 /// A node that started, ran an agent and stopped; then `change` is done to what the next node will find; then a node starts. Returns the
