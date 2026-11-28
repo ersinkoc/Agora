@@ -3,6 +3,7 @@
 // throws: a stored file that cannot be read (another version's, edited by hand) is set aside and the defaults stand.
 import { SAFE } from '../plugins/safe';
 import { type Bound, EMPTY_FILE, type KeyFile, keymap, readKeys, writeKeys } from './file';
+import { commandById, subscribePluginCommands } from './commands';
 
 export const KEYS_KEY = 'agora.keybindings.v1';
 type KV = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -17,8 +18,10 @@ export interface KeyState {
   unreadable: boolean;
 }
 
-function stateOf(file: KeyFile, unknown: readonly string[], unreadable = false): KeyState {
-  return { file, unknown, map: keymap(file), unreadable };
+// What the file names that this window does not have now is worked out again whenever the commands change (a plugin's come and go,
+// ADR-0114 Amendment B), so a plugin command's binding is in force while its plugin is loaded and kept, unused, while it is not.
+function stateOf(file: KeyFile, _unknown: readonly string[], unreadable = false): KeyState {
+  return { file, unknown: file.entries.map((e) => e.command).filter((c) => !commandById(c)), map: keymap(file), unreadable };
 }
 
 export function loadKeys(kv: KV | undefined): KeyState {
@@ -44,6 +47,7 @@ export function createKeyStore(env: { kv?: KV; safe?: boolean; events?: Pick<Win
     notify();
   };
   env.events?.addEventListener('storage', (e: StorageEvent) => { if (kv && e.key === KEYS_KEY) { state = loadKeys(kv); notify(); } });
+  subscribePluginCommands(() => { state = stateOf(state.file, state.unknown, state.unreadable); notify(); });
   return {
     state: () => state,
     subscribe: (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; },

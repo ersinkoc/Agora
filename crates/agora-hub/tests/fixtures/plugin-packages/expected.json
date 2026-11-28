@@ -277,6 +277,40 @@
    "capabilities": [
     "agents.read"
    ]
+  },
+  {
+   "file": "commands-ok.bundle",
+   "ok": true,
+   "id": "demo",
+   "version": "1.0.0",
+   "capabilities": [
+    "agents.read",
+    "commands.add"
+   ]
+  },
+  {
+   "file": "commands-without-capability.bundle",
+   "ok": false,
+   "code": "manifest",
+   "detail": "commands"
+  },
+  {
+   "file": "commands-capability-without-list.bundle",
+   "ok": false,
+   "code": "manifest",
+   "detail": "commands"
+  },
+  {
+   "file": "commands-answering-id.bundle",
+   "ok": false,
+   "code": "manifest",
+   "detail": "commands"
+  },
+  {
+   "file": "commands-unknown-panel.bundle",
+   "ok": false,
+   "code": "manifest",
+   "detail": "commands"
   }
  ]
 }

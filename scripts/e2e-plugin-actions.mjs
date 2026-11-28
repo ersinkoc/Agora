@@ -9,7 +9,8 @@
 //     stopping the frame;
 //   - with a dialog of the window open, an action answers `busy` and nothing moves;
 //   - `open` of a panel already shown brings that pane to the front and adds none;
-//   - `prepare` of a slash command answers `bad-text`, and a window that cannot type to an agent (the demo, as a viewer's) prepares nothing.
+//   - `prepare` of a slash command answers `bad-text`, and a window that cannot type to an agent (the demo, as a viewer's) prepares nothing;
+//   - the plugin's command, run from the palette, lets the frame take one action without putting it in use.
 //
 // The plugin says what each call returned on its console; the test never calls `page.evaluate` before the timer case (Playwright runs it
 // as a user gesture in Chromium).
@@ -56,6 +57,8 @@ var why = function (step) { return function (e) { console.log('agora-e2e-act ' +
 var run = function (step, p) { p.then(say(step), why(step)); };
 document.body.style.cssText = 'margin:0;height:100vh;background:#123';
 setTimeout(function () { run('timer', agora.open('side')); }, 700);
+// B6: the person runs the plugin's command from the palette; the plugin opens its side panel in that command's turn.
+agora.onCommand(function (id) { if (agora.panel === 'main' && id === 'go-side') run('command-open', agora.open('side')); });
 var clicks = 0;
 addEventListener('click', function () {
   clicks++;
@@ -72,12 +75,12 @@ addEventListener('click', function () {
 });
 `;
 const sha = (s) => createHash('sha256').update(s).digest('hex');
-const caps = ['agents.read', 'pane.open', 'agent.focus', 'prompt.prepare'];
-const manifest = { id: 'acts', name: 'Acts', version: '1.0.0', author: 'e2e', licence: 'MIT', min_agora: '0.1.0', panels: [{ id: 'main', kind: 'global' }, { id: 'side', kind: 'global' }], capabilities: caps, entry: 'panel.js', files: { 'panel.js': sha(entry) } };
+const caps = ['agents.read', 'pane.open', 'agent.focus', 'prompt.prepare', 'commands.add'];
+const manifest = { id: 'acts', name: 'Acts', version: '1.0.0', author: 'e2e', licence: 'MIT', min_agora: '0.1.0', panels: [{ id: 'main', kind: 'global' }, { id: 'side', kind: 'global' }], capabilities: caps, commands: [{ id: 'go-side', name: 'Open the side view' }], entry: 'panel.js', files: { 'panel.js': sha(entry) } };
 const text = JSON.stringify({ 'agora-plugin-bundle': 1, files: { 'agora-plugin.json': Buffer.from(JSON.stringify(manifest)).toString('base64'), 'panel.js': Buffer.from(entry).toString('base64') } });
 const storage = {
   'agora.plugins.dev.v1': JSON.stringify([{ text }]),
-  'agora.plugins.grants.v1': JSON.stringify({ acts: { version: '1.0.0', seen: caps, granted: ['agents.read', 'pane.open', 'prompt.prepare'] } }),
+  'agora.plugins.grants.v1': JSON.stringify({ acts: { version: '1.0.0', seen: caps, granted: ['agents.read', 'pane.open', 'prompt.prepare', 'commands.add'] } }),
   'agora.workspace.v1': JSON.stringify({ version: 1, layout: { version: 1, root: { type: 'pane', id: 'p1', panel: 'plugin.acts.main' } }, focus: 'p1', touched: true }),
 };
 
@@ -153,6 +156,17 @@ try {
   await clickFrame();
   check(await heard('prepare-slash') === 'bad-text', `a prepared slash command answers bad-text (${said.get('prepare-slash')})`);
   check(await heard('prepare-cannot-send') === 'unavailable', `a window that cannot type prepares nothing (${said.get('prepare-cannot-send')})`);
+  // A command from the palette (B6): listed under Plugins with the plugin's name and marker; it lets the frame take one action within
+  // 2 s without a click in it, and does not put the frame in use.
+  await page.waitForTimeout(1200);
+  await page.mouse.click(5, 790); // somewhere of the window's own: the frame is no longer in use
+  await page.keyboard.press('Control+k');
+  const row = page.locator('.palette__row', { hasText: 'Acts: Open the side view' });
+  await row.waitFor({ timeout: 5000 });
+  check(await row.locator('[data-plugin-mark]').count() === 1, 'the palette lists the plugin\'s command by its words with the Plugin marker');
+  await row.click();
+  check(await heard('command-open') === 'ok', `a command run from the palette lets the frame take one action (${said.get('command-open')})`);
+  check(await main.getAttribute('inert') !== null, 'and the frame was not put in use');
   check(errors.length === 0, `no page errors (${errors.join(' | ')})`);
   await ctx.close();
 } finally {

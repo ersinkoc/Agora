@@ -14,6 +14,7 @@
 //                                                               an action's: not-granted | no-gesture | busy | unavailable | no-room | too-fast | bad-text
 //                                                               (`data` is null for an action taken)
 //   update  { id, data }
+//   command { command }                                         the person ran one of the plugin's own commands (palette or key, B6)
 //
 // The window takes a message only from a frame it made (by `event.source`, as an opaque frame's origin is "null"), at most RATE per
 // second (with a burst of BURST), only a plain object of a known type with exactly its fields, a capability name at most MAX_CAP long.
@@ -33,6 +34,10 @@ export const MAX_PANEL = 40;
 export const MAX_AGENT = 128;
 /** The longest message a plugin may prepare (B2). */
 export const MAX_PREPARED = 4096;
+/** B3/B6: after the window sends `command`, the frame may take one action for this long (a command's turn). */
+export const COMMAND_TURN_MS = 2000;
+/** B6: `command` reaches one frame at most this many times a second (a held key runs a command once). */
+export const COMMAND_RATE = 4;
 /** A frame is stopped at its first malformed or oversized message (of no known type or shape, or a field over its bound): reading a
  *  message costs the window as much as the frame put in it (bounded only by memory), and the window's own loader never sends such a
  *  message, so a working plugin is never stopped. Well-formed messages over the rate are not read and only dropped, until this many,
@@ -55,7 +60,8 @@ export type Outbound =
   | { agora: 1; type: 'load'; plugin: { id: string; name: string; version: string }; panel: string; granted: readonly Capability[]; entry: string; scheme: 'dark' | 'light'; lang: string; dir: 'ltr' | 'rtl'; files: { name: string; type: string; bytes: Uint8Array }[] }
   | { agora: 1; type: 'result'; id: number; ok: true; data: unknown }
   | { agora: 1; type: 'result'; id: number; ok: false; error: ReadError | ActionError }
-  | { agora: 1; type: 'update'; id: number; data: unknown };
+  | { agora: 1; type: 'update'; id: number; data: unknown }
+  | { agora: 1; type: 'command'; command: string };
 
 /** Why a frame's message was ignored: of no known type or shape, too long, or over the rate. (One from no frame of this window is
  *  counted by the router as a stray.) */

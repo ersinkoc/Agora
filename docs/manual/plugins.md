@@ -36,7 +36,8 @@ One JSON file of at most 2 MiB: the manifest and every file, each as base64.
 | `author` | one line of text, at most 100 characters |
 | `licence` | required, at most 60 characters |
 | `panels` | one to four `{ "id", "kind", "name" }`: `id` lower-case, at most 20 characters; `kind` is `global` (the default) or `tool` (bound to an agent's folder); `name` optional |
-| `capabilities` | what it asks to read, from the list below; an unknown name refuses the package |
+| `capabilities` | what it asks to read or do, from the lists below; an unknown name refuses the package |
+| `commands` | with `commands.add` only (one without the other refuses the package): one to sixteen `{ "id", "name", "panel" }`: `id` lower-case letters, digits and `-`, starting with a letter, at most 32 characters, never `request`, `approval`, `approve`, `deny` or `allow`; `name` one line of text, at most 60 characters; `panel` one of its panels (the first by default) |
 | `entry` | the one script that runs: a `.js` file listed in `files` |
 | `files` | every other file with its SHA-256 |
 
@@ -63,6 +64,7 @@ These act on the window's layout, and only right after the person clicks or type
 | `pane.open` | opens one of the plugin's own panels in a new pane beside its own, or brings a pane that shows it to the front |
 | `agent.focus` | brings an agent to the front: the pane that follows the selection, the pane that shows it, or a new pane beside |
 | `prompt.prepare` | writes a message into a chat agent's box for the person to read and send; it never sends one |
+| `commands.add` | lists its `commands` in the command palette, where the person can give them keys |
 
 ## The script
 
@@ -73,6 +75,8 @@ In the frame, the entry script gets `agora`:
 - `agora.watch(cap, onData, onError)`: an answer now and again on each change (at most 16 at once). It returns a function that
   stops it.
 - `agora.file(name)`: a `blob:` address of one of the package's images or fonts.
+- `agora.onCommand(fn)`: `fn(commandId)` runs when the person runs one of the plugin's commands from the palette or a key they gave it,
+  only while that command's panel is drawn. For 2 seconds after, the plugin may take one action (below) without a click in its pane.
 - `agora.open(panel, agentId)`, `agora.focus(agentId)` and `agora.prepare(agentId, text)`: Promises that resolve with `null` once the
   window did it, and are rejected with `not-granted`, `no-gesture`, `busy`, `unavailable`, `no-room`, `too-fast`, `bad-text` or
   `too-long`. Call them from the person's click or

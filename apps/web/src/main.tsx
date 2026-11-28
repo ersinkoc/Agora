@@ -7,6 +7,7 @@ import { initKeptPacks } from './themes/kept';
 import { initThemeSync } from './themes/sync';
 import { installSafeKey } from './plugins/safe';
 import { pluginStore } from './plugins/store';
+import { publishPluginCommands } from './plugins/commands';
 
 // The safe-mode key is heard before anything else on the page (ADR-0114); then the theme, then the plugins this browser loaded (none in
 // safe mode).
@@ -15,6 +16,8 @@ initTheme();
 initKeptPacks();
 initThemeSync();
 void pluginStore.start();
+// The commands of the plugins loaded and allowed `commands.add` (ADR-0114 Amendment B), in the palette and Settings > Keyboard.
+publishPluginCommands();
 
 const root = document.getElementById('root');
 if (root) createRoot(root).render(<StrictMode><App /></StrictMode>);

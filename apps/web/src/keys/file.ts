@@ -2,7 +2,7 @@
 // (an imported file, this browser's storage) into keys. Like a theme file it is data and never run: it is read with JSON.parse only, its
 // fields are a closed set, a malformed key string or a key the window keeps fixed refuses the whole file, and every problem is reported
 // at once. A command this window does not know is kept (so a file written by a newer window survives a round trip) and marked.
-import { COMMANDS, type CommandDef, type FixedReason, NEVER_COMMAND, commandById, fixedReason } from './commands';
+import { type CommandDef, type FixedReason, NEVER_COMMAND, allCommands, commandById, fixedReason, isPluginCommandId } from './commands';
 import { type Binding, bindingText, parseBinding, startsWith } from './strokes';
 
 export const KEYS_FORMAT = 1;
@@ -21,6 +21,7 @@ export type KeyIssue =
   | { code: 'command' | 'request' | 'fixed-command' | 'twice' | 'too-many-keys'; command: string }
   | { code: 'key'; command: string; key: string }
   | { code: 'fixed-key'; command: string; key: string; reason: FixedReason }
+  | { code: 'plugin-key'; command: string; key: string }
   | { code: 'more'; count: number };
 
 /** `unknown`: the commands the file names that this window does not have, kept and not used. */
@@ -45,6 +46,35 @@ export function readKeys(text: string): ReadKeys {
   return readKeysValue(raw);
 }
 
+/** ADR-0114 Amendment B (B6): the commands whose keys in force no plugin command may take, so the palette and what needs you can always
+ *  be reached (the safe-mode key and the other fixed keys no command takes at all). */
+export const KEPT_FROM_PLUGINS = ['palette.open', 'attention.next'] as const;
+
+/** The first strokes of the keys `KEPT_FROM_PLUGINS` have in force with `entries` (a command the entries name has those keys; one they do
+ *  not, its defaults), as `bindingText` of one stroke. */
+export function keptFromPlugins(entries: readonly KeyEntry[]): Set<string> {
+  const out = new Set<string>();
+  for (const id of KEPT_FROM_PLUGINS) {
+    const keys = entries.find((e) => e.command === id)?.keys ?? commandById(id)?.keys ?? [];
+    for (const k of keys) {
+      const b = parseBinding(k);
+      if (b?.[0]) out.add(bindingText([b[0]]));
+    }
+  }
+  return out;
+}
+
+/** Whether a plugin command may not have `b`: its first stroke is one the palette or "next that needs you" has (equal, or the start of a
+ *  chord that would shadow it), or it is a single key with no Ctrl, Alt or Meta. After a plugin's action the keyboard is on a pane, where a
+ *  plain key types nothing, so keys still on their way would run a plainly bound plugin command, and give it another action (review of
+ *  dc1f8fab); a modifier or a two-key chord keeps that from happening by accident. */
+export const pluginMayNotHave = (b: Binding, kept: ReadonlySet<string>): boolean => {
+  const first = b[0];
+  if (!first) return true;
+  if (kept.has(bindingText([first]))) return true;
+  return b.length === 1 && !first.ctrl && !first.alt && !first.meta;
+};
+
 /** Reads a keybindings file already parsed from JSON. Never throws. */
 export function readKeysValue(raw: unknown): ReadKeys {
   if (!isObject(raw) || typeof raw.version !== 'number' || !Number.isInteger(raw.version) || raw.version < 1 || !Array.isArray(raw.bindings)) return { ok: false, issues: [{ code: 'shape' }] };
@@ -55,6 +85,9 @@ export function readKeysValue(raw: unknown): ReadKeys {
   const entries: KeyEntry[] = [];
   const unknown: string[] = [];
   const seen = new Set<string>();
+  // B6: the keys the palette and "next that needs you" have with this file, which no plugin command in it may take.
+  const kept = keptFromPlugins(raw.bindings.flatMap((e) => (isObject(e) && typeof e.command === 'string' && (KEPT_FROM_PLUGINS as readonly string[]).includes(e.command) && Array.isArray(e.keys)
+    ? [{ command: e.command, keys: (e.keys as unknown[]).filter((k): k is string => typeof k === 'string') }] : [])));
   raw.bindings.forEach((e, i) => {
     if (!isObject(e) || typeof e.command !== 'string' || !Array.isArray(e.keys)) { issues.push({ code: 'shape' }); return; }
     for (const k of Object.keys(e)) if (!ENTRY.has(k)) issues.push({ code: 'field', at: `bindings[${i}].${shown(k)}` });
@@ -72,6 +105,7 @@ export function readKeysValue(raw: unknown): ReadKeys {
       if (!b) { issues.push({ code: 'key', command, key: shown(k) }); continue; }
       const fixed = b.map(fixedReason).find((r) => r !== undefined);
       if (fixed) { issues.push({ code: 'fixed-key', command, key: bindingText(b), reason: fixed }); continue; }
+      if (isPluginCommandId(command) && pluginMayNotHave(b, kept)) { issues.push({ code: 'plugin-key', command, key: bindingText(b) }); continue; }
       const text = bindingText(b);
       if (!keys.includes(text)) keys.push(text);
     }
@@ -143,16 +177,18 @@ export interface Bound { command: string; binding: Binding; text: string; /** Fr
  * a default), then the defaults of the commands the file does not name. A fixed command keeps its defaults whatever the file says, and a
  * command this window does not know binds nothing.
  */
-export function keymap(file: KeyFile, defs: readonly CommandDef[] = COMMANDS): Bound[] {
+export function keymap(file: KeyFile, defs: readonly CommandDef[] = allCommands()): Bound[] {
   const out: Bound[] = [];
   const named = new Set<string>();
+  // B6: a plugin command never has a key the palette or "next that needs you" has now (a file stored before that key was theirs).
+  const kept = keptFromPlugins(file.entries);
   for (const e of file.entries) {
     const def = defs.find((d) => d.id === e.command);
     if (!def || def.fixed) continue;
     named.add(e.command);
     for (const text of e.keys) {
       const binding = parseBinding(text);
-      if (binding) out.push({ command: e.command, binding, text: bindingText(binding), own: true });
+      if (binding && !(def.plugin && pluginMayNotHave(binding, kept))) out.push({ command: e.command, binding, text: bindingText(binding), own: true });
     }
   }
   for (const d of defs) {

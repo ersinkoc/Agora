@@ -241,7 +241,8 @@ frame with grants and safe mode (#1218, #1236, #1238), and its evidence audit (#
     (WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux): until it is, an engine where it fails answers `no-gesture` (B3).
   - [x] P1 UI actions: open a pane, focus an agent, prepare a prompt the person reads and sends: `pane.open`, `agent.focus` and
     `prompt.prepare` (build steps 2 and 3; [plugins](../ux/plugins.md#actions-adr-0114-amendment-b-p1), T82)
-  - [ ] P2 palette commands and keybindings declared by a plugin (the safe-mode key stays unbindable)
+  - [x] P2 palette commands and keybindings declared by a plugin (the safe-mode key stays unbindable): `commands` in the manifest with
+    `commands.add`, listed under Plugins, keys the person gives, never the palette's or Needs you's ([keybindings](../ux/keybindings.md#plugins-commands-adr-0114-amendment-b-b6), T82)
   - [ ] P3 a status-line segment and notifications the host draws
   - [ ] P4 link handlers: a declared pattern in terminal output opens the plugin's panel
   - [ ] P5 window-side events, read-only; node-side automations need their own ADR (**decision**: now or after P5)

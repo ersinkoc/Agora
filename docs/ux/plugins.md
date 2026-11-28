@@ -141,6 +141,7 @@ A small set over `postMessage`, version 1 (`plugins/protocol.ts`). Every message
 | frame | `prepare` | `id`, `agent`, `text` | `prompt.prepare`; `text` at most 4,096 characters |
 | window | `result` | `id`, `ok`, `data` or `error` | `error`: `not-granted`, `unknown-capability`, `unavailable`, `too-many`; for an action `not-granted`, `no-gesture`, `busy`, `unavailable`, `no-room`, `too-fast`, `bad-text`, and `data` is `null` once it was done |
 | window | `update` | `id`, `data` | |
+| window | `command` | `command` | the person ran one of the plugin's own commands (its id in the manifest) |
 
 The window takes a message only from one of its own frames (by `event.source`: an opaque frame's origin is `"null"`). The frame's rate
 comes first, at most 20 a second (a burst of 40): a message over it is not even read (a browser copies a message's data out only when
@@ -188,16 +189,19 @@ Terminal reading and network are not in rung 1 and each needs an amendment to AD
 
 ## Actions (ADR-0114 Amendment B, P1)
 
-Three capabilities act on the window, granted like the reads and listed apart on the install screen, under "What it can do, only
-right after you click or type in its pane". Nothing else is added: a plugin still never signs, answers a request, types into a terminal,
+Four capabilities act on the window, granted like the reads and listed apart on the install screen, under "What it can do, only when you have just clicked or typed in its pane or run one of its commands". Nothing else is added: a plugin still never signs, answers a request, types into a terminal,
 starts, stops or prompts an agent, or changes settings, themes or other plugins.
 
 | Capability | `agora.…` | What the window does |
 | --- | --- | --- |
 | `pane.open` | `open(panel, agentId)` | opens one of the plugin's own panels in a new pane beside its own, as **split right** does; a pane that already shows that panel with that binding comes to the front instead. A `tool` panel is bound to `agentId`, a `global` one takes none |
 | `agent.focus` | `focus(agentId)` | a pane that follows the selection shows the agent (the window selects it); otherwise the pane that shows it comes to the front; otherwise it opens in a new pane beside the plugin's |
+| `commands.add` | `onCommand(fn)` | lists the manifest's `commands` under **Plugins** in the palette and Settings > Keyboard, where the person can give them keys; a command the person runs reaches the frame showing its panel ([keybindings](keybindings.md#plugins-commands-adr-0114-amendment-b-b6)) |
 | `prompt.prepare` | `prepare(agentId, text)` | brings a chat agent forward as `focus` does and puts `text` in its message box, marked, for the person to read and send; it never sends it (below, "A prepared prompt") |
 
+- **A command's turn** (B3, B6): when the person runs one of the plugin's commands (palette or key), the window sends `command` to the
+  frame showing its panel, without putting the frame in use or focusing it, and for 2 s the frame may take one action. A command reaches a
+  frame at most four times a second.
 - **Only during the person's turn with the frame**, judged from what the window observes, never from the frame's word: the frame is in
   use (the person clicked into it or pressed Enter on it), has the window's focus, is on screen, and the window has the person's
   transient activation (`navigator.userActivation.isActive`). A click or a key inside the opaque frame gives the window activation, and a
@@ -219,7 +223,6 @@ starts, stops or prompts an agent, or changes settings, themes or other plugins.
   (`unavailable`) and the layout (`no-room`).
 - The install screen: `docs/screenshots/plugin-grant-actions-dark.png` and `plugin-grant-actions-light.png`
   (`scripts/screenshots-plugin-grant.mjs`).
-- Not built yet: `commands.add` (P2).
 
 ### A prepared prompt (B5)
 

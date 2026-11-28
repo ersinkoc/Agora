@@ -79,7 +79,7 @@ import { TOOL_PANELS } from './net/paneTools';
 import { decodeHash, isMachinesHash, isSettingsHash, machineOfHash, settingsSectionOf, paletteExtras, projectsOf } from './net/paletteExtras';
 import { themeStore } from './themes/store';
 import { themeName } from './themes/messages';
-import { COMMANDS, commandById } from './keys/commands';
+import { allCommands, commandById } from './keys/commands';
 import { type Handler, handlerOf, listenForKeys, runCommand, useCommands, useCommandsVersion } from './keys/registry';
 import { keyStore } from './keys/store';
 import { IS_MAC } from './keys/strokes';
@@ -808,7 +808,7 @@ export function App() {
       const def = commandById(id);
       const h = handlerOf(id);
       if (!def || def.notInPalette || !h || h.available === false) return [];
-      return [{ id, label: h.label ?? commandLabel(def), run: () => { runCommand(id); }, group: def.group, icon: def.icon, keys: shownKey(keymap, id), ariaKeys: ariaKey(keymap, id) }];
+      return [{ id, label: h.label ?? commandLabel(def), run: () => { runCommand(id); }, group: def.group, icon: def.icon, keys: shownKey(keymap, id), ariaKeys: ariaKey(keymap, id), ...(def.plugin ? { plugin: { dev: def.plugin.dev }, label: commandLabel(def) } : {}) }];
     };
     const objects = extras.filter((x) => !['pair', 'lock', 'settings'].includes(x.id));
     return [
@@ -821,7 +821,7 @@ export function App() {
       ...(hub && api && changes ? agents.filter((a) => !a.closed && a.machineId).map((a) => ({ id: `close-${a.id}`, label: t('palette-close-agent', { name: a.name }), run: () => { open(a.id); closeAsk.ask(a.id, 'pane'); }, group: 'agents' as const, agent: { accent: a.accent, kind: a.kind || a.name } })) : []),
       // A Backlog task is a searchable object: choosing it opens "Give to an agent" for it (the dialog asks before anything is sent).
       ...(giveApi ? givableTasks(boardList, giveApi.agents, giveApi.online, undefined, (id) => !!giveApi.start && canStartFor(giveApi.start.projects, giveApi.start.machines, id)).map((task) => ({ id: `give-${task.key}`, label: t('palette-give-task', { title: plain(task.title, 80) || t('board-task-untitled') }), run: () => giveAsk.ask(task), group: 'tasks' as const, icon: 'board' as const })) : []),
-      ...COMMANDS.filter((c) => !placed.has(c.id)).flatMap((c) => cmd(c.id)),
+      ...allCommands().filter((c) => !placed.has(c.id)).flatMap((c) => cmd(c.id)),
     ];
   }, [api, agents, hub, changes, open, language, palette, live, info.passwordSet, pairing.ui, giveApi, boardList, giveSupport, keymap, commandsVersion, phone]); // eslint-disable-line react-hooks/exhaustive-deps
 

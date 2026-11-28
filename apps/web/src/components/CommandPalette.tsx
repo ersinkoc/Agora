@@ -5,8 +5,9 @@ import { t } from '../i18n';
 import { visible } from '../net/hidden';
 import { Icon, type IconName } from './Icon';
 import { AgentAvatar, EmptyState } from './kit';
+import { PluginMark } from '../plugins/PluginMark';
 
-export type PaletteGroup = 'go' | 'actions' | 'agents' | 'places' | 'tasks' | 'appearance';
+export type PaletteGroup = 'go' | 'actions' | 'agents' | 'places' | 'tasks' | 'appearance' | 'plugins';
 
 export interface PaletteItem {
   id: string;
@@ -21,10 +22,12 @@ export interface PaletteItem {
   keys?: string;
   /** The same for `aria-keyshortcuts` (`Control+B`), when it is spelled differently from `keys`. */
   ariaKeys?: string;
+  /** A plugin's command (ADR-0114 Amendment B): drawn with the window's Plugin marker, so its words never stand alone as the window's. */
+  plugin?: { dev: boolean };
 }
 
 // The headings in the order an empty query lists them.
-export const PALETTE_GROUPS: readonly PaletteGroup[] = ['go', 'agents', 'actions', 'places', 'tasks', 'appearance'];
+export const PALETTE_GROUPS: readonly PaletteGroup[] = ['go', 'agents', 'actions', 'places', 'tasks', 'appearance', 'plugins'];
 
 // The results as the list shows them: in groups, the entries of a group in rank order. With no query the groups come in their fixed order;
 // with one, each group sits where its best match ranks. Arrows, Enter and the highlighted row all follow this order, never the raw ranking.
@@ -101,6 +104,7 @@ export function CommandPalette({ items, onClose }: { items: readonly PaletteItem
                       onMouseEnter={() => setActive(i)} onClick={() => choose(r)}>
                       {r.agent ? <AgentAvatar accent={r.agent.accent} kind={r.agent.kind} /> : <span aria-hidden className="palette__icon"><Icon name={r.icon ?? 'step'} /></span>}
                       <span className="palette__label">{visible(r.label)}</span>
+                      {r.plugin && <PluginMark dev={r.plugin.dev} />}
                       {r.keys && <kbd aria-hidden className="ide-kbd">{r.keys}</kbd>}
                     </div>
                   );

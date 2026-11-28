@@ -84,7 +84,16 @@ describe('a plugin package', () => {
     expect(await code(with_({ panels: [] }))).toBe('manifest');
     expect(await code(with_({ version: '1.0' }))).toBe('manifest');
     // Every rung-1 capability is accepted.
-    expect(await code(with_({ capabilities: [...CAPABILITIES] }))).toBe('ok');
+    // Every capability, `commands.add` with the commands it comes with (B6).
+    expect(await code(with_({ capabilities: [...CAPABILITIES], commands: [{ id: 'refresh', name: 'Refresh' }] }))).toBe('ok');
+    // B6: commands and `commands.add` come together, a command id never answers a request, its panel is one of the plugin's own, at most 16.
+    expect(await code(with_({ capabilities: ['commands.add'] }))).toBe('manifest');
+    expect(await code(with_({ commands: [{ id: 'refresh', name: 'Refresh' }] }))).toBe('manifest');
+    for (const bad of [{ id: 'allow', name: 'Allow' }, { id: 'Deny', name: 'x' }, { id: '1go', name: 'x' }, { id: 'go', name: 'two\nlines' }, { id: 'go', name: 'x', panel: 'nope' }, { id: 'go', name: 'x', keys: ['ctrl+g'] }]) {
+      expect(await code(with_({ capabilities: ['commands.add'], commands: [bad] })), JSON.stringify(bad)).toBe('manifest');
+    }
+    expect(await code(with_({ capabilities: ['commands.add'], commands: Array.from({ length: 17 }, (_, i) => ({ id: `c${i}`, name: 'x' })) }))).toBe('manifest');
+    expect(await code(with_({ capabilities: ['commands.add'], commands: [{ id: 'go', name: 'x' }, { id: 'go', name: 'y' }] }))).toBe('manifest');
   });
 
   it('refuses a plugin that needs a newer window', async () => {

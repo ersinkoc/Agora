@@ -38,6 +38,7 @@ pub const CAPABILITIES: &[&str] = &[
     "pane.open",
     "agent.focus",
     "prompt.prepare",
+    "commands.add",
 ];
 
 /// Why a package was refused: the window's codes (`PackageError` in `package.ts`), worded by `plugin-error-*` (window) and
@@ -116,6 +117,8 @@ pub struct Manifest {
     pub panels: Vec<PanelDecl>,
     /// In the manifest's order, each once.
     pub capabilities: Vec<String>,
+    /// ADR-0114 Amendment B (B6): the commands it adds to the palette, `(id, name, panel)`; only with `commands.add`.
+    pub commands: Vec<(String, String, String)>,
     pub entry: String,
     /// Every file but the manifest, with its SHA-256 in lowercase hex, in the window's order.
     pub files: Vec<(String, String)>,
@@ -216,10 +219,16 @@ const MANIFEST_KEYS: &[&str] = &[
     "min_agora",
     "panels",
     "capabilities",
+    "commands",
     "entry",
     "files",
 ];
 const PANEL_KEYS: &[&str] = &["id", "kind", "name"];
+const COMMAND_KEYS: &[&str] = &["id", "name", "panel"];
+/// The most commands a plugin adds (the window's `MAX_COMMANDS`).
+pub const MAX_COMMANDS: usize = 16;
+/// A command's own id that would read as answering a request (the window's `NEVER_COMMAND_ID`).
+const NEVER_COMMAND_IDS: &[&str] = &["request", "approval", "approve", "deny", "allow"];
 
 /// The manifest as a plugin wrote it, checked field by field in the window's order. An unknown field is refused: a newer manifest may
 /// ask for something this hub does not know how to keep a plugin out of.
@@ -311,6 +320,45 @@ fn read_manifest(v: &J) -> Result<Manifest, Refused> {
         }
         _ => return Err(bad("capabilities")),
     }
+    // B6: `commands` and `commands.add` come together; one without the other refuses the package.
+    let mut commands: Vec<(String, String, String)> = Vec::new();
+    match get(o, "commands") {
+        None => {}
+        Some(J::Arr(list)) if (1..=MAX_COMMANDS).contains(&list.len()) => {
+            for c in list {
+                let J::Obj(c) = c else {
+                    return Err(bad("commands"));
+                };
+                if c.iter()
+                    .any(|(k, _)| !COMMAND_KEYS.contains(&k.lossy().as_str()))
+                {
+                    return Err(bad("commands"));
+                }
+                let cid = match get(c, "id") {
+                    Some(J::Str(s)) => s.ascii().filter(|s| {
+                        is_id(s, 32)
+                            && s.as_bytes()[0].is_ascii_lowercase()
+                            && !NEVER_COMMAND_IDS.contains(&s.as_str())
+                    }),
+                    _ => None,
+                }
+                .filter(|cid| !commands.iter().any(|(x, _, _)| x == cid))
+                .ok_or_else(|| bad("commands"))?;
+                let cname = plain_text(get(c, "name"), 60).ok_or_else(|| bad("commands"))?;
+                let panel = match get(c, "panel") {
+                    None => panels.first().map(|p| p.id.clone()),
+                    Some(J::Str(s)) => s.ascii().filter(|s| panels.iter().any(|p| &p.id == s)),
+                    Some(_) => None,
+                }
+                .ok_or_else(|| bad("commands"))?;
+                commands.push((cid, cname, panel));
+            }
+        }
+        Some(_) => return Err(bad("commands")),
+    }
+    if commands.is_empty() == capabilities.iter().any(|c| c == "commands.add") {
+        return Err(bad("commands"));
+    }
     let Some(J::Obj(listed)) = get(o, "files") else {
         return Err(bad("files"));
     };
@@ -339,6 +387,7 @@ fn read_manifest(v: &J) -> Result<Manifest, Refused> {
         min_agora,
         panels,
         capabilities,
+        commands,
         entry,
         files,
     })

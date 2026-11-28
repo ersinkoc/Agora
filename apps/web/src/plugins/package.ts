@@ -16,6 +16,8 @@ export const BUNDLE_VERSION = 1;
 
 /** A panel a plugin adds. `kind` is one of the two a plugin may have (ADR-0114 decision 4; layout.md, "Host-set facts"). */
 export interface PluginPanelDecl { readonly id: string; readonly kind: 'global' | 'tool'; readonly name?: string }
+/** A command a plugin adds to the palette (ADR-0114 Amendment B, B6): the person gives it keys; it reaches the plugin's `panel`. */
+export interface PluginCommandDecl { readonly id: string; readonly name: string; readonly panel: string }
 export interface PluginManifest {
   readonly id: string;
   readonly name: string;
@@ -25,6 +27,8 @@ export interface PluginManifest {
   readonly minAgora: string;
   readonly panels: readonly PluginPanelDecl[];
   readonly capabilities: readonly Capability[];
+  /** Its commands (with `commands.add` only; none otherwise). */
+  readonly commands: readonly PluginCommandDecl[];
   readonly entry: string;
   /** Every file but the manifest, with its SHA-256 in lowercase hex. */
   readonly files: Readonly<Record<string, string>>;
@@ -69,7 +73,13 @@ const LONE_SURROGATE = /\p{Cs}/u;
 const plainText = (v: unknown, max: number): v is string =>
   typeof v === 'string' && v.trim() === v && v.length > 0 && v.length <= max && !UNSAFE_TEXT.test(v) && !LONE_SURROGATE.test(v);
 
-const MANIFEST_KEYS = ['id', 'name', 'version', 'author', 'licence', 'min_agora', 'panels', 'capabilities', 'entry', 'files'];
+const MANIFEST_KEYS = ['id', 'name', 'version', 'author', 'licence', 'min_agora', 'panels', 'capabilities', 'commands', 'entry', 'files'];
+const COMMAND_KEYS = ['id', 'name', 'panel'];
+/** A command's own id: lower-case letters, digits and `-`, starting with a letter, at most 32; never one of the words that answer a
+ *  request (`NEVER_COMMAND`, applied to the plugin's own part: the full id starts with `plugin.`, which that pattern does not see). */
+const COMMAND_ID = /^[a-z][a-z0-9-]{0,31}$/;
+const NEVER_COMMAND_ID = /^(request|approval|approve|deny|allow)$/;
+export const MAX_COMMANDS = 16;
 const PANEL_KEYS = ['id', 'kind', 'name'];
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -145,6 +155,20 @@ export function readManifest(v: unknown): { ok: true; manifest: PluginManifest }
     if (!isCapability(c)) return { ok: false, code: 'capability', detail: typeof c === 'string' ? c.slice(0, 40) : '?' };
     if (!caps.includes(c)) caps.push(c);
   }
+  // B6: `commands` and the `commands.add` capability come together; one without the other refuses the package.
+  const commands: PluginCommandDecl[] = [];
+  if (v.commands !== undefined) {
+    if (!Array.isArray(v.commands) || v.commands.length < 1 || v.commands.length > MAX_COMMANDS) return bad('commands');
+    for (const c of v.commands) {
+      if (!isObject(c) || Object.keys(c).some((k) => !COMMAND_KEYS.includes(k))) return bad('commands');
+      if (typeof c.id !== 'string' || !COMMAND_ID.test(c.id) || NEVER_COMMAND_ID.test(c.id) || commands.some((x) => x.id === c.id)) return bad('commands');
+      if (!plainText(c.name, 60)) return bad('commands');
+      const panel = c.panel === undefined ? panels[0]?.id : c.panel;
+      if (typeof panel !== 'string' || !panels.some((p) => p.id === panel)) return bad('commands');
+      commands.push(Object.freeze({ id: c.id, name: c.name as string, panel }));
+    }
+  }
+  if ((commands.length > 0) !== caps.includes('commands.add')) return bad('commands');
   if (!isObject(v.files)) return bad('files');
   const files: Record<string, string> = Object.create(null);
   for (const [name, hash] of Object.entries(v.files)) {
@@ -156,7 +180,7 @@ export function readManifest(v: unknown): { ok: true; manifest: PluginManifest }
     ok: true,
     manifest: Object.freeze({
       id: v.id, name: v.name, version: v.version, author: v.author, licence: v.licence, minAgora: v.min_agora,
-      panels: Object.freeze(panels), capabilities: Object.freeze(caps), entry: v.entry, files: Object.freeze(files),
+      panels: Object.freeze(panels), capabilities: Object.freeze(caps), commands: Object.freeze(commands), entry: v.entry, files: Object.freeze(files),
     }),
   };
 }

@@ -127,6 +127,26 @@ person relies on needs them (`FIXED_KEYS`):
 
 `window.safe-mode` is the one fixed command: a file that names it is refused, and its keys are always the defaults.
 
+## Plugins' commands (ADR-0114 Amendment B, B6)
+
+A plugin the person allowed `commands.add` lists its manifest's commands as `plugin.<plugin id>.<command id>` (no built-in id starts with
+`plugin.`, so one can never stand in for the window's), under **Plugins** in the palette and in Settings > Keyboard, named "⟨plugin
+name⟩: ⟨command name⟩" in the plugin's own words beside the Plugin marker.
+
+- **No default keys.** The person gives them keys here or in the keybindings file, like any command.
+- **Keys a plugin command may not take:** the fixed keys above, the keys `palette.open` and `attention.next` have in force (by default
+  Ctrl+K, ⌘K, Ctrl+Shift+K and N; the ones the file gives them otherwise), so the palette and what needs you can always be reached, and a
+  single key without Ctrl, Alt or ⌘ (Shift alone is not enough; a two-key chord may be plain): after a plugin's action the keyboard is on a
+  pane, where a plain key types nothing, so keys still on their way would otherwise run the command again.
+  The file reader refuses such a binding (`keys-error-plugin-key`), the recorder refuses it (`keys-refused-plugin-key`), and a stored
+  binding that collides with them later is not in force.
+- **Only while its panel is drawn.** The plugin's frame registers the handler while it is drawn; with no pane showing it, the command is
+  not offered and its key does nothing and goes on. With two panes showing it, the frame the person used last takes it.
+- **A held key runs it once** (`repeat` is ignored), and a command reaches one frame at most four times a second.
+- **When the plugin goes** (removed, held, not allowed `commands.add`, or safe mode), its bindings stay in the file as commands this window
+  does not have, binding nothing, listed in Settings > Keyboard as "plugin not loaded" with **Clear**. **Remove** in the Plugins dialog
+  takes them out of the file.
+
 ## The keybindings file, version 1
 
 ```json

@@ -4,7 +4,7 @@
 // lists the same handlers, so every command is in it with its key.
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { type Bound } from './file';
-import { fixedReason } from './commands';
+import { fixedReason, isPluginCommandId } from './commands';
 import { type KeyEventLike, type Stroke, reachesPastTerminal, sameStroke, startsWith, strokeOf, typesText } from './strokes';
 
 export interface Handler {
@@ -109,8 +109,10 @@ export function createDispatcher(env: DispatchEnv) {
   return {
     pending: () => pending?.first,
     cancel: () => { pending = undefined; },
-    handle(e: KeyEventLike & { defaultPrevented?: boolean }, where: Where): Outcome {
+    handle(e: KeyEventLike & { defaultPrevented?: boolean; repeat?: boolean }, where: Where): Outcome {
       if (e.defaultPrevented) return { kind: 'none' };
+      // ADR-0114 Amendment B (B6): a held key runs a plugin's command once.
+      const runs = (command: string) => !(e.repeat && isPluginCommandId(command)) && run(command);
       const s = strokeOf(e);
       if (!s) return { kind: 'none' }; // a modifier on its own: a chord keeps waiting
       const map = env.map();
@@ -119,7 +121,7 @@ export function createDispatcher(env: DispatchEnv) {
       if (waiting) {
         const seq = [waiting, s];
         const done = map.find((b) => b.binding.length === 2 && startsWith(b.binding, seq) && available(b.command));
-        if (done && run(done.command)) return { kind: 'ran', command: done.command };
+        if (done && runs(done.command)) return { kind: 'ran', command: done.command };
       }
       if (fixedReason(s)) return { kind: 'none' };
       if (where === 'terminal' && !reachesPastTerminal(s)) return { kind: 'none' };
@@ -129,7 +131,7 @@ export function createDispatcher(env: DispatchEnv) {
         pending = { first: s, at: now() };
         return { kind: 'pending', first: s };
       }
-      for (const b of first) if (b.binding.length === 1 && run(b.command)) return { kind: 'ran', command: b.command };
+      for (const b of first) if (b.binding.length === 1 && runs(b.command)) return { kind: 'ran', command: b.command };
       return { kind: 'none' };
     },
   };

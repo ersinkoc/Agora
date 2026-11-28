@@ -32,6 +32,9 @@ export interface CommandDef {
   fixed?: boolean;
   /** Not listed in the command palette, with the reason: `palette.open` is the palette, already open. */
   notInPalette?: boolean;
+  /** ADR-0114 Amendment B (B6): a plugin's command. Its name is the plugin's own text (plain, checked with its manifest), never a Fluent
+   *  key: shown as "⟨plugin name⟩: ⟨command name⟩" beside the Plugin marker. */
+  plugin?: { readonly id: string; readonly name: string; readonly command: string; readonly dev: boolean };
 }
 
 // The tools' icons, as the palette showed them before this rung.
@@ -74,7 +77,26 @@ export const COMMANDS: readonly CommandDef[] = [
   { id: 'agent.mute-sounds', label: 'keys-cmd-mute-agent', group: 'actions', icon: 'volume', context: 'pane', keys: [] },
 ];
 
-export const commandById = (id: string): CommandDef | undefined => COMMANDS.find((c) => c.id === id);
+// ---- Plugins' commands (ADR-0114 Amendment B, B6) ---------------------------------------------------------------------------------
+
+/** A plugin command's full id: `plugin.<plugin id>.<command id>`, like a panel's. No built-in id starts with `plugin.`, so a plugin
+ *  command can never stand in for one of the window's. */
+export const pluginCommandId = (plugin: string, command: string) => `plugin.${plugin}.${command}`;
+export const isPluginCommandId = (id: string) => id.startsWith('plugin.');
+
+let pluginDefs: readonly CommandDef[] = [];
+const pluginListeners = new Set<() => void>();
+/** The commands of the plugins loaded now that the person allowed `commands.add` (set by the plugin layer, `plugins/commands.ts`). */
+export function setPluginCommands(defs: readonly CommandDef[]): void {
+  pluginDefs = defs.filter((d) => isPluginCommandId(d.id) && !!d.plugin);
+  pluginListeners.forEach((l) => l());
+}
+export const pluginCommands = (): readonly CommandDef[] => pluginDefs;
+export const subscribePluginCommands = (l: () => void) => { pluginListeners.add(l); return () => { pluginListeners.delete(l); }; };
+/** Every command this window has now: its own, then the loaded plugins'. */
+export const allCommands = (): readonly CommandDef[] => (pluginDefs.length === 0 ? COMMANDS : [...COMMANDS, ...pluginDefs]);
+
+export const commandById = (id: string): CommandDef | undefined => COMMANDS.find((c) => c.id === id) ?? pluginDefs.find((c) => c.id === id);
 
 // A command's arguments that name a message (`language-tr`, `layout-preset-2x2`) are that message's words.
 export const MESSAGE_ARGS = new Set(['name']);

@@ -21,7 +21,8 @@ const entry = "agora.watch('agents.read', function () {});";
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 const manifest = {
   id: 'agents-glance', name: 'Agents at a glance', version: '1.2.0', author: 'A. Author', licence: 'MIT', min_agora: '0.3.0',
-  panels: [{ id: 'list', kind: 'global' }, { id: 'detail', kind: 'tool' }], capabilities: ['agents.read', 'pane.context', 'pane.open', 'agent.focus'],
+  panels: [{ id: 'list', kind: 'global' }, { id: 'detail', kind: 'tool' }], capabilities: ['agents.read', 'pane.context', 'pane.open', 'agent.focus', 'commands.add'],
+  commands: [{ id: 'refresh', name: 'Refresh the list' }, { id: 'busiest', name: 'Show the busiest agent' }],
   entry: 'panel.js', files: { 'panel.js': sha(entry) },
 };
 const pkg = JSON.stringify({ 'agora-plugin-bundle': 1, files: { 'agora-plugin.json': Buffer.from(JSON.stringify(manifest)).toString('base64'), 'panel.js': Buffer.from(entry).toString('base64') } });
@@ -53,7 +54,8 @@ try {
     await page.getByRole('button', { name: 'Load from a file…' }).click();
     await page.waitForSelector('[data-plugin-grants-do]');
     check(await page.locator('[data-plugin-grants] input').count() === 2, `${scheme}: two things it can see`);
-    check(await page.locator('[data-plugin-grants-do] input').count() === 2, `${scheme}: two things it can do, listed apart`);
+    check(await page.locator('[data-plugin-grants-do] input').count() === 3, `${scheme}: three things it can do, listed apart`);
+    check((await page.locator('[data-plugin-commands]').textContent())?.includes('Refresh the list'), `${scheme}: its commands by name`);
     check(await page.locator('[data-plugin-grants-do] input:checked').count() === 0, `${scheme}: none allowed by default`);
     await page.waitForTimeout(300);
     const shot = join(out, `plugin-grant-actions-${scheme}.png`);

@@ -67,7 +67,7 @@ describe('the author\'s types (agora-plugin.d.ts)', () => {
 
   it('name every member of the `agora` the loader makes, and nothing else', () => {
     const api = members(block(loader, 'var api = {'));
-    expect(api).toEqual(['file', 'focus', 'granted', 'open', 'panel', 'plugin', 'prepare', 'read', 'scheme', 'version', 'watch']);
+    expect(api).toEqual(['file', 'focus', 'granted', 'onCommand', 'open', 'panel', 'plugin', 'prepare', 'read', 'scheme', 'version', 'watch']);
     expect(members(block(dts, 'interface Api {'))).toEqual(api);
   });
 

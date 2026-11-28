@@ -7,7 +7,9 @@ import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { SettingsBlock, SettingsCard } from '../components/SettingsCard';
 import { Button, ConfirmDialog, Pill } from '../components/kit';
-import { COMMANDS, FIXED_KEYS, type CommandDef, type FixedReason, commandById, fixedReason } from './commands';
+import { FIXED_KEYS, type CommandDef, type FixedReason, allCommands, commandById, fixedReason, isPluginCommandId } from './commands';
+import { keptFromPlugins, pluginMayNotHave } from './file';
+import { PluginMark } from '../plugins/PluginMark';
 import { type Conflict, type KeyIssue, MAX_FILE_BYTES, conflicts, keysOf, readKeys, withKeys, writeKeys } from './file';
 import { CHORD_MS } from './registry';
 import { type KeyStore, keyStore } from './store';
@@ -25,6 +27,7 @@ export function issueText(i: KeyIssue): string {
     case 'command': case 'request': case 'fixed-command': case 'twice': case 'too-many-keys': return t(`keys-error-${i.code}`, { command: i.command });
     case 'key': return t('keys-error-key', { command: i.command, key: i.key });
     case 'fixed-key': return t('keys-error-fixed-key', { command: i.command, key: i.key, reason: t(`keys-fixed-${i.reason}`) });
+    case 'plugin-key': return t('keys-error-plugin-key', { command: i.command, key: i.key });
     case 'more': return t('keys-error-more', { count: i.count });
     default: return t(`keys-error-${i.code}`);
   }
@@ -57,7 +60,7 @@ export function KeyboardSettings({ store = keyStore, mac = IS_MAC }: { store?: K
   const label = (id: string) => { const d = commandById(id); return d ? commandLabel(d) : id; };
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return COMMANDS.filter((d) => {
+    return allCommands().filter((d) => {
       if (!q) return true;
       const keys = keysOf(state.map, d.id).map((b) => bindingLabel(b, mac)).join(' ');
       return `${commandLabel(d)} ${d.id} ${keys}`.toLowerCase().includes(q);
@@ -71,6 +74,8 @@ export function KeyboardSettings({ store = keyStore, mac = IS_MAC }: { store?: K
     const fixed = strokes.map(fixedReason).find((r) => r !== undefined);
     const text = bindingText(strokes);
     if (fixed) { setRefused({ id, text: t('keys-refused-fixed', { key: bindingLabel(strokes, mac), reason: t(`keys-fixed-${fixed}`) }) }); return; }
+    // B6: a plugin's command never takes the palette's key or "next that needs you"'s.
+    if (isPluginCommandId(id) && pluginMayNotHave(strokes, keptFromPlugins(store.state().file.entries))) { setRefused({ id, text: t('keys-refused-plugin-key', { key: bindingLabel(strokes, mac) }) }); return; }
     save(id, [text]);
   };
   // While recording, the keys go to the recorder only: a command's key, a terminal's or the window's own does not act (the safe-mode key,
@@ -103,10 +108,24 @@ export function KeyboardSettings({ store = keyStore, mac = IS_MAC }: { store?: K
         <Button size="sm" variant="ghost" disabled={own.size === 0} onClick={() => setResetting(true)}>{t('keys-reset-all')}</Button>
       </div>
       {state.unreadable && <SettingsBlock><p role="status" className="m-0">{t('keys-unreadable')}</p></SettingsBlock>}
-      {state.unknown.length > 0 && (
+      {state.unknown.some((u) => !isPluginCommandId(u)) && (
         <SettingsBlock>
-          <p className="m-0 text-muted">{t('keys-unknown', { count: state.unknown.length })}</p>
-          <p className="m-0 keys-unknown">{state.unknown.map((u) => <code key={u}>{u}</code>)}</p>
+          <p className="m-0 text-muted">{t('keys-unknown', { count: state.unknown.filter((u) => !isPluginCommandId(u)).length })}</p>
+          <p className="m-0 keys-unknown">{state.unknown.filter((u) => !isPluginCommandId(u)).map((u) => <code key={u}>{u}</code>)}</p>
+        </SettingsBlock>
+      )}
+      {/* B6: the keys of a plugin's commands while the plugin is not loaded (removed for this window, held, or not allowed to add
+          commands): kept, binding nothing, and cleared here. */}
+      {state.unknown.some(isPluginCommandId) && (
+        <SettingsBlock>
+          <p className="m-0 text-muted">{t('keys-plugin-not-loaded')}</p>
+          <ul className="m-0 grid list-none gap-1 p-0" data-keys-plugin-unloaded="">
+            {state.unknown.filter(isPluginCommandId).map((u) => (
+              <li key={u} className="flex flex-wrap items-center gap-2"><code>{u}</code>
+                <Button size="sm" variant="ghost" aria-label={t('keys-clear-named', { name: u })} onClick={() => save(u, undefined)}>{t('keys-clear')}</Button>
+              </li>
+            ))}
+          </ul>
         </SettingsBlock>
       )}
       <ul className="set-list keys-list" aria-label={t('keys-list')}>
@@ -141,7 +160,7 @@ export function KeyboardSettings({ store = keyStore, mac = IS_MAC }: { store?: K
     return (
       <li key={def.id} className="set-item keys-row" data-command={def.id} data-conflict={others.length > 0 || undefined}>
         <span className="set-item__main">
-          <span className="set-item__name">{commandLabel(def)}</span>
+          <span className="set-item__name">{commandLabel(def)}{def.plugin && <>{' '}<PluginMark dev={def.plugin.dev} /></>}</span>
           <span className="set-item__meta"><code>{def.id}</code><span>{t(`keys-context-${def.context}`)}</span>{mine && <span className="set-item__flag">{t('keys-changed')}</span>}</span>
         </span>
         <span className="set-item__end">

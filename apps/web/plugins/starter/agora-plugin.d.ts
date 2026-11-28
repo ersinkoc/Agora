@@ -15,8 +15,9 @@ declare namespace AgoraPlugin {
   type ReadCapability = 'agents.read' | 'usage.read' | 'tasks.read' | 'changes.read' | 'chat.read' | 'theme.read' | 'pane.context';
   /** What a plugin may ask to do, granted the same way, and taken only during the person's turn with its frame (they just clicked or
    *  typed in it): `pane.open` opens one of its own panels beside its pane; `agent.focus` brings an agent it knows to the front;
-   *  `prompt.prepare` writes a message into a chat agent's box for the person to read and send (it never sends one). */
-  type ActionCapability = 'pane.open' | 'agent.focus' | 'prompt.prepare';
+   *  `prompt.prepare` writes a message into a chat agent's box for the person to read and send (it never sends one); `commands.add`
+   *  lists the manifest's `commands` in the palette, where the person can give them keys (see `onCommand`). */
+  type ActionCapability = 'pane.open' | 'agent.focus' | 'prompt.prepare' | 'commands.add';
   type Capability = ReadCapability | ActionCapability;
 
   /** Why a read or a watch was refused: the `message` of the Error `agora.read` rejects with and `agora.watch` hands to `onError`.
@@ -172,6 +173,10 @@ declare namespace AgoraPlugin {
      *  for the person to read and send; the window marks it as yours and never sends it. A terminal agent, an ended one or a window that
      *  cannot type is `unavailable`; a box that holds text is `busy`. Resolves and rejects as `open` does. */
     prepare(agentId: string, text: string): Promise<null>;
+    /** `commands.add`: the one handler for this plugin's own commands (its manifest's `commands`), called with the command's id when the
+     *  person runs one from the palette or a key they gave it, and only while this panel is drawn. For 2 seconds after, the frame may take
+     *  one action (`open`, `focus`, `prepare`) without a click in it. Setting another replaces it. */
+    onCommand(handler: (commandId: string) => void): void;
     /** A `blob:` address of one of the plugin's own images or fonts (by its file name), or undefined. */
     file(name: string): string | undefined;
   }
@@ -205,7 +210,8 @@ declare namespace AgoraPlugin {
       }
     | { agora: 1; type: 'result'; id: number; ok: true; data: unknown }
     | { agora: 1; type: 'result'; id: number; ok: false; error: ReadError | ActionError }
-    | { agora: 1; type: 'update'; id: number; data: unknown };
+    | { agora: 1; type: 'update'; id: number; data: unknown }
+    | { agora: 1; type: 'command'; command: string };
 }
 
 declare const agora: AgoraPlugin.Api;

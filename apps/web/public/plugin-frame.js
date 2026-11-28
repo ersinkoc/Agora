@@ -10,6 +10,7 @@
 //   agora.open(panel, agentId?)     (`pane.open`) a Promise: the window opened one of the plugin's panels beside its pane (Amendment B)
 //   agora.focus(agentId)            (`agent.focus`) a Promise: the window brought an agent to the front
 //   agora.prepare(agentId, text)    (`prompt.prepare`) a Promise: the text waits in a chat agent's box for the person to read and send
+//   agora.onCommand(fn)             (`commands.add`) the one handler for the plugin's own commands the person runs: fn(commandId)
 //   agora.granted, agora.plugin, agora.panel, agora.scheme
 (function () {
   'use strict';
@@ -29,6 +30,7 @@
   var pending = new Map();
   var watches = new Map();
   var files = new Map();
+  var onCommand = null;
   function send(m) { m.agora = 1; host.postMessage(m, '*'); }
   function text(bytes) { return new TextDecoder().decode(bytes); }
   // An action's ids over their bounds (the window's MAX_PANEL and MAX_AGENT) are refused here with "too-long", so the window, which stops
@@ -93,6 +95,7 @@
         if (agentId.length > 128 || text.length > 4096) return refuse('too-long');
         return ask({ type: 'prepare', agent: agentId, text: text });
       },
+      onCommand: function (fn) { onCommand = typeof fn === 'function' ? fn : null; },
       file: function (name) {
         var f = files.get(name);
         return f && /^(image|font)\//.test(f.type) ? blobUrl(f) : undefined;
@@ -117,7 +120,8 @@
       if (w) { if (m.ok) w.data(m.data); else { watches.delete(m.id); w.error(new Error(m.error)); } }
       return;
     }
-    if (m.type === 'update') { var u = watches.get(m.id); if (u) u.data(m.data); }
+    if (m.type === 'update') { var u = watches.get(m.id); if (u) u.data(m.data); return; }
+    if (m.type === 'command') { if (onCommand && typeof m.command === 'string') onCommand(m.command); }
   });
   send({ type: 'boot' });
 })();

@@ -14,8 +14,10 @@ import { type CheckedPlugin, type PluginPanelDecl, typeOf } from './package';
 import { type PluginView, type ThemeFacts, knownAgents, project, projectChanges, projectChat } from './projection';
 import type { PluginHost } from '../layout/panels';
 import { pluginPanelId } from './package';
+import { pluginCommandId } from '../keys/commands';
+import { registerCommand } from '../keys/registry';
 import { ReloadNote } from './ReloadNote';
-import { type ActionError, type ActionMessage, type Inbound, type MessageRouter, type Outbound, ACTION_BURST, ACTION_RATE, MAX_WATCHES, actionCapability, actionGranted, badText, frameFilter, gate, messageRouter, rateLimiter } from './protocol';
+import { type ActionError, type ActionMessage, type Inbound, type MessageRouter, type Outbound, ACTION_BURST, ACTION_RATE, COMMAND_RATE, COMMAND_TURN_MS, MAX_WATCHES, actionCapability, actionGranted, badText, frameFilter, gate, messageRouter, rateLimiter } from './protocol';
 
 // One listener for every plugin frame of this window (protocol.ts `messageRouter`): a message is taken only from a frame's own window.
 let shared: MessageRouter | undefined;
@@ -77,7 +79,13 @@ export function PluginFrame({ plugin, panel, granted, view, dev, host }: { plugi
   // before React renders again.
   const activeRef = useRef(false);
   const [active, setActiveState] = useState(false);
-  const setActive = useCallback((on: boolean) => { activeRef.current = on; setActiveState(on); }, []);
+  const setActive = useCallback((on: boolean) => { activeRef.current = on; setActiveState(on); if (on) setUsed((n) => n + 1); }, []);
+  // B6: until when a command the person ran lets this frame take one action (a command's turn), and how the window hands a command to
+  // the frame (set while its messages are read). `used` counts the person's turns with the frame, so the frame used last takes its
+  // plugin's commands (its handlers registered again, last).
+  const commandTurn = useRef(0);
+  const deliver = useRef<(command: string) => void>(() => {});
+  const [used, setUsed] = useState(0);
   const [dropped, setDropped] = useState(0);
   // A frame that sends a malformed or oversized message, or floods the window, is taken away (reading a message costs the window as
   // much as the frame put in it); the person can start it again.
@@ -113,13 +121,21 @@ export function PluginFrame({ plugin, panel, granted, view, dev, host }: { plugi
       const r = f.getBoundingClientRect();
       return r.width > 0 && r.height > 0 && windowActivated();
     };
+    // B3: a command the person ran (palette or key) gives the frame one action within COMMAND_TURN_MS, without putting it in use.
+    const inCommandTurn = () => Date.now() < commandTurn.current;
+    const allowCommand = rateLimiter(COMMAND_RATE, COMMAND_RATE);
+    deliver.current = (command: string) => {
+      if (!allowCommand(Date.now())) return;
+      commandTurn.current = Date.now() + COMMAND_TURN_MS;
+      post({ agora: 1, type: 'command', command });
+    };
     // An action (Amendment B): granted, in the person's turn, within its rate, the window not busy, a panel of its own or an agent its
     // view holds; then the window acts, and the turn is over (the frame is inert again, the focus is on the pane the window showed).
     const act = (msg: ActionMessage) => {
       const fail = (error: ActionError) => post({ agora: 1, type: 'result', id: msg.id, ok: false, error });
       if (!actionGranted(actionCapability(msg), granted)) return fail('not-granted');
       // Outside the person's turn nothing is counted, so a plugin's own timer cannot use up the rate its person's clicks need.
-      if (!inTurn()) return fail('no-gesture');
+      if (!inTurn() && !inCommandTurn()) return fail('no-gesture');
       if (!allowAction(Date.now())) return fail('too-fast');
       if (windowBusy(document)) return fail('busy');
       const h = hostRef.current;
@@ -140,7 +156,8 @@ export function PluginFrame({ plugin, panel, granted, view, dev, host }: { plugi
         out = h.prepare(msg.agent, msg.text, { name: m.name, dev });
       }
       if (out) return fail(out);
-      // One gesture, one action.
+      // One gesture, one action; a command's turn allows one too.
+      commandTurn.current = 0;
       setActive(false);
       post({ agora: 1, type: 'result', id: msg.id, ok: true, data: null });
     };
@@ -234,8 +251,18 @@ export function PluginFrame({ plugin, panel, granted, view, dev, host }: { plugi
       for (const w of watches.values()) w.close?.();
       watches.clear();
       flushNow.current = () => {};
+      deliver.current = () => {};
+      commandTurn.current = 0;
     };
   }, [plugin, panel, granted, m, stopped, dev]);
+
+  // B6: while this panel is drawn, the plugin's commands that go to it act here (registered again each time the person uses this frame,
+  // so the frame used last takes them). A command does not put the frame in use or focus it; the frame only hears it.
+  useEffect(() => {
+    if (stopped || !granted.includes('commands.add')) return;
+    const offs = m.commands.filter((c) => c.panel === panel.id).map((c) => registerCommand(pluginCommandId(m.id, c.id), { run: () => deliver.current(c.id) }));
+    return () => { for (const off of offs) off(); };
+  }, [m, panel.id, granted, stopped, used]);
 
   // Every new view (the window's state moved) is compared with what each watch last sent.
   useEffect(() => { flushNow.current(); });

@@ -12,6 +12,15 @@ import { t } from '../i18n';
 import { Button } from '../components/kit';
 import { PluginMark } from '../layout/Workspace';
 import { type Capability, capabilityKey, isActionCapability, isReadCapability } from './capabilities';
+import { keyStore } from '../keys/store';
+
+/** Remove takes the plugin's keybindings out of the file too (ADR-0114 Amendment B, B6): `plugin.<id>.…` entries. */
+function removePlugin(id: string) {
+  pluginStore.remove(id);
+  const file = keyStore.state().file;
+  const rest = file.entries.filter((e) => !e.command.startsWith(`plugin.${id}.`));
+  if (rest.length !== file.entries.length) keyStore.set({ entries: rest });
+}
 import { type ReloadProblem, type WatchedFile, canWatchFiles, devReload, pickPackage, useDevReload } from './devReload';
 import { type CatalogPlugin, compareVersions } from './hub';
 import type { CheckedPlugin, PackageError } from './package';
@@ -91,7 +100,7 @@ export function PluginsDialog({ onClose }: { onClose: () => void }) {
                 <li key={k.id} className="flex min-w-0 flex-wrap items-center gap-2 rounded-m border border-line p-3" data-plugin-row={k.id}>
                   <span className="min-w-0 flex-1 truncate font-medium text-ink">{k.name}</span>
                   <span className="text-xs text-muted">{k.version}</span>
-                  <Button size="sm" variant="danger-ghost" onClick={() => pluginStore.remove(k.id)}>{t('plugin-remove')}</Button>
+                  <Button size="sm" variant="danger-ghost" onClick={() => removePlugin(k.id)}>{t('plugin-remove')}</Button>
                 </li>
               ))}
             </ul>}
@@ -112,7 +121,7 @@ export function PluginsDialog({ onClose }: { onClose: () => void }) {
                     <div className="flex flex-wrap gap-2">
                       <Button size="sm" onClick={() => setScreen({ at: 'grant', plugin: p.plugin, allow: [...p.granted], dev: p.dev, fresh: p.state === 'new' })}>{t(p.state === 'new' ? 'plugin-look' : p.state === 'held' ? 'plugin-review' : 'plugin-change')}</Button>
                       {/* A hub plugin is the owner's to remove, on the hub's machine; a person can stop showing it. */}
-                      {p.dev ? <Button size="sm" variant="danger-ghost" onClick={() => pluginStore.remove(m.id)}>{t('plugin-remove')}</Button>
+                      {p.dev ? <Button size="sm" variant="danger-ghost" onClick={() => removePlugin(m.id)}>{t('plugin-remove')}</Button>
                         : p.state !== 'new' && <Button size="sm" variant="danger-ghost" onClick={() => void pluginStore.hide(m.id).then((ok) => { if (!ok) setScreen({ at: 'list', error: t('plugin-grant-failed') }); })}>{t('plugin-hide')}</Button>}
                     </div>
                   </li>
@@ -161,7 +170,10 @@ function Grant({ titleId, screen, onChange, onCancel, onSave, twin }: { titleId:
   const choice = (c: Capability) => (
     <label key={c} className="touch-row flex items-start gap-2">
       <input type="checkbox" className="mt-0.5 size-4 flex-none" checked={screen.allow.includes(c)} onChange={(e) => toggle(c, e.target.checked)} data-cap={c} />
-      <span>{t(capabilityKey(c))}</span>
+      <span>{t(capabilityKey(c))}
+        {/* B6: the commands it would add, by name, as the plugin's own text. */}
+        {c === 'commands.add' && m.commands.length > 0 && <span className="mt-0.5 block text-xs text-muted" data-plugin-commands="">{m.commands.map((x) => x.name).join(' · ')}</span>}
+      </span>
     </label>
   );
   return <>
