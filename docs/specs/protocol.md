@@ -895,6 +895,9 @@ All additions; nothing published changed. Node capability `agent.launch_options`
     A registry kind switched off is not listed by `agent.kinds` and is not started by any path (`node.policy_denied`, rule
     `registry_off` or `registry_denied`, with `kind`); `agora doctor` says so (`registry-off`, `registry-denied`). Hand-made kinds are
     never affected. Read when the node starts.
+  - *A terminal agent's own state reports (ADR-0118).* `agents.self_report = on | off` (default `on`; quoted or not; any other value,
+    or a policy file that cannot be read, counts as `off` and is a policy problem). With it off the node gives no agent the report
+    variables and refuses every report (`agent.report_refused`, `reason = disabled`). Read when the node starts.
 - **What everyone sees.** `AgentStarted.launch_options` (30) and `skips_permissions` (31), carried by the hub in `AgentSnapshot`
   fields 30 and 31 (30-39 are kept for ADR-0059): a "does not ask" badge on the agent in every client for its whole life. The hub's
   audit row for such a start names the options (action `AgentLaunch[skip-permissions]`).

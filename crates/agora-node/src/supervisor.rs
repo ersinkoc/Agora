@@ -1382,6 +1382,8 @@ struct Entry {
     /// ADR-0117: what a screen reading waits for before it changes the state, and the terminal's input count at the last check.
     gate: agora_adapters::Gate,
     inputs_seen: u64,
+    /// ADR-0118: the order and rate of the current process's own state reports.
+    report_run: ReportRun,
     next_check: Instant,
     visible: bool,
     /// ADR-0094: the kind of the program a person runs by hand in this plain terminal (a `shell` agent), found by its foreground
@@ -1445,6 +1447,8 @@ pub struct Supervisor {
     kept_launch: BTreeSet<AgentId>,
     /// ADR-0064: the record of the worktrees this node makes, and the clean-up's claims; `None` records nothing (tests).
     workspaces: Option<Arc<crate::workspaces::Workspaces>>,
+    /// ADR-0118: the owner's `agents.self_report = off`: no report token is given and every report is refused.
+    self_report_off: bool,
 }
 
 impl Supervisor {
@@ -1473,7 +1477,14 @@ impl Supervisor {
             holder: None,
             kept_launch: BTreeSet::new(),
             workspaces: None,
+            self_report_off: false,
         }
+    }
+
+    /// ADR-0118: the owner's `agents.self_report` policy (on unless the policy file says `off`). Applies to launches after it; a report
+    /// is refused at once when it is off.
+    pub fn set_self_report(&mut self, on: bool) {
+        self.self_report_off = !on;
     }
 
     /// ADR-0064: records every worktree this node makes there, refuses a new one over the cap or the free-disk minimum, and refuses a
@@ -2489,6 +2500,7 @@ impl Supervisor {
                 pacer: Pacer::default(),
                 gate: agora_adapters::Gate::default(),
                 inputs_seen: 0,
+                report_run: ReportRun::default(),
                 next_check: now,
                 inside: None,
                 next_look: now,
@@ -2761,6 +2773,7 @@ impl Supervisor {
                     pacer: Pacer::default(),
                     gate: agora_adapters::Gate::default(),
                     inputs_seen: 0,
+                    report_run: ReportRun::default(),
                     next_check: now,
                     inside: None,
                     next_look: now,
@@ -4162,6 +4175,9 @@ impl Supervisor {
         cfg.sandbox = program.and_then(|p| self.sandbox_for(kind, worktree, &p));
         cfg.identity = extras.identity.clone();
         cfg.env_remove = inherited_session_markers(std::env::vars_os().map(|(k, _)| k));
+        // ADR-0118: a report token is this run's only; one the node itself inherited is never handed on.
+        cfg.env_remove
+            .extend([REPORT_SOCKET_ENV, REPORT_TOKEN_ENV].map(String::from));
         // Memory pressure ends this agent alone, never the node and the others (its own scope where the system offers one). Not for a
         // confined agent: its confinement would keep the scope's helper from the user manager it needs.
         if cfg.sandbox.is_none() {
@@ -4212,6 +4228,23 @@ impl Supervisor {
             cfg.env.retain(|(k, _)| k != &name);
             cfg.env.push((name, value.expose().to_string()));
         }
+        // ADR-0118 decision 2: a kind with hooks reports its own state over the agent's mesh socket, with a token of this run only.
+        let hooks = self
+            .kinds
+            .get(kind)
+            .is_some_and(|k| k.manifest.hooks.is_some());
+        let report_token = match extras.socket.as_deref() {
+            Some(socket) if hooks && !self.self_report_off => {
+                new_report_token().ok().inspect(|token| {
+                    cfg.env
+                        .retain(|(k, _)| k != REPORT_SOCKET_ENV && k != REPORT_TOKEN_ENV);
+                    cfg.env
+                        .push((REPORT_SOCKET_ENV.into(), socket.display().to_string()));
+                    cfg.env.push((REPORT_TOKEN_ENV.into(), token.clone()));
+                })
+            }
+            _ => None,
+        };
         if cfg.sandbox.is_some() && agora_platform::PRIVATE_TEMP {
             let temp = crate::sandbox::agent_temp(worktree).display().to_string();
             cfg.env.push(("TMPDIR".into(), temp.clone()));
@@ -4222,7 +4255,7 @@ impl Supervisor {
         // cannot be (no holder built, it cannot start, the link fails): exactly as before.
         if cfg.sandbox.is_none() {
             if let Some(started) = self.launch_held(id, &cfg, folder) {
-                return started.map(|t| t.scoped(scoped));
+                return started.map(|t| t.scoped(scoped).with_report_token(report_token));
             }
         }
         let started = match folder {
@@ -4248,7 +4281,11 @@ impl Supervisor {
             }
         })?;
         TerminalHandle::start(pty, self.cfg.terminal)
-            .map(|t| t.with_launch_file(launch_file).scoped(scoped))
+            .map(|t| {
+                t.with_launch_file(launch_file)
+                    .scoped(scoped)
+                    .with_report_token(report_token)
+            })
             .map_err(|e| SupervisorError::Spawn(e.to_string()))
     }
 
@@ -4533,15 +4570,20 @@ impl Supervisor {
         let detected = term.inspect(|t| kind.detector.detect(t)).map(|d| d.state);
         // ADR-0117: the person's input since the last check ends a blocked hold; the gate decides when a reading changes the state.
         let inputs = term.inputs();
+        // ADR-0118: the state is the agent's hook report; the screen corrects it by the rules of `Agent::observe_at`, outside the gate.
+        let hooked = entry.agent.state_source() == StateSource::Hook;
         if inputs != entry.inputs_seen {
             entry.inputs_seen = inputs;
             // When the key was pressed, not when this check saw it: the grace of a release means what it says.
             entry.gate.input(term.last_input().unwrap_or(now).min(now));
+            entry.agent.input_written();
         }
         let current = entry.agent.state();
         // While the state is the agent's own report, a screen reading changes nothing (`Agent::observe`): the gate is not asked, so
         // nothing waits and the pacer backs off as before.
         let applied = match detected {
+            // A check with no opinion is a reading too: it breaks the screen's run of one other state.
+            _ if hooked => Some(detected.unwrap_or(AgentState::Unknown)),
             _ if entry.state_reported => detected,
             Some(r) => entry.gate.offer(current, r, now, &kind.timing),
             None => {
@@ -4858,6 +4900,7 @@ impl Supervisor {
                 pacer: Pacer::default(),
                 gate: agora_adapters::Gate::default(),
                 inputs_seen: 0,
+                report_run: ReportRun::default(),
                 next_check: Instant::now(),
                 inside: None,
                 next_look: Instant::now(),
@@ -5150,6 +5193,112 @@ impl Supervisor {
             .ok_or_else(|| SupervisorError::NotFound(id.clone()))?;
         let mut events = Vec::new();
         set_state(entry, state, Origin::Agent, &mut events);
+        Ok(events)
+    }
+
+    /// ADR-0118: the report token the agent's current process was given (its `AGORA_REPORT_TOKEN`), if any. For tests and diagnostics
+    /// on this node; it is never sent to the hub or written anywhere.
+    pub fn report_token(&self, id: &AgentId) -> Option<String> {
+        self.agents
+            .get(id)?
+            .terminal
+            .as_ref()?
+            .report_token()
+            .map(str::to_string)
+    }
+
+    /// ADR-0118: a terminal agent's own report of its state through its mesh socket (`agora/report_state`). `Err` is the stable reason
+    /// of `agent.report_refused`: `not_terminal` (an adapter or ACP agent), `disabled` (policy off, or this process was given no token),
+    /// `token`, `rate` (more than [`REPORT_RATE`] a second), `state`, `session` (another conversation's id, decision 6) or `stale` (a
+    /// `seq` not above the last one taken). A report taken that changes nothing is `Ok` with no events.
+    pub fn report_hook(
+        &mut self,
+        id: &AgentId,
+        report: &HookReport<'_>,
+        now: Instant,
+    ) -> Result<Vec<SupervisorEvent>, &'static str> {
+        if self.adapters.contains_key(id) {
+            return Err("not_terminal");
+        }
+        if self.self_report_off {
+            return Err("disabled");
+        }
+        let others = report
+            .session
+            .map(|_| {
+                self.agents
+                    .iter()
+                    .filter(|(other, _)| *other != id)
+                    .filter_map(|(_, e)| e.agent.session.clone())
+                    .collect::<std::collections::HashSet<String>>()
+            })
+            .unwrap_or_default();
+        let entry = self.agents.get_mut(id).ok_or("token")?;
+        let kind = self.kinds.get(&entry.agent.kind);
+        let node_chooses = kind
+            .and_then(|k| k.manifest.session.as_ref())
+            .is_some_and(|s| !s.id_args.is_empty());
+        let trust = kind
+            .and_then(|k| k.manifest.hooks.as_ref())
+            .map(|h| h.trust_ms);
+        let term = entry.terminal.as_ref().ok_or("token")?;
+        let expected = term.report_token().ok_or("disabled")?;
+        if !same_token(expected, report.token) {
+            return Err("token");
+        }
+        let run = &mut entry.report_run;
+        if run.launch != Some(term.launch()) {
+            *run = ReportRun {
+                launch: Some(term.launch()),
+                ..ReportRun::default()
+            };
+        }
+        match run.window {
+            Some((at, n)) if now.saturating_duration_since(at) < Duration::from_secs(1) => {
+                if n >= REPORT_RATE {
+                    return Err("rate");
+                }
+                run.window = Some((at, n + 1));
+            }
+            _ => run.window = Some((now, 1)),
+        }
+        let state = match report.state {
+            "working" => AgentState::Working,
+            "blocked" => AgentState::Blocked,
+            "idle" => AgentState::Idle,
+            "done" => AgentState::Done,
+            _ => return Err("state"),
+        };
+        // Decision 6: only the agent's own conversation. A kind whose node chose the id takes only that id; a kind that learns it takes
+        // the first one no other agent holds, and never another.
+        let mut new_session = None;
+        if let Some(sid) = report.session {
+            let held = entry.agent.session.as_deref();
+            let own = crate::session_files::argv_safe(sid)
+                && match held {
+                    Some(h) => h == sid,
+                    None => !node_chooses && !others.contains(sid),
+                };
+            if !own {
+                return Err("session");
+            }
+            if held.is_none() {
+                new_session = Some(sid.to_string());
+            }
+        }
+        if report.seq <= run.last_seq {
+            return Err("stale");
+        }
+        run.last_seq = report.seq;
+        let mut events = Vec::new();
+        if let Some(sid) = new_session {
+            entry.agent.session = Some(sid);
+            events.extend(session_report(&entry.agent));
+        }
+        if let Some(ms) = trust {
+            entry.agent.set_hook_trust_ms(ms);
+        }
+        set_state(entry, state, Origin::Hook, &mut events);
         Ok(events)
     }
 
@@ -6408,6 +6557,8 @@ enum Origin {
     /// The node's own fact about the process (a stop, an end, a crash): it outranks the screen as a report does, but the agent did not
     /// say it.
     Node,
+    /// ADR-0118: a terminal agent's hook report ([`Supervisor::report_hook`]): applied at once, corrected by the screen.
+    Hook,
 }
 
 /// Whether the state the ledger last saw a held adapter agent in, put back when it is taken up, was the adapter's own report. The
@@ -6467,13 +6618,18 @@ fn apply_state(
 ) -> bool {
     let source = match origin {
         Origin::Screen => StateSource::Screen,
+        Origin::Hook => StateSource::Hook,
         Origin::Agent | Origin::Node => StateSource::Reported,
     };
-    let changed = agent.observe(state, source);
+    let changed = agent.observe_at(state, source, hook_clock_ms());
     let now = match origin {
         Origin::Agent => true,
+        // ADR-0118 decision 5: a hook report of the state the agent is in sends nothing and leaves the flag as it was.
+        Origin::Hook if changed => true,
+        // A screen reading that took over from a hook is the screen's.
+        Origin::Screen if changed => false,
         Origin::Node if changed || state == AgentState::Unknown => false,
-        Origin::Screen | Origin::Node => *reported,
+        Origin::Screen | Origin::Node | Origin::Hook => *reported,
     };
     if changed || now != *reported {
         *reported = now;
@@ -6587,6 +6743,52 @@ fn selected_worktree_directory(root: &Path, relative: &Path) -> std::io::Result<
 }
 
 /// Session identifiers are lifecycle data; ordinary supervisor ticks/listing need no extra allocation.
+/// ADR-0118 decision 2: the variables a terminal agent with hooks is given: its mesh socket and its run's report token.
+pub const REPORT_SOCKET_ENV: &str = "AGORA_AGENT_SOCKET";
+pub const REPORT_TOKEN_ENV: &str = "AGORA_REPORT_TOKEN";
+/// ADR-0118 decision 3: reports taken per agent per second.
+pub const REPORT_RATE: u32 = 20;
+
+/// ADR-0118: one state report as the agent's mesh socket received it.
+#[derive(Debug, Clone, Copy)]
+pub struct HookReport<'a> {
+    pub token: &'a str,
+    pub state: &'a str,
+    pub seq: u64,
+    pub session: Option<&'a str>,
+}
+
+/// ADR-0118: the order and rate of one process's reports (`launch` is the process's; another one starts afresh).
+#[derive(Debug, Clone, Copy, Default)]
+struct ReportRun {
+    launch: Option<u64>,
+    last_seq: u64,
+    /// The start of the current one-second window and the reports taken in it.
+    window: Option<(Instant, u32)>,
+}
+
+/// 32 random bytes as hex: a run's report token.
+fn new_report_token() -> Result<String, getrandom::Error> {
+    let mut b = [0u8; 32];
+    getrandom::getrandom(&mut b)?;
+    Ok(b.iter().map(|x| format!("{x:02x}")).collect())
+}
+
+/// The two tokens are the same, compared in time that does not depend on where they differ.
+fn same_token(a: &str, b: &str) -> bool {
+    a.len() == b.len()
+        && a.bytes()
+            .zip(b.bytes())
+            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+            == 0
+}
+
+/// The clock hook precedence is measured on (ms since the first call in this process; ADR-0118 `trust_ms`).
+fn hook_clock_ms() -> u64 {
+    static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    u64::try_from(EPOCH.get_or_init(Instant::now).elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
 fn session_report(agent: &Agent) -> Option<SupervisorEvent> {
     agent
         .session

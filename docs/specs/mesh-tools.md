@@ -472,3 +472,35 @@ machine (ADR-0128). The parent can read a `task_accepted` item in `inbox` or `in
 hub provenance, an empty body, and no references. The ordinary inbox cursor orders it with other entries.
 The node keeps the entry and receipt through the 24-hour delivery deadline. Expired entries are pruned on
 startup or when the next notice arrives. This does not send terminal input, start a turn, or grant access.
+
+## A terminal agent reports its own state (ADR-0118)
+
+A terminal agent whose kind has `[hooks]` (`docs/specs/agent-manifest.md`) is given two variables at each launch, unless the node's
+policy says `agents.self_report = off`: `AGORA_AGENT_SOCKET`, the path of its own mesh socket, and `AGORA_REPORT_TOKEN`, 32 random bytes
+in hex for this process only (a restarted or resumed process gets a new one; a process taken up from the holder has none and is read
+from its screen until its next launch). The node never hands on those variables from its own environment.
+
+The hooks run `agora agent report --state STATE [--event NAME] [--session-from PATH] [--seq N]`. It sends one line on a connection of
+its own to that socket, and the node answers it and closes the connection:
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"agora/report_state","params":{"token":"…","state":"working","seq":1732790000000000,"session_id":"…"}}
+```
+
+- `agora/report_state` is not an MCP tool: no `tools/list` names it, and it is taken only as the first line of a connection, without
+  `initialize`. Any other first line goes on as MCP.
+- `state` is `working`, `blocked`, `idle` or `done`; `seq` (wall-clock microseconds when the caller gives none) must rise within a run;
+  `session_id` is optional, at most what `argv_safe` allows (ADR-0060). The line is at most 4 KiB; at most 20 reports a second per
+  agent are taken. Nothing else is read: no resume command, no text, no approval.
+- The answer is `{"accepted": true}`, also for a report that changes nothing, or a JSON-RPC error (-32001) whose data is
+  `agent.report_refused` with its `reason` (`docs/specs/error-codes.md`).
+- `--session-from PATH` reads at most 64 KiB of the hook's standard input as JSON and sends the string at that dotted path as
+  `session_id`. The command prints nothing and always exits 0 within 2 s, whatever happens, so a hook can never block or allow a tool
+  or add text to the conversation.
+- A kind whose node chose the session id (`[session] id_args`) takes reports naming only that id; a kind that learns it from a file
+  takes the first id no other agent holds and never another. A report naming another conversation is dropped whole (`session`).
+- A report is applied at once and the screen corrects it (ADR-0118 decision 4): a question on screen replaces it at once; a reported
+  `blocked` holds until input is written and the screen reads another state, or the screen read the same other state for the kind's
+  `trust_ms`; a reported `working`, `idle` or `done` gives way only to `trust_ms` of a different reading. It never approves, types or
+  dispatches anything.
+

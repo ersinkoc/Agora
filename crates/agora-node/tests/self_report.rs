@@ -1,0 +1,287 @@
+//! ADR-0118 step 2: a terminal agent's own state reports, judged by the supervisor (token, order, rate, session, policy) and
+//! corrected by the screen. Quiet `sh` agents stand in for real ones (never a real agent).
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use agora_adapters::Manifest;
+use agora_core::{AgentState, NodeId};
+use agora_node::supervisor::{
+    HookReport, NodeLimits, RestartPolicy, StartRequest, Supervisor, SupervisorConfig,
+    SupervisorEvent,
+};
+use agora_node::terminal::TerminalOptions;
+
+fn sh_on_path() -> bool {
+    let found = std::env::var_os("PATH").is_some_and(|p| {
+        std::env::split_paths(&p).any(|d| d.join("sh").is_file() || d.join("sh.exe").is_file())
+    });
+    if !found {
+        eprintln!("skipped: no `sh` on PATH");
+    }
+    found
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let ok = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@example.com")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@example.com")
+        .status()
+        .expect("git")
+        .success();
+    assert!(ok, "git {args:?} failed");
+}
+
+struct Env {
+    dir: PathBuf,
+    repo: PathBuf,
+}
+
+impl Drop for Env {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn env(name: &str) -> Env {
+    let dir = std::env::temp_dir().join(format!("agora-rep-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("a.txt"), "x").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "init"]);
+    Env { dir, repo }
+}
+
+/// A kind whose agent prints `script` (after a second) and then stays quiet; with `[hooks]` unless `hooks` is false.
+fn manifest(kind: &str, script: &str, hooks: bool) -> Manifest {
+    let hooks = if hooks {
+        "[hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{hooks_file}\"]\ntrust_ms = 1000\n\
+         [[hooks.event]]\nname = \"UserPromptSubmit\"\nstate = \"working\"\n"
+    } else {
+        ""
+    };
+    Manifest::parse(&format!(
+        "kind = \"{kind}\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\", \"-c\", \"{script}; sleep 60\"]\n\
+         {hooks}\
+         [[rules]]\nid = \"ask\"\nstate = \"blocked\"\npriority = 900\nregion = \"bottom_non_empty_lines(4)\"\ncontains = \"Allow Bash\"\n\
+         [[rules]]\nid = \"rest\"\nstate = \"idle\"\npriority = 800\nregion = \"bottom_non_empty_lines(4)\"\ncontains = \"READY\"\n"
+    ))
+    .expect("manifest")
+}
+
+fn supervisor(e: &Env) -> Supervisor {
+    let mut sup = Supervisor::new(SupervisorConfig {
+        node: NodeId::new("node-1"),
+        restart: RestartPolicy::default(),
+        terminal: TerminalOptions::default(),
+        limits: NodeLimits::default(),
+    });
+    let socket = e.dir.join("mesh.sock");
+    sup.set_launch_hook(Box::new(move |launch| {
+        Some(agora_adapters::inject::Endpoint {
+            command: launch.worktree.join("agora"),
+            socket: socket.clone(),
+        })
+    }));
+    sup
+}
+
+fn request(e: &Env, kind: &str, name: &str) -> StartRequest {
+    StartRequest {
+        kind: kind.into(),
+        checkout: e.repo.clone(),
+        worktree_root: e.dir.join("worktrees"),
+        name: name.into(),
+        base: None,
+    }
+}
+
+fn report<'a>(
+    token: &'a str,
+    state: &'a str,
+    seq: u64,
+    session: Option<&'a str>,
+) -> HookReport<'a> {
+    HookReport {
+        token,
+        state,
+        seq,
+        session,
+    }
+}
+
+fn said(events: &[SupervisorEvent]) -> Vec<(AgentState, bool)> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            SupervisorEvent::StateChanged {
+                state, reported, ..
+            } => Some((*state, *reported)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_report_needs_its_runs_token_a_rising_seq_a_real_state_and_the_rate() {
+    if !sh_on_path() {
+        return;
+    }
+    let e = env("checks");
+    let mut sup = supervisor(&e);
+    sup.register(manifest("hooky", "true", true));
+    let id = sup
+        .start(&request(&e, "hooky", "a"), Instant::now())
+        .unwrap();
+    let token = sup
+        .report_token(&id)
+        .expect("a kind with hooks gets a token");
+    assert_eq!(token.len(), 64);
+    let now = Instant::now();
+    assert_eq!(
+        sup.report_hook(&id, &report("wrong", "working", 1, None), now)
+            .unwrap_err(),
+        "token"
+    );
+    let first = sup
+        .report_hook(&id, &report(&token, "working", 5, None), now)
+        .unwrap();
+    assert_eq!(said(&first), [(AgentState::Working, true)]);
+    // Decision 5: the same state again says nothing.
+    assert!(sup
+        .report_hook(&id, &report(&token, "working", 6, None), now)
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        sup.report_hook(&id, &report(&token, "idle", 6, None), now)
+            .unwrap_err(),
+        "stale"
+    );
+    assert_eq!(
+        sup.report_hook(&id, &report(&token, "unknown", 7, None), now)
+            .unwrap_err(),
+        "state"
+    );
+    // Four counted so far in this second (refused ones too, but not the wrong token); sixteen more make twenty, the next is refused.
+    for seq in 10..26 {
+        let _ = sup.report_hook(&id, &report(&token, "working", seq, None), now);
+    }
+    assert_eq!(
+        sup.report_hook(&id, &report(&token, "idle", 100, None), now)
+            .unwrap_err(),
+        "rate"
+    );
+    let later = now + Duration::from_millis(1100);
+    let idle = sup
+        .report_hook(&id, &report(&token, "idle", 101, None), later)
+        .unwrap();
+    assert_eq!(said(&idle), [(AgentState::Idle, true)]);
+    // The owner's policy off refuses at once, whatever the token.
+    sup.set_self_report(false);
+    assert_eq!(
+        sup.report_hook(&id, &report(&token, "working", 200, None), later)
+            .unwrap_err(),
+        "disabled"
+    );
+    sup.stop(&id).unwrap();
+}
+
+#[test]
+fn only_the_agents_own_conversation_and_only_kinds_with_hooks_report() {
+    if !sh_on_path() {
+        return;
+    }
+    let e = env("session");
+    let mut sup = supervisor(&e);
+    sup.register(manifest("hooky", "true", true));
+    sup.register(manifest("plain", "true", false));
+    let a = sup
+        .start(&request(&e, "hooky", "a"), Instant::now())
+        .unwrap();
+    let token = sup.report_token(&a).unwrap();
+    let now = Instant::now();
+    // A kind that learns its id: the first one is taken, another is a different conversation.
+    let took = sup
+        .report_hook(&a, &report(&token, "working", 1, Some("s-1")), now)
+        .unwrap();
+    assert!(
+        took.iter()
+            .any(|e| matches!(e, SupervisorEvent::SessionReported { .. })),
+        "{took:?}"
+    );
+    assert_eq!(
+        sup.report_hook(&a, &report(&token, "idle", 2, Some("s-2")), now)
+            .unwrap_err(),
+        "session"
+    );
+    assert_eq!(
+        sup.report_hook(&a, &report(&token, "idle", 3, Some("bad id; rm")), now)
+            .unwrap_err(),
+        "session"
+    );
+    assert!(sup
+        .report_hook(&a, &report(&token, "idle", 4, Some("s-1")), now)
+        .is_ok());
+    // A kind without hooks is given no token, so nothing it says is taken.
+    let b = sup
+        .start(&request(&e, "plain", "b"), Instant::now())
+        .unwrap();
+    assert_eq!(sup.report_token(&b), None);
+    assert_eq!(
+        sup.report_hook(&b, &report(&token, "working", 1, None), now)
+            .unwrap_err(),
+        "disabled"
+    );
+    // The policy off at launch gives no token either.
+    sup.set_self_report(false);
+    let c = sup
+        .start(&request(&e, "hooky", "c"), Instant::now())
+        .unwrap();
+    assert_eq!(sup.report_token(&c), None);
+    for id in [a, b, c] {
+        sup.stop(&id).unwrap();
+    }
+}
+
+#[test]
+fn a_question_on_screen_replaces_a_hook_working_at_once() {
+    if !sh_on_path() {
+        return;
+    }
+    let e = env("screen");
+    let mut sup = supervisor(&e);
+    sup.register(manifest("hooky", "sleep 1; echo Allow Bash", true));
+    let id = sup
+        .start(&request(&e, "hooky", "a"), Instant::now())
+        .unwrap();
+    let token = sup.report_token(&id).unwrap();
+    let ev = sup
+        .report_hook(&id, &report(&token, "working", 1, None), Instant::now())
+        .unwrap();
+    assert_eq!(said(&ev), [(AgentState::Working, true)]);
+    let end = Instant::now() + Duration::from_secs(15);
+    let mut seen = Vec::new();
+    while Instant::now() < end {
+        seen.extend(said(&sup.tick(Instant::now())));
+        if seen.contains(&(AgentState::Blocked, false)) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        seen.first(),
+        Some(&(AgentState::Blocked, false)),
+        "{seen:?}"
+    );
+    sup.stop(&id).unwrap();
+}

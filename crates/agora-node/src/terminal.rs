@@ -431,6 +431,8 @@ pub struct TerminalHandle {
     /// ADR-0117: how many writes of input reached the process (a person's keys, a paste, a typed prompt), so detection can tell that
     /// someone answered a blocked agent.
     inputs: Arc<InputCount>,
+    /// ADR-0118 decision 2: the token this process was given to report its own state with (`AGORA_REPORT_TOKEN`), when it was.
+    report_token: Option<String>,
 }
 
 /// ADR-0117: how many writes of input reached a terminal's process, and when the last one did (milliseconds since [`input_epoch`], plus
@@ -523,6 +525,7 @@ impl TerminalHandle {
             launch_file: None,
             scoped_at: None,
             inputs: Arc::default(),
+            report_token: None,
         })
     }
 
@@ -531,6 +534,19 @@ impl TerminalHandle {
     pub(crate) fn with_launch_file(mut self, file: Option<crate::gitconfig::LaunchFile>) -> Self {
         self.launch_file = file;
         self
+    }
+
+    /// ADR-0118: the report token this process was started with (a replacement process gets a new handle and a new token).
+    #[must_use]
+    pub(crate) fn with_report_token(mut self, token: Option<String>) -> Self {
+        self.report_token = token;
+        self
+    }
+
+    /// ADR-0118: the token this process may report its state with; `None` when it was given none (no hooks, policy off, or a process
+    /// taken up from the holder, which reports through the screen until its next launch).
+    pub fn report_token(&self) -> Option<&str> {
+        self.report_token.as_deref()
     }
 
     /// Marks this process as started in a scope of its own, now (see [`Self::scoped_at`]).
@@ -1262,6 +1278,7 @@ mod tests {
             launch_file: None,
             scoped_at: None,
             inputs: Arc::default(),
+            report_token: None,
         };
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::scope(|scope| {

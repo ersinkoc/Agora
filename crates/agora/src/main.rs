@@ -185,6 +185,7 @@ mod plugincmd;
 mod pluginkit;
 mod pricefeed;
 mod remotecmd;
+mod reportcmd;
 mod secretcmd;
 mod servicecmd;
 mod supervise;
@@ -517,6 +518,14 @@ fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("acp-bridge") {
         let args: Vec<String> = std::env::args().skip(2).collect();
         return acp_bridge(&args);
+    }
+    // ADR-0118: a terminal agent's hook, run by the tool, not by people: never a word and always success, so before any parsing that
+    // could print or fail.
+    if std::env::args().nth(1).as_deref() == Some("agent")
+        && std::env::args().nth(2).as_deref() == Some("report")
+    {
+        let args: Vec<String> = std::env::args().skip(3).collect();
+        return reportcmd::report(&args);
     }
     let say = Say(Catalog::for_locale(&agora_i18n::catalog::locale_from_env()));
     let args: Vec<String> = std::env::args().skip(1).collect();

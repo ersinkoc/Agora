@@ -253,3 +253,18 @@ The maintainer resolved these questions on 2026-11-27.
    opinion keeps the hook's state; reported states (adapters, structured agents, node facts) outrank hooks; a new process forgets the
    hook. `Agent::observe` (no clock) never lets the screen outlast a hook. Unit tests in `crates/agora-core/src/agent.rs`. Not wired
    yet: the node's endpoint method, token and policy (step 2).
+2. Step 2: built (2026-11-28). The node takes `agora/report_state` as the first line of a connection on each agent's own socket,
+   answers and closes it (`crates/agora-node/src/mesh_server.rs` `report_reply`, `StateReports`); the supervisor judges it
+   (`Supervisor::report_hook`: `not_terminal`, `disabled`, `token` compared in constant time, `rate` 20 a second counted after the
+   token, `state`, `session` by decision 6, `stale`) and applies it as `Origin::Hook` (decision 5: the same state again sends nothing;
+   a screen reading that takes over says `reported: false`). A kind with `[hooks]` (parsed and validated now, `HooksSpec`; the writer
+   and `flag` are step 4) gets `AGORA_AGENT_SOCKET` and `AGORA_REPORT_TOKEN` at each launch, the token carried by the process's
+   `TerminalHandle`, so a restart or resume gets a new one and a process taken up from the holder has none (screen detection until its
+   next launch; the token is not restored). The node never hands on those variables from its own environment. Input written to the
+   terminal ends a hook `blocked` at the next reading of another state; a check with no opinion breaks the screen's run. Policy
+   `agents.self_report = on | off` (default on; anything else, or an unreadable file, is off). `agora agent report` (dispatched before
+   the command line parser, prints nothing, exits 0 within 2 s, reads at most 64 KiB of input only with `--session-from`). Error code
+   `agent.report_refused`, threat-model row T80. Tests: `crates/agora-node/tests/self_report.rs`, `report_reply`'s unit test,
+   `crates/agora/src/reportcmd.rs`, the policy line in `daemon.rs`. Reviewed by agora-ac (f3811dfd); a report line over 4 KiB is refused without being parsed. Not checked yet: which confinement profiles keep a confined agent
+   out of a neighbour's environment (decision 2's note).
+

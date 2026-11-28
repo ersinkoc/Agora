@@ -150,4 +150,5 @@ rate-limited = Bir dakikada çok fazla değişiklik (en fazla { $limit }). Hiçb
 settings-stale = Temalarınız az önce başka bir cihazda değişti (sürüm { $version }). Birleştirilip yeniden kaydedilecek.
 task-pickup_off = Otomatik görev alma şu an bu ajan için geçerli değil ({ $reason }). Hiçbir görev alınmadı.
 task-pickup_stale = Bu istek, hub'ın bu ajan için tuttuğu son istekten eski (numara { $committed_seq }). Hiçbir şey denenmedi.
+agent-report_refused = Ajanın kendi durum bildirimi alınmadı ({ $reason }). Durumu eskisi gibi ekranından okunuyor.
 internal = Bir şeyler ters gitti. Olay numarası: { $incident_id }.

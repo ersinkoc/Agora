@@ -151,4 +151,5 @@ rate-limited = Too many changes in a minute (at most { $limit }). Nothing change
 settings-stale = Your themes changed on another device just now (version { $version }). They will be merged and saved again.
 task-pickup_off = Automatic pickup does not apply to this agent now ({ $reason }). Nothing was claimed.
 task-pickup_stale = This request is older than the last one the hub kept for this agent (number { $committed_seq }). Nothing was tried.
+agent-report_refused = The agent's own state report was not taken ({ $reason }). Its state is read from its screen as before.
 internal = Something went wrong. Reference: { $incident_id }.

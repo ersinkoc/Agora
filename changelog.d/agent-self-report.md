@@ -1,0 +1,1 @@
+- A terminal agent whose kind declares `[hooks]` can report its own state to its node (`agora agent report`), applied at once and corrected by its screen; the node's policy line `agents.self_report = off` turns it off.

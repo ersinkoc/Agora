@@ -1624,6 +1624,44 @@ pub const AUTO_RESUME_COOLDOWN_MS: u64 = 10 * 60 * 1000;
 /// ADR-0062 item 4: the time between two rounds of agents brought back by themselves.
 pub const AUTO_RESUME_GAP: Duration = Duration::from_secs(5);
 
+/// ADR-0118: the agents' own state reports, judged by the supervisor and told as its other state changes are.
+struct HookReports {
+    supervisor: Arc<Mutex<Supervisor>>,
+    events: Arc<EventSink>,
+}
+
+impl crate::mesh_server::StateReports for HookReports {
+    fn report(
+        &self,
+        agent: &AgentId,
+        token: &str,
+        state: &str,
+        seq: u64,
+        session: Option<&str>,
+    ) -> Result<(), &'static str> {
+        let report = crate::supervisor::HookReport {
+            token,
+            state,
+            seq,
+            session,
+        };
+        let (events, views) = {
+            let mut sup = self.supervisor.lock().unwrap_or_else(|e| e.into_inner());
+            let events = sup.report_hook(agent, &report, Instant::now())?;
+            let views = if events.is_empty() {
+                Vec::new()
+            } else {
+                sup.list()
+            };
+            (events, views)
+        };
+        if !events.is_empty() {
+            self.events.supervisor_events(&events, &views);
+        }
+        Ok(())
+    }
+}
+
 /// ADR-0131: the supervisor says which run an agent is now, and whether its mode acts without asking.
 struct RunGate {
     supervisor: Arc<Mutex<Supervisor>>,
@@ -1691,6 +1729,9 @@ pub struct Policy {
     /// them are not (`agents.registry.deny = registry-a, registry-b`). A value other than `on` or `off` switches them off: a typo never
     /// widens. An unreadable policy file switches them off too.
     pub registry: crate::manifests::RegistryPolicy,
+    /// ADR-0118: whether a terminal agent with hooks may report its own state (`agents.self_report = on | off`, default on). A value
+    /// other than `on` or `off` switches it off, and so does an unreadable policy file.
+    pub self_report: bool,
     /// ADR-0089 decision 2: how much of each structured agent's chat history the node keeps on its disk (`chat.history_max_bytes`,
     /// at most the default 32 MiB, 0 for none) and for how long after it was last written (`chat.history_days`, at most the default 30).
     pub history: crate::transcript::Limits,
@@ -1761,6 +1802,7 @@ impl Default for Policy {
             credentials_malformed: Vec::new(),
             problems: Vec::new(),
             registry: crate::manifests::RegistryPolicy::default(),
+            self_report: true,
             history: crate::transcript::Limits::default(),
             workspaces: crate::workspaces::Settings::default(),
         }
@@ -1838,8 +1880,9 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
             // The stricter reading here too: a policy the owner wrote and the node cannot read may say `resume.continue = off`, so no
             // "carry on" message is typed into an agent (ADR-0060 Amendment A).
             p.resume.no_carry_on = true;
-            // ...and may switch the registry's kinds off (#1133).
+            // ...and may switch the registry's kinds off (#1133), and the agents' own state reports (ADR-0118).
             p.registry.off = true;
+            p.self_report = false;
             return p;
         }
     };
@@ -1858,6 +1901,15 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
                 "mesh.remote_helpers" => p.remote_helpers = v.trim() == "true",
                 "mesh.fleet" => p.mesh_fleet = v.trim() == "true",
                 "mesh.take_next" => p.take_next = v.trim() == "true",
+                // ADR-0118: anything but `on` or `off` keeps it off (a typo never widens) and is a line not understood.
+                "agents.self_report" => match unquote(v) {
+                    "on" | "true" => p.self_report = true,
+                    "off" | "false" => p.self_report = false,
+                    _ => {
+                        p.self_report = false;
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                },
                 // ADR-0122: anything but `on` or `off` keeps it off (a typo never widens) and is a line not understood.
                 "share.items" => match v.trim() {
                     "on" | "true" => p.share.on = true,
@@ -2268,7 +2320,9 @@ impl Node {
             read_policy(&cfg.data_dir.join(POLICY_FILE)).credentials,
         ));
         sup.reserve_ids(ledger.next_id());
-        sup.set_skip_permissions(read_policy(&cfg.data_dir.join(POLICY_FILE)).skip_permissions);
+        let owner = read_policy(&cfg.data_dir.join(POLICY_FILE));
+        sup.set_skip_permissions(owner.skip_permissions);
+        sup.set_self_report(owner.self_report);
         sup.set_registry_policy(read_policy(&cfg.data_dir.join(POLICY_FILE)).registry);
         let (found, manifest_problems) = load_manifests(&cfg.manifests_dir);
         for l in found {
@@ -2557,6 +2611,11 @@ impl Node {
         mesh.set_helpers(Arc::clone(&spawner) as Arc<dyn crate::mesh_server::Helpers>);
         mesh.set_take_next_gate(Arc::new(RunGate {
             supervisor: Arc::clone(&supervisor),
+        }));
+        // ADR-0118: a terminal agent's hooks report its state over its own socket; the supervisor judges each report.
+        mesh.set_state_reports(Arc::new(HookReports {
+            supervisor: Arc::clone(&supervisor),
+            events: Arc::clone(&events),
         }));
         // ADR-0088: the node's own ports, where a home laid out the default way writes them (`<home>/hub/listen`, `<home>/link/url`,
         // `<home>/link/panel-port`, home being the data folder's parent).
@@ -4819,6 +4878,11 @@ mod announce_tests {
         let fleet_typo = reg("mesh.fleet = flase\n");
         assert!(!fleet_typo.mesh_fleet && fleet_typo.problems.is_empty());
         assert!(reg("agents.registry = off\n").registry.off);
+        // ADR-0118: on by default; `off` and a typo switch it off.
+        assert!(read_policy(&dir.join("absent")).self_report);
+        assert!(!reg("agents.self_report = off\n").self_report);
+        assert!(!reg("agents.self_report = of\n").self_report);
+        assert!(reg("agents.self_report = on\n").self_report);
         assert!(!reg("agents.registry = on\n").registry.off);
         let typo = reg("agents.registry = of\n");
         assert!(typo.registry.off && !typo.problems.is_empty());

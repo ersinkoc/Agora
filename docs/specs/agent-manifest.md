@@ -116,8 +116,17 @@ format = "json"                         # only json for now
 # flag = ["--plugin-dir", "{skills_dir}"]
 
 [hooks]
-# Optional hook installation for session identity and state reports.
-install = "builtin:example"             # or a script path from the package
+# ADR-0118 (optional; older engines ignore it): the agent's hooks report its state through `agora agent report`. A kind with it is
+# given AGORA_AGENT_SOCKET and AGORA_REPORT_TOKEN at each launch (docs/specs/mesh-tools.md). The per-run hooks file and `flag` are
+# written by a later step; today the section enables the reports and sets `trust_ms`.
+format = "claude_settings_json"         # the writer of the hooks file
+flag = ["--settings", "{hooks_file}"]   # added to the launch command
+session = "session_id"                  # optional: dotted path in the hook's input JSON that holds the session id
+trust_ms = 5000                         # 1000..=60000: how long the screen must read another state before it replaces a report
+
+[[hooks.event]]
+name = "UserPromptSubmit"
+state = "working"                       # working | blocked | idle | done
 
 [resume]
 argv = ["example-agent", "--resume", "{session_id}"]
@@ -241,8 +250,11 @@ Engine details (`agora-adapters`):
   is stable. Hidden terminals are still checked.
 
 Rule semantics: highest-priority matching rule wins; `all` = AND, `any` = OR, `not` = exclusion; regions are
-`title`, `bottom_lines(n)`, `bottom_non_empty_lines(n)`. Reported state (hooks, ACP, adapter) always overrides
-rule results.
+`title`, `bottom_lines(n)`, `bottom_non_empty_lines(n)` (and, with engine 9, the anchored regions). A state an ACP agent or an adapter
+reports always overrides rule results. A state a terminal agent's hooks report (ADR-0118) is applied at once and corrected by the
+rules: a rule reading `blocked` replaces it at once; a reported `blocked` holds until input is written and the rules then read
+another state, or they read the same other state for `[hooks] trust_ms`; a reported `working`, `idle` or `done` gives way only to
+`trust_ms` of a different reading (rules reading `idle` agree with a reported `done`).
 
 `agora agent explain KIND --file SCREEN [--size COLSxROWS] [--manifests DIR]` shows how these rules read a captured screen,
 offline (no node, no socket): the kind is loaded as the node loads it (registry, built-in, then the manifests folder), the file is
@@ -252,7 +264,7 @@ then the decision. `Detector::explain` decides exactly as `Detector::detect` (ch
 detection path. The region text it prints has control characters replaced and is cut to 40 lines of 200 characters; a file over
 16 MiB is refused. A kind with no screen rules (an ACP agent, `shell`) says so. A manifests-folder file the node would skip (it
 cannot be read or parsed) is named on stderr with the reason before the report, since the kind then falls back to the built-in one
-or is unknown. A state the agent reports (hooks, ACP, adapter) still wins over every rule shown.
+or is unknown. A state an ACP agent or an adapter reports still wins over every rule shown; a hook's report is corrected by them.
 
 `[[ready]]` (ADR-0057, optional): rules of the same shape with `state = "idle"` that match only an empty input box waiting for a
 request, stricter than an `idle` rule (whose prompt marker can also be the selected row of a menu or dialog). The node types a helper's
@@ -473,3 +485,8 @@ manifest declares are passed, only to that kind, and never to helpers of other k
 from the environment the node inherited, for every agent whose kind is not listed for it. Shipped for Claude Code
 (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`) and Codex (`OPENAI_API_KEY`) only: names not checked on a real version are not declared.
 A fault in the field (too many or malformed names, a reserved name) refuses the manifest (`accounts.credential_env`).
+
+`[hooks]` (ADR-0118 decision 8): `format` is one of the known writers (`claude_settings_json`); `flag` must hold `{hooks_file}`;
+`session` and each event's `name` and `matcher` are at most 64 printable characters; `trust_ms` is 1000..=60000 (default 5000); at
+most 16 `[[hooks.event]]`, each with `state` one of `working`, `blocked`, `idle`, `done` (never `unknown`); unknown keys refuse the
+section (the old `install = "builtin:..."` was never read and is refused now).

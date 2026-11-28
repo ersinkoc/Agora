@@ -154,6 +154,9 @@ pub enum ErrorCode {
     TaskPickupOff,
     /// ADR-0131: an older request sequence than the one the hub committed for the run (`committed_seq`); nothing was tried.
     TaskPickupStale,
+    /// ADR-0118: a terminal agent's own state report was not taken (`reason`: `token`, `stale`, `state`, `rate`, `session`, `disabled`,
+    /// `not_terminal`). Said on the agent's own socket only.
+    AgentReportRefused,
     Internal,
     /// A code this build does not know (sent by a newer peer).
     Unknown(String),
@@ -280,6 +283,7 @@ impl ErrorCode {
         ErrorCode::RateLimited,
         ErrorCode::TaskPickupOff,
         ErrorCode::TaskPickupStale,
+        ErrorCode::AgentReportRefused,
         ErrorCode::Internal,
     ];
 
@@ -403,6 +407,7 @@ impl ErrorCode {
             ErrorCode::RateLimited => "rate.limited",
             ErrorCode::TaskPickupOff => "task.pickup_off",
             ErrorCode::TaskPickupStale => "task.pickup_stale",
+            ErrorCode::AgentReportRefused => "agent.report_refused",
             ErrorCode::Internal => "internal",
             ErrorCode::Unknown(s) => s,
         }
@@ -536,6 +541,7 @@ impl ErrorCode {
             ErrorCode::RateLimited => &["limit"],
             ErrorCode::TaskPickupOff => &["reason"],
             ErrorCode::TaskPickupStale => &["committed_seq"],
+            ErrorCode::AgentReportRefused => &["reason"],
             ErrorCode::Internal => &["incident_id"],
             ErrorCode::Unknown(_) => &[],
         }

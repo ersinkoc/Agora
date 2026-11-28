@@ -506,7 +506,7 @@ fn spawnable_env(env: &BTreeMap<String, String>) -> bool {
     })
 }
 
-/// A parsed, validated manifest. Sections the engine does not interpret yet (accounts, hooks,
+/// A parsed, validated manifest. Sections the engine does not interpret yet (accounts,
 /// structured) are accepted and ignored so newer manifests still load.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Manifest {
@@ -557,9 +557,59 @@ pub struct Manifest {
     /// ADR-0117 decision 3: `[[anchor]]` rows found on the live screen, which `[[rules]]` regions read relative to (`min_engine` 9).
     #[serde(default)]
     pub anchor: Vec<Anchor>,
+    /// ADR-0118 decision 8: the hooks through which a terminal agent reports its own state. Older engines ignore it.
+    pub hooks: Option<HooksSpec>,
     /// ADR-0122 decision 5: how the kind loads a folder of the owner's shared skills. Older engines ignore it, and a kind without it
     /// gets no shared skill.
     pub skills: Option<SkillsSpec>,
+}
+
+/// ADR-0118 decision 8: the writers of a hooks file, one per configuration shape.
+pub const HOOK_FORMATS: &[&str] = &["claude_settings_json"];
+/// The most `[[hooks.event]]` entries, and the longest event name, matcher or session path.
+pub const MAX_HOOK_EVENTS: usize = 16;
+pub const MAX_HOOK_TEXT: usize = 64;
+
+/// `[hooks]` (ADR-0118 decision 8): how the node gives a terminal agent hooks that report its state (`agora agent report`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HooksSpec {
+    /// The writer of the per-run hooks file ([`HOOK_FORMATS`]).
+    pub format: String,
+    /// Added to the launch command; holds `{hooks_file}`.
+    pub flag: Vec<String>,
+    /// A dotted path in the hook's standard input JSON that holds the session id.
+    pub session: Option<String>,
+    /// How long the screen must read another state on every check before it replaces a hook's (1000..=60000).
+    #[serde(default = "HooksSpec::default_trust_ms")]
+    pub trust_ms: u64,
+    #[serde(default)]
+    pub event: Vec<HookEvent>,
+}
+
+impl HooksSpec {
+    fn default_trust_ms() -> u64 {
+        5000
+    }
+}
+
+/// One `[[hooks.event]]`: the tool's hook event (and matcher) and the state it reports.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HookEvent {
+    pub name: String,
+    pub matcher: Option<String>,
+    pub state: HookState,
+}
+
+/// A state a hook may report: never `unknown` (ADR-0118 decision 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HookState {
+    Working,
+    Blocked,
+    Idle,
+    Done,
 }
 
 /// The most `[[anchor]]` tables a manifest may have, and the longest anchor id.
@@ -998,6 +1048,7 @@ impl Manifest {
         }
         self.validate_launch()?;
         self.validate_anchors()?;
+        self.validate_hooks()?;
         for (name, list) in [
             ("rules", &self.rules),
             ("ready", &self.ready),
@@ -1095,6 +1146,43 @@ impl Manifest {
                 if st.args_for(d).is_none() {
                     return Err(at("default"));
                 }
+            }
+        }
+        Ok(())
+    }
+
+    /// ADR-0118 decision 8: a known format, a flag that holds `{hooks_file}`, `trust_ms` in 1000..=60000, at most [`MAX_HOOK_EVENTS`]
+    /// events, and names, matchers and the session path of at most [`MAX_HOOK_TEXT`] printable characters.
+    fn validate_hooks(&self) -> Result<(), ManifestError> {
+        let Some(h) = &self.hooks else {
+            return Ok(());
+        };
+        let text = |t: &str| {
+            !t.is_empty()
+                && t.chars().count() <= MAX_HOOK_TEXT
+                && t.chars().all(|c| !c.is_control())
+        };
+        let at = |f: &str| invalid(format!("hooks.{f}"));
+        if !HOOK_FORMATS.contains(&h.format.as_str()) {
+            return Err(at("format"));
+        }
+        if !h.flag.iter().any(|a| a.contains("{hooks_file}"))
+            || h.flag.iter().any(|a| a.contains('\0'))
+        {
+            return Err(at("flag"));
+        }
+        if h.session.as_deref().is_some_and(|s| !text(s)) {
+            return Err(at("session"));
+        }
+        if !(1000..=60_000).contains(&h.trust_ms) {
+            return Err(at("trust_ms"));
+        }
+        if h.event.len() > MAX_HOOK_EVENTS {
+            return Err(at("event"));
+        }
+        for (i, e) in h.event.iter().enumerate() {
+            if !text(&e.name) || e.matcher.as_deref().is_some_and(|m| !text(m)) {
+                return Err(at(&format!("event[{i}]")));
             }
         }
         Ok(())
@@ -2640,5 +2728,48 @@ mod continue_tests {
         assert!(bad(&format!(
             "{ARGV}continue_argv = [\"\", \"{{session_id}}\", \"{{continue}}\"]\n{t}"
         )));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod hooks_tests {
+    use super::*;
+
+    const BASE: &str = "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"k\"]\n";
+    const HOOKS: &str = "[hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{hooks_file}\"]\nsession = \"session_id\"\n\
+        [[hooks.event]]\nname = \"UserPromptSubmit\"\nstate = \"working\"\n\
+        [[hooks.event]]\nname = \"Notification\"\nmatcher = \"permission_prompt\"\nstate = \"blocked\"\n";
+    const STOP: &str = "[[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\n";
+
+    fn parse(tail: &str) -> Result<Manifest, ManifestError> {
+        Manifest::parse(&format!("{BASE}{tail}"))
+    }
+
+    #[test]
+    fn hooks_are_read_and_bounded() {
+        let h = parse(HOOKS).unwrap().hooks.unwrap();
+        assert_eq!(
+            (h.trust_ms, h.event.len(), h.event[1].state),
+            (5000, 2, HookState::Blocked)
+        );
+        assert!(parse("").unwrap().hooks.is_none());
+        for bad in [
+            HOOKS.replace("claude_settings_json", "yaml"),
+            HOOKS.replace("\"{hooks_file}\"", "\"x.json\""),
+            HOOKS.replace("state = \"working\"", "state = \"unknown\""),
+            HOOKS.replace(
+                "session = \"session_id\"\n",
+                "session = \"session_id\"\ntrust_ms = 999\n",
+            ),
+            HOOKS.replace("[hooks]\n", "[hooks]\ninstall = \"builtin:example\"\n"),
+            HOOKS.replace("UserPromptSubmit", &"x".repeat(65)),
+            HOOKS.replace("permission_prompt", "a\u{7}b"),
+            format!("{HOOKS}{}", STOP.repeat(15)),
+        ] {
+            assert!(parse(&bad).is_err(), "{bad}");
+        }
+        assert!(parse(&format!("{HOOKS}{}", STOP.repeat(14))).is_ok());
+        assert!(parse(&HOOKS.replace("session = \"session_id\"\n", "trust_ms = 60000\n")).is_ok());
     }
 }

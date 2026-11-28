@@ -17,6 +17,6 @@ pub mod text;
 pub mod usage;
 
 pub use gate::{Gate, Timing};
-pub use manifest::{Manifest, ManifestError};
+pub use manifest::{HookState, HooksSpec, Manifest, ManifestError};
 pub use pacer::Pacer;
 pub use rules::{Detection, Detector, Explanation, Region, RuleCheck, RuleOutcome};

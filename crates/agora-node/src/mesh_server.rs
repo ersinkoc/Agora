@@ -390,6 +390,76 @@ fn launch_notice(text: &str, agent: &AgentId, held: &mut LaunchesHeld) -> bool {
 
 type LaunchSlot = Mutex<Option<Arc<dyn SharedLaunch>>>;
 
+/// ADR-0118: a terminal agent's hooks report its state with this JSON-RPC method on its own socket (never a tool: no tool list names
+/// it), as the first line of a fresh connection, which is answered and closed.
+pub const REPORT_STATE_METHOD: &str = "agora/report_state";
+/// ADR-0118 decision 3: the longest report line.
+pub const MAX_REPORT_LINE: usize = 4096;
+
+/// Who takes [`REPORT_STATE_METHOD`] (the node's supervisor). `Err` is the stable reason of `agent.report_refused`.
+pub trait StateReports: Send + Sync {
+    fn report(
+        &self,
+        agent: &AgentId,
+        token: &str,
+        state: &str,
+        seq: u64,
+        session: Option<&str>,
+    ) -> Result<(), &'static str>;
+}
+
+type ReportSlot = Mutex<Option<Arc<dyn StateReports>>>;
+
+/// The answer to a [`REPORT_STATE_METHOD`] line on `agent`'s socket; `None` when the line is not one. A refusal is a JSON-RPC error
+/// (-32001) whose data is `agent.report_refused` with its reason; nothing of the report is echoed.
+fn report_reply(
+    text: &str,
+    agent: &AgentId,
+    reports: Option<&dyn StateReports>,
+) -> Option<Message> {
+    // A report line over the limit is refused unread (never parsed): only a look for the method's name decides it is one.
+    if text.len() > MAX_REPORT_LINE {
+        return text
+            .contains(REPORT_STATE_METHOD)
+            .then(|| Message::ErrorResponse {
+                id: Value::Null,
+                code: -32001,
+                data: Some(json!({"code": "agent.report_refused", "reason": "state"})),
+            });
+    }
+    let v: Value = serde_json::from_str(text).ok()?;
+    if v.get("method").and_then(Value::as_str) != Some(REPORT_STATE_METHOD) {
+        return None;
+    }
+    let id = v.get("id").cloned().unwrap_or(Value::Null);
+    let p = v.get("params");
+    let str_of = |k: &str| p.and_then(|p| p.get(k)).and_then(Value::as_str);
+    let outcome = match reports {
+        None => Err("disabled"),
+        Some(r) => match p.and_then(|p| p.get("seq")).and_then(Value::as_u64) {
+            None => Err("stale"),
+            Some(seq) => r.report(
+                agent,
+                str_of("token").unwrap_or(""),
+                str_of("state").unwrap_or(""),
+                seq,
+                str_of("session_id"),
+            ),
+        },
+    };
+    Some(match outcome {
+        Ok(()) => Message::Response {
+            id,
+            result: json!({"accepted": true}),
+        },
+        Err(reason) => Message::ErrorResponse {
+            id,
+            code: -32001,
+            data: Some(json!({"code": "agent.report_refused", "reason": reason})),
+        },
+    })
+}
+
 /// ADR-0088: who raises `PreviewSuggested` for an agent's `preview_suggest` (the node, with its limits). `Err` is a stable code.
 pub trait PreviewSuggest: Send + Sync {
     fn suggest(
@@ -1545,6 +1615,8 @@ pub struct MeshServer {
     /// ADR-0057: answers `agent_start`, `agent_wait` and `agent_output`; without it those tools are not listed.
     helpers: Arc<HelpersSlot>,
     shared_launch: Arc<LaunchSlot>,
+    /// ADR-0118: who takes the agents' own state reports.
+    state_reports: Arc<ReportSlot>,
     preview_suggest: Arc<SuggestSlot>,
     /// Whether messages may cross to and from other nodes (node policy `mesh.remote`, ADR-0031).
     remote_allowed: Arc<AtomicBool>,
@@ -1677,6 +1749,7 @@ impl MeshServer {
         Ok(Self {
             helpers: Arc::new(Mutex::new(None)),
             shared_launch: Arc::new(Mutex::new(None)),
+            state_reports: Arc::new(Mutex::new(None)),
             preview_suggest: Arc::new(Mutex::new(None)),
             remote_allowed: Arc::new(AtomicBool::new(true)),
             remote,
@@ -1708,6 +1781,11 @@ impl MeshServer {
     /// ADR-0122 Amendment A: who answers the launcher of a shared server that names a secret. Connections made after this ask it.
     pub fn set_shared_launch(&self, launcher: Arc<dyn SharedLaunch>) {
         *self.shared_launch.lock().unwrap_or_else(|e| e.into_inner()) = Some(launcher);
+    }
+
+    /// ADR-0118: who takes the agents' own state reports ([`REPORT_STATE_METHOD`]). Without it every report is refused (`disabled`).
+    pub fn set_state_reports(&self, reports: Arc<dyn StateReports>) {
+        *self.state_reports.lock().unwrap_or_else(|e| e.into_inner()) = Some(reports);
     }
 
     /// ADR-0088: who raises an agent's preview suggestions. Connections made after this list `preview_suggest`.
@@ -2621,6 +2699,7 @@ impl MeshServer {
             let subtasks_agreed = Arc::clone(&self.subtasks_agreed);
             let take_next = Arc::clone(&self.take_next);
             let launch_slot = Arc::clone(&self.shared_launch);
+            let report_slot = Arc::clone(&self.state_reports);
             let suggest_slot = Arc::clone(&self.preview_suggest);
             let (mesh, stop, agent, remote, allowed, shares, helpers, fleet, renewals) = (
                 Arc::clone(&self.mesh),
@@ -2675,6 +2754,10 @@ impl MeshServer {
                                     .lock()
                                     .unwrap_or_else(|e| e.into_inner())
                                     .clone();
+                                let reports = report_slot
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .clone();
                                 if let Ok(h) = std::thread::Builder::new()
                                     .name("agora-mesh-conn".into())
                                     .spawn(move || {
@@ -2692,6 +2775,7 @@ impl MeshServer {
                                                 take_next: &take_next,
                                                 helpers,
                                                 launch,
+                                                reports,
                                                 preview,
                                                 typed: &typed,
                                             },
@@ -3007,6 +3091,8 @@ struct Links<'a> {
     helpers: Option<Arc<dyn Helpers>>,
     /// ADR-0122 Amendment A: the shared servers' launcher.
     launch: Option<Arc<dyn SharedLaunch>>,
+    /// ADR-0118: the agents' own state reports.
+    reports: Option<Arc<dyn StateReports>>,
     /// ADR-0088: the agents' preview suggestions.
     preview: Option<Arc<dyn PreviewSuggest>>,
     /// [`AgentServer::typed`].
@@ -3712,6 +3798,7 @@ fn serve(
         },
     };
     let mut line: Vec<u8> = Vec::new();
+    let mut first = true;
     while !stop.load(Ordering::Acquire) {
         // At most one byte past the limit is read into the line: a client that keeps sending without a newline is cut off
         // there, instead of growing the line (and holding this loop) for as long as it sends.
@@ -3736,6 +3823,13 @@ fn serve(
                 line.clear();
                 if text.is_empty() {
                     continue;
+                }
+                // ADR-0118: a state report is the first line of a connection of its own: answered, then the connection ends.
+                if std::mem::take(&mut first) {
+                    if let Some(answer) = report_reply(&text, agent, links.reports.as_deref()) {
+                        let _ = send(&mut writer, &answer);
+                        break;
+                    }
                 }
                 if serve_line(&text, &mut writer, &mut s, mesh, links).is_err() {
                     break;
@@ -3881,6 +3975,74 @@ mod tests {
 
     /// ADR-0122 Amendment A: the launcher's ask is answered by the node on the asking agent's own socket: the program and its filled
     /// environment, or a refusal naming its reason; any other line is not taken.
+    #[test]
+    fn a_state_report_is_answered_with_the_supervisors_word_and_never_echoed() {
+        struct Judge;
+        impl StateReports for Judge {
+            fn report(
+                &self,
+                agent: &AgentId,
+                token: &str,
+                state: &str,
+                seq: u64,
+                session: Option<&str>,
+            ) -> Result<(), &'static str> {
+                match (agent.as_str(), token, state, seq, session) {
+                    ("agent-1", "t", "idle", 9, Some("s")) => Ok(()),
+                    (_, "t", ..) => Err("stale"),
+                    _ => Err("token"),
+                }
+            }
+        }
+        let agent = AgentId::new("agent-1");
+        let answer = |line: &str, judge: Option<&dyn StateReports>| {
+            report_reply(line, &agent, judge).map(|m| {
+                serde_json::from_str::<Value>(&agora_protocol::jsonrpc::to_line(&m)).unwrap()
+            })
+        };
+        let ok = answer(
+            r#"{"jsonrpc":"2.0","id":3,"method":"agora/report_state","params":{"token":"t","state":"idle","seq":9,"session_id":"s"}}"#,
+            Some(&Judge),
+        )
+        .unwrap();
+        assert_eq!(
+            (ok["id"].clone(), ok["result"]["accepted"].clone()),
+            (json!(3), json!(true))
+        );
+        let refused = answer(
+            r#"{"jsonrpc":"2.0","id":4,"method":"agora/report_state","params":{"token":"secret-x","state":"idle","seq":9}}"#,
+            Some(&Judge),
+        )
+        .unwrap();
+        assert_eq!(
+            refused["error"]["data"],
+            json!({"code": "agent.report_refused", "reason": "token"})
+        );
+        assert!(!refused.to_string().contains("secret-x"));
+        let no_seq = answer(r#"{"jsonrpc":"2.0","id":5,"method":"agora/report_state","params":{"token":"t","state":"idle"}}"#, Some(&Judge)).unwrap();
+        assert_eq!(no_seq["error"]["data"]["reason"], "stale");
+        let long = format!(
+            r#"{{"jsonrpc":"2.0","id":6,"method":"agora/report_state","params":{{"token":"t","state":"idle","seq":9,"session_id":"{}"}}}}"#,
+            "s".repeat(MAX_REPORT_LINE)
+        );
+        assert_eq!(
+            answer(&long, Some(&Judge)).unwrap()["error"]["data"]["reason"],
+            "state"
+        );
+        let off = answer(
+            r#"{"jsonrpc":"2.0","id":7,"method":"agora/report_state","params":{}}"#,
+            None,
+        )
+        .unwrap();
+        assert_eq!(off["error"]["data"]["reason"], "disabled");
+        // Anything else is not a report: the connection goes on as MCP.
+        assert!(answer(
+            r#"{"jsonrpc":"2.0","id":8,"method":"tools/list"}"#,
+            Some(&Judge)
+        )
+        .is_none());
+    }
+
     #[test]
     fn the_launchers_ask_is_answered_for_the_agent_whose_socket_it_came_on() {
         struct One;
