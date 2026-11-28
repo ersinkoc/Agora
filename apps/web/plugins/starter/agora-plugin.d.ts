@@ -14,8 +14,9 @@ declare namespace AgoraPlugin {
   /** What a plugin may ask to see. Each is read-only, scoped to what the person can already see, and granted by the person one by one. */
   type ReadCapability = 'agents.read' | 'usage.read' | 'tasks.read' | 'changes.read' | 'chat.read' | 'theme.read' | 'pane.context';
   /** What a plugin may ask to do, granted the same way, and taken only during the person's turn with its frame (they just clicked or
-   *  typed in it): `pane.open` opens one of its own panels beside its pane; `agent.focus` brings an agent it knows to the front. */
-  type ActionCapability = 'pane.open' | 'agent.focus';
+   *  typed in it): `pane.open` opens one of its own panels beside its pane; `agent.focus` brings an agent it knows to the front;
+   *  `prompt.prepare` writes a message into a chat agent's box for the person to read and send (it never sends one). */
+  type ActionCapability = 'pane.open' | 'agent.focus' | 'prompt.prepare';
   type Capability = ReadCapability | ActionCapability;
 
   /** Why a read or a watch was refused: the `message` of the Error `agora.read` rejects with and `agora.watch` hands to `onError`.
@@ -28,13 +29,15 @@ declare namespace AgoraPlugin {
   /** Why an action was not taken: the `message` of the Error `agora.open` and `agora.focus` reject with.
    *  - `not-granted`: the person did not allow this capability;
    *  - `no-gesture`: not during the person's turn with this frame (call it from their click or key in your panel, once per gesture);
-   *  - `busy`: a dialog or a request has the window;
+   *  - `busy`: a dialog or a request has the window, or (`prepare`) the agent's message box already holds text;
    *  - `unavailable`: no such panel of yours, or an agent your view does not hold (from `agents.read` or `pane.context`), or a tool
    *    panel without an agent, or a global panel with one;
    *  - `no-room`: the layout is full, or the window is too narrow to show another pane;
    *  - `too-fast`: more than one action a second (a burst of two);
-   *  - `too-long`: a panel id over 40 characters or an agent id over 128, refused before it is sent. */
-  type ActionError = 'not-granted' | 'no-gesture' | 'busy' | 'unavailable' | 'no-room' | 'too-fast';
+   *  - `bad-text`: (`prepare`) empty text, a control character other than a new line or a tab, an invisible or direction-changing
+   *    character, or a leading `/`;
+   *  - `too-long`: a panel id over 40 characters, an agent id over 128 or a text over 4,096, refused before it is sent. */
+  type ActionError = 'not-granted' | 'no-gesture' | 'busy' | 'unavailable' | 'no-room' | 'too-fast' | 'bad-text';
 
   type AgentState = 'working' | 'needs-you' | 'finished' | 'idle' | 'unknown';
 
@@ -165,6 +168,10 @@ declare namespace AgoraPlugin {
     /** `agent.focus`: brings an agent your view holds to the front (the pane that follows the selection, the pane that shows it, or a
      *  new pane beside this one). Resolves and rejects as `open` does. */
     focus(agentId: string): Promise<null>;
+    /** `prompt.prepare`: writes `text` into the message box of a chat agent your view holds, after bringing it forward as `focus` does,
+     *  for the person to read and send; the window marks it as yours and never sends it. A terminal agent, an ended one or a window that
+     *  cannot type is `unavailable`; a box that holds text is `busy`. Resolves and rejects as `open` does. */
+    prepare(agentId: string, text: string): Promise<null>;
     /** A `blob:` address of one of the plugin's own images or fonts (by its file name), or undefined. */
     file(name: string): string | undefined;
   }
@@ -179,7 +186,8 @@ declare namespace AgoraPlugin {
     | { agora: 1; type: 'watch'; id: number; cap: string }
     | { agora: 1; type: 'unwatch'; id: number }
     | { agora: 1; type: 'open'; id: number; panel: string; agent: string | null }
-    | { agora: 1; type: 'focus'; id: number; agent: string };
+    | { agora: 1; type: 'focus'; id: number; agent: string }
+    | { agora: 1; type: 'prepare'; id: number; agent: string; text: string };
 
   /** From the window to the frame. */
   type HostMessage =

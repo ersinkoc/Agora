@@ -67,7 +67,7 @@ describe('the author\'s types (agora-plugin.d.ts)', () => {
 
   it('name every member of the `agora` the loader makes, and nothing else', () => {
     const api = members(block(loader, 'var api = {'));
-    expect(api).toEqual(['file', 'focus', 'granted', 'open', 'panel', 'plugin', 'read', 'scheme', 'version', 'watch']);
+    expect(api).toEqual(['file', 'focus', 'granted', 'open', 'panel', 'plugin', 'prepare', 'read', 'scheme', 'version', 'watch']);
     expect(members(block(dts, 'interface Api {'))).toEqual(api);
   });
 
@@ -75,7 +75,7 @@ describe('the author\'s types (agora-plugin.d.ts)', () => {
     const sent = new Set([...loader.matchAll(/(?:send|ask)\(\{ type: '([a-z]+)'/g)].map((x) => x[1]));
     const taken = new Set([...loader.matchAll(/m\.type === '([a-z]+)'/g)].map((x) => x[1]));
     const types = (from: string, to?: string) => new Set([...dts.slice(dts.indexOf(from), to ? dts.indexOf(to) : undefined).matchAll(/type: '([a-z]+)'/g)].map((x) => x[1]));
-    expect(sent).toEqual(new Set(['boot', 'read', 'watch', 'unwatch', 'open', 'focus']));
+    expect(sent).toEqual(new Set(['boot', 'read', 'watch', 'unwatch', 'open', 'focus', 'prepare']));
     expect(types('type FrameMessage =', 'type HostMessage =')).toEqual(sent);
     expect(types('type HostMessage =')).toEqual(taken);
   });

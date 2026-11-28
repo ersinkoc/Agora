@@ -2436,6 +2436,17 @@ plugin-cap-theme-read = The colours of your theme, so it can match them
 plugin-cap-pane-context = Which agent its pane shows, or what the pane follows
 plugin-cap-pane-open = Open its own panels beside this one
 plugin-cap-agent-focus = Show you an agent
+plugin-cap-prompt-prepare = Write a message for you to read and send. It never sends one.
+plugin-draft-wrote = wrote this. Read it before you send it.
+plugin-draft-wrote-risky = wrote this, and this agent acts without asking. Read it before you send it.
+plugin-draft-clear = Clear
+plugin-draft-more = { $count ->
+    [one] Scroll to its end before you send it.
+   *[other] { $count } lines: scroll to the end before you send it.
+}
+plugin-draft-risk-title = Send text a plugin wrote to an agent that acts without asking?
+plugin-draft-risk-yes = Send it
+plugin-draft-risk-no = Not yet
 plugin-error-too-large = This file is larger than 2 MB, the most a plugin can be.
 plugin-error-format = This file is not a plugin package.
 plugin-error-newer-format = This plugin package was made for a newer version.

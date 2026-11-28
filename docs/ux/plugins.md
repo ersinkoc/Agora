@@ -138,7 +138,8 @@ A small set over `postMessage`, version 1 (`plugins/protocol.ts`). Every message
 | frame | `unwatch` | `id` | |
 | frame | `open` | `id`, `panel`, `agent` | `pane.open` (below, "Actions"); `panel` at most 40 characters, `agent` an id of at most 128 or `null` |
 | frame | `focus` | `id`, `agent` | `agent.focus`; `agent` at most 128 characters |
-| window | `result` | `id`, `ok`, `data` or `error` | `error`: `not-granted`, `unknown-capability`, `unavailable`, `too-many`; for an action `not-granted`, `no-gesture`, `busy`, `unavailable`, `no-room`, `too-fast`, and `data` is `null` once it was done |
+| frame | `prepare` | `id`, `agent`, `text` | `prompt.prepare`; `text` at most 4,096 characters |
+| window | `result` | `id`, `ok`, `data` or `error` | `error`: `not-granted`, `unknown-capability`, `unavailable`, `too-many`; for an action `not-granted`, `no-gesture`, `busy`, `unavailable`, `no-room`, `too-fast`, `bad-text`, and `data` is `null` once it was done |
 | window | `update` | `id`, `data` | |
 
 The window takes a message only from one of its own frames (by `event.source`: an opaque frame's origin is `"null"`). The frame's rate
@@ -162,7 +163,7 @@ not need the page (below, and threat model T63).
 
 In the frame the loader gives the plugin `agora`: `agora.read(cap)` (a Promise, rejected with an `Error` whose message is the code),
 `agora.watch(cap, onData, onError)` (returns a function that stops it), `agora.file(name)`, `agora.open(panel, agentId)` and
-`agora.focus(agentId)` (Promises, rejected as `read` is; an id over its bound is rejected with `too-long` before it is sent, so the frame
+`agora.focus(agentId)`, `agora.prepare(agentId, text)` (Promises, rejected as `read` is; an id over its bound is rejected with `too-long` before it is sent, so the frame
 is never stopped for it), `agora.granted`, `agora.plugin`, `agora.panel` and `agora.scheme`.
 
 ## Capabilities (rung 1)
@@ -187,7 +188,7 @@ Terminal reading and network are not in rung 1 and each needs an amendment to AD
 
 ## Actions (ADR-0114 Amendment B, P1)
 
-Two capabilities act on the window's layout, granted like the reads and listed apart on the install screen, under "What it can do, only
+Three capabilities act on the window, granted like the reads and listed apart on the install screen, under "What it can do, only
 right after you click or type in its pane". Nothing else is added: a plugin still never signs, answers a request, types into a terminal,
 starts, stops or prompts an agent, or changes settings, themes or other plugins.
 
@@ -195,6 +196,7 @@ starts, stops or prompts an agent, or changes settings, themes or other plugins.
 | --- | --- | --- |
 | `pane.open` | `open(panel, agentId)` | opens one of the plugin's own panels in a new pane beside its own, as **split right** does; a pane that already shows that panel with that binding comes to the front instead. A `tool` panel is bound to `agentId`, a `global` one takes none |
 | `agent.focus` | `focus(agentId)` | a pane that follows the selection shows the agent (the window selects it); otherwise the pane that shows it comes to the front; otherwise it opens in a new pane beside the plugin's |
+| `prompt.prepare` | `prepare(agentId, text)` | brings a chat agent forward as `focus` does and puts `text` in its message box, marked, for the person to read and send; it never sends it (below, "A prepared prompt") |
 
 - **Only during the person's turn with the frame**, judged from what the window observes, never from the frame's word: the frame is in
   use (the person clicked into it or pressed Enter on it), has the window's focus, is on screen, and the window has the person's
@@ -217,7 +219,33 @@ starts, stops or prompts an agent, or changes settings, themes or other plugins.
   (`unavailable`) and the layout (`no-room`).
 - The install screen: `docs/screenshots/plugin-grant-actions-dark.png` and `plugin-grant-actions-light.png`
   (`scripts/screenshots-plugin-grant.mjs`).
-- Not built yet: `prompt.prepare` (P1, step 3) and `commands.add` (P2).
+- Not built yet: `commands.add` (P2).
+
+### A prepared prompt (B5)
+
+- **Only into a chat agent's message box:** a structured agent the person can see and this window may type to. A terminal agent, an
+  ended one and a viewer's window (no box to type in) answer `unavailable`. Never into an answer to a request, a Review, a reason for a
+  Deny, a terminal, the team chat, a task, a setting or another plugin.
+- **The person's draft is never touched.** Each message box on screen registers what it holds (`plugins/drafts.ts`); a box that holds
+  text, the person's or a plugin's, answers `busy`. The text waits at most 5 s for its agent's box, which the action brings forward.
+- **Text the window refuses (`bad-text`):** empty text; a control character other than a new line or a tab (a carriage return
+  included); an invisible or direction-changing character (the one list of hidden characters, bidi overrides and isolates included);
+  half of a surrogate pair; and a leading `/`, `!` or `#`. A slash command can switch a mode or end the agent, and an adapter around a
+  tool made for a terminal may honour that tool's other prefixes (in Claude Code `!` runs a shell command and `#` writes to memory). The
+  person sees exactly what would be sent.
+- **Marked:** above the box one line: the Plugin marker, the plugin's name as plain text, "wrote this. Read it before you send it." and
+  **Clear**. It stays until the text is sent or the box is empty.
+- **Never sent by itself:** no message sends it, and the keyboard is never moved into the box. Send and Enter work only once the person
+  has put the keyboard in the box themselves (a click or Tab into it), and Send is off for the surface's dwell (600 ms) after the text
+  arrives, so a click or a key already on its way does not send it. A text longer than the box shows goes only once the person has
+  scrolled it to its end (the line says how many lines it is), so a harmless top cannot hide what follows.
+- **An agent that acts without asking** (started so, or in such a mode now): the line says so in the risk colour, and the first Send asks
+  once more: "Send text a plugin wrote to an agent that acts without asking?" Its Send holds for the same dwell from when it appears, so a
+  second click meant for Send cannot answer it.
+- **Untrusted data:** once sent it is the person's prompt like any other; what the agent then does still goes through the node's policy
+  and approvals. Nothing about it is signed, and the draft lives in this window only, never on the hub.
+- Screenshots: `docs/screenshots/plugin-draft-{dark,light}.png` and `plugin-draft-risky-{dark,light}.png`
+  (`scripts/screenshots-plugin-draft.mjs`, from the gallery).
 
 ## Grants
 

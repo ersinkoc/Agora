@@ -195,6 +195,9 @@ export interface PluginHost {
   readonly open: (panel: string, bind: Bind | undefined) => 'no-room' | 'unavailable' | undefined;
   /** Brings an agent to the front: the pane that follows the selection, the pane that shows it, or a new pane beside this one. */
   readonly focus: (agent: string) => 'no-room' | 'unavailable' | undefined;
+  /** Writes `text` into a chat agent's message box for the person to read and send, after bringing it forward as `focus` does: only a
+   *  structured agent this window may talk to (`unavailable` otherwise), and only into an empty box (`busy`). It never sends. */
+  readonly prepare: (agent: string, text: string, plugin: { name: string; dev: boolean }) => 'busy' | 'no-room' | 'unavailable' | undefined;
 }
 
 /** A panel's drawing: undefined when this window cannot draw it (it shows the "unknown panel" placeholder). Called as a function

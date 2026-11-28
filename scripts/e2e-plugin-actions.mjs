@@ -8,7 +8,8 @@
 //   - an action not allowed answers `not-granted`, and an id over its bound is refused by the loader with `too-long`, without the window
 //     stopping the frame;
 //   - with a dialog of the window open, an action answers `busy` and nothing moves;
-//   - `open` of a panel already shown brings that pane to the front and adds none.
+//   - `open` of a panel already shown brings that pane to the front and adds none;
+//   - `prepare` of a slash command answers `bad-text`, and a window that cannot type to an agent (the demo, as a viewer's) prepares nothing.
 //
 // The plugin says what each call returned on its console; the test never calls `page.evaluate` before the timer case (Playwright runs it
 // as a user gesture in Chromium).
@@ -63,15 +64,20 @@ addEventListener('click', function () {
   if (clicks === 2) { run('not-granted', agora.focus('someone')); run('too-long', agora.open('x'.repeat(41))); }
   if (clicks === 3) run('busy', agora.open('side'));
   if (clicks === 4) run('front', agora.open('side'));
+  if (clicks === 5) agora.read('agents.read').then(function (r) {
+    var id = r.agents[0] && r.agents[0].id;
+    run('prepare-slash', agora.prepare(id, '/exit'));
+    run('prepare-cannot-send', agora.prepare(id, 'Run the tests'));
+  });
 });
 `;
 const sha = (s) => createHash('sha256').update(s).digest('hex');
-const caps = ['pane.open', 'agent.focus'];
+const caps = ['agents.read', 'pane.open', 'agent.focus', 'prompt.prepare'];
 const manifest = { id: 'acts', name: 'Acts', version: '1.0.0', author: 'e2e', licence: 'MIT', min_agora: '0.1.0', panels: [{ id: 'main', kind: 'global' }, { id: 'side', kind: 'global' }], capabilities: caps, entry: 'panel.js', files: { 'panel.js': sha(entry) } };
 const text = JSON.stringify({ 'agora-plugin-bundle': 1, files: { 'agora-plugin.json': Buffer.from(JSON.stringify(manifest)).toString('base64'), 'panel.js': Buffer.from(entry).toString('base64') } });
 const storage = {
   'agora.plugins.dev.v1': JSON.stringify([{ text }]),
-  'agora.plugins.grants.v1': JSON.stringify({ acts: { version: '1.0.0', seen: caps, granted: ['pane.open'] } }),
+  'agora.plugins.grants.v1': JSON.stringify({ acts: { version: '1.0.0', seen: caps, granted: ['agents.read', 'pane.open', 'prompt.prepare'] } }),
   'agora.workspace.v1': JSON.stringify({ version: 1, layout: { version: 1, root: { type: 'pane', id: 'p1', panel: 'plugin.acts.main' } }, focus: 'p1', touched: true }),
 };
 
@@ -141,6 +147,12 @@ try {
   check(await heard('front') === 'ok', `open of a panel already shown is taken (${said.get('front')})`);
   await page.waitForTimeout(300);
   check((await panes()).length === 2, 'and it brought that pane to the front, adding none');
+  // A prepared prompt: a leading slash is refused before the window acts; and this window (the demo, with no hub) cannot type to an
+  // agent, as a viewer's window cannot, so it prepares nothing.
+  await page.waitForTimeout(1200);
+  await clickFrame();
+  check(await heard('prepare-slash') === 'bad-text', `a prepared slash command answers bad-text (${said.get('prepare-slash')})`);
+  check(await heard('prepare-cannot-send') === 'unavailable', `a window that cannot type prepares nothing (${said.get('prepare-cannot-send')})`);
   check(errors.length === 0, `no page errors (${errors.join(' | ')})`);
   await ctx.close();
 } finally {

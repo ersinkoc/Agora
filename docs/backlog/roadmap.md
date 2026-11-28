@@ -239,8 +239,8 @@ frame with grants and safe mode (#1218, #1236, #1238), and its evidence audit (#
     elsewhere also gives the window activation while the frame is inert, so the window checks that the frame is in use and focused too.
     Activation lasted about 5 s in both engines (2026-11-28, Playwright's builds). Not yet run in the desktop app's own webviews
     (WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux): until it is, an engine where it fails answers `no-gesture` (B3).
-  - [ ] P1 UI actions: open a pane, focus an agent, prepare a prompt the person reads and sends. Built: `pane.open` and `agent.focus`
-    (build step 2; [plugins](../ux/plugins.md#actions-adr-0114-amendment-b-p1), T82); left: `prompt.prepare` (step 3)
+  - [x] P1 UI actions: open a pane, focus an agent, prepare a prompt the person reads and sends: `pane.open`, `agent.focus` and
+    `prompt.prepare` (build steps 2 and 3; [plugins](../ux/plugins.md#actions-adr-0114-amendment-b-p1), T82)
   - [ ] P2 palette commands and keybindings declared by a plugin (the safe-mode key stays unbindable)
   - [ ] P3 a status-line segment and notifications the host draws
   - [ ] P4 link handlers: a declared pattern in terminal output opens the plugin's panel

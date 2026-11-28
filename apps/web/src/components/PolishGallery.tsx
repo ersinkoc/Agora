@@ -1,4 +1,6 @@
+import { useEffect, useId } from 'react';
 import { t } from '../i18n';
+import { drafts } from '../plugins/drafts';
 import type { AgentTileModel, SessionModel } from '../model';
 import type { ChatLine, ChatSource } from '../net/chat';
 import type { QuotaObs } from '../net/quota';
@@ -91,6 +93,16 @@ const chatNotices: NoticeRowModel[] = [
 ];
 const chatMessages: MessageModel[] = [{ from: 'codex', to: '#ops', body: 'The release notes are ready for a look.', atMs: AT - 5 * 60_000, crossMachine: false }];
 
+// ADR-0114 Amendment B (B5): a plugin's prepared prompt waiting in a chat agent's box, marked with the plugin's name; for an agent that
+// acts without asking the line is in the risk colour. Each box is its own agent, so both themes of the gallery show one.
+function PluginDraftDemo({ risky }: { risky?: boolean }) {
+  const id = `polish/plugin-${useId()}`;
+  useEffect(() => {
+    drafts.put(id, risky ? 'Delete the build folder, then run the release script.' : 'Run the login tests again and tell me which ones fail.', { name: 'Test helper', dev: false });
+  }, [id, risky]);
+  return <PromptBox agent={chatAgent({ id, ...(risky ? { session: session('bypassPermissions') } : {}) })} source={idle} send={async () => true} choose={async () => true} />;
+}
+
 export function PolishGallery() {
   return (
     <div data-polish className="grid grid-cols-1 gap-4">
@@ -104,6 +116,8 @@ export function PolishGallery() {
       <div data-polish-chat="short" className="h-[20rem] max-w-2xl max-md:h-[24rem]">
         <PromptBox agent={chatAgent({ id: 'polish/needs', state: 'needs-you' })} source={asking} send={async () => true} choose={async () => true} approvals={<ApprovalBanner approval={ask} onResolve={() => {}} pinned />} />
       </div>
+      <div data-polish-chat="plugin-draft" className="h-[24rem] max-w-2xl"><PluginDraftDemo /></div>
+      <div data-polish-chat="plugin-draft-risky" className="h-[24rem] max-w-2xl"><PluginDraftDemo risky /></div>
       <div data-polish-chat="acts-freely" className="h-[24rem] max-w-2xl"><PromptBox agent={chatAgent({ id: 'polish/free', session: session('bypassPermissions') })} source={free} send={async () => true} choose={async () => true} /></div>
       <div data-polish-board className="flex h-[26rem] max-w-4xl flex-col overflow-hidden rounded-l border border-line" aria-label={t('board-view-title', { name: board.project })}>
         <GiveContext.Provider value={give}><BoardColumns board={board} /></GiveContext.Provider>

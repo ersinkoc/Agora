@@ -19,7 +19,10 @@ import { NoAskBadge } from './NoAskBadge';
 import { AsksLessChip } from './AllowAlways';
 import { SessionBar } from './SessionBar';
 import { StateMark } from './StateBadge';
-import type { OptionKind } from './sessionChoice';
+import { actsFreely, type OptionKind } from './sessionChoice';
+import { ATTENTION_DWELL_MS } from '../net/attention';
+import { drafts } from '../plugins/drafts';
+import { PluginMark } from '../plugins/PluginMark';
 
 // What the header shows for an agent that reported no session (no modes, models or context): state, time and tokens only.
 const NO_SESSION: SessionModel = { modes: [], models: [], currentMode: '', currentModel: '', contextTokens: 0, contextWindow: 0 };
@@ -83,6 +86,62 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
   // The reader just clicked in the log (opened a fold, asked for more output): the size change that follows is theirs, not a resize.
   const readerActed = useRef(false);
   const composedAt = useRef(0);
+
+  // ADR-0114 Amendment B (B5): a plugin's prepared text. This box registers while drawn, so a plugin never overwrites what it holds, and
+  // takes a prepared text only while empty. The text is marked by the plugin's name until it is sent or the box is empty; it is never
+  // sent by itself: Send and Enter work only once the person has put the keyboard in the box themselves (the window never moves it there
+  // for a plugin) and after the surface's dwell, and for an agent that acts without asking the first Send asks once more.
+  const [fromPlugin, setFromPlugin] = useState<{ name: string; dev: boolean } | undefined>();
+  const [pluginArmed, setPluginArmed] = useState(false);
+  const [pluginSettled, setPluginSettled] = useState(false);
+  const [riskAsk, setRiskAsk] = useState(false);
+  // The extra question's Send holds for the dwell from when it appears, so a second click meant for Send (the question moves the
+  // layout) cannot answer it (T44).
+  const [riskReady, setRiskReady] = useState(false);
+  // A plugin's text longer than the box shows is read to its end before it can go: a harmless top must not hide what follows it.
+  const [pluginSeen, setPluginSeen] = useState(true);
+  const textNow = useRef(text);
+  textNow.current = text;
+  useEffect(() => drafts.register(agent.id, () => textNow.current), [agent.id]);
+  useEffect(() => {
+    if (!send || agent.closed) return;
+    const pick = () => {
+      if (textNow.current.trim() !== '') return;
+      const d = drafts.take(agent.id);
+      if (!d) return;
+      setText(d.text);
+      setFromPlugin(d.plugin);
+      // A box that had the keyboard already (an empty one the person was in) still waits for them to come back to it.
+      setPluginArmed(false);
+      setPluginSettled(false);
+      setPluginSeen(false);
+      setRiskAsk(false);
+    };
+    pick();
+    return drafts.subscribe(pick);
+  }, [agent.id, agent.closed, send]);
+  useEffect(() => {
+    if (!fromPlugin || pluginSettled) return;
+    const timer = setTimeout(() => setPluginSettled(true), ATTENTION_DWELL_MS);
+    return () => clearTimeout(timer);
+  }, [fromPlugin, pluginSettled]);
+  useEffect(() => { if (fromPlugin && text === '') { setFromPlugin(undefined); setRiskAsk(false); } }, [text, fromPlugin]);
+  useEffect(() => {
+    if (!riskAsk) { setRiskReady(false); return; }
+    const timer = setTimeout(() => setRiskReady(true), ATTENTION_DWELL_MS);
+    return () => clearTimeout(timer);
+  }, [riskAsk]);
+  // Read to the end: the whole text fits the box, or the person scrolled the box to its end.
+  const readToEnd = () => {
+    const el = field.current;
+    if (!el || pluginSeen) return;
+    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 2) setPluginSeen(true);
+  };
+  useLayoutEffect(readToEnd);
+  const pluginRisky = !!fromPlugin && (!!agent.skipsPermissions || actsFreely(agent.session));
+  /** Whether a plugin's text is held back: the person has not put the keyboard in the box yet, or the dwell since it arrived runs. */
+  const pluginHolds = !!fromPlugin && (!pluginArmed || !pluginSettled || !pluginSeen);
+  const pluginLines = fromPlugin ? text.split('\n').length : 0;
   const all = useMemo(() => transcript(lines), [lines]);
   const view = useMemo(() => windowed(all, shown), [all, shown]);
   // The newest item the agent is on: prompts still waiting are drawn after everything (#908) and are not it.
@@ -189,7 +248,10 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
   // A permission record points at the pinned request below the conversation: take the reader there (the request stays where it is answered).
   const showRequest = approvals ? () => { const el = pinned.current; if (el) { el.scrollIntoView?.({ block: 'nearest' }); el.focus(); } } : undefined;
 
-  const go = async () => {
+  const go = async (confirmed = false) => {
+    if (pluginHolds) return;
+    if (fromPlugin && pluginRisky && !confirmed) { setRiskAsk(true); return; }
+    setRiskAsk(false);
     const body = text.trim();
     // `/exit` and `/quit` end this agent (after a confirm in the page); they are never sent as text, unless the agent offers a command of that name.
     if (canClose && !agent.closed && isCloseCommand(body, commands)) { closeAsk.ask(agent.id, 'pane'); setText(''); return; }
@@ -319,8 +381,26 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
           </ul>
         )}
         {!send && !agent.closed && <p className="m-0 p-1 text-sm text-muted" data-watching>{t('prompt-watching')}</p>}
+        {fromPlugin && send && (
+          <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-xs ${pluginRisky ? 'text-danger' : 'text-muted'}`} data-plugin-draft="" data-risky={pluginRisky ? '' : undefined}>
+            <PluginMark dev={fromPlugin.dev} />
+            {/* The plugin's own name, checked as plain text with its manifest, never one of the window's words. */}
+            <span dir="auto" className="font-medium text-ink">{fromPlugin.name}</span>
+            <span>{t(pluginRisky ? 'plugin-draft-wrote-risky' : 'plugin-draft-wrote')}</span>
+            {!pluginSeen && <span className="font-medium text-ink" data-plugin-draft-more="">{t('plugin-draft-more', { count: pluginLines })}</span>}
+            <button type="button" className="underline underline-offset-2 hover:text-ink" onClick={() => setText('')} data-plugin-draft-clear="">{t('plugin-draft-clear')}</button>
+          </div>
+        )}
+        {riskAsk && fromPlugin && (
+          <div role="alertdialog" aria-label={t('plugin-draft-risk-title')} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-s border border-danger/60 bg-surface-2 px-3 py-2" data-plugin-draft-ask="">
+            <strong className="min-w-0 flex-1 basis-64 text-xs">{t('plugin-draft-risk-title')}</strong>
+            <button type="button" className="button px-3 py-1 text-xs" disabled={!riskReady} onClick={() => { if (riskReady) void go(true); }} data-plugin-draft-yes="">{t('plugin-draft-risk-yes')}</button>
+            <button type="button" className="button button--primary px-3 py-1 text-xs" onClick={() => setRiskAsk(false)}>{t('plugin-draft-risk-no')}</button>
+          </div>
+        )}
         {send && <textarea ref={field} value={text} onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setSlashOff(false); setSlashAt(0); }}
           onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+          onFocus={() => { if (fromPlugin) setPluginArmed(true); }} onPointerDown={() => { if (fromPlugin) setPluginArmed(true); }} onScroll={readToEnd}
           aria-label={t('prompt-label')} placeholder={t(commands.length > 0 ? 'prompt-placeholder-commands' : 'prompt-label')} rows={rowCount}
           {...(commands.length > 0 ? { role: 'combobox' as const, 'aria-autocomplete': 'list' as const, 'aria-haspopup': 'listbox' as const, 'aria-expanded': menuOpen, 'aria-controls': menuOpen ? 'slash-menu' : undefined, 'aria-activedescendant': menuOpen ? `slash-opt-${at}` : undefined } : {})}
           className="w-full resize-none border-0 bg-transparent p-1 text-ink outline-none focus-visible:outline-none"
@@ -351,7 +431,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
           {canStop && <button type="button" className="button gap-1.5 px-3 text-removed" disabled={stopping === 'busy'} title={t('turn-stop-hint')} aria-label={`${t('turn-stop')}. ${t('turn-stop-hint')}`} onClick={() => void stopTurn(false)}>
             <svg aria-hidden viewBox="0 0 16 16" className="size-3.5 fill-current"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5" /></svg>{t('turn-stop')}
           </button>}
-          {send && <button type="submit" className="button button--primary" disabled={busy || !text.trim() || agent.closed}>{t('prompt-send')}</button>}
+          {send && <button type="submit" className="button button--primary" disabled={busy || !text.trim() || agent.closed || pluginHolds}>{t('prompt-send')}</button>}
         </div>
       </form>
       </div>

@@ -2329,6 +2329,17 @@ plugin-cap-theme-read = Temanızın renkleri, onlara uyabilmesi için
 plugin-cap-pane-context = Bölmesinin hangi ajanı gösterdiği ya da bölmenin neyi izlediği
 plugin-cap-pane-open = Kendi panellerini bunun yanında açmak
 plugin-cap-agent-focus = Size bir ajanı göstermek
+plugin-cap-prompt-prepare = Okuyup göndermeniz için bir mesaj yazmak. Hiçbir zaman kendisi göndermez.
+plugin-draft-wrote = bunu yazdı. Göndermeden önce okuyun.
+plugin-draft-wrote-risky = bunu yazdı ve bu ajan sormadan iş yapıyor. Göndermeden önce okuyun.
+plugin-draft-clear = Temizle
+plugin-draft-more = { $count ->
+    [one] Göndermeden önce sonuna kadar kaydırın.
+   *[other] { $count } satır: göndermeden önce sonuna kadar kaydırın.
+}
+plugin-draft-risk-title = Bir eklentinin yazdığı metin, sormadan iş yapan bir ajana gönderilsin mi?
+plugin-draft-risk-yes = Gönder
+plugin-draft-risk-no = Şimdi değil
 plugin-error-too-large = Bu dosya 2 MB'tan büyük; bir eklenti en fazla bu kadar olabilir.
 plugin-error-format = Bu dosya bir eklenti paketi değil.
 plugin-error-newer-format = Bu eklenti paketi daha yeni bir sürüm için hazırlanmış.

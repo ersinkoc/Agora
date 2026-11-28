@@ -2,7 +2,7 @@
 // within the size limit and the rate; anything else is ignored and counted, and a malformed or oversized message stops the frame. A
 // capability not granted answers "not granted".
 import { describe, expect, it } from 'vitest';
-import { ACTION_BURST, ACTION_RATE, BURST, MAX_AGENT, MAX_CAP, MAX_PANEL, RATE, STOP_AFTER_RATE, actionCapability, actionGranted, classify, frameFilter, gate, isPlainObject, messageRouter, parseInbound, rateLimiter } from './protocol';
+import { ACTION_BURST, ACTION_RATE, BURST, MAX_AGENT, MAX_CAP, MAX_PANEL, MAX_PREPARED, RATE, STOP_AFTER_RATE, actionCapability, actionGranted, badText, classify, frameFilter, gate, isPlainObject, messageRouter, parseInbound, rateLimiter } from './protocol';
 
 const read = (id: number, cap = 'agents.read') => ({ agora: 1, type: 'read', id, cap });
 const take = (f: ReturnType<typeof frameFilter>, data: unknown) => f.take(() => data);
@@ -153,7 +153,7 @@ describe('actions (ADR-0114 Amendment B, B2)', () => {
     for (const bad of [
       open({ agent: undefined }), open({ agent: 3 }), open({ panel: null }), open({ id: -1 }), open({ extra: 1 }), focus({ agent: null }),
       focus({ panel: 'view' }), { agora: 1, type: 'open', id: 4, panel: 'view' }, { agora: 1, type: 'focus', id: 5 },
-      { agora: 1, type: 'prepare', id: 6, agent: 'a1', text: 'hi' }, { agora: 1, type: 'command', command: 'x' },
+      { agora: 1, type: 'command', command: 'x' },
     ]) expect(classify(bad), JSON.stringify(bad)).toBe('type');
   });
   it('a panel or agent id over its bound is too long (which stops the frame), at the bound it is read', () => {
@@ -167,6 +167,19 @@ describe('actions (ADR-0114 Amendment B, B2)', () => {
     expect(actionCapability({ type: 'focus', id: 1, agent: 'a' })).toBe('agent.focus');
     expect(actionGranted('pane.open', ['agents.read', 'pane.open'])).toBe(true);
     expect(actionGranted('agent.focus', ['agents.read', 'pane.open'])).toBe(false);
+  });
+  it('knows prepare with exactly its fields and bounds, and needs prompt.prepare', () => {
+    const prepare = (over: Record<string, unknown> = {}) => ({ agora: 1, type: 'prepare', id: 7, agent: 'a1', text: 'Please run the tests', ...over });
+    expect(parseInbound(prepare())).toEqual({ type: 'prepare', id: 7, agent: 'a1', text: 'Please run the tests' });
+    for (const bad of [prepare({ text: null }), prepare({ agent: null }), prepare({ extra: 1 }), { agora: 1, type: 'prepare', id: 7, agent: 'a1' }]) expect(classify(bad), JSON.stringify(bad)).toBe('type');
+    expect(classify(prepare({ text: 'x'.repeat(MAX_PREPARED + 1) }))).toBe('size');
+    expect(classify(prepare({ text: 'x'.repeat(MAX_PREPARED) }))).toMatchObject({ type: 'prepare' });
+    expect(actionCapability({ type: 'prepare', id: 1, agent: 'a', text: 't' })).toBe('prompt.prepare');
+  });
+  it('refuses text the window will not put in a box: empty, control, invisible or bidi characters, half a pair, a leading command sign', () => {
+    for (const ok of ['Run the tests', 'line one\nline two', 'a\tb', 'path a/b', 'ğüşıöç 😀', '  leading space']) expect(badText(ok), JSON.stringify(ok)).toBe(false);
+    for (const bad of ['', '   ', 'a\rb', 'a\u0007b', 'a\u200bb', 'a\u202eb', 'a\u2066b', 'a\ufeffb', 'a\ud800b', '/exit', '  /model x', 'a\u0085b', '!rm -rf build', ' # remember this']) expect(badText(bad), JSON.stringify(bad)).toBe(true);
+    expect(badText('Fix issue #12 and print "hi!"')).toBe(false);
   });
   it('allows one action a second with a burst of two', () => {
     const allow = rateLimiter(ACTION_RATE, ACTION_BURST);

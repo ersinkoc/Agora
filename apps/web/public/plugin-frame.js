@@ -9,6 +9,7 @@
 //   agora.file(name)                a blob: address, made in the frame, of one of the plugin's own images or fonts, or undefined
 //   agora.open(panel, agentId?)     (`pane.open`) a Promise: the window opened one of the plugin's panels beside its pane (Amendment B)
 //   agora.focus(agentId)            (`agent.focus`) a Promise: the window brought an agent to the front
+//   agora.prepare(agentId, text)    (`prompt.prepare`) a Promise: the text waits in a chat agent's box for the person to read and send
 //   agora.granted, agora.plugin, agora.panel, agora.scheme
 (function () {
   'use strict';
@@ -86,6 +87,11 @@
         if (typeof agentId !== 'string') return refuse('unavailable');
         if (agentId.length > 128) return refuse('too-long');
         return ask({ type: 'focus', agent: agentId });
+      },
+      prepare: function (agentId, text) {
+        if (typeof agentId !== 'string' || typeof text !== 'string') return refuse('unavailable');
+        if (agentId.length > 128 || text.length > 4096) return refuse('too-long');
+        return ask({ type: 'prepare', agent: agentId, text: text });
       },
       file: function (name) {
         var f = files.get(name);

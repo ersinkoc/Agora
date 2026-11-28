@@ -15,7 +15,7 @@ import { type PluginView, type ThemeFacts, knownAgents, project, projectChanges,
 import type { PluginHost } from '../layout/panels';
 import { pluginPanelId } from './package';
 import { ReloadNote } from './ReloadNote';
-import { type ActionError, type Inbound, type MessageRouter, type Outbound, ACTION_BURST, ACTION_RATE, MAX_WATCHES, actionCapability, actionGranted, frameFilter, gate, messageRouter, rateLimiter } from './protocol';
+import { type ActionError, type ActionMessage, type Inbound, type MessageRouter, type Outbound, ACTION_BURST, ACTION_RATE, MAX_WATCHES, actionCapability, actionGranted, badText, frameFilter, gate, messageRouter, rateLimiter } from './protocol';
 
 // One listener for every plugin frame of this window (protocol.ts `messageRouter`): a message is taken only from a frame's own window.
 let shared: MessageRouter | undefined;
@@ -115,7 +115,7 @@ export function PluginFrame({ plugin, panel, granted, view, dev, host }: { plugi
     };
     // An action (Amendment B): granted, in the person's turn, within its rate, the window not busy, a panel of its own or an agent its
     // view holds; then the window acts, and the turn is over (the frame is inert again, the focus is on the pane the window showed).
-    const act = (msg: Extract<Inbound, { type: 'open' | 'focus' }>) => {
+    const act = (msg: ActionMessage) => {
       const fail = (error: ActionError) => post({ agora: 1, type: 'result', id: msg.id, ok: false, error });
       if (!actionGranted(actionCapability(msg), granted)) return fail('not-granted');
       // Outside the person's turn nothing is counted, so a plugin's own timer cannot use up the rate its person's clicks need.
@@ -131,9 +131,13 @@ export function PluginFrame({ plugin, panel, granted, view, dev, host }: { plugi
         const tool = decl?.kind === 'tool';
         if (!decl || (tool ? msg.agent === null || !known.has(msg.agent) : msg.agent !== null)) return fail('unavailable');
         out = h.open(pluginPanelId(m.id, decl.id), tool && msg.agent !== null ? { agent: msg.agent } : undefined);
-      } else {
+      } else if (msg.type === 'focus') {
         if (!known.has(msg.agent)) return fail('unavailable');
         out = h.focus(msg.agent);
+      } else {
+        if (!known.has(msg.agent)) return fail('unavailable');
+        if (badText(msg.text)) return fail('bad-text');
+        out = h.prepare(msg.agent, msg.text, { name: m.name, dev });
       }
       if (out) return fail(out);
       // One gesture, one action.
@@ -204,7 +208,7 @@ export function PluginFrame({ plugin, panel, granted, view, dev, host }: { plugi
         return;
       }
       if (msg.type === 'unwatch') { watches.get(msg.id)?.close?.(); watches.delete(msg.id); return; }
-      if (msg.type === 'open' || msg.type === 'focus') { act(msg); return; }
+      if (msg.type === 'open' || msg.type === 'focus' || msg.type === 'prepare') { act(msg); return; }
       const g = gate(msg.cap, granted);
       if (!g.ok) { post({ agora: 1, type: 'result', id: msg.id, ok: false, error: g.error }); return; }
       if (msg.type === 'watch' && (watches.size >= MAX_WATCHES || watches.has(msg.id))) { post({ agora: 1, type: 'result', id: msg.id, ok: false, error: 'too-many' }); return; }
@@ -231,7 +235,7 @@ export function PluginFrame({ plugin, panel, granted, view, dev, host }: { plugi
       watches.clear();
       flushNow.current = () => {};
     };
-  }, [plugin, panel, granted, m, stopped]);
+  }, [plugin, panel, granted, m, stopped, dev]);
 
   // Every new view (the window's state moved) is compared with what each watch last sent.
   useEffect(() => { flushNow.current(); });

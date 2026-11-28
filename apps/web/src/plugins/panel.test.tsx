@@ -13,7 +13,9 @@ import type { AgentTileModel } from '../model';
 import type { AnswerGuard } from '../components/useAnswerGuard';
 import { BUILTIN_REGISTRY, type HostActions } from '../layout/builtinPanels';
 import { workspaceOf, type Workspace as WorkspaceState } from '../layout/engine';
-import type { PanelRegistry, PanelState } from '../layout/panels';
+import { type PanelDef, type PanelRegistry, type PanelState, type PluginHost, panelRegistry } from '../layout/panels';
+import type { Action } from '../layout/engine';
+import { drafts } from './drafts';
 import { LAYOUT_VERSION, type LayoutNode } from '../layout/tree';
 import { Workspace, panelName } from '../layout/Workspace';
 import { PluginFrame } from './PluginFrame';
@@ -272,7 +274,7 @@ describe('actions (ADR-0114 Amendment B)', () => {
     const r = await checkPackage(bundle(files, { manifest: baseManifest(files, { capabilities: caps, panels }) }), '0.3.39');
     if (!r.ok) throw new Error(r.code);
     const calls: unknown[][] = [];
-    const host = { open: (...a: unknown[]) => { calls.push(['open', ...a]); return undefined; }, focus: (...a: unknown[]) => { calls.push(['focus', ...a]); return undefined; } };
+    const host = { open: (...a: unknown[]) => { calls.push(['open', ...a]); return undefined; }, focus: (...a: unknown[]) => { calls.push(['focus', ...a]); return undefined; }, prepare: (...a: unknown[]) => { calls.push(['prepare', ...a]); return undefined; } };
     const view = viewOf({ pane: 'p1', kind: opts.kind ?? 'global', ...(opts.bound ? { agent: opts.bound } : {}), fleet: agents, boards: [], now: 0 });
     act(() => root.render(<PluginFrame plugin={r.plugin} panel={r.plugin.manifest.panels[0]!} granted={granted as never} view={view} dev host={host} />));
     const frame = hostEl().querySelector('iframe') as HTMLIFrameElement;
@@ -340,6 +342,16 @@ describe('actions (ADR-0114 Amendment B)', () => {
     expect(f.calls).toEqual([['open', 'plugin.demo.tool', { agent: 'a1' }]]);
   });
 
+  it('prepares text only for an agent its view holds, refuses bad text before the window acts, and names itself to the box', async () => {
+    const f = await frameFor(['agents.read', 'prompt.prepare'], ['agents.read', 'prompt.prepare']);
+    f.use();
+    expect(f.send({ type: 'prepare', agent: 'nobody', text: 'hi' })).toMatchObject({ ok: false, error: 'unavailable' });
+    for (const text of ['/exit', 'a\u202eb', '', 'x\ry']) expect(f.send({ type: 'prepare', agent: 'a1', text }), JSON.stringify(text)).toMatchObject({ ok: false, error: 'bad-text' });
+    expect(f.calls).toEqual([]);
+    expect(f.send({ type: 'prepare', agent: 'a1', text: 'Run the tests' })).toMatchObject({ ok: true, data: null });
+    expect(f.calls).toEqual([['prepare', 'a1', 'Run the tests', { name: 'Demo', dev: true }]]);
+  });
+
   it('answers not-granted for an action not allowed, and busy while a dialog of the window is open', async () => {
     const f = await frameFor(['agents.read', 'pane.open', 'agent.focus'], ['agents.read', 'pane.open']);
     f.use();
@@ -354,5 +366,43 @@ describe('actions (ADR-0114 Amendment B)', () => {
       expect(f.calls).toEqual([]);
     } finally { Element.prototype.getClientRects = rects; dialog.remove(); }
     expect(f.send({ type: 'open', panel: 'side', agent: null })).toMatchObject({ ok: true });
+  });
+});
+
+describe('the window\'s side of a prepared prompt (Workspace)', () => {
+  // A plugin panel that only hands its host out, in a window whose fleet has a chat agent, a terminal agent and an ended chat agent.
+  function hostIn(opts: { canSend: boolean }) {
+    let got: PluginHost | undefined;
+    const def: PanelDef = { id: 'plugin.demo.main', label: 'plugin-panel', kind: 'global', binds: 'nothing', streams: false, lone: false, plugin: { name: 'Demo', dev: false }, render: (ctx) => { got = ctx.pluginHost; return <p />; } };
+    const reg = panelRegistry<PanelDef>([...BUILTIN_REGISTRY.ids.map((id) => BUILTIN_REGISTRY.get(id) as PanelDef), def]);
+    const people = [{ ...agent('n/chat', 'chat'), terminal: false }, { ...agent('n/term', 'term'), terminal: true }, { ...agent('n/ended', 'ended'), terminal: false, closed: true }];
+    const dispatched: Action[] = [];
+    const acts = opts.canSend ? { ...actions, sendPrompt: async () => true } : actions;
+    act(() => root.render(<div style={{ position: 'relative', width: 800, height: 600 }}>
+      <Workspace ws={ws(pane('p1', 'plugin.demo.main'))} dispatch={(a) => dispatched.push(a)} fleet={people} bindings={{ attention: new Map() }} narrow={false} panels={reg} state={state} sources={{}} actions={acts as never}
+        terminalFor={() => ({ connect: () => ({ sendInput() {}, resize() {}, close() {} }) })} welcome={<p />} />
+    </div>));
+    return { host: got as PluginHost, dispatched };
+  }
+  const plugin = { name: 'Demo', dev: false };
+
+  it('only a chat agent this window may type to, and only into an empty box; then its pane forward and the text waiting for it', () => {
+    const { host: h, dispatched } = hostIn({ canSend: true });
+    expect(h.prepare('n/term', 'x', plugin)).toBe('unavailable');
+    expect(h.prepare('n/ended', 'x', plugin)).toBe('unavailable');
+    expect(h.prepare('nobody', 'x', plugin)).toBe('unavailable');
+    const off = drafts.register('n/chat', () => 'the person\'s own words');
+    expect(h.prepare('n/chat', 'x', plugin)).toBe('busy');
+    off();
+    expect(dispatched).toEqual([]);
+    expect(h.prepare('n/chat', 'Run the tests', plugin)).toBeUndefined();
+    expect(dispatched).toEqual([{ type: 'split', pane: 'p1', direction: 'row', panel: 'agent', bind: { agent: 'n/chat' } }]);
+    expect(drafts.take('n/chat')).toMatchObject({ text: 'Run the tests', plugin });
+  });
+
+  it('a window that cannot type (a viewer\'s) prepares nothing', () => {
+    const { host: h } = hostIn({ canSend: false });
+    expect(h.prepare('n/chat', 'x', plugin)).toBe('unavailable');
+    expect(drafts.take('n/chat')).toBeUndefined();
   });
 });

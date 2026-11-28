@@ -16,6 +16,7 @@ import { Note } from './Note';
 import { SAFE, safeAddress } from '../plugins/safe';
 import { PANEL_INFO, type PanelActions, type PanelContext, type PanelDef, type PanelInfo, type PanelRegistry, type PanelSources, type PanelState, type PluginHost } from './panels';
 import { type Plan, planFocus, planOpen } from '../plugins/actions';
+import { drafts } from '../plugins/drafts';
 import type { TerminalSource } from '../terminal/source';
 import { visible as visibleText } from '../net/hidden';
 
@@ -60,16 +61,8 @@ const isPluginPanel = (panel: string) => panel.startsWith('plugin.');
 const missingNote = (panel: string) =>
   (isPluginPanel(panel) ? t(SAFE ? 'layout-panel-plugin-safe' : 'layout-panel-plugin-missing') : t('layout-panel-unknown', { id: panel }));
 
-// The "plugin" marker the window draws beside a plugin panel's name, in its pane bar and its tab (ADR-0114 decision 4): the window's own
-// words, which no plugin can reach and no theme can restyle (the ADR-0113 floor, app.css `.plugin-mark`); "development" too for a plugin
-// loaded from a local file.
-export function PluginMark({ dev }: { dev: boolean }) {
-  return (
-    <span className="plugin-mark" data-plugin-mark="" title={dev ? `${t('plugin-marker')} · ${t('plugin-development')}` : t('plugin-marker')}>
-      <Icon name="puzzle" className="size-3" />{t('plugin-marker')}{dev && <>{' '}<span className="plugin-mark__dev">{t('plugin-development')}</span></>}
-    </span>
-  );
-}
+export { PluginMark } from '../plugins/PluginMark';
+import { PluginMark } from '../plugins/PluginMark';
 export const panelLabel = (panel: string) => panelName(PANEL_INFO, panel);
 
 export interface WorkspaceProps {
@@ -257,8 +250,8 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
   // dispatched, and the pane they showed takes the keyboard: the pane itself, never a terminal, a message box or a field inside it, so
   // keys the person was still typing into the plugin go nowhere that types. The layout change restarts every request card's dwell
   // (Console's `Arrangement`, T44).
-  const latest = useRef({ ws, narrow });
-  latest.current = { ws, narrow };
+  const latest = useRef({ ws, narrow, byId, canSend: !!actions.sendPrompt });
+  latest.current = { ws, narrow, byId, canSend: !!actions.sendPrompt };
   const pendingFocus = useRef<string | undefined>(undefined);
   const focusPending = () => {
     const id = pendingFocus.current;
@@ -282,6 +275,17 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
   const pluginHostOf = (p: Pane): PluginHost => Object.freeze({
     open: (panel: string, bind: Pane['bind']) => take(planOpen(latest.current.ws, latest.current.narrow, p.id, panel, bind)),
     focus: (agent: string) => take(planFocus(latest.current.ws, latest.current.narrow, p.id, agent)),
+    // B5: a structured agent with a box this window may type in (not a terminal, not ended, not a viewer's window), an empty box, then
+    // the agent's pane forward and the text waiting for its box (which shows it, marked, and never sends it by itself).
+    prepare: (agent: string, text: string, plugin: { name: string; dev: boolean }) => {
+      const a = latest.current.byId.get(agent);
+      if (!a || a.terminal !== false || a.closed || !latest.current.canSend) return 'unavailable';
+      if (drafts.holdsText(agent)) return 'busy';
+      const out = take(planFocus(latest.current.ws, latest.current.narrow, p.id, agent));
+      if (out) return out;
+      drafts.put(agent, text, plugin);
+      return undefined;
+    },
   });
 
   // What a pane's panel is given: its pane, its binding (for a panel bound to an agent), the window's read-only state and its actions,

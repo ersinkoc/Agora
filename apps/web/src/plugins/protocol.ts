@@ -7,10 +7,11 @@
 //   unwatch { id }
 //   open    { id, panel, agent }  open one of its own panels beside its pane (`pane.open`); `agent` an agent id or null (Amendment B)
 //   focus   { id, agent }         bring an agent the person can see to the front (`agent.focus`)
+//   prepare { id, agent, text }   write a message into a chat agent's box, for the person to read and send (`prompt.prepare`)
 // Window → frame:
 //   load    { plugin, panel, granted, entry, scheme, lang, dir, files }   the checked files (once, in answer to `boot`)
 //   result  { id, ok: true, data } | { id, ok: false, error }   error: not-granted | unknown-capability | unavailable | too-many
-//                                                               an action's: not-granted | no-gesture | busy | unavailable | no-room | too-fast
+//                                                               an action's: not-granted | no-gesture | busy | unavailable | no-room | too-fast | bad-text
 //                                                               (`data` is null for an action taken)
 //   update  { id, data }
 //
@@ -18,6 +19,7 @@
 // second (with a burst of BURST), only a plain object of a known type with exactly its fields, a capability name at most MAX_CAP long.
 // Anything else is ignored and counted, without serialising or walking it, and stops the frame (STOP_AFTER_RATE).
 import { type ActionCapability, type Capability, type ReadCapability, isReadCapability } from './capabilities';
+import { hasHidden } from '../net/hidden';
 
 export const PROTOCOL_VERSION = 1;
 export const RATE = 20;
@@ -29,6 +31,8 @@ export const ACTION_BURST = 2;
 /** The longest panel id and agent id an action may name (B2); longer is `size`, which stops the frame (the loader refuses first). */
 export const MAX_PANEL = 40;
 export const MAX_AGENT = 128;
+/** The longest message a plugin may prepare (B2). */
+export const MAX_PREPARED = 4096;
 /** A frame is stopped at its first malformed or oversized message (of no known type or shape, or a field over its bound): reading a
  *  message costs the window as much as the frame put in it (bounded only by memory), and the window's own loader never sends such a
  *  message, so a working plugin is never stopped. Well-formed messages over the rate are not read and only dropped, until this many,
@@ -41,11 +45,12 @@ export type Inbound =
   | { type: 'watch'; id: number; cap: string }
   | { type: 'unwatch'; id: number }
   | { type: 'open'; id: number; panel: string; agent: string | null }
-  | { type: 'focus'; id: number; agent: string };
+  | { type: 'focus'; id: number; agent: string }
+  | { type: 'prepare'; id: number; agent: string; text: string };
 export type ReadError = 'not-granted' | 'unknown-capability' | 'unavailable' | 'too-many';
 /** Why an action was not taken (B2): not allowed; not during the person's turn with this frame; the window is busy with a decision; no
  *  such panel or an agent this plugin cannot show (an unknown id and a hidden one answer the same); the layout is full; over the rate. */
-export type ActionError = 'not-granted' | 'no-gesture' | 'busy' | 'unavailable' | 'no-room' | 'too-fast';
+export type ActionError = 'not-granted' | 'no-gesture' | 'busy' | 'unavailable' | 'no-room' | 'too-fast' | 'bad-text';
 export type Outbound =
   | { agora: 1; type: 'load'; plugin: { id: string; name: string; version: string }; panel: string; granted: readonly Capability[]; entry: string; scheme: 'dark' | 'light'; lang: string; dir: 'ltr' | 'rtl'; files: { name: string; type: string; bytes: Uint8Array }[] }
   | { agora: 1; type: 'result'; id: number; ok: true; data: unknown }
@@ -103,6 +108,9 @@ export function classify(data: unknown): Inbound | 'type' | 'size' {
     case 'focus':
       if (keys !== 'agent,agora,id,type' || !isId(data.id) || typeof data.agent !== 'string') return 'type';
       return data.agent.length > MAX_AGENT ? 'size' : { type: 'focus', id: data.id, agent: data.agent };
+    case 'prepare':
+      if (keys !== 'agent,agora,id,text,type' || !isId(data.id) || typeof data.agent !== 'string' || typeof data.text !== 'string') return 'type';
+      return data.agent.length > MAX_AGENT || data.text.length > MAX_PREPARED ? 'size' : { type: 'prepare', id: data.id, agent: data.agent, text: data.text };
     default: return 'type';
   }
 }
@@ -135,7 +143,23 @@ export function gate(cap: string, granted: readonly Capability[]): { ok: true; c
 }
 
 /** The capability an action message needs (B1). */
-export const actionCapability = (m: Extract<Inbound, { type: 'open' | 'focus' }>): ActionCapability => (m.type === 'open' ? 'pane.open' : 'agent.focus');
+export type ActionMessage = Extract<Inbound, { type: 'open' | 'focus' | 'prepare' }>;
+export const actionCapability = (m: ActionMessage): ActionCapability => (m.type === 'open' ? 'pane.open' : m.type === 'focus' ? 'agent.focus' : 'prompt.prepare');
+
+/** Text the window will not put in a message box (B5, `bad-text`): nothing at all, a control character other than a new line or a tab
+ *  (a carriage return included), an invisible or direction-changing character (zero-width, bidi overrides and isolates: the one list of
+ *  hidden characters), half of a surrogate pair, or a leading command sign. The person sees exactly what would be sent.
+ *
+ *  The command signs: ACP defines only slash commands (`/name`, which can switch a mode or end the agent: `/exit`), and the window's own
+ *  composer acts on `/exit` and `/quit`. A chat adapter that wraps a tool made for a terminal may still honour that tool's other prefixes
+ *  (in Claude Code `!` runs a shell command and `#` writes to memory), and the window cannot know which adapter does. So a leading `!` and
+ *  `#` are refused as well: a plugin loses little (it can start its text with a word), and a prefix never turns a prepared prompt into a
+ *  command. */
+export const COMMAND_SIGNS = ['/', '!', '#'] as const;
+export function badText(text: string): boolean {
+  const head = text.trimStart();
+  return text.trim() === '' || hasHidden(text) || /\p{Cs}/u.test(text) || COMMAND_SIGNS.some((c) => head.startsWith(c));
+}
 /** Whether the person allowed this action capability. */
 export const actionGranted = (cap: ActionCapability, granted: readonly Capability[]): boolean => granted.includes(cap);
 

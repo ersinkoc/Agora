@@ -37,6 +37,7 @@ pub const CAPABILITIES: &[&str] = &[
     "pane.context",
     "pane.open",
     "agent.focus",
+    "prompt.prepare",
 ];
 
 /// Why a package was refused: the window's codes (`PackageError` in `package.ts`), worded by `plugin-error-*` (window) and
