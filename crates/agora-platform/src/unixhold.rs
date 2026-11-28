@@ -532,9 +532,15 @@ pub(crate) fn peer_of(sock: RawFd) -> io::Result<crate::Peer> {
         cvt(unsafe { libc::getpeereid(sock, &mut uid, &mut gid) })?;
         let mut pid: libc::pid_t = 0;
         let mut len = std::mem::size_of::<libc::pid_t>() as libc::socklen_t;
-        // SAFETY: a valid out buffer and its length. SOL_LOCAL is 0 and LOCAL_PEERPID 2 on macOS.
+        // SAFETY: a valid out buffer and its length.
         cvt(unsafe {
-            libc::getsockopt(sock, 0, 2, (&mut pid as *mut libc::pid_t).cast(), &mut len)
+            libc::getsockopt(
+                sock,
+                libc::SOL_LOCAL,
+                libc::LOCAL_PEERPID,
+                (&mut pid as *mut libc::pid_t).cast(),
+                &mut len,
+            )
         })?;
         // SAFETY: plain system call.
         let mine = unsafe { libc::geteuid() };

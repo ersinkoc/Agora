@@ -1257,7 +1257,8 @@ pub(crate) fn trusted_as_this_user(theirs: &TokenFacts, mine: &TokenFacts) -> bo
 /// The [`TokenFacts`] of `process` (a handle with PROCESS_QUERY_LIMITED_INFORMATION, or this process's pseudo handle).
 fn token_facts_of(process: HANDLE) -> io::Result<TokenFacts> {
     use windows_sys::Win32::Security::{
-        GetSidSubAuthority, GetSidSubAuthorityCount, IsTokenRestricted, TokenIsAppContainer,
+        GetSidSubAuthority, GetSidSubAuthorityCount, TokenIsAppContainer, TokenRestrictedSids,
+        TOKEN_GROUPS,
     };
     let mut token: HANDLE = null_mut();
     // SAFETY: a process handle as above and an out pointer.
@@ -1266,8 +1267,28 @@ fn token_facts_of(process: HANDLE) -> io::Result<TokenFacts> {
     }
     let token = Token(token);
     let user = token_user_sid_text(token.0)?;
-    // SAFETY: a token with TOKEN_QUERY.
-    let restricted = unsafe { IsTokenRestricted(token.0) } != 0;
+    // Restricted: the token has restricting SIDs. Read as a list, so a query that fails is an error (the process does not pass),
+    // where `IsTokenRestricted` would answer "not restricted".
+    let mut needed = 0u32;
+    // SAFETY: the documented size query.
+    unsafe { GetTokenInformation(token.0, TokenRestrictedSids, null_mut(), 0, &mut needed) };
+    let bytes = (needed as usize).max(std::mem::size_of::<TOKEN_GROUPS>());
+    let mut groups = vec![0u64; bytes.div_ceil(8)];
+    // SAFETY: `groups` is at least `needed` bytes, pointer-aligned.
+    if unsafe {
+        GetTokenInformation(
+            token.0,
+            TokenRestrictedSids,
+            groups.as_mut_ptr().cast(),
+            (groups.len() * 8) as u32,
+            &mut needed,
+        )
+    } == 0
+    {
+        return Err(last_error());
+    }
+    // SAFETY: GetTokenInformation(TokenRestrictedSids) wrote a TOKEN_GROUPS at the start of `groups`.
+    let restricted = unsafe { (*(groups.as_ptr().cast::<TOKEN_GROUPS>())).GroupCount } != 0;
     let mut container = 0u32;
     let mut got = 0u32;
     // SAFETY: a u32 out-buffer of the size given (TokenIsAppContainer answers a DWORD).

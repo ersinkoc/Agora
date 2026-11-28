@@ -747,7 +747,9 @@ pub fn connect(path: &Path) -> io::Result<Stream> {
     let name = pipe_name(path);
     let end = std::time::Instant::now() + CONNECT_BUSY_LIMIT;
     loop {
-        // SAFETY: valid NUL-terminated name; no attributes or template.
+        // SAFETY: valid NUL-terminated name; no attributes or template. The server may only identify this process, never act as it:
+        // a pipe's server can otherwise impersonate its client, and one that squats a name (T79) with the privilege to impersonate
+        // would act as the node.
         let h = unsafe {
             CreateFileW(
                 name.as_ptr(),
@@ -755,7 +757,9 @@ pub fn connect(path: &Path) -> io::Result<Stream> {
                 0,
                 null(),
                 OPEN_EXISTING,
-                FILE_FLAG_OVERLAPPED,
+                FILE_FLAG_OVERLAPPED
+                    | windows_sys::Win32::Storage::FileSystem::SECURITY_SQOS_PRESENT
+                    | windows_sys::Win32::Storage::FileSystem::SECURITY_IDENTIFICATION,
                 null_mut(),
             )
         };
