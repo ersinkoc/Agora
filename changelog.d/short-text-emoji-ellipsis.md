@@ -1,1 +1,0 @@
-- A task title, agent name or model shortened to fit now always ends in "…", also when it is made only of emoji (ADR-0095).

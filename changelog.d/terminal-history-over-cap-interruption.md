@@ -1,1 +1,0 @@
-- Terminal history replay no longer attaches stale scrollback after an oversized replay is interrupted by another frame (ADR-0100).

@@ -6,6 +6,21 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.45
+
+- A plugin you allow can write a message into a chat agent's box for you to read and send (`prompt.prepare`). It goes only into an empty box, marked with the plugin's name and a Clear button. Send waits until you put the keyboard in the box yourself. For an agent that acts without asking, the first Send asks once more. A plugin can never send a message itself, prepare a command (a leading `/`, `!` or `#`), or hide characters in the text. A text longer than the box must be scrolled to its end before it can go (ADR-0114 Amendment B).
+- On Windows, agents now keep running when their node stops or is updated, as on Linux and macOS: the node starts them through the
+  background holder, and the next node takes them up with what they wrote meanwhile. A planned stop still ends the Windows node
+  outright, so the usage it was still counting for a kept agent's last turn is lost (ADR-0079, ADR-0093).
+- Plugins can act on the layout, if you allow it: open one of their own panels beside their pane (`pane.open`) and bring an agent to the front (`agent.focus`). An action is taken only right after you click or type in the plugin's pane, one per click, never while a dialog or a request has the window. The keyboard then goes to the pane it showed, never into a terminal or a message box (ADR-0114 Amendment B).
+- A shared MCP server at a URL whose headers need a secret can now be given to agents through the node's bridge, to the HTTPS origins a machine lists in `share.secret_urls`; the secret never reaches a file the agent reads.
+- A reply to a message from an agent on another machine keeps its link to that message: the original sender sees which of its messages was answered.
+- A terminal agent whose kind declares `[hooks]` can report its own state to its node (`agora agent report`), applied at once and corrected by its screen; the node's policy line `agents.self_report = off` turns it off.
+- Agent manifests can find rows on the screen with `[[anchor]]` and read regions relative to them (`below`, `above`, `between`), so a rule can look inside a prompt box or just above it (`min_engine = 9`); `agora agent explain` says when an anchor is not on the screen.
+- A machine's small firmware boot partition (`/boot/efi`) no longer shows as a disk running low.
+- A task title, agent name or model shortened to fit now always ends in "…", also when it is made only of emoji (ADR-0095).
+- Terminal history replay no longer attaches stale scrollback after an oversized replay is interrupted by another frame (ADR-0100).
+
 ## 0.3.44
 
 - Pairing now works when the hub is started with a `--name` that ends in a dot (ADR-0065).

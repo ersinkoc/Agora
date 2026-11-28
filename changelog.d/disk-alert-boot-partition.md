@@ -1,1 +1,0 @@
-- A machine's small firmware boot partition (`/boot/efi`) no longer shows as a disk running low.

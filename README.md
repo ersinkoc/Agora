@@ -139,7 +139,7 @@ with its `.sha256` and `.sig`, check both against the [release verification key]
 and save the key as `~/.agora/release-key`. On a machine already set up they offer to start Agora at login
 (`agora service install`); on a new one `agora` asks that on its first run. They never stop or restart a running Agora. Options:
 `--version X.Y.Z`, `--dir DIR`, `--no-modify-path`, `--service`, `--no-service` (`-Version`, `-Dir`, ... in PowerShell). To pass
-them through a pipe: `curl -fsSL .../install.sh | sh -s -- --version 0.3.44`.
+them through a pipe: `curl -fsSL .../install.sh | sh -s -- --version 0.3.45`.
 
 By hand: releases include the web app. Choose the binary for Linux (x64 or ARM64), macOS (Intel or Apple Silicon),
 or Windows (x64), and download its `.sha256` and `.sig` files. Save the repository's

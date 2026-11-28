@@ -1,1 +1,0 @@
-- Agent manifests can find rows on the screen with `[[anchor]]` and read regions relative to them (`below`, `above`, `between`), so a rule can look inside a prompt box or just above it (`min_engine = 9`); `agora agent explain` says when an anchor is not on the screen.
