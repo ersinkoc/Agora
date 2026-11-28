@@ -111,10 +111,30 @@ next frame's.
 - **Where:** `agora_node::holder` (`HolderHub`, `HolderSession`), `Supervisor::launch_held`, `Supervisor::adopt_held`, and
   `agora_platform::held_pty` (the terminal of a held agent as a `Pty`). Unix and Windows (`agora_platform::HOLDER_BUILT`); elsewhere
   nothing here runs and the node runs its agents itself.
-- **Windows, a known limit (M2.6):** a planned stop ends the node outright there (`agora down` uses `TerminateProcess`; no clean stop
-  on Windows, ADR-0104 O2), so what the node still held of a kept agent's last turn is lost at every `agora down`, and so at every
-  update restart: the usage it was still gathering first. The agent keeps running and the next node takes it up. A stop request the
-  node can hear on Windows is the next step (`docs/backlog/follow-ups.md`).
+- **Stopping on Windows (M2.6):** a supervisor, a node and the holder hear a stop request there as they hear `SIGTERM` on Unix, so a
+  planned stop is the clean stop of ADR-0104 O2 on every system. The request is an event named for the process: `Local\agora-stop-<pid>`,
+  in this logon session's namespace, manual-reset, made once per process by `agora_platform::catch_stop_requests` with the owner-only
+  descriptor of the holder's pipe (`D:P(A;;GA;;;OW)(A;;GA;;;SY)`: the owner and SYSTEM). `terminate_process` sets it when the process
+  has one and ends the process with `TerminateProcess` when it has none. A thread waits on it, then sets `stop_requested` and passes
+  the request on to the process `forward_stop_to` names (the supervisor's node), and `end_as_stopped` ends with code 1, what
+  `TerminateProcess` gave, so a supervisor that was not asked itself starts its node again as it does after `SIGTERM` on Unix.
+  `wait_unreaped` waits on the child's handle, so the pid a request is passed on to stays that child's.
+  - A confined agent's token is restricted to its own SID, `Everyone`, `Users` and the logon SID, never this user, so it cannot set the
+    event. The namespace lets it make one of that name before the process does; that event is labelled Low (an object a Low process
+    makes is, and it cannot raise it), and `terminate_process` never sets an event labelled below Medium, or one whose label it cannot
+    read: it ends that process outright, as before. A process that cannot make its event, for any reason (the name taken by an event, a
+    mutex or anything else, or an event it may not open), is not stopped from starting; it catches no request and is ended outright.
+  - Tested: a process that catches requests is asked and ends by itself (`windows::stop_request_tests`); with a real confined token a
+    thread can neither open a stop event to set it nor have one set for it: the event it makes under another process's name is refused
+    for its Low label (the owner's own passes the same check), and a mutex or an event only it may open under such a name leaves that
+    process starting and the asker ending it outright (`winconfine::stop_event_tests`);
+    `wait_unreaped` lasts as long as the child (`wait_unreaped.rs`); `agora down` keeps the usage the node was still gathering, and
+    `agora down --agents` lets the holder end its agents and remove its file (`front_door.rs`, `hold_node.rs`).
+  - Limits, plainly: a process of this user that is not confined can set the event, as it can end the process with `TerminateProcess`
+    anyway; one that makes the event first under another process's name makes `agora down` wait its 10 s and report the stop failed.
+    A confined agent can still take names ahead of processes that do not exist yet, which turns their stops back into kills (what every
+    stop on Windows was before). `agora down` run from another logon session (an SSH session) finds no `Local\` event there and ends
+    the process outright.
 - **Waiting:** a start that needs the holder holds the supervisor while it connects (`Busy` for at most 1 s) and while a holder it
   started comes up (at most 3 s); when it cannot be had the node does not try again for 30 seconds. The supervision tick reads the
   holder's identity without waiting for a start.
@@ -342,8 +362,7 @@ wants to write that cannot fit one frame fails that write on the node's side, be
   whole process group), and with `AbandonProcessGroup` false kills what is left of the job's process group once the job died, which is
   after its node. Either way the node gets one request. An adapter that really ended just before the stop, whose end the loop had not taken, is let go like the others and its end is
   not recorded (the stop cannot act on it): the next node finds it ended in the holder, does not take it up, the holder lets it go, and
-  the ledger offers it for Resume (#1119). Windows ends the node with
-  `TerminateProcess` and has no clean stop.
+  the ledger offers it for Resume (#1119). Windows stops the same way, through the node's stop event ("Stopping on Windows" above).
   An agent the node does not take up (unknown to the ledger, another holder, ended, its folder gone, no session recorded) is ended through the holder.
 - **Rebuilding what waited on the person (decision 3):** the `seen` lines are read once (`agora_adapters::host::replay`, which also gives the newest
   reports above; `pending_approvals` is its requests), which keeps an `approval/request` unless a later

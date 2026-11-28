@@ -509,6 +509,67 @@ fn has_explicit_low_label(path: &Path) -> bool {
     found
 }
 
+/// Whether the kernel object behind `handle` (opened with `READ_CONTROL`) carries a mandatory label below Medium: what Windows gives
+/// an object a Low process (a confined agent) creates, and what such a process cannot raise. `true` too when the label cannot be read, so
+/// a caller that trusts only an object of this user's level trusts nothing it could not check. M2.6: a stop event a confined agent made
+/// under another process's name is refused this way (`windows::request_stop`).
+pub(crate) fn kernel_object_labelled_below_medium(handle: HANDLE) -> bool {
+    use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_KERNEL_OBJECT};
+    use windows_sys::Win32::Security::{GetSidSubAuthority, GetSidSubAuthorityCount};
+    let (mut sacl, mut descriptor) = (null_mut::<ACL>(), null_mut());
+    // SAFETY: a live handle; out pointers freed below.
+    let err = unsafe {
+        GetSecurityInfo(
+            handle,
+            SE_KERNEL_OBJECT,
+            LABEL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            &mut sacl,
+            &mut descriptor,
+        )
+    };
+    let mut below = err != 0;
+    if err == 0 && !sacl.is_null() {
+        // SAFETY: a valid ACL from the call above.
+        let count = unsafe { (*sacl).AceCount };
+        for i in 0..u32::from(count) {
+            let mut ace = null_mut();
+            // SAFETY: index within AceCount.
+            if unsafe { GetAce(sacl, i, &mut ace) } == 0 {
+                below = true;
+                continue;
+            }
+            // SAFETY: every ACE starts with an ACE_HEADER; a mandatory label ACE (type 0x11) has the ACCESS_ALLOWED_ACE layout.
+            let header = unsafe { &*(ace.cast::<ACE_HEADER>()) };
+            if header.AceType != 0x11 {
+                continue;
+            }
+            // SAFETY: as above.
+            let label = unsafe { &*(ace.cast::<ACCESS_ALLOWED_ACE>()) };
+            let sid: PSID = (&label.SidStart as *const u32).cast_mut().cast();
+            // SAFETY: a valid SID; its last sub-authority is the integrity level (0x2000 Medium).
+            let rid = unsafe {
+                let n = *GetSidSubAuthorityCount(sid);
+                if n == 0 {
+                    0
+                } else {
+                    *GetSidSubAuthority(sid, u32::from(n) - 1)
+                }
+            };
+            if rid < 0x2000 {
+                below = true;
+            }
+        }
+    }
+    if !descriptor.is_null() {
+        // SAFETY: allocated by GetSecurityInfo.
+        unsafe { LocalFree(descriptor) };
+    }
+    below
+}
+
 /// Removes the explicit Low labels below `root` one object at a time (`SetFileSecurityW`, no walk of its own). Called after the folder's
 /// own label is gone: anything a Low agent created where no label was inherited got an explicit one, which taking back the folder's label
 /// does not reach, and which would leave it writable to later Low processes.
@@ -2454,5 +2515,147 @@ mod holder_trust_tests {
         // This process passes on its own handle.
         // SAFETY: the pseudo handle of this process needs no closing.
         assert!(handle_runs_as_this_user(unsafe { GetCurrentProcess() }));
+    }
+}
+
+/// M2.6: the stop event of a process on Windows (`windows::make_stop_event`) is out of a confined agent's reach. The agent's token is
+/// the real one ([`restricted_token`], as confinement makes it), worn by a thread of this test.
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod stop_event_tests {
+    use super::*;
+    use windows_sys::Win32::Security::{
+        DuplicateTokenEx, RevertToSelf, SecurityImpersonation, TokenImpersonation,
+        SECURITY_ATTRIBUTES, TOKEN_IMPERSONATE,
+    };
+    use windows_sys::Win32::System::Threading::SetThreadToken;
+
+    /// Runs `f` on a new thread that wears `token`.
+    fn wearing<T: Send + 'static>(token: &Token, f: impl FnOnce() -> T + Send + 'static) -> T {
+        let mut imp: HANDLE = null_mut();
+        // SAFETY: a token handle with full access (made by CreateRestrictedToken) and an out pointer.
+        assert!(
+            unsafe {
+                DuplicateTokenEx(
+                    token.0,
+                    TOKEN_IMPERSONATE | TOKEN_QUERY,
+                    null(),
+                    SecurityImpersonation,
+                    TokenImpersonation,
+                    &mut imp,
+                )
+            } != 0
+        );
+        let imp = Token(imp);
+        let raw = imp.0 as usize;
+        let out = std::thread::spawn(move || {
+            // SAFETY: an impersonation token that outlives this thread (joined below), set on this thread only.
+            assert!(unsafe { SetThreadToken(null(), raw as HANDLE) } != 0);
+            let out = f();
+            // SAFETY: undoes the impersonation of this thread.
+            unsafe { RevertToSelf() };
+            out
+        })
+        .join()
+        .unwrap();
+        drop(imp);
+        out
+    }
+
+    #[test]
+    fn a_confined_agent_cannot_set_a_stop_event_and_one_it_makes_is_never_used() {
+        // Pids that no process has here (pids are multiples of four).
+        let pid = 0x7ff0_0001 | (random_numbers().unwrap()[0] & 0xff00);
+        let other = pid + 2;
+        let event = crate::windows::make_stop_event(pid).unwrap();
+        let agent = Sid::from_string(&random_sid_string().unwrap()).unwrap();
+        let token = restricted_token(&agent).unwrap();
+        let (mutex_pid, locked_pid) = (pid + 4, pid + 6);
+        let agent_text = sid_text(agent.0).unwrap();
+        let (set, opened, made, hostile) = wearing(&token, move || {
+            use std::os::windows::io::IntoRawHandle;
+            use windows_sys::Win32::System::Threading::{
+                CreateMutexW, OpenEventW, EVENT_MODIFY_STATE,
+            };
+            let name = |p: u32| wide(std::ffi::OsStr::new(&format!(r"Local\agora-stop-{p}")));
+            // The call an agent would make itself, without the label check `request_stop` adds.
+            // SAFETY: a NUL-terminated name; a handle, if any, is closed right after.
+            let opened = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, name(pid).as_ptr()) };
+            let opened_any = !opened.is_null();
+            if opened_any {
+                // SAFETY: as above.
+                unsafe { CloseHandle(opened) };
+            }
+            // Two names taken in ways the real process cannot open: a mutex, and an event only the agent may use.
+            // SAFETY: default security, a NUL-terminated name; the handle is kept until the test closes it.
+            let mutex = unsafe { CreateMutexW(null(), 0, name(mutex_pid).as_ptr()) } as usize;
+            let locked_sd =
+                crate::windows::descriptor_for_test(&format!("D:P(A;;GA;;;{agent_text})"));
+            let attrs = SECURITY_ATTRIBUTES {
+                nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: locked_sd.ptr(),
+                bInheritHandle: 0,
+            };
+            // SAFETY: valid attributes whose descriptor outlives the call, a NUL-terminated name.
+            let locked = unsafe {
+                windows_sys::Win32::System::Threading::CreateEventW(
+                    &attrs,
+                    1,
+                    0,
+                    name(locked_pid).as_ptr(),
+                )
+            } as usize;
+            (
+                crate::windows::request_stop(pid),
+                opened_any,
+                crate::windows::make_stop_event(other).map(|h| h.into_raw_handle() as usize),
+                [mutex, locked],
+            )
+        });
+        assert!(!set, "a confined agent set a stop event");
+        assert!(!opened, "a confined agent opened a stop event to set it");
+        assert!(
+            hostile.iter().all(|h| *h != 0),
+            "the agent could not take the names"
+        );
+        for p in [mutex_pid, locked_pid] {
+            // The real process cannot make its event then (and starts all the same, catching nothing); the asker ends it outright.
+            assert!(crate::windows::make_stop_event(p).is_err());
+            assert!(!crate::windows::request_stop(p));
+        }
+        for h in hostile {
+            // SAFETY: handles the agent's thread made, owned here and closed once.
+            unsafe { CloseHandle(h as HANDLE) };
+        }
+        // It can make one under another process's name (the namespace lets it), but that event is Low and is never used: the asker
+        // ends that process outright instead, and the process itself still starts.
+        let squat = made.expect("the namespace let the agent make the event");
+        // Refused for its Low label, not for a label that could not be read: the owner's own event passes the same check.
+        assert!(kernel_object_labelled_below_medium(squat as HANDLE));
+        {
+            use std::os::windows::io::AsRawHandle;
+            assert!(!kernel_object_labelled_below_medium(
+                event.as_raw_handle().cast()
+            ));
+        }
+        assert!(
+            !crate::windows::request_stop(other),
+            "a stop event a confined agent made was used"
+        );
+        assert_eq!(
+            crate::windows::make_stop_event(other).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        // SAFETY: the handle the agent's thread made, owned here and closed once.
+        unsafe { CloseHandle(squat as HANDLE) };
+        // This process (the owner) can, and one of that name already there is refused.
+        assert!(crate::windows::request_stop(pid));
+        assert_eq!(
+            crate::windows::make_stop_event(pid).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        drop(event);
+        // Gone with its last handle: a process that gets the pid later makes its own.
+        drop(crate::windows::make_stop_event(pid).unwrap());
     }
 }

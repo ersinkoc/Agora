@@ -2527,7 +2527,8 @@ pub fn process_start_time(pid: u32) -> Option<u64> {
     }
 }
 
-/// Asks process `pid` to end: `SIGTERM` on Unix, `TerminateProcess` on Windows.
+/// Asks process `pid` to end: `SIGTERM` on Unix. Windows: its stop event when it has one ([`catch_stop_requests`]: a supervisor, a node,
+/// the holder), `TerminateProcess` when it has none.
 pub fn terminate_process(pid: u32) -> io::Result<()> {
     // Pid 0 is no process of ours on any platform (on Unix it would signal the caller's whole process group).
     if pid == 0 {
@@ -2539,6 +2540,9 @@ pub fn terminate_process(pid: u32) -> io::Result<()> {
     }
     #[cfg(windows)]
     {
+        if windows::request_stop(pid) {
+            return Ok(());
+        }
         winproc::terminate(pid)
     }
     #[cfg(not(any(unix, windows)))]
@@ -2626,14 +2630,18 @@ pub fn end_with_supervisor() {
 }
 
 /// Waits until `child` has ended without reaping it (Unix `waitid` with `WNOWAIT`): its pid stays its own, so a stop request passed
-/// on by pid between this and the reaping [`std::process::Child::wait`] cannot reach a process that got the pid again. Windows
-/// passes nothing on by pid and returns at once; the caller's `wait` does the waiting.
+/// on by pid between this and the reaping [`std::process::Child::wait`] cannot reach a process that got the pid again. Windows: waits
+/// on the child's process handle, which `child` keeps open, so its pid is not given to another process meanwhile either.
 pub fn wait_unreaped(child: &std::process::Child) -> io::Result<()> {
     #[cfg(unix)]
     {
         unix::wait_unreaped(child.id())
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        windows::wait_child(child)
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = child;
         Ok(())
@@ -2655,14 +2663,18 @@ pub fn exit_signal(status: &std::process::ExitStatus) -> Option<i32> {
 
 /// For a supervisor, and for `agora node`, which stops cleanly on them (ADR-0104 O2): from now on `SIGTERM`, `SIGINT` and `SIGHUP` do
 /// not end this process; they set [`stop_requested`] and are passed on as `SIGTERM` to the process named by [`forward_stop_to`] (none
-/// unless it is set). Windows has no such request for a detached process (`agora
-/// down` ends it with `TerminateProcess`, and the job of [`spawn_bound`] takes the child with it): there this does nothing.
+/// unless it is set). Windows (M2.6): an event named for this process is the request instead (what [`terminate_process`] sets, as
+/// `agora down` does), set into [`stop_requested`] and passed on the same way.
 pub fn catch_stop_requests() -> io::Result<()> {
     #[cfg(unix)]
     {
         unix::catch_stop_requests()
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        windows::catch_stop_event()
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         Ok(())
     }
@@ -2673,7 +2685,8 @@ pub fn catch_stop_requests() -> io::Result<()> {
 /// have without the catch. A request less than a second after the first is that first one reaching the process again, not a second
 /// (#1119 item 4: Ctrl-C on a foreground `agora supervise node` signals the node and its supervisor, which passes its own on), and is
 /// not acted on. Windows: the session's end (a log off, a shutdown, a restart) and the console's closing are the stop
-/// request, and the system is held off while the process stops (a few seconds at most); `agora down` still ends the node outright.
+/// request, and the system is held off while the process stops (a few seconds at most); so is the event [`catch_stop_requests`] makes
+/// (M2.6: `agora down` asks the node to stop through its supervisor, as on Unix).
 pub fn catch_stop_requests_once() -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -2681,7 +2694,8 @@ pub fn catch_stop_requests_once() -> io::Result<()> {
     }
     #[cfg(windows)]
     {
-        windows::catch_session_end()
+        windows::catch_session_end()?;
+        windows::catch_stop_event()
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -2693,24 +2707,31 @@ pub fn catch_stop_requests_once() -> io::Result<()> {
 pub fn forward_stop_to(pid: Option<u32>) {
     #[cfg(unix)]
     unix::forward_stop_to(pid);
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    windows::forward_stop_to(pid);
+    #[cfg(not(any(unix, windows)))]
     let _ = pid;
 }
 
-/// Whether [`catch_stop_requests_once`] catches anything here: Unix (the signals), and Windows (the session's end; `agora
-/// down` ends a detached process there with `TerminateProcess`, which cannot be caught).
+/// Whether [`catch_stop_requests_once`] catches anything here: Unix (the signals), and Windows (the session's end, and the stop event
+/// [`terminate_process`] sets).
 pub const STOP_REQUESTS_CAUGHT: bool = cfg!(any(unix, windows));
 
 /// Ends this process as the stop request caught by [`catch_stop_requests`] would have ended it without the catch (Unix: that signal,
 /// with its default action again; `SIGTERM` when none was caught), so whoever waits for it (a supervisor, a shell, a service manager)
 /// sees the same end as before. For a process that stopped cleanly after the request (ADR-0104 O2: `agora node`). Other threads are not
-/// waited for. Elsewhere: exit code 0.
+/// waited for. Windows: exit code 1 after a stop event (what `TerminateProcess` gave it before, M2.6), so a supervisor that was not asked
+/// itself starts it again as it does after `SIGTERM` on Unix; 0 after the session's end. Elsewhere: exit code 0.
 pub fn end_as_stopped() -> ! {
     #[cfg(unix)]
     {
         unix::end_as_stopped()
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        windows::end_as_stopped()
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         std::process::exit(0)
     }

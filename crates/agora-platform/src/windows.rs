@@ -491,6 +491,23 @@ impl Descriptor {
     }
 }
 
+/// A security descriptor from `sddl`, for tests that make objects another process could have made (`winconfine::stop_event_tests`).
+#[cfg(test)]
+pub(crate) struct TestDescriptor(Descriptor);
+
+#[cfg(test)]
+impl TestDescriptor {
+    pub(crate) fn ptr(&self) -> PSECURITY_DESCRIPTOR {
+        self.0 .0
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+pub(crate) fn descriptor_for_test(sddl: &str) -> TestDescriptor {
+    TestDescriptor(Descriptor::from_sddl(sddl).expect("a valid SDDL string"))
+}
+
 impl Drop for Descriptor {
     fn drop(&mut self) {
         // SAFETY: allocated by the call above with LocalAlloc.
@@ -1589,9 +1606,143 @@ fn hold_for_stop() {
     }
 }
 
-/// See [`crate::stop_requested`] on Windows.
+/// See [`crate::stop_requested`] on Windows: the session ends, or another process asked this one to stop ([`request_stop`]).
 pub(crate) fn session_ending() -> bool {
-    SESSION_ENDING.load(Ordering::SeqCst)
+    SESSION_ENDING.load(Ordering::SeqCst) || STOP_ASKED.load(Ordering::SeqCst)
+}
+
+/// A stop request reached this process's stop event ([`catch_stop_event`]).
+static STOP_ASKED: AtomicBool = AtomicBool::new(false);
+
+/// The process a stop request is passed on to ([`crate::forward_stop_to`]; 0: none).
+static STOP_FORWARD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The name of process `pid`'s stop event: in this session's namespace, so only a process of this logon session can name it.
+fn stop_event_name(pid: u32) -> Vec<u16> {
+    wide(&format!("Local\\agora-stop-{pid}"))
+}
+
+/// The stop request a detached process can hear on Windows, as `SIGTERM` is on Unix (ADR-0104 O2): an event named for this process
+/// ([`stop_event_name`], made by [`make_stop_event`]), which [`request_stop`] sets. A thread waits on it, then sets
+/// [`crate::stop_requested`] and passes the request on to the process [`crate::forward_stop_to`] names, as the Unix handler does. Once
+/// per process; a process whose event cannot be made (for any reason) catches no request, and [`crate::terminate_process`] ends it
+/// outright. Only a failed start of the watcher thread is an error.
+pub(crate) fn catch_stop_event() -> io::Result<()> {
+    use std::os::windows::io::IntoRawHandle;
+    static MADE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let mut failed = None;
+    MADE.get_or_init(|| {
+        let event = match make_stop_event(std::process::id()) {
+            // Kept for the process's life: the watcher below waits on it.
+            Ok(event) => event.into_raw_handle() as usize,
+            // Not made (the name is taken by an event, a mutex or anything else another process made first, or the system refused):
+            // this process catches no request and is ended outright, as before. Refusing to start for it would let any process of the
+            // session, a confined agent too, stop this one from starting.
+            Err(_) => return false,
+        };
+        let watcher = std::thread::Builder::new()
+            .name("agora-stop-request".into())
+            .spawn(move || {
+                // SAFETY: the event handle above, never closed.
+                unsafe { WaitForSingleObject(event as HANDLE, INFINITE) };
+                STOP_ASKED.store(true, Ordering::SeqCst);
+                let target = STOP_FORWARD.load(Ordering::SeqCst);
+                if target != 0 {
+                    let _ = crate::terminate_process(target);
+                }
+            });
+        if let Err(e) = watcher {
+            // SAFETY: the event made above; the closure that would have owned it was dropped unrun. Closed, so no request is set into
+            // an event nobody waits on: the asker finds none and ends this process outright.
+            unsafe { CloseHandle(event as HANDLE) };
+            failed = Some(e);
+            return false;
+        }
+        true
+    });
+    failed.map_or(Ok(()), Err)
+}
+
+/// Makes process `pid`'s stop event: a manual-reset event, not set, named `Local\agora-stop-<pid>` (this logon session's namespace)
+/// with the owner-only descriptor of the holder's pipe ([`OWNER_ONLY`]: the owner and SYSTEM, nobody else). A confined agent's token
+/// restricts it to its own SID, `Everyone`, `Users` and the logon SID, never this user, so it cannot set the event. It can make one of
+/// that name before the process does (the namespace lets it), but that one is labelled Low, which [`request_stop`] refuses (tested). An
+/// event of that name that is already there is refused here (`AlreadyExists`): a pid is one process's at a time, so another process made
+/// it, and a request set into it would never reach this one.
+pub(crate) fn make_stop_event(pid: u32) -> io::Result<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::FromRawHandle;
+    use windows_sys::Win32::Foundation::ERROR_ALREADY_EXISTS;
+    let descriptor = Descriptor::owner_only()?;
+    let attrs = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: descriptor.0,
+        bInheritHandle: 0,
+    };
+    let name = stop_event_name(pid);
+    // SAFETY: valid attributes whose descriptor outlives the call, a manual-reset event not set, a NUL-terminated name.
+    let event = unsafe { CreateEventW(&attrs, 1, 0, name.as_ptr()) };
+    if event.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // Read before anything else can change the thread's last error.
+    let existed = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+    // SAFETY: a handle this call opened and nothing else owns.
+    let event = unsafe { std::os::windows::io::OwnedHandle::from_raw_handle(event.cast()) };
+    if existed {
+        return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+    }
+    Ok(event)
+}
+
+/// See [`crate::end_as_stopped`] on Windows: the code `TerminateProcess` gave this process before it heard stop events (1, as
+/// `winproc::terminate` ends a process), or 0 when the session's end was the request.
+pub(crate) fn end_as_stopped() -> ! {
+    std::process::exit(if STOP_ASKED.load(Ordering::SeqCst) {
+        1
+    } else {
+        0
+    })
+}
+
+/// See [`crate::forward_stop_to`] on Windows. A request that came before the target was set is passed on by the caller, which checks
+/// [`crate::stop_requested`] right after (the supervisor does).
+pub(crate) fn forward_stop_to(pid: Option<u32>) {
+    STOP_FORWARD.store(pid.unwrap_or(0), Ordering::SeqCst);
+}
+
+/// Asks process `pid` to stop through its stop event ([`catch_stop_event`]). `false` when it has none (it does not catch stop requests,
+/// or it is gone) or when the event of that name is labelled below Medium (a confined agent made it): the caller ends it otherwise.
+pub(crate) fn request_stop(pid: u32) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::READ_CONTROL;
+    use windows_sys::Win32::System::Threading::{OpenEventW, EVENT_MODIFY_STATE};
+    let name = stop_event_name(pid);
+    // SAFETY: a NUL-terminated name; the handle is closed right after.
+    let event = unsafe { OpenEventW(EVENT_MODIFY_STATE | READ_CONTROL, 0, name.as_ptr()) };
+    if event.is_null() {
+        return false;
+    }
+    // One a confined agent made under this name (it may: [`make_stop_event`]) is Low and never reaches the process: not used.
+    if crate::winconfine::kernel_object_labelled_below_medium(event) {
+        // SAFETY: a live handle, closed once.
+        unsafe { CloseHandle(event) };
+        return false;
+    }
+    // SAFETY: a live handle with EVENT_MODIFY_STATE, closed once.
+    let set = unsafe { SetEvent(event) } != 0;
+    // SAFETY: as above.
+    unsafe { CloseHandle(event) };
+    set
+}
+
+/// See [`crate::wait_unreaped`] on Windows: until `child`'s process has ended, on the handle it keeps.
+pub(crate) fn wait_child(child: &std::process::Child) -> io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::WAIT_FAILED;
+    // SAFETY: the child's own process handle, open while `child` lives.
+    if unsafe { WaitForSingleObject(child.as_raw_handle().cast(), INFINITE) } == WAIT_FAILED {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 unsafe extern "system" fn session_window(
@@ -2704,4 +2855,66 @@ pub(crate) fn system_dir() -> Option<std::path::PathBuf> {
     } as usize;
     (n > 0 && n < buf.len())
         .then(|| std::path::PathBuf::from(std::ffi::OsString::from_wide(&buf[..n])))
+}
+
+/// M2.6: the stop request a detached process hears on Windows (`terminate_process` sets its stop event), as `SIGTERM` on Unix.
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod stop_request_tests {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    const ROLE: &str = "AGORA_STOP_REQUEST_TEST_ROLE";
+
+    /// Not a test: run by the test below in a fresh process. Catches stop requests, says so, and ends with code 7 once one came.
+    #[test]
+    fn stop_request_helper() {
+        if std::env::var(ROLE).is_err() {
+            return;
+        }
+        crate::catch_stop_requests().unwrap();
+        println!("CATCHING");
+        let end = Instant::now() + Duration::from_secs(30);
+        while Instant::now() < end {
+            if crate::stop_requested() {
+                std::process::exit(7);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::process::exit(1);
+    }
+
+    #[test]
+    fn a_process_that_catches_stop_requests_is_asked_not_killed() {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "windows::stop_request_tests::stop_request_helper",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(ROLE, "1")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut out = BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        while !line.contains("CATCHING") {
+            line.clear();
+            assert!(out.read_line(&mut line).unwrap() > 0, "the helper ended");
+        }
+        crate::terminate_process(child.id()).unwrap();
+        let end = Instant::now() + Duration::from_secs(10);
+        let status = loop {
+            if let Some(s) = child.try_wait().unwrap() {
+                break s;
+            }
+            assert!(Instant::now() < end, "the request was not heard");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        // 7: it heard the request and ended by itself (TerminateProcess would have given 1).
+        assert_eq!(status.code(), Some(7));
+    }
 }

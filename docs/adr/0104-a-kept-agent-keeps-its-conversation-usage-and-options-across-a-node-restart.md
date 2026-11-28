@@ -373,7 +373,8 @@ references are at main `9760e901`.
   same end as before. It ends no agent: the holder's run on, and the node's own are left as a killed node leaves them (ADR-0060). The whole stop
   is bounded by `NODE_STOP_DEADLINE`, 5 s, after which the stop watch ends the process anyway: under `agora down`'s 10 s wait for the supervisor
   (`frontdoor::stop_role`, also `agora service remove`) and the systemd unit's `TimeoutStopSec=25`. A node dropped in-process drains the same
-  way and still ends its own agents. Windows has no clean stop (`TerminateProcess` cannot be caught): there every stop stays a kill. Tested with
+  way and still ends its own agents. Windows (M2.6, 2026-11-28): the same clean stop, the request being an event named for the process (holder-link spec, "Stopping on
+  Windows"); before that every stop there was a kill (`TerminateProcess` cannot be caught). Tested with
   a turn the node had read and not recorded when it stopped, an answer and usage still held by the writer and the merge, and a stopped holder
   (`hold_node_pipes`); with `agora down` twice, once with a stopped holder (`front_door`); and with a detach whose read hangs (`agora-adapters`).
   Still lost: on a kill, as before; on a clean stop, lines a reader still waiting on a holder that does not answer is handed after the wait (the
