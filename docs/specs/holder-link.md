@@ -453,7 +453,7 @@ unrestricted process of this user could pass them (ADR-0137 Context). Version 3 
   Holder to node: `HelloOkProof`(75: version, holder pid, holder start time, `proof`, 32 bytes), the answer to `Hello(3)` in place of
   `HelloOk`. A field of the wrong length is `Malformed`. Golden fixtures: `challenge`, `hello-ok-proof`.
 - **The proof** is HMAC-SHA256 under the key over the bytes `agora-holder-v1` (ADR-0137's label) and a zero byte that ends it, the nonce, the holder pid (`u32` BE) and the
-  holder start time (`u64` BE) (`holder_proof`). The node reads `hold.key`, which must be 32 bytes, and compares in constant time
+  holder start time (`u64` BE) (`holder_proof`). The node reads `hold.key`, which must be a regular file of 32 bytes (it reads at most one byte more), and compares in constant time
   (`proof_matches`). A key it cannot read, of another length, or a proof that does not match is `NotHolder`, before anything the answer names is
   used; the server and token checks then run as before, as a second layer.
 - **Order.** The node sends `Hello(3)` and its `Challenge` together; a failed `Challenge` write is not an error, since an older holder may

@@ -69,6 +69,22 @@ pub fn proof_matches(
     ring::hmac::verify(&key, &proof_message(nonce, holder_pid, holder_start), proof).is_ok()
 }
 
+/// ADR-0137: the key at `path`, when it is a regular file of exactly [`PROOF_KEY_LEN`] bytes. At most one byte more is read, and
+/// nothing that is not a regular file is opened, so a FIFO or a huge file put there cannot hold the connect or fill memory.
+fn read_key(path: &Path) -> Option<[u8; PROOF_KEY_LEN]> {
+    use std::io::Read;
+    if !std::fs::metadata(path).ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(PROOF_KEY_LEN + 1);
+    std::fs::File::open(path)
+        .ok()?
+        .take(PROOF_KEY_LEN as u64 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    bytes.try_into().ok()
+}
+
 fn proof_message(nonce: &[u8; PROOF_KEY_LEN], holder_pid: u32, holder_start: u64) -> Vec<u8> {
     let mut m = b"agora-holder-v1\0".to_vec();
     m.extend_from_slice(nonce);
@@ -1282,10 +1298,8 @@ impl Client {
                 },
                 Some(nonce),
             ) => {
-                let key = std::fs::read(key_path(socket)).map_err(|_| LinkError::NotHolder)?;
-                if key.len() != PROOF_KEY_LEN
-                    || !proof_matches(&key, &nonce, holder_pid, holder_start, &proof)
-                {
+                let key = read_key(&key_path(socket)).ok_or(LinkError::NotHolder)?;
+                if !proof_matches(&key, &nonce, holder_pid, holder_start, &proof) {
                     return Err(LinkError::NotHolder);
                 }
                 Reply::HelloOk {
@@ -1644,6 +1658,24 @@ mod holder_identity_tests {
         assert_eq!(c.holder_pid, me);
         drop(c);
         let _ = serve.join();
+    }
+
+    /// ADR-0137: only a regular file of exactly the key's length is a key; a longer one is read no further than one byte past it.
+    #[test]
+    fn a_key_is_a_regular_file_of_exactly_its_length() {
+        let dir = std::env::temp_dir().join(format!("agora-hl-key-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("hold.key");
+        std::fs::write(&path, [7u8; PROOF_KEY_LEN]).unwrap();
+        assert_eq!(read_key(&path), Some([7u8; PROOF_KEY_LEN]));
+        std::fs::write(&path, [7u8; PROOF_KEY_LEN - 1]).unwrap();
+        assert_eq!(read_key(&path), None);
+        std::fs::write(&path, vec![7u8; 1 << 20]).unwrap();
+        assert_eq!(read_key(&path), None);
+        assert_eq!(read_key(&dir), None, "a folder");
+        assert_eq!(read_key(&dir.join("none")), None, "missing");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// ADR-0137: a holder of version 2 refuses `Hello` of version 3 as the released holder does (`VersionMismatch` with its oldest
