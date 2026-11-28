@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { Icon } from './Icon';
 import { visible } from '../net/hidden';
@@ -24,10 +24,20 @@ export function DeviceRequest({ request, machines, onApprove, onLater, inline }:
 }) {
   const [chosen, setChosen] = useState<Set<string>>(() => new Set(machines.map((m) => m.id)));
   const [state, setState] = useState<'idle' | 'busy' | 'failed'>('idle');
+  const reqGen = useRef(0);
+  useEffect(() => {
+    reqGen.current++;
+    setChosen(new Set(machines.map((m) => m.id)));
+    setState('idle');
+  }, [request.id]);
+  useEffect(() => () => { reqGen.current++; }, []);
   const all = machines.every((m) => chosen.has(m.id));
   const approve = async () => {
+    if (state === 'busy') return;
+    const gen = reqGen.current;
     setState('busy');
     const ok = await onApprove(all ? [] : machines.filter((m) => chosen.has(m.id)).map((m) => m.id));
+    if (reqGen.current !== gen) return;
     setState(ok ? 'idle' : 'failed');
   };
   // Floating, the card is sized by the viewport; inline (the gallery), by its container, so a padded panel on a phone does not overflow.

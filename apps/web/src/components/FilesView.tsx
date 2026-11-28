@@ -263,12 +263,15 @@ export function FilesView({ files, load, changed, compact = false }: {
       filterRef.current?.focus();
     }
   };
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(copyTimer.current), []);
   const copy = async () => {
     if (!lines) return;
     try {
       await navigator.clipboard.writeText(`${lines.join('\n')}\n`);
       setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+      clearTimeout(copyTimer.current);
+      copyTimer.current = setTimeout(() => { copyTimer.current = undefined; setCopied(false); }, 1500);
     } catch { /* no clipboard (an insecure origin or a denied permission): the button just does nothing */ }
   };
 

@@ -95,9 +95,9 @@ fn frame_parts(f: &mut Frame<'_>, head: Line<'_>, body: Vec<Line<'_>>, foot: Lin
 
 /// The first entry or line shown so that `at` stays in a body of `room` rows.
 pub fn top_for(at: usize, top: usize, room: usize) -> usize {
-    if at < top {
+    if room == 0 || at < top {
         at
-    } else if at >= top + room {
+    } else if at >= top.saturating_add(room) {
         at + 1 - room
     } else {
         top
@@ -241,8 +241,8 @@ pub fn draw_file(
             } else {
                 format!(
                     "{}–{}/{}  ",
-                    top + 1,
-                    (top + room).min(lines.len()),
+                    top.saturating_add(1),
+                    top.saturating_add(room).min(lines.len()),
                     lines.len()
                 )
             },

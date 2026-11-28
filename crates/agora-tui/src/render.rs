@@ -192,9 +192,12 @@ pub fn render(
         )
     ));
     let (tokens_in, tokens_out) = s.agents.iter().fold((0u64, 0u64), |(i, o), a| {
-        (i + a.input_tokens, o + a.output_tokens)
+        (
+            i.saturating_add(a.input_tokens),
+            o.saturating_add(a.output_tokens),
+        )
     });
-    if tokens_in + tokens_out > 0 {
+    if tokens_in.saturating_add(tokens_out) > 0 {
         let mut line = t(
             key!("tui-usage"),
             &[

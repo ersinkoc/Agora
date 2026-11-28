@@ -61,16 +61,20 @@ export function CloseConfirm({ agent, where }: { agent: AgentTileModel; where: C
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const content = useRef<HTMLDivElement>(null);
+  const goGen = useRef(0);
   const body = `close-body-${useId()}`;
   // Closed meanwhile (here, from another window, or after a permission was given): nothing is left to ask.
   useEffect(() => { if (agent.closed && asked?.id === agent.id) closeAsk.cancel(); }, [agent.closed, asked?.id, agent.id]);
-  useEffect(() => { if (!mine) { setBusy(false); setError(undefined); } }, [mine]);
+  useEffect(() => { if (!mine) { goGen.current++; setBusy(false); setError(undefined); } }, [mine]);
+  useEffect(() => () => { goGen.current++; }, []);
   const shows = useFirstToShow(mine && !!close && !agent.closed);
   if (!mine || !close || agent.closed || !shows) return null;
   const go = async () => {
+    const gen = ++goGen.current;
     setBusy(true);
     setError(undefined);
     const code = await close(agent);
+    if (goGen.current !== gen) return;
     setBusy(false);
     if (code) setError(code); else closeAsk.cancel();
   };

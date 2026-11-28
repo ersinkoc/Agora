@@ -630,7 +630,7 @@ impl App {
             Panel::Shown => MIN_MIDDLE,
             Panel::Hidden => body.width,
         };
-        let show_inspector = rest > keep + MIN_INSPECTOR;
+        let show_inspector = rest > keep.saturating_add(MIN_INSPECTOR);
         let inspector_w = if show_inspector {
             self.inspector_width.clamp(MIN_INSPECTOR, rest - keep - 1)
         } else {
@@ -2362,7 +2362,10 @@ impl App {
             Paragraph::new(lines).render(inner, buf);
             let typed = u16::try_from(p.query.chars().count() + 2).unwrap_or(u16::MAX);
             cursor = Some(Position {
-                x: (inner.x + typed).min(inner.right().saturating_sub(1)),
+                x: inner
+                    .x
+                    .saturating_add(typed)
+                    .min(inner.right().saturating_sub(1)),
                 y: inner.y,
             });
         } else if self.focus == Focus::Terminal {
@@ -2931,7 +2934,7 @@ fn tab_at(tabs: &[String], rows: &[Row], bar: Rect, col: u16) -> Option<usize> {
         if col >= x && col < x.saturating_add(w) {
             return Some(i);
         }
-        x = x.saturating_add(w + 1);
+        x = x.saturating_add(w).saturating_add(1);
     }
     None
 }

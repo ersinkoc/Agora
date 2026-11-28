@@ -64,6 +64,7 @@ export function createPluginStore(env: PluginStoreEnv) {
   let hub: HubLink | undefined;
   let hubTurn = 0;
   let started = safe;
+  let activeTouched: Set<string> | undefined;
   const cache = new Map<string, CheckedPlugin>();
   // Each hub plugin's package hash: a grant names the package the person was shown.
   let hubSha = new Map<string, string>();
@@ -88,6 +89,8 @@ export function createPluginStore(env: PluginStoreEnv) {
     /** Reads what this browser kept and checks every package again; one that no longer passes is left out (and dropped). */
     async start(): Promise<void> {
       if (safe) return;
+      const localTouched = new Set<string>();
+      activeTouched = localTouched;
       const kept = read(env.kv, DEV_KEY);
       const g = grants();
       const out: LoadedPlugin[] = [];
@@ -99,8 +102,13 @@ export function createPluginStore(env: PluginStoreEnv) {
           if (r.ok && !out.some((p) => p.plugin.manifest.id === r.plugin.manifest.id)) out.push(entry(r.plugin, text, g[r.plugin.manifest.id]));
         }
       }
+      if (activeTouched === localTouched) activeTouched = undefined;
+      const merged = [
+        ...out.filter((p) => !localTouched.has(p.plugin.manifest.id)),
+        ...devs.filter((d) => localTouched.has(d.plugin.manifest.id)),
+      ];
       started = true;
-      set(out);
+      set(merged);
     },
     /** Checks a local file as a package (the install screen comes next). Its size is checked before it is read. */
     async check(file: Pick<File, 'size' | 'arrayBuffer'>): Promise<PackageResult & { text?: string }> {
@@ -116,6 +124,7 @@ export function createPluginStore(env: PluginStoreEnv) {
       const id = plugin.manifest.id;
       const others = devs.filter((p) => p.plugin.manifest.id !== id);
       if (others.length >= MAX_DEV_PLUGINS) return 'full';
+      activeTouched?.add(id);
       const g = grant(plugin.manifest, allow);
       const kept = write(env.kv, GRANTS_KEY, { ...grants(), [id]: g });
       const plugins = [...others, entry(plugin, text, g)];
@@ -185,6 +194,7 @@ export function createPluginStore(env: PluginStoreEnv) {
     /** Forgets a development plugin: its package and its grant, in this browser and on screen, in safe mode too. A hub plugin is not
      *  removed from a window (the owner removes it on the hub; a person can stop showing it). */
     remove(id: string) {
+      activeTouched?.add(id);
       const list = read(env.kv, DEV_KEY);
       const left = Array.isArray(list) ? list.filter((k) => manifestOf((k as { text?: unknown })?.text)?.id !== id) : [];
       write(env.kv, DEV_KEY, left.length ? left : undefined);

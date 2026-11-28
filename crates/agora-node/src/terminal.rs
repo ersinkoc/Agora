@@ -737,12 +737,15 @@ impl TerminalHandle {
     /// Block until the snapshot sequence is greater than `after` or the timeout passes; returns the
     /// current snapshot either way.
     pub fn wait_change(&self, after: u64, timeout: Duration) -> Snapshot {
-        let deadline = Instant::now() + timeout;
+        let deadline = Instant::now().checked_add(timeout);
         let mut guard = self.inner.lock();
         if guard.seq <= after {
             guard.waiters += 1;
             while guard.seq <= after {
-                let left = deadline.saturating_duration_since(Instant::now());
+                let left = match deadline {
+                    Some(d) => d.saturating_duration_since(Instant::now()),
+                    None => Duration::MAX,
+                };
                 if left.is_zero() {
                     break;
                 }

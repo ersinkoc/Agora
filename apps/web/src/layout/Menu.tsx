@@ -53,7 +53,7 @@ export function Menu({ label, items, children, className = 'ide-iconbtn', align 
     el.style.top = `${p.top}px`;
     el.style.maxHeight = `${Math.min(p.maxHeight, 384)}px`;
   }, [align]);
-  const close = (refocus = true) => { setOpen(false); setTrail([]); if (refocus) button.current?.focus(); };
+  const close = (refocus = true) => { setOpen(false); setTrail([]); setHint(undefined); if (refocus) button.current?.focus(); };
 
   useEffect(() => {
     if (!open) return;

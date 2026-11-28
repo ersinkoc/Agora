@@ -404,13 +404,17 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
   // room (visual pass 2026-11, finding 16): the bar answers a plain yes or no, and its Review and decide (or a tap on the line) unfolds
   // the card. Unfolded, a card can be folded again.
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => new Set());
+  const unfoldTimer = useRef<number | undefined>(undefined);
+  useEffect(() => { setShown(undefined); setUnfolded(new Set()); }, [agent?.id]);
+  useEffect(() => () => window.clearTimeout(unfoldTimer.current), []);
   const folds = !!dock && !!agent && !agent.closed;
   const asks = mine.map((approval): PhoneAsk => ({ approval, agent, machine: whereOf(approval), docked: approval.id === docked, folded: folds && !unfolded.has(approval.id) }));
   // Open or fold one card; what had focus (the line or the fold button, which go away) moves to the card itself.
   const unfold = (id: string | undefined, open: boolean) => {
     if (!id) return;
     setUnfolded((cur) => { const next = new Set(cur); if (open) next.add(id); else next.delete(id); return next; });
-    window.setTimeout(() => { const el = document.getElementById(`phone-ask-${id}`); el?.focus({ preventScroll: true }); el?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }); }, 0);
+    window.clearTimeout(unfoldTimer.current);
+    unfoldTimer.current = window.setTimeout(() => { unfoldTimer.current = undefined; const el = document.getElementById(`phone-ask-${id}`); el?.focus({ preventScroll: true }); el?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }); }, 0);
   };
   const distrusted = [...new Set(asks.filter((a) => untrusted?.(a.approval.node)).map((a) => a.machine))];
   // Everything above the cards that can move them: the notice, the close confirmation (open or not), the tools row and the trust callout.

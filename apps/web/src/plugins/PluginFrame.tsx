@@ -284,22 +284,28 @@ export function PluginFrame({ plugin, panel, granted, view, dev, host }: { plugi
     // slowed CPU: every key went to the inert frame until this took the focus back each time (CI flake of 2026-11-27/28).
     // A frame that does it again and again is stopped: taking the focus back is a race a frame asking every few milliseconds wins (keys
     // pressed in between still went to it), and the stopped frame is gone, so the keys reach the window.
-    const blur = () => setTimeout(() => {
-      if (activeRef.current || !document.hasFocus()) return;
-      const held = document.activeElement;
-      if (held instanceof HTMLIFrameElement && !held.inert) return; // a frame in use (this window's or another pane's) keeps it
-      if (own && stealer(held, idleFrames) === own) {
-        const now = Date.now();
-        steals.current = [...steals.current.filter((at) => now - at < STEAL_WINDOW_MS), now];
-        if (steals.current.length >= STEALS_STOPPED) { steals.current = []; setStopped('focus'); }
-      }
-      frame.current?.blur();
-      window.focus();
-    }, 0);
+    let blurTimer: ReturnType<typeof setTimeout> | undefined;
+    let live = true;
+    const blur = () => {
+      clearTimeout(blurTimer);
+      blurTimer = setTimeout(() => {
+        blurTimer = undefined;
+        if (!live || activeRef.current || !document.hasFocus()) return;
+        const held = document.activeElement;
+        if (held instanceof HTMLIFrameElement && !held.inert) return; // a frame in use (this window's or another pane's) keeps it
+        if (own && stealer(held, idleFrames) === own) {
+          const now = Date.now();
+          steals.current = [...steals.current.filter((at) => now - at < STEAL_WINDOW_MS), now];
+          if (steals.current.length >= STEALS_STOPPED) { steals.current = []; setStopped('focus'); }
+        }
+        frame.current?.blur();
+        window.focus();
+      }, 0);
+    };
     window.addEventListener('pointerdown', away, true);
     window.addEventListener('focusin', away, true);
     window.addEventListener('blur', blur);
-    return () => { clearTimeout(into); if (own) idleFrames.delete(own); window.removeEventListener('pointerdown', away, true); window.removeEventListener('focusin', away, true); window.removeEventListener('blur', blur); };
+    return () => { live = false; clearTimeout(blurTimer); clearTimeout(into); if (own) idleFrames.delete(own); window.removeEventListener('pointerdown', away, true); window.removeEventListener('focusin', away, true); window.removeEventListener('blur', blur); };
   }, [active, stopped]);
 
   if (stopped) {

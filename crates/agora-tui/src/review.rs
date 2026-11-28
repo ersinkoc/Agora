@@ -192,8 +192,9 @@ pub fn draw(
     } else {
         format!(
             "{}–{}/{}  ",
-            top + 1,
-            (top + usize::from(body.height)).min(lines.len()),
+            top.saturating_add(1),
+            top.saturating_add(usize::from(body.height))
+                .min(lines.len()),
             lines.len()
         )
     };

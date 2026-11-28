@@ -97,7 +97,7 @@ export function SharedSettings({ source, machineName, projects, canSign }: {
     );
   }, [source]);
   useEffect(() => {
-    setItems(undefined); setDraft(undefined); setError(undefined); setRemoving(undefined);
+    setItems(undefined); setDraft(undefined); setError(undefined); setRemoving(undefined); setBusy(false);
     void load();
   }, [load]);
   const list = Array.isArray(items) ? items : [];
@@ -109,14 +109,20 @@ export function SharedSettings({ source, machineName, projects, canSign }: {
     if (typeof item === 'string') { setError(item); return; }
     const gen = loadGen.current;
     setBusy(true);
-    const before = list.find((x) => x.name === item.name);
-    const r = await source.publish(item, { projectId: draft.projectId, kinds: [] }, before?.issuedMs);
-    if (loadGen.current !== gen) return;
-    setBusy(false);
-    if (!r.ok) { setError(publishErrorKey(r)); return; }
-    setDraft(undefined);
-    setError(undefined);
-    void load();
+    let settled = false;
+    try {
+      const before = list.find((x) => x.name === item.name);
+      const r = await source.publish(item, { projectId: draft.projectId, kinds: [] }, before?.issuedMs);
+      if (loadGen.current !== gen) return;
+      settled = true;
+      setBusy(false);
+      if (!r.ok) { setError(publishErrorKey(r)); return; }
+      setDraft(undefined);
+      setError(undefined);
+      void load();
+    } finally {
+      if (!settled && loadGen.current === gen) setBusy(false);
+    }
   };
   const remove = async () => {
     const item = removing;
@@ -124,11 +130,17 @@ export function SharedSettings({ source, machineName, projects, canSign }: {
     if (!item) return;
     const gen = loadGen.current;
     setBusy(true);
-    const r = await source.remove(item);
-    if (loadGen.current !== gen) return;
-    setBusy(false);
-    setError(r.ok ? undefined : publishErrorKey(r));
-    void load();
+    let settled = false;
+    try {
+      const r = await source.remove(item);
+      if (loadGen.current !== gen) return;
+      settled = true;
+      setBusy(false);
+      setError(r.ok ? undefined : publishErrorKey(r));
+      void load();
+    } finally {
+      if (!settled && loadGen.current === gen) setBusy(false);
+    }
   };
   const edit = (x: SharedItem) => {
     const m = x.mcp;

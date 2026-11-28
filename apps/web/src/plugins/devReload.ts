@@ -64,7 +64,8 @@ export function createDevReload(store: Store, timers: Timers = realTimers) {
     const w = watches.get(id);
     if (!w) return;
     let f: Awaited<ReturnType<WatchedFile['getFile']>>;
-    try { f = await w.file.getFile(); } catch { if (state.problems[id]?.code !== 'unreadable') setProblem(id, { code: 'unreadable' }); return; }
+    try { f = await w.file.getFile(); } catch { if (watches.get(id) !== w) return; if (state.problems[id]?.code !== 'unreadable') setProblem(id, { code: 'unreadable' }); return; }
+    if (watches.get(id) !== w) return;
     const stamp = stampOf(f);
     if (stamp === w.seen) { w.pending = undefined; return; }
     // A change is read once it held for one look, so a package still being written is not.

@@ -315,9 +315,10 @@ impl<'a> Users<'a> {
     /// Takes a project of a machine back from a person. ADR-0115: every row that names it, in whatever case an older build stored a
     /// GitHub, GitLab, Bitbucket or Codeberg path, so no row spelled otherwise keeps the access.
     pub fn revoke(&self, id: &str, node: &str, project: &str) -> Result<bool, StoreError> {
-        let conn = self.store.lock()?;
+        let mut conn = self.store.lock()?;
+        let tx = crate::store::write_tx(&mut conn)?;
         let stored: Vec<String> = {
-            let mut st = conn
+            let mut st = tx
                 .prepare("SELECT project FROM grants WHERE user_id = ?1 AND node = ?2")
                 .map_err(db)?;
             let rows = st
@@ -330,13 +331,14 @@ impl<'a> Users<'a> {
             .iter()
             .filter(|p| agora_core::same_project(p, project))
         {
-            n += conn
+            n += tx
                 .execute(
                     "DELETE FROM grants WHERE user_id = ?1 AND node = ?2 AND project = ?3",
                     params![id, node, p],
                 )
                 .map_err(db)?;
         }
+        tx.commit().map_err(db)?;
         drop(conn);
         if n > 0 {
             let _ = crate::audit::Audit::new(self.store).record(

@@ -183,6 +183,13 @@ export function GiveDialog({ task, give, onClose }: { task: GiveTask; give: Give
   // ADR-0123: one provider or one model at a time, once the agents that could take it run on more than one. A helper shown without the
   // agent that started it is not indented under nothing.
   const [pick, setPick] = useState<string | undefined>();
+  const taskGen = useRef(0);
+  useEffect(() => {
+    taskGen.current++;
+    setStep({ at: 'pick' });
+    setPick(undefined);
+  }, [task.projectId, task.taskId]);
+  useEffect(() => () => { taskGen.current++; }, []);
   const picks = modelPicks(all.map((c) => c.agent));
   const candidates = pick ? all.filter((c) => matchesModelPick(c.agent, pick)).map((c) => ({ ...c, depth: 0 })) : all;
   const offerPick = !!pick || picks.providers.length > 1 || picks.models.length > 1;
@@ -199,8 +206,10 @@ export function GiveDialog({ task, give, onClose }: { task: GiveTask; give: Give
       setStep({ at: 'result', agent: agent ?? ({ id: agentId, name: '', machine: '' } as AgentTileModel), result: { ok: false, key: cannotTakeKey(agent, latest.current.online) } });
       return;
     }
+    const gen = taskGen.current;
     setStep({ at: 'confirm', agentId, busy: true, fresh });
     const result = await latest.current.send(agent, task);
+    if (taskGen.current !== gen) return;
     setStep({ at: 'result', agent, result, fresh });
   };
   // The ordinary start: what it refused stays in its own window (with the trust command and the rest), and is shown again in the picker
