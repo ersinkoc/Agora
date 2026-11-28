@@ -1,4 +1,4 @@
-import { createContext, useContext, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { agora } from '../gen/agora.js';
 import { t } from '../i18n';
 import { visible, type TaskReviewModel } from '../net/view';
@@ -19,27 +19,48 @@ export function BoardReview({ projectId, taskId, review }: { projectId: string; 
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<'read' | 'decision'>();
   const [submitted, setSubmitted] = useState(false);
+  const reqGen = useRef(0);
+  useEffect(() => {
+    reqGen.current++;
+    setReport(undefined);
+    setBusy(false);
+    setProblem(undefined);
+    setSubmitted(false);
+  }, [projectId, taskId, review.revision]);
   if (!api) return null;
   const request = { projectId, taskId, reportRevision: review.revision };
 
   async function read() {
     if (!api || busy) return;
+    const gen = ++reqGen.current;
     setBusy(true);
     setProblem(undefined);
-    try { setReport(await api.read(request)); }
-    catch { setProblem('read'); }
-    finally { setBusy(false); }
+    try {
+      const next = await api.read(request);
+      if (reqGen.current === gen) setReport(next);
+    }
+    catch {
+      if (reqGen.current === gen) setProblem('read');
+    }
+    finally {
+      if (reqGen.current === gen) setBusy(false);
+    }
   }
 
   async function decide(decision: Decision) {
     if (!api?.decide || !report || busy || submitted || review.state !== 'pending') return;
+    const gen = ++reqGen.current;
     setBusy(true);
     setProblem(undefined);
     try {
       await api.decide({ ...request, decision });
-      setSubmitted(true);
-    } catch { setProblem('decision'); }
-    finally { setBusy(false); }
+      if (reqGen.current === gen) setSubmitted(true);
+    } catch {
+      if (reqGen.current === gen) setProblem('decision');
+    }
+    finally {
+      if (reqGen.current === gen) setBusy(false);
+    }
   }
 
   const decisions = agora.v1.TaskReviewDecision;

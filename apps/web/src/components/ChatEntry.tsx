@@ -1,4 +1,4 @@
-import { memo, useMemo, useState, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { t } from '../i18n';
 import type { CallStatus, ChatLine } from '../net/chat';
 import { parseHunks } from '../net/diff';
@@ -33,11 +33,19 @@ function Inlines({ parts }: { parts: Inline[] }) {
 // What a person copies: the text as written. Always reachable by keyboard (it shows on focus even where it hides until hover).
 export function CopyButton({ text, label, className = '' }: { text: string; label?: string; className?: string }) {
   const [done, setDone] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => { if (timer.current !== undefined) clearTimeout(timer.current); }, []);
   if (typeof navigator === 'undefined' || !navigator.clipboard) return null;
   const name = t(done ? 'chat-copied' : label ?? 'chat-copy');
   return (
     <button type="button" className={`ide-iconbtn size-6 ${className}`} aria-label={name} title={name}
-      onClick={() => { void navigator.clipboard.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1500); }, () => {}); }}>
+      onClick={() => {
+        void navigator.clipboard.writeText(text).then(() => {
+          setDone(true);
+          if (timer.current !== undefined) clearTimeout(timer.current);
+          timer.current = setTimeout(() => { timer.current = undefined; setDone(false); }, 1500);
+        }, () => {});
+      }}>
       <Icon name={done ? 'check' : 'copy'} className="size-3.5" />
     </button>
   );

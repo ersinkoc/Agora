@@ -106,10 +106,14 @@ impl LeaseTable {
         }
         self.leases
             .retain(|l| !(l.path == path && &l.holder == holder));
+        let expires_at_ms = now_ms.saturating_add(ttl_ms);
+        if expires_at_ms <= now_ms {
+            return Err(LeaseError::ZeroTtl);
+        }
         let lease = Lease {
             path,
             holder: holder.clone(),
-            expires_at_ms: now_ms.saturating_add(ttl_ms),
+            expires_at_ms,
         };
         self.leases.push(lease.clone());
         Ok(lease)

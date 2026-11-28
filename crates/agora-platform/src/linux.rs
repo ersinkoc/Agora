@@ -1292,7 +1292,8 @@ fn parse_mountinfo(text: &str) -> Vec<(String, String)> {
         while i < b.len() {
             if b[i] == b'\\'
                 && i + 3 < b.len()
-                && b[i + 1..i + 4].iter().all(|c| (b'0'..=b'7').contains(c))
+                && (b'0'..=b'3').contains(&b[i + 1])
+                && b[i + 2..i + 4].iter().all(|c| (b'0'..=b'7').contains(c))
             {
                 out.push((b[i + 1] - b'0') * 64 + (b[i + 2] - b'0') * 8 + (b[i + 3] - b'0'));
                 i += 4;

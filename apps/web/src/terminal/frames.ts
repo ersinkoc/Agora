@@ -97,8 +97,10 @@ export function historyPairing(): { frame(f: TerminalFrame): TerminalEvent | und
         size += f.bytes.length;
         return undefined;
       }
-      // Anything else between history and its snapshot (it never comes) means the two no longer belong together.
-      if (f.type !== 'snapshot') { reset(); return f; }
+      // Anything else between history and its snapshot (it never comes) means the two no longer belong together. Drop
+      // the held fragments, but keep `over`: the rest of an over-cap replay must stay ignored until its snapshot.
+      // A subscription boundary calls `reset()` itself, which starts the next replay fresh.
+      if (f.type !== 'snapshot') { parts = []; size = 0; return f; }
       const history = parts.length ? joined(parts) : undefined;
       reset();
       return history ? { type: 'snapshot', bytes: f.bytes, history } : f;

@@ -33,6 +33,7 @@ export function PreviewPane({ state, actions, machines, fleet }: {
   const [busy, setBusy] = useState(false);
   const online = machines.filter((m) => m.online);
   const [node, setNode] = useState(online[0]?.id ?? '');
+  const selectedNode = online.some((m) => m.id === node) ? node : (online[0]?.id ?? '');
   const [port, setPort] = useState('');
   const [hours, setHours] = useState<number>(8);
   const [adding, setAdding] = useState(false);
@@ -87,10 +88,10 @@ export function PreviewPane({ state, actions, machines, fleet }: {
   };
 
   const form = (
-    <form className="preview-open" aria-label={t('preview-open-title')} onSubmit={(e) => { e.preventDefault(); if (portOk && node && !busy) void open(node, portNumber); }}>
+    <form className="preview-open" aria-label={t('preview-open-title')} onSubmit={(e) => { e.preventDefault(); if (portOk && selectedNode && !busy) void open(selectedNode, portNumber); }}>
       <h3 className="preview-open__title">{t('preview-open-title')}</h3>
       <label htmlFor={`${id}-node`}>{t('preview-machine')}</label>
-      <select id={`${id}-node`} value={node} onChange={(e) => setNode(e.target.value)}>
+      <select id={`${id}-node`} value={selectedNode} onChange={(e) => setNode(e.target.value)}>
         {online.map((m) => <option key={m.id} value={m.id}>{visible(m.name)}</option>)}
       </select>
       <label htmlFor={`${id}-port`}>{t('preview-port')}</label>
@@ -99,7 +100,7 @@ export function PreviewPane({ state, actions, machines, fleet }: {
       <select id={`${id}-hours`} value={hours} onChange={(e) => setHours(Number(e.target.value))}>
         {HOURS.map((h) => <option key={h} value={h}>{t('preview-hours', { hours: h })}</option>)}
       </select>
-      <Button type="submit" variant="primary" disabled={!portOk || !node || busy}>{t('preview-open')}</Button>
+      <Button type="submit" variant="primary" disabled={!portOk || !selectedNode || busy}>{t('preview-open')}</Button>
     </form>
   );
 

@@ -141,11 +141,13 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
   useEffect(() => {
     if (!node) return;
     let current = true;
+    chooseGen.current++; setBusy(false);
     setKinds('loading'); setKind(''); setInfo(undefined); setError(undefined);
     loadKinds(node).then(all => { if (current) { const k = forTask ? all.filter(x => x.kind !== 'shell') : all; setKinds(k); setKind(k.find(x => x.installed && x.kind === initialKind)?.kind ?? (initialKind ? '' : k.find(x => x.installed && !isRegistryKind(x.kind))?.kind ?? '')); } }, () => { if (current) setKinds('failed'); });
     return () => { current = false; };
   }, [node, loadKinds]);
-  const changePath = (value: string) => { setPath(value); setInfo(undefined); setError(undefined); setSeparate(false); setAcceptIdentityChange(false); };
+  const chooseGen = useRef(0);
+  const changePath = (value: string) => { chooseGen.current++; setPath(value); setInfo(undefined); setError(undefined); setBusy(false); setSeparate(false); setAcceptIdentityChange(false); };
   const changeNode = (id: string) => { setNode(id); changePath(projects.find(p => p.node === id)?.path ?? ''); };
   // The machine and its project can reach the view after the window opened (a node that has just dialed in). Then the window
   // selects that machine, and fills in its project folder unless the user has typed a path of their own.
@@ -164,11 +166,19 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
     // Only when the machine's project path appears or changes.
   }, [projectPath]);
   const choose = async (at = path) => {
+    const gen = ++chooseGen.current;
     setBusy(true); setError(undefined);
     // For a task the project is the task's: no new project identity is made for the folder (it would make it another project).
-    try { setInfo(await inspect(node, at, forTask ? false : createIdentity)); }
-    catch (e) { setError(directoryReasonKey(refusalCode(e, 'DirectoryInspect'))); }
-    finally { setBusy(false); }
+    try {
+      const next = await inspect(node, at, forTask ? false : createIdentity);
+      if (chooseGen.current === gen) setInfo(next);
+    }
+    catch (e) {
+      if (chooseGen.current === gen) setError(directoryReasonKey(refusalCode(e, 'DirectoryInspect')));
+    }
+    finally {
+      if (chooseGen.current === gen) setBusy(false);
+    }
   };
   const go = async () => {
     if (!info || !chosenKind?.installed) return;

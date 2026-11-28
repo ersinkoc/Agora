@@ -1080,7 +1080,7 @@ impl Adapter {
     /// link's lock could take far longer than `wait`): the status is the one the output's reader already heard from the holder with
     /// the output, or unknown. Reading it changes nothing for the end of this value (a later drop kills and collects as before).
     pub fn exit_status(&mut self, wait: Duration) -> Option<agora_platform::ExitStatus> {
-        let end = std::time::Instant::now() + wait;
+        let end = std::time::Instant::now().checked_add(wait);
         match &mut self.proc {
             Proc::Child(c) => loop {
                 let read = c.try_wait().map(|s| {
@@ -1091,7 +1091,7 @@ impl Adapter {
                 });
                 match read {
                     Ok(Some(status)) => return Some(status),
-                    Ok(None) if std::time::Instant::now() < end => {
+                    Ok(None) if end.is_none_or(|e| std::time::Instant::now() < e) => {
                         std::thread::sleep(Duration::from_millis(5));
                     }
                     _ => return None,

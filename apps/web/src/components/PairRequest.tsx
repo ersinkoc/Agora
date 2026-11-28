@@ -14,7 +14,23 @@ export type PairAnswer = 'ok' | 'taken' | 'failed';
 // Approving takes two presses ("Numbers match…", then "Yes, the numbers match"), so a reflex click never lets a machine in. A deny, or a mismatch
 // on the other side, ends that request; asking again starts a new one with a new number. Nothing here is stored: the number lives in this
 // component's props and nowhere else.
-export function PairRequest({ request, onAnswer, inline, wide, offline, now: clock }: {
+export function PairRequest(props: {
+  request: PairRequestModel & { expiresMs?: number; nameTaken?: boolean };
+  // Shown in place (the gallery, the queue) instead of floating over the window.
+  inline?: boolean;
+  // As wide as its page (My machines): who asks at the start, the number and its presses at the end; narrow, they stack as usual.
+  wide?: boolean;
+  // `approve` answers yes; `replace` says an enrolled machine of the same name is replaced. Resolves to what the hub said.
+  onAnswer: (approve: boolean, replace: boolean) => Promise<PairAnswer>;
+  // The link to the hub is not live: an answer cannot be sent, and the card says so.
+  offline?: boolean;
+  // The time to count down from; by default the clock, once a second.
+  now?: number;
+}) {
+  return <PairRequestInner key={props.request.id} {...props} />;
+}
+
+function PairRequestInner({ request, onAnswer, inline, wide, offline, now: clock }: {
   request: PairRequestModel & { expiresMs?: number; nameTaken?: boolean };
   // Shown in place (the gallery, the queue) instead of floating over the window.
   inline?: boolean;

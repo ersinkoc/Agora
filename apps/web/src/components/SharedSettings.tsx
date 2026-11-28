@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { hasHidden } from '../net/hidden';
 import { namesSecret, parseValues, publishErrorKey, refusalWords, validShareName, type ShareItemDef, type SharedItem, type SharedSource, type SkillFileDef } from '../net/share';
@@ -88,8 +88,18 @@ export function SharedSettings({ source, machineName, projects, canSign }: {
   const [error, setError] = useState<string | undefined>();
   const [removing, setRemoving] = useState<SharedItem | undefined>();
   const id = useId();
-  const load = useCallback(() => source.list().then(setItems, () => setItems('failed')), [source]);
-  useEffect(() => { void load(); }, [load]);
+  const loadGen = useRef(0);
+  const load = useCallback(() => {
+    const gen = ++loadGen.current;
+    return source.list().then(
+      (next) => { if (loadGen.current === gen) setItems(next); },
+      () => { if (loadGen.current === gen) setItems('failed'); },
+    );
+  }, [source]);
+  useEffect(() => {
+    setItems(undefined); setDraft(undefined); setError(undefined); setRemoving(undefined);
+    void load();
+  }, [load]);
   const list = Array.isArray(items) ? items : [];
   const projectLabel = (p: string) => (p ? projects.find((x) => x.projectId === p)?.label ?? p : t('shared-scope-all'));
 

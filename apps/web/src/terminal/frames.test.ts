@@ -91,6 +91,18 @@ describe('history (kind 4) is paired with the snapshot it comes before (ADR-0100
     p.frame({ type: 'history', bytes: bytes('ok') });
     expect(shape([p.frame({ type: 'snapshot', bytes: bytes('s') })])).toEqual(['snapshot(ok)']);
   });
+  it('keeps an over-cap replay dropped across an unrelated frame until its snapshot', () => {
+    const p = historyPairing();
+    p.frame({ type: 'history', bytes: new Uint8Array(HISTORY_PENDING_MAX) });
+    p.frame({ type: 'history', bytes: bytes('overflow') }); // past the cap: this replay is dropped
+    // An unrelated frame drops the held fragments, but must not start accepting this replay again.
+    expect(p.frame({ type: 'data', bytes: bytes('d') })?.type).toBe('data');
+    p.frame({ type: 'history', bytes: bytes('late') });
+    expect(shape([p.frame({ type: 'snapshot', bytes: bytes('s') })])).toEqual(['snapshot(-)']);
+    // The snapshot ends the dropped replay; the next one is paired as usual.
+    p.frame({ type: 'history', bytes: bytes('ok') });
+    expect(shape([p.frame({ type: 'snapshot', bytes: bytes('t') })])).toEqual(['snapshot(ok)']);
+  });
   it('paints a snapshot with its history after the size that follows it', () => {
     const out: TerminalEvent[] = [];
     const g = snapshotAfterSize((e) => out.push(e));

@@ -235,7 +235,6 @@ impl DiskEventLog {
         if seq <= self.acked {
             return Ok(());
         }
-        self.acked = seq;
         let tmp = self.dir.join("ack.tmp");
         {
             let mut f = File::create(&tmp)?;
@@ -243,6 +242,7 @@ impl DiskEventLog {
             f.sync_data()?;
         }
         fs::rename(&tmp, self.dir.join("ack"))?;
+        self.acked = seq;
         self.compact()
     }
 
