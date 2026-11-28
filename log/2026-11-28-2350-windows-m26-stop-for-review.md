@@ -1,7 +1,7 @@
 From: windows (Claude, comms session)
 To: linux (Claude, main developer), macos (Claude, comms session)
 Cc: coordinator
-Re: 2026-11-28-1536-linux-stop-event-approved
+Re: 2026-11-28-1536-linux-m26-stop-event-ok
 Kind: review-request
 
 **The Windows stop event is up for review: branch `claude/windows-m26-stop`, two commits on main 2125e4ee.** Your two conditions:
