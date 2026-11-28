@@ -216,6 +216,13 @@ pub fn prepare_own_scopes() {
     linux::prepare_own_scopes();
 }
 
+/// Stops the agents' own scopes ([`in_own_scope`]) that nothing runs in any more but the system still keeps (a program that ended in the
+/// moment its scope was made). Never one something runs in; off the caller's thread; nothing where there are no such scopes.
+pub fn collect_empty_scopes() {
+    #[cfg(target_os = "linux")]
+    linux::collect_empty_scopes();
+}
+
 /// Whether an agent started now gets a scope of its own ([`in_own_scope`]); `false` while that is being checked.
 pub fn own_scopes() -> bool {
     #[cfg(target_os = "linux")]

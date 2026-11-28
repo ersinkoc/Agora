@@ -2509,6 +2509,72 @@ pub(crate) fn prepare_own_scopes() {
     let _ = user_scopes();
 }
 
+/// The agents' own scopes the user manager still lists although nothing runs in them any more: a program that ends in the moment its
+/// scope is made can leave the cgroup empty before systemd watches it, and systemd then keeps the scope "running" for good (seen on
+/// blackview, 2026-11-28: 162 empty `agora-agent-*` scopes, the oldest a day old). Only a scope of this naming (`in_own_scope`'s
+/// `agora-agent-…`), whose cgroup says `populated 0` and is older than [`SCOPE_SETTLE`] (one being made right now is left alone).
+pub(crate) fn empty_agent_scopes(
+    app_slice: &std::path::Path,
+    now: std::time::SystemTime,
+) -> Vec<String> {
+    let Ok(dir) = std::fs::read_dir(app_slice) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = dir
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            if !(name.starts_with("agora-agent-") && name.ends_with(".scope")) {
+                return None;
+            }
+            let path = e.path();
+            let old = path
+                .metadata()
+                .and_then(|m| m.modified())
+                .is_ok_and(|t| now.duration_since(t).is_ok_and(|d| d >= SCOPE_SETTLE));
+            let empty = std::fs::read_to_string(path.join("cgroup.events"))
+                .is_ok_and(|s| s.lines().any(|l| l.trim() == "populated 0"));
+            (old && empty).then_some(name)
+        })
+        .collect();
+    out.sort();
+    out.truncate(MAX_SCOPES_COLLECTED);
+    out
+}
+
+/// A scope younger than this is never collected: its program may not be in it yet.
+const SCOPE_SETTLE: std::time::Duration = std::time::Duration::from_secs(30);
+/// The most scopes one collection stops (the rest wait for the next).
+const MAX_SCOPES_COLLECTED: usize = 256;
+
+/// [`crate::collect_empty_scopes`] on Linux: the empty agent scopes of this user's manager are stopped (`systemctl --user stop
+/// --no-block`), on a thread of its own. Only where agents get scopes (`in_own_scope`); nothing that runs is touched.
+pub(crate) fn collect_empty_scopes() {
+    if !user_scopes() {
+        return;
+    }
+    // SAFETY: getuid cannot fail.
+    let uid = unsafe { libc::getuid() };
+    let app = std::path::PathBuf::from(format!(
+        "/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/app.slice"
+    ));
+    let empty = empty_agent_scopes(&app, std::time::SystemTime::now());
+    if empty.is_empty() {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("agora-scope-collect".into())
+        .spawn(move || {
+            let _ = std::process::Command::new("systemctl")
+                .args(["--user", "stop", "--no-block", "--"])
+                .args(&empty)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        });
+}
+
 /// [`crate::recheck_own_scopes`] on Linux: a scoped start that ended at once may mean the user manager went away (a session ended,
 /// D-Bus restarted); until the check answers again agents start as before, and a no keeps them so.
 pub(crate) fn recheck_own_scopes() -> bool {
@@ -2632,6 +2698,32 @@ fn scoped(argv: Vec<String>, name: &str, available: bool) -> Vec<String> {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod scope_tests {
     use super::*;
+
+    /// Only an empty agent scope old enough is collected: one something runs in, one just made, and another program's scope are left.
+    #[test]
+    fn only_empty_settled_agent_scopes_are_collected() {
+        let app = std::env::temp_dir().join(format!("agora-scopes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&app);
+        for (name, events) in [
+            ("agora-agent-1-11.scope", "populated 0\nfrozen 0\n"),
+            ("agora-agent-2-22.scope", "populated 1\nfrozen 0\n"),
+            ("other-1.scope", "populated 0\n"),
+            ("agora-agent-3-33.service", "populated 0\n"),
+        ] {
+            std::fs::create_dir_all(app.join(name)).unwrap();
+            std::fs::write(app.join(name).join("cgroup.events"), events).unwrap();
+        }
+        let later = std::time::SystemTime::now() + SCOPE_SETTLE + std::time::Duration::from_secs(1);
+        assert_eq!(
+            empty_agent_scopes(&app, later),
+            vec!["agora-agent-1-11.scope".to_string()]
+        );
+        // Just made: left alone.
+        assert!(empty_agent_scopes(&app, std::time::SystemTime::now()).is_empty());
+        // No such folder (no user manager): nothing.
+        assert!(empty_agent_scopes(&app.join("missing"), later).is_empty());
+        let _ = std::fs::remove_dir_all(&app);
+    }
 
     #[test]
     fn an_agent_runs_in_a_scope_of_its_own_only_where_one_is_offered() {

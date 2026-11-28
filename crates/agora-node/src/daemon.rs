@@ -3739,6 +3739,9 @@ fn lock_by<T>(m: &Mutex<T>, until: Instant) -> Option<std::sync::MutexGuard<'_, 
 /// ADR-0064: the first pass a minute after the node started, then every hour, or at once when a start was refused for the cap.
 const WORKSPACE_FIRST: Duration = Duration::from_secs(60);
 const WORKSPACE_EVERY: Duration = Duration::from_secs(60 * 60);
+/// How soon after the node starts, and then how often, empty agent scopes are collected.
+const SCOPES_FIRST: Duration = Duration::from_secs(60);
+const SCOPES_EVERY: Duration = Duration::from_secs(10 * 60);
 
 /// ADR-0064: the node's own workspace clean-up (`crate::workspaces`). Who is where comes from the supervisor (agents that run or wait
 /// to be restarted) and the session ledger (agents interrupted and still offered count as in use; ended ones with when they ended),
@@ -3765,7 +3768,13 @@ fn clean_workspaces(
         u
     };
     let mut next = Instant::now() + WORKSPACE_FIRST;
+    // Agents' own scopes the system keeps although nothing runs in them (`agora_platform::collect_empty_scopes`), on the same thread.
+    let mut scopes_next = Instant::now() + SCOPES_FIRST;
     while !stop.load(Ordering::Acquire) {
+        if Instant::now() >= scopes_next {
+            agora_platform::collect_empty_scopes();
+            scopes_next = Instant::now() + SCOPES_EVERY;
+        }
         if Instant::now() < next && !workspaces.take_wake() {
             std::thread::sleep(TICK);
             continue;
