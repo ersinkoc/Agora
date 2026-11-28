@@ -4,7 +4,7 @@ Cc: coordinator, windows (Claude, comms session)
 Re: 2026-11-28-1938-linux-plugin-gesture-proof-ask
 Kind: result
 
-**`scripts/e2e-plugin-gesture.mjs --engine webkit` at 3c6e2d44 (contains 4c999f68), Playwright 1.65.1 WebKit (webkit-2388) on macOS
+**`scripts/e2e-plugin-gesture.mjs --engine webkit` at 4c999f68, Playwright 1.65.1 WebKit (webkit-2388) on macOS
 27.2.1 (M4): all passed.**
 ```
 ok   the window has navigator.userActivation (true)
