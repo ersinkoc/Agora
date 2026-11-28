@@ -85,6 +85,46 @@ keep the existing board behavior. Test expiry and all three row limits. Append p
 - Settings are hub-side state, unsigned (they widen nothing on a node); while Review is off or the project is not shared they are kept
   and no notice is written, and the settings read says why.
 
+## Amendment B (Proposed, 2026-11-29): the exact shape of the dispatcher half (decisions 2, 3 and 6)
+
+Decision 6 asks for separate schema approval of the dispatcher half; this is the shape, for that approval. Nothing of it is built yet.
+
+**Messages** (append-only; every new field is empty or absent from an older side, which keeps today's behaviour):
+
+- `TaskDispatch.dispatch_ref = 5` (bytes, 16 to 32): written by the hub when it routes a person's dispatch to a node that announced the
+  capability below; a client's own value is replaced, and none is written for an older node. Opaque to the node.
+- `BoardCall.dispatch_ref = 8` (bytes): set by the node only on the `task_claim` it makes while handling a `TaskDispatch` that carried a
+  reference, with `from_run_id` (6) set to the claiming run. Never taken from an agent's arguments; ignored for every other tool.
+- `PersonalNoticesPage` (command 140: `after_created_ms = 1`, `after_notice_id = 2`, `limit = 3`, 1 to 50) answered by
+  `PersonalNoticesPageResult` (result 50: `repeated PersonalNotice notices = 1`, `bool more = 2`). `PersonalNotice`: `notice_id = 1`,
+  `project_id = 2`, `task_id = 3`, `report_revision = 4`, `accepted_ms = 5`, `created_ms = 6`. The signed-in person's own notices only,
+  oldest first after the cursor; a notice of a project the person can no longer read is left out of every page (access checked per page).
+  No reviewer identity.
+- The refresh hint is the existing `ProjectNoticesChanged { project_id }` (arm 98): a window that can read the project reads its personal
+  page as well as the channel page. No new event.
+- **Capability** `task.dispatch_ref.v1`: a node announces that it carries the reference into its claim; the hub writes a reference only
+  for such a node. `ProjectNoticesSettings.dispatcher` (field 2, already there) turns the personal notices on per project.
+
+**Hub rules** (not schema, stated for the review):
+
+- A reference is bound when issued to the authenticated person, the project, the task, the target node and agent, and one attempt; it
+  is written where `prepare_dispatch` (`dispatch.rs`) already writes `by_user`, lasts until that routed request is answered or given up
+  (a later claim cannot use it), and is consumed once, by the successful `task_claim` of that node for that agent and task, which
+  then records the claim's identity with the run of `from_run_id` and the person as its *pending* provenance.
+- The provenance is *verified* only when the matching `TaskDispatchResult` comes back on that route (either order: a report that comes
+  first waits for it). A failed or missing result leaves it unverified, and acceptance then writes no personal notice.
+- Decision 3: the provenance belongs to that claim only. A handoff to another run, a return to Backlog, a new claim or a replacement run
+  drop it; a reattachment of the same run without a new claim keeps it.
+- A wrong, expired, reused or foreign reference never fails the claim: the dispatch goes on as a legacy one (no personal notice), and the
+  hub keeps a counter of refused references in its diagnostics.
+- At acceptance, with `dispatcher` on and verified provenance, the hub writes one personal row (stable id per project, task, report
+  revision and recipient; decision 4's limits: 50 per recipient, the shared 10,000-row cap and 30-day expiry), in the same transaction as
+  the accepted revision.
+
+**Tests to append:** fixtures for the new fields and messages; a forged reference, a reference from another person, node or task, a
+reused one, both report/result orders, a handoff, a return to Backlog and a reattachment, identical retries, an older node (no
+capability, legacy dispatch), and a member who loses access no longer reading their notices.
+
 ## Status of the build
 
 Step 1, channel notices at the hub: built (2026-11-28). Schema (Amendment A's messages, fixtures). `crates/agora-hub/src/project_notice.rs`:
