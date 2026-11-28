@@ -395,7 +395,7 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       const was = v.nodes.get(b.nodeId);
       // The start says which program it is (`build`) and, ADR-0069, where it runs from when that folder is not on the PATH. The last
       // resources it reported stay until it reports new ones, as on the hub.
-      v.nodes.set(b.nodeId, { hostname: b.hostname ?? '', os: b.os ?? '', online: true, lastEventMs: Math.max(at, was?.lastEventMs ?? 0), agentsRunning: was?.agentsRunning ?? 0, memoryBytes: was?.memoryBytes ?? 0, terminalsOpen: was?.terminalsOpen ?? 0, linkGen: was?.linkGen, build: b.build ?? '', binary: b.binary ?? '', machine: was?.machine });
+      v.nodes.set(b.nodeId, { hostname: b.hostname ?? '', os: b.os ?? '', online: true, lastEventMs: Math.max(at, was?.lastEventMs ?? 0), agentsRunning: was?.agentsRunning ?? 0, memoryBytes: was?.memoryBytes ?? 0, terminalsOpen: was?.terminalsOpen ?? 0, linkGen: was?.linkGen, build: b.build ?? '', binary: b.binary ?? '', machine: was?.machine, ...(was?.forgotten ? { forgotten: true } : {}) });
       break;
     }
     // ADR-0070: the hub's record of a node's connection decides whether the machine is online; it never touches what the machine runs

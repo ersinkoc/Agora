@@ -527,7 +527,7 @@ pub fn draw(f: &mut Frame<'_>, v: &ListView<'_>) {
                 let w = u16::try_from(Span::raw(l.as_str()).width()).unwrap_or(u16::MAX);
                 w.div_ceil(width).max(1)
             })
-            .sum()
+            .fold(0u16, |acc, n| acc.saturating_add(n))
     };
     let head = vec![
         Line::styled(t(key!("tui-theme-title"), &[]), strong),

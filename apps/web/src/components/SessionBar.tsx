@@ -40,8 +40,17 @@ export function SessionBar({ agentKey, session, choose, setConfig, disabled, sta
   // Choices this machine's own settings refuse (`agent.option_forbidden`): kept marked unavailable, with the reason, for this agent.
   const [refused, setRefused] = useState<ReadonlySet<string>>(() => new Set());
   const seen = useRef(new Set<string>());
+  const agentGen = useRef(0);
   const [failed, setFailed] = useState<string | false>(false); // the locale key of what to say when a change did not go through
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    agentGen.current++;
+    setWaits([]);
+    setRefused(new Set());
+    seen.current.clear();
+    setFailed(false);
+    setBusy(false);
+  }, [agentKey]);
   // How long it has run, when this window saw it start; moves once a second-ish (every 15 s is enough for minutes).
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => { if (!startedMs || disabled) return; const id = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(id); }, [startedMs, disabled]);
@@ -94,9 +103,11 @@ export function SessionBar({ agentKey, session, choose, setConfig, disabled, sta
   }, [waits, approvals, session, disabled]);
   const apply = async (kind: OptionKind, id: string) => {
     if (!choose) return;
+    const gen = agentGen.current;
     setWaits((w) => w.filter((x) => x.control !== kind));
     setBusy(true);
     const r = await choose(agentKey, kind, id);
+    if (agentGen.current !== gen) return;
     setBusy(false);
     settle(r, kind, id);
   };
@@ -129,10 +140,12 @@ export function SessionBar({ agentKey, session, choose, setConfig, disabled, sta
   const groups = useMemo(() => configGroups(session), [session]);
   const applyConfig = async (o: ConfigOptionModel, value: string) => {
     if (!setConfig || value === o.current) return;
+    const gen = agentGen.current;
     setFailed(false);
     setWaits((w) => w.filter((x) => x.control !== o.id));
     setBusy(true);
     const r = await setConfig(agentKey, o.id, value);
+    if (agentGen.current !== gen) return;
     setBusy(false);
     settle(r, o.id, value);
   };

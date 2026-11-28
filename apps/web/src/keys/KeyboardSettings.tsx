@@ -64,7 +64,7 @@ export function KeyboardSettings({ store = keyStore, mac = IS_MAC }: { store?: K
     });
   }, [query, state.map, mac]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const save = (id: string, keys: readonly string[] | undefined) => { setRefused(undefined); store.set(withKeys(state.file, id, keys)); };
+  const save = (id: string, keys: readonly string[] | undefined) => { setRefused(undefined); store.set(withKeys(store.state().file, id, keys)); };
   const finish = (id: string, strokes: readonly Stroke[]) => {
     window.clearTimeout(timer.current);
     setRecording(undefined);
@@ -76,7 +76,7 @@ export function KeyboardSettings({ store = keyStore, mac = IS_MAC }: { store?: K
   // While recording, the keys go to the recorder only: a command's key, a terminal's or the window's own does not act (the safe-mode key,
   // heard before anything else, still does). Tab leaves, Esc stops.
   const record = (id: string) => (e: ReactKeyboardEvent<HTMLButtonElement>) => {
-    if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) { setRecording(undefined); return; }
+    if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) { window.clearTimeout(timer.current); setRecording(undefined); return; }
     e.preventDefault();
     e.stopPropagation();
     if (e.key === 'Escape') { window.clearTimeout(timer.current); setRecording(undefined); return; }
@@ -149,7 +149,7 @@ export function KeyboardSettings({ store = keyStore, mac = IS_MAC }: { store?: K
             : keys.length ? <Keys labels={keys.map((b) => bindingLabel(b, mac))} /> : <span className="text-muted">{t('keys-no-keys')}</span>}
           {def.fixed ? <Pill tone="plain" icon={<Icon name="lock" className="size-3" />}>{t('keys-fixed')}</Pill> : <>
             <Button size="sm" variant={live ? 'primary' : 'ghost'} aria-label={t('keys-change-named', { name: commandLabel(def) })}
-              onClick={(e) => { setRefused(undefined); setRecording(live ? undefined : { id: def.id }); if (!live) e.currentTarget.focus(); }} onKeyDown={live ? record(def.id) : undefined} onBlur={() => { if (live) { window.clearTimeout(timer.current); setRecording(undefined); } }}>
+              onClick={(e) => { setRefused(undefined); if (live) window.clearTimeout(timer.current); setRecording(live ? undefined : { id: def.id }); if (!live) e.currentTarget.focus(); }} onKeyDown={live ? record(def.id) : undefined} onBlur={() => { if (live) { window.clearTimeout(timer.current); setRecording(undefined); } }}>
               {live ? t('keys-recording') : t('keys-change')}
             </Button>
             {keys.length > 0 && <Button size="sm" variant="ghost" aria-label={t('keys-clear-named', { name: commandLabel(def) })} onClick={() => save(def.id, [])}>{t('keys-clear')}</Button>}
@@ -171,6 +171,8 @@ export function KeyboardSettings({ store = keyStore, mac = IS_MAC }: { store?: K
 function ImportKeys({ onImport, onClose }: { onImport: (file: import('./file').KeyFile, unknown: string[]) => void; onClose: () => void }) {
   const [text, setText] = useState('');
   const [issues, setIssues] = useState<KeyIssue[]>([]);
+  const readGen = useRef(0);
+  useEffect(() => () => { readGen.current++; }, []);
   const submit = () => { const r = readKeys(text); if (r.ok) onImport(r.file, r.unknown); else setIssues(r.issues); };
   return (
     <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -180,15 +182,16 @@ function ImportKeys({ onImport, onClose }: { onImport: (file: import('./file').K
           <Dialog.Title className="kit-dialog__title">{t('keys-import-title')}</Dialog.Title>
           <label className="grid gap-1">{t('keys-import-paste')}
             <textarea className="min-h-40 rounded-s border border-line bg-surface-0 p-2 font-mono text-xs text-ink" value={text} spellCheck={false}
-              aria-invalid={issues.length > 0} aria-describedby={issues.length ? 'keys-import-problems' : undefined} onChange={(e) => { setText(e.target.value); setIssues([]); }} />
+              aria-invalid={issues.length > 0} aria-describedby={issues.length ? 'keys-import-problems' : undefined} onChange={(e) => { readGen.current++; setText(e.target.value); setIssues([]); }} />
           </label>
           <label className="grid gap-1">{t('keys-import-file')}
             <input type="file" accept=".json,application/json" className="text-xs" onChange={(e) => {
+              const gen = ++readGen.current;
               const f = e.target.files?.[0];
               if (!f) return;
               // Refused before it is read: a file over the cap is never loaded into the page.
               if (f.size > MAX_FILE_BYTES) { setIssues([{ code: 'too-big' }]); return; }
-              void f.text().then((s) => { setText(s); setIssues([]); }).catch(() => setIssues([{ code: 'json' }]));
+              void f.text().then((s) => { if (readGen.current === gen) { setText(s); setIssues([]); } }).catch(() => { if (readGen.current === gen) setIssues([{ code: 'json' }]); });
             }} />
           </label>
           {issues.length > 0 && (

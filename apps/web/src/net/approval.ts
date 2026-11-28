@@ -189,17 +189,25 @@ export interface KeyStore {
 
 const ALGORITHM = { name: 'ECDSA', namedCurve: 'P-256' } as const;
 
+const inFlight = new WeakMap<KeyStore, Promise<Device>>();
+
 export async function thisDevice(store: KeyStore, subtle: SubtleCrypto = crypto.subtle): Promise<Device> {
-  let saved = await store.load();
-  if (!saved) {
-    const keys = await subtle.generateKey(ALGORITHM, false, ['sign', 'verify']);
-    // 64 random bits (ids made before ADR-0061's review have 24 and stay valid: they are read back as stored).
-    const suffix = toHex(crypto.getRandomValues(new Uint8Array(8)));
-    saved = { id: `web-${suffix}`, keys };
-    await store.save(saved);
-  }
-  const raw = new Uint8Array(await subtle.exportKey('raw', saved.keys.publicKey));
-  return { id: saved.id, keys: saved.keys, publicKeyHex: toHex(raw) };
+  const existing = inFlight.get(store);
+  if (existing) return existing;
+  const p = (async (): Promise<Device> => {
+    let saved = await store.load();
+    if (!saved) {
+      const keys = await subtle.generateKey(ALGORITHM, false, ['sign', 'verify']);
+      // 64 random bits (ids made before ADR-0061's review have 24 and stay valid: they are read back as stored).
+      const suffix = toHex(crypto.getRandomValues(new Uint8Array(8)));
+      saved = { id: `web-${suffix}`, keys };
+      await store.save(saved);
+    }
+    const raw = new Uint8Array(await subtle.exportKey('raw', saved.keys.publicKey));
+    return { id: saved.id, keys: saved.keys, publicKeyHex: toHex(raw) };
+  })().finally(() => { inFlight.delete(store); });
+  inFlight.set(store, p);
+  return p;
 }
 
 // WebCrypto returns the 64-byte r||s form the node verifies.

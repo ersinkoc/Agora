@@ -1,5 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { COLUMN_PAGE, HELD_SHOWN, OWNER_MAX, TITLE_MAX, columnsOf, plain, type ColumnId } from './boardColumns';
@@ -52,6 +52,7 @@ function Card({ task, projectId, give, review }: { task: BoardTaskModel; project
 
 export function BoardColumns({ board }: { board: BoardModel }) {
   const [shown, setShown] = useState<Partial<Record<ColumnId, number>>>({});
+  useEffect(() => { setShown({}); }, [board.projectId]);
   const columns = columnsOf(board.tasks, shown, board.reviewEnabled);
   const canGive = useCanGive(board.projectId);
   if (board.tasks.length === 0) return <div className="grid min-h-0 flex-1 place-content-center bg-surface-0 p-3"><EmptyState icon="board" title={t('board-view-empty-title')} line={t('board-view-empty-hint')} /></div>;
