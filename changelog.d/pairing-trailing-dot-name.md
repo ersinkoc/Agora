@@ -1,0 +1,1 @@
+- Pairing now works when the hub is started with a `--name` that ends in a dot (ADR-0065).

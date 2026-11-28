@@ -850,6 +850,27 @@ impl Spawner {
         Ok(ticket)
     }
 
+    /// Releases a caller's in-flight remote start when its ticket is abandoned.
+    pub(super) fn abandon_remote(&self, ticket: u64) {
+        let remote = {
+            let mut st = self.st();
+            st.remote
+                .asked
+                .iter()
+                .find(|(_, a)| a.ticket == ticket)
+                .map(|(id, _)| id.clone())
+                .and_then(|id| {
+                    st.remote.asked.remove(&id).map(|a| {
+                        st.busy.remove(&a.caller);
+                        (a.target, a.caller, a.run, id)
+                    })
+                })
+        };
+        if let Some((target, caller, run, start_id)) = remote {
+            self.send_release(&target, &caller, run, start_id, false);
+        }
+    }
+
     /// ADR-0119 decision 6: the result of a start this node asked for, carried by the hub (`from_node` is the hub's word). It fills
     /// the start's ticket: the helper as `<machine>/<agent>`, or the target's error. Anything else is ignored.
     pub fn remote_result(&self, r: &v1::HelperStartResult) {

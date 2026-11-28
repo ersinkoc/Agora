@@ -17,6 +17,7 @@ export function useUsageReport(api: Live | undefined, live: boolean, owner: Pair
   const [usage, setUsage] = useState<UsageSummary | undefined>();
   const asks = owner === 'yes' || owner === 'unavailable';
   useEffect(() => {
+    setUsage(undefined);
     if (!api || !live || !asks) return;
     let stop = false;
     const ask = () => { api.command('', { usageReport: {} }).then((ok) => { if (!stop && ok.usageReport) setUsage(summarize(ok.usageReport)); }).catch(() => {}); };

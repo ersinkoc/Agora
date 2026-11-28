@@ -38,7 +38,7 @@ export function usePairing(api: Live | undefined, link: LinkState, role: PersonR
     }).catch((e: unknown) => {
       if (stop) return;
       if (code(e) === 'auth.forbidden') { dispatch({ type: 'owner', owner: 'no' }); clearInterval(timer); }
-      else if (code(e) === 'protocol.capability_missing') dispatch({ type: 'owner', owner: 'unavailable' });
+      else if (code(e) === 'protocol.capability_missing') { dispatch({ type: 'owner', owner: 'unavailable' }); clearInterval(timer); }
     });
     void read();
     timer = setInterval(() => { void read(); }, WINDOW_POLL_MS);

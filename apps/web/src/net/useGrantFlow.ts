@@ -26,6 +26,7 @@ export function useGrantFlow(deps: GrantDeps) {
   const seq = useRef(0);
   // The question being answered now (its id), kept outside React's state so a continuation that resumes later can read it.
   const live = useRef<number | undefined>(undefined);
+  const open = useRef(false);
   const busy = useRef(false);
   const latest = useRef(deps);
   latest.current = deps;
@@ -35,7 +36,9 @@ export function useGrantFlow(deps: GrantDeps) {
   const request = useCallback((node: string, body: CommandBody) => {
     const ask = grantFor(body as Record<string, unknown>);
     if (!ask) return;
-    setQuestion((cur) => cur ?? { id: ++seq.current, node, body, ask, busy: false, failed: false });
+    if (open.current) { if (isGive(body)) declineGive(node, body); return; }
+    open.current = true;
+    setQuestion({ id: ++seq.current, node, body, ask, busy: false, failed: false });
   }, []);
 
   const allow = useCallback(async () => {
@@ -52,6 +55,7 @@ export function useGrantFlow(deps: GrantDeps) {
       // Belt and braces: dismissal is refused while busy, but only the question still being answered sends its command again.
       if (live.current !== g.id) return;
       live.current = undefined;
+      open.current = false;
       setQuestion(undefined);
       // A task given to an agent: the answer goes to its dialog (sent, queued or the refusal).
       if (isGive(g.body)) await resendGive(command, g.node, g.body);
@@ -69,6 +73,7 @@ export function useGrantFlow(deps: GrantDeps) {
     const g = question;
     if (!g || busy.current || g.busy) return;
     live.current = undefined;
+    open.current = false;
     if (isGive(g.body)) declineGive(g.node, g.body);
     setQuestion(undefined);
   }, [question]);

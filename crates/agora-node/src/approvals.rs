@@ -1005,6 +1005,8 @@ impl P256Verifier {
             return false;
         }
         self.keys.insert(device_id.to_string(), public_key.to_vec());
+        self.expires.remove(device_id);
+        self.since.remove(device_id);
         true
     }
 

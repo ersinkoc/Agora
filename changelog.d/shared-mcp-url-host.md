@@ -1,0 +1,1 @@
+- A shared MCP server URL with no host is now refused when an item is published (ADR-0122).

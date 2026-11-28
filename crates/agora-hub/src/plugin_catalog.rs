@@ -666,7 +666,9 @@ pub fn fetch(
     floor: Option<&Floor>,
     limits: Limits,
 ) -> Result<Fetched, UpdateError> {
-    let deadline = Instant::now() + limits.deadline;
+    let deadline = Instant::now()
+        .checked_add(limits.deadline)
+        .unwrap_or_else(|| Instant::now() + Duration::from_secs(365 * 86_400));
     let body = fetch_ok(url, MAX_INDEX_BYTES, limits, deadline).map_err(UpdateError::Index)?;
     let sig = fetch_ok(
         &signature_url(url),
@@ -847,6 +849,7 @@ pub fn set_key(store: &SqliteStore, text: &str, now_ms: u64) -> Result<PublicKey
             put(&tx, KEY_SETTING, k.line().as_bytes())?;
             if before.as_ref() != Some(&k) {
                 tx.execute("DELETE FROM plugin_catalog", [])?;
+                tx.execute("DELETE FROM plugin_catalog_screenshot", [])?;
                 tx.execute(
                     "DELETE FROM settings WHERE key IN (?1, ?2, ?3)",
                     params![SERIAL_SETTING, VERIFIED_KEY_SETTING, UPDATED_SETTING],
@@ -1231,7 +1234,9 @@ fn prepare_checked(
     }
     let index = index_url(&saved_url(store)?).ok_or(InstallError::Fetch(IndexError::Address))?;
     let at = file_url(&index, &entry.file).ok_or(InstallError::Fetch(IndexError::Address))?;
-    let deadline = Instant::now() + limits.deadline;
+    let deadline = Instant::now()
+        .checked_add(limits.deadline)
+        .unwrap_or_else(|| Instant::now() + Duration::from_secs(365 * 86_400));
     let package =
         fetch_ok(&at, MAX_PACKAGE_BYTES, limits, deadline).map_err(InstallError::Fetch)?;
     if u64::try_from(package.len()).unwrap_or(u64::MAX) != entry.size {

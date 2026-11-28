@@ -396,7 +396,7 @@ Built in `crates/agora-hub/src/names.rs` (which names), `leaf.rs` (issuing and r
 Tests: unit tests in the first three files, `crates/agora/tests/pair_node.rs` (a real hub with a real listener and the machine's real client) and `pair_cli.rs`.
 
 **The leaf's names (section 5b).**
-- Which names: the `--name` values (kept first, in the order given, lower-cased, an IPv6 literal with or without brackets), `localhost`, the host name (only
+- Which names: the `--name` values (kept first, in the order given, lower-cased, one trailing dot dropped, an IPv6 literal with or without brackets), `localhost`, the host name (only
   when a certificate can carry it: letters, digits, `-`, `.`, `_`), then addresses. A listen address that is a specific address names that address alone, even
   a loopback one (the owner chose it), and an IPv4-mapped one (`::ffff:a.b.c.d`) names its IPv4 address too, the one machines dial; `0.0.0.0` names every address of every interface that is up, IPv4 only; `::` names IPv4 and IPv6 (a dual-stack socket
   serves both). Always left out: loopback, unspecified, multicast, broadcast, IPv4 link-local (169.254/16), IPv6 link-local (fe80::/10, which needs a zone a

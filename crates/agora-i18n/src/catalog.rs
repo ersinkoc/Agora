@@ -305,10 +305,24 @@ fn select_variant(variants: &str, value: Option<&Arg>, args: &[(&str, Arg)]) -> 
             }
             line
         };
-        for byte in text.bytes() {
-            match byte {
-                b'{' => depth += 1,
-                b'}' => depth = depth.saturating_sub(1),
+        // A string literal is text, not an expression: its braces do not open or close a variant.
+        let mut chars = text.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '{' => {
+                    depth += 1;
+                    while chars.next_if(|c| FLUENT_BLANK.contains(c)).is_some() {}
+                    if chars.next_if(|c| *c == '"').is_some() {
+                        while let Some(c) = chars.next() {
+                            if c == '\\' {
+                                chars.next();
+                            } else if c == '"' {
+                                break;
+                            }
+                        }
+                    }
+                }
+                '}' => depth = depth.saturating_sub(1),
                 _ => {}
             }
         }
@@ -382,6 +396,39 @@ mod tests {
             Some("Running")
         );
         assert_eq!(c.render("s", &[]).as_deref(), Some("Running"));
+    }
+
+    #[test]
+    fn string_literal_braces_do_not_swallow_a_selector_variant() {
+        let c = cat("literal = {\"{\"} start\n\
+             selector = { $n ->\n\
+                 [one] {\"{\"} one\n\
+                *[other] other\n\
+             }\n\
+             control = { $n ->\n\
+                 [one] { $n } one\n\
+                *[other] { $n } other\n\
+             }\n\
+             after = end\n");
+        assert_eq!(c.render("literal", &[]).as_deref(), Some("{ start"));
+        // Control: an ordinary selector and the next message stay unaffected.
+        assert_eq!(
+            c.render("control", &[("n", Arg::Num(1))]).as_deref(),
+            Some("1 one")
+        );
+        assert_eq!(
+            c.render("control", &[("n", Arg::Num(2))]).as_deref(),
+            Some("2 other")
+        );
+        assert_eq!(
+            c.render("selector", &[("n", Arg::Num(1))]).as_deref(),
+            Some("{ one")
+        );
+        assert_eq!(
+            c.render("selector", &[("n", Arg::Num(2))]).as_deref(),
+            Some("other")
+        );
+        assert_eq!(c.render("after", &[]).as_deref(), Some("end"));
     }
 
     #[test]

@@ -293,7 +293,7 @@ impl PairLimits {
             if w.len() > limit {
                 // The entry that has to leave the window before one more fits: the retry is an attempt too, so only `limit - 1`
                 // of these may still be inside then (F800).
-                let leaves = w[w.len() - limit] + span;
+                let leaves = w[w.len() - limit].saturating_add(span);
                 let secs = seconds_until(leaves.saturating_sub(now));
                 wait = Some(wait.map_or(secs, |x| x.max(secs)));
             }

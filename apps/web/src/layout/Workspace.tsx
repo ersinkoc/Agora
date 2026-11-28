@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { agentKind, endedWithError, type AgentTileModel } from '../model';
 import { Icon } from '../components/Icon';
@@ -102,6 +102,8 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
   const panelLabel = (panel: string) => panelName(panels, panel);
   const label = (p: Pane) => { const a = agentFor(p); return visibleText(a ? (panels.get(p.panel)?.kind === 'tool' ? t('layout-tool-of', { what: panelLabel(p.panel), name: a.name }) : a.name) : followOf(p) ? t(`layout-follow-${followOf(p)}`) : panelLabel(p.panel)); };
   const [drag, setDrag] = useState<string | undefined>();
+  const dragRaf = useRef<number | undefined>(undefined);
+  useEffect(() => () => { if (dragRaf.current !== undefined) cancelAnimationFrame(dragRaf.current); }, []);
   const [drop, setDrop] = useState<{ frame: string; place: Place } | undefined>();
   const single = all.length === 1;
   // A window with only Home (the fleet) or nothing in it shows Home without a pane bar (the registry's `lone`); any other panel alone
@@ -160,9 +162,13 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
       e.dataTransfer.setData(DRAG_TYPE, p.id);
       e.dataTransfer.setData('text/plain', label(p));
       // The drop targets appear after the browser has taken its drag image (changing the page inside dragstart can cancel it).
-      requestAnimationFrame(() => setDrag(p.id));
+      if (dragRaf.current !== undefined) cancelAnimationFrame(dragRaf.current);
+      dragRaf.current = requestAnimationFrame(() => { dragRaf.current = undefined; setDrag(p.id); });
     },
-    onDragEnd: () => { setDrag(undefined); setDrop(undefined); },
+    onDragEnd: () => {
+      if (dragRaf.current !== undefined) { cancelAnimationFrame(dragRaf.current); dragRaf.current = undefined; }
+      setDrag(undefined); setDrop(undefined);
+    },
   });
 
   // The tab list of a group: arrows (mirrored right to left) and Home/End move, Delete or Backspace closes the focused tab; only the

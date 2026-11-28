@@ -68,6 +68,7 @@ export function PluginFrame({ plugin, panel, granted, view, dev }: { plugin: Che
     if (!win) return;
     const filter = frameFilter(undefined, () => { alive = false; setStopped('messages'); });
     const watches = new Map<number, Watch>();
+    const pendingReads = new Set<() => void>();
     let booted = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let alive = true;
@@ -122,14 +123,16 @@ export function PluginFrame({ plugin, panel, granted, view, dev }: { plugin: Che
       let first = true;
       let lines: ChatLine[] = [];
       const give = () => { const data = projectChat(agent.id, lines); answer(id, data, first); first = false; };
-      const timeout = setTimeout(() => { if (first) { conn.close(); refuse(id, w); first = false; } }, READ_TIMEOUT_MS);
+      let cancel: (() => void) | undefined;
+      const timeout = setTimeout(() => { if (first) { if (cancel) pendingReads.delete(cancel); conn.close(); refuse(id, w); first = false; } }, READ_TIMEOUT_MS);
       const conn = v.chat.connect((batch, replace) => {
         lines = replace ? [...batch] : mergeLines(lines, batch);
-        if (!w) { if (first) { clearTimeout(timeout); give(); queueMicrotask(() => conn.close()); } return; }
+        if (!w) { if (first) { clearTimeout(timeout); if (cancel) pendingReads.delete(cancel); give(); queueMicrotask(() => conn.close()); } return; }
         clearTimeout(timeout);
         give();
       });
       if (w) w.close = () => { clearTimeout(timeout); conn.close(); };
+      else { cancel = () => { clearTimeout(timeout); conn.close(); }; pendingReads.add(cancel); }
     };
 
     const on = (msg: Inbound) => {
@@ -161,6 +164,8 @@ export function PluginFrame({ plugin, panel, granted, view, dev }: { plugin: Che
       theme();
       clearInterval(counter);
       if (timer) clearTimeout(timer);
+      for (const close of pendingReads) close();
+      pendingReads.clear();
       for (const w of watches.values()) w.close?.();
       watches.clear();
       flushNow.current = () => {};

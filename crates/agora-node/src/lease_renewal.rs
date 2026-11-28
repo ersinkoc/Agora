@@ -315,6 +315,27 @@ impl Renewals {
         if paths.is_empty() {
             return false;
         }
+        let (count, held) =
+            self.grants
+                .iter()
+                .filter(|g| &g.agent == agent)
+                .fold((0usize, 0usize), |(n, p), g| {
+                    let left = if g.project == project {
+                        g.paths.iter().filter(|x| !paths.contains(x)).count()
+                    } else {
+                        g.paths.len()
+                    };
+                    if left > 0 {
+                        (n + 1, p + left)
+                    } else {
+                        (n, p)
+                    }
+                });
+        if count >= self.policy.max_grants_per_agent
+            || held.saturating_add(paths.len()) > self.policy.max_paths_per_agent
+        {
+            return false;
+        }
         let before = self.grants.len();
         for g in self
             .grants
@@ -325,16 +346,6 @@ impl Renewals {
         }
         self.grants.retain(|g| !g.paths.is_empty());
         self.dirty |= self.grants.len() != before;
-        let (count, held) = self
-            .grants
-            .iter()
-            .filter(|g| &g.agent == agent)
-            .fold((0, 0), |(n, p), g| (n + 1, p + g.paths.len()));
-        if count >= self.policy.max_grants_per_agent
-            || held + paths.len() > self.policy.max_paths_per_agent
-        {
-            return false;
-        }
         self.next_key += 1;
         self.grants.push(Grant {
             key: self.next_key,

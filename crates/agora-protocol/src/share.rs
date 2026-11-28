@@ -209,8 +209,15 @@ fn check_mcp(m: &McpServerDef) -> Result<(), &'static str> {
         }
         // A remote server over HTTPS: no program, arguments or environment.
         (true, false) => {
+            let authority = m
+                .url
+                .strip_prefix("https://")
+                .and_then(|rest| rest.split(['/', '?', '#']).next())
+                .unwrap_or("");
+            let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
             if m.url.len() > MAX_URL
-                || !m.url.starts_with("https://")
+                || host.is_empty()
+                || host.starts_with(':')
                 || !plain(&m.url)
                 || m.url.contains(char::is_whitespace)
             {
@@ -415,6 +422,9 @@ mod tests {
         assert_eq!(check_item(&mcp("npx", "")), Ok(()));
         assert_eq!(check_item(&mcp("", "https://mcp.example.com/sse")), Ok(()));
         assert_eq!(check_item(&mcp("", "http://mcp.example.com")), Err("url"));
+        for hostless in ["https://", "https:///path", "https://:443"] {
+            assert_eq!(check_item(&mcp("", hostless)), Err("url"), "{hostless}");
+        }
         assert_eq!(
             check_item(&mcp("npx", "https://x")),
             Err("command"),

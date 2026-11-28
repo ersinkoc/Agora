@@ -198,27 +198,31 @@ impl<'a> Users<'a> {
 
     /// Removes a person and every session and unused sign-in code of theirs.
     pub fn remove(&self, id: &str) -> Result<bool, StoreError> {
-        let conn = self.store.lock()?;
-        conn.execute("DELETE FROM sessions WHERE user_id = ?1", [id])
-            .map_err(db)?;
-        conn.execute("DELETE FROM signin_codes WHERE user_id = ?1", [id])
-            .map_err(db)?;
-        conn.execute("DELETE FROM grants WHERE user_id = ?1", [id])
-            .map_err(db)?;
-        conn.execute("DELETE FROM passkeys WHERE user_id = ?1", [id])
-            .map_err(db)?;
-        // ADR-0114: what this person allowed plugins to see goes with them.
-        conn.execute("DELETE FROM plugin_grants WHERE user_id = ?1", [id])
-            .map_err(db)?;
-        // ADR-0113 decision 6: and their own settings values (their themes, packs and theme choice).
-        conn.execute("DELETE FROM user_settings WHERE user_id = ?1", [id])
-            .map_err(db)?;
-        conn.execute("DELETE FROM user_settings_tags WHERE user_id = ?1", [id])
-            .map_err(db)?;
-        let n = conn
-            .execute("DELETE FROM users WHERE id = ?1", [id])
-            .map_err(db)?;
-        drop(conn);
+        let n = {
+            let mut conn = self.store.lock()?;
+            let tx = crate::store::write_tx(&mut conn)?;
+            tx.execute("DELETE FROM sessions WHERE user_id = ?1", [id])
+                .map_err(db)?;
+            tx.execute("DELETE FROM signin_codes WHERE user_id = ?1", [id])
+                .map_err(db)?;
+            tx.execute("DELETE FROM grants WHERE user_id = ?1", [id])
+                .map_err(db)?;
+            tx.execute("DELETE FROM passkeys WHERE user_id = ?1", [id])
+                .map_err(db)?;
+            // ADR-0114: what this person allowed plugins to see goes with them.
+            tx.execute("DELETE FROM plugin_grants WHERE user_id = ?1", [id])
+                .map_err(db)?;
+            // ADR-0113 decision 6: and their own settings values (their themes, packs and theme choice).
+            tx.execute("DELETE FROM user_settings WHERE user_id = ?1", [id])
+                .map_err(db)?;
+            tx.execute("DELETE FROM user_settings_tags WHERE user_id = ?1", [id])
+                .map_err(db)?;
+            let n = tx
+                .execute("DELETE FROM users WHERE id = ?1", [id])
+                .map_err(db)?;
+            tx.commit().map_err(db)?;
+            n
+        };
         if n > 0 {
             let _ = crate::audit::Audit::new(self.store).record(
                 crate::server::now_ms(),

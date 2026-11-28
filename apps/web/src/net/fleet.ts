@@ -27,7 +27,7 @@ export function bucketOf(a: AgentTileModel): FleetFilter | undefined {
 // Most urgent first: needs you, working, failed (it wants a look), idle, finished, unknown. One rank per agent, so a sort never calls
 // back into the model.
 const RANK: Record<UiState, number> = { 'needs-you': 0, working: 1, idle: 3, finished: 4, unknown: 5 };
-export const rankOf = (a: AgentTileModel): number => (endedWithError(a) ? 2 : a.closed && a.state === 'finished' ? 4 : RANK[a.state]);
+export const rankOf = (a: AgentTileModel): number => (endedWithError(a) ? 2 : a.closed ? (stopped(a) ? 3 : 4) : RANK[a.state]);
 
 // Stable: agents of one rank keep the order they came in, so a tile never jumps when something else changes.
 export function sortByUrgency(list: readonly AgentTileModel[]): AgentTileModel[] {

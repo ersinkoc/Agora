@@ -1249,6 +1249,8 @@ impl Helpers for Spawner {
             if let Some(ev) = &self.events {
                 ev.approval_resolved(&id, false, "");
             }
+        } else {
+            self.abandon_remote(ticket);
         }
     }
 

@@ -610,7 +610,7 @@ impl Boards {
                         std::iter::once(t["id"].clone()).chain(deps)
                     })
                     .filter_map(|id| id.as_str().and_then(task_number))
-                    .map(|n| n + 1)
+                    .map(|n| n.saturating_add(1))
             }))
             .max()
             .unwrap_or(1);
@@ -627,7 +627,7 @@ impl Boards {
                 let id = id_of(t);
                 if taken.contains(&id) {
                     let to = format!("t-{next}");
-                    next += 1;
+                    next = next.saturating_add(1);
                     let done = t["done"].as_bool().unwrap_or(false);
                     if let Some(owner) = t["owner"].as_str().filter(|_| !done) {
                         notices.extend(notice_to(
@@ -667,8 +667,9 @@ impl Boards {
                             unmet
                                 .entry(x.to_string())
                                 .or_insert_with(|| {
-                                    next += 1;
-                                    format!("t-{}", next - 1)
+                                    let id = format!("t-{next}");
+                                    next = next.saturating_add(1);
+                                    id
                                 })
                                 .clone()
                         } else {

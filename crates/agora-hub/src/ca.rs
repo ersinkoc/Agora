@@ -234,13 +234,17 @@ pub enum Expiry {
 }
 
 pub fn expiry(not_after_secs: i64, now_secs: i64) -> Expiry {
-    let left = not_after_secs - now_secs;
-    if left <= 0 {
-        Expiry::Expired((-left) / 86_400)
-    } else if left < EXPIRY_WARN_DAYS * 86_400 {
-        Expiry::Soon(left / 86_400)
+    if not_after_secs <= now_secs {
+        Expiry::Expired(
+            i64::try_from(now_secs.abs_diff(not_after_secs) / 86_400).unwrap_or(i64::MAX),
+        )
     } else {
-        Expiry::Fine(left / 86_400)
+        let left = i64::try_from(not_after_secs.abs_diff(now_secs)).unwrap_or(i64::MAX);
+        if left < EXPIRY_WARN_DAYS * 86_400 {
+            Expiry::Soon(left / 86_400)
+        } else {
+            Expiry::Fine(left / 86_400)
+        }
     }
 }
 

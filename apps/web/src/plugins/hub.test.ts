@@ -221,4 +221,35 @@ describe('plugins installed on the hub', () => {
     await s.attachHub(undefined);
     expect(ids(s)).toEqual(['clock@1.0.1:dev:ready']);
   });
+  it('ignores stale regrant and hide from an earlier hub connection after attachHub', async () => {
+    const hub1 = fakeHub();
+    hub1.install('agents', '1.0.0', ['agents.read', 'theme.read']);
+    const hub2 = fakeHub();
+    hub2.install('agents', '1.0.0', ['agents.read', 'theme.read']);
+    let releaseSet!: () => void;
+    let releaseRemove!: () => void;
+    const link1: HubLink = {
+      command(body) {
+        if (body.pluginGrantSet) return new Promise((r) => { releaseSet = () => void hub1.link.command(body).then(r); });
+        if (body.pluginGrantRemove) return new Promise((r) => { releaseRemove = () => void hub1.link.command(body).then(r); });
+        return hub1.link.command(body);
+      },
+    };
+    const s = createPluginStore({ version: V });
+    await s.attachHub(hub2.link);
+    await s.regrant('agents', ['theme.read']);
+    await s.attachHub(link1);
+    const pendingSet = s.regrant('agents', ['agents.read']);
+    await s.attachHub(hub2.link);
+    releaseSet();
+    expect(await pendingSet).toBe(false);
+    expect(s.state().plugins[0]?.granted).toEqual(['theme.read']);
+
+    await s.attachHub(link1);
+    const pendingHide = s.hide('agents');
+    await s.attachHub(hub2.link);
+    releaseRemove();
+    expect(await pendingHide).toBe(false);
+    expect(s.state().plugins[0]?.granted).toEqual(['theme.read']);
+  });
 });

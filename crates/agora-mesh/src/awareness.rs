@@ -256,7 +256,7 @@ pub fn merge_fleet_list(rows: &mut Vec<Value>, hub: &Value, own_node: &str, proj
                 return None;
             }
             let p = clean(row["project"].as_str().unwrap_or(""), 160);
-            if project.is_some_and(|want| want != p) {
+            if project.is_some_and(|want| clean(want, 160) != p) {
                 return None;
             }
             let state = clean(row["state"].as_str().unwrap_or("unknown"), 16);
@@ -701,6 +701,60 @@ mod tests {
         assert_eq!(machines.len(), 2);
         assert_eq!(machines[1]["id"], "be ta");
         assert_eq!(machines[1]["online"], false);
+    }
+
+    #[test]
+    fn a_long_project_filter_matches_the_hubs_capped_project() {
+        let root = "0123456789abcdef0123456789abcdef01234567";
+        let full = agora_core::ProjectId::new(
+            Some(&format!(
+                "https://git.example.com/owner/{}",
+                "repository-with-a-long-name-".repeat(8)
+            )),
+            root,
+        )
+        .expect("valid remote and root commit")
+        .to_string();
+        assert!(full.len() > 160);
+        // This is the hub's FLEET_ID_MAX cleaning in `agora-hub::board::fleet`.
+        let capped = clean(&full, 160);
+        assert_eq!(capped.len(), 160);
+        let hub = json!({
+            "agents": [{
+                "agent_id": "beta/agent-9", "kind": "codex", "machine": "beta", "project": capped,
+                "state": "working", "workspace": "/work", "parent": null,
+            }],
+            "partial": false,
+        });
+        let remote = |rows: &[Value]| rows.iter().any(|r| r["agent_id"] == "beta/agent-9");
+
+        let mut rows =
+            vec![json!({"agent_id": "agent-1", "project": full.clone(), "partial": true})];
+        merge_fleet_list(&mut rows, &hub, "alpha", Some(&full));
+        assert!(
+            remote(&rows),
+            "a long project must still match its capped row"
+        );
+
+        // A short project keeps matching, and another project stays out.
+        let short = agora_core::ProjectId::new(Some("https://git.example.com/owner/short"), root)
+            .expect("valid remote and root commit")
+            .to_string();
+        let short_hub = json!({
+            "agents": [{
+                "agent_id": "beta/agent-9", "kind": "codex", "machine": "beta", "project": short.clone(),
+                "state": "working", "workspace": "/work", "parent": null,
+            }],
+            "partial": false,
+        });
+        let mut control =
+            vec![json!({"agent_id": "agent-1", "project": short.clone(), "partial": true})];
+        merge_fleet_list(&mut control, &short_hub, "alpha", Some(&short));
+        assert!(remote(&control), "a short project control must match");
+        let mut other =
+            vec![json!({"agent_id": "agent-1", "project": full.clone(), "partial": true})];
+        merge_fleet_list(&mut other, &hub, "alpha", Some("other"));
+        assert!(!remote(&other), "a different project must stay out");
     }
 
     #[test]

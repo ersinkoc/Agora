@@ -389,9 +389,10 @@ impl<'a> Devices<'a> {
             return Err(Error::new(ErrorCode::DeviceSignatureInvalid)
                 .with("device_id", e.device_id.as_str()));
         }
-        let conn = self.store.lock().map_err(store_error)?;
+        let mut conn = self.store.lock().map_err(store_error)?;
+        let tx = crate::store::write_tx(&mut conn).map_err(|e| store_error(e.into()))?;
         // The same signed endorsement again is kept once.
-        conn.execute(
+        tx.execute(
             "INSERT OR IGNORE INTO device_endorsements (device_id, endorser, issued_ms, expires_ms, signature, payload) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 e.device_id,
@@ -403,11 +404,12 @@ impl<'a> Devices<'a> {
             ],
         )
         .map_err(|e| store_error(e.into()))?;
-        conn.execute(
+        tx.execute(
             "UPDATE user_devices SET approval_asked_ms = 0 WHERE device_id = ?1",
             [&e.device_id],
         )
         .map_err(|e| store_error(e.into()))?;
+        tx.commit().map_err(|e| store_error(e.into()))?;
         Ok(())
     }
 
@@ -437,13 +439,14 @@ impl<'a> Devices<'a> {
             return Err(Error::new(ErrorCode::DeviceSignatureInvalid)
                 .with("device_id", r.device_id.as_str()));
         }
-        let conn = self.store.lock().map_err(store_error)?;
-        conn.execute(
+        let mut conn = self.store.lock().map_err(store_error)?;
+        let tx = crate::store::write_tx(&mut conn).map_err(|e| store_error(e.into()))?;
+        tx.execute(
             "DELETE FROM device_revocations WHERE issued_ms < ?1",
             [to_i64(now_ms.saturating_sub(REVOCATION_KEPT_MS))],
         )
         .map_err(|e| store_error(e.into()))?;
-        let kept: i64 = conn
+        let kept: i64 = tx
             .query_row(
                 "SELECT COUNT(*) FROM device_revocations r JOIN user_devices d ON d.device_id = r.device_id WHERE d.user_id = ?1",
                 [user],
@@ -455,7 +458,7 @@ impl<'a> Devices<'a> {
                 .with("resource", "revocations")
                 .with("limit", MAX_REVOCATIONS_PER_USER as i64));
         }
-        conn.execute(
+        tx.execute(
             "INSERT OR IGNORE INTO device_revocations (device_id, revoker, issued_ms, signature, payload) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
                 r.device_id,
@@ -466,19 +469,21 @@ impl<'a> Devices<'a> {
             ],
         )
         .map_err(|e| store_error(e.into()))?;
-        conn.execute(
+        tx.execute(
             "UPDATE user_devices SET revoked_ms = CASE revoked_ms WHEN 0 THEN ?2 ELSE revoked_ms END, approval_asked_ms = 0 WHERE device_id = ?1",
             params![r.device_id, to_i64(now_ms)],
         )
         .map_err(|e| store_error(e.into()))?;
+        tx.commit().map_err(|e| store_error(e.into()))?;
         Ok(())
     }
 
     /// Deletes a revoked device from the hub's list (`agora hub devices forget ID`). Its revocations stay, so machines keep refusing
     /// it. `Ok(false)`: no such device, or it is not revoked.
     pub fn forget(&self, id: &str) -> Result<bool, Error> {
-        let conn = self.store.lock().map_err(store_error)?;
-        let n = conn
+        let mut conn = self.store.lock().map_err(store_error)?;
+        let tx = crate::store::write_tx(&mut conn).map_err(|e| store_error(e.into()))?;
+        let n = tx
             .execute(
                 "DELETE FROM user_devices WHERE device_id = ?1 AND revoked_ms > 0",
                 [id],
@@ -486,9 +491,10 @@ impl<'a> Devices<'a> {
             .map_err(|e| store_error(e.into()))?;
         // Only a device that was forgotten loses its endorsements: a live one keeps them for the machines that connect later.
         if n > 0 {
-            conn.execute("DELETE FROM device_endorsements WHERE device_id = ?1", [id])
+            tx.execute("DELETE FROM device_endorsements WHERE device_id = ?1", [id])
                 .map_err(|e| store_error(e.into()))?;
         }
+        tx.commit().map_err(|e| store_error(e.into()))?;
         Ok(n > 0)
     }
 

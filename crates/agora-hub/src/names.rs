@@ -50,8 +50,13 @@ fn dns_name_ok(n: &str) -> bool {
 }
 
 /// The canonical text of a name: an IP address in its shortest form, a DNS name in lower case.
+/// One trailing dot of a fully qualified DNS name is dropped, as in [`checked_name`].
 fn canonical(n: &str) -> Option<String> {
     let n = n.trim();
+    let n = n.strip_suffix('.').unwrap_or(n);
+    if n.ends_with('.') {
+        return None;
+    }
     if let Ok(ip) = n.parse::<IpAddr>() {
         return Some(ip.to_string());
     }
@@ -242,6 +247,20 @@ mod tests {
         }
         assert_eq!(checked_name(&format!("{}.ts.net", "a".repeat(64))), None);
         assert_eq!(checked_name(&format!("{}.ts.net", "a.".repeat(130))), None);
+    }
+
+    #[test]
+    fn one_trailing_dot_in_an_owner_or_host_name_is_canonical() {
+        assert_eq!(checked_name("Box.").as_deref(), Some("box"));
+        let plain = select(&["Box".to_string()], Some("Host"), ip("127.0.0.1"), &[]).unwrap();
+        let dotted = select(&["Box.".to_string()], Some("Host."), ip("127.0.0.1"), &[]).unwrap();
+        assert_eq!(dotted.all, ["box", "localhost", "host", "127.0.0.1"]);
+        assert_eq!(dotted, plain);
+        // A second trailing dot is not a canonical name; it stays refused.
+        assert_eq!(
+            select(&["Box..".to_string()], None, ip("127.0.0.1"), &[]),
+            Err(NamesError::Invalid("Box..".to_string()))
+        );
     }
 
     #[test]

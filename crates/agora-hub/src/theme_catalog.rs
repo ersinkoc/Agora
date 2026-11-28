@@ -459,7 +459,9 @@ pub fn fetch<P>(
     limits: Limits,
     check: impl Fn(&str) -> Result<(), P>,
 ) -> Result<Fetched<P>, UpdateError> {
-    let deadline = Instant::now() + limits.deadline;
+    let deadline = Instant::now()
+        .checked_add(limits.deadline)
+        .unwrap_or_else(|| Instant::now() + Duration::from_secs(365 * 86_400));
     let (status, body) = get_within(url, MAX_INDEX_BYTES, limits.step, deadline)
         .map_err(|e| UpdateError::Index(io_error(&e)))?;
     if status != 200 {

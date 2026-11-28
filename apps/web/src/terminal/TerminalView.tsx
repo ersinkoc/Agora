@@ -85,10 +85,16 @@ export function TerminalView({ source, label }: { source: TerminalSource; label:
     window.addEventListener('agora-terminal-size', onSize);
     // A theme can change the terminal's font: the renderer has repainted by now (it listens first), so measure again.
     window.addEventListener('agora-theme', onSize);
-    const onPrefs = () => { r.setPrefs(terminalPrefs()); requestAnimationFrame(() => sizing.viewportChanged()); };
+    let prefsRaf: number | undefined;
+    const onPrefs = () => {
+      r.setPrefs(terminalPrefs());
+      if (prefsRaf !== undefined) cancelAnimationFrame(prefsRaf);
+      prefsRaf = requestAnimationFrame(() => { prefsRaf = undefined; sizing.viewportChanged(); });
+    };
     window.addEventListener('agora-terminal-prefs', onPrefs);
     return () => {
       window.removeEventListener('agora-terminal-prefs', onPrefs);
+      if (prefsRaf !== undefined) cancelAnimationFrame(prefsRaf);
       window.clearTimeout(bell.current);
       window.removeEventListener('agora-terminal-size', onSize);
       window.removeEventListener('agora-theme', onSize);
@@ -98,6 +104,7 @@ export function TerminalView({ source, label }: { source: TerminalSource; label:
       r.dispose();
       renderer.current = undefined;
       session.current = undefined;
+      ctrlRef.current = false; setCtrl(false);
       setAtBottom(true); offerRef(undefined); setFinding(false); setLink(undefined);
     };
   // The translated ARIA label can change without disposing the renderer or reconnecting the terminal. A change of touch screen (a

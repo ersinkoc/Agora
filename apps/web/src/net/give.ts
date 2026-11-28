@@ -142,7 +142,7 @@ async function run(command: Command, node: string, body: CommandBody): Promise<G
     const said = giveRefusal(code, err.params);
     if (code !== 'approval.grant_required') return { ok: false, ...said };
     const key = waitKey(node, body);
-    return { ok: false, ...said, grant: new Promise<GiveResult>((resolve) => { waiting.set(key, resolve); }) };
+    return { ok: false, ...said, grant: new Promise<GiveResult>((resolve) => { waiting.get(key)?.({ ok: false, key: 'give-grant-declined' }); waiting.set(key, resolve); }) };
   }
 }
 

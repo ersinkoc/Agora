@@ -46,6 +46,18 @@ describe('fleet order', () => {
     expect(list.map((a) => a.id)[0]).toBe('i1'); // the input is not changed
     expect(rankOf(agent('u', { state: 'unknown' }))).toBeGreaterThan(rankOf(agent('f', { state: 'finished', closed: true })));
   });
+  it('ranks a closed agent by how it ended, not by the last state token it carried', () => {
+    const closedWorking = agent('cw', { state: 'working', closed: true, exitCode: 0 });
+    const closedFinished = agent('cf', { state: 'finished', closed: true, exitCode: 0 });
+    expect(rankOf(closedWorking)).toBe(rankOf(closedFinished));
+    expect(sortByUrgency([closedWorking, agent('live')]).map((a) => a.id)).toEqual(['live', 'cw']);
+
+    const closedNeed = agent('cn', { state: 'needs-you', closed: true, exitCode: 0 });
+    expect(sortByUrgency([closedNeed, agent('need', { state: 'needs-you' })]).map((a) => a.id)).toEqual(['need', 'cn']);
+
+    const stopped = agent('s', { state: 'working', closed: true, interrupted: { resumable: true } });
+    expect(rankOf(stopped)).toBe(rankOf(agent('idle', { state: 'idle' })));
+  });
 });
 
 describe('the attention list', () => {

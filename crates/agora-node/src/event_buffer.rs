@@ -178,7 +178,7 @@ impl DiskEventLog {
 
     /// The number the next appended event will get.
     pub fn next_seq(&self) -> u64 {
-        self.first_seq + self.offsets.len() as u64
+        self.first_seq.saturating_add(self.offsets.len() as u64)
     }
 
     /// Lowest sequence number still retained (equals `next_seq` when nothing is retained).
@@ -202,11 +202,16 @@ impl DiskEventLog {
     /// Append an event. It reaches the OS before this returns (it survives a process crash); call
     /// [`sync`](Self::sync) at batch boundaries to also survive power loss.
     pub fn append(&mut self, payload: &[u8]) -> io::Result<Appended> {
+        let Some(seq) = self.first_seq.checked_add(self.offsets.len() as u64) else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "event sequence exhausted",
+            ));
+        };
         let buf = encode(payload)?;
         self.file.write_all(&buf)?;
         self.offsets.push(self.end);
         self.end += buf.len() as u64;
-        let seq = self.next_seq() - 1;
         let evicted_unacked = if self.end > self.max_bytes {
             self.evict()?
         } else {

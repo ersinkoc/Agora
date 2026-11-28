@@ -135,10 +135,12 @@ export function createPluginStore(env: PluginStoreEnv) {
         return true;
       }
       const h = hubOf(id);
+      const turn = hubTurn;
       if (!h || !hub) return false;
       const m = h.plugin.manifest;
       const g = grant(m, allow);
       try { await hub.command({ pluginGrantSet: { pluginId: m.id, version: m.version, granted: [...g.granted], sha256: hubSha.get(m.id) ?? '' } }); } catch { return false; }
+      if (turn !== hubTurn) return false;
       hubs = hubs.map((x) => (x.plugin === h.plugin ? entry(h.plugin, '', g, false) : x));
       show();
       return true;
@@ -146,8 +148,10 @@ export function createPluginStore(env: PluginStoreEnv) {
     /** The person stops showing a hub plugin: the hub forgets their grant, and its panes close (it stays installed for everyone else). */
     async hide(id: string): Promise<boolean> {
       const h = hubOf(id);
+      const turn = hubTurn;
       if (!h || !hub) return false;
       try { await hub.command({ pluginGrantRemove: { pluginId: id } }); } catch { return false; }
+      if (turn !== hubTurn) return false;
       hubs = hubs.map((x) => (x.plugin === h.plugin ? entry(h.plugin, '', undefined, false) : x));
       show();
       return true;
