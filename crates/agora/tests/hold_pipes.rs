@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 
 use agora_node::holder_link::{
     read_frame, socket_path, write_frame, AgentState, Client, LinkError, PipeData, Refusal, Reply,
-    Request, StartPipeRequest, LINK_VERSION, LINK_VERSION_PIPES, MAX_AGENT_ID, MAX_FRAME,
+    Request, StartPipeRequest, LINK_VERSION, LINK_VERSION_PIPES, LINK_VERSION_PROOF, MAX_AGENT_ID,
+    MAX_FRAME,
 };
 
 const AGORA: &str = env!("CARGO_BIN_EXE_agora");
@@ -226,7 +227,7 @@ fn read_until(c: &mut Client, agent: &str, want: &str) -> Vec<String> {
 fn a_pipe_agent_reads_the_lines_it_is_written_and_its_output_comes_back_as_lines() {
     let rig = Rig::new("lines");
     let mut c = rig.connect();
-    assert_eq!(c.version, LINK_VERSION_PIPES);
+    assert_eq!(c.version, LINK_VERSION_PROOF);
     assert!(c.attach().expect("attach").is_empty());
     assert!(c.attach_pipes().expect("attach pipes").is_empty());
     let pid = rig
@@ -392,7 +393,7 @@ fn a_node_of_link_version_one_is_refused_pipes_and_keeps_everything_else() {
     // A version nobody speaks is still refused, with the holder's own version.
     drop(c);
     std::thread::sleep(Duration::from_millis(300));
-    match Client::connect_with_version(&socket_path(&rig.home), LINK_VERSION_PIPES + 1) {
+    match Client::connect_with_version(&socket_path(&rig.home), LINK_VERSION_PROOF + 1) {
         Err(LinkError::Refused(Refusal::VersionMismatch, v)) => assert_eq!(v, LINK_VERSION),
         other => panic!("expected a version refusal, got {:?}", other.map(|_| ())),
     }
@@ -697,8 +698,9 @@ fn read_until_any(c: &mut Client, agent: &str) -> Vec<String> {
     }
 }
 
-/// A node that speaks the newest version meets a holder built before pipe agents (it answers `Hello(2)` with `VersionMismatch` and its own
-/// version 1): it says `Hello(1)` again on a new connection and works at version 1.
+/// A node that speaks the newest version meets a holder built before pipe agents (it answers `Hello(3)` and `Hello(2)` with
+/// `VersionMismatch` and its own version 1): it says `Hello(2)`, then `Hello(1)` again on new connections and works at version 1 (Unix
+/// only: ADR-0137 takes a holder without the proof here for one release).
 #[test]
 fn a_new_node_falls_back_to_version_one_against_a_holder_that_only_speaks_it() {
     let home = temp_home("v1holder");
@@ -710,7 +712,7 @@ fn a_new_node_falls_back_to_version_one_against_a_holder_that_only_speaks_it() {
     let server = std::thread::spawn(move || {
         let mut seen = Vec::new();
         let mut last = None;
-        for _ in 0..2 {
+        for _ in 0..3 {
             let mut s = listener.accept().expect("accept");
             s.set_read_timeout(Some(Duration::from_secs(5))).expect("t");
             let (payload, _) = read_frame(&mut s, Duration::from_secs(5))
@@ -746,7 +748,7 @@ fn a_new_node_falls_back_to_version_one_against_a_holder_that_only_speaks_it() {
     assert_eq!(c.version, LINK_VERSION);
     assert_eq!(
         server.join().expect("server"),
-        [LINK_VERSION_PIPES, LINK_VERSION]
+        [LINK_VERSION_PROOF, LINK_VERSION_PIPES, LINK_VERSION]
     );
     let _ = std::fs::remove_dir_all(home);
 }

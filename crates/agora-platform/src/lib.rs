@@ -1898,6 +1898,11 @@ pub const HOLDER_BUILT: bool = cfg!(unix);
 /// the master travels beside the frame (`SCM_RIGHTS`) and those tags are never sent.
 pub const TERMINAL_IN_BAND: bool = cfg!(windows);
 
+/// ADR-0137: whether the node takes only a holder that proves it holds the key in the owner-only `run` folder (holder link version 3).
+/// Windows: yes, since a pipe name is global and nothing else proves who serves it. Unix: a holder of an older version is still taken
+/// up for one release, the socket being in that folder already.
+pub const HOLDER_PROOF_REQUIRED: bool = cfg!(windows);
+
 /// The most bytes a terminal reference in a holder-link frame may have (M2.6). Its layout is the platform's own; a longer one is
 /// refused before it is read.
 pub const TERMINAL_REF_MAX: usize = 64;

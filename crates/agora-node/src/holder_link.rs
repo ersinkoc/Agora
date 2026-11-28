@@ -22,9 +22,59 @@ pub const LINK_VERSION: u16 = 1;
 /// before it keeps working with this holder (it speaks version 1, and the holder sends it none of the new tags).
 pub const LINK_VERSION_PIPES: u16 = 2;
 
+/// ADR-0137: the version in which the holder proves it is this home's own holder. The node sends `Hello` with this version and at once
+/// a `Challenge` with a fresh nonce; the holder answers `HelloOkProof`, an HMAC of the nonce, its pid and its start time under the key
+/// it keeps in the owner-only `run` folder ([`key_path`]), which only a process of this user that is not confined can read. A holder of
+/// an older version refuses `Hello` with `VersionMismatch` and never reads the `Challenge`.
+pub const LINK_VERSION_PROOF: u16 = 3;
+
 /// Whether this build speaks link version `v`.
 pub fn version_spoken(v: u16) -> bool {
-    v == LINK_VERSION || v == LINK_VERSION_PIPES
+    v == LINK_VERSION || v == LINK_VERSION_PIPES || v == LINK_VERSION_PROOF
+}
+
+/// ADR-0137: the length of the holder's key and of the node's nonce.
+pub const PROOF_KEY_LEN: usize = 32;
+
+/// ADR-0137: where the holder of the endpoint `socket` keeps its key: `hold.key` beside the socket, in the home's owner-only `run`
+/// folder.
+pub fn key_path(socket: &Path) -> PathBuf {
+    socket.with_file_name("hold.key")
+}
+
+/// ADR-0137: the holder's proof that it holds `key`: HMAC-SHA256 over a fixed label, the node's `nonce`, and the holder's pid and start
+/// time, so a proof made for one connection, or for another process, is no proof for this one.
+pub fn holder_proof(
+    key: &[u8],
+    nonce: &[u8; PROOF_KEY_LEN],
+    holder_pid: u32,
+    holder_start: u64,
+) -> [u8; PROOF_KEY_LEN] {
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key);
+    let tag = ring::hmac::sign(&key, &proof_message(nonce, holder_pid, holder_start));
+    let mut out = [0u8; PROOF_KEY_LEN];
+    out.copy_from_slice(&tag.as_ref()[..PROOF_KEY_LEN]);
+    out
+}
+
+/// ADR-0137: whether `proof` is [`holder_proof`] of these values under `key`, compared in constant time.
+pub fn proof_matches(
+    key: &[u8],
+    nonce: &[u8; PROOF_KEY_LEN],
+    holder_pid: u32,
+    holder_start: u64,
+    proof: &[u8; PROOF_KEY_LEN],
+) -> bool {
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key);
+    ring::hmac::verify(&key, &proof_message(nonce, holder_pid, holder_start), proof).is_ok()
+}
+
+fn proof_message(nonce: &[u8; PROOF_KEY_LEN], holder_pid: u32, holder_start: u64) -> Vec<u8> {
+    let mut m = b"agora-holder-v1\0".to_vec();
+    m.extend_from_slice(nonce);
+    m.extend_from_slice(&holder_pid.to_be_bytes());
+    m.extend_from_slice(&holder_start.to_be_bytes());
+    m
 }
 
 /// The largest frame either side accepts: a terminal's whole buffer (1 MiB, [`agora_platform::HELD_BUFFER`]) and generous room for the rest.
@@ -246,6 +296,10 @@ pub enum Request {
         agent: String,
         line: Vec<u8>,
     },
+    /// ADR-0137: sent right after `Hello` of [`LINK_VERSION_PROOF`]: the nonce the holder's proof must cover.
+    Challenge {
+        nonce: [u8; PROOF_KEY_LEN],
+    },
 }
 
 /// What the holder answers.
@@ -255,6 +309,13 @@ pub enum Reply {
         version: u16,
         holder_pid: u32,
         holder_start: u64,
+    },
+    /// ADR-0137: `HelloOk` of [`LINK_VERSION_PROOF`], with the holder's proof ([`holder_proof`]) over the `Challenge`'s nonce.
+    HelloOkProof {
+        version: u16,
+        holder_pid: u32,
+        holder_start: u64,
+        proof: [u8; PROOF_KEY_LEN],
     },
     Refused {
         code: Refusal,
@@ -308,6 +369,7 @@ const T_START_PIPE: u8 = 9;
 const T_ATTACH_PIPES: u8 = 10;
 const T_PIPE_READ: u8 = 11;
 const T_PIPE_WRITE: u8 = 12;
+const T_CHALLENGE: u8 = 13;
 const T_HELLO_OK: u8 = 64;
 const T_REFUSED: u8 = 65;
 const T_OK: u8 = 66;
@@ -319,6 +381,7 @@ const T_STARTED_REF: u8 = 73;
 const T_TERMINAL_REF: u8 = 74;
 const T_PIPE_STARTED: u8 = 71;
 const T_PIPE_DATA: u8 = 72;
+const T_HELLO_OK_PROOF: u8 = 75;
 
 #[derive(Default)]
 struct Enc(Vec<u8>);
@@ -422,6 +485,13 @@ impl<'a> Dec<'a> {
         let b = self.take(4)?;
         Ok(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
     }
+    /// A key or nonce of ADR-0137: exactly [`PROOF_KEY_LEN`] bytes, no length before them.
+    fn key(&mut self) -> Result<[u8; PROOF_KEY_LEN], LinkError> {
+        let mut k = [0u8; PROOF_KEY_LEN];
+        k.copy_from_slice(self.take(PROOF_KEY_LEN)?);
+        Ok(k)
+    }
+
     fn u64(&mut self) -> Result<u64, LinkError> {
         let b = self.take(8)?;
         let mut a = [0u8; 8];
@@ -604,6 +674,10 @@ impl Request {
                 e.str(agent);
                 e.bytes(line);
             }
+            Self::Challenge { nonce } => {
+                e.u8(T_CHALLENGE);
+                e.0.extend_from_slice(nonce);
+            }
         }
         e.0
     }
@@ -679,6 +753,7 @@ impl Request {
                 agent: d.str()?,
                 line: d.bytes()?.to_vec(),
             },
+            T_CHALLENGE => Self::Challenge { nonce: d.key()? },
             _ => return Err(LinkError::Malformed("request (unknown tag)")),
         };
         d.done()?;
@@ -699,6 +774,18 @@ impl Reply {
                 e.u16(*version);
                 e.u32(*holder_pid);
                 e.u64(*holder_start);
+            }
+            Self::HelloOkProof {
+                version,
+                holder_pid,
+                holder_start,
+                proof,
+            } => {
+                e.u8(T_HELLO_OK_PROOF);
+                e.u16(*version);
+                e.u32(*holder_pid);
+                e.u64(*holder_start);
+                e.0.extend_from_slice(proof);
             }
             Self::Refused {
                 code,
@@ -772,6 +859,12 @@ impl Reply {
                 version: d.u16()?,
                 holder_pid: d.u32()?,
                 holder_start: d.u64()?,
+            },
+            T_HELLO_OK_PROOF => Self::HelloOkProof {
+                version: d.u16()?,
+                holder_pid: d.u32()?,
+                holder_start: d.u64()?,
+                proof: d.key()?,
             },
             T_REFUSED => Self::Refused {
                 code: Refusal::from_u8(d.u8()?).ok_or(LinkError::Malformed("refusal"))?,
@@ -1135,9 +1228,19 @@ impl Client {
     /// Connects and says hello with the newest version this build speaks; a holder that answers `VersionMismatch` with an older
     /// version of its own (one built before ADR-0093) is greeted again with that one.
     pub fn connect(socket: &Path) -> Result<Self, LinkError> {
-        match Self::connect_with_version(socket, LINK_VERSION_PIPES) {
-            Err(LinkError::Refused(Refusal::VersionMismatch, v)) if v == LINK_VERSION => {
-                Self::connect_with_version(socket, LINK_VERSION)
+        match Self::connect_with_version(socket, LINK_VERSION_PROOF) {
+            // ADR-0137: a holder of an older version cannot prove it holds the key. Where nothing else proves who serves the endpoint
+            // (Windows) it is not taken; on Unix it is, for one release, greeted with the newest version it speaks.
+            Err(LinkError::Refused(Refusal::VersionMismatch, v)) if v < LINK_VERSION_PROOF => {
+                if agora_platform::HOLDER_PROOF_REQUIRED {
+                    return Err(LinkError::NotHolder);
+                }
+                match Self::connect_with_version(socket, LINK_VERSION_PIPES) {
+                    Err(LinkError::Refused(Refusal::VersionMismatch, v)) if v == LINK_VERSION => {
+                        Self::connect_with_version(socket, LINK_VERSION)
+                    }
+                    other => other,
+                }
             }
             other => other,
         }
@@ -1149,6 +1252,15 @@ impl Client {
         stream.set_read_timeout(Some(REPLY_WAIT))?;
         stream.set_write_timeout(Some(WRITE_SLICE))?;
         write_frame(&mut stream, &Request::Hello { version }.encode(), None)?;
+        // ADR-0137: the nonce the holder's proof must cover, sent at once (an older holder refuses the `Hello` and never reads it).
+        let nonce = if version == LINK_VERSION_PROOF {
+            let mut nonce = [0u8; PROOF_KEY_LEN];
+            getrandom::getrandom(&mut nonce).map_err(|e| LinkError::Io(io::Error::other(e)))?;
+            write_frame(&mut stream, &Request::Challenge { nonce }.encode(), None)?;
+            Some(nonce)
+        } else {
+            None
+        };
         // The answer to `Hello` comes before the node knows who serves the endpoint: it is decoded without taking anything it names. A
         // terminal reference here (`StartedRef`/`TerminalRef`) is never imported: it is `Malformed` below, and the handles it names,
         // which may be the node's own for something else, are neither taken nor closed (review of M2.6, finding 1). A terminal that
@@ -1156,6 +1268,35 @@ impl Client {
         let answer = match read_frame(&mut stream, REPLY_WAIT)? {
             Some((payload, _beside)) => Reply::decode(&payload)?,
             None => return Err(LinkError::Io(io::Error::from(io::ErrorKind::TimedOut))),
+        };
+        // ADR-0137: version 3 is answered with a proof, checked against the key in the run folder before anything it says is used.
+        let answer = match (answer, nonce) {
+            (
+                Reply::HelloOkProof {
+                    version: spoken,
+                    holder_pid,
+                    holder_start,
+                    proof,
+                },
+                Some(nonce),
+            ) => {
+                let key = std::fs::read(key_path(socket)).map_err(|_| LinkError::NotHolder)?;
+                if key.len() != PROOF_KEY_LEN
+                    || !proof_matches(&key, &nonce, holder_pid, holder_start, &proof)
+                {
+                    return Err(LinkError::NotHolder);
+                }
+                Reply::HelloOk {
+                    version: spoken,
+                    holder_pid,
+                    holder_start,
+                }
+            }
+            // A proof that was not asked for, or a plain answer to a hello that asked for one, is not an answer.
+            (Reply::HelloOkProof { .. }, None) | (Reply::HelloOk { .. }, Some(_)) => {
+                return Err(LinkError::Malformed("answer to hello"))
+            }
+            (other, _) => other,
         };
         match answer {
             Reply::HelloOk {
@@ -1501,5 +1642,71 @@ mod holder_identity_tests {
         assert_eq!(c.holder_pid, me);
         drop(c);
         let _ = serve.join();
+    }
+
+    /// ADR-0137: a holder of version 2 refuses `Hello` of version 3 as the released holder does (`VersionMismatch` with its oldest
+    /// version) and serves version 2. Where the proof is required (Windows) the node does not take it and says no second hello; on
+    /// Unix it takes it, for one release, with version 2.
+    #[test]
+    fn a_holder_that_speaks_no_proof_is_taken_only_where_none_is_required() {
+        let me = std::process::id();
+        let dir = std::env::temp_dir().join(format!("agora-hl-id-{me}-old"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("hold.sock");
+        let listener = agora_platform::local_listen(&path).unwrap();
+        let hellos = if agora_platform::HOLDER_PROOF_REQUIRED {
+            1
+        } else {
+            2
+        };
+        let serve = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for _ in 0..hellos {
+                let mut s = listener.accept().unwrap();
+                let (payload, _) = read_frame(&mut s, Duration::from_secs(10))
+                    .unwrap()
+                    .unwrap();
+                let Request::Hello { version } = Request::decode(&payload).unwrap() else {
+                    panic!("not a hello");
+                };
+                seen.push(version);
+                let answer = if version == LINK_VERSION_PIPES {
+                    Reply::HelloOk {
+                        version,
+                        holder_pid: me,
+                        holder_start: agora_platform::process_start_time(me).unwrap_or(1),
+                    }
+                } else {
+                    Reply::Refused {
+                        code: Refusal::VersionMismatch,
+                        holder_version: LINK_VERSION,
+                    }
+                };
+                write_frame(&mut s, &answer.encode(), None).unwrap();
+                let _ = read_frame(&mut s, Duration::from_secs(2));
+            }
+            seen
+        });
+        let got = Client::connect(&path);
+        if agora_platform::HOLDER_PROOF_REQUIRED {
+            assert!(
+                matches!(got, Err(LinkError::NotHolder)),
+                "{:?}",
+                got.as_ref().err()
+            );
+        } else {
+            assert_eq!(
+                got.as_ref().map(|c| c.version).ok(),
+                Some(LINK_VERSION_PIPES)
+            );
+        }
+        drop(got);
+        let seen = serve.join().unwrap();
+        let mut expected = vec![LINK_VERSION_PROOF];
+        if !agora_platform::HOLDER_PROOF_REQUIRED {
+            expected.push(LINK_VERSION_PIPES);
+        }
+        assert_eq!(seen, expected);
     }
 }

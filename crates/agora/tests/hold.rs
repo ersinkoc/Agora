@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use agora_node::holder_link::{
     socket_path, write_frame, AgentState, Client, LinkError, Refusal, Reply, Request, StartRequest,
-    LINK_VERSION, LINK_VERSION_PIPES, MAX_AGENT_ID,
+    LINK_VERSION, LINK_VERSION_PROOF, MAX_AGENT_ID,
 };
 
 const AGORA: &str = env!("CARGO_BIN_EXE_agora");
@@ -656,7 +656,7 @@ fn a_version_mismatch_changes_nothing() {
     // Waits out the holder noticing that the first connection closed.
     std::thread::sleep(Duration::from_millis(400));
 
-    match Client::connect_with_version(&rig.socket(), LINK_VERSION_PIPES + 1) {
+    match Client::connect_with_version(&rig.socket(), LINK_VERSION_PROOF + 1) {
         Err(LinkError::Refused(Refusal::VersionMismatch, v)) => assert_eq!(v, LINK_VERSION),
         other => panic!("expected a version refusal, got {:?}", other.map(|_| ())),
     }
@@ -666,6 +666,33 @@ fn a_version_mismatch_changes_nothing() {
     assert_eq!(listed.len(), 1);
     assert_eq!((listed[0].pid, listed[0].state), (pid, AgentState::Running));
     assert!(alive(pid));
+}
+
+/// ADR-0137: the node takes the holder only when it proves it holds the key in the run folder. With the key there replaced (what a
+/// holder that is not this home's would face: it cannot read the real one), the node refuses the endpoint, and with the right key it
+/// is served.
+#[test]
+fn a_holder_that_cannot_prove_it_holds_the_runs_key_is_not_taken() {
+    let rig = Rig::new("proof");
+    rig.lock_self();
+    let key = agora_node::holder_link::key_path(&rig.socket());
+    let real = std::fs::read(&key).expect("the holder wrote its key");
+    assert_eq!(real.len(), agora_node::holder_link::PROOF_KEY_LEN);
+    assert!(Client::connect(&rig.socket()).is_ok());
+    std::thread::sleep(Duration::from_millis(400));
+
+    let mut other = real.clone();
+    other[0] ^= 0xff;
+    std::fs::write(&key, &other).expect("replace the key");
+    match Client::connect(&rig.socket()) {
+        Err(LinkError::NotHolder) => {}
+        other => panic!("taken without a proof: {:?}", other.map(|_| ())),
+    }
+    std::fs::write(&key, &real).expect("put the key back");
+    std::thread::sleep(Duration::from_millis(400));
+    let mut c = rig.connect();
+    assert!(c.list().expect("list").is_empty());
+    drop(c);
 }
 
 /// Kills the processes it holds when dropped, so a failed test leaves none.

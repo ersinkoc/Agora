@@ -17,9 +17,10 @@ use std::time::{Duration, Instant};
 
 use agora_i18n::key;
 use agora_node::holder_link::{
-    agent_id_fits, read_frame, socket_path, write_frame, AgentInfo, AgentState, PipeData, Refusal,
-    Reply, Request, StartPipeRequest, StartRequest, TerminalInfo, LINK_VERSION, LINK_VERSION_PIPES,
-    MAX_FRAME, MAX_HELD_AGENTS, WRITE_SLICE,
+    agent_id_fits, holder_proof, key_path, read_frame, socket_path, write_frame, AgentInfo,
+    AgentState, PipeData, Refusal, Reply, Request, StartPipeRequest, StartRequest, TerminalInfo,
+    LINK_VERSION, LINK_VERSION_PIPES, LINK_VERSION_PROOF, MAX_FRAME, MAX_HELD_AGENTS,
+    PROOF_KEY_LEN, WRITE_SLICE,
 };
 use agora_platform::{
     ExitStatus, HeldBuffer, HeldProcess, HeldSignal, HeldTerminal, LineWriter, LocalListener,
@@ -276,6 +277,8 @@ pub(crate) struct Holder {
     published: Option<usize>,
     /// The most agents it keeps (#983): [`MAX_HELD_AGENTS`], as many as one `List` reply can name; lower only in tests.
     capacity: usize,
+    /// ADR-0137: the key this holder proves it holds; also in `run/hold.key`, where only this user's unconfined processes can read it.
+    key: [u8; PROOF_KEY_LEN],
 }
 
 impl Holder {
@@ -285,6 +288,11 @@ impl Holder {
         if let Some(dir) = socket.parent() {
             agora_platform::ensure_private_dir(dir)?;
         }
+        // ADR-0137: the key first, so a node that finds the endpoint finds the key too. Made anew by every holder (one left by an
+        // earlier holder is replaced), owner-only in the owner-only folder.
+        let mut key = [0u8; PROOF_KEY_LEN];
+        getrandom::getrandom(&mut key).map_err(std::io::Error::other)?;
+        agora_platform::write_private(&key_path(&socket), &key)?;
         let listener = agora_platform::local_listen(&socket)?;
         listener.set_nonblocking(true)?;
         let pid = std::process::id();
@@ -302,6 +310,7 @@ impl Holder {
             home: home.to_path_buf(),
             published: None,
             capacity: MAX_HELD_AGENTS,
+            key,
         })
     }
 
@@ -309,6 +318,7 @@ impl Holder {
     pub(crate) fn run(mut self) {
         while self.tick() {}
         let _ = std::fs::remove_file(info_path(&self.home));
+        let _ = std::fs::remove_file(key_path(&socket_path(&self.home)));
     }
 
     /// Says (in `run/hold.pid`) how many agents run, when that changed. A failed write is only a stale count.
@@ -434,6 +444,18 @@ impl Holder {
         let Ok(Request::Hello { version }) = Request::decode(&payload) else {
             return;
         };
+        // ADR-0137: a node of version 3 sends its nonce right after `Hello`.
+        let nonce = if version == LINK_VERSION_PROOF {
+            let Ok(Some((payload, _))) = read_frame(&mut stream, HELLO_WAIT) else {
+                return;
+            };
+            let Ok(Request::Challenge { nonce }) = Request::decode(&payload) else {
+                return;
+            };
+            Some(nonce)
+        } else {
+            None
+        };
         // A node already attached keeps its place; one whose process ended has lost it.
         if let Some(n) = &self.node {
             if !n.watch.ended() {
@@ -449,10 +471,18 @@ impl Holder {
         let Ok(watch) = ProcessWatch::open(peer.pid, start) else {
             return;
         };
-        let hello = Reply::HelloOk {
-            version,
-            holder_pid: self.pid,
-            holder_start: self.start,
+        let hello = match nonce {
+            Some(nonce) => Reply::HelloOkProof {
+                version,
+                holder_pid: self.pid,
+                holder_start: self.start,
+                proof: holder_proof(&self.key, &nonce, self.pid, self.start),
+            },
+            None => Reply::HelloOk {
+                version,
+                holder_pid: self.pid,
+                holder_start: self.start,
+            },
         };
         if write_frame(&mut stream, &hello.encode(), None).is_err()
             || stream.set_read_timeout(Some(TICK)).is_err()
@@ -578,7 +608,7 @@ impl Holder {
     fn handle(&mut self, request: Request) -> bool {
         let attached = self.node.as_ref().is_some_and(|n| n.attached);
         match request {
-            Request::Hello { .. } => self.refuse(Refusal::BadRequest),
+            Request::Hello { .. } | Request::Challenge { .. } => self.refuse(Refusal::BadRequest),
             Request::List => {
                 let list = self
                     .agents
