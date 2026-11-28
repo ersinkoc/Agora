@@ -2289,14 +2289,15 @@ plugin-sees = { $count ->
    *[other] İzin verdiğiniz { $count } şeyi görüyor.
 }
 plugin-review = Yeniden bak
-plugin-change = Neleri görebilir
+plugin-change = Neleri görebilir ve yapabilir
 plugin-remove = Kaldır
 plugin-added = { $name } eklendi. Bir bölmede göstermek için bölmenin Göster… menüsünü kullanın.
 plugin-added-visit = { $name } yalnızca bu ziyaret için eklendi: bu tarayıcı onu saklayamadı.
 plugin-grant-title = { $name } eklensin mi?
-plugin-grant-never = Yalnızca kendi bölmesinin içine çizer. Ağa, anahtarlarınıza, terminallerinize ve sizi bekleyenlere erişemez; sizin yerinize hiçbir şey yapamaz.
+plugin-grant-never = Yalnızca kendi bölmesinin içine çizer. Ağa, anahtarlarınıza, terminallerinize ve sizi bekleyenlere erişemez; sizin yerinize hiçbir şey yazmaz, göndermez ya da yanıtlamaz.
 plugin-grant-asks = Görmek istedikleri:
 plugin-grant-nothing = Sizden hiçbir şey görmek istemiyor.
+plugin-grant-does = Yapabilecekleri, yalnızca bölmesine tıkladığınız ya da yazdığınız anda:
 plugin-cancel = Vazgeç
 plugin-add = Eklentiyi ekle
 plugin-save = Kaydet
@@ -2312,7 +2313,7 @@ plugin-replaced = Bu tarayıcıda aynı kimlikli bir geliştirme eklentisi bunun
 plugin-catalog-title = Hub'ın kataloğundan
 plugin-catalog-intro = Hub'ın sahibinin bu hub'daki herkes için kurabileceği, incelenmiş topluluk eklentileri. Hub her birini kataloğun imzasına karşı denetledi.
 plugin-catalog-none = Hub'ın kataloğundaki her şey zaten kurulu.
-plugin-catalog-asks = Görmek istedikleri: { $what }
+plugin-catalog-asks = İstedikleri: { $what }
 plugin-catalog-unknown = { $count ->
     [one] bu pencerenin bilmediği bir şey
    *[other] bu pencerenin bilmediği { $count } şey
@@ -2326,6 +2327,8 @@ plugin-cap-changes-read = Bölmesinin gösterdiği ajanın klasöründe değişe
 plugin-cap-chat-read = Bölmesinin gösterdiği ajanın konuşması, sırlar gizlenmiş olarak
 plugin-cap-theme-read = Temanızın renkleri, onlara uyabilmesi için
 plugin-cap-pane-context = Bölmesinin hangi ajanı gösterdiği ya da bölmenin neyi izlediği
+plugin-cap-pane-open = Kendi panellerini bunun yanında açmak
+plugin-cap-agent-focus = Size bir ajanı göstermek
 plugin-error-too-large = Bu dosya 2 MB'tan büyük; bir eklenti en fazla bu kadar olabilir.
 plugin-error-format = Bu dosya bir eklenti paketi değil.
 plugin-error-newer-format = Bu eklenti paketi daha yeni bir sürüm için hazırlanmış.

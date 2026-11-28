@@ -2,18 +2,20 @@
 // pane bar above it (Workspace.tsx) carries the plugin's name and the "plugin" marker; the frame draws only inside the pane body, and
 // nothing it does can reach outside that box. The bridge answers only this frame, only the capabilities the person granted, and only
 // from the plugin view (projection.ts): never the built-in panels' context, state or actions.
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { directionOf, getLanguage, t } from '../i18n';
 import { Button } from '../components/kit';
 import { mergeLines, type ChatLine } from '../net/chat';
 import { themeStore } from '../themes/store';
 import { COLOR_TOKENS } from '../themes/tokens';
-import type { Capability } from './capabilities';
+import type { Capability, ReadCapability } from './capabilities';
 import { FRAME_SANDBOX, frameUrl } from './frameDoc';
 import { type CheckedPlugin, type PluginPanelDecl, typeOf } from './package';
-import { type PluginView, type ThemeFacts, project, projectChanges, projectChat } from './projection';
+import { type PluginView, type ThemeFacts, knownAgents, project, projectChanges, projectChat } from './projection';
+import type { PluginHost } from '../layout/panels';
+import { pluginPanelId } from './package';
 import { ReloadNote } from './ReloadNote';
-import { type Inbound, type MessageRouter, type Outbound, MAX_WATCHES, frameFilter, gate, messageRouter } from './protocol';
+import { type ActionError, type Inbound, type MessageRouter, type Outbound, ACTION_BURST, ACTION_RATE, MAX_WATCHES, actionCapability, actionGranted, frameFilter, gate, messageRouter, rateLimiter } from './protocol';
 
 // One listener for every plugin frame of this window (protocol.ts `messageRouter`): a message is taken only from a frame's own window.
 let shared: MessageRouter | undefined;
@@ -49,12 +51,33 @@ export function stealer(active: Element | null, idle: ReadonlySet<HTMLIFrameElem
 }
 const READ_TIMEOUT_MS = 5000;
 
-interface Watch { cap: Capability; last?: string; close?: () => void; lines?: ChatLine[]; key?: string; reads?: number; newest?: number }
+/** Whether the window is busy with a decision (ADR-0114 Amendment B, B4): a dialog of the window is open (a Review, the attention dialog,
+ *  a confirmation, the Plugins dialog), or a request that asks in a dialog's role (a machine or a device asking to join). Every action
+ *  then answers `busy` and nothing moves. */
+export function windowBusy(doc: Document): boolean {
+  for (const el of doc.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open], [aria-modal="true"]')) {
+    if (el.getClientRects().length > 0) return true;
+  }
+  return false;
+}
 
-export function PluginFrame({ plugin, panel, granted, view, dev }: { plugin: CheckedPlugin; panel: PluginPanelDecl; granted: readonly Capability[]; view: PluginView; dev: boolean }) {
+/** Whether the window itself has the person's transient activation now (B3). An engine without `navigator.userActivation` never has
+ *  it, so there no in-use action is taken (it fails closed). */
+const windowActivated = (): boolean => (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation?.isActive === true;
+
+interface Watch { cap: ReadCapability; last?: string; close?: () => void; lines?: ChatLine[]; key?: string; reads?: number; newest?: number }
+
+export function PluginFrame({ plugin, panel, granted, view, dev, host }: { plugin: CheckedPlugin; panel: PluginPanelDecl; granted: readonly Capability[]; view: PluginView; dev: boolean; host?: PluginHost }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const latest = useRef(view);
   latest.current = view;
+  const hostRef = useRef(host);
+  hostRef.current = host;
+  // Whether the frame is in use (the person clicked into it), read by the action check at once: `away` and a taken action set it
+  // before React renders again.
+  const activeRef = useRef(false);
+  const [active, setActiveState] = useState(false);
+  const setActive = useCallback((on: boolean) => { activeRef.current = on; setActiveState(on); }, []);
   const [dropped, setDropped] = useState(0);
   // A frame that sends a malformed or oversized message, or floods the window, is taken away (reading a message costs the window as
   // much as the frame put in it); the person can start it again.
@@ -80,6 +103,43 @@ export function PluginFrame({ plugin, panel, granted, view, dev }: { plugin: Che
       post({ agora: 1, type: 'result', id, ok: false, error: 'unavailable' });
     };
     const count = () => { const c = filter.counts; setDropped(c.type + c.size + c.rate); };
+    const allowAction = rateLimiter(ACTION_RATE, ACTION_BURST);
+    // The person's turn with this frame (B3), judged from what the window observes, never from the frame's word: the frame is in use,
+    // has the window's focus, is on screen, and the window has the person's transient activation (which a click or key inside the frame
+    // gives it, and a timer never does: scripts/e2e-plugin-gesture.mjs).
+    const inTurn = () => {
+      const f = frame.current;
+      if (!f || !activeRef.current || f.inert || !document.hasFocus() || document.activeElement !== f) return false;
+      const r = f.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && windowActivated();
+    };
+    // An action (Amendment B): granted, in the person's turn, within its rate, the window not busy, a panel of its own or an agent its
+    // view holds; then the window acts, and the turn is over (the frame is inert again, the focus is on the pane the window showed).
+    const act = (msg: Extract<Inbound, { type: 'open' | 'focus' }>) => {
+      const fail = (error: ActionError) => post({ agora: 1, type: 'result', id: msg.id, ok: false, error });
+      if (!actionGranted(actionCapability(msg), granted)) return fail('not-granted');
+      // Outside the person's turn nothing is counted, so a plugin's own timer cannot use up the rate its person's clicks need.
+      if (!inTurn()) return fail('no-gesture');
+      if (!allowAction(Date.now())) return fail('too-fast');
+      if (windowBusy(document)) return fail('busy');
+      const h = hostRef.current;
+      if (!h) return fail('unavailable');
+      const known = knownAgents(latest.current, granted);
+      let out: ActionError | undefined;
+      if (msg.type === 'open') {
+        const decl = m.panels.find((d) => d.id === msg.panel);
+        const tool = decl?.kind === 'tool';
+        if (!decl || (tool ? msg.agent === null || !known.has(msg.agent) : msg.agent !== null)) return fail('unavailable');
+        out = h.open(pluginPanelId(m.id, decl.id), tool && msg.agent !== null ? { agent: msg.agent } : undefined);
+      } else {
+        if (!known.has(msg.agent)) return fail('unavailable');
+        out = h.focus(msg.agent);
+      }
+      if (out) return fail(out);
+      // One gesture, one action.
+      setActive(false);
+      post({ agora: 1, type: 'result', id: msg.id, ok: true, data: null });
+    };
 
     // Sends what changed since the last answer of each watch. Changes come from the window's state (every render) and the theme.
     const flush = () => {
@@ -144,6 +204,7 @@ export function PluginFrame({ plugin, panel, granted, view, dev }: { plugin: Che
         return;
       }
       if (msg.type === 'unwatch') { watches.get(msg.id)?.close?.(); watches.delete(msg.id); return; }
+      if (msg.type === 'open' || msg.type === 'focus') { act(msg); return; }
       const g = gate(msg.cap, granted);
       if (!g.ok) { post({ agora: 1, type: 'result', id: msg.id, ok: false, error: g.error }); return; }
       if (msg.type === 'watch' && (watches.size >= MAX_WATCHES || watches.has(msg.id))) { post({ agora: 1, type: 'result', id: msg.id, ok: false, error: 'too-many' }); return; }
@@ -179,9 +240,6 @@ export function PluginFrame({ plugin, panel, granted, view, dev }: { plugin: Che
   // into it (or presses Enter on it); it is inert again as soon as they click or move the focus anywhere else in the window. So a
   // plugin can never hold the focus against them, and the safe-mode key always reaches the window once they have clicked outside.
   const box = useRef<HTMLDivElement>(null);
-  const [active, setActive] = useState(false);
-  const activeRef = useRef(active);
-  activeRef.current = active;
   useEffect(() => {
     // After the click's own default focus (on the box, the click's target while the frame was inert), or the frame would lose it at once
     // and the person's first keys would go to the box instead of the plugin.

@@ -183,6 +183,18 @@ export interface PanelContext {
   readonly actions: PanelActions;
   /** The bound agent's terminal, only for a panel that `streams`. */
   readonly terminal?: () => TerminalSource;
+  /** Only for a plugin's panel (ADR-0114 Amendment B): the window's two layout actions a plugin may ask for, beside this pane. The
+   *  bridge (PluginFrame.tsx) checks the grant, the person's turn, the panel and the agent before it calls them. */
+  readonly pluginHost?: PluginHost;
+}
+
+/** What a plugin's action does in the layout (plugins/actions.ts): undefined when it was done (the pane it showed has the focus), else
+ *  why not. */
+export interface PluginHost {
+  /** Opens a plugin panel (its full id) bound to `bind` beside this pane, or brings a pane that shows it so to the front. */
+  readonly open: (panel: string, bind: Bind | undefined) => 'no-room' | 'unavailable' | undefined;
+  /** Brings an agent to the front: the pane that follows the selection, the pane that shows it, or a new pane beside this one. */
+  readonly focus: (agent: string) => 'no-room' | 'unavailable' | undefined;
 }
 
 /** A panel's drawing: undefined when this window cannot draw it (it shows the "unknown panel" placeholder). Called as a function

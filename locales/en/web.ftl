@@ -2396,14 +2396,15 @@ plugin-sees = { $count ->
    *[other] It sees { $count } things you allowed.
 }
 plugin-review = Look again
-plugin-change = What it can see
+plugin-change = What it can see and do
 plugin-remove = Remove
 plugin-added = { $name } was added. Show it in a pane from the pane's Show… menu.
 plugin-added-visit = { $name } was added for this visit only: this browser could not keep it.
 plugin-grant-title = Add { $name }?
-plugin-grant-never = It draws only inside its own pane. It cannot reach the network, your keys, your terminals or what needs you, and it cannot do anything for you.
+plugin-grant-never = It draws only inside its own pane. It cannot reach the network, your keys, your terminals or what needs you, and it never types, sends or answers anything for you.
 plugin-grant-asks = It asks to see:
 plugin-grant-nothing = It asks to see nothing of yours.
+plugin-grant-does = What it can do, only right after you click or type in its pane:
 plugin-cancel = Cancel
 plugin-add = Add plugin
 plugin-save = Save
@@ -2419,7 +2420,7 @@ plugin-replaced = Replaced in this browser by a development plugin with the same
 plugin-catalog-title = From the hub's catalog
 plugin-catalog-intro = Reviewed community plugins the hub's owner can install for everyone on this hub. The hub checked each against the catalog's signature.
 plugin-catalog-none = Everything in the hub's catalog is installed already.
-plugin-catalog-asks = Asks to see: { $what }
+plugin-catalog-asks = Asks for: { $what }
 plugin-catalog-unknown = { $count ->
     [one] one thing this window does not know
    *[other] { $count } things this window does not know
@@ -2433,6 +2434,8 @@ plugin-cap-changes-read = The changed files, and what changed in them, in the fo
 plugin-cap-chat-read = The conversation of the agent its pane shows, with secrets hidden
 plugin-cap-theme-read = The colours of your theme, so it can match them
 plugin-cap-pane-context = Which agent its pane shows, or what the pane follows
+plugin-cap-pane-open = Open its own panels beside this one
+plugin-cap-agent-focus = Show you an agent
 plugin-error-too-large = This file is larger than 2 MB, the most a plugin can be.
 plugin-error-format = This file is not a plugin package.
 plugin-error-newer-format = This plugin package was made for a newer version.

@@ -14,7 +14,8 @@ import { type Bindings, agentOf } from './streams';
 import { type Pane, MIN_RATIO, bindOf, followOf, panesOf } from './tree';
 import { Note } from './Note';
 import { SAFE, safeAddress } from '../plugins/safe';
-import { PANEL_INFO, type PanelActions, type PanelContext, type PanelDef, type PanelInfo, type PanelRegistry, type PanelSources, type PanelState } from './panels';
+import { PANEL_INFO, type PanelActions, type PanelContext, type PanelDef, type PanelInfo, type PanelRegistry, type PanelSources, type PanelState, type PluginHost } from './panels';
+import { type Plan, planFocus, planOpen } from '../plugins/actions';
 import type { TerminalSource } from '../terminal/source';
 import { visible as visibleText } from '../net/hidden';
 
@@ -252,6 +253,37 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     );
   };
 
+  // A plugin's actions (ADR-0114 Amendment B, B4): planned against the layout as it is when the frame asks (plugins/actions.ts), then
+  // dispatched, and the pane they showed takes the keyboard: the pane itself, never a terminal, a message box or a field inside it, so
+  // keys the person was still typing into the plugin go nowhere that types. The layout change restarts every request card's dwell
+  // (Console's `Arrangement`, T44).
+  const latest = useRef({ ws, narrow });
+  latest.current = { ws, narrow };
+  const pendingFocus = useRef<string | undefined>(undefined);
+  const focusPending = () => {
+    const id = pendingFocus.current;
+    const el = id ? document.getElementById(`pane-${id}`) : null;
+    if (!el) return;
+    pendingFocus.current = undefined;
+    // Focusable only for this: a click in the pane keeps going to what it lands on.
+    if (!el.hasAttribute('tabindex')) { el.tabIndex = -1; el.addEventListener('blur', () => el.removeAttribute('tabindex'), { once: true }); }
+    el.focus({ preventScroll: true });
+  };
+  useEffect(focusPending);
+  const take = (plan: Plan): 'no-room' | 'unavailable' | undefined => {
+    if (!plan.ok) return plan.error;
+    // A pane that follows the selection shows the agent once the window selects it.
+    if (plan.select) actions.openFromHome(plan.select);
+    for (const a of plan.actions) dispatch(a);
+    pendingFocus.current = plan.pane;
+    setTimeout(focusPending, 0);
+    return undefined;
+  };
+  const pluginHostOf = (p: Pane): PluginHost => Object.freeze({
+    open: (panel: string, bind: Pane['bind']) => take(planOpen(latest.current.ws, latest.current.narrow, p.id, panel, bind)),
+    focus: (agent: string) => take(planFocus(latest.current.ws, latest.current.narrow, p.id, agent)),
+  });
+
   // What a pane's panel is given: its pane, its binding (for a panel bound to an agent), the window's read-only state and its actions,
   // with `rebind` for this pane, and a terminal only for a panel that streams. Frozen at the top level; `readonly` types keep built-ins from changing what is inside.
   const contextOf = (p: Pane, def: PanelDef, a: AgentTileModel | undefined): PanelContext => {
@@ -262,6 +294,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
       pane: p.id, panel: p.panel, bind: bound ? p.bind : undefined, agent, state, sources,
       actions: Object.freeze({ ...actions, rebind }),
       terminal: def.streams && agent ? () => terminalFor(agent.id) : undefined,
+      ...(def.plugin ? { pluginHost: pluginHostOf(p) } : {}),
     });
   };
 

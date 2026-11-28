@@ -44,7 +44,7 @@ No other field is allowed, anywhere in the manifest.
 
 ## Capabilities
 
-Each is read-only. The person allows each one; none is allowed by default.
+The person allows each one; none is allowed by default. These only read:
 
 | Capability | Answer |
 | --- | --- |
@@ -56,6 +56,13 @@ Each is read-only. The person allows each one; none is allowed by default.
 | `theme.read` | the scheme and the colour tokens of the window's theme |
 | `pane.context` | the pane's id and kind, what it follows, and the bound agent's id and name |
 
+These act on the window's layout, and only right after the person clicks or types in the plugin's pane:
+
+| Capability | What it does |
+| --- | --- |
+| `pane.open` | opens one of the plugin's own panels in a new pane beside its own, or brings a pane that shows it to the front |
+| `agent.focus` | brings an agent to the front: the pane that follows the selection, the pane that shows it, or a new pane beside |
+
 ## The script
 
 In the frame, the entry script gets `agora`:
@@ -65,6 +72,10 @@ In the frame, the entry script gets `agora`:
 - `agora.watch(cap, onData, onError)`: an answer now and again on each change (at most 16 at once). It returns a function that
   stops it.
 - `agora.file(name)`: a `blob:` address of one of the package's images or fonts.
+- `agora.open(panel, agentId)` and `agora.focus(agentId)`: Promises that resolve with `null` once the window did it, and are rejected
+  with `not-granted`, `no-gesture`, `busy`, `unavailable`, `no-room`, `too-fast` or `too-long`. Call them from the person's click or
+  key in your pane: one action per gesture, at most one a second. A `tool` panel needs an agent id, a `global` one takes none. An agent
+  id must be one `agents.read` or `pane.context` gave you. The window never sends a prompt, types, or answers a request for a plugin.
 - `agora.granted`, `agora.plugin`, `agora.panel`, `agora.scheme`.
 
 Draw with `textContent`, never `innerHTML`: agent names are other people's text. Only the entry script runs, so bundle all code

@@ -146,6 +146,11 @@ jobs:
           node scripts/e2e-plugin-gesture.mjs --engine chromium
           node scripts/e2e-plugin-gesture.mjs --engine webkit
         timeout-minutes: 5
+      - name: A plugin's layout actions are taken only in the person's turn, and land beside it with the keyboard on the pane (ADR-0114 Amendment B)
+        run: |
+          node scripts/e2e-plugin-actions.mjs --engine chromium
+          node scripts/e2e-plugin-actions.mjs --engine webkit
+        timeout-minutes: 5
       - name: A plugin installed on the hub is offered, shown with the grant the hub keeps, and gone once removed (ADR-0114)
         run: node scripts/e2e-plugin-hub.mjs
         timeout-minutes: 5

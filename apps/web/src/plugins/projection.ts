@@ -9,7 +9,7 @@ import { readDiff, type DiffSource } from '../net/diff';
 import type { BoardModel } from '../net/view';
 import { activeMs } from '../net/usageView';
 import { contextPercent } from '../components/sessionChoice';
-import type { Capability } from './capabilities';
+import type { Capability, ReadCapability } from './capabilities';
 
 export const MAX_AGENTS = 500;
 export const MAX_TASKS = 500;
@@ -78,6 +78,15 @@ export function viewOf(i: ViewInputs): PluginView {
   });
 }
 
+/** The agents a plugin may name in an action (ADR-0114 Amendment B, B4): those its own view holds through what the person granted, every
+ *  agent of `agents.read` and the pane's own of `pane.context`. Any other id, unknown or hidden, answers `unavailable` alike. */
+export function knownAgents(v: PluginView, granted: readonly Capability[]): ReadonlySet<string> {
+  const ids = new Set<string>();
+  if (granted.includes('agents.read')) for (const a of v.agents) ids.add(a.id);
+  if (granted.includes('pane.context') && v.pane.agent) ids.add(v.pane.agent.id);
+  return ids;
+}
+
 /** The theme's colours as the window draws them now, so a plugin can match them (`theme.read`). */
 export interface ThemeFacts { readonly scheme: 'dark' | 'light'; readonly tokens: Readonly<Record<string, string>> }
 
@@ -92,11 +101,11 @@ export interface Answers {
   'theme.read': ThemeFacts;
   'pane.context': { pane: PluginView['pane'] };
 }
-const answer = <C extends Capability>(_cap: C, data: Answers[C]): Answers[C] => data;
+const answer = <C extends ReadCapability>(_cap: C, data: Answers[C]): Answers[C] => data;
 
 /** The answer to a capability that is answered from the view at once; undefined for the two that are read from the node (`changes.read`,
  *  `chat.read`) and for one with nothing to answer (`unavailable`). */
-export function project(cap: Capability, v: PluginView, theme: () => ThemeFacts): unknown {
+export function project(cap: ReadCapability, v: PluginView, theme: () => ThemeFacts): unknown {
   switch (cap) {
     case 'agents.read': return answer(cap, { agents: v.agents });
     case 'usage.read': return answer(cap, { agents: v.usage, totalTokens: v.usage.reduce((n, a) => n + a.tokens, 0) });

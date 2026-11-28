@@ -7,6 +7,8 @@
 //   agora.read(cap)                 a Promise of the answer; rejected with an Error whose message is the code ("not-granted", …)
 //   agora.watch(cap, onData, onErr) answers now and on every change; returns a function that stops it
 //   agora.file(name)                a blob: address, made in the frame, of one of the plugin's own images or fonts, or undefined
+//   agora.open(panel, agentId?)     (`pane.open`) a Promise: the window opened one of the plugin's panels beside its pane (Amendment B)
+//   agora.focus(agentId)            (`agent.focus`) a Promise: the window brought an agent to the front
 //   agora.granted, agora.plugin, agora.panel, agora.scheme
 (function () {
   'use strict';
@@ -28,6 +30,17 @@
   var files = new Map();
   function send(m) { m.agora = 1; host.postMessage(m, '*'); }
   function text(bytes) { return new TextDecoder().decode(bytes); }
+  // An action's ids over their bounds (the window's MAX_PANEL and MAX_AGENT) are refused here with "too-long", so the window, which stops
+  // a frame for an oversized message, never sees one from a plugin that uses these calls; a value that is not a string is "unavailable".
+  function ask(m) {
+    var id = next++;
+    m.id = id;
+    return new Promise(function (resolve, reject) {
+      pending.set(id, { resolve: resolve, reject: function (code) { reject(new Error(code)); } });
+      send(m);
+    });
+  }
+  function refuse(code) { return Promise.reject(new Error(code)); }
   var urls = new Map();
   function blobUrl(f) {
     if (!urls.has(f.name)) urls.set(f.name, URL.createObjectURL(new Blob([f.bytes], { type: f.type })));
@@ -62,6 +75,17 @@
         watches.set(id, { data: onData, error: onError || function () {} });
         send({ type: 'watch', id: id, cap: cap });
         return function () { if (watches.delete(id)) send({ type: 'unwatch', id: id }); };
+      },
+      open: function (panel, agentId) {
+        var agent = agentId === undefined ? null : agentId;
+        if (typeof panel !== 'string' || (agent !== null && typeof agent !== 'string')) return refuse('unavailable');
+        if (panel.length > 40 || (agent !== null && agent.length > 128)) return refuse('too-long');
+        return ask({ type: 'open', panel: panel, agent: agent });
+      },
+      focus: function (agentId) {
+        if (typeof agentId !== 'string') return refuse('unavailable');
+        if (agentId.length > 128) return refuse('too-long');
+        return ask({ type: 'focus', agent: agentId });
       },
       file: function (name) {
         var f = files.get(name);

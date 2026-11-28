@@ -136,12 +136,14 @@ A small set over `postMessage`, version 1 (`plugins/protocol.ts`). Every message
 | frame | `read` | `id`, `cap` | one answer |
 | frame | `watch` | `id`, `cap` | an answer now and an `update` on each change (at most 16 at once) |
 | frame | `unwatch` | `id` | |
-| window | `result` | `id`, `ok`, `data` or `error` | `error`: `not-granted`, `unknown-capability`, `unavailable`, `too-many` |
+| frame | `open` | `id`, `panel`, `agent` | `pane.open` (below, "Actions"); `panel` at most 40 characters, `agent` an id of at most 128 or `null` |
+| frame | `focus` | `id`, `agent` | `agent.focus`; `agent` at most 128 characters |
+| window | `result` | `id`, `ok`, `data` or `error` | `error`: `not-granted`, `unknown-capability`, `unavailable`, `too-many`; for an action `not-granted`, `no-gesture`, `busy`, `unavailable`, `no-room`, `too-fast`, and `data` is `null` once it was done |
 | window | `update` | `id`, `data` | |
 
 The window takes a message only from one of its own frames (by `event.source`: an opaque frame's origin is `"null"`). The frame's rate
 comes first, at most 20 a second (a burst of 40): a message over it is not even read (a browser copies a message's data out only when
-it is read). Then only a plain object is looked at, of a known type with exactly its fields (the scan stops past four) and a capability
+it is read). Then only a plain object is looked at, of a known type with exactly its fields (the scan stops past five) and a capability
 name of at most 64 characters; a typed array, a Map or anything else is refused without being serialised or walked. Anything else is
 ignored and counted; a message from no frame of the window is counted as a stray. The frame element carries its count
 (`data-dropped`). The frame is **stopped** at its first malformed or oversized message, and nothing more it sent is read: reading a
@@ -159,8 +161,9 @@ bound this: a loop that never ends freezes the window, the safe-mode key and the
 not need the page (below, and threat model T63).
 
 In the frame the loader gives the plugin `agora`: `agora.read(cap)` (a Promise, rejected with an `Error` whose message is the code),
-`agora.watch(cap, onData, onError)` (returns a function that stops it), `agora.file(name)`, `agora.granted`, `agora.plugin`,
-`agora.panel` and `agora.scheme`.
+`agora.watch(cap, onData, onError)` (returns a function that stops it), `agora.file(name)`, `agora.open(panel, agentId)` and
+`agora.focus(agentId)` (Promises, rejected as `read` is; an id over its bound is rejected with `too-long` before it is sent, so the frame
+is never stopped for it), `agora.granted`, `agora.plugin`, `agora.panel` and `agora.scheme`.
 
 ## Capabilities (rung 1)
 
@@ -179,14 +182,48 @@ Each is read-only and scoped to what the person can already see. The bridge buil
 | `pane.context` | the pane's id and kind, what it follows, and the bound agent's id and name | |
 
 Lists and texts are bounded (500 agents, 500 tasks, 200 entries, 5,000 diff lines, 8,192 characters a text). `changes.read` and
-`chat.read` answer `unavailable` for a pane bound to no agent. Terminal reading, actions and network are not in rung 1 and each needs an
-amendment to ADR-0114.
+`chat.read` answer `unavailable` for a pane bound to no agent. A read or a watch of an action's capability is `unknown-capability`.
+Terminal reading and network are not in rung 1 and each needs an amendment to ADR-0114.
+
+## Actions (ADR-0114 Amendment B, P1)
+
+Two capabilities act on the window's layout, granted like the reads and listed apart on the install screen, under "What it can do, only
+right after you click or type in its pane". Nothing else is added: a plugin still never signs, answers a request, types into a terminal,
+starts, stops or prompts an agent, or changes settings, themes or other plugins.
+
+| Capability | `agora.…` | What the window does |
+| --- | --- | --- |
+| `pane.open` | `open(panel, agentId)` | opens one of the plugin's own panels in a new pane beside its own, as **split right** does; a pane that already shows that panel with that binding comes to the front instead. A `tool` panel is bound to `agentId`, a `global` one takes none |
+| `agent.focus` | `focus(agentId)` | a pane that follows the selection shows the agent (the window selects it); otherwise the pane that shows it comes to the front; otherwise it opens in a new pane beside the plugin's |
+
+- **Only during the person's turn with the frame**, judged from what the window observes, never from the frame's word: the frame is in
+  use (the person clicked into it or pressed Enter on it), has the window's focus, is on screen, and the window has the person's
+  transient activation (`navigator.userActivation.isActive`). A click or a key inside the opaque frame gives the window activation, and a
+  message the frame sends from a timer finds none (proven in Chromium and WebKit, `scripts/e2e-plugin-gesture.mjs`); a click elsewhere
+  also gives the window activation, but then the frame is inert and not focused. An engine without `navigator.userActivation` takes no
+  action at all (`no-gesture`). Activation lasts about five seconds, so an action may come a moment after the click.
+- **One gesture, one action.** A taken action ends the turn: the frame is inert again, and the window moves the keyboard to the pane it
+  showed (the pane itself, never a terminal, a message box or a field inside it), so keys still on their way go nowhere that types. A
+  refused action does not end the turn.
+- **Never while the person decides.** While a dialog of the window is open (a Review, the attention dialog, a confirmation, a machine or
+  a device asking to join), every action answers `busy` and nothing moves. A pane that moves restarts every request card's dwell (T44).
+- **Never over the plugin.** No pane closes or is replaced, a pane that would be a tab over the plugin's own pane is not brought to the
+  front (a new pane opens beside instead), and the layout's limits hold (32 panes, 6 levels: `no-room`, nothing changes). On a narrow
+  window, where every pane is a tab of one group, every action answers `no-room`.
+- **Only what its view holds.** A panel must be one of its own; an agent must be one its granted view names (every agent of `agents.read`,
+  the pane's own of `pane.context`). Anything else, an unknown id and a hidden one alike, answers `unavailable`.
+- **Order and rate.** `not-granted`, then `no-gesture`, then at most one action a second with a burst of two (`too-fast`; only actions in
+  the person's turn count, so a plugin's own timer cannot use up the rate its person's clicks need), then `busy`, then the panel or agent
+  (`unavailable`) and the layout (`no-room`).
+- The install screen: `docs/screenshots/plugin-grant-actions-dark.png` and `plugin-grant-actions-light.png`
+  (`scripts/screenshots-plugin-grant.mjs`).
+- Not built yet: `prompt.prepare` (P1, step 3) and `commands.add` (P2).
 
 ## Grants
 
 The manifest declares the capabilities; the install screen lists them in plain words (`plugin-cap-*`) and the person allows each one,
 none by default (`plugins/grants.ts`). A capability not allowed answers `not-granted`. A version that asks for a capability the person was
-never shown is **held**: its panels are not offered until the person looks again. "What it can see" changes a grant; the plugin's frames
+never shown is **held**: its panels are not offered until the person looks again. "What it can see and do" changes a grant; the plugin's frames
 start again with it. A development plugin's grant is kept in this browser's storage beside the package (`agora.plugins.grants.v1`); a hub
 plugin's is kept by the hub for the person (below). The two never share a grant.
 
@@ -497,6 +534,14 @@ runs.
   opened on its own is opaque and reaches nothing; the loader is asked for without an `Origin` header (the hub's proxy rule refuses `Origin: null`); a granted read
   answers and one not granted says so; the header cannot be covered; `?safe` and the key load no plugin and the built-in theme; a
   package loads through the dialog.
+- Actions (Amendment B): unit, the filter's `open` and `focus` (five fields, the bounds, the action rate), an action's capability read as
+  `unknown-capability`, where each lands in the layout (`actions.test.ts`: beside, brought to the front out of a maximized pane, never a
+  tab over the plugin, never closing a pane, `no-room` when full or narrow), and the frame's checks (`panel.test.tsx`: no activation or
+  no `navigator.userActivation` is `no-gesture`, one action a turn, only agents its view holds, only its own panels, `not-granted`,
+  `busy`); real browser (`scripts/e2e-plugin-gesture.mjs` for the engine facts, and `scripts/e2e-plugin-actions.mjs` in the real window,
+  both under Chromium and WebKit in CI): a timer's action is `no-gesture` and moves nothing, a click's is taken and puts a new pane beside
+  with the keyboard on that pane itself and the frame inert, a second action of the same click is `no-gesture`, `not-granted` and
+  `too-long` stop nothing, an open dialog makes it `busy`, and a panel already shown is brought to the front.
 - Reload on save in a real browser (`scripts/screenshots-plugin-reload.mjs`, headless Chromium under the hub's headers per path, the
   file picker stood in for): a plugin loaded through the picker is listed as watched, a changed package that passes starts a new frame
   that draws the new version and is inert, and one that fails keeps the running frame with the reason above it; screenshots

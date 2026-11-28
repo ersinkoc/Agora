@@ -195,3 +195,6 @@ export async function checkPackage(bytes: Uint8Array, agoraVersion: string): Pro
   if (compareVersions(m.manifest.minAgora, agoraVersion) > 0) return { ok: false, code: 'newer', detail: m.manifest.minAgora };
   return { ok: true, plugin: Object.freeze({ manifest: m.manifest, files }) };
 }
+
+/** A plugin panel's id in a layout: `plugin.<plugin id>.<panel id>`, so it can never be a built-in's. */
+export const pluginPanelId = (plugin: string, panel: string) => `plugin.${plugin}.${panel}`;

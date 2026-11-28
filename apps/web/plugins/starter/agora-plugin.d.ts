@@ -12,7 +12,11 @@
 
 declare namespace AgoraPlugin {
   /** What a plugin may ask to see. Each is read-only, scoped to what the person can already see, and granted by the person one by one. */
-  type Capability = 'agents.read' | 'usage.read' | 'tasks.read' | 'changes.read' | 'chat.read' | 'theme.read' | 'pane.context';
+  type ReadCapability = 'agents.read' | 'usage.read' | 'tasks.read' | 'changes.read' | 'chat.read' | 'theme.read' | 'pane.context';
+  /** What a plugin may ask to do, granted the same way, and taken only during the person's turn with its frame (they just clicked or
+   *  typed in it): `pane.open` opens one of its own panels beside its pane; `agent.focus` brings an agent it knows to the front. */
+  type ActionCapability = 'pane.open' | 'agent.focus';
+  type Capability = ReadCapability | ActionCapability;
 
   /** Why a read or a watch was refused: the `message` of the Error `agora.read` rejects with and `agora.watch` hands to `onError`.
    *  - `not-granted`: the person did not allow this capability (or has not looked at a new version's request yet);
@@ -20,6 +24,17 @@ declare namespace AgoraPlugin {
    *  - `unavailable`: nothing to answer (`changes.read` and `chat.read` in a pane bound to no agent, or a read that failed);
    *  - `too-many`: more than 16 watches at once, or a watch id used twice. */
   type ReadError = 'not-granted' | 'unknown-capability' | 'unavailable' | 'too-many';
+
+  /** Why an action was not taken: the `message` of the Error `agora.open` and `agora.focus` reject with.
+   *  - `not-granted`: the person did not allow this capability;
+   *  - `no-gesture`: not during the person's turn with this frame (call it from their click or key in your panel, once per gesture);
+   *  - `busy`: a dialog or a request has the window;
+   *  - `unavailable`: no such panel of yours, or an agent your view does not hold (from `agents.read` or `pane.context`), or a tool
+   *    panel without an agent, or a global panel with one;
+   *  - `no-room`: the layout is full, or the window is too narrow to show another pane;
+   *  - `too-fast`: more than one action a second (a burst of two);
+   *  - `too-long`: a panel id over 40 characters or an agent id over 128, refused before it is sent. */
+  type ActionError = 'not-granted' | 'no-gesture' | 'busy' | 'unavailable' | 'no-room' | 'too-fast';
 
   type AgentState = 'working' | 'needs-you' | 'finished' | 'idle' | 'unknown';
 
@@ -138,10 +153,18 @@ declare namespace AgoraPlugin {
     /** The capabilities the person allowed this plugin. */
     readonly granted: readonly Capability[];
     /** One answer. Rejects with an Error whose message is a `ReadError`. */
-    read<C extends Capability>(cap: C): Promise<Answers[C]>;
+    read<C extends ReadCapability>(cap: C): Promise<Answers[C]>;
     /** An answer now and one on each change, until the returned function is called. `onError` gets an Error whose message is a
      *  `ReadError`; after it, the watch has ended. At most 16 at once. */
-    watch<C extends Capability>(cap: C, onData: (data: Answers[C]) => void, onError?: (error: Error) => void): () => void;
+    watch<C extends ReadCapability>(cap: C, onData: (data: Answers[C]) => void, onError?: (error: Error) => void): () => void;
+    /** `pane.open`: opens one of this plugin's panels (its id in the manifest) beside this pane, or brings a pane that shows it to the
+     *  front. A `tool` panel needs the id of an agent your view holds; a `global` one takes none. Resolves once the window did it (the
+     *  keyboard is then on that pane, and this frame needs a new click before it acts again); rejects with an Error whose message is an
+     *  `ActionError` or `too-long`. */
+    open(panel: string, agentId?: string | null): Promise<null>;
+    /** `agent.focus`: brings an agent your view holds to the front (the pane that follows the selection, the pane that shows it, or a
+     *  new pane beside this one). Resolves and rejects as `open` does. */
+    focus(agentId: string): Promise<null>;
     /** A `blob:` address of one of the plugin's own images or fonts (by its file name), or undefined. */
     file(name: string): string | undefined;
   }
@@ -154,7 +177,9 @@ declare namespace AgoraPlugin {
     | { agora: 1; type: 'boot' }
     | { agora: 1; type: 'read'; id: number; cap: string }
     | { agora: 1; type: 'watch'; id: number; cap: string }
-    | { agora: 1; type: 'unwatch'; id: number };
+    | { agora: 1; type: 'unwatch'; id: number }
+    | { agora: 1; type: 'open'; id: number; panel: string; agent: string | null }
+    | { agora: 1; type: 'focus'; id: number; agent: string };
 
   /** From the window to the frame. */
   type HostMessage =
@@ -171,7 +196,7 @@ declare namespace AgoraPlugin {
         files: { name: string; type: string; bytes: Uint8Array }[];
       }
     | { agora: 1; type: 'result'; id: number; ok: true; data: unknown }
-    | { agora: 1; type: 'result'; id: number; ok: false; error: ReadError }
+    | { agora: 1; type: 'result'; id: number; ok: false; error: ReadError | ActionError }
     | { agora: 1; type: 'update'; id: number; data: unknown };
 }
 

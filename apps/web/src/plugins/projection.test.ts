@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { AgentTileModel } from '../model';
 import type { ChatLine } from '../net/chat';
 import type { PanelContext, PanelDef } from '../layout/panels';
-import { CAPABILITIES } from './capabilities';
+import { READ_CAPABILITIES } from './capabilities';
 import { checkPackage } from './package';
 import { MAX_AGENTS, MAX_ENTRIES, project, projectChanges, projectChat, viewOf } from './projection';
 import { pluginPanelId, pluginPanels } from './registry';
@@ -36,7 +36,7 @@ describe('the plugin view and its answers', () => {
   const view = viewOf({ pane: 'p1', kind: 'tool', agent: fleet[0], fleet, boards, now: 10_000, chatOf: () => ({ connect: () => ({ close() {} }) }), loadDiff: async () => '' });
 
   it('answers each capability with plain data: no approvals, no terminal data, no actions', () => {
-    for (const cap of CAPABILITIES) {
+    for (const cap of READ_CAPABILITIES) {
       const data = project(cap, view, theme);
       expect(walk(data), cap).toEqual([]);
       expect(JSON.parse(JSON.stringify(data ?? null)), cap).toEqual(data ?? null);
@@ -90,7 +90,7 @@ describe('the plugin view and its answers', () => {
 });
 
 describe('a plugin panel in the registry', () => {
-  it('has the facts the window sets, a namespaced id, and gives its frame only the plugin view', async () => {
+  it('has the facts the window sets, a namespaced id, and gives its frame only the plugin view and the two layout actions', async () => {
     const r = await checkPackage(bundle(), '0.3.39');
     if (!r.ok) throw new Error(r.code);
     const loaded: LoadedPlugin = { plugin: r.plugin, text: '', dev: true, state: 'ready', granted: ['agents.read'] };
@@ -100,14 +100,18 @@ describe('a plugin panel in the registry', () => {
     // A held plugin registers nothing.
     expect(pluginPanels([{ ...loaded, state: 'held', granted: [] }])).toEqual([]);
 
+    const pluginHost = Object.freeze({ open: () => undefined, focus: () => undefined });
     const ctx = {
-      pane: 'p1', panel: def.id, agent: undefined, terminal: () => { throw new Error('no terminal for a plugin'); },
+      pane: 'p1', panel: def.id, agent: undefined, pluginHost, terminal: () => { throw new Error('no terminal for a plugin'); },
       state: { fleet, machines: [], approvals: [{ id: 'ap-1' }], attention: [], changed: [], messages: [], boards, projects: [], now: 0, link: 'live' },
       sources: {}, actions: { resolve: () => { throw new Error('never'); }, sendPrompt: () => { throw new Error('never'); } },
     } as unknown as PanelContext;
     const el = def.render?.(ctx) as ReactElement<Record<string, unknown>>;
     expect(isValidElement(el)).toBe(true);
-    expect(Object.keys(el.props).sort()).toEqual(['dev', 'granted', 'panel', 'plugin', 'view']);
+    expect(Object.keys(el.props).sort()).toEqual(['dev', 'granted', 'host', 'panel', 'plugin', 'view']);
+    // The actions are the window's own two layout paths (Amendment B), never its panel actions.
+    expect(el.props.host).toBe(pluginHost);
+    expect(Object.keys(pluginHost).sort()).toEqual(['focus', 'open']);
     for (const v of Object.values(el.props)) for (const bad of [ctx, ctx.state, ctx.actions, ctx.sources]) expect(v).not.toBe(bad);
     expect(walk(el.props.view)).toEqual([]);
     expect(JSON.stringify(el.props.view)).not.toContain('ap-1');

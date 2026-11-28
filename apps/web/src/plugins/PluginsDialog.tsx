@@ -11,7 +11,7 @@ import { useId, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { Button } from '../components/kit';
 import { PluginMark } from '../layout/Workspace';
-import { type Capability, capabilityKey } from './capabilities';
+import { type Capability, capabilityKey, isActionCapability, isReadCapability } from './capabilities';
 import { type ReloadProblem, type WatchedFile, canWatchFiles, devReload, pickPackage, useDevReload } from './devReload';
 import { type CatalogPlugin, compareVersions } from './hub';
 import type { CheckedPlugin, PackageError } from './package';
@@ -106,7 +106,7 @@ export function PluginsDialog({ onClose }: { onClose: () => void }) {
                       <span className="text-xs text-muted">{t('plugin-version-by', { version: m.version, author: m.author })}</span>
                       {!p.dev && <span className="text-xs text-muted" data-plugin-hub="">{t('plugin-from-hub')}</span>}
                     </div>
-                    <p className="m-0 text-xs text-muted">{p.state === 'new' ? t('plugin-not-shown') : p.state === 'held' ? t('plugin-held') : t('plugin-sees', { count: p.granted.length })}</p>
+                    <p className="m-0 text-xs text-muted">{p.state === 'new' ? t('plugin-not-shown') : p.state === 'held' ? t('plugin-held') : t('plugin-sees', { count: p.granted.filter(isReadCapability).length })}</p>
                     {p.dev && reload.watching.includes(m.id) && <p className="m-0 text-xs text-muted" data-plugin-reload={m.id}>{t('plugin-reload-on')}</p>}
                     {p.dev && reload.problems[m.id] && <p role="alert" className="m-0 text-xs text-danger">{reloadProblemText(m.name, reload.problems[m.id]!)}</p>}
                     <div className="flex flex-wrap gap-2">
@@ -151,10 +151,19 @@ export function PluginsDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-// The install screen: who made it, that it was loaded for development, what it can never do, and each thing it asks to see.
+// The install screen: who made it, that it was loaded for development, what it can never do, each thing it asks to see, and then each
+// thing it asks to do (ADR-0114 Amendment B: only right after the person clicks or types in its pane).
 function Grant({ titleId, screen, onChange, onCancel, onSave, twin }: { titleId: string; screen: Extract<Screen, { at: 'grant' }>; onChange: (allow: Capability[]) => void; onCancel: () => void; onSave: () => void; twin?: string }) {
   const m = screen.plugin.manifest;
   const toggle = (c: Capability, on: boolean) => onChange(m.capabilities.filter((x) => (x === c ? on : screen.allow.includes(x))));
+  const sees = m.capabilities.filter(isReadCapability);
+  const does = m.capabilities.filter(isActionCapability);
+  const choice = (c: Capability) => (
+    <label key={c} className="touch-row flex items-start gap-2">
+      <input type="checkbox" className="mt-0.5 size-4 flex-none" checked={screen.allow.includes(c)} onChange={(e) => toggle(c, e.target.checked)} data-cap={c} />
+      <span>{t(capabilityKey(c))}</span>
+    </label>
+  );
   return <>
     <Dialog.Title id={titleId} className="m-0 text-base font-semibold normal-case tracking-normal text-ink">{t(screen.dev ? 'plugin-grant-title' : 'plugin-grant-title-hub', { name: m.name })}</Dialog.Title>
     <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
@@ -165,14 +174,13 @@ function Grant({ titleId, screen, onChange, onCancel, onSave, twin }: { titleId:
     </div>
     {twin !== undefined && <p className="m-0" role="note" data-plugin-replaces="">{t('plugin-replaces-hub', { name: twin })}</p>}
     <p className="m-0 text-muted">{t('plugin-grant-never')}</p>
-    {m.capabilities.length === 0 ? <p className="m-0">{t('plugin-grant-nothing')}</p> : <fieldset className="m-0 grid gap-2 border-0 p-0" data-plugin-grants="">
+    {sees.length === 0 ? <p className="m-0">{t('plugin-grant-nothing')}</p> : <fieldset className="m-0 grid gap-2 border-0 p-0" data-plugin-grants="">
       <legend className="mb-1 p-0 font-medium text-ink">{t('plugin-grant-asks')}</legend>
-      {m.capabilities.map((c) => (
-        <label key={c} className="touch-row flex items-start gap-2">
-          <input type="checkbox" className="mt-0.5 size-4 flex-none" checked={screen.allow.includes(c)} onChange={(e) => toggle(c, e.target.checked)} data-cap={c} />
-          <span>{t(capabilityKey(c))}</span>
-        </label>
-      ))}
+      {sees.map(choice)}
+    </fieldset>}
+    {does.length > 0 && <fieldset className="m-0 grid gap-2 border-0 p-0" data-plugin-grants-do="">
+      <legend className="mb-1 p-0 font-medium text-ink">{t('plugin-grant-does')}</legend>
+      {does.map(choice)}
     </fieldset>}
     <div className="mt-1 flex flex-wrap justify-end gap-2">
       <Button onClick={onCancel}>{t('plugin-cancel')}</Button>

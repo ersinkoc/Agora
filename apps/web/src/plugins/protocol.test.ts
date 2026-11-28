@@ -2,7 +2,7 @@
 // within the size limit and the rate; anything else is ignored and counted, and a malformed or oversized message stops the frame. A
 // capability not granted answers "not granted".
 import { describe, expect, it } from 'vitest';
-import { BURST, MAX_CAP, RATE, STOP_AFTER_RATE, classify, frameFilter, gate, isPlainObject, messageRouter, parseInbound, rateLimiter } from './protocol';
+import { ACTION_BURST, ACTION_RATE, BURST, MAX_AGENT, MAX_CAP, MAX_PANEL, RATE, STOP_AFTER_RATE, actionCapability, actionGranted, classify, frameFilter, gate, isPlainObject, messageRouter, parseInbound, rateLimiter } from './protocol';
 
 const read = (id: number, cap = 'agents.read') => ({ agora: 1, type: 'read', id, cap });
 const take = (f: ReturnType<typeof frameFilter>, data: unknown) => f.take(() => data);
@@ -20,7 +20,7 @@ describe('the message set', () => {
     ]) expect(parseInbound(bad), JSON.stringify(bad)).toBeUndefined();
   });
 
-  it('reads only plain objects with at most four fields, without serialising or walking anything else', () => {
+  it('reads only plain objects with at most five fields, without serialising or walking anything else', () => {
     for (const v of [new Uint8Array(16), new ArrayBuffer(8), new Map(), new Date(), [1], 'x', 1, null, undefined]) {
       expect(isPlainObject(v), String(v)).toBe(false);
       expect(classify(v)).toBe('type');
@@ -31,7 +31,7 @@ describe('the message set', () => {
     const t0 = performance.now();
     for (let i = 0; i < 4; i++) expect(classify(big)).toBe('type');
     expect(performance.now() - t0).toBeLessThan(50);
-    // An object with many fields is refused after the fifth, and its toJSON is never called.
+    // An object with many fields is refused after the sixth, and its toJSON is never called.
     let called = false;
     const many: Record<string, unknown> = { agora: 1, type: 'read', id: 1, cap: 'agents.read', toJSON: () => { called = true; return {}; } };
     for (let i = 0; i < 1000; i++) many[`k${i}`] = i;
@@ -137,5 +137,41 @@ describe('the gate', () => {
     expect(gate('usage.read', ['agents.read'])).toEqual({ ok: false, error: 'not-granted' });
     expect(gate('chat.read', [])).toEqual({ ok: false, error: 'not-granted' });
     for (const cap of ['terminal.read', 'approvals.read', 'actions.sign', '__proto__', '']) expect(gate(cap, ['agents.read'])).toEqual({ ok: false, error: 'unknown-capability' });
+  });
+  it('an action\'s capability has nothing to read: a read or watch of it is "unknown capability", even when granted', () => {
+    for (const cap of ['pane.open', 'agent.focus']) expect(gate(cap, ['pane.open', 'agent.focus'])).toEqual({ ok: false, error: 'unknown-capability' });
+  });
+});
+
+describe('actions (ADR-0114 Amendment B, B2)', () => {
+  const open = (over: Record<string, unknown> = {}) => ({ agora: 1, type: 'open', id: 4, panel: 'view', agent: null, ...over });
+  const focus = (over: Record<string, unknown> = {}) => ({ agora: 1, type: 'focus', id: 5, agent: 'a1', ...over });
+  it('knows open and focus with exactly their fields', () => {
+    expect(parseInbound(open())).toEqual({ type: 'open', id: 4, panel: 'view', agent: null });
+    expect(parseInbound(open({ agent: 'a1' }))).toEqual({ type: 'open', id: 4, panel: 'view', agent: 'a1' });
+    expect(parseInbound(focus())).toEqual({ type: 'focus', id: 5, agent: 'a1' });
+    for (const bad of [
+      open({ agent: undefined }), open({ agent: 3 }), open({ panel: null }), open({ id: -1 }), open({ extra: 1 }), focus({ agent: null }),
+      focus({ panel: 'view' }), { agora: 1, type: 'open', id: 4, panel: 'view' }, { agora: 1, type: 'focus', id: 5 },
+      { agora: 1, type: 'prepare', id: 6, agent: 'a1', text: 'hi' }, { agora: 1, type: 'command', command: 'x' },
+    ]) expect(classify(bad), JSON.stringify(bad)).toBe('type');
+  });
+  it('a panel or agent id over its bound is too long (which stops the frame), at the bound it is read', () => {
+    expect(classify(open({ panel: 'p'.repeat(MAX_PANEL + 1) }))).toBe('size');
+    expect(classify(open({ agent: 'a'.repeat(MAX_AGENT + 1) }))).toBe('size');
+    expect(classify(focus({ agent: 'a'.repeat(MAX_AGENT + 1) }))).toBe('size');
+    expect(classify(open({ panel: 'p'.repeat(MAX_PANEL), agent: 'a'.repeat(MAX_AGENT) }))).toMatchObject({ type: 'open' });
+  });
+  it('each action needs its own capability, granted', () => {
+    expect(actionCapability({ type: 'open', id: 1, panel: 'v', agent: null })).toBe('pane.open');
+    expect(actionCapability({ type: 'focus', id: 1, agent: 'a' })).toBe('agent.focus');
+    expect(actionGranted('pane.open', ['agents.read', 'pane.open'])).toBe(true);
+    expect(actionGranted('agent.focus', ['agents.read', 'pane.open'])).toBe(false);
+  });
+  it('allows one action a second with a burst of two', () => {
+    const allow = rateLimiter(ACTION_RATE, ACTION_BURST);
+    expect([allow(0), allow(10), allow(20)]).toEqual([true, true, false]);
+    expect(allow(1020)).toBe(true);
+    expect(allow(1030)).toBe(false);
   });
 });

@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { AnswerGuard } from '../components/useAnswerGuard';
@@ -261,5 +261,98 @@ describe('the bridge', () => {
     await settle(() => pending.shift()?.(diff('v4')));
     await settle(() => pending.shift()?.(diff('v5')));
     expect(added()).toEqual(['v1', 'v3', 'v4', 'v5']);
+  });
+});
+
+describe('actions (ADR-0114 Amendment B)', () => {
+  const agents = [agent('a1', 'one'), agent('a2', 'two')];
+  async function frameFor(caps: string[], granted: string[], opts: { kind?: 'tool' | 'global'; bound?: AgentTileModel } = {}) {
+    const files = { 'panel.js': ENTRY };
+    const panels = [{ id: 'main', kind: opts.kind ?? 'global' }, { id: 'side', kind: 'global' }, { id: 'tool', kind: 'tool' }];
+    const r = await checkPackage(bundle(files, { manifest: baseManifest(files, { capabilities: caps, panels }) }), '0.3.39');
+    if (!r.ok) throw new Error(r.code);
+    const calls: unknown[][] = [];
+    const host = { open: (...a: unknown[]) => { calls.push(['open', ...a]); return undefined; }, focus: (...a: unknown[]) => { calls.push(['focus', ...a]); return undefined; } };
+    const view = viewOf({ pane: 'p1', kind: opts.kind ?? 'global', ...(opts.bound ? { agent: opts.bound } : {}), fleet: agents, boards: [], now: 0 });
+    act(() => root.render(<PluginFrame plugin={r.plugin} panel={r.plugin.manifest.panels[0]!} granted={granted as never} view={view} dev host={host} />));
+    const frame = hostEl().querySelector('iframe') as HTMLIFrameElement;
+    const win = frame.contentWindow as Window;
+    const got: { id: number; ok: boolean; error?: string; data?: unknown }[] = [];
+    (win as unknown as { postMessage: (m: unknown) => void }).postMessage = (m) => { got.push(m as never); };
+    let id = 0;
+    const send = (m: Record<string, unknown>) => { id++; act(() => { window.dispatchEvent(new MessageEvent('message', { source: win, data: { agora: 1, id, ...m } })); }); return got.find((g) => g.id === id); };
+    // The person clicks into the frame: in use, and focused.
+    const use = () => { act(() => { (hostEl().querySelector('[data-plugin-box]') as HTMLElement).dispatchEvent(new Event('pointerdown', { bubbles: true })); }); act(() => { frame.focus(); }); };
+    return { send, use, calls, frame };
+  }
+  const hostEl = () => host;
+  let activation: { isActive: boolean } | undefined;
+  const restore: (() => void)[] = [];
+  beforeEach(() => {
+    activation = { isActive: true };
+    Object.defineProperty(navigator, 'userActivation', { configurable: true, get: () => activation });
+    const rect = HTMLIFrameElement.prototype.getBoundingClientRect;
+    HTMLIFrameElement.prototype.getBoundingClientRect = () => ({ width: 300, height: 200, x: 0, y: 0, top: 0, left: 0, right: 300, bottom: 200, toJSON: () => ({}) });
+    const hasFocus = document.hasFocus;
+    document.hasFocus = () => true;
+    // A second between calls, so the action rate (one a second, a burst of two) is not what a case meets.
+    let clock = Date.now();
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => (clock += 1000));
+    restore.push(() => { now.mockRestore(); HTMLIFrameElement.prototype.getBoundingClientRect = rect; document.hasFocus = hasFocus; delete (navigator as { userActivation?: unknown }).userActivation; });
+  });
+  afterEach(() => { while (restore.length) restore.pop()?.(); });
+
+  it('takes one action in the person\'s turn, then none until they click again; never without activation, an engine without it included', async () => {
+    const f = await frameFor(['agents.read', 'agent.focus'], ['agents.read', 'agent.focus']);
+    expect(f.send({ type: 'focus', agent: 'a1' })).toMatchObject({ ok: false, error: 'no-gesture' });
+    f.use();
+    activation = { isActive: false };
+    expect(f.send({ type: 'focus', agent: 'a1' })).toMatchObject({ ok: false, error: 'no-gesture' });
+    activation = undefined;
+    expect(f.send({ type: 'focus', agent: 'a1' })).toMatchObject({ ok: false, error: 'no-gesture' });
+    activation = { isActive: true };
+    expect(f.send({ type: 'focus', agent: 'a1' })).toEqual({ agora: 1, type: 'result', id: expect.any(Number), ok: true, data: null });
+    expect(f.calls).toEqual([['focus', 'a1']]);
+    expect(f.frame.hasAttribute('inert')).toBe(true);
+    expect(f.send({ type: 'focus', agent: 'a2' })).toMatchObject({ ok: false, error: 'no-gesture' });
+    expect(f.calls).toHaveLength(1);
+  });
+
+  it('names only agents its own view holds: every agent with agents.read, the pane\'s own with pane.context, any other alike unavailable', async () => {
+    const all = await frameFor(['agents.read', 'agent.focus'], ['agents.read', 'agent.focus']);
+    all.use();
+    expect(all.send({ type: 'focus', agent: 'nobody' })).toMatchObject({ ok: false, error: 'unavailable' });
+    act(() => root.unmount()); root = createRoot(host);
+    const own = await frameFor(['pane.context', 'agent.focus'], ['pane.context', 'agent.focus'], { kind: 'tool', bound: agents[1] });
+    own.use();
+    expect(own.send({ type: 'focus', agent: 'a1' })).toMatchObject({ ok: false, error: 'unavailable' });
+    expect(own.send({ type: 'focus', agent: 'a2' })).toMatchObject({ ok: true });
+    expect(own.calls).toEqual([['focus', 'a2']]);
+  });
+
+  it('opens only its own panels: a global one with no agent, a tool one with an agent it knows, by the full id', async () => {
+    const f = await frameFor(['agents.read', 'pane.open'], ['agents.read', 'pane.open']);
+    f.use();
+    for (const bad of [{ panel: 'nope', agent: null }, { panel: 'side', agent: 'a1' }, { panel: 'tool', agent: null }, { panel: 'tool', agent: 'nobody' }]) {
+      expect(f.send({ type: 'open', ...bad }), JSON.stringify(bad)).toMatchObject({ ok: false, error: 'unavailable' });
+    }
+    expect(f.send({ type: 'open', panel: 'tool', agent: 'a1' })).toMatchObject({ ok: true });
+    expect(f.calls).toEqual([['open', 'plugin.demo.tool', { agent: 'a1' }]]);
+  });
+
+  it('answers not-granted for an action not allowed, and busy while a dialog of the window is open', async () => {
+    const f = await frameFor(['agents.read', 'pane.open', 'agent.focus'], ['agents.read', 'pane.open']);
+    f.use();
+    expect(f.send({ type: 'focus', agent: 'a1' })).toMatchObject({ ok: false, error: 'not-granted' });
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'alertdialog');
+    document.body.append(dialog);
+    const rects = Element.prototype.getClientRects;
+    Element.prototype.getClientRects = function (this: Element) { return (this === dialog ? [{}] : []) as unknown as DOMRectList; };
+    try {
+      expect(f.send({ type: 'open', panel: 'side', agent: null })).toMatchObject({ ok: false, error: 'busy' });
+      expect(f.calls).toEqual([]);
+    } finally { Element.prototype.getClientRects = rects; dialog.remove(); }
+    expect(f.send({ type: 'open', panel: 'side', agent: null })).toMatchObject({ ok: true });
   });
 });

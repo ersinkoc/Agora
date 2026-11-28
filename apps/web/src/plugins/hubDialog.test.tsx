@@ -82,7 +82,7 @@ describe('a plugin installed on the hub in the plugins dialog', () => {
     expect(shadowed?.textContent).toContain('Agent list');
     expect(shadowed?.textContent).toContain('Replaced in this browser');
     expect(shadowed?.querySelector('button')).toBeNull();
-    act(() => button('What it can see')?.click());
+    act(() => button('What it can see and do')?.click());
     expect(document.querySelector('[data-plugin-replaces]')?.textContent).toContain("Replaces the hub's Agent list in this browser");
     act(() => button('Cancel')?.click());
     pluginStore.remove('agents');

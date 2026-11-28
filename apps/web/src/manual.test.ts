@@ -10,7 +10,7 @@ import { COMMANDS } from './keys/commands';
 import { MAX_ENTRIES, MAX_FILE_BYTES as MAX_KEYS_BYTES, MAX_KEYS_PER_COMMAND, conflicts, keymap, readKeys } from './keys/file';
 import { BUILTIN_PANELS } from './layout/panels';
 import { MAX_DEPTH, MAX_PANES, deserialiseLayout } from './layout/tree';
-import { CAPABILITIES } from './plugins/capabilities';
+import { ACTION_CAPABILITIES, READ_CAPABILITIES } from './plugins/capabilities';
 import { MAX_FILES, MAX_PACKAGE_BYTES, checkPackage, typeOf } from './plugins/package';
 import { MAX_DEV_PLUGINS } from './plugins/store';
 import { MAX_FILE_BYTES as MAX_THEME_BYTES, deserialise } from './themes/file';
@@ -142,7 +142,11 @@ describe('agora manual plugins', () => {
   });
   it('lists every capability, and the limits', () => {
     const s = topic('plugins');
-    expect(tableIds(s, '| Capability |').flatMap(codes).sort()).toEqual([...CAPABILITIES].sort());
+    // The reads' table, then the actions' (Amendment B).
+    const reads = tableIds(s, '| Capability | Answer |').flatMap(codes);
+    const acts = tableIds(s, '| Capability | What it does |').flatMap(codes);
+    expect(reads.sort()).toEqual([...READ_CAPABILITIES].sort());
+    expect(acts.sort()).toEqual([...ACTION_CAPABILITIES].sort());
     expect(s).toContain(`at most ${MAX_PACKAGE_BYTES / 1024 / 1024} MiB`);
     expect(s).toContain(`At most ${MAX_FILES} files`);
     expect(s).toContain(`at most ${MAX_DEV_PLUGINS} are loaded`);
