@@ -4939,11 +4939,18 @@ mod announce_tests {
         // ADR-0133 decision 4: only https origins, normalised; anything else adds nothing and is a problem.
         let urls = reg("share.secret_urls = https://MCP.example.com/mcp, \"https://b.example:8443\", http://c.example\n");
         assert_eq!(
-            urls.share.secret_urls.iter().map(String::as_str).collect::<Vec<_>>(),
+            urls.share
+                .secret_urls
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
             ["https://b.example:8443", "https://mcp.example.com"]
         );
         assert_eq!(urls.problems.len(), 1);
-        assert!(read_policy(&dir.join("absent")).share.secret_urls.is_empty());
+        assert!(read_policy(&dir.join("absent"))
+            .share
+            .secret_urls
+            .is_empty());
         // ADR-0118: on by default; `off` and a typo switch it off.
         assert!(read_policy(&dir.join("absent")).self_report);
         assert!(!reg("agents.self_report = off\n").self_report);

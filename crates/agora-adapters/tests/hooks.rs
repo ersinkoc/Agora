@@ -45,7 +45,8 @@ fn the_claude_settings_file_matches_its_golden_copy_and_quotes_every_word() {
     let h = m.hooks.as_ref().unwrap();
     // A path with a space and a quote: each word is one word for the shell.
     let written = claude_settings_json(h, Path::new("/opt/it's here/agora"));
-    let golden = include_str!("fixtures/hooks/claude_settings.json");
+    // A checkout may turn the file's line ends into CR LF (Windows): compared without them.
+    let golden = include_str!("fixtures/hooks/claude_settings.json").replace("\r\n", "\n");
     assert_eq!(written.trim_end(), golden.trim_end());
     let v: serde_json::Value = serde_json::from_str(&written).unwrap();
     assert_eq!(
