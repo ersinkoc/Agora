@@ -166,6 +166,11 @@ pub struct Hub {
     boards: crate::board::Boards,
     /// ADR-0095: each person's recent task dispatches, across all their windows.
     dispatches: crate::dispatch::DispatchRates,
+    /// ADR-0130 Amendment B: the references of routed dispatches waiting for their claim and answer (memory only).
+    dispatch_refs: crate::dispatch_ref::DispatchRefs,
+    /// ADR-0130 Amendment B: a counter per person, raised when their own notices change; each of their windows compares it with the one
+    /// it last saw and tells its window to read them again (`PersonalNoticesChanged`, never in the log).
+    personal_hints: Mutex<std::collections::HashMap<String, u64>>,
     /// ADR-0113 step 4 and ADR-0114: each person's writes of their settings value and of their plugin grants.
     settings_writes: crate::dispatch::WriteRates,
     grant_writes: crate::dispatch::WriteRates,
@@ -320,6 +325,8 @@ impl Hub {
             metrics: crate::metrics::Metrics::default(),
             metrics_on: std::sync::atomic::AtomicBool::new(false),
             dispatches: crate::dispatch::DispatchRates::default(),
+            dispatch_refs: crate::dispatch_ref::DispatchRefs::default(),
+            personal_hints: Mutex::new(std::collections::HashMap::new()),
             settings_writes: crate::dispatch::WriteRates::new(
                 crate::dispatch::MAX_SETTINGS_WRITES,
                 crate::dispatch::WRITE_WINDOW,
@@ -449,6 +456,101 @@ impl Hub {
     /// ADR-0095: the per-person dispatch counts (`task.dispatch_limited`).
     pub fn dispatches(&self) -> &crate::dispatch::DispatchRates {
         &self.dispatches
+    }
+
+    /// ADR-0130 Amendment B: writes a reference into `req` when it is a person's dispatch to a node whose link agreed on
+    /// `task.dispatch_ref.v1` (a client's own value is always replaced); the reference, to settle when the node answers.
+    pub fn issue_dispatch_ref(
+        &self,
+        who: &str,
+        req: &mut agora_protocol::v1::CommandRequest,
+    ) -> Option<Vec<u8>> {
+        let Some(agora_protocol::v1::command_request::Command::TaskDispatch(d)) =
+            req.command.as_mut()
+        else {
+            return None;
+        };
+        d.dispatch_ref.clear();
+        let node = req.target_node.as_str();
+        if node.is_empty()
+            || !self
+                .router
+                .has_capability(node, agora_protocol::handshake::TASK_DISPATCH_REF_V1)
+        {
+            return None;
+        }
+        let project = agora_core::fold_project_id(&d.project_id);
+        let reference = self.dispatch_refs.issue(
+            who,
+            project.as_ref(),
+            &d.task_id,
+            node,
+            &d.agent_id,
+            std::time::Instant::now(),
+        )?;
+        d.dispatch_ref.clone_from(&reference);
+        Some(reference)
+    }
+
+    /// ADR-0130 Amendment B: the node answered the dispatch that carried `reference` (`done`: a `TaskDispatchResult`). The claim it made
+    /// has its provenance verified, or forgotten when the dispatch did not happen.
+    pub fn dispatch_answered(&self, reference: &[u8], done: bool) {
+        let outcome = match self.dispatch_refs.answered(reference, done) {
+            crate::dispatch_ref::Answered::Nothing => Ok(()),
+            crate::dispatch_ref::Answered::Verify { project, task } => {
+                crate::dispatch_ref::verify(self.store(), &project, &task)
+            }
+            crate::dispatch_ref::Answered::Drop { project, task } => {
+                crate::dispatch_ref::forget(self.store(), &project, &task)
+            }
+        };
+        if let Err(e) = outcome {
+            crate::log_line!("dispatch provenance not settled: {e:?}");
+        }
+    }
+
+    /// ADR-0130 Amendment B: how many times `user`'s own notices changed (0 before any), for their windows to compare.
+    pub fn personal_hint(&self, user: &str) -> u64 {
+        self.personal_hints
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(user)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    fn raise_personal_hint(&self, user: &str) {
+        *self
+            .personal_hints
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(user.to_string())
+            .or_insert(0) += 1;
+    }
+
+    /// ADR-0130 Amendment B: a page of `user`'s own notices, each of a project they can read now (`projects`: `node/project` grants;
+    /// `None`: all, the owner).
+    pub fn personal_notices_page(
+        &self,
+        user: &str,
+        projects: Option<&std::collections::BTreeSet<String>>,
+        req: &agora_protocol::v1::PersonalNoticesPage,
+        now_ms: u64,
+    ) -> Result<agora_protocol::v1::PersonalNoticesPageResult, agora_protocol::Error> {
+        let can_read = |project: &str| {
+            projects.is_none_or(|grants| {
+                grants.iter().any(|g| {
+                    g.split_once('/')
+                        .is_some_and(|(_, p)| agora_core::fold_project_id(p).as_ref() == project)
+                })
+            })
+        };
+        crate::project_notice::personal_page(self.store(), user, req, now_ms, can_read).map_err(
+            |_| {
+                agora_protocol::Error::new(agora_protocol::ErrorCode::Internal)
+                    .with("incident_id", "personal_notices.page")
+            },
+        )
     }
 
     /// ADR-0113 step 4: each person's writes of their own settings value (`rate.limited`).
@@ -1253,10 +1355,19 @@ impl Hub {
                 return r;
             }
         };
-        let settings = pending.as_ref().map(|p| {
-            events.push(p.status(DeliveryState::Pending, now_ms, ""));
-            (p.key(), p.encode_to_vec())
-        });
+        let mut settings: Vec<(String, Vec<u8>)> = pending
+            .as_ref()
+            .map(|p| {
+                events.push(p.status(DeliveryState::Pending, now_ms, ""));
+                (p.key(), p.encode_to_vec())
+            })
+            .into_iter()
+            .collect();
+        // ADR-0130 Amendment B: a dispatch's claim records who gave the task, in the claim's own transaction; a task that changes hands
+        // (another owner, or none: back to Backlog, a handoff) loses what an earlier claim recorded.
+        let (provenance, forgotten) =
+            self.dispatch_provenance(&g, node, call, project, &a, &events);
+        settings.extend(provenance);
         // Only once stored does anyone hear of it: the view, the windows and the nodes.
         match self.store_board(
             &mut g,
@@ -1267,6 +1378,11 @@ impl Hub {
             now_ms,
         ) {
             Ok(()) => {
+                for task in forgotten {
+                    if let Err(e) = crate::dispatch_ref::forget(self.store(), project, &task) {
+                        crate::log_line!("dispatch provenance not forgotten: {e:?}");
+                    }
+                }
                 if let Some(pending) = pending {
                     g.handoffs
                         .insert(pending.delivery.delivery_id.clone(), pending);
@@ -1284,6 +1400,100 @@ impl Hub {
                 r
             }
         }
+    }
+
+    /// ADR-0130 Amendment B: the person to tell that `task` of `project` was accepted: the owner turned the dispatcher's notices on,
+    /// and the task's provenance is verified and names the task's owner now and that agent's current run.
+    fn dispatcher_of(&self, g: &Inner, project: &str, task: &str) -> Option<String> {
+        let on = crate::project_notice::settings(self.store(), project)
+            .ok()?
+            .dispatcher;
+        let p = crate::dispatch_ref::get(self.store(), project, task)
+            .ok()
+            .flatten()?;
+        let owner = g
+            .view
+            .tasks
+            .get(&format!("{project}/{task}"))?
+            .owner
+            .clone();
+        let run_now = g.view.agents.get(&p.agent).and_then(|a| a.run_id);
+        (on && p.verified && owner == p.agent && run_now == Some(p.run)).then_some(p.user)
+    }
+
+    /// ADR-0130 Amendment B: what this board call does to dispatch provenance: the row to keep when it is a successful `task_claim`
+    /// carrying a reference that fits (issued for this person's dispatch of this task to this agent of this node, and the run is the
+    /// agent's current one in the hub's view: the node's word alone never names it), and the tasks of `events` whose owner is now
+    /// another agent or none, whose earlier provenance goes. A reference that does not fit records nothing; the claim stands.
+    fn dispatch_provenance(
+        &self,
+        g: &Inner,
+        node: &str,
+        call: &agora_protocol::v1::BoardCall,
+        project: &str,
+        answer: &crate::board::Answer,
+        events: &[Body],
+    ) -> (Option<(String, Vec<u8>)>, Vec<String>) {
+        let caller = crate::projection::qualified(node, &call.from_agent);
+        let claimed = (call.tool == "task_claim"
+            && matches!(
+                answer.verdict,
+                crate::board::Verdict::Done {
+                    is_error: false,
+                    ..
+                }
+            ))
+        .then(|| serde_json::from_str::<serde_json::Value>(&call.arguments_json).ok())
+        .flatten()
+        .and_then(|v| v["task_id"].as_str().map(str::to_string));
+        let mut row = None;
+        if let (Some(task), false) = (&claimed, call.dispatch_ref.is_empty()) {
+            let run = <[u8; 16]>::try_from(call.from_run_id.as_slice())
+                .ok()
+                .filter(|run| {
+                    g.view.agents.get(&caller).is_some_and(|a| {
+                        a.running && !a.forgotten && a.node_id == node && a.run_id == Some(*run)
+                    })
+                });
+            let user = run.and_then(|_| {
+                self.dispatch_refs.consume(
+                    &call.dispatch_ref,
+                    node,
+                    project,
+                    task,
+                    &call.from_agent,
+                    std::time::Instant::now(),
+                )
+            });
+            if let (Some(run), Some(user)) = (run, user) {
+                row = Some(crate::dispatch_ref::row(
+                    project,
+                    task,
+                    &crate::dispatch_ref::Provenance {
+                        user,
+                        agent: caller.clone(),
+                        run,
+                        verified: false,
+                    },
+                ));
+            }
+        }
+        let forgotten = events
+            .iter()
+            .filter_map(|b| match b {
+                Body::TaskChanged(e) if e.project_id == project => Some(e),
+                _ => None,
+            })
+            .filter(|e| row.is_none() || claimed.as_deref() != Some(e.task_id.as_str()))
+            .filter(|e| {
+                crate::dispatch_ref::get(self.store(), project, &e.task_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|p| p.agent != e.claimed_by_agent_id)
+            })
+            .map(|e| e.task_id.clone())
+            .collect();
+        (row, forgotten)
     }
 
     /// ADR-0131 Amendment A: `task_take_next` for the run `call.from_run_id` of agent `call.from_agent` of `node`, under the hub's
@@ -2084,6 +2294,13 @@ impl Hub {
             .map_err(|_| internal())?;
         let notify = accept
             && crate::task_notice::enabled(self.store(), &project).map_err(|_| internal())?;
+        // ADR-0130 Amendment B: who gave the task, when the owner turned the dispatcher's notices on and the claim's provenance is
+        // verified and still names the task's owner and that agent's current run (read before the decision moves the task).
+        let dispatcher = if accept {
+            self.dispatcher_of(&g, &project, &decision.task_id)
+        } else {
+            None
+        };
         let before = self.boards.checkpoint(&project);
         let events = self.boards.review_decide(
             &project,
@@ -2141,6 +2358,19 @@ impl Hub {
         } else {
             None
         };
+        let personal = dispatcher.filter(|_| shared).map(|user| {
+            let row = crate::project_notice::personal_pending(
+                &project,
+                &decision.task_id,
+                decision.report_revision,
+                now_ms,
+                &user,
+            );
+            (user, row)
+        });
+        if let Some((_, row)) = personal.clone() {
+            settings.push(row);
+        }
         if let Some(notice) = channel.clone() {
             settings.push(notice);
             events.push(Body::ProjectNoticesChanged(
@@ -2167,6 +2397,16 @@ impl Hub {
             if let Err(e) = crate::project_notice::prune(self.store(), &project, now_ms) {
                 crate::log_line!("project notices not pruned: {e:?}");
             }
+        }
+        // ADR-0130 Amendment B: the claim's provenance is spent (accepted) or no longer the task's (returned to the Backlog).
+        if let Err(e) = crate::dispatch_ref::forget(self.store(), &project, &decision.task_id) {
+            crate::log_line!("dispatch provenance not forgotten: {e:?}");
+        }
+        if let Some((user, _)) = personal {
+            if let Err(e) = crate::project_notice::personal_prune(self.store(), &user, now_ms) {
+                crate::log_line!("personal notices not pruned: {e:?}");
+            }
+            self.raise_personal_hint(&user);
         }
         if let Some(pending) = pending {
             g.task_notices
@@ -4825,6 +5065,191 @@ mod tests {
 
     /// ADR-0130: an accepted report on a project whose channel notices are on keeps one notice (a retry adds none), records a content-free
     /// hint, and the owner reads it in a page; a returned report keeps none, and the settings say whether notices are written.
+    #[test]
+    fn a_dispatchers_notice_comes_only_from_a_verified_claim_of_their_own_dispatch() {
+        use agora_protocol::handshake::TASK_DISPATCH_REF_V1;
+        use serde_json::json;
+        use v1::{
+            PersonalNoticesPage, ProjectNoticesSettingsSet, TaskReviewDecide, TaskReviewDecision,
+        };
+        let (hub, path) = hub_on_file("dispatcher-notice");
+        let (_task, _links) = stage_handoff(&hub, vec![TASK_DISPATCH_REF_V1.into()]);
+        hub.project_notices_set(&ProjectNoticesSettingsSet {
+            project_id: "p".into(),
+            dispatcher: true,
+            channel: String::new(),
+        })
+        .unwrap();
+        hub.store().enable_task_review("p").unwrap();
+        hub.refresh_task_review_projects(20).unwrap();
+        let create = |title: &str| {
+            board_result(call_task_board(
+                &hub,
+                "receiver",
+                "task_create",
+                json!({ "title": title }),
+            ))["task_id"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        let dispatch = |task: &str, node: &str| {
+            let mut req = v1::CommandRequest {
+                target_node: node.into(),
+                command: Some(v1::command_request::Command::TaskDispatch(
+                    v1::TaskDispatch {
+                        project_id: "p".into(),
+                        task_id: task.into(),
+                        agent_id: "a".into(),
+                        by_user: String::new(),
+                        dispatch_ref: vec![1, 2, 3],
+                    },
+                )),
+                ..Default::default()
+            };
+            let r = hub.issue_dispatch_ref("eda", &mut req);
+            let Some(v1::command_request::Command::TaskDispatch(d)) = req.command else {
+                unreachable!()
+            };
+            (d.dispatch_ref, r)
+        };
+        let claim = |task: &str, run: u8, reference: &[u8]| {
+            board_result(hub.board_call(
+                "receiver",
+                &v1::BoardCall {
+                    from_agent: "a".into(),
+                    project_id: "p".into(),
+                    tool: "task_claim".into(),
+                    arguments_json: json!({ "task_id": task }).to_string(),
+                    from_run_id: vec![run; 16],
+                    dispatch_ref: reference.to_vec(),
+                    ..Default::default()
+                },
+                crate::server::now_ms(),
+            ));
+        };
+        let report = |task: &str| {
+            board_result(call_task_board(
+                &hub,
+                "receiver",
+                "task_complete",
+                json!({"task_id": task, "summary": "done"}),
+            ));
+        };
+        let decide = |task: &str, decision: TaskReviewDecision, at: u64| {
+            hub.task_review_decide(
+                "owner",
+                &TaskReviewDecide {
+                    project_id: "p".into(),
+                    task_id: task.into(),
+                    report_revision: 1,
+                    decision: decision as i32,
+                },
+                at,
+            )
+            .unwrap();
+        };
+        let page = |user: &str, grants: Option<&[&str]>| {
+            let grants = grants.map(|g| {
+                g.iter()
+                    .map(|s| s.to_string())
+                    .collect::<std::collections::BTreeSet<_>>()
+            });
+            hub.personal_notices_page(
+                user,
+                grants.as_ref(),
+                &PersonalNoticesPage {
+                    limit: 50,
+                    ..Default::default()
+                },
+                40,
+            )
+            .unwrap()
+            .notices
+        };
+        let provenance = |task: &str| crate::dispatch_ref::get(hub.store(), "p", task).unwrap();
+
+        // The client's own value is replaced; a node that does not carry references gets none.
+        let first = create("first");
+        let (absent, none) = dispatch(&first, "nobody");
+        assert!(absent.is_empty() && none.is_none());
+        let (written, reference) = dispatch(&first, "receiver");
+        let reference = reference.unwrap();
+        assert_eq!(written, reference);
+        assert_eq!(reference.len(), crate::dispatch_ref::REF_LEN);
+        // The claim records the person, unverified until the node's answer says the dispatch was done.
+        claim(&first, 2, &reference);
+        let p = provenance(&first).unwrap();
+        assert_eq!(
+            (p.user.as_str(), p.agent.as_str(), p.run, p.verified),
+            ("eda", "receiver/a", [2; 16], false)
+        );
+        hub.dispatch_answered(&reference, true);
+        assert!(provenance(&first).unwrap().verified);
+        report(&first);
+        assert_eq!(hub.personal_hint("eda"), 0);
+        decide(&first, TaskReviewDecision::Accept, 30);
+        let mine = page("eda", None);
+        assert_eq!(mine.len(), 1);
+        assert_eq!(
+            (
+                mine[0].task_id.as_str(),
+                mine[0].report_revision,
+                mine[0].accepted_ms
+            ),
+            (first.as_str(), 1, 30)
+        );
+        assert_eq!(
+            hub.personal_hint("eda"),
+            1,
+            "the recipient's windows are told"
+        );
+        assert!(
+            page("someone-else", None).is_empty(),
+            "only the recipient's own"
+        );
+        assert_eq!(
+            page("eda", Some(&["receiver/p"])).len(),
+            1,
+            "a member who can read the project"
+        );
+        assert!(
+            page("eda", Some(&["receiver/q"])).is_empty(),
+            "access lost: left out"
+        );
+        assert!(provenance(&first).is_none(), "spent");
+
+        // A forged reference, the wrong run, and a dispatch the node did not carry out record nothing (the claim still stands).
+        let forged = create("forged");
+        let (_, _) = dispatch(&forged, "receiver");
+        claim(&forged, 2, &[7; crate::dispatch_ref::REF_LEN]);
+        assert!(provenance(&forged).is_none());
+        let wrong_run = create("wrong run");
+        let (_, r) = dispatch(&wrong_run, "receiver");
+        claim(&wrong_run, 9, &r.unwrap());
+        assert!(provenance(&wrong_run).is_none());
+        let failed = create("failed");
+        let (_, r) = dispatch(&failed, "receiver");
+        let r = r.unwrap();
+        claim(&failed, 2, &r);
+        assert!(provenance(&failed).is_some());
+        hub.dispatch_answered(&r, false);
+        assert!(provenance(&failed).is_none());
+        // A returned report: the claim's provenance goes with it, and an acceptance after a new plain claim tells nobody.
+        let returned = create("returned");
+        let (_, r) = dispatch(&returned, "receiver");
+        let r = r.unwrap();
+        claim(&returned, 2, &r);
+        hub.dispatch_answered(&r, true);
+        report(&returned);
+        decide(&returned, TaskReviewDecision::Return, 31);
+        assert!(provenance(&returned).is_none());
+        assert_eq!(page("eda", None).len(), 1);
+        assert_eq!(hub.personal_hint("eda"), 1);
+        drop(hub);
+        let _ = std::fs::remove_file(&path);
+    }
+
     #[test]
     fn an_accepted_report_leaves_one_channel_notice_and_a_hint() {
         use serde_json::json;

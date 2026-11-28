@@ -718,6 +718,19 @@ impl SqliteStore {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// [`Self::settings_with_prefix`] with each value's key. `prefix` holds no glob character (callers build it from fixed words and hex).
+    pub(crate) fn settings_with_prefix_keyed(
+        &self,
+        prefix: &str,
+    ) -> Result<Vec<(String, Vec<u8>)>, StoreError> {
+        let conn = self.lock()?;
+        let mut statement =
+            conn.prepare("SELECT key, value FROM settings WHERE key GLOB ?1 ORDER BY key")?;
+        let rows =
+            statement.query_map([format!("{prefix}*")], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     pub(crate) fn handoff_settings(&self) -> Result<Vec<Vec<u8>>, StoreError> {
         let conn = self.lock()?;
         let mut stmt = conn

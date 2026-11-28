@@ -11,7 +11,7 @@ import type { NoticeSettings } from '../net/notices';
 export interface BoardNoticesApi {
   channels: (projectId: string) => readonly string[];
   read: (projectId: string) => Promise<NoticeSettings>;
-  save?: (projectId: string, read: NoticeSettings, channel: string) => Promise<NoticeSettings>;
+  save?: (projectId: string, read: NoticeSettings, channel: string, dispatcher?: boolean) => Promise<NoticeSettings>;
 }
 export const BoardNoticesContext = createContext<BoardNoticesApi | undefined>(undefined);
 
@@ -37,15 +37,16 @@ export function BoardNotices({ projectId }: { projectId: string }) {
   // The saved channel is always offered, also once it has rolled out of recent Team chat: opening this never changes it.
   const seen = api.channels(projectId);
   const options = settings.channel && !seen.includes(settings.channel) ? [settings.channel, ...seen] : [...seen];
-  const choose = (channel: string) => {
+  const store = (channel: string, dispatcher: boolean) => {
     const save = api.save;
-    if (!save || channel === settings.channel) return;
+    if (!save || (channel === settings.channel && dispatcher === settings.dispatcher)) return;
     const g = gen.current;
     setState('saving');
-    save(projectId, settings, channel)
+    save(projectId, settings, channel, dispatcher)
       .then((s) => { if (gen.current === g) { setSettings(s); setState('ready'); } })
       .catch(() => { if (gen.current === g) setState('failed'); });
   };
+  const choose = (channel: string) => store(channel, settings.dispatcher);
   const paused = settings.channel && !settings.active;
   return (
     <div className="grid min-w-0 gap-1 border-t border-line pt-2 text-xs" data-board-notices>
@@ -55,6 +56,11 @@ export function BoardNotices({ projectId }: { projectId: string }) {
         {options.map((c) => <option key={c} value={c}>{visible(c)}</option>)}
       </select>
       {options.length === 0 && <p className="m-0 text-muted">{t('board-notices-no-channels')}</p>}
+      {/* ADR-0130 Amendment B: the person who gave a task to an agent hears when it is accepted (their own notice, nobody else's). */}
+      <label className="flex items-start gap-1.5">
+        <input type="checkbox" className="mt-0.5" checked={settings.dispatcher} disabled={!api.save || state === 'saving'} onChange={(e) => store(settings.channel, e.target.checked)} data-board-notices-dispatcher="" />
+        <span>{t('board-notices-dispatcher')}</span>
+      </label>
       {paused && <p className="m-0 text-muted">{t(REASONS[settings.inactiveReason] ?? 'board-notices-paused')}</p>}
       {state === 'failed' && <p role="alert" className="m-0 text-danger">{t('board-notices-failed')}</p>}
     </div>

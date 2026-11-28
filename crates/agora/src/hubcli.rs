@@ -37,6 +37,9 @@ const HUB_CAPABILITIES: &[&str] = &[
     "board.join",
     agora_protocol::handshake::TASK_HANDOFF_V1,
     agora_protocol::handshake::TASK_ACCEPTANCE_NOTICE_V1,
+    // ADR-0130 Amendment B: writes a reference into a person's dispatch to a node that carries it into its claim, so the person hears when
+    // the task is accepted.
+    agora_protocol::handshake::TASK_DISPATCH_REF_V1,
     "mesh.spawn",
     // ADR-0058
     "agent.set_mode",

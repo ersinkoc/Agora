@@ -53,7 +53,7 @@ import { plain } from './components/boardColumns';
 import { failure, type ActionResult } from './net/refusal';
 import { refusalCode, startRefusalKey } from './net/startRefusal';
 import { useUsageReport } from './net/useUsage';
-import { noticeRows, readNoticeSettings, saveNoticeChannel, useProjectNotices } from './net/notices';
+import { noticeRows, personalRows, readNoticeSettings, saveNoticeChannel, useProjectNotices, usePersonalNotices } from './net/notices';
 import { BoardNoticesContext, type BoardNoticesApi } from './components/BoardNotices';
 import { BoardPickupContext, type BoardPickupApi } from './components/BoardPickup';
 import { markPickup, readPickup, savePickup } from './net/pickup';
@@ -566,12 +566,17 @@ export function App() {
   // as rows in Team chat; the owner chooses each project's channel on its board card.
   const noticesOwner = !!api && role === 'owner';
   const noticeList = useProjectNotices(noticesOwner ? api?.command : undefined, live, noticesOwner, link === 'live');
-  const noticeRowList = useMemo(() => noticeRows(noticeList, boardList), [noticeList, boardList]);
+  // ADR-0130 Amendment B: every person's own notices (tasks they gave that were accepted), read by every role, as rows in Team chat too.
+  const personalList = usePersonalNotices(api?.command, live, link === 'live');
+  const noticeRowList = useMemo(
+    () => [...noticeRows(noticeList, boardList), ...personalRows(personalList, boardList)].sort((a, b) => b.atMs - a.atMs),
+    [noticeList, personalList, boardList],
+  );
   const readNotices = useMemo(() => (api && noticesOwner ? (projectId: string) => readNoticeSettings(api.command, projectId) : undefined), [api, noticesOwner, link === 'live']); // eslint-disable-line react-hooks/exhaustive-deps
   const boardNotices = useMemo<BoardNoticesApi | undefined>(() => (api && readNotices ? {
     channels: (projectId) => (live ? projectChannels(live, projectId) : []),
     read: readNotices,
-    save: link === 'live' ? (projectId, read, channel) => saveNoticeChannel(api.command, projectId, read, channel) : undefined,
+    save: link === 'live' ? (projectId, read, channel, dispatcher) => saveNoticeChannel(api.command, projectId, read, channel, dispatcher) : undefined,
   } : undefined), [api, readNotices, live, link]);
   // ADR-0131: automatic pickup, the owner's on each Review-enabled board card and on its open tasks.
   const readPickupFor = useMemo(() => (api && noticesOwner ? (projectId: string) => readPickup(api.command, projectId) : undefined), [api, noticesOwner, link === 'live']); // eslint-disable-line react-hooks/exhaustive-deps

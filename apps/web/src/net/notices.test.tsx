@@ -216,6 +216,23 @@ describe('the channel setting on the board card', () => {
     expect(host.textContent).not.toContain('Paused');
   });
 
+  it('turns the dispatcher\'s notices on and off, keeping the channel (ADR-0130 Amendment B)', async () => {
+    const saved: unknown[] = [];
+    const api: BoardNoticesApi = {
+      channels: () => ['#ops'],
+      read: async () => ({ ...read, dispatcher: false }),
+      save: async (_p, r, channel, dispatcher) => { saved.push([channel, dispatcher]); return { ...r, channel, dispatcher: !!dispatcher }; },
+    };
+    act(() => root.render(<BoardNoticesContext.Provider value={api}><BoardNotices projectId="p" /></BoardNoticesContext.Provider>));
+    await settle();
+    const box = host.querySelector<HTMLInputElement>('[data-board-notices-dispatcher]')!;
+    expect(box.checked).toBe(false);
+    await act(async () => { box.click(); });
+    await settle();
+    expect(saved).toEqual([['#old', true]]);
+    expect(host.querySelector<HTMLInputElement>('[data-board-notices-dispatcher]')!.checked).toBe(true);
+  });
+
   it('cannot be changed while the link is down, and shows nothing when the hub does not answer', async () => {
     act(() => root.render(<BoardNoticesContext.Provider value={{ channels: () => [], read: async () => ({ ...read, channel: '' }) }}><BoardNotices projectId="p" /></BoardNoticesContext.Provider>));
     await settle();

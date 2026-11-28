@@ -207,7 +207,7 @@ notices when it connects and again from the start after each hint (at most four 
 the channel on the project's board card from the `#name`s that project's agents wrote to in its recent messages (the saved one always
 kept); a refusal stops its reads until the next connection.
 
-Dispatcher notices (ADR-0130 Amendment B, schema step; nothing offers them yet): `TaskDispatch.dispatch_ref` (field 5) is the hub's
+Dispatcher notices (ADR-0130 Amendment B, built 2026-11-29): `TaskDispatch.dispatch_ref` (field 5) is the hub's
 reference for a person's dispatch to a node that announced `task.dispatch_ref.v1`, and `BoardCall.dispatch_ref` (field 8) is the node
 carrying it into the `task_claim` it makes for that dispatch, with `from_run_id` naming the run. The reference never goes into
 `TaskDispatched`, the prompt, the agent or a log. `PersonalNoticesPage` (command 140; result 50 `PersonalNoticesPageResult`) reads the

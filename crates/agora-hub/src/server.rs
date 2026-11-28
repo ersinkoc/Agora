@@ -1229,9 +1229,16 @@ where
             send_positioned(&mut conn, &crate::hub::Delivered { pos: *pos, event }).await?;
         }
     }
+    // ADR-0130 Amendment B: the last log position this window was sent, at which a person's own notice hint goes (a window takes it at
+    // the position it is at), and the person's hint counter as this connection last saw it (the window reads its page as it connects).
+    let mut last_pos = snapshot
+        .as_ref()
+        .map_or(sub.after_pos.unwrap_or(0), |(_, pos)| *pos);
+    let mut seen_hint = hub.personal_hint(&current.user);
     drop(snapshot);
     for d in &subscription.backlog {
         send_shown(&mut conn, hub, d, owner, &current.user).await?;
+        last_pos = last_pos.max(d.pos);
     }
     let mut checked = tokio::time::Instant::now();
     let (relays, mut relay_frames) = hub.router().client();
@@ -1271,11 +1278,33 @@ where
                 Ok(d) => {
                     if scope.as_mut().is_none_or(|s| s.admit(&d.event)) {
                         send_shown(&mut conn, hub, &d, owner, &current.user).await?;
+                        last_pos = last_pos.max(d.pos);
                     }
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => return Ok(()),
             }
+        }
+        // ADR-0130 Amendment B: this person's own notices changed: a content-free hint for this window only, never through the log.
+        let hint = hub.personal_hint(&current.user);
+        if hint != seen_hint {
+            seen_hint = hint;
+            let event = v1::Event {
+                producer_id: crate::ca::RESERVED_HUB_ID.into(),
+                seq: 0,
+                at_ms: now_ms(),
+                body: Some(v1::event::Body::PersonalNoticesChanged(
+                    v1::PersonalNoticesChanged {},
+                )),
+            };
+            send_positioned(
+                &mut conn,
+                &crate::hub::Delivered {
+                    pos: last_pos,
+                    event,
+                },
+            )
+            .await?;
         }
         // Watching the connection too: a client that went away ends this task.
         // A terminal frame from a node wakes this loop at once (input and output latency must not wait for the next tick).
@@ -1351,6 +1380,8 @@ struct Inflight {
     /// ADR-0049 Amendment A: a member's folder listing or folder details, by the command's schema name. The answer reaches them only
     /// when the folder the machine opened is inside their projects (`Scope::confine_answer`), otherwise `auth.forbidden` naming it.
     confined: Option<String>,
+    /// ADR-0130 Amendment B: the reference this dispatch carries, settled by the node's answer (or its absence).
+    dispatch_ref: Option<Vec<u8>>,
 }
 
 /// Resolves when a command on its way has its answer (or lost its node), keeping it in [`Inflight::answered`]: a client gets an
@@ -1417,6 +1448,12 @@ where
     }
     // ADR-0113 decision 6 (step 4): each person's own settings value, answered by the hub for owner, member and viewer alike.
     if let Some(resp) = settings_command(hub, who, &req) {
+        conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
+            .await?;
+        return Ok(());
+    }
+    // ADR-0130 Amendment B: each person's own notices, answered by the hub for everyone, each page with their access now.
+    if let Some(resp) = personal_notices_command(hub, who, &req) {
         conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
             .await?;
         return Ok(());
@@ -1650,6 +1687,8 @@ where
             .await?;
         return Ok(());
     }
+    // ADR-0130 Amendment B: a dispatch to a node that carries references gets one, settled when the node answers.
+    let dispatch_ref = hub.issue_dispatch_ref(&who.user, &mut req);
     // Shared terminal size: the node gets the smallest size of the windows watching the terminal, and only when it changes.
     if let Some(command_request::Command::TerminalResize(t)) = req.command.as_mut() {
         if !req.target_node.is_empty() {
@@ -1752,6 +1791,7 @@ where
                 .flatten()
                 .filter(|c| crate::scope::Scope::answers_confined(c))
                 .map(|_| command_name(&req)),
+            dispatch_ref: dispatch_ref.clone(),
         })
     })();
     match outcome {
@@ -1769,6 +1809,9 @@ where
             inflight.push(i);
         }
         Err(e) => {
+            if let Some(reference) = &dispatch_ref {
+                hub.dispatch_answered(reference, false);
+            }
             let _ = crate::audit::Audit::new(hub.store()).record_target(
                 &who.session,
                 now_ms(),
@@ -1839,6 +1882,17 @@ where
                         &r,
                         done.fresh_command,
                     );
+                }
+                // ADR-0130 Amendment B: the dispatch happened only when the node says so with its result (a refusal, a lost node or a
+                // timeout is not one).
+                if let Some(reference) = &done.dispatch_ref {
+                    let dispatched = matches!(
+                        &r.result,
+                        Some(command_response::Result::Ok(v1::CommandOk {
+                            result: Some(command_ok::Result::TaskDispatch(_))
+                        }))
+                    );
+                    hub.dispatch_answered(reference, dispatched);
                 }
                 // A subscription the node refused (or never answered) leaves no relay behind.
                 if let (Some(stream), true) = (
@@ -2939,6 +2993,33 @@ pub(crate) fn plugin_command(
             request_id: req.request_id.clone(),
             result: Some(command_response::Result::Ok(v1::CommandOk {
                 result: Some(ok),
+            })),
+        },
+        Err(e) => error_response(&req.request_id, &e),
+    })
+}
+
+/// ADR-0130 Amendment B: a page of the signed-in person's own notices (the tasks they gave that were accepted), answered here; `None` for
+/// any other command. Nothing in the request names a person: the page is the session's person's (`who.user`), and a notice of a project
+/// they can no longer read is left out of every page. A request that names a node is refused.
+pub(crate) fn personal_notices_command(
+    hub: &Hub,
+    who: &crate::users::Access,
+    req: &v1::CommandRequest,
+) -> Option<v1::CommandResponse> {
+    let Some(command_request::Command::PersonalNoticesPage(page)) = &req.command else {
+        return None;
+    };
+    let result = if req.target_node.is_empty() {
+        hub.personal_notices_page(&who.user, who.projects.as_ref(), page, now_ms())
+    } else {
+        Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "target_node"))
+    };
+    Some(match result {
+        Ok(page) => v1::CommandResponse {
+            request_id: req.request_id.clone(),
+            result: Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(command_ok::Result::PersonalNoticesPage(page)),
             })),
         },
         Err(e) => error_response(&req.request_id, &e),
@@ -4573,6 +4654,7 @@ mod audit_cleanup_tests {
             answered: None,
             deadline,
             confined: None,
+            dispatch_ref: None,
         };
         // answer_ready uses swap_remove: a completed first request moves the newest one in front of an older pending request.
         let inflight = vec![
@@ -4734,6 +4816,7 @@ mod opening_tests {
             audit: Some(audit_id),
             fresh_command: false,
             confined: None,
+            dispatch_ref: None,
         };
         finish_unanswered(&hub, vec![item]).await;
         // The answer taken off the channel already is the outcome; awaiting the spent channel again would record `node.offline`.

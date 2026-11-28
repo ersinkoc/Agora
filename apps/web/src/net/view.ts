@@ -232,6 +232,8 @@ export interface View {
   // ADR-0130: project -> the log position of the hub's last `ProjectNoticesChanged` for it (a content-free hint; the notices themselves
   // are read with `ProjectNoticesPage`, net/notices.ts).
   noticeHints?: Map<string, number>;
+  /** ADR-0130 Amendment B: how many times the hub said this person's own notices changed on this connection (`PersonalNoticesChanged`). */
+  personalHint?: number;
 }
 export interface QuotaV { nodeId: string; tool: string; window: string; usedPercent: number; resetsAtMs: number; observedAtMs: number }
 const MAX_QUOTA = 64; // per machine, as the hub
@@ -367,6 +369,8 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
   const hubMetadata = ev.producerId === 'hub' && (
     ev.body === 'taskHandoffDeliveryChanged' || ev.body === 'taskReviewChanged' || ev.body === 'taskReviewEnabled' || ev.body === 'taskParentLinked'
     || ev.body === 'taskPickupEligible' || ev.body === 'taskPickedUp'
+    // ADR-0130 Amendment B: the hub hands this hint to this person's windows only, at the position the window is at.
+    || ev.body === 'personalNoticesChanged'
   );
   const replacing = pos === v.pos && (hubMetadata || ev.body === 'agentSessionConfig' || ev.body === 'agentCommands' || ev.body === 'agentQuotaObserved');
   if (pos <= v.pos && !replacing) return;
@@ -462,6 +466,11 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       // ADR-0130: only the hub's word; it says nothing but which project's notices to read again.
       const project = e.projectNoticesChanged.projectId;
       if (producer === 'hub' && project) (v.noticeHints ??= new Map()).set(project, pos);
+      break;
+    }
+    case 'personalNoticesChanged': {
+      // ADR-0130 Amendment B: only the hub's word; it says nothing but "read your own notices again".
+      if (producer === 'hub') v.personalHint = (v.personalHint ?? 0) + 1;
       break;
     }
     case 'nodeCapabilitiesChanged': {

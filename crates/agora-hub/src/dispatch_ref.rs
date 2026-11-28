@@ -1,0 +1,292 @@
+//! ADR-0130 Amendment B: the dispatcher half of the accepted-task notices. When a person's dispatch is routed to a node that announced
+//! `task.dispatch_ref.v1`, the hub writes a reference into it (`TaskDispatch.dispatch_ref`), bound to that person, the project, the task,
+//! the target node and agent and this one attempt, kept in memory only (a hub restart loses one not yet used, and that dispatch is a
+//! legacy one). The node carries it into the claim it makes (`BoardCall.dispatch_ref`, with the claiming run): consumed once, it records
+//! the claim's *provenance* (the person, the agent, the run), durably and in the claim's own transaction. The provenance is *verified*
+//! only once the node's answer to that routed dispatch comes back as done; a failed or lost answer drops it. A notice to the person is
+//! written at acceptance only from verified provenance that still names the task's owner and the owner's current run.
+//!
+//! The real guard is the check at acceptance (verified, the task's owner now, that agent's current run): forgetting a row when a board call
+//! shows the task changing hands is only tidying, and a claim the hub makes itself (`task_take_next`) or a run's release does not go
+//! through it; such a row fails that check and is removed with the acceptance or the return.
+//!
+//! "Start a new agent for this task" in the window is an `AgentStart` and then a `TaskDispatch` naming the agent it started, so it gets a
+//! reference as any dispatch does.
+//!
+//! A reference is 24 random bytes (unguessable, so it is looked up by value, with no constant-time compare). It never goes into an
+//! event, a log or an audit row: the routed command carries it to the node, and the node's claim carries it back.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+use crate::store::{EventStore, SqliteStore, StoreError};
+
+/// The length of a reference.
+pub const REF_LEN: usize = 24;
+/// The most references waiting at once, and how long one waits for its claim and answer.
+const MAX_ISSUED: usize = 1024;
+const ISSUED_FOR: Duration = Duration::from_secs(10 * 60);
+const PROVENANCE_PREFIX: &str = "dispatch_provenance.";
+
+struct Issued {
+    user: String,
+    project: String,
+    task: String,
+    node: String,
+    agent: String,
+    at: Instant,
+    consumed: bool,
+}
+
+/// What the node's answer to a routed dispatch means for its claim's provenance.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Answered {
+    /// The reference was never used by a claim (or is unknown): nothing to do.
+    Nothing,
+    /// The claim was made and the dispatch done: its provenance is verified.
+    Verify { project: String, task: String },
+    /// The claim was made but the dispatch failed or was lost: its provenance goes.
+    Drop { project: String, task: String },
+}
+
+/// The references waiting for their claim and answer.
+#[derive(Default)]
+pub struct DispatchRefs(Mutex<HashMap<Vec<u8>, Issued>>);
+
+impl DispatchRefs {
+    /// A new reference for `user`'s dispatch of `task` in `project` to `agent` on `node`; `None` when no random bytes could be had.
+    pub fn issue(
+        &self,
+        user: &str,
+        project: &str,
+        task: &str,
+        node: &str,
+        agent: &str,
+        now: Instant,
+    ) -> Option<Vec<u8>> {
+        let mut reference = vec![0u8; REF_LEN];
+        getrandom::getrandom(&mut reference).ok()?;
+        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        g.retain(|_, i| now.saturating_duration_since(i.at) < ISSUED_FOR);
+        if g.len() >= MAX_ISSUED {
+            // The oldest waiting one gives way: its dispatch goes on as a legacy one.
+            if let Some(oldest) = g.iter().min_by_key(|(_, i)| i.at).map(|(k, _)| k.clone()) {
+                g.remove(&oldest);
+            }
+        }
+        g.insert(
+            reference.clone(),
+            Issued {
+                user: user.to_string(),
+                project: project.to_string(),
+                task: task.to_string(),
+                node: node.to_string(),
+                agent: agent.to_string(),
+                at: now,
+                consumed: false,
+            },
+        );
+        Some(reference)
+    }
+
+    /// The claim of `agent` of `node` on `task` of `project` carries `reference`: the person it names, once, when every part matches;
+    /// `None` for an unknown, used, expired or foreign reference (the claim itself goes on, as a legacy dispatch's).
+    pub fn consume(
+        &self,
+        reference: &[u8],
+        node: &str,
+        project: &str,
+        task: &str,
+        agent: &str,
+        now: Instant,
+    ) -> Option<String> {
+        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let i = g.get_mut(reference)?;
+        let fits = !i.consumed
+            && now.saturating_duration_since(i.at) < ISSUED_FOR
+            && i.node == node
+            && i.project == project
+            && i.task == task
+            && i.agent == agent;
+        if !fits {
+            return None;
+        }
+        i.consumed = true;
+        Some(i.user.clone())
+    }
+
+    /// The node answered the routed dispatch that carried `reference` (`done`: its result said so). The reference is spent either way.
+    pub fn answered(&self, reference: &[u8], done: bool) -> Answered {
+        let Some(i) = self
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(reference)
+        else {
+            return Answered::Nothing;
+        };
+        match (i.consumed, done) {
+            (false, _) => Answered::Nothing,
+            (true, true) => Answered::Verify {
+                project: i.project,
+                task: i.task,
+            },
+            (true, false) => Answered::Drop {
+                project: i.project,
+                task: i.task,
+            },
+        }
+    }
+}
+
+/// Who gave a claimed task, as the hub recorded it at the claim.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Provenance {
+    pub user: String,
+    /// The owning agent's hub-wide key (`node/agent`).
+    pub agent: String,
+    pub run: [u8; 16],
+    pub verified: bool,
+}
+
+fn part(s: &str) -> String {
+    Sha256::digest(s.as_bytes())[..16]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// The settings key of `task`'s provenance in `project`.
+pub fn key(project: &str, task: &str) -> String {
+    format!("{PROVENANCE_PREFIX}{}.{}", part(project), part(task))
+}
+
+/// The row to keep for a claim's provenance (its key and bytes).
+pub fn row(project: &str, task: &str, p: &Provenance) -> (String, Vec<u8>) {
+    let run: String = p.run.iter().map(|b| format!("{b:02x}")).collect();
+    let v = json!({"project": project, "task": task, "user": p.user, "agent": p.agent, "run": run, "verified": p.verified});
+    (key(project, task), v.to_string().into_bytes())
+}
+
+/// `task`'s provenance in `project`, if one is kept.
+pub fn get(
+    store: &SqliteStore,
+    project: &str,
+    task: &str,
+) -> Result<Option<Provenance>, StoreError> {
+    let Some(bytes) = store.setting(&key(project, task))? else {
+        return Ok(None);
+    };
+    let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
+        return Ok(None);
+    };
+    if v["project"] != project || v["task"] != task {
+        return Ok(None);
+    }
+    let text = |k: &str| v[k].as_str().map(str::to_string);
+    let run = text("run").and_then(|h| {
+        let bytes: Vec<u8> = (0..h.len())
+            .step_by(2)
+            .filter_map(|i| h.get(i..i + 2).and_then(|b| u8::from_str_radix(b, 16).ok()))
+            .collect();
+        <[u8; 16]>::try_from(bytes.as_slice()).ok()
+    });
+    Ok(match (text("user"), text("agent"), run) {
+        (Some(user), Some(agent), Some(run)) => Some(Provenance {
+            user,
+            agent,
+            run,
+            verified: v["verified"] == true,
+        }),
+        _ => None,
+    })
+}
+
+/// Marks `task`'s provenance verified (the dispatch's answer came back done).
+pub fn verify(store: &SqliteStore, project: &str, task: &str) -> Result<(), StoreError> {
+    if let Some(mut p) = get(store, project, task)? {
+        p.verified = true;
+        let (k, v) = row(project, task, &p);
+        store.set_setting(&k, &v)?;
+    }
+    Ok(())
+}
+
+/// Forgets `task`'s provenance (the dispatch failed, or the claim it named is no longer the task's).
+pub fn forget(store: &SqliteStore, project: &str, task: &str) -> Result<(), StoreError> {
+    store.remove_setting(&key(project, task))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reference_is_used_once_by_the_claim_it_was_issued_for_and_its_answer_decides() {
+        let r = DispatchRefs::default();
+        let t0 = Instant::now();
+        let a = r.issue("eda", "p", "t1", "n1", "a1", t0).unwrap();
+        assert_eq!(a.len(), REF_LEN);
+        // Another node, project, task or agent: nothing.
+        assert_eq!(r.consume(&a, "n2", "p", "t1", "a1", t0), None);
+        assert_eq!(r.consume(&a, "n1", "q", "t1", "a1", t0), None);
+        assert_eq!(r.consume(&a, "n1", "p", "t2", "a1", t0), None);
+        assert_eq!(r.consume(&a, "n1", "p", "t1", "a2", t0), None);
+        assert_eq!(r.consume(&[0; REF_LEN], "n1", "p", "t1", "a1", t0), None);
+        assert_eq!(
+            r.consume(&a, "n1", "p", "t1", "a1", t0).as_deref(),
+            Some("eda")
+        );
+        assert_eq!(r.consume(&a, "n1", "p", "t1", "a1", t0), None, "once");
+        assert_eq!(
+            r.answered(&a, true),
+            Answered::Verify {
+                project: "p".into(),
+                task: "t1".into()
+            }
+        );
+        assert_eq!(r.answered(&a, true), Answered::Nothing, "spent");
+        // A failed answer drops the claim's provenance; one with no claim does nothing.
+        let b = r.issue("eda", "p", "t2", "n1", "a1", t0).unwrap();
+        r.consume(&b, "n1", "p", "t2", "a1", t0).unwrap();
+        assert_eq!(
+            r.answered(&b, false),
+            Answered::Drop {
+                project: "p".into(),
+                task: "t2".into()
+            }
+        );
+        let c = r.issue("eda", "p", "t3", "n1", "a1", t0).unwrap();
+        assert_eq!(r.answered(&c, true), Answered::Nothing);
+        // Expired: nothing.
+        let d = r.issue("eda", "p", "t4", "n1", "a1", t0).unwrap();
+        assert_eq!(r.consume(&d, "n1", "p", "t4", "a1", t0 + ISSUED_FOR), None);
+    }
+
+    #[test]
+    fn provenance_rows_round_trip_and_name_their_own_task() {
+        let path = std::env::temp_dir().join(format!("agora-prov-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let s = SqliteStore::open(&path).unwrap();
+        let p = Provenance {
+            user: "eda".into(),
+            agent: "n1/a1".into(),
+            run: [7; 16],
+            verified: false,
+        };
+        let (k, v) = row("p", "t1", &p);
+        s.set_setting(&k, &v).unwrap();
+        assert_eq!(get(&s, "p", "t1").unwrap(), Some(p.clone()));
+        assert_eq!(get(&s, "p", "t2").unwrap(), None);
+        verify(&s, "p", "t1").unwrap();
+        assert!(get(&s, "p", "t1").unwrap().unwrap().verified);
+        forget(&s, "p", "t1").unwrap();
+        assert_eq!(get(&s, "p", "t1").unwrap(), None);
+        let _ = std::fs::remove_file(&path);
+    }
+}

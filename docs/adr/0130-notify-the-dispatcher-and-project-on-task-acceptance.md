@@ -155,8 +155,27 @@ board's task title as plain text, the project; no dispatcher or reviewer, nothin
 Review-enabled project offers the channel (`BoardNotices.tsx`): Nowhere, or a `#name` the project's own agents wrote to in the window's
 recent messages (`projectChannels`; a copy only a third machine vouches for does not count), the saved channel always kept, `dispatcher`
 sent back as read, changes only while the link is live, and why notices are paused. Tests: `net/notices.test.tsx`. Left: members' and
-agents' reads with access checked per page, and the dispatcher half (decisions 2 and 3). Members' reads wait on board access: every
+agents' reads with access checked per page (the dispatcher half is step 3, below). Members' reads wait on board access: every
 member and viewer is scoped to `node/project` grants, and a scoped person's view holds no shared board today (`Scope::filter_view` keeps
 no tasks or Review state; the board's events are not admitted, "no single grant covers it"), so decision 1's "current board access" is
 the owner's alone until members get the board, which is its own decision. Agents' reads and the dispatcher half need their exact
 messages approved, as Amendment A's were.
+
+Step 3, the dispatcher half (Amendment B): built (2026-11-29). Schema: `TaskDispatch.dispatch_ref` (5), `BoardCall.dispatch_ref` (8),
+`PersonalNoticesPage` (140) and its result (50), `PersonalNoticesChanged` (event arm 101), `task.dispatch_ref.v1` on both sides.
+The hub (`dispatch_ref.rs`, `Hub::issue_dispatch_ref`, `dispatch_answered`, `dispatch_provenance`, `dispatcher_of`) writes 24 random bytes into a
+person's dispatch to a capable node, kept in memory for 10 minutes at most (1,024 at once), never in an event, log or audit row; a client's
+own value is cleared. The node (`MeshServer::dispatch_claim`, `RemoteLink::claim_dispatched`) carries it only into the shared board's
+`task_claim`, with the agent's run. A claim whose reference fits (person's dispatch of this task to this agent of this node, unused, and the
+run the agent's current one in the hub's view) records the provenance in the claim's own transaction; the node's `TaskDispatchResult`
+verifies it, and a refusal, a lost node or a timeout drops it. A task whose owner becomes another agent or none, a returned report and an
+acceptance forget it. At acceptance, with `dispatcher` on and verified provenance naming the task's owner and that agent's current run,
+the hub keeps a `PersonalNotice` row (stable id per project, task, revision and recipient; 50 per person; 10,000 rows on the hub with the
+channel notices; 30 days) and raises the person's hint, which each of their windows sends as `PersonalNoticesChanged` at the log position
+it is at (never through the log). `PersonalNoticesPage` is answered for every role, the person's own rows only, each of a project they can
+read now. The window reads its page on connecting and after each hint (`usePersonalNotices`), shows the rows in Team chat as "A task you
+gave · task accepted", and the board card offers the owner the switch. Tests: `dispatch_ref.rs`, `hub.rs`
+`a_dispatchers_notice_comes_only_from_a_verified_claim_of_their_own_dispatch` (a forged reference, the wrong run, a failed dispatch, a
+returned report, another person, a lost grant), `mesh_server.rs` `a_dispatch_claims_with_the_hubs_reference_and_the_run_and_nothing_else_carries_it`,
+`agora-protocol/tests/dispatch_ref.rs`, `net/personalNotices.test.ts`, `net/notices.test.tsx`. Left: an end-to-end run with two real nodes,
+a supervised agent and a person's dispatch through the hub (follow-ups).

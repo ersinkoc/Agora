@@ -52,9 +52,10 @@ export async function readNoticeSettings(command: Command, projectId: string): P
   return { dispatcher: !!s.dispatcher, channel: s.channel ?? '', active: !!s.active, inactiveReason: s.inactiveReason ?? '' };
 }
 
-/** Saves the channel (empty turns channel notices off), keeping the `dispatcher` setting as it was read. The hub answers the new settings. */
-export async function saveNoticeChannel(command: Command, projectId: string, read: NoticeSettings, channel: string): Promise<NoticeSettings> {
-  const r = await command('', { projectNoticesSettingsSet: { projectId, dispatcher: read.dispatcher, channel } });
+/** Saves the channel (empty turns channel notices off) and whether the person who gave a task hears it was accepted (ADR-0130 Amendment B;
+ *  as read unless given). The hub answers the new settings. */
+export async function saveNoticeChannel(command: Command, projectId: string, read: NoticeSettings, channel: string, dispatcher = read.dispatcher): Promise<NoticeSettings> {
+  const r = await command('', { projectNoticesSettingsSet: { projectId, dispatcher, channel } });
   const s = r.projectNoticesSettings;
   if (!s) return readNoticeSettings(command, projectId);
   return { dispatcher: !!s.dispatcher, channel: s.channel ?? '', active: !!s.active, inactiveReason: s.inactiveReason ?? '' };
@@ -122,8 +123,74 @@ export function useProjectNotices(command: Command | undefined, view: View | und
   return asks ? [...rows.values()].flat() : [];
 }
 
-/** A notice as a Team chat row: the board's task title (untrusted, shown as plain text by the row) and the project's name. */
-export interface NoticeRowModel { id: string; channel: string; title?: string; project: string; atMs: number }
+/** A notice as a Team chat row: the board's task title (untrusted, shown as plain text by the row) and the project's name. `personal`: a
+ *  task this person gave (ADR-0130 Amendment B), which has no channel. */
+export interface NoticeRowModel { id: string; channel: string; title?: string; project: string; atMs: number; personal?: true }
+
+// ---- ADR-0130 Amendment B: this person's own notices (tasks they gave that were accepted) ----------------------------------------------
+
+/** One accepted task this person gave. No reviewer identity. */
+export interface PersonalNoticeModel { id: string; projectId: string; taskId: string; revision: number; acceptedMs: number; createdMs: number }
+
+function personalOf(n: agora.v1.PersonalNotice.$Properties): PersonalNoticeModel {
+  return { id: n.noticeId ?? '', projectId: n.projectId ?? '', taskId: n.taskId ?? '', revision: num(n.reportRevision), acceptedMs: num(n.acceptedMs), createdMs: num(n.createdMs) };
+}
+
+/** This person's notices from the start, following `more` for at most `NOTICE_PAGES` pages. */
+export async function readPersonalNotices(command: Command): Promise<PersonalNoticeModel[]> {
+  const rows: PersonalNoticeModel[] = [];
+  let afterCreatedMs = 0;
+  let afterNoticeId = '';
+  for (let page = 0; page < NOTICE_PAGES; page++) {
+    const r = await command('', { personalNoticesPage: { afterCreatedMs, afterNoticeId, limit: NOTICE_PAGE } });
+    const got = (r.personalNoticesPage?.notices ?? []).map(personalOf).filter((n) => n.id && n.projectId);
+    rows.push(...got);
+    const last = got[got.length - 1];
+    if (!r.personalNoticesPage?.more || !last) break;
+    afterCreatedMs = last.createdMs;
+    afterNoticeId = last.id;
+  }
+  return rows;
+}
+
+/**
+ * This person's own notices, for every role: read when the live link comes back (the snapshot carries none) and after each hint the hub
+ * hands this person's windows (`View.personalHint`); each read replaces the rows, so the hub's expiry, eviction and access checks show
+ * here too. A refusal (a hub that predates them) stops asking until the next connection; an older answer never replaces a newer one.
+ */
+export function usePersonalNotices(command: Command | undefined, view: View | undefined, connected: boolean): PersonalNoticeModel[] {
+  const [rows, setRows] = useState<PersonalNoticeModel[]>([]);
+  const gen = useRef(0);
+  const silenced = useRef(false);
+  const asks = !!command && connected;
+  const hint = view?.personalHint ?? 0;
+  useEffect(() => {
+    silenced.current = false;
+    if (!asks) setRows([]);
+  }, [asks, command]);
+  useEffect(() => {
+    if (!asks || !command || silenced.current) return;
+    const mine = ++gen.current;
+    readPersonalNotices(command).then(
+      (got) => { if (gen.current === mine) setRows(got); },
+      (e) => { if (gen.current === mine && isRefusal(e)) silenced.current = true; },
+    );
+  }, [asks, command, hint]);
+  return asks ? rows : [];
+}
+
+/** The newest `limit` personal notices as Team chat rows, with titles from the boards (a task the window cannot see has none). */
+export function personalRows(notices: readonly PersonalNoticeModel[], boards: readonly BoardModel[], limit = 5): NoticeRowModel[] {
+  const byProject = new Map(boards.map((b) => [b.projectId, b]));
+  return [...notices]
+    .sort((a, b) => b.acceptedMs - a.acceptedMs || b.createdMs - a.createdMs || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
+    .slice(0, limit)
+    .map((n) => {
+      const board = byProject.get(n.projectId);
+      const title = board?.tasks.find((t) => t.taskId === n.taskId)?.title;
+      return { id: `personal-${n.id}`, channel: '', project: board?.project ?? n.projectId, atMs: n.acceptedMs, personal: true as const, ...(title ? { title } : {}) };
+    });
+}
 
 /** The newest `limit` notices, with titles from the boards; a task the window has not seen yet has none (the row says so). */
 export function noticeRows(notices: readonly ProjectNoticeModel[], boards: readonly BoardModel[], limit = 5): NoticeRowModel[] {

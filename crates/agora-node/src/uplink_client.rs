@@ -73,6 +73,8 @@ pub const CAPABILITIES: &[&str] = &[
     // ADR-0085: asks the hub for a new certificate before the old one ends. Offered so the hub's answer to the handshake says whether
     // the hub handles it; a node never asks a hub that did not agree.
     "enroll.renew",
+    // ADR-0130 Amendment B: carries the hub's `TaskDispatch.dispatch_ref` into the claim it makes, and nowhere else.
+    agora_protocol::handshake::TASK_DISPATCH_REF_V1,
 ];
 
 /// #915: the longest a mesh post or board call waits for the hub's answer on one connection before its sender is told `node.timeout`.

@@ -12,6 +12,10 @@ use crate::store::{EventStore, SqliteStore, StoreError};
 
 const SETTINGS_PREFIX: &str = "project_notices.settings.";
 const NOTICE_PREFIX: &str = "project_notices.notice.";
+/// ADR-0130 Amendment B: a person's own notices (tasks they gave that were accepted), keyed by the start of the SHA-256 of their id.
+const PERSONAL_PREFIX: &str = "personal_notices.notice.";
+/// The most personal notices kept for one person.
+pub const PER_RECIPIENT: usize = 50;
 /// The most notices kept for one project's channel, and on the hub, and how long one is kept.
 pub const PER_CHANNEL: usize = 50;
 pub const ON_HUB: usize = 10_000;
@@ -157,14 +161,121 @@ pub fn prune(store: &SqliteStore, project: &str, now_ms: u64) -> Result<(), Stor
             store.remove_setting(&notice_key(&n.project_id, &n.notice_id))?;
         }
     }
-    let mut all = all_of(store, NOTICE_PREFIX)?;
+    prune_hub(store)
+}
+
+/// The hub-wide limit, over channel and personal notices together (decision 4): the oldest beyond 10,000 go.
+fn prune_hub(store: &SqliteStore) -> Result<(), StoreError> {
+    let mut all: Vec<(u64, String, String)> = all_of(store, NOTICE_PREFIX)?
+        .into_iter()
+        .map(|n| {
+            (
+                n.created_ms,
+                n.notice_id.clone(),
+                notice_key(&n.project_id, &n.notice_id),
+            )
+        })
+        .collect();
+    all.extend(
+        store
+            .settings_with_prefix_keyed(PERSONAL_PREFIX)?
+            .into_iter()
+            .filter_map(|(k, b)| {
+                v1::PersonalNotice::decode(b.as_slice())
+                    .ok()
+                    .map(|n| (n.created_ms, n.notice_id, k))
+            }),
+    );
     if all.len() > ON_HUB {
-        all.sort_by(|a, b| (a.created_ms, &a.notice_id).cmp(&(b.created_ms, &b.notice_id)));
-        for n in &all[..all.len() - ON_HUB] {
-            store.remove_setting(&notice_key(&n.project_id, &n.notice_id))?;
+        all.sort();
+        for (_, _, key) in &all[..all.len() - ON_HUB] {
+            store.remove_setting(key)?;
         }
     }
     Ok(())
+}
+
+fn personal_glob(user: &str) -> String {
+    format!("{PERSONAL_PREFIX}{}.", project_part(user))
+}
+
+/// ADR-0130 Amendment B: the personal notice to keep with an acceptance for `user`, who gave the task (its settings key and bytes). Its id
+/// is stable per project, task, revision and recipient, so an identical retry never makes a second.
+pub fn personal_pending(
+    project: &str,
+    task: &str,
+    revision: u64,
+    accepted_ms: u64,
+    user: &str,
+) -> (String, Vec<u8>) {
+    let id = notice_id(project, task, revision, &format!("@{user}"));
+    let notice = v1::PersonalNotice {
+        notice_id: id.clone(),
+        project_id: project.to_string(),
+        task_id: task.to_string(),
+        report_revision: revision,
+        accepted_ms,
+        created_ms: accepted_ms,
+    };
+    (
+        format!("{}{id}", personal_glob(user)),
+        notice.encode_to_vec(),
+    )
+}
+
+fn personal_of(
+    store: &SqliteStore,
+    user: &str,
+) -> Result<Vec<(String, v1::PersonalNotice)>, StoreError> {
+    Ok(store
+        .settings_with_prefix_keyed(&personal_glob(user))?
+        .into_iter()
+        .filter_map(|(k, b)| {
+            v1::PersonalNotice::decode(b.as_slice())
+                .ok()
+                .map(|n| (k, n))
+        })
+        .collect())
+}
+
+/// Removes `user`'s notices older than 30 days and the oldest beyond 50, then applies the hub-wide limit. Never touches the board.
+pub fn personal_prune(store: &SqliteStore, user: &str, now_ms: u64) -> Result<(), StoreError> {
+    let mut mine = personal_of(store, user)?;
+    mine.sort_by(|a, b| (b.1.created_ms, &b.1.notice_id).cmp(&(a.1.created_ms, &a.1.notice_id)));
+    for (i, (key, n)) in mine.iter().enumerate() {
+        if i >= PER_RECIPIENT || now_ms.saturating_sub(n.created_ms) > KEEP_MS {
+            store.remove_setting(key)?;
+        }
+    }
+    prune_hub(store)
+}
+
+/// One page of `user`'s own notices, oldest first after the cursor, at most `limit` (1 to 50), and whether more follow; a notice of a
+/// project `can_read` refuses now, and an expired one, is not given.
+pub fn personal_page(
+    store: &SqliteStore,
+    user: &str,
+    req: &v1::PersonalNoticesPage,
+    now_ms: u64,
+    can_read: impl Fn(&str) -> bool,
+) -> Result<v1::PersonalNoticesPageResult, StoreError> {
+    let limit = req.limit.clamp(1, PAGE_MAX) as usize;
+    let mut mine: Vec<v1::PersonalNotice> = personal_of(store, user)?
+        .into_iter()
+        .map(|(_, n)| n)
+        .filter(|n| now_ms.saturating_sub(n.created_ms) <= KEEP_MS && can_read(&n.project_id))
+        .filter(|n| {
+            (n.created_ms, n.notice_id.as_str())
+                > (req.after_created_ms, req.after_notice_id.as_str())
+        })
+        .collect();
+    mine.sort_by(|a, b| (a.created_ms, &a.notice_id).cmp(&(b.created_ms, &b.notice_id)));
+    let more = mine.len() > limit;
+    mine.truncate(limit);
+    Ok(v1::PersonalNoticesPageResult {
+        notices: mine,
+        more,
+    })
 }
 
 /// One page of `project`'s notices, oldest first after the cursor, at most `limit` (1 to 50), and whether more follow. Expired notices

@@ -56,7 +56,7 @@ function NoticeRow({ n, now }: { n: NoticeRowModel; now: number }) {
   return <div className="team-msg team-msg--notice" data-notice-id={n.id}>
     <span aria-hidden className="kit-chip kit-tone-finished team-msg__mark"><Icon name="check" className="size-3.5" /></span>
     <span className="team-msg__line">
-      <span className="team-msg__from">{visible(n.channel)}</span>
+      <span className="team-msg__from">{n.personal ? t('team-chat-notice-yours') : visible(n.channel)}</span>
       <span className="team-msg__to">{t('team-chat-notice-accepted')}</span>
       <When atMs={n.atMs} now={now} style="short" />
     </span>
