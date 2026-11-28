@@ -84,9 +84,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - Holder link v1/v2 on Unix (ADR-0137 decision 3): a v3 node still takes an older holder, until the release that drops the fallback.
   Holders can live for a long time: mac's holder from the 0.3.40 era is still running (agora-ac, 2026-11-28). After the drop, the node
-  refuses such a holder, and its agents are lost unless the node first moves onto a new holder. So the release that drops v1/v2 needs
-  both:
-  - a release note telling people to restart each node onto the new holder before updating (`agora down --agents`, then up);
+  refuses such a holder, and its agents are lost. No path moves running agents from an old holder to a new one. So the release that drops
+  v1/v2 needs both:
+  - a release note that says plainly the agents end: at a quiet moment before updating, `agora down --agents` stops them and the old
+    holder. After `agora` starts the new holder, they resume from their sessions where the kind can resume. It is not lossless;
   - a `doctor` check that names a running holder older than v3.
 
 ## Windows (**win**)
