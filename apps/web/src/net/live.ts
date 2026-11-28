@@ -139,6 +139,7 @@ export function connectLive(o: LiveOptions): Live {
   let received = 0; // messages on this connection, for the ping's deadline
   let pinger: ReturnType<typeof setInterval> | undefined;
   let opening: ReturnType<typeof setTimeout> | undefined;
+  let probing: ReturnType<typeof setTimeout> | undefined;
   let refusals = 0;
   let requests = 0;
   let role: PersonRole = 'unspecified';
@@ -240,8 +241,10 @@ export function connectLive(o: LiveOptions): Live {
   const quiet = () => {
     if (pinger) clearInterval(pinger);
     if (opening) clearTimeout(opening);
+    if (probing) clearTimeout(probing);
     pinger = undefined;
     opening = undefined;
+    probing = undefined;
   };
 
   // This connection is over: fail what waits on it and dial again after the backoff. `mayBeRefusal` is false when the window gave
@@ -279,7 +282,8 @@ export function connectLive(o: LiveOptions): Live {
     if (sock !== s || !isOpen) return;
     const mark = received;
     s.send(encodeFrame({ streamId: STREAM_CONTROL, kind: CONTROL_KIND.PING, payload: new Uint8Array() }));
-    setTimeout(() => { if (sock === s && received === mark) abandon(s); }, PONG_WITHIN_MS);
+    if (probing) clearTimeout(probing);
+    probing = setTimeout(() => { probing = undefined; if (sock === s && received === mark) abandon(s); }, PONG_WITHIN_MS);
   };
 
   const start = () => {
@@ -479,6 +483,8 @@ export function connectLive(o: LiveOptions): Live {
       quiet();
       if (timer) clearTimeout(timer);
       if (opening) clearTimeout(opening);
+      for (const t of terminals.values()) clearTimeout(t.timer);
+      for (const c of chats.values()) clearTimeout(c.timer);
       const s = sock;
       if (s) {
         lost(s, false);

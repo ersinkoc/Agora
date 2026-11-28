@@ -937,10 +937,10 @@ impl McpConnection {
                 // Without `since`: what arrives from now on, so messages already read are not handed back at once.
                 let since = match since {
                     Some(s) => Some(s.to_string()),
-                    None => match mesh.inbox(me, None, usize::MAX) {
-                        Ok(all) => all.last().map(|m| m.id.clone()),
-                        Err(e) => return done(Err(e)),
-                    },
+                    None => mesh
+                        .inbox_newest(me)
+                        .filter(|&n| n > 0)
+                        .map(|n| format!("m-{n}")),
                 };
                 match mesh.inbox(me, since.as_deref(), limit) {
                     Ok(ms) if !ms.is_empty() => reply(id, ok_result(&inbox_items(&ms))),

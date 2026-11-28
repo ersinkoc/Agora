@@ -26,8 +26,13 @@ function CatalogSection({ ask }: { ask: CatalogAsk }) {
   const [list, setList] = useState<CatalogList | undefined>();
   const [previews, setPreviews] = useState<Record<string, Preview>>({});
   const [shown, setShown] = useState<string | undefined>();
-  const [busy, setBusy] = useState<string | undefined>();
+  const [busy, setBusy] = useState<Set<string>>(() => new Set());
   const [problems, setProblems] = useState<{ id: string; lines: string[] } | undefined>();
+  const markBusy = (id: string, on: boolean) => setBusy((prev) => {
+    const next = new Set(prev);
+    if (on) next.add(id); else next.delete(id);
+    return next;
+  });
   const state = useSyncExternalStore(themeStore.subscribe, themeStore.state, themeStore.state);
   const scheme = themeStore.scheme();
 
@@ -49,14 +54,14 @@ function CatalogSection({ ask }: { ask: CatalogAsk }) {
   const preview = async (e: CatalogEntry) => {
     if (shown === e.id) { setShown(undefined); return; }
     setShown(e.id);
-    if (!previews[e.id]) { setBusy(e.id); await read(e); setBusy(undefined); }
+    if (!previews[e.id]) { markBusy(e.id, true); await read(e); markBusy(e.id, false); }
   };
   const report = (id: string, r: Saved) => setProblems(r.ok ? undefined : { id, lines: 'full' in r ? [fullText()] : r.issues.map(issueText) });
   const install = async (e: CatalogEntry, into?: string) => {
-    setBusy(e.id);
+    markBusy(e.id, true);
     setProblems(undefined);
     const got = await read(e);
-    setBusy(undefined);
+    markBusy(e.id, false);
     if (!got) { setShown(e.id); return; }
     const origin = { id: e.id, version: e.version };
     report(e.id, into ? themeStore.upgrade(into, got.data, origin) : themeStore.install(got.data, origin));
@@ -84,11 +89,11 @@ function CatalogSection({ ask }: { ask: CatalogAsk }) {
                       : <Tag>{t('theme-catalog-version', { version: e.version })}</Tag>}
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <button type="button" className="kit-btn kit-btn--sm" aria-expanded={shown === e.id} disabled={busy === e.id} onClick={() => void preview(e)}>
+                  <button type="button" className="kit-btn kit-btn--sm" aria-expanded={shown === e.id} disabled={busy.has(e.id)} onClick={() => void preview(e)}>
                     {t(shown === e.id ? 'theme-catalog-hide' : 'theme-catalog-preview')}
                   </button>
-                  {have.kind === 'no' && <button type="button" className="kit-btn kit-btn--sm" disabled={busy === e.id} onClick={() => void install(e)}>{t('theme-catalog-install')}</button>}
-                  {have.kind === 'older' && <button type="button" className="kit-btn kit-btn--sm" disabled={busy === e.id} onClick={() => void install(e, have.theme.id)}>{t('theme-catalog-update', { version: e.version })}</button>}
+                  {have.kind === 'no' && <button type="button" className="kit-btn kit-btn--sm" disabled={busy.has(e.id)} onClick={() => void install(e)}>{t('theme-catalog-install')}</button>}
+                  {have.kind === 'older' && <button type="button" className="kit-btn kit-btn--sm" disabled={busy.has(e.id)} onClick={() => void install(e, have.theme.id)}>{t('theme-catalog-update', { version: e.version })}</button>}
                 </div>
                 {shown === e.id && p && (p.ok ? <CatalogPreview theme={p.theme} scheme={hasScheme(p.theme, scheme) ? scheme : p.theme.scheme} />
                   : <ul role="alert" className="m-0 grid list-none gap-1 rounded-s border border-danger p-2 text-xs">{p.lines.map((l, i) => <li key={i}>{l}</li>)}</ul>)}

@@ -366,9 +366,11 @@ export function createThemeSync(env: SyncEnv) {
     show({ status: 'syncing' });
     let r: agora.v1.IUserSettingsValue | null | undefined;
     try { r = (await ask({ userSettingsGet: { key: 'themes' } })).userSettings; } catch (e) {
+      if (!active() || !ask || pauseIfClaimed()) return;
       if (isOlderHub(e)) { older = true; show({ status: 'older', waiting: [], invalid: [] }); } else show({ status: 'error' });
       return;
     }
+    if (!active() || !ask || pauseIfClaimed()) return;
     const raw = r?.value;
     // Bytes as protobufjs gives them (a Uint8Array, or a Buffer, possibly of another realm).
     const text = raw && ArrayBuffer.isView(raw) ? new TextDecoder().decode(raw) : '';

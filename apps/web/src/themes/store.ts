@@ -338,7 +338,11 @@ export function createThemeStore(env: ThemeStoreEnv = {}) {
     syncSnapshot(): SyncSnapshot {
       const ref = (s: Scheme) => {
         const id = state.choice[s];
-        return BUILT_IN.some((b) => b.id === id) ? id : meta.has(id) ? `u:${metaOf(id).uid}` : DEFAULT_THEME[s];
+        return BUILT_IN.some((b) => b.id === id) || STARTER.some((st) => st.id === id)
+          ? id
+          : meta.has(id)
+            ? `u:${metaOf(id).uid}`
+            : DEFAULT_THEME[s];
       };
       return {
         themes: state.user.map((theme) => ({ uid: metaOf(theme.id).uid, edited: metaOf(theme.id).edited, theme })),
@@ -367,7 +371,7 @@ export function createThemeStore(env: ThemeStoreEnv = {}) {
       persistUser(user);
       removed = removedOf(next.removed);
       persistRemoved();
-      const all = [...BUILT_IN, ...user];
+      const all = [...BUILT_IN, ...STARTER, ...user];
       let resolved = true;
       const local = (ref: string | undefined, s: Scheme, fallback: string) => {
         const id = ref?.startsWith('u:') ? [...nextMeta].find(([, m]) => `u:${m.uid}` === ref)?.[0] : ref;

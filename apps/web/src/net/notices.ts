@@ -75,6 +75,7 @@ export function useProjectNotices(command: Command | undefined, view: View | und
   const [rows, setRows] = useState<ReadonlyMap<string, ProjectNoticeModel[]>>(new Map());
   const read = useRef(new Map<string, number>()); // project -> the hint position its last read started at
   const generation = useRef(new Map<string, number>());
+  const connGen = useRef(0);
   const silenced = useRef(false);
   const queue = useRef<Promise<void>>(Promise.resolve());
   const asks = !!command && owner && connected;
@@ -82,24 +83,36 @@ export function useProjectNotices(command: Command | undefined, view: View | und
   const key = wanted.map(([p, h]) => `${p}\u0000${h}`).join('\n');
   useEffect(() => {
     // A new connection (or a lost one, or another role) starts again.
+    connGen.current++;
     read.current.clear();
     silenced.current = false;
     if (!asks) setRows(new Map());
+    return () => { connGen.current++; };
   }, [asks, command]);
   useEffect(() => {
     if (!asks || !command) return;
+    const cg = connGen.current;
+    const wantedSet = new Set(wanted.map(([p]) => p));
+    for (const k of [...read.current.keys()]) if (!wantedSet.has(k)) read.current.delete(k);
+    setRows((m) => {
+      if ([...m.keys()].every((k) => wantedSet.has(k))) return m;
+      const next = new Map<string, ProjectNoticeModel[]>();
+      for (const [k, v] of m) if (wantedSet.has(k)) next.set(k, v);
+      return next;
+    });
     for (const [project, hint] of wanted) {
       if (read.current.get(project) === hint) continue;
       read.current.set(project, hint);
       const gen = (generation.current.get(project) ?? 0) + 1;
       generation.current.set(project, gen);
       queue.current = queue.current.then(async () => {
-        if (silenced.current || generation.current.get(project) !== gen) return;
+        if (silenced.current || connGen.current !== cg || generation.current.get(project) !== gen) return;
         try {
           const got = await readNotices(command, project);
-          if (generation.current.get(project) !== gen) return;
+          if (connGen.current !== cg || generation.current.get(project) !== gen) return;
           setRows((m) => new Map(m).set(project, got));
         } catch (e) {
+          if (connGen.current !== cg) return;
           if (isRefusal(e)) silenced.current = true;
           else if (read.current.get(project) === hint) read.current.delete(project); // the link went away: read again when it is back
         }
