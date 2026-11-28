@@ -242,3 +242,14 @@ The maintainer resolved these questions on 2026-11-27.
 - Keep the existing client source label. Test same-state events at the node and hub before considering a second notifier filter.
 - Keep Codex hooks disabled while their startup waits at the review dialog.
 - Keep the session mismatch check through `/clear` and the holder reattachment checks in decision 2.
+
+## Status of the build
+
+1. Step 1: done (2026-11-28). `agora_core::StateSource::Hook` and the precedence of decision 4 in `Agent::observe_at` (the caller's
+   clock in ms): a hook report is applied at once and restarts its window; a screen `blocked` replaces it at once; a hook `blocked`
+   holds until `Agent::input_written` and then a screen reading of another state, or until the screen read the same other state on
+   every check for `trust_ms` (`Agent::set_hook_trust_ms`, clamped to 1000..=60000, default 5000); a hook `working`, `idle` or `done`
+   gives way to a different screen reading only after `trust_ms` of it; screen `idle` agrees with a hook's `done`; a screen with no
+   opinion keeps the hook's state; reported states (adapters, structured agents, node facts) outrank hooks; a new process forgets the
+   hook. `Agent::observe` (no clock) never lets the screen outlast a hook. Unit tests in `crates/agora-core/src/agent.rs`. Not wired
+   yet: the node's endpoint method, token and policy (step 2).
