@@ -1378,7 +1378,7 @@ struct AdapterEntry {
 /// has in use one line after the other, and the node may read them in two ticks (a pipe hands them over apart); the prompt goes out only
 /// after the reports of at least one more tick were judged. A report sent later than this is judged after the prompt went, as any report
 /// is judged when it comes.
-const TURN_SETTLE: Duration = Duration::from_millis(150);
+const TURN_SETTLE: Duration = Duration::from_millis(250);
 
 /// ADR-0094: how often a plain terminal's foreground program is looked at.
 const FOREGROUND_EVERY: Duration = Duration::from_secs(2);
