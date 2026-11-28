@@ -17,7 +17,8 @@ import { PromptBox } from './PromptBox';
 let host: HTMLElement;
 let root: Root;
 beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
-afterEach(() => { act(() => root.unmount()); host.remove(); });
+// The window's one draft store outlives a test: a draft a failing test left waiting must not land in the next one.
+afterEach(() => { act(() => root.unmount()); host.remove(); for (const id of ['n/chat', 'n/other']) drafts.take(id); });
 
 const agent = (over: Partial<AgentTileModel> = {}): AgentTileModel => ({ id: 'n/chat', name: 'chat', accent: '#fff', machine: 'm', workspace: '/w', state: 'idle', preview: '', terminal: false, ...over });
 const box = () => host.querySelector('textarea') as HTMLTextAreaElement;
@@ -37,6 +38,20 @@ function draw(a: AgentTileModel) {
 }
 
 describe('a prepared prompt', () => {
+  it('in a box reused for another agent (not remounted), the first agent\'s text and plugin mark go and the second\'s draft lands', () => {
+    const send = async () => true;
+    act(() => root.render(<PromptBox agent={agent()} send={send} />));
+    act(() => drafts.put('n/chat', 'For the first agent', { name: 'First', dev: false }));
+    expect(box().value).toBe('For the first agent');
+    act(() => drafts.put('n/other', 'For the second agent', { name: 'Second', dev: false }));
+    act(() => root.render(<PromptBox agent={agent({ id: 'n/other', name: 'other' })} send={send} />));
+    expect(box().value).toBe('For the second agent');
+    const line = host.querySelector('[data-plugin-draft]') as HTMLElement;
+    expect(line.textContent).toContain('Second');
+    expect(line.textContent).not.toContain('First');
+    expect(sendButton().disabled).toBe(true);
+  });
+
   it('waiting before its box is drawn (the pane was just brought forward), it lands when the box mounts and stays', () => {
     act(() => drafts.put('n/chat', 'Prepared before the box', { name: 'P', dev: false }));
     draw(agent());

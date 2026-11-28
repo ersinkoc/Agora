@@ -102,6 +102,29 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
   const [pluginSeen, setPluginSeen] = useState(true);
   const textNow = useRef(text);
   textNow.current = text;
+  const sendGen = useRef(0);
+  // Another agent in the same box: what was being sent, typed, asked or prepared by a plugin belongs to the one before. Declared before
+  // the drafts effects so it runs first: the box is empty again when the new agent's waiting draft is picked, and that draft stays. Not on
+  // the first draw (nothing belongs to another agent then, and a draft prepared before the box was drawn must stay).
+  const shownAgent = useRef(agent.id);
+  useEffect(() => {
+    if (shownAgent.current === agent.id) return;
+    shownAgent.current = agent.id;
+    sendGen.current++;
+    textNow.current = '';
+    setBusy(false);
+    setSent(undefined);
+    setSentMark(0);
+    setText('');
+    setStopping(undefined);
+    setStopFailed(undefined);
+    setDropAsk(false);
+    setFromPlugin(undefined);
+    setPluginArmed(false);
+    setPluginSettled(false);
+    setPluginSeen(true);
+    setRiskAsk(false);
+  }, [agent.id]);
   useEffect(() => drafts.register(agent.id, () => textNow.current), [agent.id]);
   useEffect(() => {
     if (!send || agent.closed) return;
@@ -156,22 +179,6 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
   const offered = agent.session?.commands;
   const commands = useMemo(() => uniqueCommands(offered ?? []), [offered]);
 
-  const sendGen = useRef(0);
-  // Another agent in the same box: what was being sent, typed or asked belongs to the one before. Not on the first draw: a plugin's text
-  // prepared before the box was drawn is taken by then (the drafts effect above runs first) and must stay.
-  const shownAgent = useRef(agent.id);
-  useEffect(() => {
-    if (shownAgent.current === agent.id) return;
-    shownAgent.current = agent.id;
-    sendGen.current++;
-    setBusy(false);
-    setSent(undefined);
-    setSentMark(0);
-    setText('');
-    setStopping(undefined);
-    setStopFailed(undefined);
-    setDropAsk(false);
-  }, [agent.id]);
   useEffect(() => {
     if (!source) return;
     setHeld({ lines: [], trimmed: 0 }); setShown(PAGE); setFollow(start); seen.current = 0;
