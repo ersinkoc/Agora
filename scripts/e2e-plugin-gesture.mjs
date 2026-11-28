@@ -1,0 +1,193 @@
+// The gesture proof of ADR-0114 Amendment B (build step 1, B3), in a real Chromium or WebKit (the engine of the desktop app's webview
+// on macOS and Linux; WebView2 on Windows is Chromium). A plugin action is taken only during the person's turn with its frame, judged
+// from what the window observes: the frame in use, focused and on screen, and the window's own `navigator.userActivation.isActive`.
+// That rests on two facts of the engine, proven here with the hub's real frame policy (`sandbox allow-scripts`, so the frame's origin
+// is opaque):
+//
+//   1. a click or a key inside the opaque frame gives the window (its ancestor) transient activation;
+//   2. a message the frame sends from a timer, with no input, finds none.
+//
+// It also shows why activation alone is not enough: a click elsewhere in the window gives the window activation while the frame is
+// inert and unfocused, so the window must check that the frame is in use and has the focus too. And it prints how long activation
+// lasts in this engine (B3's residual).
+//
+// Nothing here calls `page.evaluate`: Playwright runs it as a user gesture in Chromium, which would give the window activation of its
+// own. The window's observations come out through the console, and every input is real (mouse and keyboard through the engine).
+//
+//   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-plugin-gesture.mjs [--engine chromium|webkit]
+//
+// Needs a Chromium (CHROME=<path>, default: Playwright's cache) or Playwright's WebKit (WEBKIT=<path>, default: Playwright's cache).
+// Starts one local server on 127.0.0.1; changes nothing else.
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { hubHeaders, PLUGIN_FRAME_CSP, PLUGIN_FRAME_PATH } from './hub-headers.mjs';
+
+const engineArg = process.argv.indexOf('--engine');
+const engine = engineArg > 0 ? process.argv[engineArg + 1] : 'chromium';
+if (!['chromium', 'webkit'].includes(engine)) throw new Error(`--engine chromium|webkit, not ${engine}`);
+const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
+const launchOptions = engine === 'webkit'
+  ? (process.env.WEBKIT ? { executablePath: process.env.WEBKIT } : {})
+  : { executablePath: process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`, args: ['--no-sandbox'] };
+
+console.log(`engine: ${engine}`);
+console.log(`frame page policy: ${PLUGIN_FRAME_CSP}`);
+
+// The window: a box holding the frame, inert until the person clicks into it (as PluginFrame.tsx), and a button elsewhere that makes it
+// inert again. Every message from the frame is logged with what the window itself sees at that moment.
+const windowPage = `<!doctype html><meta charset="utf-8"><title>window</title>
+<style>body{margin:0;font:14px sans-serif} #box{width:600px;height:300px;border:1px solid #888} iframe{width:100%;height:100%;border:0}
+#elsewhere{margin:20px;width:200px;height:60px}</style>
+<div id="box"><iframe id="frame" src="${PLUGIN_FRAME_PATH}" sandbox="allow-scripts" inert></iframe></div>
+<button id="elsewhere">elsewhere</button>
+<script src="/window.js"></script>`;
+const windowScript = `
+const frame = document.getElementById('frame');
+const box = document.getElementById('box');
+const start = performance.now();
+const say = (o) => console.log('G ' + JSON.stringify(o));
+say({ what: 'has-user-activation', value: 'userActivation' in navigator });
+window.addEventListener('message', (e) => {
+  if (e.source !== frame.contentWindow) return;
+  say({
+    what: String(e.data && e.data.what),
+    active: navigator.userActivation ? navigator.userActivation.isActive : null,
+    focused: document.activeElement === frame,
+    inert: frame.inert,
+    t: Math.round(performance.now() - start),
+  });
+});
+box.addEventListener('pointerdown', () => { if (frame.inert) { frame.inert = false; setTimeout(() => frame.focus(), 0); } });
+window.addEventListener('pointerdown', (e) => { if (!box.contains(e.target)) frame.inert = true; }, true);
+`;
+// The frame page: the plugin's side. It ticks on a timer all the time (never on input), and says when it saw a click or a key.
+const framePage = `<!doctype html><meta charset="utf-8"><title>frame</title><body style="margin:0;height:100vh;background:#eef">
+<script src="/gesture-frame.js"></script>`;
+const frameScript = `
+setInterval(() => parent.postMessage({ what: 'tick' }, '*'), 100);
+addEventListener('click', () => parent.postMessage({ what: 'click' }, '*'));
+addEventListener('keydown', (e) => parent.postMessage({ what: 'key' }, '*'));
+`;
+
+const files = {
+  '/': ['text/html', windowPage],
+  '/window.js': ['text/javascript', windowScript],
+  [PLUGIN_FRAME_PATH]: ['text/html', framePage],
+  '/gesture-frame.js': ['text/javascript', frameScript],
+};
+const server = createServer((req, res) => {
+  const url = (req.url ?? '/').split('?')[0];
+  const f = files[url];
+  if (!f) { res.writeHead(404).end(); return; }
+  // The window's own page gets no policy here (its script is a plain file either way); the frame page gets the hub's exact one.
+  const headers = url === PLUGIN_FRAME_PATH ? hubHeaders(url) : {};
+  res.writeHead(200, { ...headers, 'content-type': f[0] }).end(f[1]);
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${server.address().port}`;
+
+const failures = [];
+const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failures.push(what); };
+
+const browser = await pw[engine].launch(launchOptions);
+try {
+  const page = await browser.newPage({ viewport: { width: 900, height: 500 } });
+  const log = [];
+  let hasActivation;
+  page.on('console', (m) => {
+    const text = m.text();
+    if (!text.startsWith('G ')) return;
+    const o = JSON.parse(text.slice(2));
+    if (o.what === 'has-user-activation') hasActivation = o.value;
+    else log.push(o);
+  });
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const since = (n) => log.slice(n);
+  const ticks = (entries) => entries.filter((e) => e.what === 'tick');
+  // Waits until a tick after `n` finds no activation (the last input's activation has run out); returns that tick, or undefined.
+  const waitQuiet = async (n, limitMs = 20_000) => {
+    const end = Date.now() + limitMs;
+    while (Date.now() < end) {
+      const quiet = ticks(since(n)).find((e) => e.active === false);
+      if (quiet) return quiet;
+      await sleep(50);
+    }
+    return undefined;
+  };
+  const waitFor = async (what, n, limitMs = 5000) => {
+    const end = Date.now() + limitMs;
+    while (Date.now() < end) {
+      const hit = since(n).find((e) => e.what === what);
+      if (hit) return hit;
+      await sleep(20);
+    }
+    return undefined;
+  };
+
+  await page.goto(`${base}/`);
+  await sleep(1500);
+  check(hasActivation === true, `the window has navigator.userActivation (${hasActivation})`);
+
+  // 1. No input yet: every message the frame sent from its timer finds no activation.
+  const before = ticks(log);
+  check(before.length >= 5 && before.every((e) => e.active === false), `timer messages before any input find no activation (${before.length} ticks)`);
+
+  // 2. The click that puts the frame in use lands on the window's box (the frame is inert), so the window has activation of its own.
+  const box = await page.locator('#box').boundingBox();
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  let n = log.length;
+  const clickedAt = Date.now();
+  await page.mouse.click(x, y);
+  const firstTick = await waitFor('tick', n);
+  check(firstTick?.active === true && firstTick.inert === false, 'the click that puts the frame in use gives the window activation, and the frame is no longer inert');
+  const quiet1 = await waitQuiet(n);
+  check(!!quiet1, 'that activation runs out with no further input');
+  const lasting = quiet1 ? Date.now() - clickedAt : undefined;
+  console.log(`     activation lasted about ${lasting} ms in ${engine} (B3's residual)`);
+  const active1 = ticks(since(n)).filter((e) => e.active);
+  check(active1.length > 0 && active1.every((e) => e.focused), 'while it lasted, the frame had the window\'s focus');
+
+  // 3. The proof: a click inside the opaque frame (in use now) gives the window activation, seen in the handler of the frame's message.
+  n = log.length;
+  await page.mouse.click(x, y);
+  const click = await waitFor('click', n);
+  check(!!click, 'the frame saw the click');
+  check(click?.active === true, `a click inside the opaque frame gives the window activation (active=${click?.active})`);
+  check(click?.focused === true && click?.inert === false, 'and the frame is in use and focused');
+  check(!!(await waitQuiet(n)), 'it runs out again');
+
+  // 4. A key inside the frame gives it too.
+  n = log.length;
+  await page.keyboard.press('a');
+  const key = await waitFor('key', n);
+  check(!!key, 'the frame saw the key');
+  check(key?.active === true, `a key inside the opaque frame gives the window activation (active=${key?.active})`);
+  check(!!(await waitQuiet(n)), 'it runs out again');
+
+  // 5. A click elsewhere in the window: the window has activation, but the frame is inert and unfocused, so activation alone must never
+  // count as the frame's turn.
+  n = log.length;
+  await page.locator('#elsewhere').click();
+  const after = await waitFor('tick', n);
+  check(after?.active === true && after.inert === true && after.focused === false,
+    'a click elsewhere gives the window activation while the frame is inert and unfocused (so the window checks both)');
+  const quiet5 = await waitQuiet(n);
+  check(!!quiet5, 'it runs out again');
+
+  // 6. And then, with no input, the timer finds none again, for a while.
+  n = log.length;
+  await sleep(1500);
+  const late = ticks(since(n));
+  check(late.length >= 5 && late.every((e) => e.active === false), `timer messages with no input find no activation (${late.length} ticks)`);
+} finally {
+  await browser.close();
+  server.close();
+}
+
+if (failures.length) {
+  console.log(`\n${failures.length} failed in ${engine}`);
+  process.exit(1);
+}
+console.log(`\nall passed in ${engine}`);

@@ -141,6 +141,11 @@ jobs:
       - name: The same plugin sandbox checks under WebKit
         run: node scripts/e2e-plugin-sandbox.mjs --engine webkit
         timeout-minutes: 10
+      - name: A click or key in a plugin's frame gives the window activation and a timer gives none (ADR-0114 Amendment B, B3)
+        run: |
+          node scripts/e2e-plugin-gesture.mjs --engine chromium
+          node scripts/e2e-plugin-gesture.mjs --engine webkit
+        timeout-minutes: 5
       - name: A plugin installed on the hub is offered, shown with the grant the hub keeps, and gone once removed (ADR-0114)
         run: node scripts/e2e-plugin-hub.mjs
         timeout-minutes: 5
