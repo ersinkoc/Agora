@@ -48,9 +48,11 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   Shared-board Review is implemented under [ADR-0125](../adr/0125-review-a-task-before-accepting-it.md).
   The owner's web window shows recently accepted tasks ([ADR-0127](../adr/0127-show-accepted-task-notices.md)).
   [ADR-0128](../adr/0128-notify-the-parent-agent-on-task-acceptance.md) delivers durable opt-in acceptance notices to a
-  cross-machine helper's verified parent agent. Next come notices to the dispatcher and project channel
-  ([ADR-0130](../adr/0130-notify-the-dispatcher-and-project-on-task-acceptance.md), **schema**) and opt-in task pickup
-  ([ADR-0131](../adr/0131-an-idle-agent-can-ask-for-the-next-task.md), **schema**).
+  cross-machine helper's verified parent agent. Notices to the project channel
+  ([ADR-0130](../adr/0130-notify-the-dispatcher-and-project-on-task-acceptance.md), Accepted, schema approved): built at the hub and in
+  the owner's window; left the dispatcher half (decisions 2 and 3), and members' reads, which wait on scoped people having board access
+  at all. Opt-in task pickup ([ADR-0131](../adr/0131-an-idle-agent-can-ask-for-the-next-task.md), Accepted, schema approved): built
+  (hub, node, owner's window); left end-to-end tests of a reply lost after commit across a hub restart and of a reattachment.
 - [ ] **M8.3 Messages that arrive**: a person's input ends an `inbox_wait` (built); a reply keeps its link across machines (M3.6,
   built); completion notices in the inbox. Handoff delivery and acknowledgment are built on the web board (ADR-0121 Accepted)
 - [ ] **M8.4 Shared skills and MCP servers through the hub** (ADR-0122 Accepted 2026-11-27): the owner publishes a skill or an MCP server
