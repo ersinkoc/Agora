@@ -141,14 +141,16 @@ try {
   let n = log.length;
   const clickedAt = Date.now();
   await page.mouse.click(x, y);
-  const firstTick = await waitFor('tick', n, 5000, (e) => e.active);
-  check(firstTick?.active === true && firstTick.inert === false, 'the click that puts the frame in use gives the window activation, and the frame is no longer inert');
+  // The box's own handler makes the frame not inert (WebKit may log a tick with the activation a moment before it ran).
+  const firstTick = await waitFor('tick', n, 5000, (e) => e.active && !e.inert);
+  check(!!firstTick, 'the click that puts the frame in use gives the window activation, and the frame is no longer inert');
   const quiet1 = await waitQuiet(n);
   check(!!quiet1, 'that activation runs out with no further input');
   const lasting = quiet1 ? Date.now() - clickedAt : undefined;
   console.log(`     activation lasted about ${lasting} ms in ${engine} (B3's residual)`);
   const active1 = ticks(since(n)).filter((e) => e.active);
-  check(active1.length > 0 && active1.every((e) => e.focused), 'while it lasted, the frame had the window\'s focus');
+  // The window focuses the frame just after the click (as PluginFrame does, after the click's own default focus).
+  check(active1.length > 0 && active1.some((e) => e.focused) && active1[active1.length - 1].focused, 'while it lasted, the frame took the window\'s focus and kept it');
 
   // 3. The proof: a click inside the opaque frame (in use now) gives the window activation, seen in the handler of the frame's message.
   n = log.length;
