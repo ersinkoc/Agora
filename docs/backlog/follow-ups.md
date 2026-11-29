@@ -156,6 +156,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- CI run 46218453208 on 2ad100e4 (a TUI-only commit), each once: `agora-hub` `preview_net::tests::a_preview_goes_through_its_own_origin_with_only_its_own_cookies`
+  on Windows (preview_net.rs:941, `enter` refused `preview.unavailable` reason `no_origin`), and `agora-node` `tests/agent_spawn.rs`
+  `a_helper_acts_without_asking_only_when_the_signed_decision_names_it` on Ubuntu (line 1450: `agent.not_found` where
+  `agent.option_invalid` was expected, the first `agent_start` right after the parent's launch; the same family as the
+  `agent.not_found` races below).
+
 - `apps/web/src/themes/sync.test.ts` "carries packs to another device, where nothing of them is applied until picked": failed once on
   CI (run 46215902890 on 9a7d2a33, a TUI-only commit; line 348, device a still listed the pack after b forgot it and a read again),
   5 of 5 locally. Its sibling with a frozen clock passes, so look at the order of b's forget write and a's refresh with a real clock.
