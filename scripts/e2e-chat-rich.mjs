@@ -122,11 +122,19 @@ try {
   await waited('the way to the pinned request', page.locator('[data-permission] button').first().waitFor({ timeout: 10000 }));
   check((await page.locator('[data-permission] button').count()) === 1, 'the record has only a way to the request, no Allow or Deny');
   // The card that floats over the window for a request that needs reading: put it aside.
+  // It can open a moment after the pinned request and take the click meant for Allow (mac's runs: the record stayed pending with the card
+  // up), so wait for it briefly, put it aside, and answer again while the record still says pending. One click sends one decision, so an
+  // answer is never sent twice.
   const later = page.getByRole('button', { name: 'Later', exact: true });
-  if (await later.count()) await later.first().click();
-  await page.click('[data-pinned-approvals] >> text=Allow');
-  await page.waitForSelector('[data-permission=approved]');
-  check(true, 'the record reads approved once the user allowed it');
+  await page.locator('.attention-card').waitFor({ timeout: 3000 }).catch(() => {});
+  let approved = false;
+  for (let i = 0; i < 3 && !approved; i++) {
+    if (await later.count()) await later.first().click();
+    if ((await page.locator('[data-permission=pending]').count()) === 0) break;
+    await page.click('[data-pinned-approvals] >> text=Allow');
+    approved = await page.waitForSelector('[data-permission=approved]', { timeout: 8000 }).then(() => true, () => false);
+  }
+  check(approved || (await page.locator('[data-permission=approved]').count()) === 1, 'the record reads approved once the user allowed it');
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors[0]}` : ''}`);
 } catch (e) {
   console.log('FAIL', e.stack ?? e.message);
