@@ -2658,7 +2658,7 @@ impl Node {
                 .unwrap_or_else(|e| e.into_inner())
                 .set_kept_shared_hook(Box::new(move |id| {
                     (
-                        for_kept.agent_file(id.as_str()),
+                        for_kept.kept_servers_file(id.as_str()),
                         for_kept.skills_dir(id.as_str()),
                     )
                 }));

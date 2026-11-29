@@ -1213,6 +1213,77 @@ impl SharedItems {
             })
     }
 
+    /// ADR-0133 decision 2: the servers' file kept for `agent`, for a restart of an agent taken up from the holder, with every launcher
+    /// entry left out whose launch id this node holds no binding for (one `recover` did not take back: its server's liveness was never
+    /// known, or its run, project or kind no longer matched), so the restarted agent is not handed servers its launcher would be refused
+    /// (`unknown_launch`). Servers without a secret stay as they were; a file with nothing left is removed. Returns the file's path
+    /// (absent when nothing is kept).
+    pub fn kept_servers_file(&self, agent: &str) -> PathBuf {
+        let path = self.agent_file(agent);
+        let Some(mut file) = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        else {
+            return path;
+        };
+        let Some(servers) = file.get_mut("mcpServers").and_then(Value::as_object_mut) else {
+            return path;
+        };
+        // The node's own binary by its file name, not its whole path: a node started from another place (a changed service, a
+        // Windows path in another case) still knows the entries it wrote.
+        let stem = |p: &Path| {
+            p.file_stem()
+                .map(|s| s.to_string_lossy().to_ascii_lowercase())
+        };
+        let launcher = stem(&self.launcher);
+        let before = servers.len();
+        {
+            let launches = self.launches.lock().unwrap_or_else(|e| e.into_inner());
+            servers.retain(|name, server| {
+                let args: Vec<&str> = server
+                    .get("args")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(Value::as_str).collect())
+                    .unwrap_or_default();
+                let through_launcher = launcher.is_some()
+                    && server
+                        .get("command")
+                        .and_then(Value::as_str)
+                        .and_then(|c| stem(Path::new(c)))
+                        == launcher
+                    && args.len() == 5
+                    && matches!(args[0], "mcp-launch" | "mcp-bridge")
+                    && args[1] == "--socket";
+                if !through_launcher {
+                    return true;
+                }
+                let held = args[3] == name
+                    && launches
+                        .get(args[4])
+                        .is_some_and(|l| l.agent == agent && l.item == *name);
+                if !held {
+                    crate::log_line!(
+                        "shared launch: {agent} {name} left out of its restart: no binding"
+                    );
+                }
+                held
+            });
+        }
+        if servers.len() == before {
+            return path;
+        }
+        if servers.is_empty() {
+            let _ = std::fs::remove_file(&path);
+        } else {
+            let text = serde_json::to_string_pretty(&file).unwrap_or_default();
+            if agora_platform::write_private(&path, text.as_bytes()).is_err() {
+                // Not written: nothing is handed over rather than a file naming launch ids that would be refused.
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+        path
+    }
+
     /// ADR-0133 decision 3: whether the hub's list was read since this node started (a binding taken back after a restart grants
     /// nothing before).
     pub fn verified(&self) -> bool {
@@ -2639,6 +2710,59 @@ mod tests {
         s.st().asking.clear();
         s.listed(vec![listed(&hash, 10)]);
         assert_eq!(s.for_launch("p", "k").len(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The kept servers' file for a restart after a take-up leaves out a launcher entry this node holds no binding for, keeps the
+    /// others, and is removed when nothing is left (agora-ac's follow-up of 88840a0c).
+    #[test]
+    fn a_kept_servers_file_names_only_the_launches_this_node_holds() {
+        let d = temp("kept-file");
+        let policy = SharePolicy {
+            secrets: ["DB".to_string()].into_iter().collect(),
+            ..SharePolicy::default()
+        };
+        let setup = |s: &SharedItems| {
+            let mut db = item("db", "npx", "");
+            db.mcp.as_mut().unwrap().env = vec![v1::ShareValue {
+                name: "DB_URL".into(),
+                value: "{secret:DB}".into(),
+            }];
+            s.take(word("db", Some(db), 1, ShareScope::default()));
+            s.take(word(
+                "docs",
+                Some(item("docs", "uvx", "")),
+                1,
+                ShareScope::default(),
+            ));
+            s.set_secrets(Box::new(|n| (n == "DB").then(|| "x".to_string())));
+        };
+        let s = open(&d, policy.clone());
+        setup(&s);
+        let servers = s.servers_for("agent-1", "p", "k", Path::new("/run/m/agent-1.sock"));
+        assert_eq!(servers.len(), 2);
+        s.bind_run("agent-1", [1; 16]);
+        let file = s.agent_file("agent-1");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, agora_adapters::inject::shared_json(&servers)).unwrap();
+        // Held: the file is handed over as it is.
+        let before = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(s.kept_servers_file("agent-1"), file);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+        drop(s);
+        // After a restart that took no binding back (another run): the launcher entry goes, the plain server stays.
+        let s = open(&d, policy.clone());
+        setup(&s);
+        s.recover(&[("agent-1".into(), [9; 16], "p".into(), "k".into())]);
+        assert_eq!(s.kept_servers_file("agent-1"), file);
+        let kept: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert!(kept["mcpServers"].get("db").is_none(), "{kept}");
+        assert_eq!(kept["mcpServers"]["docs"]["command"], "uvx", "{kept}");
+        // A file with only such entries is removed.
+        std::fs::write(&file, agora_adapters::inject::shared_json(&servers[..1])).unwrap();
+        assert!(servers[0].args.first().is_some_and(|a| a == "mcp-launch"));
+        s.kept_servers_file("agent-1");
+        assert!(!file.exists());
         let _ = std::fs::remove_dir_all(&d);
     }
 
