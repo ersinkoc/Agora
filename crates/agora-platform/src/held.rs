@@ -98,7 +98,7 @@ impl HeldBuffer {
     }
 }
 
-/// What a [`TerminalReader`] kept.
+/// What a `TerminalReader` (this platform's, `start_reader`) kept.
 #[derive(Debug)]
 pub struct Collected {
     pub buffer: HeldBuffer,

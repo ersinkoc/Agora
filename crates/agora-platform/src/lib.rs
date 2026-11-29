@@ -1576,7 +1576,7 @@ pub enum Confirmation {
 const KEY_WAIT: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// [`read_confirmation`] that can be ended from outside (#942): `stop` is called before each wait for a key, at least every
-/// [`KEY_WAIT`], and when it returns true the read ends with [`Confirmation::Stopped`], whatever was typed so far. The question
+/// `KEY_WAIT` (50 ms), and when it returns true the read ends with [`Confirmation::Stopped`], whatever was typed so far. The question
 /// itself is unchanged: the terminal only (a pipe or a file is `Unsupported`), what was typed before the call is discarded, a first
 /// key sooner than `min_wait` is [`Confirmation::TooSoon`], the line is at most 256 bytes, nothing is echoed and the terminal's
 /// settings are restored on every path. The keys are read from the terminal directly (not through the buffer of `std::io::stdin`),
