@@ -35,13 +35,19 @@ try {
   for (let i = 0; i < 4; i++) await start('Shell');
   await page.goto(`${origin}/#/`);
   const terminals = () => page.locator('[data-pane] .xterm').count();
-  // Untouched, the window opens the first four agents as tabs of one pane, as before layouts.
+  // Untouched, the window opens the first four agents as tabs of one pane, as before layouts. It also opens the Fleet panel there
+  // (ADR-0129); that tab is closed first, so the layouts below hold the four shells this script is about.
+  await page.waitForFunction(() => [...document.querySelectorAll('main [role=tab]')].filter((t) => t.textContent.trim() !== 'Fleet').length === 4);
+  const fleetTab = page.locator('main [role=tab]').filter({ hasText: /^\s*Fleet\s*$/ });
+  if (await fleetTab.count()) await fleetTab.locator('button').click();
   await page.waitForFunction(() => document.querySelectorAll('main [role=tab]').length === 4);
+  await page.waitForFunction(() => document.querySelectorAll('[data-pane] .xterm').length >= 1);
   check((await terminals()) === 1, 'four agents open as tabs of one pane; only the tab in front holds a terminal');
 
   const layoutMenu = async (item) => {
     await page.getByRole('button', { name: 'Layout', exact: true }).click();
-    await page.getByRole('menuitem', { name: item, exact: true }).click();
+    // The presets are picture tiles (menu item radios); the rest of the menu is plain items.
+    await page.getByRole('menuitem', { name: item, exact: true }).or(page.getByRole('menuitemradio', { name: item, exact: true })).first().click();
   };
   await layoutMenu('Four (2 × 2)');
   await page.waitForFunction(() => document.querySelectorAll('[data-pane] .xterm').length === 4);
@@ -151,12 +157,18 @@ try {
   const shown = await page.waitForFunction((id) => !!document.querySelector(`[data-agent="${CSS.escape(id)}"]`), chatId, { timeout: 20000 }).then(() => true, () => false);
   check(shown, 'a pane set to follow what needs you shows the agent asking permission');
   await shoot('follow-attention');
+  // The floating card for a request that needs reading can open over the window and take the click: put it aside first (as in
+  // e2e-chat-rich), then answer where the pane shows the request.
+  await page.locator('.attention-card').waitFor({ timeout: 3000 }).catch(() => {});
+  const later = page.getByRole('button', { name: 'Later', exact: true });
+  if (await later.count()) await later.first().click();
   const allow = page.getByRole('button', { name: 'Allow', exact: true }).locator('visible=true');
   await allow.first().click();
   const calm = await page.waitForFunction((id) => !document.querySelector(`[data-agent="${CSS.escape(id)}"]`) && [...document.querySelectorAll('[data-pane]')].some((p) => /Nothing needs you/.test(p.textContent ?? '')), chatId, { timeout: 20000 }).then(() => true, () => false);
   check(calm, 'once answered, the pane moves on (nothing else needs you: it says so)');
 
-  // A phone: no tiling, the panes are tabs of one group; the terminal in front gets the height, nothing is clipped at the edge.
+  // A phone: below 700 px the window shows its phone screen instead of the layout (the console's narrow mode starts at the same width),
+  // so there is no tiling to keep; the phone screen itself is e2e-phone's. What is checked here: no pane grid, nothing wider than the screen.
   const fits = (w) => page.evaluate((width) => {
     const out = [...document.querySelectorAll('header button, header a, [data-layout-root] button, aside button')]
       // A tab strip that scrolls sideways may hold tabs beyond the edge: they are reachable by scrolling, not clipped.
@@ -165,22 +177,11 @@ try {
       .map((b) => (b.getAttribute('aria-label') || b.textContent || '').trim().slice(0, 30));
     return { scroll: document.documentElement.scrollWidth, out };
   }, w);
-  const keyButtons = ['Layout', 'Start an agent'];
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForFunction(() => document.querySelectorAll('[data-layout-root] [role=separator]').length === 0);
-  check((await page.locator('[data-layout-root] [role=tab]').count()) >= 4 && (await terminals()) <= 1, 'on a phone the panes become tabs of one group, one on screen');
-  await page.locator('[data-layout-root] [role=tab]').first().click();
-  await page.waitForFunction(() => document.querySelectorAll('[data-pane] .xterm').length === 1);
-  await page.waitForTimeout(300);
-  const termH = (await page.locator('[data-pane] .xterm').first().boundingBox())?.height ?? 0;
-  check(termH >= 0.4 * 844, `on a phone the terminal gets the height (${Math.round(termH)} px of 844)`);
+  check((await page.locator('[data-layout-root] [role=separator]').count()) === 0, 'on a phone there is no pane grid');
   const phone = await fits(390);
   check(phone.scroll <= 390 && phone.out.length === 0, `on a phone nothing is wider than the screen${phone.out.length ? `: ${phone.out.join(', ')}` : ''} (page ${phone.scroll} px)`);
-  for (const name of keyButtons) {
-    const b = page.getByRole('button', { name, exact: true }).locator('visible=true').first();
-    const r = await b.boundingBox().catch(() => null);
-    check(!!r && r.x >= 0 && r.x + r.width <= 390, `on a phone "${name}" is within the screen`);
-  }
   await shoot('phone');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.waitForTimeout(300);
