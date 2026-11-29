@@ -121,6 +121,9 @@ export function createDispatcher(env: DispatchEnv) {
       const waiting = pending && now() - pending.at <= CHORD_MS ? pending.first : undefined;
       pending = undefined;
       if (where === 'text' && e.getModifierState?.('AltGraph') === true) return { kind: 'none' };
+      // Windows sends AltGr as Ctrl+Alt; where the browser does not say AltGraph, a Ctrl+Alt press whose key is a character other than
+      // the key's own (Turkish Q: AltGr+Q gives `@`) is the layout typing it, so it stays the field's. Ctrl+Alt+Q that gives `q` still acts.
+      if (where === 'text' && !env.mac && s.ctrl && s.alt && !s.meta && e.key.length === 1 && e.key.toLowerCase() !== s.key) return { kind: 'none' };
       if (waiting && (where !== 'terminal' || reachesPastTerminal(s))) {
         const seq = [waiting, s];
         const done = map.find((b) => b.binding.length === 2 && startsWith(b.binding, seq) && available(b.command));

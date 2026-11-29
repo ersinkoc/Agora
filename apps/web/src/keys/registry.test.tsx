@@ -202,6 +202,16 @@ describe('a text field keeps what types text', () => {
     expect(s.d.handle(altGr, 'other')).toEqual({ kind: 'ran', command: 'go.home' });
     expect(s.press('ctrl+alt+q', 'text')).toEqual({ kind: 'ran', command: 'go.home' }); // Ctrl+Alt pressed as such still acts
   });
+  it('on Windows a Ctrl+Alt press that gives a layout character types it in a field even when the browser does not say AltGraph', () => {
+    const s = setup({ entries: [{ command: 'go.home', keys: ['ctrl+alt+q'] }, { command: 'side.place-2', keys: ['ctrl+alt+7'] }] });
+    const noState = (combo: string, text: string) => ({ ...key(combo), key: text, getModifierState: () => false });
+    expect(s.d.handle(noState('ctrl+alt+q', '@'), 'text').kind).toBe('none');
+    expect(s.d.handle(noState('ctrl+alt+7', '{'), 'text').kind).toBe('none');
+    expect(s.d.handle(noState('ctrl+alt+q', '@'), 'other')).toEqual({ kind: 'ran', command: 'go.home' });
+    expect(s.d.handle(noState('ctrl+alt+q', 'q'), 'text')).toEqual({ kind: 'ran', command: 'go.home' });
+    const mac = setup({ entries: [{ command: 'go.home', keys: ['ctrl+alt+q'] }] }, { mac: true });
+    expect(mac.d.handle(noState('ctrl+alt+q', '@'), 'text')).toEqual({ kind: 'ran', command: 'go.home' });
+  });
   it('on a Mac Option+key types a character, so it stays the field\'s', () => {
     const s = setup(EMPTY_FILE, { mac: true });
     expect(s.press('alt+1', 'text').kind).toBe('none');
