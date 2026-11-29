@@ -121,24 +121,30 @@ try {
   const back = await gaps();
   check(back.slice(1).every((x) => x <= 1), `the logs that follow are at their bottom at the gallery's heights (${back})`);
 
-  // The reader opens a fold in the last screen of the second log while it follows: the fold stays under the pointer (the log is not pinned
-  // back to its bottom), and the log leaves the tail with "Jump to latest".
-  const fold = await page.evaluate(() => {
-    const l = document.querySelectorAll('[role=log]')[1];
-    const box = l.getBoundingClientRect();
-    const shown = [...l.querySelectorAll('details:not([open]) > summary')].filter((x) => { const r = x.getBoundingClientRect(); return r.height > 0 && r.top >= box.top && r.bottom <= box.bottom; });
-    const summary = shown[shown.length - 1];
-    if (!summary) return undefined;
-    summary.setAttribute('data-e2e-fold', '');
-    return Math.round(summary.getBoundingClientRect().top - box.top);
+  // The reader opens a fold in the last screen of a log that follows (the first after the one taken off its tail above; ADR-0138 shows a
+  // failed call's output open, so the rich demo's last screen can hold no closed fold): the fold stays under the pointer (the log is not
+  // pinned back to its bottom), and the log leaves the tail with "Jump to latest".
+  const found = await page.evaluate(() => {
+    const logs = [...document.querySelectorAll('[role=log]')];
+    for (let i = 1; i < logs.length; i++) {
+      const l = logs[i];
+      const box = l.getBoundingClientRect();
+      const shown = [...l.querySelectorAll('details:not([open]) > summary')].filter((x) => { const r = x.getBoundingClientRect(); return r.height > 0 && r.top >= box.top && r.bottom <= box.bottom; });
+      const summary = shown[shown.length - 1];
+      if (!summary) continue;
+      summary.setAttribute('data-e2e-fold', '');
+      return { at: i, fold: Math.round(summary.getBoundingClientRect().top - box.top) };
+    }
+    return undefined;
   });
-  check(fold !== undefined, 'the second log shows a closed fold in its last screen');
-  if (fold !== undefined) {
+  check(found !== undefined, 'a log that follows shows a closed fold in its last screen');
+  if (found !== undefined) {
+    const { at, fold } = found;
     await page.locator('[data-e2e-fold]').click();
     await settle();
-    const moved = await page.evaluate(() => { const l = document.querySelectorAll('[role=log]')[1]; return Math.round(document.querySelector('[data-e2e-fold]').getBoundingClientRect().top - l.getBoundingClientRect().top); });
+    const moved = await page.evaluate((i) => { const l = document.querySelectorAll('[role=log]')[i]; return Math.round(document.querySelector('[data-e2e-fold]').getBoundingClientRect().top - l.getBoundingClientRect().top); }, at);
     check(moved === fold, `an opened fold stays where the reader clicked it (${fold} -> ${moved} px from the log's top)`);
-    check((await pills())[1] === ((await gaps())[1] > 64), `the log offers "Jump to latest" exactly when the fold took it off its bottom (${(await gaps())[1]} px)`);
+    check((await pills())[at] === ((await gaps())[at] > 64), `the log offers "Jump to latest" exactly when the fold took it off its bottom (${(await gaps())[at]} px)`);
   }
   check(errors.length === 0, `no page errors (${errors.join('; ')})`);
 } finally {
