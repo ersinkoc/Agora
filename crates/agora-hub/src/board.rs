@@ -163,7 +163,7 @@ struct Joins {
 }
 
 /// A project's board at one moment (see [`Boards::checkpoint`]).
-pub struct Checkpoint(Option<Mesh>, BTreeMap<String, u64>);
+pub struct Checkpoint(Option<Mesh>, BTreeMap<String, u64>, Option<u64>);
 
 // Reuse the metadata's protobuf encoding inside the board's JSON snapshot.
 fn review_json(report: &ReviewReport) -> Value {
@@ -193,6 +193,10 @@ pub struct Boards {
     /// The run each agent was on each project's board as (the view's `run_since`, by project and hub-wide id): another run that
     /// took the agent's id is a new agent there, never the old one's heir. Taken after `by_project`, never before it.
     runs: Mutex<BTreeMap<(String, String), u64>>,
+    /// Boards restored from the store and not synced since: the hub position each was stored through. Their agents were registered
+    /// (as lease holders) with no run, so the first `sync` takes one whose run began after that position for a new run, never the
+    /// old one's. Taken after `runs`, never before it.
+    loaded: Mutex<BTreeMap<String, u64>>,
 }
 
 pub(crate) fn tool_error(code: ErrorCode, key: &str, value: &str) -> Value {
@@ -225,10 +229,20 @@ impl Boards {
             .collect();
         let mut runs = self.runs.lock().unwrap_or_else(|e| e.into_inner());
         runs.retain(|(p, agent), _| p != project || wanted.contains_key(agent));
+        // The first sync of a restored board: what was registered at its load stands for runs no later than the stored position.
+        let through = self
+            .loaded
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(project);
         for (key, a) in &wanted {
             let id = AgentId::new(key.as_str());
             let seen = runs.insert((project.to_string(), key.to_string()), a.run_since);
-            if seen.is_some_and(|run| run != a.run_since) && mesh.agent_ids().contains(&id) {
+            let another_run = match seen {
+                Some(run) => run != a.run_since,
+                None => through.is_some_and(|pos| a.run_since > pos),
+            };
+            if another_run && mesh.agent_ids().contains(&id) {
                 mesh.unregister(&id, now_ms);
             }
             if !mesh.agent_ids().contains(&id) {
@@ -379,7 +393,13 @@ impl Boards {
             .filter(|((p, _), _)| p == project)
             .map(|((_, agent), run)| (agent.clone(), *run))
             .collect();
-        Checkpoint(g.get(project).cloned(), runs)
+        let loaded = self
+            .loaded
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(project)
+            .copied();
+        Checkpoint(g.get(project).cloned(), runs, loaded)
     }
 
     /// Puts a project's board back as [`checkpoint`](Self::checkpoint) saw it (no board then: none now).
@@ -401,6 +421,11 @@ impl Boards {
                 .into_iter()
                 .map(|(agent, run)| ((project.to_string(), agent), run)),
         );
+        let mut loaded = self.loaded.lock().unwrap_or_else(|e| e.into_inner());
+        match saved.2 {
+            Some(pos) => loaded.insert(project.to_string(), pos),
+            None => loaded.remove(project),
+        };
     }
 
     /// Undoes a handoff whose message could not be delivered: the task goes back to the giver. Returns the audit events.
@@ -601,6 +626,14 @@ impl Boards {
         use agora_mesh::broker::TaskStatus;
         let g = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
         let mesh = g.get(project)?;
+        // Not synced since it was restored: its registrations still date from the position it was stored through, and a later one
+        // written now would let a run begun in between pass for the old one at the next restore.
+        let through = self
+            .loaded
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(project)
+            .map_or(through, |pos| through.min(*pos));
         let (next, tasks) = mesh.export_tasks();
         let leases: Vec<Value> = mesh
             .export_leases(project, now_ms)
@@ -1193,6 +1226,14 @@ impl Boards {
         for id in &dead {
             mesh.unregister(id, now_ms);
         }
+        // A board loaded again (a merge, or a store that refused) starts over: no run is known for what it registered.
+        let mut runs = self.runs.lock().unwrap_or_else(|e| e.into_inner());
+        runs.retain(|(p, _), _| p != project);
+        let mut loaded = self.loaded.lock().unwrap_or_else(|e| e.into_inner());
+        match through {
+            Some(pos) => loaded.insert(project.to_string(), pos),
+            None => loaded.remove(project),
+        };
     }
 
     pub(crate) fn bind_review_parent(
@@ -3006,6 +3047,99 @@ mod tests {
                 4
             )),
             "task.not_open"
+        );
+    }
+
+    /// Review of the board's run tracking (2026-11-29): a board restored after a hub restart registers its lease holders with no run.
+    /// At its first sync, a holder whose run began after the stored position is a new run that took the id: the old run's lease and
+    /// claim go; one whose run began before it keeps them.
+    #[test]
+    fn a_restored_boards_first_sync_frees_the_work_of_a_run_that_began_after_it_was_stored() {
+        let b = Boards::new();
+        let mut v = view(&["alpha", "beta"]);
+        let made = run(
+            &b,
+            &v,
+            "alpha",
+            "task_create",
+            json!({"title": "t", "detail": "d", "depends_on": []}),
+            1,
+        );
+        let Verdict::Done { result, .. } = made.verdict else {
+            panic!()
+        };
+        let id = agora_mesh::mcp::tool_result_value(&result).unwrap()["task_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        run(&b, &v, "alpha", "task_claim", json!({"task_id": id}), 2);
+        let lease = json!({"paths": ["README.md"], "ttl_s": 600});
+        assert_eq!(
+            code(&run(&b, &v, "alpha", "lease_acquire", lease.clone(), 2)),
+            ""
+        );
+        let saved = b.snapshot_through("p", 3, 10).unwrap();
+
+        // Kept run: it began before the board was stored.
+        v.agents.get_mut("alpha/a").unwrap().run_since = 10;
+        let kept = Boards::new();
+        kept.load("p", &saved, 3);
+        assert_eq!(
+            code(&run(&kept, &v, "beta", "lease_acquire", lease.clone(), 4)),
+            "lease.held"
+        );
+        assert_eq!(
+            code(&run(
+                &kept,
+                &v,
+                "beta",
+                "task_claim",
+                json!({"task_id": id}),
+                4
+            )),
+            "task.not_open"
+        );
+
+        // A new run under the same id, begun after the board was stored: it inherits nothing.
+        v.agents.get_mut("alpha/a").unwrap().run_since = 11;
+        let fresh = Boards::new();
+        fresh.load("p", &saved, 3);
+        assert_eq!(
+            code(&run(&fresh, &v, "beta", "lease_acquire", lease.clone(), 4)),
+            ""
+        );
+        assert_eq!(
+            code(&run(
+                &fresh,
+                &v,
+                "beta",
+                "task_claim",
+                json!({"task_id": id}),
+                4
+            )),
+            ""
+        );
+
+        // Stored again before its first sync (a merge, a reconcile): the older position is kept, so a later restore still checks.
+        let stored = Boards::new();
+        stored.load("p", &saved, 3);
+        let restored: Value =
+            serde_json::from_slice(&stored.snapshot_through("p", 3, 99).unwrap()).unwrap();
+        assert_eq!(restored["through"], 10);
+        run(&stored, &v, "beta", "task_list", json!({}), 4);
+        let synced: Value =
+            serde_json::from_slice(&stored.snapshot_through("p", 4, 99).unwrap()).unwrap();
+        assert_eq!(synced["through"], 99);
+
+        // A call rolled back to before the first sync gets the check again.
+        let again = Boards::new();
+        again.load("p", &saved, 3);
+        let before = again.checkpoint("p");
+        run(&again, &v, "beta", "task_list", json!({}), 4);
+        again.restore("p", before);
+        assert_eq!(
+            code(&run(&again, &v, "beta", "lease_acquire", lease, 4)),
+            ""
         );
     }
 

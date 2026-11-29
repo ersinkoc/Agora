@@ -1,0 +1,1 @@
+- A shared board the hub restores after it restarted no longer leaves an agent's old leases and claims with a new run that took the agent's id before the board was first used.
