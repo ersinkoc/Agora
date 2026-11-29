@@ -190,8 +190,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   differed from `apps/web/plugins/starter`; the web build runs `tsc -p plugins` over that folder, so check whether it rewrites a starter
   file the binary embeds).
 
-- CI run 46218523033 on 2ad100e4 (a TUI-only commit), each once: `agora-hub` `preview_net::tests::a_preview_goes_through_its_own_origin_with_only_its_own_cookies`
-  on Windows (preview_net.rs:941, `enter` refused `preview.unavailable` reason `no_origin`), and `agora-node` `tests/agent_spawn.rs`
+- CI run 46218523033 on 2ad100e4 (a TUI-only commit), once: `agora-node` `tests/agent_spawn.rs`
   `a_helper_acts_without_asking_only_when_the_signed_decision_names_it` on Ubuntu (line 1450: `agent.not_found` where
   `agent.option_invalid` was expected, the first `agent_start` right after the parent's launch; the same family as the
   `agent.not_found` races below).

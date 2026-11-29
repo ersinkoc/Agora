@@ -748,9 +748,7 @@ mod tests {
             "no_origin"
         );
         // Configured on a free port of this machine.
-        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let hub = probe.local_addr().unwrap();
-        drop(probe);
+        let hub = hub_with_a_free_pool();
         let slot = test_slot();
         net.configure(hub, slot, None);
         let host = format!("localhost:{}", hub.port());
@@ -822,6 +820,26 @@ mod tests {
 
     fn test_slot() -> TlsSlot {
         test_ca_slot().1
+    }
+
+    /// A free hub address whose [`DEFAULT_POOL`] ports after it can be bound too. A bare free port is not enough on Windows, which
+    /// keeps blocks of 100 ports in the ephemeral range for itself (`netsh int ipv4 show excludedportrange`): a hub port just below
+    /// one left every preview port refused and `enter` said `no_origin` (CI run 46218523033).
+    fn hub_with_a_free_pool() -> SocketAddr {
+        for _ in 0..50 {
+            let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let hub = probe.local_addr().unwrap();
+            drop(probe);
+            let free = (1..=DEFAULT_POOL).all(|i| {
+                hub.port().checked_add(i).is_some_and(|p| {
+                    std::net::TcpListener::bind(SocketAddr::new(hub.ip(), p)).is_ok()
+                })
+            });
+            if free {
+                return hub;
+            }
+        }
+        panic!("no free port with {DEFAULT_POOL} free ports after it");
     }
 
     fn test_ca_slot() -> (crate::ca::Ca, TlsSlot) {
@@ -912,9 +930,7 @@ mod tests {
     async fn a_preview_goes_through_its_own_origin_with_only_its_own_cookies() {
         let router = Router::new();
         let net = Arc::new(PreviewNet::new(Arc::clone(&router)));
-        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let hub = probe.local_addr().unwrap();
-        drop(probe);
+        let hub = hub_with_a_free_pool();
         let (ca, slot) = test_ca_slot();
         net.configure(hub, slot, None);
         let far = now_ms() + 3_600_000;
@@ -1023,9 +1039,7 @@ mod tests {
     async fn a_websocket_ends_when_its_person_signs_out() {
         let router = Router::new();
         let net = Arc::new(PreviewNet::new(Arc::clone(&router)));
-        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let hub = probe.local_addr().unwrap();
-        drop(probe);
+        let hub = hub_with_a_free_pool();
         let (ca, slot) = test_ca_slot();
         net.configure(hub, slot, None);
         net.changed("mac", &forward("web-ada", now_ms() + 3_600_000));
@@ -1096,9 +1110,7 @@ mod tests {
                 h.load(Ordering::SeqCst)
             }),
         ));
-        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let hub = probe.local_addr().unwrap();
-        drop(probe);
+        let hub = hub_with_a_free_pool();
         let (ca, slot) = test_ca_slot();
         net.configure(hub, slot, None);
         net.changed("mac", &forward("web-ada", now_ms() + 3_600_000));
