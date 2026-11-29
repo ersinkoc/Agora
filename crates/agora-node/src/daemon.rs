@@ -2351,6 +2351,11 @@ impl Node {
         let mut sandbox = read_policy(&cfg.data_dir.join(POLICY_FILE)).sandbox;
         sandbox.protect = node_private_paths(cfg);
         sandbox.data_dir = Some(cfg.data_dir.clone());
+        // #1146: what a user may link to in the node's home (its installed agents, its worktrees); the rest is refused through a link.
+        sandbox.link_ok = vec![
+            agora_adapters::agent_install::agents_dir(&agora_adapters::package::agora_home()),
+            std::path::absolute(&cfg.worktree_root).unwrap_or_else(|_| cfg.worktree_root.clone()),
+        ];
         // ADR-0082: where a confined agent could otherwise connect to the control socket (Linux), the socket needs a token the agent's
         // profile must not reach. Made here, written when the socket is bound.
         let control_token = if agora_platform::CONTROL_TOKEN_REQUIRED

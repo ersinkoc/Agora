@@ -57,6 +57,10 @@ pub struct SandboxPolicy {
     /// ADR-0083: unix sockets the owner adds to every confined agent's allow-list (`sandbox.sockets = <path>, ...`), each of which
     /// hands the agent whatever the socket's service can do for the user.
     pub sockets: Vec<PathBuf>,
+    /// #1146: the folders in the node's home that a user may reach through a link of their own (set by the node: its installed agents,
+    /// `<home>/agents`, and its worktrees, `~/proj -> <home>/worktrees/x`). Any other path of the node's reached through a link spelled
+    /// outside it refuses the start.
+    pub link_ok: Vec<PathBuf>,
 }
 
 /// ADR-0083: variables that point at a socket, and through it at something the user's session can do: the ssh-agent (signs with every
@@ -539,7 +543,9 @@ impl SandboxPolicy {
     /// write grant at or below the data folder counts too (T86): it would let a confined agent rewrite what the node keeps there for
     /// others (another agent's hooks file, whose commands that agent's tool runs); the node's own files there are only ever read. The
     /// one exception is what the node itself makes for one start below its runner root (`<data>/runner/<agent>.<random>`, #1150): a
-    /// folder strictly below that root, never the root itself.
+    /// folder strictly below that root, never the root itself. And a grant spelled outside one of the node's paths whose real place is
+    /// inside it (`~/notes -> <home>/link`, a link anyone who may write there could plant) counts (#1146): the node names its own
+    /// openings there by their own path; only [`Self::link_ok`] (installed agents, worktrees) may be reached through a user's link.
     fn first_protected_reachable(&self, profile: &agora_platform::Sandbox) -> Option<&Path> {
         let grants: Vec<PathBuf> = profile
             .read
@@ -553,22 +559,38 @@ impl SandboxPolicy {
             .chain(self.data_dir.iter())
             .find(|p| reaches(p, &grants))
             .map(PathBuf::as_path);
-        reached.or_else(|| {
-            let data = self.data_dir.as_deref()?;
-            let real = canonical(data);
-            let runner = data.join(crate::runner_folders::ROOT_NAME);
-            let runner_real = canonical(&runner);
-            let below = |w: &Path, at: &Path, at_real: &Path| {
-                let w_real = canonical(w);
-                (w.starts_with(at) && w != at) || (w_real.starts_with(at_real) && w_real != at_real)
-            };
-            profile
-                .write
-                .iter()
-                .filter(|w| !below(w, &runner, &runner_real))
-                .any(|w| w.starts_with(data) || canonical(w).starts_with(&real))
-                .then_some(data)
-        })
+        let linked_ok: Vec<PathBuf> = self.link_ok.iter().map(|p| canonical(p)).collect();
+        let led_in = || {
+            self.protect.iter().chain(self.data_dir.iter()).find(|p| {
+                let real = canonical(p);
+                grants.iter().any(|g| {
+                    let g_real = canonical(g);
+                    g_real.starts_with(&real)
+                        && !g.starts_with(p)
+                        && !g.starts_with(&real)
+                        && !linked_ok.iter().any(|ok| g_real.starts_with(ok))
+                })
+            })
+        };
+        reached
+            .or_else(|| led_in().map(PathBuf::as_path))
+            .or_else(|| {
+                let data = self.data_dir.as_deref()?;
+                let real = canonical(data);
+                let runner = data.join(crate::runner_folders::ROOT_NAME);
+                let runner_real = canonical(&runner);
+                let below = |w: &Path, at: &Path, at_real: &Path| {
+                    let w_real = canonical(w);
+                    (w.starts_with(at) && w != at)
+                        || (w_real.starts_with(at_real) && w_real != at_real)
+                };
+                profile
+                    .write
+                    .iter()
+                    .filter(|w| !below(w, &runner, &runner_real))
+                    .any(|w| w.starts_with(data) || canonical(w).starts_with(&real))
+                    .then_some(data)
+            })
     }
 
     /// Whether agents can be started under this policy on this machine.
@@ -779,6 +801,7 @@ mod tests {
             control_token: None,
             pass_env: vec![],
             sockets: vec!["/run/user/1/keep.sock".into(), "/node/home/m/x".into()],
+            link_ok: vec![],
         };
         let sb = p.profile("k", None, &wt, "/home/x/bin/agent").unwrap();
         // `worktree` leaves the network alone; `worktree-offline` asks for it to be cut, keeping the node's sockets.
@@ -993,6 +1016,56 @@ mod tests {
             policy.first_protected_reachable(&grant(&[], &[&runner])),
             Some(data.as_path())
         );
+        // #1146: a read grant spelled outside the data folder that a link leads into it (to a file below it) is refused; the same file
+        // named by its own path is the node's opening.
+        let into = base.join("into-hooks");
+        if agora_platform::symlink(&hooks, &into).is_ok() {
+            std::fs::write(hooks.join("a.json"), "{}").unwrap();
+            assert_eq!(
+                policy.first_protected_reachable(&grant(&[&into.join("a.json")], &[])),
+                Some(data.as_path())
+            );
+            assert_eq!(
+                policy.first_protected_reachable(&grant(&[&into], &[])),
+                Some(data.as_path())
+            );
+        }
+        // The same for the rest of the node's home (`<home>/link` holds its client key): refused through a link spelled outside; its
+        // installed agents and worktrees (`link_ok`) may be reached through a user's link.
+        let (keys, agents) = (home.join("link"), home.join("agents/x"));
+        std::fs::create_dir_all(&keys).unwrap();
+        std::fs::create_dir_all(&agents).unwrap();
+        let (to_keys, to_agents, to_wt) = (
+            base.join("to-keys"),
+            base.join("to-agents"),
+            base.join("to-wt"),
+        );
+        if agora_platform::symlink(&keys, &to_keys).is_ok()
+            && agora_platform::symlink(&agents, &to_agents).is_ok()
+            && agora_platform::symlink(&wt, &to_wt).is_ok()
+        {
+            let with_ok = SandboxPolicy {
+                link_ok: vec![home.join("agents"), home.join("worktrees")],
+                ..policy.clone()
+            };
+            assert_eq!(
+                with_ok.first_protected_reachable(&grant(&[&to_keys], &[])),
+                Some(home.as_path())
+            );
+            assert_eq!(
+                with_ok.first_protected_reachable(&grant(&[&to_agents], &[])),
+                None
+            );
+            assert_eq!(
+                with_ok.first_protected_reachable(&grant(&[], &[&to_wt])),
+                None
+            );
+            // Without the node saying so, an installed agent reached through a link is refused like the rest.
+            assert_eq!(
+                policy.first_protected_reachable(&grant(&[&to_agents], &[])),
+                Some(home.as_path())
+            );
+        }
         // Where links lead counts: a grant that is a link to the node's folder, and a data folder that is a link into a grant.
         let link = base.join("link");
         let linked_data = base.join("linked-data");
