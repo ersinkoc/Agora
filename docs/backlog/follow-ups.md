@@ -160,6 +160,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- `crates/agora-node/tests/supervisor.rs:703` `a_program_started_by_hand_in_a_plain_terminal_is_read_with_its_kinds_rules`: "the
+  renamed program never finished" (its 20 s wait for "Done.") once on Ubuntu CI (run on 60ff6f5e, a web-test-only commit). Not looked
+  into yet.
+
 - `crates/agora/tests/hold_node.rs` `a_reattached_idle_agent_is_idle_not_unknown_even_when_its_screen_says_nothing`: "timed out waiting
   for the idle state" (the 20 s `wait_for`) once on Windows CI (run on 1aa60f2e, a test-only change to another test), after passing on
   the four Windows runs before it. Its agent is a PowerShell one-liner; a slow PowerShell start on a loaded runner is the likely cause.
@@ -213,7 +217,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - `crates/agora-tui/tests/history_replay.rs:166` `a_fresh_pane_holds_the_replayed_history_and_a_resize_refeed_does_not_repeat_it`: once on
   CI macos (run 46143422617, ea6982e5, a web-only commit; 6e01c433's macos passed): after the resize to 60x7 the screen still lacked
   "probe redrawn" (the redraw had not arrived when it was read). Prove whether the test reads before the refeed lands before widening
-  any wait.
+  any wait. Again on macOS CI (run on 2806c410, a scripts-only commit).
 
 - `panelcmd::tests::closing_the_panel_closes_the_port_and_the_next_run_gets_the_same_one` (panelcmd.rs:421): once on CI ubuntu
   (job 140634782042, d8b51d03), never alone; likely another test takes the freed port, as the exclusive-bind one below.
