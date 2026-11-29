@@ -82,7 +82,8 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   handoffs. The desktop app uses the same window. The terminal client names the panel as part of the accepted scope.
 - [ ] **M8.9 The terminal client catches up** with the web window (after M8.1 to M8.8). Built: the Team chat (`messages`), Map
   (`map`), Usage (`usage`, with plan limits) and Shared tasks (`tasks`, read-only) panels as text; the board's Review column with reading, accepting and returning reports,
-  subtasks, held files and handoff deliveries with acknowledging an unconfirmed one (2026-11-29).
+  subtasks, held files and handoff deliveries with acknowledging an unconfirmed one; an agent's helper permissions (`e`: its machine's
+  grants and other machines' standing grants, revoked from there) (2026-11-29).
 
 ---
 

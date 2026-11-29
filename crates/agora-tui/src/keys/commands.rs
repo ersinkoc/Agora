@@ -65,7 +65,7 @@ fn def(id: &str, context: Context, act: Act, keys: &[&'static str]) -> CommandDe
 }
 
 /// The caller's letters as commands: id, letter, default key. Answering a request (y, n, A) is not among them: no command answers.
-const LETTERS: [(&str, char, &str); 14] = [
+const LETTERS: [(&str, char, &str); 15] = [
     ("agent.start", 's', "s"),
     ("agent.start-in-folder", 'f', "f"),
     ("agent.stop", 'x', "x"),
@@ -74,6 +74,7 @@ const LETTERS: [(&str, char, &str); 14] = [
     ("agent.review", 'r', "r"),
     ("agent.files", 'o', "o"),
     ("board.open", 'b', "b"),
+    ("agent.helpers", 'e', "e"),
     ("agent.remove", 'd', "d"),
     ("device.ask", 'a', "a"),
     ("devices.approve", 'v', "v"),

@@ -1084,7 +1084,7 @@ pub fn refusal_text(e: &ErrorInfo, t: Text<'_>) -> String {
 }
 
 /// The words for an error the board's other requests met: a code this build knows in its own sentence, else the code.
-fn code_text(e: &ErrorInfo, t: Text<'_>) -> String {
+pub fn code_text(e: &ErrorInfo, t: Text<'_>) -> String {
     let text = match ErrorCode::parse(&e.code) {
         ErrorCode::Unknown(_) => t(
             key!("tui-review-failed"),

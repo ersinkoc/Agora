@@ -747,3 +747,14 @@ tui-board-handoff-acknowledge = u ile gördüğünü işaretle
 tui-board-handoff-history = { $count } önceki devir
 tui-board-handoff-acknowledged-now = Doğrulanamayan devir görüldü olarak işaretlendi; kuyruktaki yeri boşaldı.
 tui-board-handoff-none = Bu görevde görüldü olarak işaretlenecek doğrulanamayan devir yok.
+# M8.9: an agent's helper permissions in the terminal client (ADR-0057, ADR-0119).
+tui-app-cmd-helpers = Ajanın yardımcı izinleri
+tui-helpers-title = { $agent } sormadan neleri başlatabilir
+tui-helpers-none = Hiçbir şey: başlattığı her yardımcı için sorulur.
+tui-helpers-any-kind = herhangi bir ajan
+tui-helpers-local = kendi makinesinde { $folder } içinde { $kind }, { $remaining } tane daha
+tui-helpers-standing = { $machine } üzerinde { $folder } içinde { $kind }, aynı anda en çok { $max } ({ $free } boş)
+tui-helpers-partial = Bir makine yanıt vermedi: onun tuttukları listede yok.
+tui-helpers-keys = ↑↓ seç · x geri al · r yeniden sor · q geri
+tui-helpers-keys-empty = r yeniden sor · q geri
+tui-helpers-revoked = Geri alındı: ajan bir sonrakini yeniden soracak.

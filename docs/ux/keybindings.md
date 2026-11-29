@@ -257,7 +257,7 @@ The terminal client's commands, with their default keys (the keys it had before)
 | `window.mouse`, `window.details` | take or release the mouse; show or hide the details | m, Alt+M and Alt+Shift+M; i | anywhere (the Alt keys); list, details |
 | `tab.close` | close the tab or pane | w | the list |
 | `machines.clean-up`, `app.quit` | clean up old machines; quit | none; q | list, details |
-| `agent.start`, `agent.start-in-folder`, `agent.stop`, `agent.resume`, `agent.start-again`, `agent.review`, `agent.files`, `board.open`, `agent.remove`, `device.ask`, `devices.approve`, `typing.grant`, `machines.pair`, `theme.choose` | the console's letters for the selected agent | s, f, x, u, Shift+U, r, o, b, d, a, v, g, p, t | list, details |
+| `agent.start`, `agent.start-in-folder`, `agent.stop`, `agent.resume`, `agent.start-again`, `agent.review`, `agent.files`, `board.open`, `agent.helpers`, `agent.remove`, `device.ask`, `devices.approve`, `typing.grant`, `machines.pair`, `theme.choose` | the console's letters for the selected agent (`agent.helpers`: what it may start without asking, M8.9) | s, f, x, u, Shift+U, r, o, b, e, d, a, v, g, p, t | list, details |
 
 No command answers a request; Ctrl+C still quits from the list (it is a fixed key, so no file can take it). Known gaps: the palette's and
 the footer's words still name the default keys, and the palette does not show a changed key.

@@ -9,6 +9,7 @@ pub mod client;
 pub mod clip;
 pub mod device;
 pub mod files;
+pub mod grants;
 pub mod input;
 pub mod keys;
 pub mod launch;

@@ -104,7 +104,7 @@ Settings > Keyboard lists every command with its id and its keys now.
 | `window.mouse`, `window.details` | m, Alt+M, Alt+Shift+M; i |
 | `tab.close`, `app.quit`, `machines.clean-up` | w; q; none |
 | `agent.start`, `agent.start-in-folder`, `agent.stop`, `agent.resume`, `agent.start-again`, `agent.review`, `agent.files` | s, f, x, u, Shift+U, r, o |
-| `board.open`, `agent.remove`, `device.ask`, `devices.approve`, `typing.grant`, `machines.pair`, `theme.choose` | b, d, a, v, g, p, t |
+| `board.open`, `agent.helpers`, `agent.remove`, `device.ask`, `devices.approve`, `typing.grant`, `machines.pair`, `theme.choose` | b, e, d, a, v, g, p, t |
 
 ## Example
 

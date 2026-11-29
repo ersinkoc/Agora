@@ -805,3 +805,14 @@ tui-board-handoff-history = { $count ->
     }
 tui-board-handoff-acknowledged-now = The unconfirmed handoff is acknowledged; its place in the queue is free.
 tui-board-handoff-none = This task has no unconfirmed handoff to acknowledge.
+# M8.9: an agent's helper permissions in the terminal client (ADR-0057, ADR-0119).
+tui-app-cmd-helpers = Helper permissions of the agent
+tui-helpers-title = What { $agent } may start without asking
+tui-helpers-none = Nothing: each helper it starts is asked for.
+tui-helpers-any-kind = any agent
+tui-helpers-local = { $kind } in { $folder } on its own machine, { $remaining } more
+tui-helpers-standing = { $kind } in { $folder } on { $machine }, up to { $max } at a time ({ $free } free)
+tui-helpers-partial = A machine did not answer: what it keeps is not listed.
+tui-helpers-keys = ↑↓ choose · x take it back · r ask again · q back
+tui-helpers-keys-empty = r ask again · q back
+tui-helpers-revoked = Taken back: the agent asks again for the next one.

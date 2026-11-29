@@ -5650,6 +5650,14 @@ fn command(
             let _ = c.window.invalidate();
             false
         }
+        // M8.9 (ADR-0057, ADR-0119): what the selected agent may still start without asking, with a way to take it back.
+        'e' if !selected.is_empty() => {
+            c.notice = over_console(say, c, session, None, rx, |session, ask| {
+                helpers_view(say, session, ask, &selected)
+            });
+            let _ = c.window.invalidate();
+            false
+        }
         // ADR-0113: the theme list, whole-screen; what was chosen is used at once and kept for the next run.
         't' => {
             c.notice = over_console(say, c, session, None, rx, |session, ask| {
@@ -5861,6 +5869,99 @@ fn board_view(say: &Say, session: &mut Session, ask: &mut Over<'_>, project: &st
             },
             Wake::Gone | Wake::Key(b'q' | 0x1b | 3) => return String::new(),
             Wake::Key(_) | Wake::Redraw => {}
+        }
+    }
+}
+
+/// M8.9: the helper permissions of `agent_id` (ADR-0057: its own machine's grants for it; ADR-0119: the standing grants other machines
+/// keep for it or the chain it roots), asked of every machine that is connected, in a box; `x` revokes the chosen one at the machine that
+/// keeps it (ending access needs no signature), `r` asks again. A machine that does not answer is said, not hidden.
+fn helpers_view(say: &Say, session: &mut Session, ask: &mut Over<'_>, agent_id: &str) -> String {
+    use agora_protocol::v1::{command_ok, command_request::Command, GrantList, GrantRevoke};
+    use agora_tui::{board, grants};
+    let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+    let Some((node, local)) = agent_id.split_once('/') else {
+        return String::new();
+    };
+    let list = |session: &mut Session, machine: &str, wait: u64| match session.command_info(
+        machine,
+        Command::GrantList(GrantList {}),
+        Duration::from_secs(wait),
+    ) {
+        Ok(ok) => match ok.result {
+            Some(command_ok::Result::GrantList(l)) => Some(l),
+            _ => Some(agora_protocol::v1::GrantListResult::default()),
+        },
+        Err(_) => None,
+    };
+    let mut notice = String::new();
+    let mut at = 0usize;
+    loop {
+        let Some(s) = ask.c.snapshot.clone() else {
+            return notice;
+        };
+        let agent = s
+            .agents
+            .iter()
+            .find(|a| a.agent_id == agent_id)
+            .map_or_else(|| local.to_string(), |a| board::agent_name(&s, a));
+        let mut failed = false;
+        let mut all = Vec::new();
+        match list(session, node, 10) {
+            Some(l) => all.extend(grants::local_grants(
+                &l,
+                node,
+                &board::machine_label(&s, node, &text),
+                local,
+            )),
+            None => failed = true,
+        }
+        // Each other connected machine, with a short time of its own, so one slow machine never holds the list for long.
+        for n in s.nodes.iter().filter(|n| n.online && n.node_id != node) {
+            match list(session, &n.node_id, 5) {
+                Some(l) => all.extend(grants::standing_grants(
+                    &l,
+                    &n.node_id,
+                    &board::machine_label(&s, &n.node_id, &text),
+                    node,
+                    local,
+                )),
+                None => failed = true,
+            }
+        }
+        at = at.min(all.len().saturating_sub(1));
+        loop {
+            let mut lines = grants::lines(&agent, &all, at, failed, &text);
+            if !notice.is_empty() {
+                lines.insert(1, notice.clone());
+            }
+            match ask.key(&lines, Duration::from_secs(600)) {
+                Some(b'j') if !all.is_empty() => at = (at + 1).min(all.len() - 1),
+                Some(b'k') => at = at.saturating_sub(1),
+                Some(b'x') if ask.c.app.viewer => {
+                    notice = say.text(key!("tui-viewer-watching"), &[])
+                }
+                Some(b'x') => {
+                    let Some(g) = all.get(at) else { continue };
+                    notice = match session.command_info(
+                        &g.machine,
+                        Command::GrantRevoke(GrantRevoke {
+                            grant_id: g.grant_id.clone(),
+                        }),
+                        Duration::from_secs(10),
+                    ) {
+                        Ok(_) => say.text(key!("tui-helpers-revoked"), &[]),
+                        Err(e) => board::code_text(&e, &text),
+                    };
+                    break;
+                }
+                Some(b'r') => {
+                    notice.clear();
+                    break;
+                }
+                Some(b'q' | 0x1b | 3) | None => return notice,
+                Some(_) => {}
+            }
         }
     }
 }

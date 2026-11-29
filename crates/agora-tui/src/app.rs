@@ -1274,6 +1274,7 @@ impl App {
             ('r', key!("tui-app-cmd-review")),
             ('o', key!("tui-app-cmd-files")),
             ('b', key!("tui-app-cmd-board")),
+            ('e', key!("tui-app-cmd-helpers")),
             ('d', key!("tui-app-cmd-remove")),
             ('a', key!("tui-app-cmd-ask")),
             ('v', key!("tui-app-cmd-devices")),
