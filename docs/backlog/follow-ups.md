@@ -54,8 +54,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   which would put a filled secret on its command line (readable by other processes of the machine); find a way that keeps secrets off
   the command line (its config file under a node-owned `CODEX_HOME` overlay, or an env var it reads) and check it on a real version
   before its manifest gets a `shared_flag`. WrongStack's `--mcp-config` has not been checked for a second file either.
-- **The hub's own CA is not name-constrained**: a person who adds it to a device's trusted roots to silence the warning trusts it for
-  every site. Constrain new CAs to the hub's names, and steer people to `agora remote tailscale --serve` (a real certificate) first.
+- **Hub CA for browsers, if ever** (narrowed after the guides steer people away from trusting the CA, T85): name constraints on the
+  hub's CA itself would cut machines off when the leaf's names move, so it stays unconstrained. A second, browser-only CA constrained
+  to the names of the moment (re-made when they change) is the shape that would fit; build it only if people keep asking to drop the
+  warning without Tailscale.
 - **Durable node handoff writes**: the node writes, syncs and prunes records while it holds the broker mutex. Measure worst-case contention before moving I/O out of the lock.
 - **Linked-worktree pinning and a rewritten `commondir`** (needs a proof): with git 2.53, refs (`HEAD`, `refs/heads/<wt>`) may still
   resolve through a rewritten `commondir`; the test checks config and hooks only.

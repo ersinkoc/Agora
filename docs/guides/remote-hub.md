@@ -73,7 +73,10 @@ removes the one serve rule Agora added. A rule you changed or added yourself, on
 
 Use this only when Tailscale is not an option. Anyone on the internet can reach the hub's port and try a code and a password;
 what stops them is the screen password (slow hash, growing lockout, audited) and the sign-in code. The certificate is the hub's
-own, so a browser warns until you trust it; check the fingerprint (`agora hub fingerprint`) against what the browser shows.
+own, so a browser warns: check the fingerprint (`agora hub fingerprint`) against what the browser shows and accept it for this
+address. Do not add the hub's certificate authority (`ca.pem`) to the device's trusted certificates to silence the warning: the
+device would then take it for every site, not only the hub (T85 in the threat model). Where Tailscale is possible, section A gives a
+certificate browsers trust.
 
 1. **First run, naming the public address and port**, then stop at the password:
    ```
