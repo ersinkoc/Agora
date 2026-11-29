@@ -913,6 +913,85 @@ fn a_kept_agent_is_on_the_mesh_again_and_shown_running_after_its_node_restarts()
     );
 }
 
+/// win/agent-63 (2026-11-29): an agent taken up from the holder whose process later ends is restarted with its `[mcp]` flag, as its
+/// first launch was; before, the node kept no launch configuration for it, and the restarted agent was off the mesh. Its shared
+/// servers' file kept on disk (ADR-0133 decision 2) is given to the restarted process too, not a new one. Not on Windows:
+/// `cmd /c` does not show the arguments added after its line reliably enough to read them on the screen.
+#[test]
+fn a_kept_agent_restarted_after_its_take_up_keeps_its_mesh_flag() {
+    if !holder_here() || cfg!(windows) {
+        return;
+    }
+    let _serial = serial();
+    // `sh -c` takes the arguments after the script as `$0` and `$@`.
+    // One argument a line, so a long path never wraps a flag apart.
+    let rig = Rig::new(
+        "mcpflag",
+        &agent(
+            "echo argv:; for a in \"$0\" \"$@\"; do echo \"$a\"; done; sleep 600",
+            "",
+        ),
+    );
+    let manifest = rig.root.join("manifests/k.toml");
+    // `[mcp] shared_flag` needs engine 7 (agent-manifest.md).
+    let mut text = std::fs::read_to_string(&manifest)
+        .expect("manifest")
+        .replace("min_engine = 1", "min_engine = 7");
+    text.push_str("[mcp]\nmethod = \"cli_flag\"\npath = \".mcp.json\"\nflag = [\"--mcp-config\", \"{config_file}\"]\nshared_flag = [\"--shared-config\", \"{shared_config_file}\"]\n");
+    std::fs::write(&manifest, text).expect("manifest");
+    let node = rig.node();
+    let id = rig.launch(&node);
+    assert!(held(&node, &id), "the test agent must start in the holder");
+    wait_for("the first launch", || screen(&node, &id).contains("argv:"));
+    assert!(
+        screen(&node, &id).contains("--mcp-config"),
+        "the first launch has no mesh flag: {}",
+        screen(&node, &id)
+    );
+    let pid = pid_of(&node, &id);
+    wait_for("the holder in the ledger", || {
+        node.ledger.get(&id).is_some_and(|e| e.holder_pid != 0)
+    });
+    // As in `a_kept_agent_is_on_the_mesh_again_and_shown_running_after_its_node_restarts`: the end of the node's process closes it.
+    node.mesh.unregister(&AgentId::new(id.clone()));
+    drop(node);
+    assert!(alive(pid), "the agent ended with its node");
+
+    let node = rig.node();
+    assert_eq!(pid_of(&node, &id), pid, "the agent was not taken up");
+    // The shared servers' file the node keeps for the agent (as one given servers at its launch has).
+    let kept = rig
+        .root
+        .join("data/shared-items/agents")
+        .join(format!("{id}.json"));
+    std::fs::create_dir_all(kept.parent().expect("parent")).expect("shared folder");
+    std::fs::write(&kept, "{\"mcpServers\":{}}").expect("shared file");
+    // Its process ends (as at a usage limit); the node starts it again.
+    let _ = agora_platform::terminate_process(pid);
+    let running = |node: &Node| {
+        node.supervisor
+            .lock()
+            .unwrap()
+            .agent_pids()
+            .into_iter()
+            .find(|(a, _)| a.as_str() == id)
+            .map(|(_, p)| p)
+    };
+    wait_for("the restart", || running(&node).is_some_and(|p| p != pid));
+    wait_for("the restarted launch", || {
+        screen(&node, &id).contains("argv:")
+    });
+    let restarted = screen(&node, &id);
+    assert!(
+        restarted.contains("--mcp-config"),
+        "the restarted agent lost its mesh flag: {restarted}"
+    );
+    assert!(
+        restarted.contains("--shared-config"),
+        "the restarted agent lost its kept shared servers: {restarted}"
+    );
+}
+
 impl Bridge {
     fn tool(&mut self, name: &str, arguments: serde_json::Value) -> serde_json::Value {
         self.request(

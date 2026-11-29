@@ -1,0 +1,1 @@
+- An agent kept running through a node restart and later restarted (for example after its process ended) stays on the mesh: it is started again with its mesh configuration, as at its first launch.

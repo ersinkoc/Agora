@@ -8,6 +8,18 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- A terminal agent taken up from the holder and later restarted (its process ended) runs with no confined identity: the take-up
+  registers its mesh endpoint with none (the held process has none to match), and the restart keeps that. Where confinement is keyed
+  on an identity (a Windows AppContainer), the restarted process would then start unconfined, and its endpoint admits any process of
+  the user. This was so before the take-up kept the agent's mesh flags (2026-11-29); check it on Windows, and give the restart a new
+  identity with a re-registered endpoint if it holds.
+
+- A restart of an agent taken up from the holder is given its kept shared servers' file (ADR-0133 decision 2), but `recover` does not
+  bring back every launch binding (a grant whose server's process was never known, which on Windows is every one with a live server,
+  or a binding whose run, project or kind no longer match): that file still names the old launch ids, so the restarted agent's
+  launcher gets `unknown_launch` for those servers, while servers without a secret in it keep working. Have the kept-shared hook leave
+  out a server (or the file) `SharedItems` holds no binding for (agora-86 offered to take it).
+
 - **ADR-0118: a confined agent's hooks file.** The node writes `<data>/hooks/<agent>.json` only for unconfined agents (step 4): the data folder is closed to confined agents (#1114) and decision 8 asks for the agent's private temporary folder or a folder of its own granted read-only. Settle that place per platform (Linux Landlock, macOS Seatbelt, Windows AppContainer/Low IL) and give confined agents their hooks; until then they keep to their screen (they still get the report token and may run `agora agent report` themselves).
 - **ADR-0118 step 4/5 (**human**): Claude Code's and Codex's hooks.** The writer, `flag` and the end-to-end path are built and tested with the fake agent; the shipped Claude Code manifest gets `[hooks]` only after a check on a real version (decision 9: events, stdin shape, `permission_prompt` matcher, and how it runs a hook command on Windows, whose quoting is POSIX today; no hooks file is written on Windows until then,
 `agora_platform::HOOK_COMMANDS_POSIX`). Codex waits on its own check.

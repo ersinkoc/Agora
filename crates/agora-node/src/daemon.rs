@@ -2650,6 +2650,18 @@ impl Node {
                         skills,
                     })
                 }));
+            // ADR-0133 decision 2: a restart of an agent taken up from the holder is pointed at the servers' file and skills kept for
+            // it, whose launch ids `recover` brought back, instead of being given new ones.
+            let for_kept = Arc::clone(&shared);
+            supervisor
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .set_kept_shared_hook(Box::new(move |id| {
+                    (
+                        for_kept.agent_file(id.as_str()),
+                        for_kept.skills_dir(id.as_str()),
+                    )
+                }));
             events.set_shared(Arc::clone(&shared));
             // ADR-0133 decision 4: the bridge reaches the network from the agent's own process, so not where agents are kept off it.
             shared.set_bridge_available(

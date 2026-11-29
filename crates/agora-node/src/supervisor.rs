@@ -104,6 +104,10 @@ pub struct SharedGiven {
     pub skills: Vec<(String, agora_protocol::v1::SkillDef)>,
 }
 
+/// ADR-0133 decision 2: where the node keeps an agent's shared servers' file and shared skills' folder `(servers file, skills folder)`,
+/// for an agent taken up from the holder, whose launch ids came back with it (`SharedItems::recover`) and are not given anew.
+pub type KeptSharedHook = Box<dyn Fn(&AgentId) -> (PathBuf, PathBuf) + Send>;
+
 /// ADR-0122: the shared items an agent gets at its launch `(agent, project, kind, takes servers, how it takes skills)`.
 pub type SharedHook = Box<
     dyn Fn(
@@ -1462,6 +1466,10 @@ pub struct Supervisor {
     /// Agents taken up from the holder whose launch options came from the ledger without their arguments (`set_kept_launch`): their
     /// next process (a restart after a crash) runs without them, so it is not shown with them.
     kept_launch: BTreeSet<AgentId>,
+    /// Agents taken up from the holder whose next process (a restart) is given the shared servers and skills kept for them on disk
+    /// (`kept_shared_hook`), not new ones: the process the holder kept was given those, and their launch ids came back with it.
+    kept_shared: BTreeSet<AgentId>,
+    kept_shared_hook: Option<KeptSharedHook>,
     /// ADR-0064: the record of the worktrees this node makes, and the clean-up's claims; `None` records nothing (tests).
     workspaces: Option<Arc<crate::workspaces::Workspaces>>,
     /// ADR-0118: the owner's `agents.self_report = off`: no report token is given and every report is refused.
@@ -1495,6 +1503,8 @@ impl Supervisor {
             runner_root: None,
             holder: None,
             kept_launch: BTreeSet::new(),
+            kept_shared: BTreeSet::new(),
+            kept_shared_hook: None,
             workspaces: None,
             self_report_off: false,
             hooks_root: None,
@@ -1734,6 +1744,7 @@ impl Supervisor {
     ) -> Result<(), SupervisorError> {
         let id = r.id.clone();
         let (kind, project, worktree) = (r.kind.clone(), r.project.to_string(), r.folder.clone());
+        let private_config = r.private_config.clone();
         let Held { info, terminal } = held;
         let Some(master) = terminal else {
             return Err(SupervisorError::Spawn("no terminal".into()));
@@ -1757,23 +1768,51 @@ impl Supervisor {
         };
         let run_id = process_run_id(terminal.pid(), terminal.is_held());
         self.notify_run(&id, &project, run_id);
-        // The agent's mesh endpoint was the old node's: made again at the same path, so its configuration keeps working.
-        if let Some(hook) = &self.hook {
-            let _ = hook(&Launching {
+        // The agent's mesh endpoint was the old node's: made again at the same path, so its configuration keeps working. A
+        // restart of its process launches with what a launch gets for that endpoint (`extras_for`), not bare: without them the
+        // restarted agent would leave the mesh. No confined identity: the endpoint admits the process the holder kept.
+        let extras = self.hook.as_ref().map(|hook| {
+            let endpoint = hook(&Launching {
                 id: id.clone(),
-                kind,
-                project,
+                kind: kind.clone(),
+                project: project.clone(),
                 node: self.cfg.node.as_str().to_string(),
-                worktree,
+                worktree: worktree.clone(),
                 identity: None,
             });
-        }
+            let socket = endpoint.as_ref().map(|e| e.socket.clone());
+            self.extras_for(
+                &id,
+                &kind,
+                &project,
+                &worktree,
+                private_config.as_deref(),
+                endpoint,
+                None,
+                false,
+            )
+            .unwrap_or_else(|e| {
+                // Operational log, not UI text: the agent keeps running; a restart of it starts outside the mesh.
+                crate::log_line!(
+                    "mesh: {} keeps no launch configuration after its take-up: {e}",
+                    id.as_str()
+                );
+                Extras {
+                    socket,
+                    ..Extras::default()
+                }
+            })
+        });
         // Two resizes so the program gets a window change even when the size did not differ.
         if let Ok(ctl) = terminal.input_handle() {
             let _ = ctl.resize(size.cols, size.rows.saturating_sub(1).max(1));
             let _ = ctl.resize(size.cols, size.rows);
         }
         if let Some(e) = self.agents.get_mut(&id) {
+            if let Some(extras) = extras {
+                e.extras = extras;
+            }
+            self.kept_shared.insert(id.clone());
             e.run_id = run_id;
             e.terminal = Some(terminal);
             e.pacer = Pacer::default();
@@ -2209,6 +2248,44 @@ impl Supervisor {
     /// ADR-0122: where an agent's shared MCP servers come from (only a kind whose manifest says `[mcp] shared_flag` gets them).
     pub fn set_shared_hook(&mut self, hook: SharedHook) {
         self.shared_hook = Some(hook);
+    }
+
+    /// ADR-0133 decision 2: where an agent's kept shared servers and skills are, for a restart after a take-up (`KeptSharedHook`).
+    pub fn set_kept_shared_hook(&mut self, hook: KeptSharedHook) {
+        self.kept_shared_hook = Some(hook);
+    }
+
+    /// The arguments (and the files a confined process may read) that give a restarted agent taken up from the holder the shared
+    /// servers' file and skills' folder kept for it, when its kind takes them and they are there; nothing is written or given anew.
+    fn kept_shared_extras(&self, id: &AgentId, kind: &str) -> (Vec<String>, Vec<PathBuf>) {
+        let (Some(hook), Some(k)) = (&self.kept_shared_hook, self.kinds.get(kind)) else {
+            return (Vec::new(), Vec::new());
+        };
+        let (servers_file, skills_dir) = hook(id);
+        let (mut argv, mut read) = (Vec::new(), Vec::new());
+        if let Some(spec) = k
+            .manifest
+            .mcp
+            .as_ref()
+            .filter(|m| !m.shared_flag.is_empty())
+        {
+            if servers_file.is_file() {
+                if let Ok(args) = agora_adapters::inject::shared_args(spec, &servers_file) {
+                    argv.extend(args);
+                    read.push(servers_file);
+                }
+            }
+        }
+        if let Some(sk) = &k.manifest.skills {
+            let filled = std::fs::read_dir(&skills_dir).is_ok_and(|mut d| d.next().is_some());
+            if filled {
+                if let Ok(args) = agora_adapters::inject::skills_args(sk, &skills_dir) {
+                    argv.extend(args);
+                    read.push(skills_dir);
+                }
+            }
+        }
+        (argv, read)
     }
 
     pub fn set_launch_hook(&mut self, hook: LaunchHook) {
@@ -2908,16 +2985,48 @@ impl Supervisor {
         } else {
             agora_platform::new_agent_identity()
         };
-        let none = || Extras {
-            identity: identity.clone(),
-            ..Extras::default()
-        };
         if self.hook.is_none() {
-            return Ok(none());
+            return Ok(Extras {
+                identity,
+                ..Extras::default()
+            });
         }
         // The hook registers the agent with the mesh even when its manifest has no `[mcp]` (it may reach the mesh
         // some other way); only a manifest with `[mcp]` gets anything injected.
         let endpoint = self.join_mesh(id, kind, project, worktree, identity.clone());
+        self.extras_for(
+            id,
+            kind,
+            project,
+            worktree,
+            private_config,
+            endpoint,
+            identity,
+            true,
+        )
+    }
+
+    /// What [`Self::inject`] gives a launch for an `endpoint` the mesh already serves for the agent: the `[mcp]` configuration (its
+    /// files written), the hooks file, and the owner's shared servers and skills. An agent taken up from the holder gets these for
+    /// the endpoint made again for it, so a restart of its process launches with them as its first launch did. `fresh_shared`: the
+    /// owner's shared servers and skills are given anew (new launch ids); never for a take-up, whose kept ones come back instead
+    /// (`kept_shared_extras`).
+    #[allow(clippy::too_many_arguments)]
+    fn extras_for(
+        &self,
+        id: &AgentId,
+        kind: &str,
+        project: &str,
+        worktree: &std::path::Path,
+        private_config: Option<&Path>,
+        endpoint: Option<agora_adapters::inject::Endpoint>,
+        identity: Option<String>,
+        fresh_shared: bool,
+    ) -> Result<Extras, SupervisorError> {
+        let none = || Extras {
+            identity: identity.clone(),
+            ..Extras::default()
+        };
         let socket = endpoint.as_ref().map(|e| e.socket.clone());
         // ADR-0118 step 4: the hooks that report the agent's state, for a kind with `[hooks]`, with or without `[mcp]`.
         let (hook_args, hook_file) = self.hooks_for(id, kind, endpoint.as_ref())?;
@@ -2976,7 +3085,7 @@ impl Supervisor {
         // the kind's `[skills]` says, only for a kind that says how it loads one.
         let skills_spec = self.kinds.get(kind).and_then(|k| k.manifest.skills.clone());
         let takes_servers = !spec.shared_flag.is_empty();
-        if takes_servers || skills_spec.is_some() {
+        if fresh_shared && (takes_servers || skills_spec.is_some()) {
             if let Some(given) = self.shared_hook.as_ref().and_then(|h| {
                 h(
                     id,
@@ -4721,7 +4830,7 @@ impl Supervisor {
         let Some(entry) = self.agents.get(id) else {
             return;
         };
-        let (kind, worktree, session, extras, folder) = (
+        let (kind, worktree, session, mut extras, folder) = (
             entry.agent.kind.clone(),
             entry.worktree.clone(),
             entry.agent.session.clone(),
@@ -4731,6 +4840,13 @@ impl Supervisor {
         // A restart of a process that died is never a resume by the node after its own stop: no "carry on" message here.
         let fresh_next = entry.fresh_next;
         let kept_launch = self.kept_launch.contains(id);
+        // Taken up from the holder: the first restart gets the shared items kept for it; later restarts reuse what it got.
+        let kept_shared = self.kept_shared.contains(id);
+        if kept_shared {
+            let (argv, read) = self.kept_shared_extras(id, &kind);
+            extras.argv.extend(argv);
+            extras.read.extend(read);
+        }
         let (argv, native, fresh, _) =
             self.argv_for_resume(&kind, session.as_deref(), false, fresh_next);
         self.notify_run(id, "", None);
@@ -4766,6 +4882,10 @@ impl Supervisor {
                 if kept_launch {
                     entry.launch = LaunchChoice::default();
                     self.kept_launch.remove(id);
+                }
+                if kept_shared {
+                    entry.extras = extras;
+                    self.kept_shared.remove(id);
                 }
                 // A new session when its own could not be continued (ADR-0060): that one is its session now.
                 if !native {
@@ -5051,6 +5171,7 @@ impl Supervisor {
             self.adapters.remove(id);
         }
         self.parents.remove(id);
+        self.kept_shared.remove(id);
     }
 
     /// RM-19 (#903): a start that failed without a stable reason of its own (its process could not be started, or an adapter or the
@@ -5260,6 +5381,8 @@ impl Supervisor {
             return Err(SupervisorError::NotFound(id.clone()));
         };
         entry.extras = extras;
+        // A resume gives it its shared items anew (`inject`); nothing kept from a take-up is added after it.
+        self.kept_shared.remove(id);
         entry.run_id = process_run_id(terminal.pid(), terminal.is_held());
         entry.terminal = Some(terminal);
         entry.pacer = Pacer::default();
