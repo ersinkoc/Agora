@@ -369,7 +369,7 @@ tui-board-col-doing-empty = Nothing in progress.
 tui-board-col-done-empty = Nothing finished yet.
 tui-board-untitled = Untitled task
 tui-board-more = and { $count } more
-tui-board-keys = ↑↓ choose · Enter or g give a Backlog task to an agent · q or Esc back
+tui-board-keys = ↑↓ choose · Enter or g give a Backlog task to an agent · r read a report in Review · q or Esc back
 tui-board-keys-viewer = ↑↓ choose · q or Esc back
 tui-board-backlog-only = Only a task in Backlog can be given to an agent.
 tui-machine-name-id = { $name } · { $id }
@@ -774,3 +774,21 @@ tui-quota-span-minutes = { $minutes } min
 # M8.9: the Shared tasks panel in the terminal client (read-only; the board opens with b).
 tui-tasks-none = No tasks yet. Tasks that agents add to a project appear here.
 tui-tasks-give = b in the agent list opens the selected agent's board.
+# M8.9: the board's Review column (ADR-0125), subtasks (ADR-0126) and the files its agents hold, as the web board shows them.
+tui-board-col-review = Review ({ $count })
+tui-board-col-review-empty = No tasks awaiting review.
+tui-board-subtasks = { $accepted } of { $count } subtasks accepted
+tui-board-part-of = parent task: { $parent }
+tui-board-held = Files held ({ $count })
+# M8.9: reading a report on the board and the owner's decision (ADR-0125).
+tui-review-title = Report: { $task }
+tui-review-no-summary = The agent wrote no summary.
+tui-review-refs = References:
+tui-review-keys = a accept into Done · x return to Backlog · q back
+tui-review-keys-read = q back
+tui-review-only = Only a task in Review has a report to read.
+tui-review-read-failed = The report could not be read. Try again.
+tui-review-failed = The board refused this ({ $code }).
+tui-review-forbidden = Only the hub's owner reads and decides reports.
+tui-review-accepted = Accepted: the task is done.
+tui-review-returned = Returned: the task is back in Backlog.

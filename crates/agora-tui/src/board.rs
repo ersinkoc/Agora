@@ -19,11 +19,13 @@ use ratatui::Frame;
 use crate::client::Configs;
 use crate::render::{plain, Text};
 
-/// A board's columns over the statuses the board already has: Backlog (nobody holds it), Doing (an agent holds it), Done.
+/// A board's columns over the statuses the board already has: Backlog (nobody holds it), Doing (an agent holds it), Review (a report
+/// waits for the owner, only on a board with Review on, ADR-0125), Done.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Column {
     Backlog,
     Doing,
+    Review,
     Done,
 }
 
@@ -45,6 +47,12 @@ pub struct Card {
     /// Doing: the name of the agent that holds it and that agent's state in words; empty otherwise.
     pub owner: String,
     pub owner_state: String,
+    /// ADR-0126: the title of the task this one is part of (plain, one line, cut short); empty for a task of its own.
+    pub parent: String,
+    /// ADR-0126: of this task's direct subtasks, how many were accepted and how many there are; `None` when it has none.
+    pub subtasks: Option<(usize, usize)>,
+    /// ADR-0125: the revision of the report waiting for the owner (what reading and deciding name); 0 when none waits.
+    pub review_revision: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,8 +68,12 @@ pub struct Board {
     pub project_id: String,
     /// The project's name (plain, one line).
     pub project: String,
-    /// Backlog, Doing, Done, in that order.
-    pub columns: [Cards; 3],
+    /// Backlog, Doing, Review (only with Review on), Done, in that order.
+    pub columns: Vec<Cards>,
+    /// The files the project's agents hold (path, holder), as the web board lists them; at most [`COLUMN_PAGE`].
+    pub held: Vec<(String, String)>,
+    /// Every file held, also those past [`COLUMN_PAGE`].
+    pub held_total: usize,
 }
 
 impl Board {
@@ -208,24 +220,32 @@ pub fn machine_label(s: &Snapshot, node_id: &str, t: Text<'_>) -> String {
 /// The board of `project_id`. `given`: tasks this window gave to an agent (task id, the agent's hub-wide id) that the snapshot still
 /// shows in Backlog; they are shown under Doing with that agent until the hub's next snapshot says where they are.
 pub fn board(s: &Snapshot, project_id: &str, given: &[(String, String)], t: Text<'_>) -> Board {
-    let mut columns = [
-        Cards {
-            column: Column::Backlog,
+    use agora_protocol::v1::TaskReviewState;
+    let review_on = s.review_enabled_project_ids.iter().any(|p| p == project_id);
+    let order: &[Column] = if review_on {
+        &[Column::Backlog, Column::Doing, Column::Review, Column::Done]
+    } else {
+        &[Column::Backlog, Column::Doing, Column::Done]
+    };
+    let mut columns: Vec<Cards> = order
+        .iter()
+        .map(|c| Cards {
+            column: *c,
             total: 0,
             cards: Vec::new(),
-        },
-        Cards {
-            column: Column::Doing,
-            total: 0,
-            cards: Vec::new(),
-        },
-        Cards {
-            column: Column::Done,
-            total: 0,
-            cards: Vec::new(),
-        },
-    ];
-    for task in s.tasks.iter().filter(|x| x.project_id == project_id) {
+        })
+        .collect();
+    let tasks: Vec<_> = s
+        .tasks
+        .iter()
+        .filter(|x| x.project_id == project_id)
+        .collect();
+    let accepted = |x: &agora_protocol::v1::TaskSnapshot| {
+        x.review
+            .as_ref()
+            .is_some_and(|r| r.state == TaskReviewState::Accepted as i32)
+    };
+    for task in &tasks {
         let owner_id = if task.claimed_by_agent_id.is_empty() && !task.done {
             given
                 .iter()
@@ -234,40 +254,93 @@ pub fn board(s: &Snapshot, project_id: &str, given: &[(String, String)], t: Text
         } else {
             task.claimed_by_agent_id.as_str()
         };
-        let at = if task.done {
-            2
-        } else if owner_id.is_empty() {
-            0
+        let pending = task
+            .review
+            .as_ref()
+            .is_some_and(|r| r.state == TaskReviewState::Pending as i32);
+        // As the web board: a report waiting for the owner is in Review; without the column it stays in Doing (its agent holds it).
+        let column = if pending && review_on {
+            Column::Review
+        } else if task.done {
+            Column::Done
+        } else if owner_id.is_empty() && !pending {
+            Column::Backlog
         } else {
-            1
+            Column::Doing
         };
-        let col = &mut columns[at];
+        let Some(col) = columns.iter_mut().find(|c| c.column == column) else {
+            continue;
+        };
         col.total += 1;
         if col.cards.len() >= COLUMN_PAGE {
             continue;
         }
-        let (owner, owner_state) = if at == 1 {
-            match s.agents.iter().find(|a| a.agent_id == owner_id) {
-                Some(a) => (
-                    one_line(&agent_name(s, a), NAME_MAX),
-                    crate::split::state_text(s, a, t),
-                ),
-                None => (one_line(local(owner_id), NAME_MAX), String::new()),
-            }
-        } else {
-            (String::new(), String::new())
-        };
+        let (owner, owner_state) =
+            if matches!(column, Column::Doing | Column::Review) && !owner_id.is_empty() {
+                match s.agents.iter().find(|a| a.agent_id == owner_id) {
+                    Some(a) => (
+                        one_line(&agent_name(s, a), NAME_MAX),
+                        crate::split::state_text(s, a, t),
+                    ),
+                    None => (one_line(local(owner_id), NAME_MAX), String::new()),
+                }
+            } else {
+                (String::new(), String::new())
+            };
+        let parent = task
+            .parent_task_id
+            .as_deref()
+            .filter(|p| !p.is_empty())
+            .and_then(|p| tasks.iter().find(|x| x.task_id == p))
+            .map(|p| one_line(&p.title, NAME_MAX))
+            .unwrap_or_default();
+        let children: Vec<_> = tasks
+            .iter()
+            .filter(|x| x.parent_task_id.as_deref() == Some(task.task_id.as_str()))
+            .collect();
+        let subtasks = (!children.is_empty()).then(|| {
+            (
+                children.iter().filter(|x| accepted(x)).count(),
+                children.len(),
+            )
+        });
         col.cards.push(Card {
             task_id: task.task_id.clone(),
             title: one_line(&task.title, TITLE_MAX),
             owner,
             owner_state,
+            parent,
+            subtasks,
+            review_revision: task
+                .review
+                .as_ref()
+                .filter(|_| pending)
+                .map_or(0, |r| r.report_revision),
         });
+    }
+    // A lease belongs to its holder's project (the web board's rule); one whose holder is unknown is not shown.
+    let mut held = Vec::new();
+    let mut held_total = 0;
+    for l in &s.leases {
+        if project_of(s, &l.agent_id).as_deref() != Some(project_id) {
+            continue;
+        }
+        held_total += 1;
+        if held.len() < COLUMN_PAGE {
+            let holder = s
+                .agents
+                .iter()
+                .find(|a| a.agent_id == l.agent_id)
+                .map_or_else(|| local(&l.agent_id).to_string(), |a| agent_name(s, a));
+            held.push((one_line(&l.path, FULL), one_line(&holder, NAME_MAX)));
+        }
     }
     Board {
         project_id: project_id.to_string(),
         project: project_label(s, project_id),
         columns,
+        held,
+        held_total,
     }
 }
 
@@ -303,6 +376,10 @@ pub fn board_lines(b: &Board, t: Text<'_>) -> Vec<(LineKind, String)> {
                 key!("tui-board-col-doing"),
                 key!("tui-board-col-doing-empty"),
             ),
+            Column::Review => (
+                key!("tui-board-col-review"),
+                key!("tui-board-col-review-empty"),
+            ),
             Column::Done => (key!("tui-board-col-done"), key!("tui-board-col-done-empty")),
         };
         out.push((LineKind::Heading, t(heading, &count)));
@@ -321,6 +398,27 @@ pub fn board_lines(b: &Board, t: Text<'_>) -> Vec<(LineKind, String)> {
                 if !card.owner_state.is_empty() {
                     line.push_str(&format!(" · {}", card.owner_state));
                 }
+            }
+            if let Some((done, all)) = card.subtasks {
+                line.push_str(&format!(
+                    "  · {}",
+                    t(
+                        key!("tui-board-subtasks"),
+                        &[
+                            ("accepted", Arg::Num(i64::try_from(done).unwrap_or(0))),
+                            ("count", Arg::Num(i64::try_from(all).unwrap_or(0))),
+                        ]
+                    )
+                ));
+            }
+            if !card.parent.is_empty() {
+                line.push_str(&format!(
+                    "  · {}",
+                    t(
+                        key!("tui-board-part-of"),
+                        &[("parent", Arg::Str(card.parent.clone()))]
+                    )
+                ));
             }
             out.push((LineKind::Card(n), line));
             n += 1;
@@ -341,6 +439,31 @@ pub fn board_lines(b: &Board, t: Text<'_>) -> Vec<(LineKind, String)> {
             ));
         }
         out.push((LineKind::Quiet, String::new()));
+    }
+    if b.held_total > 0 {
+        let count = [(
+            "count",
+            Arg::Num(i64::try_from(b.held_total).unwrap_or(i64::MAX)),
+        )];
+        out.push((LineKind::Heading, t(key!("tui-board-held"), &count)));
+        for (path, holder) in &b.held {
+            out.push((LineKind::Quiet, format!("  {path} · {holder}")));
+        }
+        if b.held_total > b.held.len() {
+            out.push((
+                LineKind::Quiet,
+                format!(
+                    "  {}",
+                    t(
+                        key!("tui-board-more"),
+                        &[(
+                            "count",
+                            Arg::Num(i64::try_from(b.held_total - b.held.len()).unwrap_or(0))
+                        )]
+                    )
+                ),
+            ));
+        }
     }
     out
 }
@@ -831,6 +954,125 @@ pub fn refusal_text(e: &ErrorInfo, t: Text<'_>) -> String {
     one_line(&text, FULL * 2)
 }
 
+/// The words for an error the board's other requests met: a code this build knows in its own sentence, else the code.
+fn code_text(e: &ErrorInfo, t: Text<'_>) -> String {
+    let text = match ErrorCode::parse(&e.code) {
+        ErrorCode::Unknown(_) => t(
+            key!("tui-review-failed"),
+            &[("code", Arg::Str(one_line(&e.code, NAME_MAX)))],
+        ),
+        code => {
+            let args: Vec<(&str, Arg)> = code
+                .params()
+                .iter()
+                .filter_map(|k| match e.params.get(*k)?.value.as_ref()? {
+                    Value::Str(s) => Some((*k, Arg::Str(one_line(s, FULL)))),
+                    Value::Int(i) => Some((*k, Arg::Num(*i))),
+                })
+                .collect();
+            t(&code.fluent_key(), &args)
+        }
+    };
+    one_line(&text, FULL * 2)
+}
+
+/// ADR-0125: the request that reads the report waiting on `card` (the hub's own command: it names no machine).
+pub fn review_read(project_id: &str, card: &Card) -> Command {
+    Command::TaskReviewRead(agora_protocol::v1::TaskReviewRead {
+        project_id: project_id.to_string(),
+        task_id: card.task_id.clone(),
+        report_revision: card.review_revision,
+    })
+}
+
+/// ADR-0125: the owner's decision on the report `card` shows: accept it into Done, or return the task to Backlog.
+pub fn review_decide(project_id: &str, card: &Card, accept: bool) -> Command {
+    use agora_protocol::v1::TaskReviewDecision;
+    Command::TaskReviewDecide(agora_protocol::v1::TaskReviewDecide {
+        project_id: project_id.to_string(),
+        task_id: card.task_id.clone(),
+        report_revision: card.review_revision,
+        decision: if accept {
+            TaskReviewDecision::Accept
+        } else {
+            TaskReviewDecision::Return
+        } as i32,
+    })
+}
+
+/// The most lines of a report's summary, and of its references, the reader shows (the report is the agent's untrusted text).
+pub const REPORT_LINES: usize = 40;
+pub const REPORT_REFS: usize = 20;
+
+/// ADR-0125: the report as the reader shows it, in a box: the task, the agent's summary as plain lines (each cut short, at most
+/// [`REPORT_LINES`]), its references, and the keys (`decide`: the person may accept or return it).
+pub fn review_lines(
+    title: &str,
+    report: &agora_protocol::v1::TaskReviewReport,
+    decide: bool,
+    t: Text<'_>,
+) -> Vec<String> {
+    let mut out = vec![t(
+        key!("tui-review-title"),
+        &[("task", Arg::Str(one_line(title, TITLE_MAX)))],
+    )];
+    out.push(String::new());
+    let summary = plain(&report.summary);
+    let lines: Vec<&str> = summary.lines().collect();
+    for l in lines.iter().take(REPORT_LINES) {
+        out.push(one_line(l, TITLE_MAX));
+    }
+    if lines.len() > REPORT_LINES {
+        out.push(t(
+            key!("tui-board-more"),
+            &[(
+                "count",
+                Arg::Num(i64::try_from(lines.len() - REPORT_LINES).unwrap_or(0)),
+            )],
+        ));
+    }
+    if summary.trim().is_empty() {
+        out.push(t(key!("tui-review-no-summary"), &[]));
+    }
+    if !report.refs.is_empty() {
+        out.push(String::new());
+        out.push(t(key!("tui-review-refs"), &[]));
+        for r in report.refs.iter().take(REPORT_REFS) {
+            out.push(format!("  {}", one_line(r, TITLE_MAX)));
+        }
+        if report.refs.len() > REPORT_REFS {
+            out.push(format!(
+                "  {}",
+                t(
+                    key!("tui-board-more"),
+                    &[(
+                        "count",
+                        Arg::Num(i64::try_from(report.refs.len() - REPORT_REFS).unwrap_or(0))
+                    )]
+                )
+            ));
+        }
+    }
+    out.push(String::new());
+    out.push(t(
+        if decide {
+            key!("tui-review-keys")
+        } else {
+            key!("tui-review-keys-read")
+        },
+        &[],
+    ));
+    out
+}
+
+/// What a review request came to, in words: the owner's own refusal, a stale review, or the code's sentence.
+pub fn review_refusal_text(e: &ErrorInfo, t: Text<'_>) -> String {
+    match e.code.as_str() {
+        "auth.forbidden" => t(key!("tui-review-forbidden"), &[]),
+        _ => code_text(e, t),
+    }
+}
+
 /// What a given task came to: sent, or sent and waiting until the agent's current turn ends.
 pub fn result_text(r: Option<&TaskDispatchResult>, agent: &str, t: Text<'_>) -> String {
     let agent = [("agent", Arg::Str(one_line(agent, FULL)))];
@@ -985,6 +1227,178 @@ mod tests {
                 Column::Doing,
                 Column::Done
             ]
+        );
+    }
+
+    #[test]
+    fn a_board_with_review_on_has_a_review_column_subtask_progress_and_the_files_its_agents_hold() {
+        use agora_protocol::v1::{LeaseSnapshot, TaskReview, TaskReviewState};
+        let mut s = snapshot();
+        let review = |state: TaskReviewState| {
+            Some(TaskReview {
+                state: state as i32,
+                ..Default::default()
+            })
+        };
+        s.tasks = vec![
+            TaskSnapshot {
+                review: review(TaskReviewState::Pending),
+                ..task("t1", "Report ready", "mac/agent-1", false)
+            },
+            task("t2", "Parent", "", false),
+            TaskSnapshot {
+                parent_task_id: Some("t2".into()),
+                review: review(TaskReviewState::Accepted),
+                ..task("t3", "Child one", "", true)
+            },
+            TaskSnapshot {
+                parent_task_id: Some("t2".into()),
+                ..task("t4", "Child two", "", false)
+            },
+        ];
+        s.leases = vec![
+            LeaseSnapshot {
+                agent_id: "mac/agent-1".into(),
+                path: "src/\x1b[2Jmain.rs".into(),
+                expires_at_ms: 0,
+            },
+            LeaseSnapshot {
+                agent_id: "nobody/agent-9".into(),
+                path: "elsewhere.rs".into(),
+                expires_at_ms: 0,
+            },
+        ];
+        // Without Review on, the waiting report stays in Doing with its agent.
+        let b = board(&s, "p1", &[], &text);
+        assert_eq!(b.columns.len(), 3);
+        assert_eq!(b.columns[1].cards[0].task_id, "t1");
+        s.review_enabled_project_ids = vec!["p1".into()];
+        let b = board(&s, "p1", &[], &text);
+        assert_eq!(
+            b.columns
+                .iter()
+                .map(|c| (c.column, c.total))
+                .collect::<Vec<_>>(),
+            [
+                (Column::Backlog, 2),
+                (Column::Doing, 0),
+                (Column::Review, 1),
+                (Column::Done, 1)
+            ]
+        );
+        assert!(b.columns[2].cards[0].owner.starts_with("claude · "));
+        let parent = &b.columns[0].cards[0];
+        assert_eq!(
+            (parent.title.as_str(), parent.subtasks),
+            ("Parent", Some((1, 2)))
+        );
+        assert_eq!(b.columns[0].cards[1].parent, "Parent");
+        assert_eq!(b.held.len(), 1, "a holder of no known project is not shown");
+        assert_eq!(b.held[0].0, "src/[2Jmain.rs");
+        let lines: Vec<String> = board_lines(&b, &text).into_iter().map(|(_, l)| l).collect();
+        assert!(
+            lines.contains(&"tui-board-col-review count=1".to_string()),
+            "{lines:?}"
+        );
+        assert!(
+            lines.contains(&"  Parent  · tui-board-subtasks accepted=1 count=2".to_string()),
+            "{lines:?}"
+        );
+        assert!(
+            lines.contains(&"  Child two  · tui-board-part-of parent=Parent".to_string()),
+            "{lines:?}"
+        );
+        assert!(
+            lines.contains(&"tui-board-held count=1".to_string()),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("  src/[2Jmain.rs · claude · ")),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_report_is_read_and_decided_by_its_revision_and_shown_as_plain_bounded_lines() {
+        use agora_protocol::v1::{
+            TaskReview, TaskReviewDecision, TaskReviewReport, TaskReviewState,
+        };
+        let mut s = snapshot();
+        s.review_enabled_project_ids = vec!["p1".into()];
+        s.tasks = vec![TaskSnapshot {
+            review: Some(TaskReview {
+                state: TaskReviewState::Pending as i32,
+                report_revision: 7,
+                ..Default::default()
+            }),
+            ..task("t1", "Report ready", "mac/agent-1", false)
+        }];
+        let b = board(&s, "p1", &[], &text);
+        let card = &b.columns[2].cards[0];
+        assert_eq!(card.review_revision, 7);
+        match review_read("p1", card) {
+            Command::TaskReviewRead(r) => {
+                assert_eq!((r.task_id.as_str(), r.report_revision), ("t1", 7))
+            }
+            other => panic!("{other:?}"),
+        }
+        for (accept, want) in [
+            (true, TaskReviewDecision::Accept),
+            (false, TaskReviewDecision::Return),
+        ] {
+            match review_decide("p1", card, accept) {
+                Command::TaskReviewDecide(d) => {
+                    assert_eq!(
+                        (d.project_id.as_str(), d.report_revision, d.decision),
+                        ("p1", 7, want as i32)
+                    );
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        let report = TaskReviewReport {
+            summary: format!(
+                "Done.\x1b]0;owned\x07\n{}",
+                "line\n".repeat(REPORT_LINES + 5)
+            ),
+            refs: (0..REPORT_REFS + 2)
+                .map(|i| format!("src/f{i}.rs"))
+                .collect(),
+        };
+        let lines = review_lines(&card.title, &report, true, &text);
+        assert_eq!(lines[0], "tui-review-title task=Report ready");
+        assert_eq!(lines[2], "Done.]0;owned", "no escape reaches the terminal");
+        assert!(
+            lines.contains(&"tui-board-more count=6".to_string()),
+            "{lines:?}"
+        );
+        assert!(
+            lines.contains(&"  tui-board-more count=2".to_string()),
+            "{lines:?}"
+        );
+        assert_eq!(lines.last().map(String::as_str), Some("tui-review-keys"));
+        let read_only = review_lines(&card.title, &TaskReviewReport::default(), false, &text);
+        assert!(read_only.contains(&"tui-review-no-summary".to_string()));
+        assert_eq!(
+            read_only.last().map(String::as_str),
+            Some("tui-review-keys-read")
+        );
+        // A card that waits for no review names no revision.
+        let mut s2 = s.clone();
+        s2.tasks[0].review = None;
+        assert_eq!(
+            board(&s2, "p1", &[], &text).columns[1].cards[0].review_revision,
+            0
+        );
+        let forbidden = ErrorInfo {
+            code: "auth.forbidden".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            review_refusal_text(&forbidden, &text),
+            "tui-review-forbidden"
         );
     }
 

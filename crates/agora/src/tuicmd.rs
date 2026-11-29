@@ -5823,12 +5823,80 @@ fn board_view(say: &Say, session: &mut Session, ask: &mut Over<'_>, project: &st
                     notice = give_task(say, session, ask, &mut view, &b, card, &mut given);
                     let _ = ask.c.window.invalidate();
                 }
+                Some((agora_tui::board::Column::Review, card)) => {
+                    notice = review_task(say, session, ask, &b, card);
+                    let _ = ask.c.window.invalidate();
+                }
                 Some(_) => notice = say.text(key!("tui-board-backlog-only"), &[]),
+                None => {}
+            },
+            // ADR-0125: r reads the report waiting on a Review card (the owner then accepts or returns it there).
+            Wake::Key(b'r') => match cards.get(at) {
+                Some((agora_tui::board::Column::Review, card)) => {
+                    notice = review_task(say, session, ask, &b, card);
+                    let _ = ask.c.window.invalidate();
+                }
+                Some(_) => notice = say.text(key!("tui-review-only"), &[]),
                 None => {}
             },
             Wake::Gone | Wake::Key(b'q' | 0x1b | 3) => return String::new(),
             Wake::Key(_) | Wake::Redraw => {}
         }
+    }
+}
+
+/// ADR-0125: the report waiting on a Review card, read from the hub and shown in a box; the owner accepts it into Done with `a` or
+/// returns the task to Backlog with `x`, each a key pressed after the report is on the screen (keys typed before are set aside). The
+/// hub answers both to the owner only; anyone else reads the refusal. Answers what happened, or nothing when the user went back.
+fn review_task(
+    say: &Say,
+    session: &mut Session,
+    ask: &mut Over<'_>,
+    b: &agora_tui::board::Board,
+    card: &agora_tui::board::Card,
+) -> String {
+    use agora_tui::board;
+    let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+    let report = match session.command_info(
+        "",
+        board::review_read(&b.project_id, card),
+        Duration::from_secs(15),
+    ) {
+        Ok(ok) => match ok.result {
+            Some(agora_protocol::v1::command_ok::Result::TaskReviewReport(r)) => r,
+            _ => return say.text(key!("tui-review-read-failed"), &[]),
+        },
+        Err(e) => return board::review_refusal_text(&e, &text),
+    };
+    // A viewer reads; the keys that decide are shown to the owner and a member alike (the hub refuses a member and says so).
+    let decide = !ask.c.app.viewer;
+    let lines = board::review_lines(&card.title, &report, decide, &text);
+    let accept = loop {
+        match ask.answer(&lines, Duration::from_secs(600)) {
+            Some(b'a') if decide => break true,
+            Some(b'x') if decide => break false,
+            Some(b'q' | b'n' | 0x1b | 0x7f | 3) | None => return String::new(),
+            Some(_) => {}
+        }
+    };
+    match session.command_info(
+        "",
+        board::review_decide(&b.project_id, card, accept),
+        Duration::from_secs(15),
+    ) {
+        Ok(_) => {
+            // The board changed: the console asks for a fresh snapshot once the board is closed.
+            ask.c.stale = true;
+            say.text(
+                if accept {
+                    key!("tui-review-accepted")
+                } else {
+                    key!("tui-review-returned")
+                },
+                &[],
+            )
+        }
+        Err(e) => board::review_refusal_text(&e, &text),
     }
 }
 

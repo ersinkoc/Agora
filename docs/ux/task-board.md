@@ -69,8 +69,11 @@ their own paths. A selected-directory agent's held paths appear under its worksp
 
 **Review** (ADR-0125). A shared board with Review enabled has a Review column. Select **Read report** to see the agent's
 summary and references. The hub owner can **Accept** the report into Done or **Return to Backlog** so the task can be
-given again. Dependencies stay blocked until the prerequisite is accepted. The terminal client still uses its three
-columns and shows pending reports in Doing.
+given again. Dependencies stay blocked until the prerequisite is accepted. The terminal client's board has the same Review
+column on a Review-enabled board (without it a pending report stays in Doing): `r` (or Enter) on a Review card reads the report in a
+box (the agent's summary as plain lines, at most 40, and up to 20 references), where the owner presses `a` to accept it into Done or
+`x` to return it to Backlog, each a key pressed after the report is on screen. Its cards also show a child's parent task and a
+parent's accepted subtasks, and under the columns the files the project's agents hold (M8.9).
 
 
 On a Review-enabled shared board, agents can create subtasks (ADR-0126). A child card shows the parent task

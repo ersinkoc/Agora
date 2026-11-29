@@ -337,7 +337,7 @@ tui-board-col-doing-empty = Devam eden yok.
 tui-board-col-done-empty = Henüz biten yok.
 tui-board-untitled = Adsız görev
 tui-board-more = ve { $count } tane daha
-tui-board-keys = ↑↓ seç · Enter veya g bekleyen görevi bir ajana ver · q veya Esc geri
+tui-board-keys = ↑↓ seç · Enter veya g bekleyen görevi bir ajana ver · r İnceleme'deki raporu oku · q veya Esc geri
 tui-board-keys-viewer = ↑↓ seç · q veya Esc geri
 tui-board-backlog-only = Yalnızca Bekleyen sütunundaki bir görev bir ajana verilebilir.
 tui-machine-name-id = { $name } · { $id }
@@ -719,3 +719,21 @@ tui-quota-span-minutes = { $minutes } dk
 # M8.9: the Shared tasks panel in the terminal client (read-only; the board opens with b).
 tui-tasks-none = Henüz görev yok. Ajanların bir projeye eklediği görevler burada görünür.
 tui-tasks-give = Ajan listesinde b, seçili ajanın panosunu açar.
+# M8.9: the board's Review column (ADR-0125), subtasks (ADR-0126) and the files its agents hold, as the web board shows them.
+tui-board-col-review = İnceleme ({ $count })
+tui-board-col-review-empty = İnceleme bekleyen görev yok.
+tui-board-subtasks = { $count } alt görevin { $accepted } tanesi kabul edildi
+tui-board-part-of = üst görev: { $parent }
+tui-board-held = Tutulan dosyalar ({ $count })
+# M8.9: reading a report on the board and the owner's decision (ADR-0125).
+tui-review-title = Rapor: { $task }
+tui-review-no-summary = Ajan özet yazmadı.
+tui-review-refs = Kaynaklar:
+tui-review-keys = a kabul et (Bitti) · x bekleyenlere geri gönder · q geri
+tui-review-keys-read = q geri
+tui-review-only = Okunacak raporu yalnızca İnceleme'deki bir görev taşır.
+tui-review-read-failed = Rapor yüklenemedi. Tekrar deneyin.
+tui-review-failed = Pano bunu reddetti ({ $code }).
+tui-review-forbidden = Raporları yalnızca hub'ın sahibi okur ve karara bağlar.
+tui-review-accepted = Kabul edildi: görev bitti.
+tui-review-returned = Geri gönderildi: görev yeniden bekleyenlerde.

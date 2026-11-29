@@ -1,0 +1,1 @@
+- The terminal client's board has the Review column: read an agent's report and, as the owner, accept it into Done or return it to Backlog; cards show parent tasks and accepted subtasks, and the board lists the files its agents hold.
