@@ -196,6 +196,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `usagePanel.test.tsx`. Node's `navigator.language` follows the system locale and `i18n.ts` picks it up; CI (Ubuntu, English) passes.
   A test setup that sets the language to `en` (and the number locale) would make a local run mean the same everywhere.
 
+- Two browser scripts that CI does not run are behind the window (found on WHITE 2026-11-29, the same on 8e3e436f, before the chat
+  restyle): `scripts/e2e-layout.mjs` waits for 4 tabs after starting four Shell agents, but the window now also opens the Fleet panel
+  as a tab of that pane (`tab-p1`, ADR-0129), so it times out at its first wait; its tab counts, drag and maximize steps need the Fleet
+  tab taken into account. `scripts/e2e-session-options.mjs` "choosing it opens no confirmation dialog of the window's own" counts every
+  `[role=alertdialog]`, and the attention dialog (AttentionLayer) now opens for the machine's request, so it fails although no dialog of
+  the window's own opens; it should leave the attention dialog out (or put it aside with Later first).
+
 - `crates/agora-tui/tests/history_replay.rs:166` `a_fresh_pane_holds_the_replayed_history_and_a_resize_refeed_does_not_repeat_it`: once on
   CI macos (run 46143422617, ea6982e5, a web-only commit; 6e01c433's macos passed): after the resize to 60x7 the screen still lacked
   "probe redrawn" (the redraw had not arrived when it was read). Prove whether the test reads before the refeed lands before widening
