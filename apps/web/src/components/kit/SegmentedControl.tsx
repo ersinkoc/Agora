@@ -33,7 +33,9 @@ export function SegmentedControl<T extends string>({ items, value, onChange, lab
       {items.map((it, i) => (
         <button key={it.value} ref={(el) => { refs.current[i] = el; }} type="button" role="radio" aria-checked={i === at} tabIndex={i === at ? 0 : -1}
           title={it.title} disabled={disabled} className="kit-seg__item" onClick={() => onChange(it.value)}>
-          {it.icon}{it.label}
+          {/* The label truncates in its own box: text directly in the flex item would be centred and cut at both ends, without the
+              ellipsis, when the item is narrower than its words (a 300 px window). */}
+          {it.icon}<span className="min-w-0 truncate">{it.label}</span>
         </button>
       ))}
     </div>

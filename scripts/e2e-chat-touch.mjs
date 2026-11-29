@@ -48,7 +48,7 @@ async function measure(page, i) {
     el.scrollIntoView({ block: 'center', inline: 'nearest' });
     // "Jump to latest" floats over the bottom of the log while it is scrolled up, by design: it is the log's, not an entry's, and it
     // comes and goes with the scrolling this does, so it is set aside while measuring.
-    for (const j of document.querySelectorAll('.terminal-jump')) j.style.visibility = 'hidden';
+    for (const j of document.querySelectorAll('.terminal-jump')) j.style.display = 'none';
     const on = (x, y) => { const hit = document.elementFromPoint(x, y); return !!hit && el.contains(hit); };
     const pieces = [...el.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
     const spans = pieces.map((r) => {

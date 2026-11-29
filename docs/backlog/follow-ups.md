@@ -8,19 +8,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **The gallery scrolls sideways at 300 px** (web, `e2e-chat-touch` "at 300 px with a mouse the gallery page has no sideways scroll";
-  7 px on Linux Chromium, 6 px on the Mac). Cause, measured on Linux: in `StartApproval.tsx` the cross-machine grant's
-  `[data-remote-scope]` block sits in a `flex-col items-start` parent 144 px wide, so it takes its min-content width, and the
-  `kit-seg` item "Until its run ends" is `truncate` (nowrap), so that min-content is 209 px and the block grows to 215 px (its
-  `max-w-full` follows the block, not the parent). Adding `self-stretch` to the `[data-remote-scope]` div bounds it by the parent; the
-  segmented control then wraps or truncates in place (checked: the page no longer scrolls at 300 px).
-
-- **`e2e-chat-touch` "button session.rs: covered by Jump to latest" on the Mac** (test-only, intermittent: 1 of 5 runs on macOS Chrome
-  158; Linux and WHITE pass). mac/agent-40 caught it: `elementFromPoint` at the chip returns the `<path>` of the chat's own
-  `.terminal-jump` pill, which `measure()` had already set to `visibility: hidden`; Mac Chrome sometimes still hit-tests that hidden
-  button's SVG child. Nothing to change in the UI (the pill floats there by design); in `measure()` hide it with `display: none` (or
-  ignore hits inside `.terminal-jump`).
-
 - **`e2e-helper-rows` fails 6 checks on Linux, already before e16aa1f7**, so not the rename pencil: at 200 px a helper row shows
   54/105 px (rose) and 58/105 px (sky) of its name in a 150/162 px row (100 % and 125 % text), and at 272 px with large text a row's
   focus opens no tooltip. Not looked into yet.
