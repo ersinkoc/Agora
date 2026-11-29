@@ -363,7 +363,11 @@ pub fn write_skills(
         agora_adapters::manifest::SkillsLayout::ClaudePlugin => {
             let meta = dir.join(".claude-plugin");
             std::fs::create_dir_all(&meta)?;
-            agora_platform::write_private(&meta.join("plugin.json"), br#"{"name":"shared"}"#)?;
+            // Named after the window's "Shared with agents", not a bare `shared` that a person's own plugin could already be called.
+            agora_platform::write_private(
+                &meta.join("plugin.json"),
+                br#"{"name":"shared-with-agents"}"#,
+            )?;
             for (name, skill) in skills {
                 if !agora_protocol::share::valid_name(name, agora_protocol::share::MAX_NAME) {
                     return Err(bad());
@@ -2090,7 +2094,7 @@ mod tests {
         assert!(!dir.join("stale").exists(), "what was there is replaced");
         assert_eq!(
             std::fs::read_to_string(dir.join(".claude-plugin/plugin.json")).unwrap(),
-            r#"{"name":"shared"}"#
+            r#"{"name":"shared-with-agents"}"#
         );
         assert_eq!(
             std::fs::read_to_string(dir.join("skills/review/SKILL.md")).unwrap(),

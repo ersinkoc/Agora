@@ -1,0 +1,1 @@
+- Skills shared with agents reach Claude Code as the plugin `shared-with-agents` (`shared-with-agents:<name>`), not `shared`, which a person's own plugin could already be called.

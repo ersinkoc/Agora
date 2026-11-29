@@ -54,7 +54,7 @@ shared_flag = ["--mcp-config", "{shared_config_file}"]
 [skills]
 # ADR-0122 step 5: the owner's shared skills, as a plugin folder the node keeps outside the worktree (checked on Claude Code 2.1.332:
 # `--plugin-dir <path>` "Load a plugin from a directory ... for this session only", repeatable; `claude plugin validate` on the
-# folder the node writes reports `skills: shared:<name>`). Older engines ignore this section.
+# folder the node writes reported `skills: shared:<name>`; the plugin is now `shared-with-agents`). Older engines ignore this section.
 layout = "claude_plugin"
 flag = ["--plugin-dir", "{skills_dir}"]
 
