@@ -34,6 +34,8 @@ const CONTROL = 'button, a[href], [tabindex], [role="tab"], input, select, texta
 function Badge({ full, nested, bare, kind, look }: { full: string; nested: boolean; bare: boolean; kind: string; look: 'chip' | 'tag' }) {
   const ref = useRef<HTMLSpanElement>(null);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  // Bumped by a scroll while keyboard focus holds the tooltip open: the bubble is placed again where the sign now is.
+  const [moved, setMoved] = useState(0);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const pointer = useRef('');
   const show = () => { clearTimeout(timer.current); setAnchor(ref.current); };
@@ -62,15 +64,17 @@ function Badge({ full, nested, bare, kind, look }: { full: string; nested: boole
     ctrl.addEventListener('focusout', off);
     return () => { ctrl.removeEventListener('focusin', on); ctrl.removeEventListener('focusout', off); };
   }, [nested]);
-  // Esc closes it (WCAG 1.4.13); a scroll would leave it behind, so a scroll closes it too; so does a tap or click anywhere else.
+  // Esc closes it (WCAG 1.4.13); a scroll would leave it behind, so a scroll closes it too; so does a tap or click anywhere else. One that
+  // keyboard focus holds open follows the sign instead: a Tab onto a row the list scrolls into view must not close it as it opens.
   useEffect(() => {
     if (!anchor) return;
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') hide(); };
     const away = (e: PointerEvent) => { const at = e.target as Node | null; if (at && !ref.current?.contains(at) && !(at instanceof Element && at.closest('[data-no-ask-tip]'))) hide(); };
+    const scrolled = () => { if (focused()) setMoved((n) => n + 1); else hide(); };
     document.addEventListener('keydown', key, true);
     document.addEventListener('pointerdown', away, true);
-    window.addEventListener('scroll', hide, true);
-    return () => { document.removeEventListener('keydown', key, true); document.removeEventListener('pointerdown', away, true); window.removeEventListener('scroll', hide, true); };
+    window.addEventListener('scroll', scrolled, true);
+    return () => { document.removeEventListener('keydown', key, true); document.removeEventListener('pointerdown', away, true); window.removeEventListener('scroll', scrolled, true); };
   }, [anchor]);
   // A tap on a sign inside a row, tab or tile shows what it means and does not press that control (a tap elsewhere on it still does). A
   // mouse click goes to the control as before: hovering already shows the tooltip.
@@ -83,7 +87,7 @@ function Badge({ full, nested, bare, kind, look }: { full: string; nested: boole
     <span ref={ref} role="img" aria-label={full} data-no-ask={kind} data-look={look} className={look === 'tag' ? 'no-ask--tag' : `${bare ? 'inline-flex items-center' : 'ide-chip border-risk/60 px-1'} w-fit flex-none self-center justify-self-start text-risk`}
       onMouseEnter={show} onMouseLeave={leave} {...own}>
       <Icon name="bolt" className="size-3.5" />
-      {anchor && <Bubble anchor={anchor} text={full} onEnter={show} onLeave={leave} />}
+      {anchor && <Bubble key={moved} anchor={anchor} text={full} onEnter={show} onLeave={leave} />}
     </span>
   );
 }

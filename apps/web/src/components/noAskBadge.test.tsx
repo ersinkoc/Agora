@@ -64,6 +64,22 @@ describe('the acts-without-asking sign', () => {
     expect(tip()).toBeNull();
   });
 
+  // A Tab onto a row the list must scroll into view (Large text at 272 px, e2e-helper-rows): the scroll came just after the focus opened the
+  // tooltip and closed it at once. While the row's keyboard focus holds it, a scroll places it again; one the pointer opened still closes.
+  it('a scroll keeps the tooltip the row\'s keyboard focus holds open, and closes one the pointer opened', () => {
+    act(() => root.render(<button type="button" data-row>claude · plum<NoAskBadge agent={{ skipsPermissions: true }} nested /></button>));
+    const row = host.querySelector<HTMLButtonElement>('[data-row]')!;
+    act(() => row.focus());
+    act(() => { window.dispatchEvent(new Event('scroll')); });
+    expect(tip()?.textContent).toBe(FULL);
+    act(() => row.blur());
+    expect(tip()).toBeNull();
+    act(() => { host.querySelector('[data-no-ask]')!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); });
+    expect(tip()).not.toBeNull();
+    act(() => { window.dispatchEvent(new Event('scroll')); });
+    expect(tip()).toBeNull();
+  });
+
   it('a focus inside a larger focusable box that holds the sign is not the sign\'s control', () => {
     act(() => root.render(<div tabIndex={-1}><NoAskBadge agent={{ skipsPermissions: true }} nested /><button type="button" data-other>Give</button></div>));
     act(() => host.querySelector<HTMLButtonElement>('[data-other]')!.focus());

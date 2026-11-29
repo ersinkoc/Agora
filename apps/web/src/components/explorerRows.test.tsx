@@ -33,7 +33,7 @@ describe('an Agents-list row (#945)', () => {
       const a = fleet[i] as AgentTileModel;
       expect(row.classList.contains('@container')).toBe(true);
       const cell = row.querySelector('[data-agent-name-cell]') as HTMLElement;
-      expect(cell.className).toContain('min-w-[40%]');
+      expect(cell.className).toContain('min-w-[max(40%,4rem)]'); // eight characters even in the narrowest helper row
       const name = cell.querySelector('[data-agent-name]') as HTMLElement;
       expect(name.textContent).toBe(a.name);
       expect(name.className).toContain('flex-none'); // "started by …" gives way first

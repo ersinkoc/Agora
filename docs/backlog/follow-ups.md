@@ -8,10 +8,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **`e2e-helper-rows` fails 6 checks on Linux, already before e16aa1f7**, so not the rename pencil: at 200 px a helper row shows
-  54/105 px (rose) and 58/105 px (sky) of its name in a 150/162 px row (100 % and 125 % text), and at 272 px with large text a row's
-  focus opens no tooltip. Not looked into yet.
-
 - **Board handoffs and members** (**decision**, narrowed): a member now gets the hub board's `HandoffCreated` and `MessagePosted`
   (stamped `producer_id: "hub"`, hub-wide agent keys) when the sender is theirs, and for a handoff when both ends are, as the node's
   copies already did (ADR-0103's both-ends rule, applied to the hub's keys the way leases were). The maintainer may still narrow it:
