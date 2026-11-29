@@ -156,7 +156,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   now prints the state and the screen (dd5e0ef8); read them before widening the wait.
 
 - `apps/web` e2e "The same plugin sandbox checks under WebKit": `a plugin taking the focus while not in use cannot keep it` failed once
-  on CI run 46261157676 (88840a0c, a node-only commit): `stopped: ""; frames left 1`. Not looked into yet.
+  on CI run 46261157676 (88840a0c, a node-only commit): `stopped: ""; frames left 1`. Not looked into yet. Again on run 46306576945
+  (97e05651, a test-only commit), the same words.
+
+- `crates/agora-node/tests/skip_approval.rs:1265` `a_queued_prompt_waits_for_a_mode_reported_just_after_the_turn_ends` failed once on
+  macOS CI (run 46304996382 on 2dcb1269, a docs-only commit); 27 others in the file passed. Not looked into yet.
 
 - Two in 1 full local `cargo test -p agora` run on blackview (2026-11-29, load average about 7; right after `npm run build` in
   `apps/web`), each passing alone after: `tests/self_report.rs:103` (both hook-report tests: agent-1 did not reach the wanted state
