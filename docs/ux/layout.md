@@ -271,9 +271,10 @@ writes it back as the same JSON; the file the Rust writer makes was also read ba
   | `map` | Map (M8.9, ADR-0129 as text): the hub, its machines by name (an offline one dim, with when it was last seen), each machine's agents with their helpers under them, and how many of the recent messages each agent wrote or got |
   | `usage` | Usage (M8.9): tokens and context per machine, project and agent, heaviest first, and the plan limits each tool reported (fresh with when it resets, out of date, or reset with no new reading; ADR-0091), as the web panel; no money (`crates/agora-tui/src/usage.rs`) |
   | `tasks` | Shared tasks (M8.9): every project's board that has tasks, Backlog, Doing and Done as the board shows them, read-only; `b` in the agent list opens the selected agent's board to give a task |
+  | `changes` | Changes (M8.9): the files the pane's agent changed, each with its lines added and removed (a secret file's counts only, ADR-0080), asked of its machine when the agent comes on screen and again after its machine says files changed (at most every 5 s, one machine per turn of the loop); `r` in the agent list shows the whole diff |
   | `empty` | how to show an agent here |
 
-  Every other panel (`conversation`, `changes`, `files`, `manager`, `theme`, a plugin's) is kept and drawn
+  Every other panel (`conversation`, `files`, `manager`, `theme`, a plugin's) is kept and drawn
   as a placeholder naming it: "Files: open in the window to see it." An id no client knows says "Unknown panel “…”: open in the
   window to see it." A plugin's panel the window does not have is never named by its id: its bar says **Plugin panel** and the pane
   says that plugins are off in safe mode, or that the plugin is not added in this browser.

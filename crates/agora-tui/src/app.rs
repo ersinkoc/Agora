@@ -540,8 +540,23 @@ impl App {
         changed
     }
 
-    /// M8.9: a pane of the tiled layout draws a panel `which` picks (all of its panes, also a tab behind another), so a frame makes
-    /// only the text those panels need ([`crate::panels::Panels`]).
+    /// M8.9: the agents the panes of `which` show (bound, or followed), each once: what a Changes panel asks a diff for.
+    pub fn agents_in(&self, which: layout_view::Draws) -> Vec<String> {
+        let Some(t) = self.tiled.as_ref() else {
+            return Vec::new();
+        };
+        let mut out: Vec<String> = layout_tree::panes_of(&t.ws.layout.root)
+            .iter()
+            .filter(|p| layout_view::draws(&p.panel) == which)
+            .filter_map(|p| crate::layout::streams::agent_of(p, &t.bindings).map(str::to_string))
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// M8.9: whether a pane of the tiled layout draws a panel `which` picks (all of its panes, also a tab behind another), so a frame
+    /// makes only the text those panels need ([`crate::panels::Panels`]).
     pub fn shows(&self, which: impl Fn(layout_view::Draws) -> bool) -> bool {
         self.tiled.as_ref().is_some_and(|t| {
             layout_tree::panes_of(&t.ws.layout.root)

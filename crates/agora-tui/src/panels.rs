@@ -16,6 +16,31 @@ pub struct Panels {
     pub usage: Option<Usage>,
     /// Each project's board that has tasks, by project name.
     pub tasks: Option<Vec<crate::board::Board>>,
+    /// M8.9: what each agent a Changes panel shows changed, by hub-wide id (the caller asks the machines; this only carries it).
+    pub changes: Vec<(String, Changes)>,
+}
+
+/// An agent's changes as a Changes panel shows them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Changes {
+    /// Asked, no answer yet.
+    Asking,
+    /// The machine's error code.
+    Failed(String),
+    /// The agent has no folder or worktree to show changes for.
+    Nowhere,
+    Files(Vec<crate::review::FileChange>),
+}
+
+/// What the session asked of the hub and the machines besides the snapshot, which some panels draw.
+#[derive(Clone, Copy, Default)]
+pub struct Asked<'a> {
+    /// ADR-0091: the plan-limit readings.
+    pub quotas: &'a [AgentQuotaObserved],
+    /// ADR-0130: the accepted-task notices.
+    pub notices: &'a [crate::traffic::Notice],
+    /// M8.9: the Changes panels' agents' changes.
+    pub changes: &'a [(String, Changes)],
 }
 
 impl Panels {
@@ -23,12 +48,16 @@ impl Panels {
     pub fn of(
         s: &Snapshot,
         rows: &[Row],
-        quotas: &[AgentQuotaObserved],
-        notices: &[crate::traffic::Notice],
+        asked: Asked<'_>,
         on: &dyn Fn(Draws) -> bool,
         now_ms: u64,
         t: Text<'_>,
     ) -> Self {
+        let Asked {
+            quotas,
+            notices,
+            changes,
+        } = asked;
         Panels {
             traffic: (on(Draws::Messages) || on(Draws::Map)).then(|| {
                 Traffic::of(
@@ -41,6 +70,11 @@ impl Panels {
             }),
             usage: on(Draws::Usage).then(|| Usage::of(s, rows, quotas, now_ms)),
             tasks: on(Draws::Tasks).then(|| boards(s, t)),
+            changes: if on(Draws::Changes) {
+                changes.to_vec()
+            } else {
+                Vec::new()
+            },
         }
     }
 }
@@ -93,9 +127,9 @@ mod tests {
             ],
             ..Default::default()
         };
-        let none = Panels::of(&s, &[], &[], &[], &|_| false, 0, &text);
+        let none = Panels::of(&s, &[], Asked::default(), &|_| false, 0, &text);
         assert_eq!(none, Panels::default());
-        let p = Panels::of(&s, &[], &[], &[], &|d| d == Draws::Tasks, 0, &text);
+        let p = Panels::of(&s, &[], Asked::default(), &|d| d == Draws::Tasks, 0, &text);
         assert!(p.traffic.is_none() && p.usage.is_none());
         let boards = p.tasks.unwrap();
         assert_eq!(boards.len(), 2);
@@ -105,7 +139,7 @@ mod tests {
         );
         assert_eq!(boards[1].columns[0].cards[0].title, "Fix the header");
         assert_eq!(boards[1].columns[2].total, 1);
-        let p = Panels::of(&s, &[], &[], &[], &|d| d == Draws::Map, 0, &text);
+        let p = Panels::of(&s, &[], Asked::default(), &|d| d == Draws::Map, 0, &text);
         assert!(p.traffic.is_some() && p.tasks.is_none());
     }
 }

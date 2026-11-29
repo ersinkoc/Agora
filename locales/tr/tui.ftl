@@ -762,3 +762,7 @@ tui-helpers-revoked = Geri alındı: ajan bir sonrakini yeniden soracak.
 tui-notice-accepted = görev kabul edildi
 tui-notice-yours = Verdiğiniz bir görev
 tui-notice-unseen = Bu pencerenin henüz görmediği bir görev
+# M8.9: the Changes panel in the terminal client.
+tui-changes-asking = Makinesine nelerin değiştiği soruluyor…
+tui-changes-hidden = içerik gizli: bir sır içeriyor olabilir
+tui-changes-whole = Ajan listesinde r, değişikliklerin tamamını gösterir.

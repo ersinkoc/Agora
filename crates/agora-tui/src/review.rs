@@ -99,6 +99,46 @@ pub fn lines_with_secret(
     out
 }
 
+/// One file of a diff as the Changes panel lists it (M8.9): its path (plain, as the diff's `b/` side names it), the lines added and
+/// removed, and whether its content is a secret's (ADR-0080: counted, never shown).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileChange {
+    pub path: String,
+    pub added: u32,
+    pub removed: u32,
+    pub hidden: bool,
+}
+
+/// The files a diff touches, in its order, with their counts; a secret file takes the node's counts (it has no hunk).
+pub fn summary(diff: &str, secret: &[agora_protocol::v1::SecretFileChange]) -> Vec<FileChange> {
+    let mut out: Vec<FileChange> = Vec::new();
+    let mut in_hunk = false;
+    for l in diff.lines() {
+        if let Some(rest) = l.strip_prefix("diff --git ") {
+            in_hunk = false;
+            let path = rest.rsplit_once(" b/").map_or(rest, |(_, b)| b).to_string();
+            let hit = secret.iter().find(|c| c.path == path);
+            out.push(FileChange {
+                path: plain(&path).replace('\n', " "),
+                added: hit.map_or(0, |c| c.added),
+                removed: hit.map_or(0, |c| c.removed),
+                hidden: hit.is_some(),
+            });
+        } else if l.starts_with("@@") {
+            in_hunk = true;
+        } else if in_hunk {
+            if let Some(f) = out.last_mut().filter(|f| !f.hidden) {
+                if l.starts_with('+') {
+                    f.added = f.added.saturating_add(1);
+                } else if l.starts_with('-') {
+                    f.removed = f.removed.saturating_add(1);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// How many files the diff touches.
 pub fn files(lines: &[(Kind, String)]) -> usize {
     lines
@@ -214,6 +254,41 @@ mod tests {
     use super::*;
 
     const DIFF: &str = "diff --git a/src/a.rs b/src/a.rs\nindex 1..2 100644\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,2 @@\n fn a() {}\n-old\x1b[2J\n+new\tline\n";
+
+    #[test]
+    fn a_summary_lists_each_file_with_its_counts_and_a_secret_ones_from_the_node() {
+        let diff = "diff --git a/src/a.rs b/src/a.rs\nindex 1..2 100644\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,3 @@\n ctx\n-old\n+new\n+more\ndiff --git a/.env b/.env\nindex 3..4 100644\ndiff --git a/x\u{1b}[2J.txt b/x\u{1b}[2J.txt\nnew file mode 100644\n--- /dev/null\n+++ b/x\u{1b}[2J.txt\n@@ -0,0 +1 @@\n+hello\n";
+        let secret = [agora_protocol::v1::SecretFileChange {
+            path: ".env".into(),
+            added: 4,
+            removed: 1,
+        }];
+        let s = summary(diff, &secret);
+        assert_eq!(
+            s,
+            [
+                FileChange {
+                    path: "src/a.rs".into(),
+                    added: 2,
+                    removed: 1,
+                    hidden: false
+                },
+                FileChange {
+                    path: ".env".into(),
+                    added: 4,
+                    removed: 1,
+                    hidden: true
+                },
+                FileChange {
+                    path: "x[2J.txt".into(),
+                    added: 1,
+                    removed: 0,
+                    hidden: false
+                },
+            ]
+        );
+        assert!(summary("", &[]).is_empty());
+    }
 
     #[test]
     fn a_diff_is_read_line_by_line_with_control_characters_removed() {

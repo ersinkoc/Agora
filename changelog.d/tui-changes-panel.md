@@ -1,0 +1,1 @@
+- The terminal client draws the Changes panel of a layout: the files the pane's agent changed, with their lines added and removed.

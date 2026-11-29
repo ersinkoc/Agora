@@ -820,3 +820,7 @@ tui-helpers-revoked = Taken back: the agent asks again for the next one.
 tui-notice-accepted = task accepted
 tui-notice-yours = A task you gave
 tui-notice-unseen = A task this window has not seen yet
+# M8.9: the Changes panel in the terminal client.
+tui-changes-asking = Asking its machine what changed…
+tui-changes-hidden = content hidden: it may hold a secret
+tui-changes-whole = r in the agent list shows the whole diff.

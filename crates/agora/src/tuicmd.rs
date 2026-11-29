@@ -2705,6 +2705,41 @@ fn connected_again(
 
 /// ADR-0106: what a new connection says of the person's role, kept in the console: the pairing answer and the picker's role (asking
 /// `PairStatus` only when [`agora_tui::role::learn`] says so), and whether the window only watches (a viewer).
+/// M8.9: keeps `c.changes` to the agents the Changes panels show, and asks one machine for a diff when an agent is new there or files
+/// changed since its last answer (at most every 5 s each). Answers whether something to draw changed.
+fn refresh_changes(session: &mut Session, c: &mut Console) -> bool {
+    use agora_tui::panels::Changes;
+    const AGAIN: Duration = Duration::from_secs(5);
+    let shown = c.app.agents_in(agora_tui::layout::view::Draws::Changes);
+    let before = c.changes.len();
+    c.changes.retain(|(a, ..)| shown.contains(a));
+    let mut changed = c.changes.len() != before;
+    let Some(s) = c.snapshot.as_ref() else {
+        return changed;
+    };
+    let hint = session.files_changed();
+    let due = shown.iter().find(|a| {
+        c.changes
+            .iter()
+            .find(|(id, ..)| id == *a)
+            .is_none_or(|(_, _, at_hint, at)| *at_hint != hint && at.elapsed() >= AGAIN)
+    });
+    let Some(agent) = due.cloned() else {
+        return changed;
+    };
+    let got = match agora_tui::client::place_of(s, &agent) {
+        Some((node, target)) => match session.diff(&node, &target) {
+            Ok(d) => Changes::Files(agora_tui::review::summary(&d.diff, &d.secret_files)),
+            Err(code) => Changes::Failed(code),
+        },
+        None => Changes::Nowhere,
+    };
+    c.changes.retain(|(a, ..)| *a != agent);
+    c.changes.push((agent, got, hint, Instant::now()));
+    changed = true;
+    changed
+}
+
 /// ADR-0130: reads the notices the team chat shows: this person's own (every role; Amendment B) and, for the owner, each Review-enabled
 /// project's channel notices. Each read replaces the rows, so the hub's expiry and eviction show here too. A refusal (a hub from before
 /// them, or not the owner) stops asking for that kind until the next link; a lost answer keeps the rows and is asked again at the next hint.
@@ -2904,6 +2939,8 @@ struct Console {
     notices: Vec<agora_tui::traffic::Notice>,
     notices_read: Option<u64>,
     notices_refused: (bool, bool),
+    /// M8.9: what each agent a Changes panel shows changed, with the `FilesChanged` count and the time it was asked at.
+    changes: Vec<(String, agora_tui::panels::Changes, u64, Instant)>,
     /// ADR-0113: the theme in use and how its file looked when it was last read.
     theme: ThemeUse,
     /// ADR-0068: the arrangement in use as last written to `tui-layout.json`, so it is written again only when it changed.
@@ -3208,6 +3245,7 @@ impl Console {
             notices: Vec::new(),
             notices_read: None,
             notices_refused: (false, false),
+            changes: Vec::new(),
             theme: ThemeUse::default(),
             layout_saved: String::new(),
             layout_file: None,
@@ -3416,6 +3454,7 @@ fn console(
     c.notices.clear();
     c.notices_read = None;
     c.notices_refused = (false, false);
+    c.changes.clear();
     let mut pair_seen = c.pair.shown().len();
     loop {
         // Watching a terminal: wake often, so typing echoes and output looks live; with a frame waiting to be drawn, wake when it may
@@ -3484,6 +3523,9 @@ fn console(
             read_notices(session, c);
             redraw = true;
         }
+        // M8.9: the Changes panels' diffs, one machine asked per turn of the loop (input outranks output): an agent new on screen, or one
+        // whose machine said files changed, at most every 5 s.
+        redraw |= refresh_changes(session, c);
         // ADR-0113: an edited theme file shows at once.
         let (changed, theme_notice) = reload_theme(say, c);
         if let Some(n) = theme_notice {
@@ -4442,12 +4484,20 @@ fn draw_console(
     let ended_text = say.text(key!("tui-state-finished"), &[]);
     let no_screen = ended.then_some(ended_text.as_str());
     // M8.9: the panels that read the snapshot (team chat, map, usage, tasks), only those a pane shows.
+    let changes: Vec<_> = c
+        .changes
+        .iter()
+        .map(|(a, ch, ..)| (a.clone(), ch.clone()))
+        .collect();
     let panels = c.snapshot.as_ref().map(|s| {
         agora_tui::panels::Panels::of(
             s,
             rows,
-            &c.quotas,
-            &c.notices,
+            agora_tui::panels::Asked {
+                quotas: &c.quotas,
+                notices: &c.notices,
+                changes: &changes,
+            },
             &|d| c.app.shows(|x| x == d),
             now_ms(),
             &text,

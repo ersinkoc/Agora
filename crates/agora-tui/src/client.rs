@@ -204,6 +204,8 @@ pub struct Seen {
     /// ADR-0130: how many content-free notice hints the hub sent this session (a project's notices or this person's own changed): a
     /// window that shows them reads them again when this moves.
     notice_hints: u64,
+    /// M8.9: how many `FilesChanged` the machines sent this session: a Changes panel asks for its agent's diff again when this moves.
+    files_changed: u64,
 }
 
 /// At most this many plan-limit readings are kept (a hub cannot make the client's memory grow).
@@ -254,6 +256,9 @@ impl Seen {
                 if self.states.len() < MAX_CONFIG_AGENTS || self.states.contains_key(&id) {
                     self.states.insert(id, a.state);
                 }
+            }
+            Some((_, Some(agora_protocol::v1::event::Body::FilesChanged(_)))) => {
+                self.files_changed = self.files_changed.wrapping_add(1);
             }
             // ADR-0130: a hint that notices changed; only the hub's own counts (a node cannot write one for the hub).
             Some((
@@ -637,6 +642,11 @@ impl Session {
     /// ADR-0090: each agent's config options as its machine last reported them in this session, by hub-wide agent id.
     pub fn configs(&self) -> &Configs {
         &self.seen.configs
+    }
+
+    /// M8.9: how many `FilesChanged` the machines sent this session.
+    pub fn files_changed(&self) -> u64 {
+        self.seen.files_changed
     }
 
     /// ADR-0130: how many notice hints the hub sent this session; a change says to read the notices again.

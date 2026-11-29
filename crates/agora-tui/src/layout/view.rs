@@ -225,6 +225,8 @@ pub enum Draws {
     Usage,
     /// M8.9: every project's board, read-only (`b` in the agent list gives a task).
     Tasks,
+    /// M8.9: the files the pane's agent changed, with their counts (`r` in the agent list shows the whole diff).
+    Changes,
     /// M8.9: the map as a tree: the hub, its machines, their agents and helpers, and who wrote to whom lately (ADR-0129).
     Map,
     /// A pane showing nothing yet.
@@ -243,7 +245,7 @@ pub fn draws(panel: &str) -> Draws {
         "fleet" => Draws::Fleet,
         "empty" => Draws::Empty,
         "conversation" => Draws::Elsewhere(key!("tui-layout-panel-conversation")),
-        "changes" => Draws::Elsewhere(key!("tui-layout-panel-changes")),
+        "changes" => Draws::Changes,
         "files" => Draws::Elsewhere(key!("tui-layout-panel-files")),
         "manager" => Draws::Elsewhere(key!("tui-layout-panel-manager")),
         "tasks" => Draws::Tasks,
@@ -329,6 +331,13 @@ pub fn pane_title(p: &Pane, tiles: &Tiles<'_>) -> String {
         (Draws::Map, _) => t(key!("tui-layout-panel-map"), &[]),
         (Draws::Usage, _) => t(key!("tui-layout-panel-usage"), &[]),
         (Draws::Tasks, _) => t(key!("tui-layout-panel-tasks"), &[]),
+        (Draws::Changes, _) => {
+            let name = t(key!("tui-layout-panel-changes"), &[]);
+            match agent {
+                Some(a) => format!("{name}: {}", label(a)),
+                None => name,
+            }
+        }
         (Draws::Empty, _) => t(key!("tui-layout-panel-empty"), &[]),
         (Draws::Elsewhere(name), _) => t(name, &[]),
         (Draws::Unknown, _) => p.panel.clone(),
@@ -628,6 +637,39 @@ pub fn draw(
                 Some(boards) => Paragraph::new(tasks(boards, body.width, t, &st)).render(body, buf),
                 None => say(buf, t(key!("tui-tasks-none"), &[]), st.dim),
             },
+            Draws::Changes => {
+                use crate::panels::Changes;
+                let agent = agent_of(pane, tiles.bindings);
+                let got = agent.and_then(|a| {
+                    tiles
+                        .panels
+                        .and_then(|p| p.changes.iter().find(|(id, _)| id == a))
+                        .map(|(_, c)| c)
+                });
+                match (agent, got) {
+                    (None, _) => say(buf, t(key!("tui-layout-empty-hint"), &[]), st.dim),
+                    (Some(_), None | Some(Changes::Asking)) => {
+                        say(buf, t(key!("tui-changes-asking"), &[]), st.dim)
+                    }
+                    (Some(_), Some(Changes::Nowhere)) => {
+                        say(buf, t(key!("tui-review-nowhere"), &[]), st.dim)
+                    }
+                    (Some(_), Some(Changes::Failed(code))) => say(
+                        buf,
+                        t(
+                            key!("tui-review-failed"),
+                            &[("code", Arg::Str(code.clone()))],
+                        ),
+                        st.dim,
+                    ),
+                    (Some(_), Some(Changes::Files(files))) if files.is_empty() => {
+                        say(buf, t(key!("tui-review-none"), &[]), st.dim)
+                    }
+                    (Some(_), Some(Changes::Files(files))) => {
+                        Paragraph::new(changes(files, body.width, t, &st)).render(body, buf)
+                    }
+                }
+            }
             Draws::Empty => say(buf, t(key!("tui-layout-empty-hint"), &[]), st.dim),
             Draws::Elsewhere(name) => say(
                 buf,
@@ -874,6 +916,43 @@ fn tasks(
     }
     lines.push(Line::styled(
         cut(&t(key!("tui-tasks-give"), &[]), width),
+        st.dim,
+    ));
+    lines
+}
+
+/// The Changes panel: how many files changed, then each with its lines added and removed (a secret file's content is never shown,
+/// only its counts), and how to see the whole diff.
+fn changes(
+    files: &[crate::review::FileChange],
+    width: u16,
+    t: Text<'_>,
+    st: &PaneStyles,
+) -> Vec<Line<'static>> {
+    let width = usize::from(width);
+    let mut lines = vec![Line::styled(
+        cut(
+            &t(key!("tui-review-files"), &[("count", num(files.len()))]),
+            width,
+        ),
+        st.strong,
+    )];
+    for f in files {
+        let counts = format!("+{} -{}", f.added, f.removed);
+        let note = if f.hidden {
+            format!("  {}", t(key!("tui-changes-hidden"), &[]))
+        } else {
+            String::new()
+        };
+        let room = width.saturating_sub(counts.chars().count() + note.chars().count() + 4);
+        lines.push(Line::from(vec![
+            Span::raw(format!("  {}  ", cut(&f.path, room))),
+            Span::styled(counts, st.dim),
+            Span::styled(note, st.dim),
+        ]));
+    }
+    lines.push(Line::styled(
+        cut(&t(key!("tui-changes-whole"), &[]), width),
         st.dim,
     ));
     lines
@@ -1155,19 +1234,13 @@ mod tests {
             ("map", Draws::Map),
             ("usage", Draws::Usage),
             ("tasks", Draws::Tasks),
+            ("changes", Draws::Changes),
             ("empty", Draws::Empty),
             ("machines-map", Draws::Unknown),
         ] {
             assert_eq!(draws(id), want, "{id}");
         }
-        for id in [
-            "files",
-            "changes",
-            "theme",
-            "manager",
-            "conversation",
-            "plugin.x.y",
-        ] {
+        for id in ["files", "theme", "manager", "conversation", "plugin.x.y"] {
             assert!(matches!(draws(id), Draws::Elsewhere(_)), "{id}");
             assert!(!streams(id));
         }
@@ -1350,6 +1423,51 @@ mod tests {
             screen[notice + 1].contains("tui-notice-unseen() · "),
             "{all}"
         );
+    }
+
+    #[test]
+    fn the_changes_panel_lists_files_with_counts_and_never_a_secrets_content() {
+        let text = |id: &str, args: &[(&str, Arg)]| {
+            let args: Vec<String> = args
+                .iter()
+                .map(|(k, v)| match v {
+                    Arg::Str(s) => format!("{k}={s}"),
+                    Arg::Num(n) => format!("{k}={n}"),
+                })
+                .collect();
+            format!("{id}({})", args.join(","))
+        };
+        let st = PaneStyles {
+            strong: Style::default(),
+            dim: Style::default(),
+            chosen: Style::default(),
+            attention: Style::default(),
+            line: Style::default(),
+            divider: "│",
+            themed: false,
+        };
+        let files = [
+            crate::review::FileChange {
+                path: "src/a.rs".into(),
+                added: 2,
+                removed: 1,
+                hidden: false,
+            },
+            crate::review::FileChange {
+                path: ".env".into(),
+                added: 4,
+                removed: 1,
+                hidden: true,
+            },
+        ];
+        let lines: Vec<String> = changes(&files, 80, &text, &st)
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect();
+        assert_eq!(lines[0], "tui-review-files(count=2)");
+        assert_eq!(lines[1], "  src/a.rs  +2 -1");
+        assert_eq!(lines[2], "  .env  +4 -1  tui-changes-hidden()");
+        assert_eq!(lines[3], "tui-changes-whole()");
     }
 
     #[test]
