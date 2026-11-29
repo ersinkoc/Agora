@@ -24,6 +24,7 @@ impl Panels {
         s: &Snapshot,
         rows: &[Row],
         quotas: &[AgentQuotaObserved],
+        notices: &[crate::traffic::Notice],
         on: &dyn Fn(Draws) -> bool,
         now_ms: u64,
         t: Text<'_>,
@@ -35,6 +36,7 @@ impl Panels {
                     rows,
                     &|n| crate::render::presence_text(n, now_ms, t),
                     now_ms,
+                    notices,
                 )
             }),
             usage: on(Draws::Usage).then(|| Usage::of(s, rows, quotas, now_ms)),
@@ -91,9 +93,9 @@ mod tests {
             ],
             ..Default::default()
         };
-        let none = Panels::of(&s, &[], &[], &|_| false, 0, &text);
+        let none = Panels::of(&s, &[], &[], &[], &|_| false, 0, &text);
         assert_eq!(none, Panels::default());
-        let p = Panels::of(&s, &[], &[], &|d| d == Draws::Tasks, 0, &text);
+        let p = Panels::of(&s, &[], &[], &[], &|d| d == Draws::Tasks, 0, &text);
         assert!(p.traffic.is_none() && p.usage.is_none());
         let boards = p.tasks.unwrap();
         assert_eq!(boards.len(), 2);
@@ -103,7 +105,7 @@ mod tests {
         );
         assert_eq!(boards[1].columns[0].cards[0].title, "Fix the header");
         assert_eq!(boards[1].columns[2].total, 1);
-        let p = Panels::of(&s, &[], &[], &|d| d == Draws::Map, 0, &text);
+        let p = Panels::of(&s, &[], &[], &[], &|d| d == Draws::Map, 0, &text);
         assert!(p.traffic.is_some() && p.tasks.is_none());
     }
 }

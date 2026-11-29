@@ -677,7 +677,39 @@ fn team_chat(
 ) -> Vec<Line<'static>> {
     let width = usize::from(width);
     let mut lines = Vec::new();
+    // ADR-0130: the hub's notices sit among the messages by time; each newer than a message comes before it.
+    let mut notices = tr.notices.iter().collect::<Vec<_>>();
+    notices.sort_by_key(|n| std::cmp::Reverse(n.at_ms));
+    let mut notices = notices.into_iter().peekable();
+    let notice_lines = |lines: &mut Vec<Line<'static>>, n: &crate::traffic::NoticeRow| {
+        let who = if n.personal {
+            t(key!("tui-notice-yours"), &[])
+        } else {
+            n.channel.clone()
+        };
+        let head = format!("✓ {who} · {}", t(key!("tui-notice-accepted"), &[]));
+        let when = ago(tr.now_ms, n.at_ms, t);
+        lines.push(Line::from(vec![
+            Span::styled(
+                cut(&head, width.saturating_sub(when.chars().count() + 2)),
+                st.strong,
+            ),
+            Span::styled(format!("  {when}"), st.dim),
+        ]));
+        let title = match &n.title {
+            Some(title) if title.is_empty() => t(key!("tui-board-untitled"), &[]),
+            Some(title) => title.clone(),
+            None => t(key!("tui-notice-unseen"), &[]),
+        };
+        lines.push(Line::raw(format!(
+            "  {}",
+            cut(&format!("{title} · {}", n.project), width.saturating_sub(2))
+        )));
+    };
     for m in tr.messages.iter().rev() {
+        while let Some(n) = notices.next_if(|n| n.at_ms > m.at_ms) {
+            notice_lines(&mut lines, n);
+        }
         let to = if m.to.starts_with('#') {
             crate::render::plain(&m.to).replace('\n', " ")
         } else {
@@ -727,6 +759,9 @@ fn team_chat(
             };
             lines.push(Line::raw(format!("  {}", cut(&l, width.saturating_sub(2)))));
         }
+    }
+    for n in notices {
+        notice_lines(&mut lines, n);
     }
     lines
 }
@@ -1196,12 +1231,22 @@ mod tests {
             approval: String::new(),
         };
         let rows = vec![row(1), row(2)];
+        let notices = [crate::traffic::Notice {
+            notice_id: "n1".into(),
+            project_id: "p".into(),
+            task_id: "t1".into(),
+            channel: "#ship".into(),
+            personal: false,
+            accepted_ms: 1_500,
+            created_ms: 1_500,
+        }];
         let panels = crate::panels::Panels {
             traffic: Some(crate::traffic::Traffic::of(
                 &s,
                 &rows,
                 &|_| String::new(),
                 61_000,
+                &notices,
             )),
             ..Default::default()
         };
@@ -1295,6 +1340,16 @@ mod tests {
         );
         assert!(screen[older + 2].contains("second …"), "{all}");
         assert!(!all.contains("third"), "{all}");
+        // A notice newer than every message comes first, its task not known to this snapshot.
+        let notice = screen
+            .iter()
+            .position(|l| l.contains("✓ #ship · tui-notice-accepted()"))
+            .unwrap_or_else(|| panic!("{all}"));
+        assert!(notice < newest, "{all}");
+        assert!(
+            screen[notice + 1].contains("tui-notice-unseen() · "),
+            "{all}"
+        );
     }
 
     #[test]

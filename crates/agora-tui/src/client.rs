@@ -201,6 +201,9 @@ pub struct Seen {
     /// ADR-0091: the plan-limit readings the hub replayed after the snapshot and sent since, each replacing its machine's, tool's and
     /// window's (the Usage panel, M8.9); at most [`MAX_QUOTAS`].
     quotas: Vec<agora_protocol::v1::AgentQuotaObserved>,
+    /// ADR-0130: how many content-free notice hints the hub sent this session (a project's notices or this person's own changed): a
+    /// window that shows them reads them again when this moves.
+    notice_hints: u64,
 }
 
 /// At most this many plan-limit readings are kept (a hub cannot make the client's memory grow).
@@ -251,6 +254,16 @@ impl Seen {
                 if self.states.len() < MAX_CONFIG_AGENTS || self.states.contains_key(&id) {
                     self.states.insert(id, a.state);
                 }
+            }
+            // ADR-0130: a hint that notices changed; only the hub's own counts (a node cannot write one for the hub).
+            Some((
+                producer,
+                Some(
+                    agora_protocol::v1::event::Body::ProjectNoticesChanged(_)
+                    | agora_protocol::v1::event::Body::PersonalNoticesChanged(_),
+                ),
+            )) if producer == "hub" => {
+                self.notice_hints = self.notice_hints.wrapping_add(1);
             }
             // A reading replaces its window's; one from another machine than the event's producer is not that machine's to give.
             Some((producer, Some(agora_protocol::v1::event::Body::AgentQuotaObserved(q))))
@@ -624,6 +637,84 @@ impl Session {
     /// ADR-0090: each agent's config options as its machine last reported them in this session, by hub-wide agent id.
     pub fn configs(&self) -> &Configs {
         &self.seen.configs
+    }
+
+    /// ADR-0130: how many notice hints the hub sent this session; a change says to read the notices again.
+    pub fn notice_hints(&self) -> u64 {
+        self.seen.notice_hints
+    }
+
+    /// ADR-0130 Amendment B: this person's own notices (tasks they gave that were accepted), from the start, following `more` for at most
+    /// four pages of 50 (the web window's bound).
+    pub fn personal_notices(
+        &mut self,
+    ) -> Result<Vec<agora_protocol::v1::PersonalNotice>, ErrorInfo> {
+        let mut rows: Vec<agora_protocol::v1::PersonalNotice> = Vec::new();
+        let (mut after_created_ms, mut after_notice_id) = (0, String::new());
+        for _ in 0..4 {
+            let ok = self.command_info(
+                "",
+                command_request::Command::PersonalNoticesPage(
+                    agora_protocol::v1::PersonalNoticesPage {
+                        after_created_ms,
+                        after_notice_id: after_notice_id.clone(),
+                        limit: 50,
+                    },
+                ),
+                Duration::from_secs(5),
+            )?;
+            let Some(command_ok::Result::PersonalNoticesPage(page)) = ok.result else {
+                break;
+            };
+            let more = page.more;
+            rows.extend(
+                page.notices
+                    .into_iter()
+                    .filter(|n| !n.notice_id.is_empty() && !n.project_id.is_empty()),
+            );
+            let Some(last) = rows.last().filter(|_| more) else {
+                break;
+            };
+            (after_created_ms, after_notice_id) = (last.created_ms, last.notice_id.clone());
+        }
+        Ok(rows)
+    }
+
+    /// ADR-0130: the owner's notices of `project_id`'s channel, from the start, at most four pages of 50.
+    pub fn project_notices(
+        &mut self,
+        project_id: &str,
+    ) -> Result<Vec<agora_protocol::v1::ProjectNotice>, ErrorInfo> {
+        let mut rows: Vec<agora_protocol::v1::ProjectNotice> = Vec::new();
+        let (mut after_created_ms, mut after_notice_id) = (0, String::new());
+        for _ in 0..4 {
+            let ok = self.command_info(
+                "",
+                command_request::Command::ProjectNoticesPage(
+                    agora_protocol::v1::ProjectNoticesPage {
+                        project_id: project_id.to_string(),
+                        after_created_ms,
+                        after_notice_id: after_notice_id.clone(),
+                        limit: 50,
+                    },
+                ),
+                Duration::from_secs(5),
+            )?;
+            let Some(command_ok::Result::ProjectNoticesPage(page)) = ok.result else {
+                break;
+            };
+            let more = page.more;
+            rows.extend(
+                page.notices
+                    .into_iter()
+                    .filter(|n| n.project_id == project_id && !n.notice_id.is_empty()),
+            );
+            let Some(last) = rows.last().filter(|_| more) else {
+                break;
+            };
+            (after_created_ms, after_notice_id) = (last.created_ms, last.notice_id.clone());
+        }
+        Ok(rows)
     }
 
     /// ADR-0091: the plan-limit readings this session got (the Usage panel).
@@ -3075,6 +3166,42 @@ mod same_process_tests {
             }
             .encode_to_vec(),
         }
+    }
+
+    /// ADR-0130 (M8.9): only the hub's own notice hints count; a node cannot make the window read the notices again.
+    #[test]
+    fn a_notice_hint_counts_only_from_the_hub() {
+        let mut seen = Seen {
+            snapshot_pos: Some(7),
+            ..Seen::default()
+        };
+        let from = |producer: &str, body: Body| Frame {
+            stream_id: STREAM_EVENTS,
+            kind: kinds::POSITIONED_EVENT,
+            seq: None,
+            payload: PositionedEvent {
+                pos: 8,
+                event: Some(Event {
+                    producer_id: producer.into(),
+                    body: Some(body),
+                    ..Default::default()
+                }),
+            }
+            .encode_to_vec(),
+        };
+        let project = || {
+            Body::ProjectNoticesChanged(agora_protocol::v1::ProjectNoticesChanged {
+                project_id: "p".into(),
+            })
+        };
+        seen.note(&from("mac", project()));
+        assert_eq!(seen.notice_hints, 0);
+        seen.note(&from("hub", project()));
+        seen.note(&from(
+            "hub",
+            Body::PersonalNoticesChanged(agora_protocol::v1::PersonalNoticesChanged {}),
+        ));
+        assert_eq!(seen.notice_hints, 2);
     }
 
     /// ADR-0091 (M8.9): the plan-limit readings replayed at the snapshot's position and sent since are kept for the Usage panel, each

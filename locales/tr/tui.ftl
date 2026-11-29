@@ -758,3 +758,7 @@ tui-helpers-partial = Bir makine yanıt vermedi: onun tuttukları listede yok.
 tui-helpers-keys = ↑↓ seç · x geri al · r yeniden sor · q geri
 tui-helpers-keys-empty = r yeniden sor · q geri
 tui-helpers-revoked = Geri alındı: ajan bir sonrakini yeniden soracak.
+# M8.9: accepted-task notices in the terminal client's team chat (ADR-0130).
+tui-notice-accepted = görev kabul edildi
+tui-notice-yours = Verdiğiniz bir görev
+tui-notice-unseen = Bu pencerenin henüz görmediği bir görev

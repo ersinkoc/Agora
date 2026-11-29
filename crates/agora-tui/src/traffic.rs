@@ -104,6 +104,58 @@ pub fn messages(s: &Snapshot) -> Vec<Message> {
     out
 }
 
+/// ADR-0130: an accepted task as the hub's notice says it: the project's channel (owner) or this person's own (Amendment B). No
+/// dispatcher or reviewer identity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub notice_id: String,
+    pub project_id: String,
+    pub task_id: String,
+    /// `#name`; empty for a personal notice.
+    pub channel: String,
+    pub personal: bool,
+    pub accepted_ms: u64,
+    pub created_ms: u64,
+}
+
+/// A notice as a team chat row: the board's task title (plain, one line; `None` when the snapshot has not got the task) and the
+/// project's name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoticeRow {
+    pub channel: String,
+    pub personal: bool,
+    pub title: Option<String>,
+    pub project: String,
+    pub at_ms: u64,
+}
+
+/// The most notice rows of each sort (channel, personal) the team chat shows, as the web window.
+pub const NOTICE_ROWS: usize = 5;
+
+fn notice_rows(s: &Snapshot, notices: &[Notice], personal: bool) -> Vec<NoticeRow> {
+    let mut list: Vec<&Notice> = notices.iter().filter(|n| n.personal == personal).collect();
+    list.sort_by(|a, b| {
+        b.accepted_ms
+            .cmp(&a.accepted_ms)
+            .then_with(|| b.created_ms.cmp(&a.created_ms))
+            .then_with(|| b.notice_id.cmp(&a.notice_id))
+    });
+    list.into_iter()
+        .take(NOTICE_ROWS)
+        .map(|n| NoticeRow {
+            channel: crate::board::one_line(&n.channel, 40),
+            personal,
+            title: s
+                .tasks
+                .iter()
+                .find(|t| t.project_id == n.project_id && t.task_id == n.task_id)
+                .map(|t| crate::board::one_line(&t.title, crate::board::TITLE_MAX)),
+            project: crate::board::project_label(s, &n.project_id),
+            at_ms: n.accepted_ms,
+        })
+        .collect()
+}
+
 /// What a line of the map stands for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -142,6 +194,8 @@ pub struct Traffic {
     names: Vec<(String, String)>,
     /// When this was taken (ms since the Unix epoch): what a message's age counts from.
     pub now_ms: u64,
+    /// ADR-0130: the newest channel notices, then the newest personal ones (each at most [`NOTICE_ROWS`]).
+    pub notices: Vec<NoticeRow>,
 }
 
 impl Traffic {
@@ -152,6 +206,7 @@ impl Traffic {
         rows: &[Row],
         presence: &dyn Fn(&NodeSnapshot) -> String,
         now_ms: u64,
+        notices: &[Notice],
     ) -> Self {
         let messages = messages(s);
         let name = |id: &str| -> String {
@@ -273,11 +328,14 @@ impl Traffic {
                 )
             })
             .collect();
+        let mut rows = notice_rows(s, notices, false);
+        rows.extend(notice_rows(s, notices, true));
         Traffic {
             messages,
             map,
             names,
             now_ms,
+            notices: rows,
         }
     }
 
@@ -386,6 +444,43 @@ mod tests {
     }
 
     #[test]
+    fn notices_are_the_newest_five_of_each_sort_with_the_boards_titles() {
+        use agora_protocol::v1::TaskSnapshot;
+        let s = Snapshot {
+            tasks: vec![TaskSnapshot {
+                project_id: "p".into(),
+                task_id: "t1".into(),
+                title: "Ship\x1b[2J it".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let notice = |i: u64, personal: bool, task: &str| Notice {
+            notice_id: format!("n{i}"),
+            project_id: "p".into(),
+            task_id: task.into(),
+            channel: if personal {
+                String::new()
+            } else {
+                "#build".into()
+            },
+            personal,
+            accepted_ms: i,
+            created_ms: i,
+        };
+        let mut notices: Vec<Notice> = (1..=7).map(|i| notice(i, false, "t9")).collect();
+        notices.push(notice(20, true, "t1"));
+        let tr = Traffic::of(&s, &[], &|_| String::new(), 0, &notices);
+        assert_eq!(tr.notices.len(), NOTICE_ROWS + 1);
+        assert_eq!(tr.notices[0].at_ms, 7, "newest first");
+        assert_eq!(tr.notices[0].title, None, "a task the snapshot has not got");
+        assert_eq!(tr.notices[0].channel, "#build");
+        let mine = tr.notices.last().unwrap();
+        assert!(mine.personal);
+        assert_eq!(mine.title.as_deref(), Some("Ship[2J it"));
+    }
+
+    #[test]
     fn at_most_the_newest_fifty_are_kept() {
         let s = Snapshot {
             pos: 100,
@@ -428,7 +523,7 @@ mod tests {
             request_always: false,
             approval: String::new(),
         }];
-        let tr = Traffic::of(&s, &rows, &|_| "offline".into(), 0);
+        let tr = Traffic::of(&s, &rows, &|_| "offline".into(), 0, &[]);
         let lines: Vec<String> = tr
             .map
             .iter()

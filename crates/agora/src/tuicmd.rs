@@ -2705,6 +2705,65 @@ fn connected_again(
 
 /// ADR-0106: what a new connection says of the person's role, kept in the console: the pairing answer and the picker's role (asking
 /// `PairStatus` only when [`agora_tui::role::learn`] says so), and whether the window only watches (a viewer).
+/// ADR-0130: reads the notices the team chat shows: this person's own (every role; Amendment B) and, for the owner, each Review-enabled
+/// project's channel notices. Each read replaces the rows, so the hub's expiry and eviction show here too. A refusal (a hub from before
+/// them, or not the owner) stops asking for that kind until the next link; a lost answer keeps the rows and is asked again at the next hint.
+fn read_notices(session: &mut Session, c: &mut Console) {
+    use agora_tui::traffic::Notice;
+    // A refusal is the hub's word (not the owner's, or a command it does not know); a lost or late answer is not one.
+    let refused = |e: &ErrorInfo| e.code == "auth.forbidden" || e.code.starts_with("protocol.");
+    let mut rows: Vec<Notice> = c.notices.clone();
+    if !c.notices_refused.0 {
+        match session.personal_notices() {
+            Ok(list) => {
+                rows.retain(|n| !n.personal);
+                rows.extend(list.into_iter().map(|n| Notice {
+                    notice_id: n.notice_id,
+                    project_id: n.project_id,
+                    task_id: n.task_id,
+                    channel: String::new(),
+                    personal: true,
+                    accepted_ms: n.accepted_ms,
+                    created_ms: n.created_ms,
+                }));
+            }
+            Err(e) => c.notices_refused.0 |= refused(&e),
+        }
+    }
+    let owner = session.person_role() == agora_protocol::v1::PersonRole::Owner;
+    if owner && !c.notices_refused.1 {
+        let projects = c
+            .snapshot
+            .as_ref()
+            .map(|s| s.review_enabled_project_ids.clone())
+            .unwrap_or_default();
+        rows.retain(|n| n.personal || projects.contains(&n.project_id));
+        for project in projects {
+            match session.project_notices(&project) {
+                Ok(list) => {
+                    rows.retain(|n| n.personal || n.project_id != project);
+                    rows.extend(list.into_iter().map(|n| Notice {
+                        notice_id: n.notice_id,
+                        project_id: n.project_id,
+                        task_id: n.task_id,
+                        channel: n.channel,
+                        personal: false,
+                        accepted_ms: n.accepted_ms,
+                        created_ms: n.created_ms,
+                    }));
+                }
+                Err(e) => {
+                    if refused(&e) {
+                        c.notices_refused.1 = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    c.notices = rows;
+}
+
 fn connected_role(session: &mut Session, c: &mut Console) {
     if let Some((owner, role)) = agora_tui::role::learn_on(session, c.pair.owner, c.role) {
         if owner != c.pair.owner {
@@ -2840,6 +2899,11 @@ struct Console {
     give_lacking: agora_tui::board::Lacking,
     /// ADR-0091: the plan-limit readings the session got, as of the last snapshot (the Usage panel, M8.9).
     quotas: Vec<agora_protocol::v1::AgentQuotaObserved>,
+    /// ADR-0130: the accepted-task notices the team chat shows (the owner's channel notices and this person's own), the hint count
+    /// they were read at (`None`: read them when the team chat is on screen), and the kinds a hub refused (asked no more this link).
+    notices: Vec<agora_tui::traffic::Notice>,
+    notices_read: Option<u64>,
+    notices_refused: (bool, bool),
     /// ADR-0113: the theme in use and how its file looked when it was last read.
     theme: ThemeUse,
     /// ADR-0068: the arrangement in use as last written to `tui-layout.json`, so it is written again only when it changed.
@@ -3141,6 +3205,9 @@ impl Console {
             typing_taken: std::collections::HashMap::new(),
             give_lacking: agora_tui::board::Lacking::default(),
             quotas: Vec::new(),
+            notices: Vec::new(),
+            notices_read: None,
+            notices_refused: (false, false),
             theme: ThemeUse::default(),
             layout_saved: String::new(),
             layout_file: None,
@@ -3345,6 +3412,10 @@ fn console(
     // that says the role in its `Welcome` is asked only for the owner, whose pairing may be switched off; a member's or viewer's
     // console asks nothing, so it leaves no refused row in the owner's Activity. An older hub is asked as before (#1099).
     connected_role(session, c);
+    // ADR-0130: a new link reads the notices again (the snapshot carries none) and asks a hub that refused them once more.
+    c.notices.clear();
+    c.notices_read = None;
+    c.notices_refused = (false, false);
     let mut pair_seen = c.pair.shown().len();
     loop {
         // Watching a terminal: wake often, so typing echoes and output looks live; with a frame waiting to be drawn, wake when it may
@@ -3402,6 +3473,16 @@ fn console(
                 std::thread::sleep(Duration::from_secs(2));
                 return Next::Reconnect;
             }
+        }
+        // ADR-0130: the team chat's notices, read while it is on screen, again after each hint the hub sends.
+        if c.snapshot.is_some()
+            && c.app
+                .shows(|d| d == agora_tui::layout::view::Draws::Messages)
+            && c.notices_read != Some(session.notice_hints())
+        {
+            c.notices_read = Some(session.notice_hints());
+            read_notices(session, c);
+            redraw = true;
         }
         // ADR-0113: an edited theme file shows at once.
         let (changed, theme_notice) = reload_theme(say, c);
@@ -4366,6 +4447,7 @@ fn draw_console(
             s,
             rows,
             &c.quotas,
+            &c.notices,
             &|d| c.app.shows(|x| x == d),
             now_ms(),
             &text,

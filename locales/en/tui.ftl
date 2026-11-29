@@ -816,3 +816,7 @@ tui-helpers-partial = A machine did not answer: what it keeps is not listed.
 tui-helpers-keys = ↑↓ choose · x take it back · r ask again · q back
 tui-helpers-keys-empty = r ask again · q back
 tui-helpers-revoked = Taken back: the agent asks again for the next one.
+# M8.9: accepted-task notices in the terminal client's team chat (ADR-0130).
+tui-notice-accepted = task accepted
+tui-notice-yours = A task you gave
+tui-notice-unseen = A task this window has not seen yet

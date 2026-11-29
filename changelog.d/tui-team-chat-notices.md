@@ -1,0 +1,1 @@
+- The terminal client's team chat shows accepted-task notices among the messages: the owner's channel notices and the tasks you gave.
