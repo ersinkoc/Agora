@@ -6,13 +6,14 @@
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/screenshots-panels.mjs [--check-only]
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-const web = new URL('../apps/web', import.meta.url).pathname;
-const out = new URL('../docs/ux/screens', import.meta.url).pathname;
+import { fileURLToPath, pathToFileURL } from 'node:url';
+const web = fileURLToPath(new URL('../apps/web', import.meta.url));
+const out = fileURLToPath(new URL('../docs/ux/screens', import.meta.url));
 const checkOnly = process.argv.includes('--check-only');
 const requireWeb = createRequire(join(web, 'package.json'));
-const { createServer } = await import(requireWeb.resolve('vite'));
-const react = (await import(requireWeb.resolve('@vitejs/plugin-react'))).default;
-const tailwind = (await import(requireWeb.resolve('@tailwindcss/vite'))).default;
+const { createServer } = await import(pathToFileURL(requireWeb.resolve('vite')).href);
+const react = (await import(pathToFileURL(requireWeb.resolve('@vitejs/plugin-react')).href)).default;
+const tailwind = (await import(pathToFileURL(requireWeb.resolve('@tailwindcss/vite')).href)).default;
 const { chromium } = createRequire(join(process.env.PW_DIR, 'x.js'))('playwright-core');
 const long = 'Fine. While you are there: the expiry check compares against SystemTime::now() inside is_expired, which makes it impossible to test deterministically, so I would pass the clock in. Also the token lifetime is hardcoded as 3600 seconds in issue(), but the spec we agreed on in the planning thread says fifteen minutes for access tokens and seven days for refresh tokens, and the refresh path in src/refresh.rs does not exist yet. I can write the refresh path once you push, and I will add the tests for the expired-token and wrong-signature cases, plus a regression test for the clock skew bug from last week (tokens issued on the build server were rejected by the laptop because its clock ran 40 seconds behind).';
 const prompt = 'Write unit tests for src/auth.rs.\n\nCover these cases:\n1. A token exactly at its expiry is still valid.\n2. A token one second past its expiry is refused.\n3. A token whose signature was made with another key is refused, and the error says which check failed.\n4. A token issued with a clock 40 seconds ahead is accepted within the skew window.\n\nDo not change anything under src/ except tests; if a case cannot be tested without changing the code, write it down in the task board instead of changing the code. Run the tests with cargo test -p login auth:: and report the output.';

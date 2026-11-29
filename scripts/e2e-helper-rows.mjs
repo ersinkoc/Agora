@@ -15,13 +15,14 @@
 // Runs the web app's own Vite dev server on a free port with a page of its own made in memory (no files are added to apps/web).
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const root = new URL('..', import.meta.url).pathname;
+const root = fileURLToPath(new URL('..', import.meta.url));
 const web = join(root, 'apps/web');
 const requireWeb = createRequire(join(web, 'package.json'));
-const { createServer } = await import(requireWeb.resolve('vite'));
-const react = (await import(requireWeb.resolve('@vitejs/plugin-react'))).default;
-const tailwind = (await import(requireWeb.resolve('@tailwindcss/vite'))).default;
+const { createServer } = await import(pathToFileURL(requireWeb.resolve('vite')).href);
+const react = (await import(pathToFileURL(requireWeb.resolve('@vitejs/plugin-react')).href)).default;
+const tailwind = (await import(pathToFileURL(requireWeb.resolve('@tailwindcss/vite')).href)).default;
 const { chromium } = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
 const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
 const shots = process.env.AGORA_SCREENSHOTS ? resolve(root, process.env.AGORA_SCREENSHOTS) : '';

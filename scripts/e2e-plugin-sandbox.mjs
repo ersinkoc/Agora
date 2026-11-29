@@ -28,8 +28,9 @@ import net from 'node:net';
 import { extname, join } from 'node:path';
 import { hubHeaders, APP_CSP, PLUGIN_FRAME_CSP } from './hub-headers.mjs';
 import { pack } from './pack-plugin.mjs';
+import { fileURLToPath } from 'node:url';
 
-const root = new URL('..', import.meta.url).pathname;
+const root = fileURLToPath(new URL('..', import.meta.url));
 const dist = join(root, 'apps/web/dist');
 // `--engine chromium` (the default) or `--engine webkit`, the engine of the desktop app's webview on macOS and Linux.
 const engineArg = process.argv.indexOf('--engine');

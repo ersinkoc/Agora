@@ -13,15 +13,16 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { hubHeaders } from './hub-headers.mjs';
 import { pack } from './pack-plugin.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const root = new URL('..', import.meta.url).pathname;
+const root = fileURLToPath(new URL('..', import.meta.url));
 const dist = join(root, 'apps/web/dist');
 const visual = join(root, 'apps/web/visual');
 const update = process.argv.includes('--update');
 const tolerance = Number(process.env.VISUAL_TOLERANCE ?? 0.0005); // share of pixels allowed to differ
 const web = createRequire(join(root, 'apps/web/package.json'));
 const { PNG } = web('pngjs');
-const pixelmatch = (await import(web.resolve('pixelmatch'))).default;
+const pixelmatch = (await import(pathToFileURL(web.resolve('pixelmatch')).href)).default;
 const { chromium } = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
 const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.svg': 'image/svg+xml' };

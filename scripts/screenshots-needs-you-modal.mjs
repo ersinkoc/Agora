@@ -5,8 +5,9 @@
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/screenshots-needs-you-modal.mjs http://127.0.0.1:5199/ [outdir]
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 const base = process.argv[2] ?? 'http://127.0.0.1:5199/';
-const out = process.argv[3] ?? new URL('../docs/screenshots/needs-you-modal', import.meta.url).pathname;
+const out = process.argv[3] ?? fileURLToPath(new URL('../docs/screenshots/needs-you-modal', import.meta.url));
 const review = process.env.REVIEW === '1';
 const { chromium } = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
 const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;

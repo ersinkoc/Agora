@@ -5,8 +5,9 @@ import { createServer } from 'node:http';
 import { readFileSync, mkdirSync, existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { extname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const dist = new URL('../apps/web/dist/', import.meta.url).pathname;
+const dist = fileURLToPath(new URL('../apps/web/dist/', import.meta.url));
 const out = process.argv[2] ?? 'screenshots';
 const { chromium } = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
 const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
