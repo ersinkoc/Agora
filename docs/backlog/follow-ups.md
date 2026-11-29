@@ -13,9 +13,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   copies already did (ADR-0103's both-ends rule, applied to the hub's keys the way leases were). The maintainer may still narrow it:
   `HandoffCreated.summary` is shared-board task text, and a member otherwise sees no board (`TaskChanged` stays hidden).
 
-- The preview gate caps live entry tickets and tokens at 256 each, over the whole hub (audit F239): one signed-in person who opens
-  many previews can use them all up for everyone until they expire. Add a per-person cap (for example 32) below the global one.
-
 - `project_notice::prune` and `prune_hub` read the notices and delete the old ones in separate store calls, not one write
   transaction (audit F238). The audit's transactional rewrite was made on the code from before personal notices (ADR-0130) and
   would have dropped them from the hub-wide limit, so it was not carried over; redo it on the current `prune`/`prune_hub`.

@@ -555,12 +555,19 @@ fn same(a: &str, b: &str) -> bool {
 
 const MAX_TICKETS: usize = 256;
 const MAX_TOKENS: usize = 256;
+/// Per person, below the hub's caps, so one person opening many previews cannot use them up for everyone (audit F239 follow-up). A
+/// ticket past it is refused (it lives a minute); a token past it replaces that person's own token that ends soonest (tokens live
+/// hours, and a refusal would shut the person out of previews until one ran out).
+const MAX_TICKETS_PER_PERSON: usize = 32;
+const MAX_TOKENS_PER_PERSON: usize = 32;
 
 impl Gate {
     /// A ticket for `user`, asked from `session`, to enter the forward on `port`: single use, [`TICKET_MS`].
     pub fn ticket(&mut self, port: u16, user: &str, session: &str, now_ms: u64) -> Option<String> {
         self.tickets.retain(|_, g| g.until > now_ms);
-        if self.tickets.len() >= MAX_TICKETS {
+        if self.tickets.len() >= MAX_TICKETS
+            || self.tickets.values().filter(|g| g.user == user).count() >= MAX_TICKETS_PER_PERSON
+        {
             return None;
         }
         let t = random_hex()?;
@@ -590,6 +597,21 @@ impl Gate {
             return None;
         }
         self.tokens.retain(|_, t| t.until > now_ms);
+        let own: Vec<(&String, u64)> = self
+            .tokens
+            .iter()
+            .filter(|(_, t)| t.user == g.user)
+            .map(|(k, t)| (k, t.until))
+            .collect();
+        if own.len() >= MAX_TOKENS_PER_PERSON {
+            if let Some(oldest) = own
+                .iter()
+                .min_by_key(|(_, until)| *until)
+                .map(|(k, _)| (*k).clone())
+            {
+                self.tokens.remove(&oldest);
+            }
+        }
         if self.tokens.len() >= MAX_TOKENS {
             return None;
         }
@@ -930,6 +952,43 @@ Set-Cookie: late=1; Expires=Sun, 06 Nov 2094 08:49:37 GMT\r\nSet-Cookie: =namele
         assert!(!post("Origin: https://hub.example:7451\r\n"));
         assert!(!post("Origin: http://hub.example:7450\r\n"));
         assert!(!post("Origin: null\r\n"));
+    }
+
+    /// Audit F239 follow-up: one person's tickets stop at their own cap while another person still gets one; at their token cap the
+    /// person's own soonest-ending token gives way, never another person's.
+    #[test]
+    fn one_person_cannot_use_up_the_hubs_preview_tickets_and_tokens() {
+        let mut g = Gate::default();
+        let mut held = Vec::new();
+        for _ in 0..MAX_TICKETS_PER_PERSON {
+            held.push(g.ticket(7450, "ada", "s1", 1_000).unwrap());
+        }
+        assert_eq!(g.ticket(7450, "ada", "s1", 1_000), None, "ada's own cap");
+        assert!(
+            g.ticket(7450, "bo", "s2", 1_000).is_some(),
+            "bo still gets one"
+        );
+        // Tokens: bo holds one; ada fills her cap, then one more replaces her soonest-ending token.
+        let bo_ticket = g.ticket(7450, "bo", "s2", 1_000).unwrap();
+        let bo = g.enter(&bo_ticket, 7450, 1_001, u64::MAX).unwrap();
+        let mut tokens = Vec::new();
+        for (i, t) in held.iter().enumerate() {
+            tokens.push(g.enter(t, 7450, 1_001, 100_000 + i as u64).unwrap());
+        }
+        let more = g.ticket(7450, "ada", "s1", 1_002).unwrap();
+        let newest = g.enter(&more, 7450, 1_003, u64::MAX).unwrap();
+        assert_eq!(
+            g.check(&tokens[0], 7450, 1_004),
+            None,
+            "her soonest-ending token gave way"
+        );
+        assert!(g.check(&tokens[1], 7450, 1_004).is_some());
+        assert!(g.check(&newest, 7450, 1_004).is_some());
+        assert_eq!(
+            g.check(&bo, 7450, 1_004),
+            Some(("bo", "s2")),
+            "never another person's"
+        );
     }
 
     #[test]
