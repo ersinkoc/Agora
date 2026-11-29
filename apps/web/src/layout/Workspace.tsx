@@ -180,7 +180,10 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
       e.preventDefault();
       const next = ids[i + 1] ?? ids[i - 1];
       dispatch({ type: 'close', pane: ids[i] as string });
-      if (next) { dispatch({ type: 'activate', pane: next }); requestAnimationFrame(() => document.getElementById(`tab-${next}`)?.focus()); }
+      if (next) {
+        dispatch({ type: 'activate', pane: next });
+        requestAnimationFrame(() => (ids.length > 2 ? document.getElementById(`tab-${next}`) : document.getElementById(`pane-${next}`))?.focus());
+      }
       return;
     } else return;
     e.preventDefault();
@@ -350,7 +353,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     const a = agentFor(p);
     const name = label(p);
     return (
-      <div key={p.id} id={`pane-${p.id}`} style={bodyBox(f.rect)} className="flex min-h-0 min-w-0 flex-col bg-surface-0"
+      <div key={p.id} id={`pane-${p.id}`} tabIndex={-1} style={bodyBox(f.rect)} className="flex min-h-0 min-w-0 flex-col bg-surface-0 outline-none"
         {...(f.tabs ? { role: 'tabpanel', 'aria-labelledby': `tab-${p.id}` } : { role: 'region', 'aria-label': t('layout-pane', { name }) })}
         data-pane={p.id} data-agent={a?.id} onPointerDownCapture={() => dispatch({ type: 'focus', pane: p.id })} onFocusCapture={() => dispatch({ type: 'focus', pane: p.id })}>
         {content(p)}

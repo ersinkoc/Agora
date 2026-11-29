@@ -456,7 +456,10 @@ export function DevicePage({ device, onBack, onTheme, section, onAddPasskey, pas
     setConfirming(undefined);
     if (!d || !onRemove) return;
     setRemoving({ id: d.id });
-    void onRemove(d.id).then((ok) => setRemoving(ok ? undefined : { id: d.id, failed: true }));
+    void onRemove(d.id).then(
+      (ok) => setRemoving(ok ? undefined : { id: d.id, failed: true }),
+      () => setRemoving({ id: d.id, failed: true }),
+    );
   };
   return (
     <PageFrame wide title={t('settings-title')} onBack={onBack} plainTitle>

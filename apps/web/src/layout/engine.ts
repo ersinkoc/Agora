@@ -273,7 +273,7 @@ function step(ws: Workspace, action: Action): Workspace {
     case 'open': {
       // Already shown somewhere: bring it to the front there.
       const shown = panesOf(root).find((p) => bindOf(p) === action.agent);
-      if (shown) return action.background ? ws : step(ws, { type: 'activate', pane: shown.id });
+      if (shown) return action.background ? ws : { ...step(ws, { type: 'activate', pane: shown.id }), ...(ws.zoom && ws.zoom !== shown.id ? { zoom: undefined } : {}) };
       const panes = panesOf(root);
       const target = panes.find((p) => p.id === ws.focus) ?? panes[0];
       if (!target) return ws;

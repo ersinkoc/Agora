@@ -1,0 +1,1 @@
+- Shared MCP server URLs now refuse malformed bracketed hosts instead of signing an unusable HTTPS address (ADR-0122).

@@ -59,7 +59,8 @@ export function FileManager({ files, rootName, onTerminal, terminalWhy }: {
   const noteTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // The retry timers of a listing that failed: all cleared when the manager goes away, and the answers still in flight are dropped.
   const retries = useRef(new Set<ReturnType<typeof setTimeout>>());
-  useEffect(() => () => { if (noteTimer.current) clearTimeout(noteTimer.current); generation.current++; for (const r of retries.current) clearTimeout(r); retries.current.clear(); }, []);
+  const clearRetries = () => { for (const r of retries.current) clearTimeout(r); retries.current.clear(); };
+  useEffect(() => () => { if (noteTimer.current) clearTimeout(noteTimer.current); generation.current++; clearRetries(); }, []);
   const say = (key: string) => { setNote(key); if (noteTimer.current) clearTimeout(noteTimer.current); noteTimer.current = setTimeout(() => setNote(undefined), 2500); };
 
   // A folder that cannot be listed is tried twice more, a little later each time; then it says so, with a way to try again.
@@ -69,14 +70,13 @@ export function FileManager({ files, rootName, onTerminal, terminalWhy }: {
     setListings((l) => { const v = l.get(path); return v === undefined || v === 'failed' ? new Map(l).set(path, 'loading') : l; });
     const attempt = (n: number) => files.list(path).then(
       (items) => put(items),
-      () => { if (gen !== generation.current) return; if (n < 2) { const id = setTimeout(() => { retries.current.delete(id); attempt(n + 1); }, 1000 * (n + 1)); retries.current.add(id); } else put('failed'); },
+      () => { if (gen !== generation.current) return; if (n < 2) { const id = setTimeout(() => { retries.current.delete(id); if (gen === generation.current) attempt(n + 1); }, 1000 * (n + 1)); retries.current.add(id); } else put('failed'); },
     );
     attempt(0);
   }, [files]);
   useEffect(() => {
     generation.current++;
-    for (const r of retries.current) clearTimeout(r);
-    retries.current.clear();
+    clearRetries();
     setDir('');
     setListings(new Map());
     setExpanded(new Set(['']));
@@ -86,7 +86,7 @@ export function FileManager({ files, rootName, onTerminal, terminalWhy }: {
     setContent('loading');
   }, [files]);
   useEffect(() => { if (!listings.has(dir)) list(dir); }, [dir, listings, list]);
-  const refresh = () => { generation.current++; setListings(new Map()); };
+  const refresh = () => { generation.current++; clearRetries(); setListings(new Map()); };
 
   const listing = listings.get(dir);
   const entries = useMemo(() => (Array.isArray(listing) ? filterEntries(sortEntries(listing, sort), query) : []), [listing, sort, query]);
@@ -304,7 +304,7 @@ export function FileManager({ files, rootName, onTerminal, terminalWhy }: {
             </div>
             <div ref={scroller} className="min-h-0 flex-1 overflow-auto" onScroll={(e) => { const top = e.currentTarget.scrollTop; setView((v) => (Math.abs(v.top - top) < 1 ? v : { ...v, top })); }}>
               {listing === undefined || listing === 'loading' ? <div className="grid gap-1.5 p-3" aria-hidden>{[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-4" />)}</div>
-                : listing === 'failed' ? <p role="alert" className="m-0 flex items-center gap-2 p-4 text-danger">{t('files-failed')}<button type="button" className="button" onClick={() => { generation.current++; setListings((l) => { const n = new Map(l); n.delete(dir); return n; }); }}>{t('changes-retry')}</button></p>
+                : listing === 'failed' ? <p role="alert" className="m-0 flex items-center gap-2 p-4 text-danger">{t('files-failed')}<button type="button" className="button" onClick={() => { generation.current++; clearRetries(); setListings((l) => { const n = new Map(l); n.delete(dir); return n; }); }}>{t('changes-retry')}</button></p>
                 : listing.length === 0 ? <p className="muted m-0 p-4">{t('fm-empty')}</p>
                 : entries.length === 0 ? <p className="muted m-0 p-4">{t('files-no-match')}</p>
                 : <div className="relative" style={{ height: entries.length * ROW }}>{rowIndexes(first, last, focusIndex).map((i) => {

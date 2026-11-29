@@ -86,7 +86,17 @@ impl Parser {
 
     /// No byte came for a while: what is left is keys as typed (a lone ESC is Esc; `ESC [` is Alt-[).
     pub fn flush(&mut self) -> Vec<Event> {
-        if self.paste.is_some() || self.buf.is_empty() {
+        if let Some(mut p) = self.paste.take() {
+            if !self.buf.is_empty() {
+                p.append(&mut self.buf);
+            }
+            return if p.is_empty() {
+                Vec::new()
+            } else {
+                vec![Event::Paste(String::from_utf8_lossy(&p).into_owned())]
+            };
+        }
+        if self.buf.is_empty() {
             return Vec::new();
         }
         let rest = std::mem::take(&mut self.buf);

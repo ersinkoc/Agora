@@ -542,12 +542,11 @@ impl<'a> Enrollment<'a> {
         self.revoke_superseded_where(None, now_ms)
     }
 
-    fn revoke_superseded_where(
-        &self,
+    fn revoke_superseded_in(
+        conn: &rusqlite::Connection,
         node_id: Option<&str>,
         now_ms: u64,
     ) -> Result<usize, EnrollError> {
-        let conn = self.store.lock()?;
         let n = conn.execute(
             "UPDATE devices SET revoked_ms = ?1 WHERE revoked_ms IS NULL AND (?3 IS NULL OR node_id = ?3) AND EXISTS (
                  SELECT 1 FROM devices n WHERE n.node_id = devices.node_id AND n.enrolled_ms > devices.enrolled_ms
@@ -555,6 +554,15 @@ impl<'a> Enrollment<'a> {
             params![to_i64(now_ms), to_i64(SUPERSEDED_GRACE_MS), node_id],
         )?;
         Ok(n)
+    }
+
+    fn revoke_superseded_where(
+        &self,
+        node_id: Option<&str>,
+        now_ms: u64,
+    ) -> Result<usize, EnrollError> {
+        let conn = self.store.lock()?;
+        Self::revoke_superseded_in(&conn, node_id, now_ms)
     }
 
     /// Notes that a machine connected with this certificate (the first time only), then applies the superseded-certificate revocation
@@ -565,14 +573,14 @@ impl<'a> Enrollment<'a> {
         serial_hex: &str,
         now_ms: u64,
     ) -> Result<(), EnrollError> {
-        {
-            let conn = self.store.lock()?;
-            conn.execute(
-                "UPDATE devices SET first_seen_ms = ?2 WHERE serial = ?1 AND node_id = ?3 AND first_seen_ms IS NULL",
-                params![serial_hex, to_i64(now_ms), node_id],
-            )?;
-        }
-        self.revoke_superseded_where(Some(node_id), now_ms)?;
+        let mut conn = self.store.lock()?;
+        let tx = crate::store::write_tx(&mut conn)?;
+        tx.execute(
+            "UPDATE devices SET first_seen_ms = ?2 WHERE serial = ?1 AND node_id = ?3 AND first_seen_ms IS NULL",
+            params![serial_hex, to_i64(now_ms), node_id],
+        )?;
+        Self::revoke_superseded_in(&tx, Some(node_id), now_ms)?;
+        tx.commit()?;
         Ok(())
     }
 

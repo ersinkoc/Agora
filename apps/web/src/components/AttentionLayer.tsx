@@ -83,6 +83,7 @@ export function AttentionLayer({ items, stale = false, phone = false, onResolve,
 
   // The tab title and the app badge carry the count whatever the choice: they are the quietest way and they are never taken away.
   const baseTitle = useRef(document.title);
+  useEffect(() => () => { document.title = baseTitle.current; }, []);
   useEffect(() => {
     document.title = titleWithCount(baseTitle.current, items.length);
     try { const nav = navigator as Navigator & { setAppBadge?: (n?: number) => Promise<void>; clearAppBadge?: () => Promise<void> }; void (items.length > 0 ? nav.setAppBadge?.(items.length) : nav.clearAppBadge?.())?.catch(() => {}); } catch { /* no badge here */ }

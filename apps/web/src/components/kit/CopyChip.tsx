@@ -10,6 +10,7 @@ export function CopyChip({ text, label }: { text: string; label?: string }) {
   const code = useRef<HTMLElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => { clearTimeout(timer.current); setState(undefined); }, [text]);
   const select = () => {
     const el = code.current;
     const sel = typeof window !== 'undefined' ? window.getSelection() : null;

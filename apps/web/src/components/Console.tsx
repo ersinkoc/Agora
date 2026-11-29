@@ -297,15 +297,18 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   // Removing closed agents from the list: for every client when the hub can forget them. A hub that does not know the command can only
   // hide them here; any other refusal (permission, the agent running again) is shown with its reason and nothing is hidden.
   const [forgetError, setForgetError] = useState<string | undefined>();
+  const forgetGen = useRef(0);
+  useEffect(() => { forgetGen.current++; setForgetError(undefined); }, [onForget]);
   const removeClosed = (ids: string[]) => {
     if (!onForget) { dismiss(ids); return; }
+    const gen = forgetGen.current;
     setForgetError(undefined);
     for (const id of ids) {
       void onForget(id).then((code) => {
-        if (!code) return;
+        if (forgetGen.current !== gen || !code) return;
         if (code === 'protocol.invalid_message' || code === 'protocol.capability_missing') dismiss([id]);
         else setForgetError(code);
-      }, () => setForgetError('hub.unreachable'));
+      }, () => { if (forgetGen.current === gen) setForgetError('hub.unreachable'); });
     }
   };
 

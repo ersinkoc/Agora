@@ -318,10 +318,13 @@ pub fn login(
     UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, &key)
         .verify(&signed, signature)
         .map_err(|_| PasskeyError::Refused)?;
-    store.lock()?.execute(
-        "UPDATE passkeys SET sign_count = ?2 WHERE id = ?1",
+    let updated = store.lock()?.execute(
+        "UPDATE passkeys SET sign_count = ?2 WHERE id = ?1 AND ((?2 = 0 AND sign_count = 0) OR sign_count < ?2)",
         params![id, new_count],
     )?;
+    if updated != 1 {
+        return Err(PasskeyError::Refused);
+    }
     // Whose passkey it is: the session that follows is that person's (None: the owner's).
     Ok(user)
 }

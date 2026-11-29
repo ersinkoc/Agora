@@ -950,22 +950,47 @@ pub fn entries(store: &SqliteStore) -> Result<Vec<Entry>, StoreError> {
 /// `PluginCatalogList`: the catalog's plugins, without their archives; `on: false` and nothing else while it is off. With no key
 /// pinned, or a key pinned since the last update, it is on with no entry.
 pub fn list(store: &SqliteStore) -> Result<v1::PluginCatalogListResult, StoreError> {
-    if !is_on(store)? {
+    let conn = store.lock()?;
+    let tx = conn.unchecked_transaction()?;
+    let on = setting_in(&tx, SWITCH_SETTING)?.as_deref() == Some(b"on".as_slice());
+    if !on {
         return Ok(v1::PluginCatalogListResult::default());
     }
-    let entries = entries(store)?;
-    let updated_at_ms = if bound(store)?.is_some() {
-        setting_u64(store, UPDATED_SETTING)?
-    } else {
-        0
+    let pinned = setting_in(&tx, KEY_SETTING)?
+        .and_then(|v| String::from_utf8(v).ok())
+        .and_then(|t| PublicKey::parse(&t).ok());
+    let verified = pinned.is_some_and(|k| {
+        setting_in(&tx, VERIFIED_KEY_SETTING)
+            .ok()
+            .flatten()
+            .and_then(|v| String::from_utf8(v).ok())
+            .as_deref()
+            == Some(k.line().as_str())
+    });
+    if !verified {
+        return Ok(v1::PluginCatalogListResult {
+            on: true,
+            entries: Vec::new(),
+            updated_at_ms: 0,
+        });
+    }
+    let entries = {
+        let mut stmt = tx.prepare(&format!(
+            "SELECT {COLUMNS} FROM plugin_catalog ORDER BY name, id"
+        ))?;
+        let rows = stmt.query_map([], entry_of)?;
+        rows.collect::<Result<Vec<_>, _>>()?
     };
+    let updated_at_ms = setting_in(&tx, UPDATED_SETTING)?
+        .and_then(|v| String::from_utf8(v).ok())
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
     // ADR-0120: the kept screenshots' alt texts, by plugin, in order.
     let mut alts: std::collections::BTreeMap<String, Vec<String>> =
         std::collections::BTreeMap::new();
     if !entries.is_empty() {
-        let conn = store.lock()?;
         let mut stmt =
-            conn.prepare("SELECT id, alt FROM plugin_catalog_screenshot ORDER BY id, n")?;
+            tx.prepare("SELECT id, alt FROM plugin_catalog_screenshot ORDER BY id, n")?;
         let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
         for row in rows {
             let (id, alt) = row?;

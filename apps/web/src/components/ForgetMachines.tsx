@@ -41,10 +41,13 @@ export function ForgetMachines({ machines, now, cleanup, onForget, onClose }: {
   const one = !cleanup && machines.length === 1 ? machines[0] : undefined;
   const title = one ? t('forget-machine-title', { name: isolated(one.name) }) : t('forget-machines-title', { count: machines.length });
   return (
-    <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
+    <Dialog.Root open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
         <Dialog.Content role="alertdialog" aria-describedby="forget-machines-explain"
+          onEscapeKeyDown={(e) => { if (busy) e.preventDefault(); }}
+          onPointerDownOutside={(e) => { if (busy) e.preventDefault(); }}
+          onInteractOutside={(e) => { if (busy) e.preventDefault(); }}
           onOpenAutoFocus={(e) => { e.preventDefault(); (e.currentTarget as HTMLElement).querySelector<HTMLElement>('[data-keep]')?.focus(); }}
           className="kit-dialog fixed left-1/2 top-1/2 z-50 w-[min(30rem,calc(100vw-2rem))] max-h-[calc(100vh-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-auto">
           <div className="flex items-start gap-3">
@@ -81,7 +84,7 @@ export function ForgetMachines({ machines, now, cleanup, onForget, onClose }: {
             </span>
           </label>
           <div className="flex flex-wrap justify-end gap-2">
-            <Button data-keep onClick={onClose}>{t('forget-machines-cancel')}</Button>
+            <Button data-keep disabled={busy} onClick={onClose}>{t('forget-machines-cancel')}</Button>
             <Button variant="danger" disabled={busy || chosen.size === 0} onClick={forget}>
               {one ? t('forget-machine-confirm-one', { name: isolated(one.name) }) : t('forget-machines-confirm', { count: chosen.size })}
             </Button>

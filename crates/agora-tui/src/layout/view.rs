@@ -111,7 +111,7 @@ fn place_node(node: &Node, area: Rect, out: &mut Placement) {
                 ..area
             },
             Rect {
-                y: area.y + area.height.min(1),
+                y: area.y.saturating_add(area.height.min(1)),
                 height: area.height.saturating_sub(1),
                 ..area
             },
@@ -154,7 +154,7 @@ fn place_node(node: &Node, area: Rect, out: &mut Placement) {
                             width: 1,
                             ..area
                         });
-                        x += 1;
+                        x = x.saturating_add(1);
                     }
                     place_node(
                         c,
@@ -165,7 +165,7 @@ fn place_node(node: &Node, area: Rect, out: &mut Placement) {
                         },
                         out,
                     );
-                    x += w;
+                    x = x.saturating_add(w);
                 }
             }
             Direction::Column => {
@@ -181,7 +181,7 @@ fn place_node(node: &Node, area: Rect, out: &mut Placement) {
                         },
                         out,
                     );
-                    y += h;
+                    y = y.saturating_add(h);
                 }
             }
         },

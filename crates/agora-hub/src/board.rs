@@ -179,9 +179,9 @@ fn stored_review(value: &Value) -> Option<ReviewReport> {
     })
 }
 
-/// Whether a board tool can change the board (everything but reading the task list).
+/// Whether a board tool can change the board. `task_list` also repairs stale assignments and expires leases.
 pub fn changes_board(tool: &str) -> bool {
-    BOARD_TOOLS.contains(&tool) && tool != "task_list"
+    BOARD_TOOLS.contains(&tool)
 }
 
 #[derive(Default)]

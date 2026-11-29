@@ -320,12 +320,20 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
   const canStop = !!actions.cancelTurn && rich && working;
   const stopTurn = async (dropQueue: boolean) => {
     if (!actions.cancelTurn) return;
+    // An answer for an agent no longer shown (`sendGen` moves with it) changes nothing here; a rejection reads as a failed stop.
+    const gen = sendGen.current;
     setStopping('busy');
     setStopFailed(undefined);
-    const r = await actions.cancelTurn(agent.id, dropQueue);
-    setStopping(undefined);
-    if (r !== true) setStopFailed(refusalKey(typeof r === 'string' ? r : '') ?? 'turn-stop-failed');
-    if (r === true) setDropAsk(false);
+    try {
+      const r = await actions.cancelTurn(agent.id, dropQueue);
+      if (sendGen.current !== gen) return;
+      if (r !== true) setStopFailed(refusalKey(typeof r === 'string' ? r : '') ?? 'turn-stop-failed');
+      if (r === true) setDropAsk(false);
+    } catch {
+      if (sendGen.current === gen) setStopFailed('turn-stop-failed');
+    } finally {
+      if (sendGen.current === gen) setStopping(undefined);
+    }
   };
 
   // The "/" menu: open while the first word starts with "/" and the agent offers commands that fit; never in a closed agent.

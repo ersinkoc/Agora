@@ -1,0 +1,1 @@
+- A member now sees a shared-board handoff or message written by the hub when both agents are in a project they can see.

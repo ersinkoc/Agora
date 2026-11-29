@@ -31,6 +31,14 @@ export function useGrantFlow(deps: GrantDeps) {
   const latest = useRef(deps);
   latest.current = deps;
   useEffect(() => { live.current = question?.id; }, [question?.id]);
+  useEffect(() => {
+    if (!deps.command) {
+      live.current = undefined;
+      open.current = false;
+      busy.current = false;
+      setQuestion(undefined);
+    }
+  }, [deps.command]);
 
   /** A machine refused a command until the owner allows it: ask, unless another question is open. */
   const request = useCallback((node: string, body: CommandBody) => {

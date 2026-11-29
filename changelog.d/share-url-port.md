@@ -1,0 +1,1 @@
+- A shared remote MCP server URL with a missing, non-numeric or out-of-range port is refused when published.

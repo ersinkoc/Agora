@@ -1,5 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { CommitItem } from '../net/history';
@@ -8,12 +8,14 @@ import { visible } from '../net/hidden';
 // The commits already made in one agent's workspace, newest first. Subjects and names are text a person or model wrote: plain text only.
 export function HistoryDialog({ agent, load, onClose }: { agent: AgentTileModel; load: (a: AgentTileModel) => Promise<CommitItem[]>; onClose: () => void }) {
   const [commits, setCommits] = useState<CommitItem[] | 'loading' | 'failed'>('loading');
+  const agentRef = useRef(agent);
+  agentRef.current = agent;
   useEffect(() => {
     let live = true;
     setCommits('loading');
-    load(agent).then((c) => { if (live) setCommits(c); }, () => { if (live) setCommits('failed'); });
+    load(agentRef.current).then((c) => { if (live) setCommits(c); }, () => { if (live) setCommits('failed'); });
     return () => { live = false; };
-  }, [agent, load]);
+  }, [agent.id, load]);
   return (
     <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
       <Dialog.Portal>

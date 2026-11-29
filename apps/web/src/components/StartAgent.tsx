@@ -28,18 +28,24 @@ export interface KindChoice { kind: string; name: string; installed: boolean; le
 // The command a machine's owner runs once so the machine trusts this device (ADR-0020), with a Copy button: no hunting for it on another page.
 function TrustCommand({ command }: { command: string }) {
   const [copied, setCopied] = useState(false);
+  const cmdGen = useRef(0);
+  useEffect(() => { cmdGen.current++; setCopied(false); }, [command]);
+  useEffect(() => () => { cmdGen.current++; }, []);
   return <div className="flex items-center gap-2 rounded-s border border-line bg-surface-0 px-3 py-2">
     <code className="min-w-0 flex-1 break-all font-mono text-caption">{command}</code>
-    <Button size="sm" onClick={() => { void navigator.clipboard?.writeText(command).then(() => setCopied(true), () => undefined); }}><Icon name="copy" className="size-3.5" />{copied ? t('trust-copied') : t('trust-copy')}</Button>
+    <Button size="sm" onClick={() => { const gen = cmdGen.current; void navigator.clipboard?.writeText(command).then(() => { if (cmdGen.current === gen) setCopied(true); }, () => undefined); }}><Icon name="copy" className="size-3.5" />{copied ? t('trust-copied') : t('trust-copy')}</Button>
   </div>;
 }
 
 // ADR-0061: another device of this person that the machine trusts can approve this one; asking puts a card on that device.
 function AskApproval({ ask }: { ask: () => Promise<boolean> }) {
   const [state, setState] = useState<'idle' | 'busy' | 'asked' | 'failed'>('idle');
+  const askGen = useRef(0);
+  useEffect(() => { askGen.current++; setState('idle'); }, [ask]);
+  useEffect(() => () => { askGen.current++; }, []);
   return <div className="flex flex-wrap items-center gap-2">
     <Button variant="primary" disabled={state === 'busy' || state === 'asked'}
-      onClick={() => { setState('busy'); void ask().then((ok) => setState(ok ? 'asked' : 'failed'), () => setState('failed')); }}>{t('trust-ask')}</Button>
+      onClick={() => { const gen = askGen.current; setState('busy'); void ask().then((ok) => { if (askGen.current === gen) setState(ok ? 'asked' : 'failed'); }, () => { if (askGen.current === gen) setState('failed'); }); }}>{t('trust-ask')}</Button>
     {state === 'asked' && <span role="status" className="text-body text-muted">{t('trust-asked')}</span>}
     {state === 'failed' && <span role="alert" className="text-body text-danger">{t('device-ask-failed')}</span>}
   </div>;
@@ -182,15 +188,17 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
   };
   const go = async () => {
     if (!info || !chosenKind?.installed) return;
+    const gen = chooseGen.current;
     setBusy(true);
     try {
       const failure = await onStart(node, info, kind, separate, acceptIdentityChange, { ids: chosenIds(launch, offered), confirmed: confirmedIds(launch, offered), settings: sending });
+      if (chooseGen.current !== gen) return;
       if (!failure) remember(node, kind, sending, takes);
       setError(failure);
     } catch {
       // rejection keeps the dialog interactive
     } finally {
-      setBusy(false);
+      if (chooseGen.current === gen) setBusy(false);
     }
   };
   // The chosen kind; one the machine cannot find can be chosen (to read why) but offers nothing and never starts.

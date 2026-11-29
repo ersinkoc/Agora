@@ -218,19 +218,39 @@ pub fn outcome(store: &SqliteStore, key: &str) -> Result<Option<Outcome>, StoreE
 
 /// Drops every project's outcome rows whose run is not running now (the hub's periodic sweep, so a project that stops taking keeps
 /// none of an ended run's).
+fn prune_prefix(
+    store: &SqliteStore,
+    prefix: &str,
+    keep: impl Fn(&Outcome) -> bool,
+) -> Result<(), StoreError> {
+    let mut conn = store.lock()?;
+    let tx = crate::store::write_tx(&mut conn)?;
+    let mut st = tx.prepare("SELECT key, value FROM settings WHERE key >= ?1 AND key < ?2")?;
+    let end = format!("{prefix}\u{10ffff}");
+    let rows = st.query_map(rusqlite::params![prefix, end], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+    })?;
+    let entries: Vec<(String, Vec<u8>)> = rows.collect::<Result<_, _>>()?;
+    drop(st);
+    for (key, bytes) in entries {
+        let Some(o) = Outcome::decode(&bytes) else {
+            continue;
+        };
+        if !keep(&o) {
+            tx.execute("DELETE FROM settings WHERE key = ?1", [&key])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 pub fn prune_all(
     store: &SqliteStore,
     running: impl Fn(&str, &str, &str, &[u8; 16]) -> bool,
 ) -> Result<(), StoreError> {
-    for bytes in store.settings_with_prefix(OUTCOME_PREFIX)? {
-        let Some(o) = Outcome::decode(&bytes) else {
-            continue;
-        };
-        if !running(&o.project, &o.node, &o.agent, &o.run) {
-            store.remove_setting(&outcome_key(&o.project, &o.node, &o.run))?;
-        }
-    }
-    Ok(())
+    prune_prefix(store, OUTCOME_PREFIX, |o| {
+        running(&o.project, &o.node, &o.agent, &o.run)
+    })
 }
 
 /// Drops the outcome rows of `project` whose run is not running now (`running(node, agent, run)` says), so the rows are bounded by
@@ -240,15 +260,9 @@ pub fn prune(
     project: &str,
     running: impl Fn(&str, &str, &[u8; 16]) -> bool,
 ) -> Result<(), StoreError> {
-    for bytes in store.settings_with_prefix(&outcomes_prefix(project))? {
-        let Some(o) = Outcome::decode(&bytes) else {
-            continue;
-        };
-        if !running(&o.node, &o.agent, &o.run) {
-            store.remove_setting(&outcome_key(project, &o.node, &o.run))?;
-        }
-    }
-    Ok(())
+    prune_prefix(store, &outcomes_prefix(project), |o| {
+        running(&o.node, &o.agent, &o.run)
+    })
 }
 
 #[cfg(test)]

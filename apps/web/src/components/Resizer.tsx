@@ -13,6 +13,8 @@ export function Resizer({ side, value, min, max, onChange }: { side: 'start' | '
       onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); from.current = { x: e.clientX, value }; }}
       onPointerMove={(e) => { if (from.current) onChange(clamp(from.current.value + (e.clientX - from.current.x) * dir)); }}
       onPointerUp={() => { from.current = undefined; }}
+      onPointerCancel={() => { from.current = undefined; }}
+      onLostPointerCapture={() => { from.current = undefined; }}
       onKeyDown={(e) => {
         const step = e.shiftKey ? 48 : 16;
         const grow = side === 'start' ? 1 : -1; // ArrowRight grows a start panel and shrinks an end panel

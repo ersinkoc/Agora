@@ -265,6 +265,8 @@ pub enum AskStatus {
     TimedOut,
 }
 
+const ANSWER_PICKUP_MS: u64 = 60 * 60 * 1000;
+
 #[derive(Clone)]
 struct Ask {
     from: AgentId,
@@ -1119,6 +1121,7 @@ impl Mesh {
             if let Some(a) = self.asks.get_mut(&ask_id) {
                 if a.answer.is_none() {
                     a.answer = Some((body.to_string(), from.clone()));
+                    a.deadline_ms = now_ms.saturating_add(ANSWER_PICKUP_MS);
                 }
             }
         }
@@ -1139,9 +1142,9 @@ impl Mesh {
             return Err(MeshError::RecipientUnknown(to.to_string()));
         }
         self.caller(from)?;
-        // Forget the caller's asks that ran out unanswered; an answered one waits for its poll, which may come after this call.
+        // Forget the caller's asks that ran out (unanswered or past the answered pickup window).
         self.asks
-            .retain(|_, a| &a.from != from || a.answer.is_some() || a.deadline_ms > now_ms);
+            .retain(|_, a| &a.from != from || a.deadline_ms > now_ms);
         let open = self
             .asks
             .values()
@@ -1171,6 +1174,10 @@ impl Mesh {
         let Some(a) = self.asks.get(ask_id) else {
             return AskStatus::TimedOut;
         };
+        if now_ms >= a.deadline_ms {
+            self.asks.remove(ask_id);
+            return AskStatus::TimedOut;
+        }
         if let Some((reply, from)) = &a.answer {
             let out = AskStatus::Answered {
                 reply: reply.clone(),
@@ -1178,10 +1185,6 @@ impl Mesh {
             };
             self.asks.remove(ask_id);
             return out;
-        }
-        if now_ms >= a.deadline_ms {
-            self.asks.remove(ask_id);
-            return AskStatus::TimedOut;
         }
         AskStatus::Pending
     }

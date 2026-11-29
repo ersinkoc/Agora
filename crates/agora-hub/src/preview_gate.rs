@@ -553,10 +553,16 @@ fn same(a: &str, b: &str) -> bool {
             == 0
 }
 
+const MAX_TICKETS: usize = 256;
+const MAX_TOKENS: usize = 256;
+
 impl Gate {
     /// A ticket for `user`, asked from `session`, to enter the forward on `port`: single use, [`TICKET_MS`].
     pub fn ticket(&mut self, port: u16, user: &str, session: &str, now_ms: u64) -> Option<String> {
         self.tickets.retain(|_, g| g.until > now_ms);
+        if self.tickets.len() >= MAX_TICKETS {
+            return None;
+        }
         let t = random_hex()?;
         self.tickets.insert(
             t.clone(),
@@ -584,6 +590,9 @@ impl Gate {
             return None;
         }
         self.tokens.retain(|_, t| t.until > now_ms);
+        if self.tokens.len() >= MAX_TOKENS {
+            return None;
+        }
         let token = random_hex()?;
         self.tokens.insert(
             token.clone(),

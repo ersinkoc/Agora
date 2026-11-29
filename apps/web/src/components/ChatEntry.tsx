@@ -321,7 +321,7 @@ export const ToolSteps = memo(function ToolSteps({ lines, running = false, ended
     </details>
   );
   // An entry that changed in place is a new object under the same id (ADR-0090): compare the lines themselves, not only how many.
-}, (a, b) => a.running === b.running && a.ended === b.ended && a.flag === b.flag && a.lines.length === b.lines.length && a.lines.every((l, i) => l === b.lines[i]) && (a.diffs?.size ?? 0) === (b.diffs?.size ?? 0));
+}, (a, b) => a.running === b.running && a.ended === b.ended && a.flag === b.flag && a.lines.length === b.lines.length && a.lines.every((l, i) => l === b.lines[i] && a.diffs?.get(l.id) === b.diffs?.get(l.id)) && (a.diffs?.size ?? 0) === (b.diffs?.size ?? 0));
 
 // A file the agent changed that no step claimed: a card with its name and how much changed, the lines numbered and coloured; a long
 // change starts folded.

@@ -86,8 +86,11 @@ pub fn unpack(bytes: &[u8]) -> Result<Vec<Entry>, PackageError> {
         } else {
             format!("{prefix}/{name}")
         };
-        let start = at + 512;
-        at = start + size.div_ceil(512) * 512;
+        let start = at.checked_add(512).ok_or(PackageError::Malformed)?;
+        let padded = size
+            .checked_next_multiple_of(512)
+            .ok_or(PackageError::Malformed)?;
+        at = start.checked_add(padded).ok_or(PackageError::Malformed)?;
         match h[156] {
             b'0' | 0 => {
                 let path = path.trim_start_matches("./").to_string();
@@ -101,8 +104,9 @@ pub fn unpack(bytes: &[u8]) -> Result<Vec<Entry>, PackageError> {
                 if out.len() >= MAX_FILES {
                     return Err(PackageError::TooManyFiles);
                 }
+                let end = start.checked_add(size).ok_or(PackageError::Malformed)?;
                 let data = bytes
-                    .get(start..start + size)
+                    .get(start..end)
                     .ok_or(PackageError::Malformed)?
                     .to_vec();
                 out.push(Entry {
@@ -111,7 +115,11 @@ pub fn unpack(bytes: &[u8]) -> Result<Vec<Entry>, PackageError> {
                     executable: mode & 0o111 != 0,
                 });
             }
-            b'5' => {}
+            b'5' => {
+                if size != 0 {
+                    return Err(PackageError::Malformed);
+                }
+            }
             _ => return Err(PackageError::Malformed),
         }
     }

@@ -27,6 +27,8 @@ export function PreviewPane({ state, actions, machines, fleet }: {
   const [chosen, setChosen] = useState<string | undefined>();
   const current = mine.find((f) => keyOf(f) === chosen) ?? mine[0];
   const [src, setSrc] = useState<{ key: string; url: string; port: number; n: number } | undefined>();
+  const [closing, setClosing] = useState<string | undefined>();
+  useEffect(() => { if (closing && !mine.some((f) => keyOf(f) === closing)) setClosing(undefined); }, [closing, mine]);
   const [path, setPath] = useState('/');
   const [size, setSize] = useState<Size>('full');
   const [error, setError] = useState<string | undefined>();
@@ -49,7 +51,7 @@ export function PreviewPane({ state, actions, machines, fleet }: {
   useEffect(() => {
     const f = currentRef.current;
     const act = actionsRef.current;
-    if (!f || !act || hostname === undefined) return;
+    if (!f || !act || hostname === undefined || closing === currentKey) return;
     if (src?.key === currentKey) return;
     let live = true;
     void act.enter(f).then((r) => {
@@ -58,7 +60,7 @@ export function PreviewPane({ state, actions, machines, fleet }: {
       else setError(previewErrorKey(r.code, r.reason));
     }, () => { if (live) setError('preview-unavailable'); });
     return () => { live = false; };
-  }, [currentKey, src?.key, hasActions, hostname]);
+  }, [currentKey, src?.key, hasActions, hostname, closing]);
 
   if (!state || !actions) return <div className="preview-pane preview-pane--empty"><p className="muted m-0">{t('preview-unavailable')}</p></div>;
 
@@ -97,13 +99,16 @@ export function PreviewPane({ state, actions, machines, fleet }: {
       }
     } catch {
       tab?.close();
+      setError('preview-unavailable');
     }
   };
   const close = async (f: Forward) => {
     try {
       const code = await actions.close(f);
       if (code) { setError(previewErrorKey(code)); return; }
-      if (src?.key === keyOf(f)) setSrc(undefined);
+      const k = keyOf(f);
+      setClosing(k);
+      if (src?.key === k) setSrc(undefined);
     } catch {
       setError('preview-unavailable');
     }

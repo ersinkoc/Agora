@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { Suspense, lazy, useCallback, useRef, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { endedWithError, type AgentTileModel } from '../model';
 import type { DiffSource } from '../net/diff';
@@ -143,6 +143,10 @@ export function ManagerPane({ agent, fleet, filesOf, onPick, onTerminal }: { age
 
 // Terminal: one agent's terminal as a tile of its own, with only what belongs to the terminal on top.
 export function TerminalPane({ agent, source }: { agent: AgentTileModel; source: TerminalSource }) {
+  const fontSize = useSyncExternalStore(
+    (cb) => { window.addEventListener('agora-terminal-size', cb); return () => window.removeEventListener('agora-terminal-size', cb); },
+    terminalSize,
+  );
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="ide-bar flex-none flex-wrap gap-x-2 gap-y-1 border-b py-1 text-xs text-muted" title={`${visible(agent.machine)} · ${visible(agent.workspace)}`}>
@@ -152,8 +156,8 @@ export function TerminalPane({ agent, source }: { agent: AgentTileModel; source:
         <span className="flex-1" />
         <StateBadge state={agent.state} failed={endedWithError(agent)} />
         <span className="flex items-center" role="group" aria-label={t('terminal-size')}>
-          <button type="button" className="ide-iconbtn w-6 text-xs font-semibold" onClick={() => setTerminalSize(terminalSize() - 1)} disabled={terminalSize() <= MIN_SIZE} aria-label={t('terminal-smaller')} title={t('terminal-smaller')}>A−</button>
-          <button type="button" className="ide-iconbtn w-6 text-[0.8125rem] font-semibold" onClick={() => setTerminalSize(terminalSize() + 1)} disabled={terminalSize() >= MAX_SIZE} aria-label={t('terminal-larger')} title={t('terminal-larger')}>A+</button>
+          <button type="button" className="ide-iconbtn w-6 text-xs font-semibold" onClick={() => setTerminalSize(fontSize - 1)} disabled={fontSize <= MIN_SIZE} aria-label={t('terminal-smaller')} title={t('terminal-smaller')}>A−</button>
+          <button type="button" className="ide-iconbtn w-6 text-[0.8125rem] font-semibold" onClick={() => setTerminalSize(fontSize + 1)} disabled={fontSize >= MAX_SIZE} aria-label={t('terminal-larger')} title={t('terminal-larger')}>A+</button>
         </span>
         <TerminalSettings />
       </div>

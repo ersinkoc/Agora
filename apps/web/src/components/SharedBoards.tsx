@@ -1,4 +1,4 @@
-import { createContext, useContext, useId, useMemo, useState } from 'react';
+import { createContext, useContext, useEffect, useId, useMemo, useState } from 'react';
 import { getLanguage, t } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { BoardView } from './BoardView';
@@ -40,6 +40,7 @@ export function SharedBoards({ boards }: { boards: readonly BoardModel[] }) {
   const notices = useMemo(() => owner ? acceptedTaskNotices(boards) : [], [boards, owner]);
   const [opened, setOpened] = useState<{ projectId: string; trigger: HTMLButtonElement }>();
   const active = opened && boards.find(board => board.projectId === opened.projectId);
+  useEffect(() => { if (opened && !active) setOpened(undefined); }, [opened, active]);
   const open = (projectId: string, trigger: HTMLButtonElement) => setOpened({ projectId, trigger });
   const dateFormat = notices.length > 0 ? new Intl.DateTimeFormat(getLanguage(), { dateStyle: 'medium', timeStyle: 'short' }) : undefined;
 

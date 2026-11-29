@@ -99,6 +99,7 @@ export function SharedSettings({ source, machineName, projects, canSign }: {
   useEffect(() => {
     setItems(undefined); setDraft(undefined); setError(undefined); setRemoving(undefined); setBusy(false);
     void load();
+    return () => { loadGen.current++; };
   }, [load]);
   const list = Array.isArray(items) ? items : [];
   const projectLabel = (p: string) => (p ? projects.find((x) => x.projectId === p)?.label ?? p : t('shared-scope-all'));

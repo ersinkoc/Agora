@@ -689,18 +689,37 @@ fn entry_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<v1::ThemeCatalogEntry> {
 
 /// `ThemeCatalogList`: the catalog's themes by name, without their files; `on: false` and nothing else while it is off.
 pub fn list(store: &SqliteStore) -> Result<v1::ThemeCatalogListResult, StoreError> {
-    if !is_on(store)? {
+    let conn = store.lock()?;
+    let tx = conn.unchecked_transaction()?;
+    let on: Option<Vec<u8>> = tx
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            [SWITCH_SETTING],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if on.as_deref() != Some(b"on".as_slice()) {
         return Ok(v1::ThemeCatalogListResult::default());
     }
-    let updated_at_ms = status(store)?.updated_ms;
-    let conn = store.lock()?;
-    let mut stmt = conn.prepare(
-        "SELECT id, name, version, author, licence, sha256, length(CAST(data AS BLOB)), added, popularity FROM theme_catalog
-         ORDER BY name, id",
-    )?;
-    let entries = stmt
-        .query_map([], entry_of)?
-        .collect::<Result<Vec<_>, _>>()?;
+    let updated: Option<Vec<u8>> = tx
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            [UPDATED_SETTING],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let updated_at_ms = updated
+        .and_then(|v| String::from_utf8(v).ok())
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let entries = {
+        let mut stmt = tx.prepare(
+            "SELECT id, name, version, author, licence, sha256, length(CAST(data AS BLOB)), added, popularity FROM theme_catalog
+             ORDER BY name, id",
+        )?;
+        let rows = stmt.query_map([], entry_of)?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
     Ok(v1::ThemeCatalogListResult {
         on: true,
         entries,

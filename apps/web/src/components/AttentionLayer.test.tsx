@@ -341,7 +341,7 @@ describe('the device setting', () => {
     await wait(1000);
     expect(card()).toBeNull();
     expect(banner()).toBeNull();
-    expect(document.title).toBe(`(1) ${base}`);
+    expect(document.title).toBe(base ? `(1) ${base}` : '(1)');
   });
   it('is kept per device and ignores anything it does not know', () => {
     attentionPrefs.setMode('banner');
@@ -448,7 +448,7 @@ describe('notifications', () => {
   it('the tab title carries the count', async () => {
     const base = document.title;
     const { rerender } = mount(list(ask('r1')));
-    expect(document.title).toBe(`(1) ${base}`);
+    expect(document.title).toBe(base ? `(1) ${base}` : '(1)');
     rerender([]);
     expect(document.title).toBe(base);
   });

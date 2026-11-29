@@ -8,6 +8,18 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Board handoffs and members** (**decision**, narrowed): a member now gets the hub board's `HandoffCreated` and `MessagePosted`
+  (stamped `producer_id: "hub"`, hub-wide agent keys) when the sender is theirs, and for a handoff when both ends are, as the node's
+  copies already did (ADR-0103's both-ends rule, applied to the hub's keys the way leases were). The maintainer may still narrow it:
+  `HandoffCreated.summary` is shared-board task text, and a member otherwise sees no board (`TaskChanged` stays hidden).
+
+- The preview gate caps live entry tickets and tokens at 256 each, over the whole hub (audit F239): one signed-in person who opens
+  many previews can use them all up for everyone until they expire. Add a per-person cap (for example 32) below the global one.
+
+- `project_notice::prune` and `prune_hub` read the notices and delete the old ones in separate store calls, not one write
+  transaction (audit F238). The audit's transactional rewrite was made on the code from before personal notices (ADR-0130) and
+  would have dropped them from the hub-wide limit, so it was not carried over; redo it on the current `prune`/`prune_hub`.
+
 - A terminal agent taken up from the holder and later restarted (its process ended) runs with no confined identity: the take-up
   registers its mesh endpoint with none (the held process has none to match), and the restart keeps that. Where confinement is keyed
   on an identity (a Windows AppContainer), the restarted process would then start unconfined, and its endpoint admits any process of
@@ -52,9 +64,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **The hub's own CA is not name-constrained**: a person who adds it to a device's trusted roots to silence the warning trusts it for
   every site. Constrain new CAs to the hub's names, and steer people to `agora remote tailscale --serve` (a real certificate) first.
 - **Durable node handoff writes**: the node writes, syncs and prunes records while it holds the broker mutex. Measure worst-case contention before moving I/O out of the lock.
-- **Board handoffs and members** (**decision**): a handoff made with the hub board's `handoff` tool is stamped `producer_id: "hub"`, so
-  `Scope::admit` hides it from a member even when both ends are theirs (`lease_visible` special-cases the hub id; messages and handoffs do
-  not).
 - **Linked-worktree pinning and a rewritten `commondir`** (needs a proof): with git 2.53, refs (`HEAD`, `refs/heads/<wt>`) may still
   resolve through a rewritten `commondir`; the test checks config and hooks only.
 - **Confinement on Linux, residuals of #1146:** a grant that leads below a closed path (anything inside the node's data folder) passes

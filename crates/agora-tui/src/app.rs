@@ -1796,6 +1796,7 @@ impl App {
             if matches!(m.kind, MouseKind::Up) {
                 self.drag = None;
                 self.selecting = false;
+                self.selection = None;
             }
             return;
         }
@@ -1838,7 +1839,24 @@ impl App {
                         }
                     }
                 } else if a.tabs.contains(at) {
-                    if let Some(i) = tab_at(&self.tabs, cx.rows, a.tabs, m.col) {
+                    let used = tabs_width(&self.tabs, cx.rows);
+                    let note_width = waiting_note(
+                        &self.tabs,
+                        self.active_agent(),
+                        cx.rows,
+                        used,
+                        a.tabs.width,
+                        cx.t,
+                    )
+                    .map_or(0, |(_, w)| w);
+                    let bar = Rect {
+                        width: a
+                            .tabs
+                            .width
+                            .saturating_sub(u16::try_from(note_width).unwrap_or(0)),
+                        ..a.tabs
+                    };
+                    if let Some(i) = tab_at(&self.tabs, cx.rows, bar, m.col) {
                         self.active = i;
                         self.focus = Focus::Terminal;
                     }
@@ -2124,35 +2142,17 @@ impl App {
             }
             // At the bar's right end: how many agents not in front need the user, so a wait is never missed inside a tab. It has priority
             // over the program's title: it is drawn in a place of its own, and the title takes what is left.
-            let waiting = s
-                .rows
-                .iter()
-                .filter(|r| !r.header && r.needs_you && Some(r.id.as_str()) != self.active_agent())
-                .count();
             let used: usize = spans.iter().map(Span::width).sum();
-            let mut note_width = 0;
-            let mut note_text = None;
-            if waiting > 0 && !self.tabs.is_empty() {
-                let full = format!(
-                    "! {}",
-                    (s.t)(
-                        key!("tui-app-tabs-waiting"),
-                        &[(
-                            "count",
-                            Arg::Num(i64::try_from(waiting).unwrap_or(i64::MAX))
-                        )]
-                    )
-                );
-                // The whole note where it fits after the tabs, else just the count.
-                let free = usize::from(a.tabs.width).saturating_sub(used);
-                let note = if text_width(&full) < free {
-                    full
-                } else {
-                    format!("! {waiting}")
-                };
-                note_width = text_width(&note).min(usize::from(a.tabs.width));
-                note_text = Some(note);
-            }
+            let note = waiting_note(
+                &self.tabs,
+                self.active_agent(),
+                s.rows,
+                used,
+                a.tabs.width,
+                s.t,
+            );
+            let note_width = note.as_ref().map_or(0, |(_, w)| *w);
+            let note_text = note.map(|(text, _)| text);
             // The program's own title (OSC 0 / 2) after the tabs, escaped and cut to the room by display width: it is the program's
             // text, never drawn raw.
             if let Some(title) = s
@@ -2989,8 +2989,57 @@ fn tab_label(i: usize, id: &str, rows: &[Row]) -> String {
     }
 }
 
+fn tabs_width(tabs: &[String], rows: &[Row]) -> usize {
+    tabs.iter()
+        .enumerate()
+        .map(|(i, id)| text_width(&tab_label(i, id, rows)))
+        .sum::<usize>()
+        .saturating_add(tabs.len().saturating_sub(1))
+}
+
+fn waiting_note(
+    tabs: &[String],
+    active: Option<&str>,
+    rows: &[Row],
+    used: usize,
+    bar_width: u16,
+    t: Text<'_>,
+) -> Option<(String, usize)> {
+    if tabs.is_empty() {
+        return None;
+    }
+    let waiting = rows
+        .iter()
+        .filter(|r| !r.header && r.needs_you && Some(r.id.as_str()) != active)
+        .count();
+    if waiting == 0 {
+        return None;
+    }
+    let full = format!(
+        "! {}",
+        t(
+            key!("tui-app-tabs-waiting"),
+            &[(
+                "count",
+                Arg::Num(i64::try_from(waiting).unwrap_or(i64::MAX))
+            )]
+        )
+    );
+    let free = usize::from(bar_width).saturating_sub(used);
+    let note = if text_width(&full) < free {
+        full
+    } else {
+        format!("! {waiting}")
+    };
+    let width = text_width(&note).min(usize::from(bar_width));
+    Some((note, width))
+}
+
 /// The tab under a column of the tab bar, with the widths [`App::draw`] gives them.
 fn tab_at(tabs: &[String], rows: &[Row], bar: Rect, col: u16) -> Option<usize> {
+    if col >= bar.right() {
+        return None;
+    }
     let mut x = bar.x;
     for (i, id) in tabs.iter().enumerate() {
         let w = u16::try_from(text_width(&tab_label(i, id, rows))).unwrap_or(u16::MAX);

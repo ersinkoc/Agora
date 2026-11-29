@@ -612,7 +612,7 @@ fn step(ws: &Workspace, action: &Action) -> Option<Workspace> {
                 return None;
             };
             let i = *index;
-            if i + 1 >= children.len() || !delta.is_finite() {
+            if i.checked_add(1).is_none_or(|n| n >= children.len()) || !delta.is_finite() {
                 return None;
             }
             let (a, b) = (ratios[i], ratios[i + 1]);

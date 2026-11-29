@@ -2,6 +2,8 @@
 //! (`agora-share-item-v1`), and the rules an item must keep. One place for the hub and the node; the web window builds the same bytes
 //! (vectors: `schema/fixtures/signing/share-item-v1.json`). Pure: no hashing, no I/O.
 
+use std::net::Ipv6Addr;
+
 use crate::v1::{McpServerDef, ShareItem, ShareItemKind, ShareScope, SkillDef};
 
 /// The most items a hub keeps (live names).
@@ -214,10 +216,40 @@ fn check_mcp(m: &McpServerDef) -> Result<(), &'static str> {
                 .strip_prefix("https://")
                 .and_then(|rest| rest.split(['/', '?', '#']).next())
                 .unwrap_or("");
-            let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+            // A URL's userinfo is a credential in the signed item, not a `{secret:NAME}` reference filled on the node.
+            if authority.contains('@') {
+                return Err("url");
+            }
+            let host_with_port = authority;
+            let (host, port) = if let Some(rest) = host_with_port.strip_prefix('[') {
+                let Some((address, tail)) = rest.split_once(']') else {
+                    return Err("url");
+                };
+                if address.is_empty() || address.parse::<Ipv6Addr>().is_err() {
+                    return Err("url");
+                }
+                let port = if tail.is_empty() {
+                    None
+                } else {
+                    Some(tail.strip_prefix(':').ok_or("url")?)
+                };
+                (host_with_port, port)
+            } else {
+                match host_with_port.split_once(':') {
+                    Some((host, port)) if !host.contains(':') => (host, Some(port)),
+                    Some(_) => return Err("url"),
+                    None => (host_with_port, None),
+                }
+            };
+            let port_ok = port.is_none_or(|p| {
+                !p.is_empty()
+                    && p.bytes().all(|b| b.is_ascii_digit())
+                    && p.parse::<u16>().is_ok_and(|n| n > 0)
+            });
             if m.url.len() > MAX_URL
                 || host.is_empty()
                 || host.starts_with(':')
+                || !port_ok
                 || !plain(&m.url)
                 || m.url.contains(char::is_whitespace)
             {
@@ -466,6 +498,56 @@ mod tests {
         let mut both = skill(&["SKILL.md"]);
         both.mcp = Some(McpServerDef::default());
         assert_eq!(check_item(&both), Err("kind"));
+    }
+
+    #[test]
+    fn a_remote_mcp_url_has_a_valid_port() {
+        assert_eq!(
+            check_item(&mcp("", "https://mcp.example.com:443/sse")),
+            Ok(())
+        );
+        assert_eq!(check_item(&mcp("", "https://[::1]:443/sse")), Ok(()));
+        for bad in [
+            "https://mcp.example.com:notaport/sse",
+            "https://mcp.example.com:65536/sse",
+            "https://mcp.example.com:0/sse",
+            "https://mcp.example.com:/sse",
+        ] {
+            assert_eq!(check_item(&mcp("", bad)), Err("url"), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_remote_mcp_url_has_no_userinfo() {
+        assert_eq!(check_item(&mcp("", "https://mcp.example.com/sse")), Ok(()));
+        assert_eq!(
+            check_item(&mcp("", "http://mcp.example.com/sse")),
+            Err("url")
+        );
+        for bad in [
+            "https://user:password@mcp.example.com/sse",
+            "https://token@mcp.example.com/sse",
+            "https://user@[::1]:443/sse",
+        ] {
+            assert_eq!(check_item(&mcp("", bad)), Err("url"), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_remote_mcp_url_has_a_real_ipv6_host() {
+        assert_eq!(check_item(&mcp("", "https://[::1]/sse")), Ok(()));
+        assert_eq!(
+            check_item(&mcp("", "https://[2001:db8::1]:8443/sse")),
+            Ok(())
+        );
+        for bad in [
+            "https://[not-an-ip]/sse",
+            "https://[gg::1]/sse",
+            "https://[]/sse",
+            "https://[::1/sse",
+        ] {
+            assert_eq!(check_item(&mcp("", bad)), Err("url"), "{bad}");
+        }
     }
 
     #[test]

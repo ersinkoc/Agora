@@ -227,7 +227,9 @@ export function GiveDialog({ task, give, onClose }: { task: GiveTask; give: Give
     return <StartAgent projects={projects} machines={starter.machines.filter((m) => offersGive(m.id))} trust={starter.trust} askApproval={starter.askApproval} loadKinds={starter.loadKinds} inspect={starter.inspect} list={starter.list}
       forTask={{ projectId: task.projectId, project: plain(task.project, FULL), title: plain(task.title, TITLE_MAX) || t('board-task-untitled') }}
       onStart={async (node, info, kind, separate, acceptIdentityChange, launch) => {
+        const gen = taskGen.current;
         const r = await starter.launch(node, info, kind, separate, acceptIdentityChange, launch);
+        if (taskGen.current !== gen) return undefined;
         if ('failure' in r) { setStep({ at: 'start', refusal: r.failure }); return r.failure; }
         // An older machine that does not say which agent it started: back to the picker, where the new agent is listed once it shows up.
         setStep(r.agentId ? { at: 'confirm', agentId: `${node}/${r.agentId}`, fresh: true } : { at: 'pick', refusal: 'give-start-unnamed' });

@@ -406,15 +406,14 @@ impl Scope {
                 let p = self.approvals.remove(&q(&e.approval_id));
                 self.granted(p.as_ref())
             }
-            // What an agent says to another can be about anything: it is theirs only when the sender is theirs.
-            Body::MessagePosted(e) => self.granted(self.agents.get(&q(&e.from_agent_id))),
+            // Mesh events name hub-wide agent keys when the hub wrote them, local ones when a node did.
+            Body::MessagePosted(e) => self.agent_visible(node, &e.from_agent_id),
             Body::HandoffCreated(e) => {
-                self.granted(self.agents.get(&q(&e.from_agent_id)))
-                    && self.granted(self.agents.get(&q(&e.to_agent_id)))
+                self.agent_visible(node, &e.from_agent_id)
+                    && self.agent_visible(node, &e.to_agent_id)
             }
-            // Leases name hub-wide agent keys when the hub wrote them, local ones when a node did.
-            Body::LeaseGranted(e) => self.lease_visible(node, &e.agent_id),
-            Body::LeaseReleased(e) => self.lease_visible(node, &e.agent_id),
+            Body::LeaseGranted(e) => self.agent_visible(node, &e.agent_id),
+            Body::LeaseReleased(e) => self.agent_visible(node, &e.agent_id),
             // The shared board spans machines, so no single grant covers it.
             Body::TaskChanged(_)
             | Body::TaskHandoffDeliveryChanged(_)
@@ -467,7 +466,9 @@ impl Scope {
         matches!(command, C::DirectoryList(_) | C::DirectoryInspect(_))
     }
 
-    fn lease_visible(&self, producer: &str, agent: &str) -> bool {
+    /// Whether an agent named by a mesh event is in a granted project. The hub writes hub-wide agent keys; a node writes the ids
+    /// local to itself, which need qualifying with the producer before they can be looked up.
+    fn agent_visible(&self, producer: &str, agent: &str) -> bool {
         let key = if producer == crate::ca::RESERVED_HUB_ID {
             agent.to_string()
         } else {
@@ -966,6 +967,56 @@ mod tests {
         }
         assert!(!r.admit(&posted("n1", "a1", "n2/b1")));
         assert!(!r.admit(&posted("n2", "n1/a1", "b1")));
+    }
+
+    /// ADR-0103: the hub's board writes mesh events with hub-wide agent keys. A member who owns both ends sees the hub's copy just
+    /// as they see the node's copy with local ids; an end outside the grant is still hidden.
+    #[test]
+    fn a_hub_handoff_and_message_are_the_members_when_both_agents_are() {
+        let mut s = scope(&["n1/mine"]);
+        for e in [
+            agent("n1", "a1", "mine"),
+            agent("n1", "a2", "mine"),
+            agent("n2", "b1", "theirs"),
+        ] {
+            s.admit(&e);
+        }
+        let handoff = |node: &str, from: &str, to: &str| {
+            ev(
+                node,
+                Body::HandoffCreated(v1::HandoffCreated {
+                    task_id: "t-1".into(),
+                    from_agent_id: from.into(),
+                    to_agent_id: to.into(),
+                    summary: "done".into(),
+                    refs: Vec::new(),
+                }),
+            )
+        };
+        let message = |node: &str, from: &str, to: &str| {
+            ev(
+                node,
+                Body::MessagePosted(v1::MessagePosted {
+                    message_id: "m-1".into(),
+                    from_agent_id: from.into(),
+                    to: to.into(),
+                    body: "ping".into(),
+                }),
+            )
+        };
+        // The node's copies use local ids; the hub's copies use hub-wide keys.
+        assert!(s.admit(&handoff("n1", "a1", "a2")));
+        assert!(s.admit(&message("n1", "a1", "a2")));
+        assert!(
+            s.admit(&handoff("hub", "n1/a1", "n1/a2")),
+            "the hub's handoff is hidden from the sender's member"
+        );
+        assert!(
+            s.admit(&message("hub", "n1/a1", "n1/a2")),
+            "the hub's message is hidden from the sender's member"
+        );
+        assert!(!s.admit(&handoff("hub", "n1/a1", "n2/b1")));
+        assert!(!s.admit(&message("hub", "n2/b1", "n1/a1")));
     }
 
     /// ADR-0103 decision 3: a member's snapshot holds exactly the messages the live stream gave them (`admit`), and the owner's every

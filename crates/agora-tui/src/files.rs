@@ -99,7 +99,7 @@ pub fn top_for(at: usize, top: usize, room: usize) -> usize {
     if room == 0 || at < top {
         at
     } else if at >= top.saturating_add(room) {
-        at + 1 - room
+        at.saturating_sub(room - 1)
     } else {
         top
     }
