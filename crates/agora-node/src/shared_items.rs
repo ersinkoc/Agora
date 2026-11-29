@@ -885,6 +885,19 @@ impl SharedItems {
             .remove(agent);
     }
 
+    /// ADR-0122 decision 7: what a run the holder kept through a node restart was given at its launch (the ledger kept its start's
+    /// list), taken back for an agent this node has recorded nothing for yet; a launch made here since always says its own.
+    pub fn restore_given(&self, agent: &str, items: Vec<v1::SharedItemRef>) {
+        if items.is_empty() {
+            return;
+        }
+        self.given
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(agent.to_string())
+            .or_insert(items);
+    }
+
     /// The folder of the shared skills an agent was given (outside its worktree; the node's own).
     pub fn skills_dir(&self, agent: &str) -> PathBuf {
         self.dir.join("skills").join(agent)

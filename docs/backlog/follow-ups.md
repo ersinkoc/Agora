@@ -41,9 +41,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the launcher could become a small stdio-to-HTTP bridge that adds the headers. Also a `share.launch` audit row on the node.
 - **Shared items after a crash restart** (review of 553cd461): items revoked between an agent's crash and its restart are still given
   until the agent's next real start (the restart reuses the first launch's arguments); a secret server's launcher is judged again at each
-  instance (ADR-0133), so only servers without a secret and skills keep what they had. An agent the holder kept through a node restart
-  gets its secret servers' bindings back (ADR-0133), but its started-with list (`AgentStarted.shared_items`) is not restored: the node's
-  record of what it was given starts empty after the restart.
+  instance (ADR-0133), so only servers without a secret and skills keep what they had.
 - **Shared server launcher, residuals** (review of 36ded6a8): a launcher killed outright takes its server with it on Linux
   (`agora_platform::end_with_parent`, `PR_SET_PDEATHSIG`), but not what the server started (`npx`'s child, in its group) and not on
   macOS (no parent-death signal there): those run until their input closes. The group kill after the server was reaped could in

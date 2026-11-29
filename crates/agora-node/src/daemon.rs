@@ -410,6 +410,17 @@ fn settings_of(settings: &[(String, String)]) -> Vec<v1::LaunchSetting> {
         .collect()
 }
 
+/// ADR-0122 decision 7: `(name, item hash)` shared items as `AgentStarted` carries them.
+fn shared_refs(items: &[(String, String)]) -> Vec<v1::SharedItemRef> {
+    items
+        .iter()
+        .map(|(name, item_hash)| v1::SharedItemRef {
+            name: name.clone(),
+            item_hash: item_hash.clone(),
+        })
+        .collect()
+}
+
 impl EventSink {
     pub fn open(dir: &Path, producer: &str) -> io::Result<Self> {
         Self::open_with_cap(dir, producer, EVENT_BUFFER_BYTES)
@@ -716,14 +727,19 @@ impl EventSink {
         let record = |body| self.record_as(body, learn);
         // ADR-0119 decision 10: a helper another machine asked for keeps naming it through a restart, a resume or a take-up (the
         // ledger kept it from its first start). The ledger's lock is taken alone.
-        let (parent_node_id, parent_node_agent_id) = self
-            .ledger
-            .get()
-            .and_then(|l| l.get(agent))
-            .map(|e| (e.parent_node_id, e.parent_node_agent_id))
+        let kept = self.ledger.get().and_then(|l| l.get(agent));
+        let (parent_node_id, parent_node_agent_id) = kept
+            .as_ref()
+            .map(|e| (e.parent_node_id.clone(), e.parent_node_agent_id.clone()))
             .unwrap_or_default();
+        // ADR-0122 decision 7: a run the holder kept is taken up before this node's shared items are open; it was given what its
+        // start said, which the ledger kept.
+        let shared_items = match (self.shared.get(), kept) {
+            (None, Some(e)) if same_process => shared_refs(&e.shared_items),
+            _ => self.shared_given(agent),
+        };
         record(Body::AgentStarted(v1::AgentStarted {
-            shared_items: self.shared_given(agent),
+            shared_items,
             launch_settings: settings_of(&view.launch_settings),
             run_id: view.run_id.map(Vec::from).unwrap_or_default(),
             agent_id: agent.into(),
@@ -2620,6 +2636,15 @@ impl Node {
                 .filter_map(|v| Some((v.id.as_str().to_string(), v.run_id?, v.project, v.kind)))
                 .collect();
             shared.recover(&running);
+            // ADR-0122 decision 7: a run the holder kept was given what its start said (the ledger kept it), so the announcements
+            // from now on say it too.
+            for (id, ..) in &running {
+                if taken_up.iter().any(|(t, _)| t.as_str() == id) {
+                    if let Some(e) = ledger.get(id) {
+                        shared.restore_given(id, shared_refs(&e.shared_items));
+                    }
+                }
+            }
             let _ = shared_runs.set(Arc::clone(&shared));
         }
         {
@@ -4451,6 +4476,99 @@ mod announce_tests {
         assert!(skills.exists(), "kept for the restart");
         s.supervisor_events(&[exited], &[]);
         assert!(!skills.exists(), "gone when it ends");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0122 decision 7: a run the holder kept through a node restart is said up again with the shared items its start said (the
+    /// ledger kept them), although it is taken up before this node's shared items are open; once they are, they take the list back,
+    /// so a later announcement says it too. A new start says only what its own launch was given.
+    #[test]
+    fn a_taken_up_run_says_the_shared_items_it_was_started_with() {
+        let s = sink("shared-takeup");
+        let ledger = Arc::new(crate::ledger::Ledger::in_memory());
+        let item = |name: &str, hash: &str| v1::SharedItemRef {
+            name: name.into(),
+            item_hash: hash.into(),
+        };
+        ledger.observe(
+            &Body::AgentStarted(v1::AgentStarted {
+                agent_id: "held".into(),
+                kind: "probe".into(),
+                worktree_id: "/wt/held".into(),
+                shared_items: vec![
+                    item("docs", "h1"),
+                    item("bad name", "h2"),
+                    item("lint", "h3"),
+                ],
+                ..Default::default()
+            }),
+            1,
+        );
+        s.set_ledger(Arc::clone(&ledger));
+        let given = |b: &Body, id: &str| match b {
+            Body::AgentStarted(a) if a.agent_id == id => Some(
+                a.shared_items
+                    .iter()
+                    .map(|i| (i.name.clone(), i.item_hash.clone()))
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        };
+        let kept = vec![
+            ("docs".to_string(), "h1".to_string()),
+            ("lint".to_string(), "h3".to_string()),
+        ];
+        let mark = s.next_seq() - 1;
+        s.agent_taken_up(&view("held", true, true), None);
+        let said_now = said(&s, mark);
+        assert_eq!(
+            said_now.iter().find_map(|b| given(b, "held")),
+            Some(kept.clone())
+        );
+        assert_eq!(
+            ledger.get("held").unwrap().shared_items,
+            kept,
+            "the re-statement keeps it"
+        );
+
+        let dir = std::env::temp_dir().join(format!("agora-shared-takeup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let shared = Arc::new(crate::shared_items::SharedItems::open_with(
+            &dir,
+            "n1",
+            Box::new(|_, _, _, _| false),
+            crate::shared_items::SharePolicy::default(),
+        ));
+        shared.restore_given(
+            "held",
+            shared_refs(&ledger.get("held").unwrap().shared_items),
+        );
+        shared.restore_given("held", vec![item("other", "h9")]);
+        s.set_shared(Arc::clone(&shared));
+        let mark = s.next_seq() - 1;
+        s.announce_present(&[view("held", true, true)], &[], Announce::Present);
+        assert_eq!(
+            said(&s, mark).iter().find_map(|b| given(b, "held")),
+            Some(kept)
+        );
+
+        // A new start of an agent the ledger knows (a restart after a crash) says what its own launch was given: nothing here.
+        ledger.observe(
+            &Body::AgentStarted(v1::AgentStarted {
+                agent_id: "fresh".into(),
+                kind: "probe".into(),
+                worktree_id: "/wt/fresh".into(),
+                shared_items: vec![item("docs", "h1")],
+                ..Default::default()
+            }),
+            2,
+        );
+        let mark = s.next_seq() - 1;
+        launched(&s, "fresh", true);
+        assert_eq!(
+            said(&s, mark).iter().find_map(|b| given(b, "fresh")),
+            Some(Vec::new())
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -78,6 +78,9 @@ pub struct Entry {
     pub skips_permissions: bool,
     /// ADR-0123: the launch settings it was started with, `(id, value)`, from `AgentStarted` (re-stated after a take-up).
     pub launch_settings: Vec<(String, String)>,
+    /// ADR-0122 decision 7: the shared items its run was started with, `(name, item hash)`, from `AgentStarted` (at most
+    /// [`MAX_KEPT_SHARED`]), so a node that takes the run up from the holder says them again.
+    pub shared_items: Vec<(String, String)>,
     pub started_at_ms: u64,
     pub updated_at_ms: u64,
     /// `working`, `blocked`, `idle`, `done` or `unknown`.
@@ -423,6 +426,17 @@ fn flag(v: &Value, k: &str) -> bool {
     v.get(k).and_then(Value::as_bool).unwrap_or(false)
 }
 
+/// ADR-0122 decision 7: how many of a run's shared items the ledger keeps (as many as the hub shows).
+pub const MAX_KEPT_SHARED: usize = 32;
+
+/// A shared item reference worth keeping: a name the shared rules allow and a hash of at most 128 visible ASCII characters.
+fn shared_ref_ok(name: &str, hash: &str) -> bool {
+    agora_protocol::share::valid_name(name, agora_protocol::share::MAX_NAME)
+        && !hash.is_empty()
+        && hash.len() <= 128
+        && hash.bytes().all(|b| b.is_ascii_graphic())
+}
+
 fn bounded(s: &str) -> String {
     if s.len() <= MAX_FIELD && !s.contains('\0') {
         s.to_string()
@@ -465,6 +479,7 @@ impl Entry {
             "launch_options": self.launch_options,
             "skips_permissions": self.skips_permissions,
             "launch_settings": self.launch_settings,
+            "shared_items": self.shared_items,
             "started_at_ms": self.started_at_ms,
             "updated_at_ms": self.updated_at_ms,
             "last_state": self.last_state,
@@ -530,6 +545,23 @@ impl Entry {
                             _ => None,
                         })
                         .take(8)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            shared_items: v
+                .get("shared_items")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|p| match p.as_array().map(Vec::as_slice) {
+                            Some([Value::String(name), Value::String(hash)])
+                                if shared_ref_ok(name, hash) =>
+                            {
+                                Some((name.clone(), hash.clone()))
+                            }
+                            _ => None,
+                        })
+                        .take(MAX_KEPT_SHARED)
                         .collect()
                 })
                 .unwrap_or_default(),
@@ -1272,6 +1304,14 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
                 .take(8)
                 .map(|s| (s.id.clone(), s.value.clone()))
                 .collect();
+            // ADR-0122 decision 7: what this run was given; a take-up says it again from here.
+            e.shared_items = a
+                .shared_items
+                .iter()
+                .filter(|i| shared_ref_ok(&i.name, &i.item_hash))
+                .take(MAX_KEPT_SHARED)
+                .map(|i| (i.name.clone(), i.item_hash.clone()))
+                .collect();
             match workspace {
                 Some(w) => {
                     e.directory = true;
@@ -1709,6 +1749,45 @@ mod tests {
         );
         again.observe(&started("agent-1", "/wt/a", ""), 4);
         assert!(again.get("agent-1").unwrap().launch_settings.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0122 decision 7: the shared items a run was started with are kept through a reopen (a take-up says them again), only
+    /// references the shared rules allow and at most [`MAX_KEPT_SHARED`], and the next start of the agent says its own.
+    #[test]
+    fn shared_items_are_kept_across_a_reopen() {
+        let dir = temp("shared");
+        let l = Ledger::open(&dir, 1).unwrap();
+        let item = |name: String, hash: &str| v1::SharedItemRef {
+            name,
+            item_hash: hash.into(),
+        };
+        let mut items = vec![
+            item("docs".into(), "h1"),
+            item("bad name".into(), "h2"),
+            item("x".repeat(65), "h3"),
+            item("empty".into(), ""),
+            item("long".into(), &"a".repeat(129)),
+        ];
+        items.extend((0..40).map(|i| item(format!("s{i}"), "h")));
+        l.observe(
+            &Body::AgentStarted(v1::AgentStarted {
+                agent_id: "agent-1".into(),
+                kind: "fake".into(),
+                worktree_id: "/wt/a".into(),
+                shared_items: items,
+                ..Default::default()
+            }),
+            2,
+        );
+        l.flush().unwrap();
+        let again = Ledger::open(&dir, 3).unwrap();
+        let kept = again.get("agent-1").unwrap().shared_items;
+        assert_eq!(kept.len(), MAX_KEPT_SHARED);
+        assert_eq!(kept[0], ("docs".to_string(), "h1".to_string()));
+        assert_eq!(kept[1], ("s0".to_string(), "h".to_string()));
+        again.observe(&started("agent-1", "/wt/a", ""), 4);
+        assert!(again.get("agent-1").unwrap().shared_items.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

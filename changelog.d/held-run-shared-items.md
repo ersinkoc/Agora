@@ -1,0 +1,1 @@
+- An agent the holder kept running through a node restart still shows the shared skills and servers it was started with, instead of an empty list.
