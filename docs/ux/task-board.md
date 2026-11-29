@@ -75,7 +75,10 @@ given again. Dependencies stay blocked until the prerequisite is accepted. The t
 column on a Review-enabled board (without it a pending report stays in Doing): `r` (or Enter) on a Review card reads the report in a
 box (the agent's summary as plain lines, at most 40, and up to 20 references), where the owner presses `a` to accept it into Done or
 `x` to return it to Backlog, each a key pressed after the report is on screen. Its cards also show a child's parent task and a
-parent's accepted subtasks, and under the columns the files the project's agents hold (M8.9).
+parent's accepted subtasks, and under the columns the files the project's agents hold (M8.9). The owner's settings are there too:
+`m` on a Backlog card offers it to idle agents or stops offering it (ADR-0131), and `S` opens the board's settings in a box (where
+accepted tasks are posted, whether whoever gave a task hears it was accepted, whether idle agents take marked tasks and from which
+machines and kinds, with why either is paused), each change saved and read back from the hub as the web card does.
 
 
 On a Review-enabled shared board, agents can create subtasks (ADR-0126). A child card shows the parent task

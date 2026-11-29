@@ -1,0 +1,1 @@
+- The terminal client's board has the owner's settings: `S` sets where accepted tasks are posted, whether whoever gave a task hears it was accepted, and whether idle agents take marked tasks; `m` offers a Backlog task to idle agents.

@@ -57,6 +57,8 @@ pub struct Card {
     pub handoffs: Vec<Handoff>,
     /// How many earlier, finished deliveries are not shown.
     pub handoff_history: usize,
+    /// ADR-0131: the owner offered it to idle agents (an open task only).
+    pub pickup: bool,
 }
 
 /// One delivery of a task's handoff to an agent (ADR-0121).
@@ -343,6 +345,7 @@ pub fn board(s: &Snapshot, project_id: &str, given: &[(String, String)], t: Text
         });
         let (handoffs, handoff_history) = handoffs_of(s, project_id, &task.task_id);
         col.cards.push(Card {
+            pickup: task.pickup_eligible && column == Column::Backlog,
             handoffs,
             handoff_history,
             task_id: task.task_id.clone(),
@@ -500,6 +503,9 @@ pub fn board_lines(b: &Board, t: Text<'_>) -> Vec<(LineKind, String)> {
                         ]
                     )
                 ));
+            }
+            if card.pickup {
+                line.push_str(&format!("  · {}", t(key!("tui-board-offered"), &[])));
             }
             if !card.parent.is_empty() {
                 line.push_str(&format!(
@@ -1618,6 +1624,32 @@ mod tests {
             lines
                 .iter()
                 .any(|l| l.ends_with("(mesh.recipient_unknown[2J)")),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn an_open_task_offered_to_idle_agents_says_so_and_a_taken_one_does_not() {
+        let mut s = snapshot();
+        s.tasks = vec![
+            TaskSnapshot {
+                pickup_eligible: true,
+                ..task("t1", "Offered", "", false)
+            },
+            TaskSnapshot {
+                pickup_eligible: true,
+                ..task("t2", "Taken", "mac/agent-1", false)
+            },
+        ];
+        let b = board(&s, "p1", &[], &text);
+        assert!(b.columns[0].cards[0].pickup);
+        assert!(
+            !b.columns[1].cards[0].pickup,
+            "a claimed task is no longer an offer"
+        );
+        let lines: Vec<String> = board_lines(&b, &text).into_iter().map(|(_, l)| l).collect();
+        assert!(
+            lines.contains(&"  Offered  · tui-board-offered".to_string()),
             "{lines:?}"
         );
     }

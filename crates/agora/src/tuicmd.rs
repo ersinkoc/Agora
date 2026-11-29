@@ -5922,8 +5922,10 @@ fn board_view(say: &Say, session: &mut Session, ask: &mut Over<'_>, project: &st
     let mut view = ViewWait::new(say, ask);
     // ADR-0106: a viewer's board is for reading; giving a task is refused to them (and written down) at the hub.
     let watching = ask.c.app.viewer;
+    // ADR-0131: tasks this board marked or unmarked for idle agents, shown so until the board is opened again.
+    let mut marked: Vec<(String, bool)> = Vec::new();
     loop {
-        let Some(b) = ask
+        let Some(mut b) = ask
             .c
             .snapshot
             .as_ref()
@@ -5931,6 +5933,13 @@ fn board_view(say: &Say, session: &mut Session, ask: &mut Over<'_>, project: &st
         else {
             return String::new();
         };
+        for col in &mut b.columns {
+            for card in &mut col.cards {
+                if let Some((_, on)) = marked.iter().find(|(id, _)| *id == card.task_id) {
+                    card.pickup = *on && col.column == agora_tui::board::Column::Backlog;
+                }
+            }
+        }
         let cards: Vec<(agora_tui::board::Column, agora_tui::board::Card)> = b
             .cards()
             .into_iter()
@@ -5979,6 +5988,45 @@ fn board_view(say: &Say, session: &mut Session, ask: &mut Over<'_>, project: &st
                 Some(_) => notice = say.text(key!("tui-report-only"), &[]),
                 None => {}
             },
+            // ADR-0131: m offers a Backlog task to idle agents, or stops offering it (the owner's).
+            Wake::Key(b'm') => match cards.get(at) {
+                Some((agora_tui::board::Column::Backlog, card)) => {
+                    let on = !card.pickup;
+                    notice = match session.command_info(
+                        "",
+                        WireCommand::TaskPickupEligibleSet(
+                            agora_protocol::v1::TaskPickupEligibleSet {
+                                project_id: b.project_id.clone(),
+                                task_id: card.task_id.clone(),
+                                eligible: on,
+                            },
+                        ),
+                        Duration::from_secs(10),
+                    ) {
+                        Ok(_) => {
+                            marked.retain(|(id, _)| *id != card.task_id);
+                            marked.push((card.task_id.clone(), on));
+                            ask.c.stale = true;
+                            say.text(
+                                if on {
+                                    key!("tui-board-offered-now")
+                                } else {
+                                    key!("tui-board-unoffered-now")
+                                },
+                                &[],
+                            )
+                        }
+                        Err(e) => settings_refusal(say, &e),
+                    };
+                }
+                Some(_) => notice = say.text(key!("tui-board-backlog-only"), &[]),
+                None => {}
+            },
+            // M8.9: S opens the board's owner settings (notices and automatic pickup).
+            Wake::Key(b'S') => {
+                notice = board_settings(say, session, ask, &b);
+                let _ = ask.c.window.invalidate();
+            }
             // ADR-0121: u acknowledges the card's unconfirmed handoff delivery, which frees its place in the queue (the owner's).
             Wake::Key(b'u') => match cards
                 .get(at)
@@ -6094,6 +6142,119 @@ fn helpers_view(say: &Say, session: &mut Session, ask: &mut Over<'_>, agent_id: 
                 Some(b'q' | 0x1b | 3) | None => return notice,
                 Some(_) => {}
             }
+        }
+    }
+}
+
+/// What a refused board setting comes to: the owner's own, or the code's sentence.
+fn settings_refusal(say: &Say, e: &ErrorInfo) -> String {
+    let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+    if e.code == "auth.forbidden" {
+        say.text(key!("tui-settings-forbidden"), &[])
+    } else {
+        agora_tui::board::code_text(e, &text)
+    }
+}
+
+/// M8.9: a Review-enabled shared board's owner settings, in a box (ADR-0130 Amendments A and B, ADR-0131): Enter or Space on a line
+/// changes it, and each change is saved and read back from the hub, as the web board card does. Answers the last thing it came to.
+fn board_settings(
+    say: &Say,
+    session: &mut Session,
+    ask: &mut Over<'_>,
+    b: &agora_tui::board::Board,
+) -> String {
+    use agora_protocol::v1::{
+        command_ok::Result as R, ProjectNoticesSettingsGet, ProjectNoticesSettingsSet,
+        TaskPickupSettingsGet, TaskPickupSettingsSet,
+    };
+    use agora_tui::board_settings as bs;
+    let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+    let project = b.project_id.clone();
+    let read = |session: &mut Session| -> Result<
+        (
+            agora_protocol::v1::ProjectNoticesSettings,
+            agora_protocol::v1::TaskPickupSettings,
+        ),
+        ErrorInfo,
+    > {
+        let wait = Duration::from_secs(10);
+        let n = session.command_info(
+            "",
+            WireCommand::ProjectNoticesSettingsGet(ProjectNoticesSettingsGet {
+                project_id: project.clone(),
+            }),
+            wait,
+        )?;
+        let p = session.command_info(
+            "",
+            WireCommand::TaskPickupSettingsGet(TaskPickupSettingsGet {
+                project_id: project.clone(),
+            }),
+            wait,
+        )?;
+        match (n.result, p.result) {
+            (Some(R::ProjectNoticesSettings(n)), Some(R::TaskPickupSettings(p))) => Ok((n, p)),
+            _ => Err(ErrorInfo {
+                code: "protocol.invalid_message".into(),
+                ..Default::default()
+            }),
+        }
+    };
+    let (mut n, mut p) = match read(session) {
+        Ok(x) => x,
+        Err(e) => return settings_refusal(say, &e),
+    };
+    let mut at = 0usize;
+    let mut notice = String::new();
+    loop {
+        let Some(s) = ask.c.snapshot.clone() else {
+            return notice;
+        };
+        let c = bs::choices(&s, &project, Some(&n), Some(&p));
+        let items = bs::items(&c);
+        at = at.min(items.len().saturating_sub(1));
+        let lines = bs::lines(&b.project, &n, &p, &c, at, &notice, &text);
+        match ask.key(&lines, Duration::from_secs(600)) {
+            Some(b'j') => at = (at + 1).min(items.len().saturating_sub(1)),
+            Some(b'k') => at = at.saturating_sub(1),
+            Some(b'\r' | b'\n' | b' ') => {
+                let Some(item) = items.get(at) else { continue };
+                let sent = if let Some(next) = bs::next_notices(&n, &c, item) {
+                    session.command_info(
+                        "",
+                        WireCommand::ProjectNoticesSettingsSet(ProjectNoticesSettingsSet {
+                            project_id: project.clone(),
+                            dispatcher: next.dispatcher,
+                            channel: next.channel,
+                        }),
+                        Duration::from_secs(10),
+                    )
+                } else if let Some(next) = bs::next_pickup(&p, item) {
+                    session.command_info(
+                        "",
+                        WireCommand::TaskPickupSettingsSet(TaskPickupSettingsSet {
+                            project_id: project.clone(),
+                            enabled: next.enabled,
+                            node_ids: next.node_ids,
+                            agent_kinds: next.agent_kinds,
+                        }),
+                        Duration::from_secs(10),
+                    )
+                } else {
+                    continue;
+                };
+                // Read back: what the hub keeps is what is shown, whatever was sent.
+                notice = match sent.and_then(|_| read(session)) {
+                    Ok((rn, rp)) => {
+                        (n, p) = (rn, rp);
+                        say.text(key!("tui-settings-saved"), &[])
+                    }
+                    Err(e) => settings_refusal(say, &e),
+                };
+            }
+            Some(b'q' | 0x1b | 3) | None => return String::new(),
+            Some(_) => {}
         }
     }
 }
