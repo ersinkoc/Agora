@@ -231,6 +231,19 @@ struct State {
     next_poll: Option<Instant>,
     /// The hub's list was read since this node started: what is in use is the hub's current word (ADR-0133 decision 3).
     listed: bool,
+    /// The version the hub's last list named for each item, with its date: a version in use that the hub has replaced with a newer one
+    /// is neither given nor granted again, also before the new one is fetched (or when it is refused).
+    listed_versions: BTreeMap<String, (String, u64)>,
+}
+
+impl State {
+    /// Whether the hub's last list names a newer version of `w`'s item than `w` (an older one listed never counts: the newest word a
+    /// node saw always wins).
+    fn replaced(&self, w: &ShareItemSigned) -> bool {
+        self.listed_versions
+            .get(&w.name)
+            .is_some_and(|(hash, issued)| *hash != w.item_hash && *issued > w.issued_ms)
+    }
 }
 
 pub struct SharedItems {
@@ -633,7 +646,9 @@ impl SharedItems {
         st.used
             .values()
             .filter(|w| {
-                w.item.is_some() && covers(&w.scope.clone().unwrap_or_default(), project, kind)
+                w.item.is_some()
+                    && !st.replaced(w)
+                    && covers(&w.scope.clone().unwrap_or_default(), project, kind)
             })
             .take(agora_protocol::share::MAX_PER_AGENT)
             .cloned()
@@ -1021,6 +1036,7 @@ impl SharedItems {
             // The version the agent was given, and a scope that still covers it (the owner may have changed or narrowed it since).
             let w = st.used.get(item).ok_or("unknown_item")?;
             if w.item_hash != given.item_hash
+                || st.replaced(w)
                 || !covers(
                     &w.scope.clone().unwrap_or_default(),
                     given.project,
@@ -1191,7 +1207,8 @@ impl SharedItems {
         let st = self.st();
         !st.policy.on
             || !st.used.get(item).is_some_and(|w| {
-                w.item_hash == binding.0
+                !st.replaced(w)
+                    && w.item_hash == binding.0
                     && covers(&w.scope.clone().unwrap_or_default(), &binding.1, &binding.2)
             })
     }
@@ -1409,6 +1426,10 @@ impl SharedItems {
         {
             let mut st = self.st();
             st.listed = true;
+            st.listed_versions = list
+                .iter()
+                .map(|i| (i.name.clone(), (i.item_hash.clone(), i.issued_ms)))
+                .collect();
             let names: BTreeSet<&str> = list.iter().map(|i| i.name.as_str()).collect();
             let gone: Vec<String> = st
                 .used
@@ -2570,6 +2591,54 @@ mod tests {
         s.recover(&running(2));
         s.listed(Vec::new());
         assert_eq!(s.launch("agent-1", "db", &ids[0]), Err("unknown_item"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The maintainer's decision of 2026-11-29: once the hub lists a newer version of an item, the version in use is neither given to a
+    /// new launch nor granted to a binding, and a running server of it is told to close, also before the newer one is fetched (or when
+    /// it is refused). An older version listed changes nothing.
+    #[test]
+    fn a_version_the_hub_replaced_is_no_longer_given_or_granted() {
+        let d = temp("replaced");
+        let s = open(
+            &d,
+            SharePolicy {
+                secrets: ["DB".to_string()].into_iter().collect(),
+                ..SharePolicy::default()
+            },
+        );
+        let mut db = item("db", "npx", "");
+        db.mcp.as_mut().unwrap().env = vec![v1::ShareValue {
+            name: "DB_URL".into(),
+            value: "{secret:DB}".into(),
+        }];
+        s.take(word("db", Some(db), 10, ShareScope::default()));
+        s.set_secrets(Box::new(|n| (n == "DB").then(|| "x".to_string())));
+        let sock = Path::new("/run/m/agent-1.sock");
+        let id = s.servers_for("agent-1", "p", "k", sock)[0].args[4].clone();
+        let listed = |hash: &str, issued_ms: u64| ShareItemInfo {
+            name: "db".into(),
+            item_hash: hash.into(),
+            issued_ms,
+            ..Default::default()
+        };
+        let hash = s.st().used["db"].item_hash.clone();
+        // An older version listed (a hub that went back) changes nothing.
+        s.listed(vec![listed("older", 5)]);
+        assert_eq!(s.for_launch("p", "k").len(), 1);
+        let g = s.launch("agent-1", "db", &id).unwrap().instance;
+        assert!(!s.instance_revoked("agent-1", "db", &id));
+        s.instance_ended("agent-1", "db", &id, g, true);
+        // A newer one: the version in use goes out of every new launch and grant, and a running server of it is told to close.
+        s.st().asking.clear();
+        s.listed(vec![listed("newer", 20)]);
+        assert!(s.for_launch("p", "k").is_empty());
+        assert_eq!(s.launch("agent-1", "db", &id), Err("unknown_item"));
+        assert!(s.instance_revoked("agent-1", "db", &id));
+        // The same version listed again is the one in use.
+        s.st().asking.clear();
+        s.listed(vec![listed(&hash, 10)]);
+        assert_eq!(s.for_launch("p", "k").len(), 1);
         let _ = std::fs::remove_dir_all(&d);
     }
 

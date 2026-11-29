@@ -1,0 +1,1 @@
+- A shared MCP server whose newer version the hub lists is no longer started at its old version, also before the newer one is fetched.
