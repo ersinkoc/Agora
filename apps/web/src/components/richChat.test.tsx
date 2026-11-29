@@ -196,6 +196,30 @@ describe('Stop turn', () => {
     await act(async () => { (buttonNamed(/Stop turn/) as HTMLElement).click(); });
     expect(host.textContent).toContain('The turn did not stop.');
   });
+  it('is the round button at the end while nothing is typed; typing turns it into Send (an arrow up), which queues the prompt', () => {
+    mount(rich(), agent({ state: 'working' }), { cancelTurn: async () => true });
+    const box = () => host.querySelector('textarea') as HTMLTextAreaElement;
+    const type = (v: string) => act(() => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box(), v); box().dispatchEvent(new Event('input', { bubbles: true })); });
+    const stop = () => host.querySelector('[data-stop-turn]');
+    const send = () => host.querySelector('[data-send]');
+    expect(stop()?.className).toContain('rounded-full');
+    expect(stop()?.querySelector('rect')).not.toBeNull();
+    expect(send()).toBeNull();
+    type('then the changelog');
+    expect(stop()).toBeNull();
+    expect(send()?.className).toContain('rounded-full');
+    expect((send() as HTMLButtonElement).disabled).toBe(false);
+    // Named in words for a screen reader and in its tooltip, though it draws only an arrow.
+    expect(send()?.textContent).toBe('Send');
+    expect(send()?.getAttribute('title')).toBe('Send');
+    type('');
+    expect(stop()).not.toBeNull();
+  });
+  it('is a disabled round Send when the agent is idle and nothing is typed', () => {
+    mount(rich(), agent({ state: 'idle' }), { cancelTurn: async () => true });
+    expect(host.querySelector('[data-stop-turn]')).toBeNull();
+    expect((host.querySelector('[data-send]') as HTMLButtonElement).disabled).toBe(true);
+  });
 });
 
 describe('the queue', () => {

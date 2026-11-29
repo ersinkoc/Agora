@@ -40,6 +40,8 @@ const PAGE = 120;
 /** #908: how long the agent must be out of its turn before a call that never said it finished is drawn stopped: longer than the node's
  *  150 ms coalescing of a call's updates and the skew between the state and the conversation streams. */
 export const STOP_GRACE_MS = 1000;
+// The composer's round Send / Stop turn button: 32 px, 44 px on a touch screen.
+const ROUND = 'grid size-8 flex-none place-items-center rounded-full transition-[filter,opacity] motion-reduce:transition-none pointer-coarse:size-11';
 
 // A chat agent has no terminal: you talk to it with requests and read its answers, as a conversation the node keeps (ADR-0038).
 // `approvals`: what this agent waits on, pinned above the composer (the caller draws them). `onReview`: the way into the review screen.
@@ -462,7 +464,8 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
             if (e.key === 'Enter' && !e.shiftKey) e.preventDefault();
             if (sendsOnEnter({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode }, Date.now() - composedAt.current)) void go();
           }} />}
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <div className="flex items-end gap-3">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
           {agent.session && <SessionBar key={agent.id} part="controls" agentKey={agent.id} session={agent.session} disabled={agent.closed} choose={choose} setConfig={actions.setConfig} approvals={actions.approvals} launchedFree={agent.skipsPermissions} />}
           {/* With a session the bar draws the sign beside Mode (`launchedFree`); without one it leads the row. */}
           {!agent.session && <NoAskBadge agent={agent} look="tag" />}
@@ -471,11 +474,17 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
           {sentText && <span role="status" className={`text-xs ${sent === 'ok' || sent === 'queued' ? 'text-finished' : 'text-danger'}`}>{sentText}</span>}
           {stopFailed && <span role="status" className="text-xs text-danger">{t(stopFailed)}</span>}
           {(send || agent.closed) && <span className="hidden text-xs text-muted md:inline">{t(agent.closed ? 'prompt-closed' : 'prompt-hint')}</span>}
-          {/* Ends this turn only: the agent stays and can be asked again. Not the same as stopping the agent. */}
-          {canStop && <button type="button" className="button gap-1.5 px-3 text-removed" disabled={stopping === 'busy'} title={t('turn-stop-hint')} aria-label={`${t('turn-stop')}. ${t('turn-stop-hint')}`} onClick={() => void stopTurn(false)}>
-            <svg aria-hidden viewBox="0 0 16 16" className="size-3.5 fill-current"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5" /></svg>{t('turn-stop')}
-          </button>}
-          {send && <button type="submit" className="button button--primary" disabled={busy || !text.trim() || agent.closed || pluginHolds}>{t('prompt-send')}</button>}
+        </div>
+          {/* One round button at the end, as in other coding tools: an arrow up sends (while the agent works it queues), and while the agent
+              works with nothing typed it is a square that stops the turn. Stop turn ends this turn only: the agent stays and can be asked
+              again, not the same as stopping the agent. Their names stay in words for a screen reader and in the tooltip. */}
+          {canStop && !text.trim()
+            ? <button key="stop" type="button" className={`${ROUND} bg-ink text-surface-1 hover:opacity-85`} disabled={stopping === 'busy'} title={t('turn-stop-hint')} aria-label={`${t('turn-stop')}. ${t('turn-stop-hint')}`} onClick={() => void stopTurn(false)} data-stop-turn>
+              <svg aria-hidden viewBox="0 0 16 16" className="size-3 fill-current"><rect x="3" y="3" width="10" height="10" rx="1.5" /></svg><span className="sr-only">{t('turn-stop')}</span>
+            </button>
+            : send && <button key="send" type="submit" className={`${ROUND} bg-accent text-on-accent hover:brightness-110 disabled:bg-surface-2 disabled:text-muted disabled:hover:brightness-100`} title={t('prompt-send')} disabled={busy || !text.trim() || agent.closed || pluginHolds} data-send>
+              <Icon name="arrowUp" className="size-4" /><span className="sr-only">{t('prompt-send')}</span>
+            </button>}
         </div>
       </form>
       </div>
