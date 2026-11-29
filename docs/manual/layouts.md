@@ -50,7 +50,8 @@ Panels:
 | `empty` | a chooser |
 
 A panel this client does not know is kept and shown as a placeholder; it never fails the layout. The terminal client draws
-`terminal`, `agent`, `approvals`, `fleet` and `empty`, and shows the others as "open in the window to see it".
+`terminal`, `agent`, `approvals`, `fleet`, `messages`, `map`, `usage`, `tasks` and `empty` (the last four as text, read-only), and shows the
+others as "open in the window to see it".
 
 ## Rules when it is read
 

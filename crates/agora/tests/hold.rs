@@ -215,7 +215,9 @@ impl Rig {
         let holder = start_holder(&home, log);
         let rig = Rig { home, holder };
         let end = Instant::now() + Duration::from_secs(15);
-        while !listening(&rig.home) {
+        // ADR-0137: the key is written once the holder listens, so a socket can be there a moment before the key is.
+        let key = agora_node::holder_link::key_path(&socket_path(&rig.home));
+        while !listening(&rig.home) || !key.exists() {
             assert!(Instant::now() < end, "the holder never listened");
             std::thread::sleep(Duration::from_millis(20));
         }
