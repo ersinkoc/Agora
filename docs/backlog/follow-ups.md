@@ -8,6 +8,22 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **The gallery scrolls sideways at 300 px** (web, `e2e-chat-touch` "at 300 px with a mouse the gallery page has no sideways scroll";
+  7 px on Linux Chromium, 6 px on the Mac). Cause, measured on Linux: in `StartApproval.tsx` the cross-machine grant's
+  `[data-remote-scope]` block sits in a `flex-col items-start` parent 144 px wide, so it takes its min-content width, and the
+  `kit-seg` item "Until its run ends" is `truncate` (nowrap), so that min-content is 209 px and the block grows to 215 px (its
+  `max-w-full` follows the block, not the parent). Adding `self-stretch` to the `[data-remote-scope]` div bounds it by the parent; the
+  segmented control then wraps or truncates in place (checked: the page no longer scrolls at 300 px).
+
+- **"Jump to latest" covers the Files-changed chip on the Mac** (`e2e-chat-touch` "button session.rs: covered by Jump to latest",
+  macOS only; it passes on Linux and WHITE). The chat's pill has the `terminal-jump` class, which `measure()` hides before hit-testing,
+  so the pill that covers it must appear while measuring (a re-render after the scroll on the Mac's slower layout) or be another
+  element. Rerun on the Mac with the covering element's outerHTML printed before changing the log's layout.
+
+- **`e2e-helper-rows` fails 6 checks on Linux, already before e16aa1f7**, so not the rename pencil: at 200 px a helper row shows
+  54/105 px (rose) and 58/105 px (sky) of its name in a 150/162 px row (100 % and 125 % text), and at 272 px with large text a row's
+  focus opens no tooltip. Not looked into yet.
+
 - **Board handoffs and members** (**decision**, narrowed): a member now gets the hub board's `HandoffCreated` and `MessagePosted`
   (stamped `producer_id: "hub"`, hub-wide agent keys) when the sender is theirs, and for a handoff when both ends are, as the node's
   copies already did (ADR-0103's both-ends rule, applied to the hub's keys the way leases were). The maintainer may still narrow it:
