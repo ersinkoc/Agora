@@ -2366,7 +2366,7 @@ impl Node {
         sup.set_sandbox(sandbox);
         // #1150: registry kinds that start through a package runner (`npx`, `uvx`) start it in an empty folder of their own here, not
         // in the project, whose package-manager configuration it would otherwise read.
-        sup.set_runner_root(cfg.data_dir.join("runner"));
+        sup.set_runner_root(cfg.data_dir.join(crate::runner_folders::ROOT_NAME));
         sup.set_hooks_root(cfg.data_dir.join("hooks"));
         events.set_hooks_dir(cfg.data_dir.join("hooks"));
         // ADR-0064: the worktrees this node makes are recorded, capped and cleaned up after their agents.

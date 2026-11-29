@@ -6555,7 +6555,9 @@ fn launch_adapter(
                 dir_text.to_string(),
             ],
         );
-        // Confined: the folder is opened as the worktree is (on macOS it lies below the node's closed home, `reopen`).
+        // Confined: the folder is opened as the worktree is (on macOS it lies below the node's closed home, `reopen`). It is a write
+        // below the node's data folder, which `first_protected_reachable` refuses for anything but a folder like this one below the
+        // runner root, so the grant holds wherever the check runs.
         if let Some(profile) = &mut sandbox {
             profile.write.push(dir.to_path_buf());
             profile.reopen.push(dir.to_path_buf());

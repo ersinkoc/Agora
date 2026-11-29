@@ -535,7 +535,11 @@ impl SandboxPolicy {
     }
 
     /// [`Self::protected_reachable`] on every system (the unit tests' entry). Only a grant at or above a protected path counts: one below
-    /// it (the agent's own worktree in the node's folder, a program `agora agent install` keeps there) is the opening the node meant.
+    /// it (the agent's own worktree in the node's folder, a program `agora agent install` keeps there) is the opening the node meant. A
+    /// write grant at or below the data folder counts too (T86): it would let a confined agent rewrite what the node keeps there for
+    /// others (another agent's hooks file, whose commands that agent's tool runs); the node's own files there are only ever read. The
+    /// one exception is what the node itself makes for one start below its runner root (`<data>/runner/<agent>.<random>`, #1150): a
+    /// folder strictly below that root, never the root itself.
     fn first_protected_reachable(&self, profile: &agora_platform::Sandbox) -> Option<&Path> {
         let grants: Vec<PathBuf> = profile
             .read
@@ -543,11 +547,28 @@ impl SandboxPolicy {
             .chain(profile.write.iter())
             .cloned()
             .collect();
-        self.protect
+        let reached = self
+            .protect
             .iter()
             .chain(self.data_dir.iter())
             .find(|p| reaches(p, &grants))
-            .map(PathBuf::as_path)
+            .map(PathBuf::as_path);
+        reached.or_else(|| {
+            let data = self.data_dir.as_deref()?;
+            let real = canonical(data);
+            let runner = data.join(crate::runner_folders::ROOT_NAME);
+            let runner_real = canonical(&runner);
+            let below = |w: &Path, at: &Path, at_real: &Path| {
+                let w_real = canonical(w);
+                (w.starts_with(at) && w != at) || (w_real.starts_with(at_real) && w_real != at_real)
+            };
+            profile
+                .write
+                .iter()
+                .filter(|w| !below(w, &runner, &runner_real))
+                .any(|w| w.starts_with(data) || canonical(w).starts_with(&real))
+                .then_some(data)
+        })
     }
 
     /// Whether agents can be started under this policy on this machine.
@@ -946,6 +967,32 @@ mod tests {
         assert!(policy
             .first_protected_reachable(&grant(&[&base.join("missing")], &[]))
             .is_some());
+        // T86: a write grant below the data folder is refused (it would reach other agents' hooks files); a read grant there is the
+        // node's own file for the agent.
+        let hooks = data.join("hooks");
+        std::fs::create_dir_all(&hooks).unwrap();
+        assert_eq!(
+            policy.first_protected_reachable(&grant(&[], &[&hooks])),
+            Some(data.as_path())
+        );
+        assert_eq!(
+            policy.first_protected_reachable(&grant(&[&hooks.join("a.json")], &[])),
+            None
+        );
+        // A start's own runner folder below `<data>/runner` is the node's grant (#1150); the root itself is not.
+        let runner = data.join(crate::runner_folders::ROOT_NAME);
+        std::fs::create_dir_all(runner.join("agent-1.0123456789abcdef")).unwrap();
+        assert_eq!(
+            policy.first_protected_reachable(&grant(
+                &[],
+                &[&runner.join("agent-1.0123456789abcdef")]
+            )),
+            None
+        );
+        assert_eq!(
+            policy.first_protected_reachable(&grant(&[], &[&runner])),
+            Some(data.as_path())
+        );
         // Where links lead counts: a grant that is a link to the node's folder, and a data folder that is a link into a grant.
         let link = base.join("link");
         let linked_data = base.join("linked-data");

@@ -213,7 +213,8 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
 
     out.push(data_dir(&inputs.data_dir));
     // #1150: registry agents' runner folders the node could not remove in full (`runner_folders::LEFT_SUFFIX`).
-    let left = crate::runner_folders::left_count(&inputs.data_dir.join("runner"));
+    let left =
+        crate::runner_folders::left_count(&inputs.data_dir.join(crate::runner_folders::ROOT_NAME));
     if left > 0 {
         out.push(check("runner-folders-left", Status::Warn, left.to_string()));
     }

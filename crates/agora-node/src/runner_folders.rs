@@ -22,6 +22,9 @@ use agora_platform::{not_confined, ConfinedDir, EntryKind};
 
 /// The name ending of a folder [`remove_bounded`] could not finish: left where it is, never walked again.
 pub const LEFT_SUFFIX: &str = ".left";
+/// The root's name in the node's data folder (`<data>/runner`): the one place below it where the node grants a confined agent a write
+/// (its own per-start folder; `SandboxPolicy::first_protected_reachable` lets exactly those through).
+pub const ROOT_NAME: &str = "runner";
 
 /// The deepest folder [`remove_bounded`] goes into below the one it removes (one open folder handle per level).
 pub const MAX_DEPTH: usize = 64;
