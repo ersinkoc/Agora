@@ -99,14 +99,15 @@ Key      = "a"…"z" | "0"…"9" | "-" "=" "[" "]" "\" ";" "'" "," "." "/" "`"
 The window has one key listener (`keys/registry.ts`), on the window, **after** the page's own handlers. A dialog that keeps a key to
 itself (a letter typed in it) keeps it from the window, as before. A key press is looked up in this order:
 
-1. A second key while a chord waits completes it.
+1. A second key while a chord waits completes it. AltGr text in a text field drops the chord instead.
 2. A **fixed key** (below) is never a command here.
 3. **A terminal keeps its keys.** While a terminal has the keyboard, its program gets the key, and the window hears only keys the
    program can never receive in this window: any ⌘ (Meta) key, and Ctrl+Shift with a letter. So Ctrl+K, Ctrl+B, Alt+1, Alt+Shift+1 and
    N go to the program. **Ctrl+Shift+K** opens the command palette from a terminal, and ⌘K on a Mac. No chord starts in a terminal,
    because its second key would be the program's.
 4. **A text field keeps what types text:** a letter, a digit, a symbol or Space, alone or with Shift, and on a Mac with Option too
-   (Option+1 types `¡` there). So N is typed into a prompt; Ctrl, Alt and ⌘ keys still act there, as before.
+   (Option+1 types `¡` there). AltGr characters and dead keys stay in the field even when the browser reports Ctrl+Alt. So N is typed
+   into a prompt; Ctrl, Alt and ⌘ shortcuts still act there.
 5. A chord bound to this key waits for its second key. Otherwise the first command bound to it that can act now runs. The person's
    own keys come first (in the file's order), then the defaults. A command that cannot act lets the key go on, to the next command or
    to the page.

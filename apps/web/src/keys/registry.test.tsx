@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
-import { EMPTY_FILE, keymap, type KeyFile } from './file';
+import { EMPTY_FILE, keymap, readKeys, type KeyFile } from './file';
 import { CHORD_MS, canRun, createDispatcher, handlerOf, listenForKeys, registerCommand, runCommand, useCommands, whereOf, type Where } from './registry';
 import type { KeyEventLike } from './strokes';
 
@@ -140,6 +140,54 @@ describe('the terminal keeps its keys', () => {
 });
 
 describe('a text field keeps what types text', () => {
+  it.each([
+    ['a shortcut bound to the same key', '', '@'],
+    ['the second stroke of a pending chord', 'ctrl+g ', '@'],
+    ['a shortcut bound to a dead key', '', 'Dead'],
+  ])('lets AltGr type instead of running %s', (_name, prefix, text) => {
+    const command = 'window.agents';
+    const parsed = readKeys(JSON.stringify({ version: 1, bindings: [{ command, keys: [`${prefix}ctrl+alt+q`] }] }));
+    if (!parsed.ok) throw new Error('The fixture must be a valid keybindings file');
+    const map = keymap(parsed.file);
+    const input = document.createElement('input');
+    document.body.append(input);
+    const run = vi.fn();
+    const offCommand = registerCommand(command, { run });
+    const offKeys = listenForKeys({ map: () => map, mac: false, now: () => 0 });
+    const fire = (init: KeyboardEventInit) => {
+      const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
+      input.dispatchEvent(event);
+      return event;
+    };
+    const startChord = () => {
+      if (prefix) expect(fire({ key: 'g', code: 'KeyG', ctrlKey: true }).defaultPrevented).toBe(true);
+    };
+    const shortcut = { key: 'q', code: 'KeyQ', ctrlKey: true, altKey: true };
+    try {
+      // Control: the same physical key with a genuine Ctrl+Alt press still runs the binding.
+      startChord();
+      const control = fire(shortcut);
+      expect(control.getModifierState('AltGraph')).toBe(false);
+      expect(control.defaultPrevented).toBe(true);
+      expect(run).toHaveBeenCalledTimes(1);
+      run.mockClear();
+
+      startChord();
+      const typing = fire({ ...shortcut, key: text, modifierAltGraph: true });
+      expect(typing.getModifierState('AltGraph')).toBe(true);
+      expect(typing.defaultPrevented, 'AltGr typing must not be canceled by a shortcut').toBe(false);
+      expect(run).not.toHaveBeenCalled();
+      if (prefix) {
+        expect(fire(shortcut).defaultPrevented).toBe(false);
+        expect(run).not.toHaveBeenCalled();
+      }
+    } finally {
+      offKeys();
+      offCommand();
+      input.remove();
+    }
+  });
+
   it('a letter is typed; Ctrl, Alt and ⌘ keys still act (as before this rung)', () => {
     const s = setup();
     expect(s.press('n', 'text').kind).toBe('none');
