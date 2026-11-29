@@ -221,6 +221,8 @@ pub enum Draws {
     Fleet,
     /// M8.9: the team chat, newest first (`crate::traffic`).
     Messages,
+    /// M8.9: tokens, context and plan limits (`crate::usage`).
+    Usage,
     /// M8.9: the map as a tree: the hub, its machines, their agents and helpers, and who wrote to whom lately (ADR-0129).
     Map,
     /// A pane showing nothing yet.
@@ -244,7 +246,7 @@ pub fn draws(panel: &str) -> Draws {
         "manager" => Draws::Elsewhere(key!("tui-layout-panel-manager")),
         "tasks" => Draws::Elsewhere(key!("tui-layout-panel-tasks")),
         "messages" => Draws::Messages,
-        "usage" => Draws::Elsewhere(key!("tui-layout-panel-usage")),
+        "usage" => Draws::Usage,
         "preview" => Draws::Elsewhere(key!("tui-layout-panel-preview")),
         "map" => Draws::Map,
         "theme" => Draws::Elsewhere(key!("tui-layout-panel-theme")),
@@ -270,6 +272,8 @@ pub struct Tiles<'a> {
     pub zoomed: bool,
     /// M8.9: what the team chat and the map draw; `None` before the first snapshot.
     pub traffic: Option<&'a crate::traffic::Traffic>,
+    /// M8.9: what the Usage panel draws; `None` before the first snapshot.
+    pub usage: Option<&'a crate::usage::Usage>,
     pub t: Text<'a>,
 }
 
@@ -323,6 +327,7 @@ pub fn pane_title(p: &Pane, tiles: &Tiles<'_>) -> String {
         (Draws::Fleet, _) => t(key!("tui-layout-panel-fleet"), &[]),
         (Draws::Messages, _) => t(key!("tui-layout-panel-messages"), &[]),
         (Draws::Map, _) => t(key!("tui-layout-panel-map"), &[]),
+        (Draws::Usage, _) => t(key!("tui-layout-panel-usage"), &[]),
         (Draws::Empty, _) => t(key!("tui-layout-panel-empty"), &[]),
         (Draws::Elsewhere(name), _) => t(name, &[]),
         (Draws::Unknown, _) => p.panel.clone(),
@@ -604,6 +609,10 @@ pub fn draw(
                     Paragraph::new(lines).render(body, buf);
                 }
             }
+            Draws::Usage => match tiles.usage.filter(|u| !u.is_empty()) {
+                Some(u) => Paragraph::new(usage(u, body.width, t, &st)).render(body, buf),
+                None => say(buf, t(key!("tui-usage-none"), &[]), st.dim),
+            },
             Draws::Empty => say(buf, t(key!("tui-layout-empty-hint"), &[]), st.dim),
             Draws::Elsewhere(name) => say(
                 buf,
@@ -791,6 +800,202 @@ fn map(
         .collect()
 }
 
+fn num(n: impl TryInto<i64>) -> Arg {
+    Arg::Num(n.try_into().unwrap_or(i64::MAX))
+}
+
+/// "1 h 20 min", "3 d 4 h": the time until a reset, never seconds (the web's `untilText`).
+fn until(ms: u64, t: Text<'_>) -> String {
+    let min = ms.div_ceil(60_000).max(1);
+    if min >= 2880 {
+        t(
+            key!("tui-quota-span-days"),
+            &[("days", num(min / 1440)), ("hours", num((min % 1440) / 60))],
+        )
+    } else if min < 60 {
+        t(key!("tui-quota-span-minutes"), &[("minutes", num(min))])
+    } else {
+        t(
+            key!("tui-quota-span-hours"),
+            &[("hours", num(min / 60)), ("minutes", num(min % 60))],
+        )
+    }
+}
+
+/// A window's name from its length: "Five hours", "Seven days", "45 minutes".
+fn window_name(window: &str, t: Text<'_>) -> String {
+    match (window, crate::usage::window_minutes(window)) {
+        ("five_hour", _) => t(key!("tui-quota-window-five-hour"), &[]),
+        ("seven_day", _) => t(key!("tui-quota-window-seven-day"), &[]),
+        (_, Some(minutes)) => t(
+            key!("tui-quota-window-minutes"),
+            &[("minutes", num(minutes))],
+        ),
+        (w, None) => crate::render::plain(w).replace('\n', " "),
+    }
+}
+
+/// A ten-cell meter of a percentage.
+fn meter(pct: u32) -> String {
+    let full = usize::try_from(pct.min(100).div_ceil(10)).unwrap_or(10);
+    format!("{}{}", "■".repeat(full), "□".repeat(10 - full))
+}
+
+/// The Usage panel: the totals, the machines (when more than one), each project's agents heaviest first with their context, and the
+/// plan limits each tool reported (fresh, out of date, or reset with no new reading), as the web window's. No money anywhere.
+fn usage(u: &crate::usage::Usage, width: u16, t: Text<'_>, st: &PaneStyles) -> Vec<Line<'static>> {
+    use crate::usage::{short, LimitState, CRITICAL_PERCENT, WARN_PERCENT};
+    let width = usize::from(width);
+    let mut lines = vec![Line::styled(
+        cut(
+            &t(
+                key!("tui-usage-totals"),
+                &[
+                    ("tokens", Arg::Str(short(u.total_tokens))),
+                    ("agents", num(u.agents)),
+                ],
+            ),
+            width,
+        ),
+        st.strong,
+    )];
+    let heading = |lines: &mut Vec<Line<'static>>, id: &'static str| {
+        lines.push(Line::raw(""));
+        lines.push(Line::styled(cut(&t(id, &[]), width), st.strong));
+    };
+    if u.by_machine.len() > 1 {
+        heading(&mut lines, key!("tui-usage-by-machine"));
+        for m in &u.by_machine {
+            lines.push(Line::raw(cut(
+                &format!(
+                    "  {}  {}",
+                    m.machine,
+                    t(
+                        key!("tui-usage-machine"),
+                        &[
+                            ("tokens", Arg::Str(short(m.tokens))),
+                            ("agents", num(m.agents))
+                        ]
+                    )
+                ),
+                width,
+            )));
+        }
+    }
+    if u.total_tokens > 0
+        || u.by_project
+            .iter()
+            .any(|g| g.agents.iter().any(|a| a.context_pct.is_some()))
+    {
+        heading(&mut lines, key!("tui-usage-by-project"));
+        for g in &u.by_project {
+            lines.push(Line::from(vec![
+                Span::raw(cut(&format!("  {}", g.project), width / 2)),
+                Span::styled(cut(&format!("  {}", g.machine), width / 2), st.dim),
+            ]));
+            for a in &g.agents {
+                let tokens = if a.tokens > 0 {
+                    short(a.tokens)
+                } else {
+                    "—".into()
+                };
+                let context = a
+                    .context_pct
+                    .map(|p| {
+                        format!(
+                            "  {} {}",
+                            meter(p),
+                            t(key!("tui-usage-context"), &[("percent", num(p))])
+                        )
+                    })
+                    .unwrap_or_default();
+                let name = crate::render::plain(&a.name).replace('\n', " ");
+                lines.push(Line::styled(
+                    cut(&format!("    {name}  {tokens}{context}"), width),
+                    if a.running { Style::default() } else { st.dim },
+                ));
+            }
+        }
+    }
+    if !u.limits.is_empty() || !u.unknown.is_empty() {
+        heading(&mut lines, key!("tui-usage-limits"));
+        for tool in &u.limits {
+            for (machine, bars) in &tool.machines {
+                lines.push(Line::raw(cut(
+                    &format!(
+                        "  {} · {machine}",
+                        crate::render::plain(&tool.tool).replace('\n', " ")
+                    ),
+                    width,
+                )));
+                for b in bars {
+                    let what = window_name(&b.window, t);
+                    let (text, style) = match (b.state, b.percent) {
+                        (LimitState::Reset, _) | (_, None) => (
+                            format!(
+                                "{} · {}",
+                                t(key!("tui-quota-reset"), &[]),
+                                t(key!("tui-quota-reset-note"), &[])
+                            ),
+                            st.dim,
+                        ),
+                        (LimitState::Stale, Some(p)) => (
+                            format!("{} {}% · {}", meter(p), p, t(key!("tui-quota-stale"), &[])),
+                            st.dim,
+                        ),
+                        (LimitState::Fresh, Some(p)) => (
+                            format!(
+                                "{} {}% · {}",
+                                meter(p),
+                                p,
+                                t(
+                                    key!("tui-quota-resets"),
+                                    &[(
+                                        "time",
+                                        Arg::Str(until(b.resets_at_ms.saturating_sub(u.now_ms), t))
+                                    )]
+                                )
+                            ),
+                            if p >= CRITICAL_PERCENT {
+                                st.attention.patch(st.strong)
+                            } else if p >= WARN_PERCENT {
+                                st.attention
+                            } else {
+                                Style::default()
+                            },
+                        ),
+                    };
+                    lines.push(Line::styled(
+                        cut(&format!("    {what}  {text}"), width),
+                        style,
+                    ));
+                }
+            }
+        }
+        if !u.unknown.is_empty() {
+            let kinds: Vec<String> = u
+                .unknown
+                .iter()
+                .map(|k| crate::render::plain(k).replace('\n', " "))
+                .collect();
+            lines.push(Line::styled(
+                cut(
+                    &format!(
+                        "  {}",
+                        t(
+                            key!("tui-quota-unknown"),
+                            &[("kinds", Arg::Str(kinds.join(", ")))]
+                        )
+                    ),
+                    width,
+                ),
+                st.dim,
+            ));
+        }
+    }
+    lines
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::engine::{reduce, Action, Preset};
@@ -869,6 +1074,7 @@ mod tests {
             ("fleet", Draws::Fleet),
             ("messages", Draws::Messages),
             ("map", Draws::Map),
+            ("usage", Draws::Usage),
             ("empty", Draws::Empty),
             ("machines-map", Draws::Unknown),
         ] {
@@ -880,7 +1086,6 @@ mod tests {
             "theme",
             "manager",
             "tasks",
-            "usage",
             "conversation",
             "plugin.x.y",
         ] {
@@ -984,6 +1189,7 @@ mod tests {
             keyboard: false,
             zoomed: false,
             traffic: Some(&traffic),
+            usage: None,
             t: &text,
         };
         let st = PaneStyles {
@@ -1038,5 +1244,103 @@ mod tests {
         );
         assert!(screen[older + 2].contains("second …"), "{all}");
         assert!(!all.contains("third"), "{all}");
+    }
+
+    #[test]
+    fn the_usage_panel_draws_tokens_context_and_plan_limits_without_money() {
+        use crate::usage::{Bar, Group, LimitState, ToolLimits, Usage, UsageAgent};
+        let h = 3_600_000;
+        let u = Usage {
+            total_tokens: 12_500,
+            agents: 2,
+            by_project: vec![Group {
+                project: "api".into(),
+                machine: "beta".into(),
+                tokens: 12_500,
+                agents: vec![UsageAgent {
+                    name: "codex · teal".into(),
+                    tokens: 12_500,
+                    context_pct: Some(62),
+                    running: true,
+                }],
+            }],
+            limits: vec![ToolLimits {
+                tool: "codex".into(),
+                machines: vec![(
+                    "beta".into(),
+                    vec![
+                        Bar {
+                            window: "five_hour".into(),
+                            state: LimitState::Fresh,
+                            percent: Some(82),
+                            resets_at_ms: 10 * h + 80 * 60_000,
+                            age_ms: 0,
+                        },
+                        Bar {
+                            window: "seven_day".into(),
+                            state: LimitState::Reset,
+                            percent: None,
+                            resets_at_ms: 0,
+                            age_ms: 0,
+                        },
+                    ],
+                )],
+            }],
+            unknown: vec!["claude-code".into()],
+            now_ms: 10 * h,
+            ..Usage::default()
+        };
+        let text = |id: &str, args: &[(&str, Arg)]| {
+            let args: Vec<String> = args
+                .iter()
+                .map(|(k, v)| match v {
+                    Arg::Str(s) => format!("{k}={s}"),
+                    Arg::Num(n) => format!("{k}={n}"),
+                })
+                .collect();
+            format!("{id}({})", args.join(","))
+        };
+        let st = PaneStyles {
+            strong: Style::default(),
+            dim: Style::default(),
+            chosen: Style::default(),
+            attention: Style::default(),
+            line: Style::default(),
+            divider: "│",
+            themed: false,
+        };
+        let lines: Vec<String> = usage(&u, 200, &text, &st)
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect();
+        let all = lines.join("\n");
+        assert!(
+            lines[0].contains("tui-usage-totals(tokens=12.5k,agents=2)"),
+            "{all}"
+        );
+        assert!(
+            !all.contains("tui-usage-by-machine"),
+            "one machine: no list of machines: {all}"
+        );
+        assert!(
+            all.contains("    codex · teal  12.5k  ■■■■■■■□□□ tui-usage-context(percent=62)"),
+            "{all}"
+        );
+        assert!(all.contains("  codex · beta"), "{all}");
+        assert!(
+            all.contains("tui-quota-window-five-hour()  ■■■■■■■■■□ 82% · tui-quota-resets(time=tui-quota-span-hours(hours=1,minutes=20))"),
+            "{all}"
+        );
+        assert!(
+            all.contains(
+                "tui-quota-window-seven-day()  tui-quota-reset() · tui-quota-reset-note()"
+            ),
+            "a reset window shows no old number: {all}"
+        );
+        assert!(
+            all.contains("tui-quota-unknown(kinds=claude-code)"),
+            "{all}"
+        );
+        assert!(!all.contains('$') && !all.contains("USD"), "{all}");
     }
 }

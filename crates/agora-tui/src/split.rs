@@ -399,7 +399,7 @@ fn usage_line(a: &AgentSnapshot, t: Text<'_>) -> Option<String> {
 
 /// The name of the project an agent works in, as the web shows it: the folder name of its project's checkout on its machine, else
 /// of the folder it runs in, else the project's id; empty when it has none of them.
-fn project_name(s: &Snapshot, a: &AgentSnapshot) -> String {
+pub(crate) fn project_name(s: &Snapshot, a: &AgentSnapshot) -> String {
     let folder = |path: &str| {
         path.trim_end_matches(['/', '\\'])
             .rsplit(['/', '\\'])

@@ -697,3 +697,22 @@ tui-ago = { $unit ->
     } önce
 tui-map-hub = Hub · { $machines } makine · { $agents } ajan
 tui-map-traffic = { $count } mesaj
+# M8.9: the Usage panel in the terminal client (no money anywhere; plan limits as the tools reported them, ADR-0091).
+tui-usage-none = Henüz kullanım yok. Ajanlar bildirdiğinde token, bağlam ve plan limitleri burada görünür.
+tui-usage-totals = { $tokens } token · { $agents } ajan
+tui-usage-by-machine = Makineye göre
+tui-usage-by-project = Projeye göre
+tui-usage-machine = { $tokens } · { $agents } ajan
+tui-usage-context = bağlam %{ $percent }
+tui-usage-limits = Plan limitleri
+tui-quota-window-five-hour = Beş saat
+tui-quota-window-seven-day = Yedi gün
+tui-quota-window-minutes = { $minutes } dakika
+tui-quota-resets = { $time } içinde sıfırlanır
+tui-quota-stale = güncel değil
+tui-quota-reset = Sıfırlandı
+tui-quota-reset-note = henüz yeni okuma yok
+tui-quota-unknown = Bu araçtan limit bilgisi yok: { $kinds }
+tui-quota-span-days = { $days } gün { $hours } sa
+tui-quota-span-hours = { $hours } sa { $minutes } dk
+tui-quota-span-minutes = { $minutes } dk

@@ -198,7 +198,13 @@ pub struct Seen {
     /// ADR-0090: each agent's state as the last `AgentStateChanged` after the snapshot said it, by hub-wide id (a full-screen chat
     /// that reads no snapshot of its own knows from it when a turn is over).
     states: std::collections::HashMap<String, i32>,
+    /// ADR-0091: the plan-limit readings the hub replayed after the snapshot and sent since, each replacing its machine's, tool's and
+    /// window's (the Usage panel, M8.9); at most [`MAX_QUOTAS`].
+    quotas: Vec<agora_protocol::v1::AgentQuotaObserved>,
 }
+
+/// At most this many plan-limit readings are kept (a hub cannot make the client's memory grow).
+const MAX_QUOTAS: usize = 256;
 
 /// What the events after the snapshot said about the agents' sessions, by hub-wide agent id: their config options (ADR-0090) and, from
 /// a live `AgentSessionOptions` newer than the snapshot, their modes and current mode (ADR-0058), which then stand in for the
@@ -244,6 +250,19 @@ impl Seen {
                 let id = format!("{producer}/{}", a.agent_id);
                 if self.states.len() < MAX_CONFIG_AGENTS || self.states.contains_key(&id) {
                     self.states.insert(id, a.state);
+                }
+            }
+            // A reading replaces its window's; one from another machine than the event's producer is not that machine's to give.
+            Some((producer, Some(agora_protocol::v1::event::Body::AgentQuotaObserved(q))))
+                if q.node_id == *producer =>
+            {
+                let same = |x: &agora_protocol::v1::AgentQuotaObserved| {
+                    x.node_id == q.node_id && x.tool == q.tool && x.window == q.window
+                };
+                if let Some(x) = self.quotas.iter_mut().find(|x| same(x)) {
+                    *x = q.clone();
+                } else if self.quotas.len() < MAX_QUOTAS {
+                    self.quotas.push(q.clone());
                 }
             }
             // A mode change after the snapshot (an older one is in the snapshot already).
@@ -605,6 +624,11 @@ impl Session {
     /// ADR-0090: each agent's config options as its machine last reported them in this session, by hub-wide agent id.
     pub fn configs(&self) -> &Configs {
         &self.seen.configs
+    }
+
+    /// ADR-0091: the plan-limit readings this session got (the Usage panel).
+    pub fn quotas(&self) -> &[agora_protocol::v1::AgentQuotaObserved] {
+        &self.seen.quotas
     }
 
     /// ADR-0090: the agent's state (`AgentState`) as the last change after the snapshot said it; `None` when none came since.
@@ -3051,6 +3075,42 @@ mod same_process_tests {
             }
             .encode_to_vec(),
         }
+    }
+
+    /// ADR-0091 (M8.9): the plan-limit readings replayed at the snapshot's position and sent since are kept for the Usage panel, each
+    /// replacing its machine's, tool's and window's; a reading naming another machine than its producer is not kept, nor more than the cap.
+    #[test]
+    fn plan_limit_readings_replace_their_window_and_name_their_own_machine() {
+        let mut seen = Seen {
+            snapshot_pos: Some(7),
+            ..Seen::default()
+        };
+        let q = |node: &str, window: &str, used: u32| {
+            Body::AgentQuotaObserved(agora_protocol::v1::AgentQuotaObserved {
+                node_id: node.into(),
+                tool: "codex".into(),
+                window: window.into(),
+                used_percent: used,
+                ..Default::default()
+            })
+        };
+        assert!(
+            !seen.note(&at(7, q("mac", "five_hour", 40))),
+            "the replay wants no snapshot"
+        );
+        seen.note(&at(7, q("mac", "seven_day", 10)));
+        seen.note(&at(8, q("mac", "five_hour", 82)));
+        seen.note(&at(9, q("other", "five_hour", 99)));
+        let kept: Vec<(&str, u32)> = seen
+            .quotas
+            .iter()
+            .map(|x| (x.window.as_str(), x.used_percent))
+            .collect();
+        assert_eq!(kept, [("five_hour", 82), ("seven_day", 10)]);
+        for i in 0..2 * MAX_QUOTAS {
+            seen.note(&at(10, q("mac", &format!("minutes:{}", i + 1), 1)));
+        }
+        assert_eq!(seen.quotas.len(), MAX_QUOTAS);
     }
 
     /// ADR-0104 (#930): the terminal client sums no usage of its own; it draws the hub's snapshot, which keeps a kept agent's counters.

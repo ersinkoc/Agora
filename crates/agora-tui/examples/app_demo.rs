@@ -109,6 +109,7 @@ fn run(
                         details: &details,
                         notice: "",
                         traffic: None,
+                        usage: None,
                         no_screen: None,
                         conversation: None,
                         dialog: None,

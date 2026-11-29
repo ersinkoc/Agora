@@ -224,6 +224,8 @@ pub struct Screen<'a> {
     pub no_screen: Option<&'a str>,
     /// M8.9: what the team chat and the map panels draw (`None` before the first snapshot).
     pub traffic: Option<&'a crate::traffic::Traffic>,
+    /// M8.9: what the Usage panel draws (`None` before the first snapshot, or while no pane shows it).
+    pub usage: Option<&'a crate::usage::Usage>,
     /// A chat agent's conversation, drawn in the pane instead of a terminal: its lines as they fit the pane, the last one being the
     /// line being typed (the cursor goes to its end).
     pub conversation: Option<&'a [String]>,
@@ -541,13 +543,19 @@ impl App {
 
     /// M8.9: a pane of the tiled layout is the team chat or the map, so a frame needs their text ([`crate::traffic::Traffic`]).
     pub fn shows_traffic(&self) -> bool {
+        self.shows(|d| matches!(d, layout_view::Draws::Messages | layout_view::Draws::Map))
+    }
+
+    /// M8.9: a pane of the tiled layout is the Usage panel ([`crate::usage::Usage`]).
+    pub fn shows_usage(&self) -> bool {
+        self.shows(|d| d == layout_view::Draws::Usage)
+    }
+
+    fn shows(&self, which: impl Fn(layout_view::Draws) -> bool) -> bool {
         self.tiled.as_ref().is_some_and(|t| {
-            layout_tree::panes_of(&t.ws.layout.root).iter().any(|p| {
-                matches!(
-                    layout_view::draws(&p.panel),
-                    layout_view::Draws::Messages | layout_view::Draws::Map
-                )
-            })
+            layout_tree::panes_of(&t.ws.layout.root)
+                .iter()
+                .any(|p| which(layout_view::draws(&p.panel)))
         })
     }
 
@@ -1750,6 +1758,7 @@ impl App {
                     keyboard: false,
                     zoomed: false,
                     traffic: None,
+                    usage: None,
                     t: cx.t,
                 };
                 layout_view::bar_item_at(placed, &panes, &tiles, m.col)
@@ -2225,6 +2234,7 @@ impl App {
                     keyboard: self.focus == Focus::Terminal && self.palette.is_none(),
                     zoomed: t.ws.zoom.is_some(),
                     traffic: s.traffic,
+                    usage: s.usage,
                     t: s.t,
                 };
                 let styles = layout_view::PaneStyles {
@@ -3114,6 +3124,7 @@ mod tests {
                     details: &details,
                     notice: "",
                     traffic: None,
+                    usage: None,
                     no_screen: None,
                     conversation: None,
                     dialog: None,
@@ -3672,6 +3683,7 @@ mod tests {
                     details: &[],
                     notice: "",
                     traffic: None,
+                    usage: None,
                     no_screen: None,
                     conversation: None,
                     dialog: None,
@@ -3718,6 +3730,7 @@ mod tests {
                         details: &[],
                         notice: "",
                         traffic: None,
+                        usage: None,
                         no_screen: None,
                         conversation: None,
                         dialog: None,
@@ -3886,6 +3899,7 @@ mod tests {
                     details: &[],
                     notice: "",
                     traffic: None,
+                    usage: None,
                     no_screen: None,
                     conversation: None,
                     dialog: None,
@@ -3941,6 +3955,7 @@ mod tests {
                     details: &[],
                     notice: "",
                     traffic: None,
+                    usage: None,
                     no_screen: None,
                     conversation: None,
                     dialog: Some(&question),
@@ -4413,6 +4428,7 @@ mod tests {
                         details: &[],
                         notice: "",
                         traffic: None,
+                        usage: None,
                         no_screen: None,
                         conversation: None,
                         dialog: None,
@@ -4710,6 +4726,7 @@ mod tests {
                     details: &[],
                     notice: "",
                     traffic: None,
+                    usage: None,
                     no_screen: None,
                     conversation: Some(&conversation),
                     dialog: None,
@@ -5685,6 +5702,7 @@ mod theme_tests {
                     details: &details,
                     notice: "",
                     traffic: None,
+                    usage: None,
                     no_screen: None,
                     conversation: None,
                     dialog,
@@ -5870,6 +5888,7 @@ mod theme_tests {
                         details: &details,
                         notice: "",
                         traffic: None,
+                        usage: None,
                         no_screen: None,
                         conversation: None,
                         dialog: None,
@@ -6046,6 +6065,7 @@ mod theme_tests {
                             details: &[],
                             notice: "",
                             traffic: None,
+                            usage: None,
                             no_screen: None,
                             conversation: None,
                             dialog: None,
@@ -6254,6 +6274,7 @@ mod layout_tests {
                 keyboard: false,
                 zoomed: false,
                 traffic: None,
+                usage: None,
                 t: &text,
             },
         );
@@ -6512,6 +6533,7 @@ mod layout_tests {
                     details: &details,
                     notice: "",
                     traffic: None,
+                    usage: None,
                     no_screen: None,
                     conversation: None,
                     dialog: None,

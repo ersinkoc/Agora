@@ -1467,6 +1467,7 @@ impl ViewWait {
                 Update::Snapshot(s) => {
                     ask.c.give_lacking.settle(&s);
                     ask.c.snapshot = Some(*s);
+                    ask.c.quotas = session.quotas().to_vec();
                 }
                 Update::Changed => ask.c.stale = true,
                 Update::Closed => return Wake::Gone,
@@ -2837,6 +2838,8 @@ struct Console {
     /// agents are not offered again until the machine goes offline or comes back with another build, or the link to the hub is lost
     /// (as the web window does, #885).
     give_lacking: agora_tui::board::Lacking,
+    /// ADR-0091: the plan-limit readings the session got, as of the last snapshot (the Usage panel, M8.9).
+    quotas: Vec<agora_protocol::v1::AgentQuotaObserved>,
     /// ADR-0113: the theme in use and how its file looked when it was last read.
     theme: ThemeUse,
     /// ADR-0068: the arrangement in use as last written to `tui-layout.json`, so it is written again only when it changed.
@@ -3137,6 +3140,7 @@ impl Console {
             asked: false,
             typing_taken: std::collections::HashMap::new(),
             give_lacking: agora_tui::board::Lacking::default(),
+            quotas: Vec::new(),
             theme: ThemeUse::default(),
             layout_saved: String::new(),
             layout_file: None,
@@ -3370,6 +3374,7 @@ fn console(
                 c.app
                     .layout_act(agora_tui::layout::engine::Action::Prune { alive });
                 c.snapshot = Some(*s);
+                c.quotas = session.quotas().to_vec();
                 dirty_since = None;
                 redraw = true;
                 // M6.7: what changed since the last look: the finished marks, and an alert when an agent finished or needs you
@@ -4355,6 +4360,12 @@ fn draw_console(
     });
     let ended_text = say.text(key!("tui-state-finished"), &[]);
     let no_screen = ended.then_some(ended_text.as_str());
+    // M8.9: the Usage panel, only while a pane shows it.
+    let usage = c
+        .snapshot
+        .as_ref()
+        .filter(|_| c.app.shows_usage())
+        .map(|s| agora_tui::usage::Usage::of(s, rows, &c.quotas, now_ms()));
     // M8.9: the team chat and the map, only while a pane shows one.
     let traffic = c
         .snapshot
@@ -4402,6 +4413,7 @@ fn draw_console(
                 notice: &notice,
                 no_screen,
                 traffic: traffic.as_ref(),
+                usage: usage.as_ref(),
                 conversation: conversation.as_deref(),
                 dialog,
                 note: note.as_deref(),

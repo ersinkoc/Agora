@@ -743,3 +743,31 @@ tui-map-traffic = { $count ->
         [one] 1 message
        *[other] { $count } messages
     }
+# M8.9: the Usage panel in the terminal client (no money anywhere; plan limits as the tools reported them, ADR-0091).
+tui-usage-none = Nothing used yet. Tokens, context and plan limits appear here when agents report them.
+tui-usage-totals = { $tokens } tokens · { $agents ->
+        [one] 1 agent
+       *[other] { $agents } agents
+    }
+tui-usage-by-machine = By machine
+tui-usage-by-project = By project
+tui-usage-machine = { $tokens } · { $agents ->
+        [one] 1 agent
+       *[other] { $agents } agents
+    }
+tui-usage-context = context { $percent }%
+tui-usage-limits = Plan limits
+tui-quota-window-five-hour = Five hours
+tui-quota-window-seven-day = Seven days
+tui-quota-window-minutes = { $minutes ->
+        [one] 1 minute
+       *[other] { $minutes } minutes
+    }
+tui-quota-resets = resets in { $time }
+tui-quota-stale = out of date
+tui-quota-reset = Reset
+tui-quota-reset-note = no new reading yet
+tui-quota-unknown = No limit information from this tool: { $kinds }
+tui-quota-span-days = { $days } d { $hours } h
+tui-quota-span-hours = { $hours } h { $minutes } min
+tui-quota-span-minutes = { $minutes } min
