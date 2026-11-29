@@ -238,6 +238,9 @@ pub(crate) fn mcp_launch(say: &Say, o: &Opts) -> ExitCode {
     // The server leads a process group of its own (Unix), so closing it ends what it started too (`npx` runs the real server as its
     // child); on Windows it is in the launcher's kill-on-close job.
     agora_platform::own_process_group(&mut cmd);
+    // A launcher killed outright (it never reaches its own clean-up) still takes its server with it where the system can say so
+    // (Linux); the server is not this project's program, so it never binds itself as `spawn_bound` expects.
+    agora_platform::end_with_parent(&mut cmd);
     let Link {
         mut reader,
         writer: mut conn,

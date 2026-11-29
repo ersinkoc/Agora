@@ -44,9 +44,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   instance (ADR-0133), so only servers without a secret and skills keep what they had. An agent the holder kept through a node restart
   gets its secret servers' bindings back (ADR-0133), but its started-with list (`AgentStarted.shared_items`) is not restored: the node's
   record of what it was given starts empty after the restart.
-- **Shared server launcher, residuals** (review of 36ded6a8): a launcher killed outright leaves its server (its own process group) running
-  until its input closes (`PR_SET_PDEATHSIG` in a `pre_exec` in agora-platform would end it on Linux); the group kill after the server
-  was reaped could in theory hit a reused group id in that instant (signal before reaping, `wait_unreaped`).
+- **Shared server launcher, residuals** (review of 36ded6a8): a launcher killed outright takes its server with it on Linux
+  (`agora_platform::end_with_parent`, `PR_SET_PDEATHSIG`), but not what the server started (`npx`'s child, in its group) and not on
+  macOS (no parent-death signal there): those run until their input closes. The group kill after the server was reaped could in
+  theory hit a reused group id in that instant (signal before reaping, `wait_unreaped`).
 - **Shared skills, smaller gaps** (review of 5c7c1410): a kind with `[skills]` but no `[mcp]` (or no mesh endpoint) gets no skill,
   since the shared items are handed out with the mesh server; every agent's plugin folder is named `shared`, which would clash with a
   person's own plugin of that name in Claude Code.

@@ -485,6 +485,23 @@ pub(crate) fn start_time(pid: u32) -> Option<u64> {
     f.get(19)?.parse().ok()
 }
 
+/// See [`crate::end_with_parent`].
+pub(crate) fn end_with_parent(cmd: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    let parent = std::process::id();
+    // SAFETY: runs in the child between fork and exec; it calls only async-signal-safe functions (`prctl`, `getppid`, `raise`) and
+    // touches no memory but a copied integer.
+    unsafe {
+        cmd.pre_exec(move || {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+            if u32::try_from(libc::getppid()).ok() != Some(parent) {
+                libc::raise(libc::SIGTERM);
+            }
+            Ok(())
+        });
+    }
+}
+
 /// See [`crate::end_with_supervisor`]: `SIGTERM` when the supervisor ends (`PR_SET_PDEATHSIG`), and at once when it ended before the
 /// watch was set (this process was handed to another parent already).
 pub(crate) fn end_with(supervisor: u32) {
@@ -2875,5 +2892,62 @@ mod scope_tests {
             "the same process: {text}"
         );
         assert!(text.contains(&format!("{name}.scope")), "{text}");
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod end_with_parent_tests {
+    use std::io::BufRead;
+    use std::time::{Duration, Instant};
+
+    /// A child started with `end_with_parent` ends when its parent is killed outright (it never ran its own clean-up), as a shared
+    /// MCP server does when its launcher is (follow-up of the review of 36ded6a8).
+    #[test]
+    fn a_child_bound_to_its_parent_ends_when_the_parent_is_killed() {
+        let mut middle = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "linux::end_with_parent_tests::starts_a_bound_child_and_waits",
+                "--ignored",
+                "--nocapture",
+            ])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let out = std::io::BufReader::new(middle.stdout.take().unwrap());
+        let child: u32 = out
+            .lines()
+            .map_while(Result::ok)
+            .find_map(|l| l.strip_prefix("child ").and_then(|p| p.trim().parse().ok()))
+            .expect("the middle process names its child");
+        assert!(crate::process_exists(child));
+        // SAFETY: a signal to the process this test started.
+        unsafe {
+            libc::kill(i32::try_from(middle.id()).unwrap(), libc::SIGKILL);
+        }
+        let _ = middle.wait();
+        let end = Instant::now() + Duration::from_secs(10);
+        while crate::process_exists(child) {
+            assert!(Instant::now() < end, "the bound child outlived its parent");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Not a test: the middle process of the test above, which starts a bound `sleep`, says its id and waits to be killed.
+    #[test]
+    #[ignore = "a helper process, started by a_child_bound_to_its_parent_ends_when_the_parent_is_killed"]
+    fn starts_a_bound_child_and_waits() {
+        let mut cmd = std::process::Command::new("sleep");
+        // Not on this process's output: a child left behind by a failing run must not hold the test's pipe open.
+        cmd.arg("600")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        crate::end_with_parent(&mut cmd);
+        let mut child = cmd.spawn().unwrap();
+        println!("child {}", child.id());
+        std::thread::sleep(Duration::from_secs(600));
+        let _ = child.wait();
     }
 }

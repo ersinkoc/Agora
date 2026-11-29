@@ -2612,6 +2612,17 @@ pub struct Bound {
     pub bound: bool,
 }
 
+/// For a child that is not this project's own program (it never calls [`end_with_supervisor`]): Linux makes the kernel send it
+/// `SIGTERM` when this process ends (`PR_SET_PDEATHSIG`, set in the child before it runs; and at once when this process ended before
+/// that), so a supervisor killed outright does not leave it running. Only the child itself is told, not what it starts (a process
+/// group of its own, [`own_process_group`], is ended by the supervisor's own exit path). Spawn from a thread that lives as long as the
+/// child: Linux ties the signal to the thread that started it. Elsewhere it does nothing.
+pub fn end_with_parent(cmd: &mut std::process::Command) -> &mut std::process::Command {
+    #[cfg(target_os = "linux")]
+    linux::end_with_parent(cmd);
+    cmd
+}
+
 /// In a child started by [`spawn_bound`]: arranges for this process to end when its supervisor ends, and removes the variable that
 /// named it so nothing this process starts inherits it. Does nothing in a process started any other way. Call it at the very start
 /// of `main`, before any other thread exists (it changes the environment).
