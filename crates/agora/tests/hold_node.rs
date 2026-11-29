@@ -592,7 +592,8 @@ fn down_keeps_the_agents_and_down_agents_stops_them() {
     assert!(ok, "{text}");
     assert!(text.contains("Stopped 1 agent"), "{text}");
     wait_for("the agent to end", || !alive(pid));
-    assert!(!alive(holder), "the holder was left running");
+    // The holder ends a moment after its last agent (CI run on a396ff13 looked at once and found it still there).
+    wait_for("the holder to end", || !alive(holder));
     // Asked to stop (`SIGTERM` on Unix, its stop event on Windows), the holder ends its agents and removes its file.
     assert!(!rig.hold_pid_file().exists(), "the holder left its file");
 }
