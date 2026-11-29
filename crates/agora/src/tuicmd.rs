@@ -5926,7 +5926,7 @@ fn board_view(say: &Say, session: &mut Session, ask: &mut Over<'_>, project: &st
                     notice = review_task(say, session, ask, &b, card);
                     let _ = ask.c.window.invalidate();
                 }
-                Some(_) => notice = say.text(key!("tui-review-only"), &[]),
+                Some(_) => notice = say.text(key!("tui-report-only"), &[]),
                 None => {}
             },
             // ADR-0121: u acknowledges the card's unconfirmed handoff delivery, which frees its place in the queue (the owner's).
@@ -6067,7 +6067,7 @@ fn review_task(
     ) {
         Ok(ok) => match ok.result {
             Some(agora_protocol::v1::command_ok::Result::TaskReviewReport(r)) => r,
-            _ => return say.text(key!("tui-review-read-failed"), &[]),
+            _ => return say.text(key!("tui-report-read-failed"), &[]),
         },
         Err(e) => return board::review_refusal_text(&e, &text),
     };
@@ -6092,9 +6092,9 @@ fn review_task(
             ask.c.stale = true;
             say.text(
                 if accept {
-                    key!("tui-review-accepted")
+                    key!("tui-report-accepted")
                 } else {
-                    key!("tui-review-returned")
+                    key!("tui-report-returned")
                 },
                 &[],
             )

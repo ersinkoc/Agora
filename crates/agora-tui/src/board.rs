@@ -1087,7 +1087,7 @@ pub fn refusal_text(e: &ErrorInfo, t: Text<'_>) -> String {
 pub fn code_text(e: &ErrorInfo, t: Text<'_>) -> String {
     let text = match ErrorCode::parse(&e.code) {
         ErrorCode::Unknown(_) => t(
-            key!("tui-review-failed"),
+            key!("tui-report-failed"),
             &[("code", Arg::Str(one_line(&e.code, NAME_MAX)))],
         ),
         code => {
@@ -1142,7 +1142,7 @@ pub fn review_lines(
     t: Text<'_>,
 ) -> Vec<String> {
     let mut out = vec![t(
-        key!("tui-review-title"),
+        key!("tui-report-title"),
         &[("task", Arg::Str(one_line(title, TITLE_MAX)))],
     )];
     out.push(String::new());
@@ -1161,11 +1161,11 @@ pub fn review_lines(
         ));
     }
     if summary.trim().is_empty() {
-        out.push(t(key!("tui-review-no-summary"), &[]));
+        out.push(t(key!("tui-report-no-summary"), &[]));
     }
     if !report.refs.is_empty() {
         out.push(String::new());
-        out.push(t(key!("tui-review-refs"), &[]));
+        out.push(t(key!("tui-report-refs"), &[]));
         for r in report.refs.iter().take(REPORT_REFS) {
             out.push(format!("  {}", one_line(r, TITLE_MAX)));
         }
@@ -1185,9 +1185,9 @@ pub fn review_lines(
     out.push(String::new());
     out.push(t(
         if decide {
-            key!("tui-review-keys")
+            key!("tui-report-keys")
         } else {
-            key!("tui-review-keys-read")
+            key!("tui-report-keys-read")
         },
         &[],
     ));
@@ -1197,7 +1197,7 @@ pub fn review_lines(
 /// What a review request came to, in words: the owner's own refusal, a stale review, or the code's sentence.
 pub fn review_refusal_text(e: &ErrorInfo, t: Text<'_>) -> String {
     match e.code.as_str() {
-        "auth.forbidden" => t(key!("tui-review-forbidden"), &[]),
+        "auth.forbidden" => t(key!("tui-report-forbidden"), &[]),
         _ => code_text(e, t),
     }
 }
@@ -1497,7 +1497,7 @@ mod tests {
                 .collect(),
         };
         let lines = review_lines(&card.title, &report, true, &text);
-        assert_eq!(lines[0], "tui-review-title task=Report ready");
+        assert_eq!(lines[0], "tui-report-title task=Report ready");
         assert_eq!(lines[2], "Done.]0;owned", "no escape reaches the terminal");
         assert!(
             lines.contains(&"tui-board-more count=6".to_string()),
@@ -1507,12 +1507,12 @@ mod tests {
             lines.contains(&"  tui-board-more count=2".to_string()),
             "{lines:?}"
         );
-        assert_eq!(lines.last().map(String::as_str), Some("tui-review-keys"));
+        assert_eq!(lines.last().map(String::as_str), Some("tui-report-keys"));
         let read_only = review_lines(&card.title, &TaskReviewReport::default(), false, &text);
-        assert!(read_only.contains(&"tui-review-no-summary".to_string()));
+        assert!(read_only.contains(&"tui-report-no-summary".to_string()));
         assert_eq!(
             read_only.last().map(String::as_str),
-            Some("tui-review-keys-read")
+            Some("tui-report-keys-read")
         );
         // A card that waits for no review names no revision.
         let mut s2 = s.clone();
@@ -1527,7 +1527,7 @@ mod tests {
         };
         assert_eq!(
             review_refusal_text(&forbidden, &text),
-            "tui-review-forbidden"
+            "tui-report-forbidden"
         );
     }
 
