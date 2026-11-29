@@ -1774,6 +1774,11 @@ pub struct Sandbox {
     /// The node-generated Git configuration (ADR-0098). This grant reads an exact file, including
     /// under a protected directory. Unlike a worktree exception, it grants no writes or listing.
     pub git_config: Option<PathBuf>,
+    /// Of `read`, the paths the node itself named for this agent (its shared servers' file and skills folder, its hooks file, its mesh
+    /// configuration): files and folders it wrote below its own folders. macOS reopens each after `deny`, read only (contents and
+    /// metadata, with the metadata of the folders on the way), as it does `git_config`, while the walk to it meets no link the agent
+    /// could have made; any other `read` entry below `deny` stays left out (#545). Elsewhere `read` grants them already.
+    pub node_reads: Vec<PathBuf>,
 }
 
 impl Sandbox {

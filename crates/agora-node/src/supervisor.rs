@@ -4463,6 +4463,9 @@ impl Supervisor {
             .is_some_and(|p| agora_platform::is_scope_helper(p));
         if let Some(profile) = &mut cfg.sandbox {
             profile.read.extend(extras.read.iter().cloned());
+            // Every one is the node's own choice for this launch (its files for the agent, its program), never the agent's: macOS
+            // reopens those below the node's closed folders (`Sandbox::node_reads`).
+            profile.node_reads.extend(extras.read.iter().cloned());
             own_socket(profile, extras.socket.as_deref());
             // ADR-0083: what points at a socket the user's session offers is not inherited by a confined agent.
             cfg.env_remove.extend(self.sandbox.scrubbed_env());

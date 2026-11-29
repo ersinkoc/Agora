@@ -208,6 +208,24 @@ fn build_profile(sb: &crate::Sandbox, git_config: Option<&std::path::Path>) -> i
         Ok(out)
     };
     let write_real = resolve(&sb.write)?;
+    // What the node itself named for this agent below its own folders (its shared servers' file and skills folder, its hooks file):
+    // reopened read only after the deny below, as the generated Git file is. Walked as every entry is, so a link the agent made on the
+    // way refuses the start; one that resolves outside every closed folder is an ordinary read already.
+    // A link at or below the closed folder on the way to one (a skills folder that leads to the node's data, planted by anyone who could
+    // write there) is never followed: that item is left out and the start goes on (agora-ac's review), so the reopening never lands
+    // anywhere but where the node wrote.
+    let mut node_open: Vec<Walked> = Vec::new();
+    for p in sb.node_reads.iter().filter(|p| p.is_absolute()) {
+        match walk(p, &agents) {
+            Ok(r) if denied.iter().any(|d| r.path.starts_with(d)) => {
+                if !linked_below(p, &denied) {
+                    node_open.push(r);
+                }
+            }
+            Ok(_) | Err(Walk::Missing(_)) | Err(Walk::Failed) => {}
+            Err(Walk::AgentsLink) => return Err(refused(crate::SandboxRefusal::WritableIsLink)),
+        }
+    }
     // #571: a file the agent may write that has another name (a hard link made outside confinement: an agent cannot make one, `ln` is
     // refused) would let it write that other place too, which Seatbelt checks only by the name used. Refused, from the same
     // descriptor the walk resolved. Folders are not scanned at each start (too costly; the accepted risk in T16).
@@ -392,6 +410,41 @@ fn build_profile(sb: &crate::Sandbox, git_config: Option<&std::path::Path>) -> i
             ));
         }
     }
+    // The node's own files for this agent, after the deny on the folders that hold them (the last matching rule wins): a file by its
+    // exact name, a folder with what is in it, read only, and the folders on the way by their metadata (walked, never listed).
+    if !node_open.is_empty() {
+        let open: Vec<String> = node_open
+            .iter()
+            .map(|r| {
+                if r.dir {
+                    quote(&r.path)
+                } else {
+                    literal(&r.path)
+                }
+            })
+            .collect();
+        out.push_str(&format!(
+            "(allow file-read-data file-read-metadata {})\n",
+            open.join(" ")
+        ));
+        let mut parents: Vec<String> = Vec::new();
+        for r in &node_open {
+            for a in r.path.ancestors().skip(1) {
+                if denied.iter().any(|d| a.starts_with(d)) {
+                    let q = literal(a);
+                    if !parents.contains(&q) {
+                        parents.push(q);
+                    }
+                }
+            }
+        }
+        if !parents.is_empty() {
+            out.push_str(&format!(
+                "(allow file-read-metadata {})\n",
+                parents.join(" ")
+            ));
+        }
+    }
     if sb.offline {
         // ADR-0047 `worktree-offline`: nothing leaves the machine. Seatbelt names only `localhost` (this machine's own addresses) or
         // every host. Connections to this machine stay open (a local model; see the threat model for what else listens there);
@@ -419,6 +472,19 @@ fn build_profile(sb: &crate::Sandbox, git_config: Option<&std::path::Path>) -> i
         }
     }
     Ok(out)
+}
+
+/// Whether a component of `p`, from the end up to (not including) the first that is a `denied` folder, is a symbolic link.
+fn linked_below(p: &std::path::Path, denied: &[std::path::PathBuf]) -> bool {
+    for a in p.ancestors() {
+        if std::fs::canonicalize(a).is_ok_and(|real| denied.contains(&real)) {
+            return false;
+        }
+        if std::fs::symlink_metadata(a).map_or(true, |m| m.file_type().is_symlink()) {
+            return true;
+        }
+    }
+    true
 }
 
 pub(crate) fn git_config_path(path: &std::path::Path) -> Option<std::path::PathBuf> {
@@ -1630,6 +1696,117 @@ mod sandbox_tests {
         );
         let _ = std::fs::remove_dir_all(home);
         let _ = std::fs::remove_dir_all(elsewhere);
+    }
+
+    #[test]
+    fn the_nodes_own_files_for_the_agent_are_read_below_its_closed_home_and_nothing_beside_them() {
+        // Measured on a Mac (2026-11-29): a confined agent could not read the shared servers' file or skills folder it was given, as
+        // every read below the closed home was left out. What the node names for the agent is reopened read only; nothing else is.
+        let home = std::path::PathBuf::from(format!("/tmp/agora-noderead-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let (servers, skills) = (
+            home.join("data/shared-items/agents/a.json"),
+            home.join("data/shared-items/skills/a"),
+        );
+        for d in [
+            servers.parent().unwrap(),
+            &skills.join("s1"),
+            &home.join("worktrees/a"),
+        ] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(&servers, "servers-ok").unwrap();
+        std::fs::write(skills.join("s1/SKILL.md"), "skill-ok").unwrap();
+        std::fs::write(home.join("data/shared-items/agents/b.json"), "other").unwrap();
+        std::fs::write(home.join("data/trusted-devices"), "web-1 key\n").unwrap();
+        let sb = crate::Sandbox {
+            read: vec![
+                "/usr".into(),
+                "/bin".into(),
+                servers.clone(),
+                skills.clone(),
+            ],
+            write: vec![home.join("worktrees/a"), "/dev".into()],
+            deny: vec![home.clone()],
+            reopen: vec![home.join("worktrees/a")],
+            node_reads: vec![servers.clone(), skills.clone()],
+            ..Default::default()
+        };
+        let p = super::profile(&sb).unwrap();
+        let h = home.display();
+        let script = format!(
+            "cat {s} 2>/dev/null || echo servers-CLOSED; cat {k}/s1/SKILL.md 2>/dev/null || echo skill-CLOSED; \
+             cat {h}/data/shared-items/agents/b.json >/dev/null 2>&1 && echo other-OPEN || echo other-closed; \
+             cat {h}/data/trusted-devices >/dev/null 2>&1 && echo data-OPEN || echo data-closed; \
+             ls {h}/data/shared-items/agents >/dev/null 2>&1 && echo list-OPEN || echo list-closed; \
+             echo x > {s} 2>/dev/null && echo write-OPEN || echo write-closed",
+            s = servers.display(),
+            k = skills.display()
+        );
+        let out = std::process::Command::new(super::SANDBOX_EXEC)
+            .args(["-p", &p, "/bin/sh", "-c", &script])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        for want in [
+            "servers-ok",
+            "skill-ok",
+            "other-closed",
+            "data-closed",
+            "list-closed",
+            "write-closed",
+        ] {
+            assert!(text.contains(want), "{want}: {text}\n{p}");
+        }
+        assert!(
+            !text.contains("OPEN") && !text.contains("CLOSED"),
+            "{text}\n{p}"
+        );
+        // A skills folder that is a link into the home (to its data) is left out, never followed, and the start goes on.
+        let linked = home.join("data/shared-items/skills/b");
+        std::os::unix::fs::symlink(home.join("data"), &linked).unwrap();
+        let with_link = crate::Sandbox {
+            read: [sb.read.clone(), vec![linked.clone()]].concat(),
+            node_reads: vec![servers.clone(), linked.clone()],
+            ..sb.clone()
+        };
+        let p = super::profile(&with_link).unwrap();
+        let out = std::process::Command::new(super::SANDBOX_EXEC)
+            .args(["-p", &p, "/bin/sh", "-c", &format!(
+                "cat {l}/trusted-devices >/dev/null 2>&1 && echo via-link-OPEN || echo via-link-closed; \
+                 cat {h}/data/trusted-devices >/dev/null 2>&1 && echo data-OPEN || echo data-closed; cat {s}",
+                l = linked.display(), s = servers.display())])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            text.contains("via-link-closed")
+                && text.contains("data-closed")
+                && text.contains("servers-ok"),
+            "{text}\n{p}"
+        );
+        assert!(!text.contains("OPEN"), "{text}\n{p}");
+        // Without `node_reads` the same `read` entries stay left out (#545), as before.
+        let p = super::profile(&crate::Sandbox {
+            node_reads: vec![],
+            ..sb
+        })
+        .unwrap();
+        let out = std::process::Command::new(super::SANDBOX_EXEC)
+            .args([
+                "-p",
+                &p,
+                "/bin/sh",
+                "-c",
+                &format!(
+                    "cat {} 2>/dev/null || echo servers-closed",
+                    servers.display()
+                ),
+            ])
+            .output()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&out.stdout).contains("servers-closed"));
+        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]
