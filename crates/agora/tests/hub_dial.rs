@@ -44,10 +44,17 @@ struct Hubside {
 }
 
 fn hubside(node_id: &str) -> Hubside {
-    let ca = Ca::generate("hub ca").unwrap();
+    hubside_on(
+        node_id,
+        SqliteStore::open_in_memory().unwrap(),
+        Ca::generate("hub ca").unwrap(),
+    )
+}
+
+/// A hub on `store` whose CA is `ca`, with `node_id` enrolled.
+fn hubside_on(node_id: &str, store: SqliteStore, ca: Ca) -> Hubside {
     let (server_cert, server_key) = ca.issue_server(&["localhost".to_string()]).unwrap();
     let acceptor = tls::acceptor_with(&server_cert, &server_key, ca.cert_pem(), true).unwrap();
-    let store = SqliteStore::open_in_memory().unwrap();
     // Enroll the node directly (the enrollment conversation itself is tested in the hub crate).
     let mut enrollment = Enrollment::new(&store);
     let code = enrollment.create_code(server::now_ms()).unwrap();
@@ -56,7 +63,19 @@ fn hubside(node_id: &str) -> Hubside {
         .redeem(&ca, &code, node_id, &csr, server::now_ms())
         .unwrap();
     let ca_pem = ca.cert_pem().to_string();
-    let state = Arc::new(ServerState {
+    Hubside {
+        rt: tokio::runtime::Runtime::new().unwrap(),
+        state: hub_state(store, ca),
+        ca_pem,
+        cert_pem: issued.cert_pem,
+        key_pem,
+        acceptor,
+    }
+}
+
+/// The hub's state on `store`, with what this hub supports.
+fn hub_state(store: SqliteStore, ca: Ca) -> Arc<ServerState> {
+    Arc::new(ServerState {
         hub: Arc::new(Hub::open(store).unwrap()),
         support: Support {
             generations: vec![1],
@@ -89,18 +108,111 @@ fn hubside(node_id: &str) -> Hubside {
         auth: Box::new(NoClients),
         assets: None,
         sessions: None,
+    })
+}
+
+/// A TCP relay in front of `to` that can hold what comes back (the replies stay unread in the kernel) and cut every connection it
+/// carries: how an end-to-end test loses a reply the hub already committed. A connection it cannot make (the hub is down) is dropped.
+struct Relay {
+    addr: SocketAddr,
+    hold: Arc<std::sync::atomic::AtomicBool>,
+    cuts: Arc<std::sync::atomic::AtomicU64>,
+}
+
+fn relay(to: SocketAddr) -> Relay {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let hold = Arc::new(AtomicBool::new(false));
+    let cuts = Arc::new(AtomicU64::new(0));
+    let (h, c) = (Arc::clone(&hold), Arc::clone(&cuts));
+    std::thread::spawn(move || {
+        for inbound in l.incoming() {
+            let Ok(inbound) = inbound else { continue };
+            let Ok(outbound) = std::net::TcpStream::connect(to) else {
+                continue;
+            };
+            let at = c.load(SeqCst);
+            let pumps = [
+                (
+                    inbound.try_clone().unwrap(),
+                    outbound.try_clone().unwrap(),
+                    None,
+                ),
+                (outbound, inbound, Some(Arc::clone(&h))),
+            ];
+            for (from, into, held) in pumps {
+                let c = Arc::clone(&c);
+                std::thread::spawn(move || pump(from, into, held, &c, at));
+            }
+        }
     });
-    Hubside {
-        rt: tokio::runtime::Runtime::new().unwrap(),
-        state,
-        ca_pem,
-        cert_pem: issued.cert_pem,
-        key_pem,
-        acceptor,
+    Relay { addr, hold, cuts }
+}
+
+fn pump(
+    mut from: std::net::TcpStream,
+    mut into: std::net::TcpStream,
+    held: Option<Arc<std::sync::atomic::AtomicBool>>,
+    cuts: &std::sync::atomic::AtomicU64,
+    at: u64,
+) {
+    use std::io::{ErrorKind, Read, Write};
+    use std::sync::atomic::Ordering::SeqCst;
+    from.set_read_timeout(Some(Duration::from_millis(20)))
+        .unwrap();
+    let mut buf = [0u8; 16 * 1024];
+    while cuts.load(SeqCst) == at {
+        if held.as_ref().is_some_and(|h| h.load(SeqCst)) {
+            std::thread::sleep(Duration::from_millis(10));
+            continue;
+        }
+        match from.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) if into.write_all(&buf[..n]).is_ok() => {}
+            Ok(_) => break,
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+            Err(_) => break,
+        }
+    }
+    let _ = from.shutdown(std::net::Shutdown::Both);
+    let _ = into.shutdown(std::net::Shutdown::Both);
+}
+
+impl Relay {
+    /// Ends every connection it carries now (what was held is never delivered); new ones flow again.
+    fn cut(&self) {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.cuts.fetch_add(1, SeqCst);
+        self.hold.store(false, SeqCst);
     }
 }
 
 impl Hubside {
+    /// The hub stopped (its connections end with it) and started again on the same database file `db`, with the same CA.
+    fn restarted(self, db: &Path) -> Hubside {
+        let Hubside {
+            rt,
+            state,
+            ca_pem,
+            cert_pem,
+            key_pem,
+            acceptor,
+        } = self;
+        rt.shutdown_timeout(Duration::from_secs(2));
+        let ca = state.ca.as_ref().unwrap();
+        let ca = Ca::from_pem(ca.cert_pem(), &ca.key_pem()).unwrap();
+        drop(state);
+        Hubside {
+            rt: tokio::runtime::Runtime::new().unwrap(),
+            state: hub_state(SqliteStore::open(db).unwrap(), ca),
+            ca_pem,
+            cert_pem,
+            key_pem,
+            acceptor,
+        }
+    }
+
     /// A certificate for one more node (the hub's own CA signs it, as enrollment would).
     fn enroll(&self, node_id: &str) -> (String, String) {
         let (key_pem, csr) = new_device_request().unwrap();
@@ -114,10 +226,17 @@ impl Hubside {
     }
 
     fn listen(&self, addr: &str) -> SocketAddr {
-        let l = self
-            .rt
-            .block_on(tokio::net::TcpListener::bind(addr))
-            .unwrap();
+        // A restarted hub binds its old address again, which a platform may hold for a moment after the old listener closed.
+        let end = Instant::now() + Duration::from_secs(10);
+        let l = loop {
+            match self.rt.block_on(tokio::net::TcpListener::bind(addr)) {
+                Ok(l) => break l,
+                Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && Instant::now() < end => {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                Err(e) => panic!("listen on {addr}: {e}"),
+            }
+        };
         let bound = l.local_addr().unwrap();
         self.rt.spawn(server::run(
             l,
@@ -1782,6 +1901,230 @@ fn a_message_between_machines_is_recorded_by_both_and_one_to_a_stopped_machine_f
             .collect::<Vec<_>>(),
         [("delivery_failed", "node.offline", Some(id.as_str()))]
     );
+}
+
+/// ADR-0131's verification, end to end: an idle agent asks for the next task, the hub commits the claim, and the reply is lost (the
+/// link is cut while the answer is held back); the hub then stops and starts again on the same database. Asked again, the node sends the
+/// same sequence and the restarted hub gives the committed answer back (the same task, claimed once); a later ask, with a newer
+/// sequence, gets the claim back as `existing`. One pickup is recorded and the task has one owner throughout.
+#[test]
+fn a_reply_lost_after_the_claim_is_committed_comes_back_from_the_hub_after_it_restarts() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    use agora_hub::store::EventStore;
+    use agora_mesh::broker::AgentInfo;
+    use agora_node::uplink_client::MeshOut;
+    use agora_protocol::v1;
+    use prost::Message as _;
+    use serde_json::{json, Value};
+    use std::sync::atomic::Ordering::SeqCst;
+    struct Run([u8; 16]);
+    impl agora_node::mesh_server::TakeNextGate for Run {
+        fn run(&self, _: &AgentId) -> Result<[u8; 16], &'static str> {
+            Ok(self.0)
+        }
+    }
+    let hub_dir = tmp("lost-reply-hub");
+    std::fs::create_dir_all(&hub_dir).unwrap();
+    let db = hub_dir.join("hub.db");
+    let hub = hubside_on(
+        "alpha",
+        SqliteStore::open(&db).unwrap(),
+        Ca::generate("hub ca").unwrap(),
+    );
+    let addr = hub.listen("127.0.0.1:0");
+    // alpha reaches the hub through the relay, so its replies can be held and its link cut; beta (the board's second machine) dials it.
+    let relay = relay(addr);
+    let start = |name: &str, agent: &str, run: u8, to: SocketAddr, cert: (String, String)| {
+        let dir = tmp(&format!("lost-reply-{name}"));
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        std::fs::write(
+            dir.join("data").join(agora_node::daemon::POLICY_FILE),
+            "mesh.take_next = true\n",
+        )
+        .unwrap();
+        let cfg = agora_node::daemon::NodeConfig {
+            resume_all: false,
+            node_id: name.into(),
+            socket: dir.join("c.sock"),
+            data_dir: dir.join("data"),
+            worktree_root: dir.join("wt"),
+            manifests_dir: dir.join("manifests"),
+            projects: vec![],
+            limits: Default::default(),
+        };
+        let node = agora_node::daemon::Node::start(&cfg).unwrap();
+        node.mesh.set_take_next_gate(Arc::new(Run([run; 16])));
+        let out = MeshOut::new();
+        node.mesh.set_remote(out.clone());
+        let mut link = hub.link(to);
+        (link.cert_pem, link.key_pem) = cert;
+        link.commands = Some(cfg.socket.clone());
+        link.mesh_out = Some(out);
+        link.mesh = Some(Arc::clone(&node.mesh));
+        let up = spawn(Arc::clone(&node.events), link).unwrap();
+        node.events
+            .checkout_discovered(name, "p", Path::new("/work/p"));
+        let id = AgentId::new(agent);
+        node.events.agent_launched_with(
+            &id,
+            "p",
+            name,
+            Path::new("/work/p"),
+            Path::new("/work/wt"),
+            "agent/x",
+            "shell",
+            true,
+            &Default::default(),
+            Some([run; 16]),
+        );
+        let socket = node
+            .mesh
+            .register(AgentInfo {
+                id: id.clone(),
+                kind: "shell".into(),
+                node: name.into(),
+                project: "p".into(),
+                label: String::new(),
+                worktree: String::new(),
+                state: "idle".into(),
+            })
+            .unwrap();
+        let mut conn = agora_platform::local_connect(&socket).unwrap();
+        mcp(
+            &mut conn,
+            1,
+            "initialize",
+            json!({"protocolVersion": "2025-03-26"}),
+        );
+        (node, up, conn)
+    };
+    let (ca, cb) = (hub.enroll("alpha"), hub.enroll("beta"));
+    let (_a, _ua, mut ac) = start("alpha", "a1", 1, relay.addr, ca);
+    let (_b, _ub, _bc) = start("beta", "b1", 2, addr, cb);
+    let call = |c: &mut agora_platform::LocalStream, name: &str, args: Value| -> Value {
+        let r = mcp(c, 9, "tools/call", json!({"name": name, "arguments": args}));
+        serde_json::from_str(r["content"][0]["text"].as_str().unwrap_or("null"))
+            .unwrap_or(Value::Null)
+    };
+    let listed = |c: &mut agora_platform::LocalStream| {
+        mcp(c, 2, "tools/list", json!({}))["tools"]
+            .as_array()
+            .is_some_and(|ts| ts.iter().any(|t| t["name"] == "task_take_next"))
+    };
+    let shared = |hub: &Hubside| {
+        let (view, pos) = hub.state.hub.view();
+        server::snapshot_of(&view, pos)
+            .review_enabled_project_ids
+            .contains(&"p".to_string())
+    };
+    for agent in ["alpha/a1", "beta/b1"] {
+        wait(&format!("{agent} to reach the hub"), || {
+            hub.state.hub.view().0.agents.contains_key(agent)
+        });
+    }
+    wait("alpha lists task_take_next", || listed(&mut ac));
+    hub.state.hub.store().enable_task_review("p").unwrap();
+    wait("shared-board Review is enabled", || shared(&hub));
+    hub.state
+        .hub
+        .task_pickup_set(&v1::TaskPickupSettingsSet {
+            project_id: "p".into(),
+            enabled: true,
+            node_ids: vec!["alpha".into()],
+            agent_kinds: vec!["shell".into()],
+        })
+        .unwrap();
+    let created = call(&mut ac, "task_create", json!({"title": "take me once"}));
+    let task = created["task_id"].as_str().unwrap().to_string();
+    hub.state
+        .hub
+        .task_pickup_eligible_set(
+            &v1::TaskPickupEligibleSet {
+                project_id: "p".into(),
+                task_id: task.clone(),
+                eligible: true,
+            },
+            server::now_ms(),
+        )
+        .unwrap();
+    let owner = |hub: &Hubside| {
+        hub.state
+            .hub
+            .view()
+            .0
+            .tasks
+            .get(&format!("p/{task}"))
+            .map(|t| t.owner.clone())
+            .unwrap_or_default()
+    };
+    std::thread::sleep(Duration::from_millis(1100));
+
+    // The hub's answers to alpha are held; the claim is committed at the hub; then alpha's link is cut, so the answer never arrives.
+    relay.hold.store(true, SeqCst);
+    let lost = std::thread::scope(|s| {
+        let asked = s.spawn(|| call(&mut ac, "task_take_next", json!({})));
+        wait("the hub to commit the claim", || owner(&hub) == "alpha/a1");
+        relay.cut();
+        asked.join().unwrap()
+    });
+    assert_ne!(lost["outcome"], "claimed", "the answer was lost: {lost}");
+    assert_eq!(
+        lost["error"]["code"], "board.unavailable",
+        "the agent is told the board could not be asked: {lost}"
+    );
+
+    // The hub stops and starts again on the same database, at the same address.
+    let hub = hub.restarted(&db);
+    assert_eq!(hub.listen(&addr.to_string()), addr);
+    for node in ["alpha", "beta"] {
+        wait(&format!("{node} to link to the restarted hub"), || {
+            hub.state
+                .hub
+                .view()
+                .0
+                .nodes
+                .get(node)
+                .is_some_and(|n| n.online)
+        });
+    }
+    wait("the board to be shared again", || shared(&hub));
+    wait("alpha lists task_take_next again", || listed(&mut ac));
+    assert_eq!(owner(&hub), "alpha/a1", "the claim survived the restart");
+    std::thread::sleep(Duration::from_millis(1100));
+    let again = call(&mut ac, "task_take_next", json!({}));
+    assert_eq!(
+        (again["outcome"].as_str(), again["task"]["task_id"].as_str()),
+        (Some("claimed"), Some(task.as_str())),
+        "the same sequence gets the committed answer: {again}"
+    );
+    std::thread::sleep(Duration::from_millis(1100));
+    let later = call(&mut ac, "task_take_next", json!({}));
+    assert_eq!(
+        (later["outcome"].as_str(), later["task"]["task_id"].as_str()),
+        (Some("existing"), Some(task.as_str())),
+        "a newer sequence gets the claim back: {later}"
+    );
+    assert!(
+        later["request_seq"].as_u64() > again["request_seq"].as_u64(),
+        "{again} {later}"
+    );
+    let pickups = hub
+        .state
+        .hub
+        .store()
+        .events_after(0, 100_000)
+        .unwrap()
+        .iter()
+        .filter(|e| {
+            v1::Event::decode(e.payload.as_slice()).is_ok_and(|ev| {
+                matches!(ev.body, Some(v1::event::Body::TaskPickedUp(ref p)) if p.task_id == task)
+            })
+        })
+        .count();
+    assert_eq!(pickups, 1, "one pickup, recorded once");
+    assert_eq!(owner(&hub), "alpha/a1");
 }
 
 /// ADR-0039: two nodes share a project, so tasks, leases and handoffs are decided on the hub's board.

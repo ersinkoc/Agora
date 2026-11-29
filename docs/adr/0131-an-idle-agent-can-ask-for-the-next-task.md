@@ -177,5 +177,8 @@ again by hand says nothing (agora-ac's read of ffd6e244). Only the owner's windo
 policy and one not, a real hub, two agents racing for one marked task (one `claimed`, one `empty`), the pickup and outcome row the
 winner's, `existing` on asking again, the third machine never listing it. It found two faults the unit tests could not: the hub did not
 announce `board.take_next.v1` (now in `hubcli`'s list), and a recovery (sequence 0) followed by the node's request in the same second
-was refused by the per-run limit (a recovery now counts only toward the node's). Left: a lost reply after commit across a hub restart
-and a reattachment with a real supervisor, end to end (each covered by unit tests today).
+was refused by the per-run limit (a recovery now counts only toward the node's). A lost reply after commit across a hub restart, end to end (2026-11-29, `hub_dial.rs`,
+`a_reply_lost_after_the_claim_is_committed_comes_back_from_the_hub_after_it_restarts`): the hub's answers to one machine are held by a
+relay while the hub commits the claim, the link is cut (the agent is told `board.unavailable`), the hub stops and starts again on the
+same database; asked again, the node sends the same sequence and gets the committed `claimed` answer for the same task, a newer sequence
+gets `existing`, and one `TaskPickedUp` is recorded. Left: a reattachment with a real supervisor, end to end (covered by unit tests today).
