@@ -6479,16 +6479,22 @@ fn a_machine_uses_only_the_shared_items_a_device_it_trusts_signed() {
         panic!("not started");
     };
     let shared_file = node.shared.agent_file(&a.agent_id);
+    // The finished report only: the probe writes `<report>.tmp` and renames it, so the `.tmp` can vanish between listing and reading
+    // (macOS CI, run on bde4b4da).
+    let report = |e: &std::fs::DirEntry| {
+        let name = e.file_name().to_string_lossy().into_owned();
+        name.starts_with("probe-") && name.ends_with(".json")
+    };
     wait("the agent to say what it was started with", || {
         std::fs::read_dir(&dir)
             .unwrap()
             .flatten()
-            .any(|e| e.file_name().to_string_lossy().starts_with("probe-"))
+            .any(|e| report(&e))
     });
     let probe = std::fs::read_dir(&dir)
         .unwrap()
         .flatten()
-        .find(|e| e.file_name().to_string_lossy().starts_with("probe-"))
+        .find(|e| report(e))
         .unwrap();
     let said: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(probe.path()).unwrap()).unwrap();
