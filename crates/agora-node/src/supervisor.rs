@@ -1527,7 +1527,7 @@ impl Supervisor {
     /// ADR-0118 step 4: the hooks file of a kind with `[hooks]`, written for this launch, the arguments that name it, and what a
     /// confined agent must read for it (the file, and the node's own program its commands run); nothing when reports are off, the
     /// agent has no mesh endpoint, or the node has no folder for them. Decision 8: a confined agent is given the file alone, read only,
-    /// where the system can open one file below the node's folders ([`agora_platform::NODE_FILE_GRANT_WHEN_CONFINED`]: Linux);
+    /// where the system can open one file below the node's folders ([`agora_platform::NODE_FILE_GRANT_WHEN_CONFINED`]: Linux and macOS);
     /// elsewhere a confined agent keeps to its screen.
     fn hooks_for(
         &self,

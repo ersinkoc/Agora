@@ -1899,10 +1899,10 @@ pub fn system_env() -> Vec<(String, String)> {
 
 /// ADR-0118 decision 8: whether a confined agent can be given one exact file the node wrote below its own folders, read only (its hooks
 /// file): Linux, where a Landlock grant below a closed folder opens just that file (the node refuses only a grant at or above one of its
-/// folders, #1114). Not macOS, whose Seatbelt profile closes the node's folders after every grant and leaves out a read that resolves
-/// below them (only the generated Git config is reopened), until a reopened file is measured there; Windows writes no hooks file yet
-/// ([`HOOK_COMMANDS_POSIX`]). Callers use this instead of a `cfg`.
-pub const NODE_FILE_GRANT_WHEN_CONFINED: bool = cfg!(target_os = "linux");
+/// folders, #1114), and macOS, where the Seatbelt profile reopens the node's own grants ([`Sandbox::node_reads`]) after the deny on its
+/// folders (measured on macOS 27.2.1 with a confined agent's hooks file). Windows writes no hooks file yet ([`HOOK_COMMANDS_POSIX`]).
+/// Callers use this instead of a `cfg`.
+pub const NODE_FILE_GRANT_WHEN_CONFINED: bool = cfg!(any(target_os = "linux", target_os = "macos"));
 
 /// ADR-0118 step 4: whether a hooks file's commands, quoted for a POSIX shell, are run by one here: Unix. On Windows how the tool runs
 /// a command hook is not checked yet (cmd.exe or PowerShell would not read the quoting), so no hooks file is written there.

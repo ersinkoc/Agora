@@ -288,7 +288,7 @@ fn the_written_hooks_file_drives_the_reports_and_goes_with_the_agent() {
 }
 
 /// ADR-0118 decision 8: a confined agent is given its hooks file alone, read only, where the system can open one file below the node's
-/// folders (Linux); its hooks then report as an unconfined agent's do, at both confined levels.
+/// folders (Linux and macOS); its hooks then report as an unconfined agent's do, at both confined levels.
 #[test]
 fn a_confined_agents_hooks_file_drives_its_reports_too() {
     if !sh_on_path()
