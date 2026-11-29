@@ -2,7 +2,7 @@
 // and previews. Themes are drawn from their own files (fetched from the hub a few at a time, checked by the window's rules) and install
 // in one step for the person; plugins show the screenshots the hub kept and the command the hub's owner runs (nothing installs a plugin
 // from here). Every text from a catalog is shown as text. Popularity is the number the catalog publishes; Agora counts nothing.
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import { Button, SegmentedControl } from '../components/kit';
 import { Tag } from '../components/kit/Pill';
@@ -29,8 +29,10 @@ export function CatalogGallery({ tab, onTab, onBack }: { tab: GalleryTab; onTab:
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<SortKey | undefined>();
   useEffect(() => {
+    setThemes(undefined);
+    if (!ask) return;
     let stop = false;
-    if (ask) void loadCatalog(ask).then((l) => { if (!stop) setThemes(l); });
+    void loadCatalog(ask).then((l) => { if (!stop) setThemes(l); }, () => {});
     return () => { stop = true; };
   }, [ask]);
   const pluginEntries = plugins?.on ? plugins.entries : [];
@@ -87,9 +89,19 @@ function ThemeGrid({ list, entries, ask }: { list: CatalogList | undefined; entr
   const wanted = useMemo(() => entries.map((e) => e.id), [entries]);
   // The cards' previews: each theme's file, a few at a time, in the order shown; kept for the visit.
   useEffect(() => {
+    setReads({});
+    setOpen(undefined);
+    setProblems(undefined);
+  }, [ask]);
+  // The connection the last queue read for: a new one reads every card again (the reset above emptied `reads`, which this render does
+  // not see yet); a new list on the same one reads only the cards not read yet.
+  const readFor = useRef(ask);
+  useEffect(() => {
+    const same = readFor.current === ask;
+    readFor.current = ask;
     if (!ask) return;
     let stop = false;
-    const todo = wanted.filter((id) => !reads[id]);
+    const todo = same ? wanted.filter((id) => !reads[id]) : [...wanted];
     const next = async (): Promise<void> => {
       const id = todo.shift();
       if (id === undefined || stop) return;

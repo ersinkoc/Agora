@@ -159,11 +159,13 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     }
   };
   // A project asked for from outside (the command palette): its agents are shown, as when it is chosen in the list.
+  const chooseProjectRef = useRef(chooseProject);
+  chooseProjectRef.current = chooseProject;
   useEffect(() => {
-    const take = () => { const id = takeProjectRequest(); if (id) { setShowAgents(true); chooseProject(id); } };
+    const take = () => { const id = takeProjectRequest(); if (id) { setShowAgents(true); chooseProjectRef.current(id); } };
     take();
     return subscribeProjectRequests(take);
-  });
+  }, []);
   const [, textSize] = useState(0); // the size buttons follow the stored choice
   useEffect(() => { const on = () => textSize((n) => n + 1); window.addEventListener('agora-terminal-size', on); return () => window.removeEventListener('agora-terminal-size', on); }, []);
   const [showAgents, setShowAgents] = useState(saved?.showAgents ?? wide());
@@ -303,7 +305,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
         if (!code) return;
         if (code === 'protocol.invalid_message' || code === 'protocol.capability_missing') dismiss([id]);
         else setForgetError(code);
-      });
+      }, () => setForgetError('hub.unreachable'));
     }
   };
 

@@ -74,21 +74,18 @@ impl Forgets {
     }
 
     /// What is stored for `node`; a value the hub did not write reads as nothing.
-    fn read(&self, node: &str) -> Vec<Owed> {
-        let Some(items) = self
-            .store
-            .setting(&key(node))
-            .ok()
-            .flatten()
-            .and_then(|b| serde_json::from_slice::<Vec<serde_json::Value>>(&b).ok())
-        else {
-            return Vec::new();
+    fn read(&self, node: &str) -> Result<Vec<Owed>, StoreError> {
+        let Some(raw) = self.store.setting(&key(node))? else {
+            return Ok(Vec::new());
         };
-        items
+        let Some(items) = serde_json::from_slice::<Vec<serde_json::Value>>(&raw).ok() else {
+            return Ok(Vec::new());
+        };
+        Ok(items
             .iter()
             .map(Owed::from_json)
             .collect::<Option<Vec<_>>>()
-            .unwrap_or_default()
+            .unwrap_or_default())
     }
 
     fn write(&self, node: &str, owed: &[Owed]) -> Result<(), StoreError> {
@@ -99,7 +96,7 @@ impl Forgets {
 
     fn change(&self, node: &str, f: impl FnOnce(&mut Vec<Owed>) -> bool) -> Result<(), StoreError> {
         let _g = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut owed = self.read(node);
+        let mut owed = self.read(node)?;
         if f(&mut owed) {
             self.write(node, &owed)?;
         }
@@ -126,7 +123,11 @@ impl Forgets {
     /// The forgets owed to `node`, oldest first.
     pub fn pending(&self, node: &str) -> Vec<String> {
         let _g = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        self.read(node).into_iter().map(|o| o.agent).collect()
+        self.read(node)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|o| o.agent)
+            .collect()
     }
 
     /// The node answered the forget of `agent` with a decision (removed, unknown, refused while the agent runs there, refused by its

@@ -73,10 +73,15 @@ export function CloseConfirm({ agent, where }: { agent: AgentTileModel; where: C
     const gen = ++goGen.current;
     setBusy(true);
     setError(undefined);
-    const code = await close(agent);
-    if (goGen.current !== gen) return;
-    setBusy(false);
-    if (code) setError(code); else closeAsk.cancel();
+    try {
+      const code = await close(agent);
+      if (goGen.current !== gen) return;
+      if (code) setError(code); else closeAsk.cancel();
+    } catch {
+      if (goGen.current === gen) setError('hub.unreachable');
+    } finally {
+      if (goGen.current === gen) setBusy(false);
+    }
   };
   return (
     <Dialog.Root open onOpenChange={(o) => { if (!o) closeAsk.cancel(); }}>

@@ -357,16 +357,23 @@ fn needs_you(p: &Pane, tiles: &Tiles<'_>) -> bool {
     agent_of(p, tiles.bindings).is_some_and(|a| tiles.rows.iter().any(|r| r.id == a && r.needs_you))
 }
 
-/// Text cut to `width` columns (one column a character, as the app's own fit).
+/// Text cut to `width` display columns.
 fn cut(s: &str, width: usize) -> String {
-    let n = s.chars().count();
-    if n <= width {
+    if Span::raw(s).width() <= width {
         return s.to_string();
     }
     if width == 0 {
         return String::new();
     }
-    let mut out: String = s.chars().take(width - 1).collect();
+    let mut out = String::new();
+    for c in s.chars() {
+        let mut b = [0u8; 4];
+        if Span::raw(out.as_str()).width() + Span::raw(&*c.encode_utf8(&mut b)).width() + 1 > width
+        {
+            break;
+        }
+        out.push(c);
+    }
     out.push('…');
     out
 }
@@ -397,7 +404,7 @@ pub fn bar_items(placed: &Placed, panes: &[&Pane], tiles: &Tiles<'_>) -> Vec<(St
             &format!("{lead}{mark}{number}{} ", pane_title(p, tiles)),
             room,
         );
-        used += text.chars().count();
+        used += Span::raw(text.as_str()).width();
         out.push((p.id.clone(), text));
     }
     out
@@ -412,7 +419,7 @@ pub fn bar_item_at(
 ) -> Option<String> {
     let mut x = placed.bar.x;
     for (id, text) in bar_items(placed, panes, tiles) {
-        let w = u16::try_from(text.chars().count()).unwrap_or(u16::MAX);
+        let w = u16::try_from(Span::raw(text.as_str()).width()).unwrap_or(u16::MAX);
         if col >= x && col < x.saturating_add(w) {
             return Some(id);
         }

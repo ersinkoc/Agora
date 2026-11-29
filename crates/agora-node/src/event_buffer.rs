@@ -137,12 +137,14 @@ impl DiskEventLog {
         }
         file.seek(SeekFrom::End(0))?;
 
-        let next_seq = first_seq + offsets.len() as u64;
+        let next_seq = first_seq
+            .checked_add(offsets.len() as u64)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "sequence overflow"))?;
         let acked = fs::read(dir.join("ack"))
             .ok()
             .and_then(|b| <[u8; 8]>::try_from(b.as_slice()).ok())
             .map_or(0, u64::from_le_bytes)
-            .min(next_seq - 1);
+            .min(next_seq.saturating_sub(1));
         Ok(Self {
             dir: dir.to_path_buf(),
             file,

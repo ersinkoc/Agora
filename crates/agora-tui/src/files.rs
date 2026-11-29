@@ -229,24 +229,27 @@ pub fn draw_file(
             )],
             String::new(),
         ),
-        Content::Text(lines) => (
-            lines
-                .iter()
-                .skip(top)
-                .take(room)
-                .map(|l| Line::raw(l.clone()))
-                .collect(),
-            if lines.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    "{}–{}/{}  ",
-                    top.saturating_add(1),
-                    top.saturating_add(room).min(lines.len()),
-                    lines.len()
-                )
-            },
-        ),
+        Content::Text(lines) => {
+            let top = top.min(lines.len().saturating_sub(room));
+            (
+                lines
+                    .iter()
+                    .skip(top)
+                    .take(room)
+                    .map(|l| Line::raw(l.clone()))
+                    .collect(),
+                if lines.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "{}–{}/{}  ",
+                        top.saturating_add(1),
+                        top.saturating_add(room).min(lines.len()),
+                        lines.len()
+                    )
+                },
+            )
+        }
     };
     let mut foot = Vec::new();
     if !banner.is_empty() {

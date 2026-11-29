@@ -172,13 +172,21 @@ export function createPluginStore(env: PluginStoreEnv) {
       if (safe) return;
       const turn = ++hubTurn;
       hub = link;
-      if (!link) { hubs = []; hubSha = new Map(); catalog = undefined; show(); return; }
-      const [found, given, listed] = await Promise.all([loadHubPlugins(link, env.version, cache), loadHubGrants(link), loadHubCatalog(link)]);
-      if (turn !== hubTurn) return;
-      catalog = listed;
-      hubs = found.map(({ plugin }) => entry(plugin, '', given[plugin.manifest.id], false));
-      hubSha = new Map(found.map(({ plugin, info }) => [plugin.manifest.id, info.sha256]));
+      hubs = [];
+      hubSha = new Map();
+      catalog = undefined;
       show();
+      if (!link) return;
+      try {
+        const [found, given, listed] = await Promise.all([loadHubPlugins(link, env.version, cache), loadHubGrants(link), loadHubCatalog(link)]);
+        if (turn !== hubTurn) return;
+        catalog = listed;
+        hubs = found.map(({ plugin }) => entry(plugin, '', given[plugin.manifest.id], false));
+        hubSha = new Map(found.map(({ plugin, info }) => [plugin.manifest.id, info.sha256]));
+        show();
+      } catch {
+        // Already cleared before awaiting; leave empty on failure.
+      }
     },
     /** ADR-0120: screenshot `index` of catalog plugin `id`, from the hub this window follows; undefined without one, in safe mode, or
      *  when the hub refuses it. */

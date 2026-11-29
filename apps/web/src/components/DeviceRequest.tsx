@@ -36,9 +36,13 @@ export function DeviceRequest({ request, machines, onApprove, onLater, inline }:
     if (state === 'busy') return;
     const gen = reqGen.current;
     setState('busy');
-    const ok = await onApprove(all ? [] : machines.filter((m) => chosen.has(m.id)).map((m) => m.id));
-    if (reqGen.current !== gen) return;
-    setState(ok ? 'idle' : 'failed');
+    try {
+      const ok = await onApprove(all ? [] : machines.filter((m) => chosen.has(m.id)).map((m) => m.id));
+      if (reqGen.current !== gen) return;
+      setState(ok ? 'idle' : 'failed');
+    } catch {
+      if (reqGen.current === gen) setState('failed');
+    }
   };
   // Floating, the card is sized by the viewport; inline (the gallery), by its container, so a padded panel on a phone does not overflow.
   return (

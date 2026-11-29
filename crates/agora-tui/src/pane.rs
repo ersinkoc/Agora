@@ -258,7 +258,12 @@ impl Widget for TerminalPane<'_> {
                         y,
                         x,
                     ));
-                    let ch = if cell.spacer || cell.ch.is_control() {
+                    let wide = self
+                        .term
+                        .history_cell(line, x + 1)
+                        .is_some_and(|n| n.spacer);
+                    let ch = if (wide && x + 1 >= area.width) || cell.spacer || cell.ch.is_control()
+                    {
                         ' '
                     } else {
                         cell.ch

@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { t } from '../i18n';
 import type { PreviewActions, PreviewState } from '../layout/panels';
 import type { AgentTileModel } from '../model';
@@ -39,17 +39,26 @@ export function PreviewPane({ state, actions, machines, fleet }: {
   const [adding, setAdding] = useState(false);
 
   // Entering the forward in view (again when it changes): a fresh ticket, single use.
+  const currentRef = useRef(current);
+  currentRef.current = current;
+  const actionsRef = useRef(actions);
+  actionsRef.current = actions;
+  const currentKey = current ? keyOf(current) : undefined;
+  const hostname = state?.hostname;
+  const hasActions = !!actions;
   useEffect(() => {
-    if (!current || !actions || !state) return;
-    if (src?.key === keyOf(current)) return;
+    const f = currentRef.current;
+    const act = actionsRef.current;
+    if (!f || !act || hostname === undefined) return;
+    if (src?.key === currentKey) return;
     let live = true;
-    void actions.enter(current).then((r) => {
+    void act.enter(f).then((r) => {
       if (!live) return;
-      if (r.ok) { setSrc({ key: keyOf(current), url: entryUrl(state.hostname, r.port, r.ticket), port: r.port, n: 0 }); setPath('/'); setError(undefined); }
+      if (r.ok) { setSrc({ key: keyOf(f), url: entryUrl(hostname, r.port, r.ticket), port: r.port, n: 0 }); setPath('/'); setError(undefined); }
       else setError(previewErrorKey(r.code, r.reason));
-    });
+    }, () => { if (live) setError('preview-unavailable'); });
     return () => { live = false; };
-  }, [current, actions, state, src?.key]);
+  }, [currentKey, src?.key, hasActions, hostname]);
 
   if (!state || !actions) return <div className="preview-pane preview-pane--empty"><p className="muted m-0">{t('preview-unavailable')}</p></div>;
 
@@ -91,9 +100,13 @@ export function PreviewPane({ state, actions, machines, fleet }: {
     }
   };
   const close = async (f: Forward) => {
-    const code = await actions.close(f);
-    if (code) setError(previewErrorKey(code));
-    if (src?.key === keyOf(f)) setSrc(undefined);
+    try {
+      const code = await actions.close(f);
+      if (code) { setError(previewErrorKey(code)); return; }
+      if (src?.key === keyOf(f)) setSrc(undefined);
+    } catch {
+      setError('preview-unavailable');
+    }
   };
 
   const form = (

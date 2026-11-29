@@ -467,6 +467,8 @@ impl App {
     /// Takes `ws` as the arrangement in use: as the tabs when it is one group of agents' tabs (or nothing), tiled otherwise.
     pub fn set_workspace(&mut self, ws: layout_engine::Workspace) {
         let before = self.active_agent().map(str::to_string);
+        let before_focus = self.tiled.as_ref().and_then(|t| t.ws.focus.clone());
+        let was_tiled = self.tiled.is_some();
         match classic_of(&ws) {
             Some((tabs, active)) => {
                 self.tabs = tabs;
@@ -481,7 +483,12 @@ impl App {
             }
         }
         let after = self.active_agent().map(str::to_string);
-        if after != before {
+        let after_focus = self.tiled.as_ref().and_then(|t| t.ws.focus.as_ref());
+        let is_tiled = self.tiled.is_some();
+        if after != before
+            || is_tiled != was_tiled
+            || (is_tiled && after_focus != before_focus.as_ref())
+        {
             self.selection = None;
             self.selecting = false;
             self.scroll = 0;
@@ -1218,7 +1225,9 @@ impl App {
             };
             let agent = self.active_agent().map(str::to_string);
             if self.layout_act(layout_engine::Action::Close { pane: focus }) {
-                out.extend(agent.map(Action::Close));
+                if let Some(id) = agent.filter(|id| !self.shown(id)) {
+                    out.push(Action::Close(id));
+                }
             }
             return;
         }
@@ -2377,10 +2386,11 @@ impl App {
                 .min(f.area().height.saturating_sub(2));
             let r = Rect {
                 x: f.area().x + (f.area().width.saturating_sub(width)) / 2,
-                y: f.area().y + 1,
+                y: f.area().y.saturating_add(1).min(f.area().bottom()),
                 width,
                 height,
-            };
+            }
+            .intersection(f.area());
             let buf = f.buffer_mut();
             Clear.render(r, buf);
             buf.set_style(r, base.fill);
@@ -2408,14 +2418,16 @@ impl App {
                 lines.push(if i == sel { line.style(chosen) } else { line });
             }
             Paragraph::new(lines).render(inner, buf);
-            let typed = u16::try_from(p.query.chars().count() + 2).unwrap_or(u16::MAX);
-            cursor = Some(Position {
-                x: inner
-                    .x
-                    .saturating_add(typed)
-                    .min(inner.right().saturating_sub(1)),
-                y: inner.y,
-            });
+            if !inner.is_empty() {
+                let typed = u16::try_from(text_width(&p.query) + 2).unwrap_or(u16::MAX);
+                cursor = Some(Position {
+                    x: inner
+                        .x
+                        .saturating_add(typed)
+                        .min(inner.right().saturating_sub(1)),
+                    y: inner.y,
+                });
+            }
         } else if self.focus == Focus::Terminal {
             if let (Some(_), Some(lines)) = (self.active_agent(), s.conversation) {
                 let row = u16::try_from(lines.len().saturating_sub(1)).unwrap_or(u16::MAX);
@@ -2644,6 +2656,9 @@ fn tree_row_fit(
 
 /// `s` cut to `most` columns, with an ellipsis when it was longer.
 fn clip_to(s: &str, most: usize) -> String {
+    if most == 0 {
+        return String::new();
+    }
     if text_width(s) <= most {
         return s.to_string();
     }
@@ -2978,7 +2993,7 @@ fn tab_label(i: usize, id: &str, rows: &[Row]) -> String {
 fn tab_at(tabs: &[String], rows: &[Row], bar: Rect, col: u16) -> Option<usize> {
     let mut x = bar.x;
     for (i, id) in tabs.iter().enumerate() {
-        let w = u16::try_from(tab_label(i, id, rows).chars().count()).unwrap_or(u16::MAX);
+        let w = u16::try_from(text_width(&tab_label(i, id, rows))).unwrap_or(u16::MAX);
         if col >= x && col < x.saturating_add(w) {
             return Some(i);
         }

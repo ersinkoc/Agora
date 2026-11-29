@@ -208,9 +208,14 @@ export function GiveDialog({ task, give, onClose }: { task: GiveTask; give: Give
     }
     const gen = taskGen.current;
     setStep({ at: 'confirm', agentId, busy: true, fresh });
-    const result = await latest.current.send(agent, task);
-    if (taskGen.current !== gen) return;
-    setStep({ at: 'result', agent, result, fresh });
+    try {
+      const result = await latest.current.send(agent, task);
+      if (taskGen.current !== gen) return;
+      setStep({ at: 'result', agent, result, fresh });
+    } catch {
+      if (taskGen.current !== gen) return;
+      setStep({ at: 'result', agent, result: { ok: false, key: 'give-failed' }, fresh });
+    }
   };
   // The ordinary start: what it refused stays in its own window (with the trust command and the rest), and is shown again in the picker
   // when the person goes back. Once it started, the same confirmation follows for the new agent; nothing is sent before it.
