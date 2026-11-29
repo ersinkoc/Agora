@@ -52,8 +52,9 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   ([ADR-0130](../adr/0130-notify-the-dispatcher-and-project-on-task-acceptance.md), Accepted, schema approved): built at the hub and in
   the owner's window, and the dispatcher's own notice (Amendment B, 2026-11-29, with its end-to-end test); left members' reads of the channel, which wait on scoped
   people having board access at all. Opt-in task pickup ([ADR-0131](../adr/0131-an-idle-agent-can-ask-for-the-next-task.md), Accepted, schema approved): built
-  (hub, node, owner's window), with the end-to-end test of a reply lost after commit across a hub restart (2026-11-29); left the
-  end-to-end test of a reattachment.
+  (hub, node, owner's window), with end-to-end tests of a reply lost after commit across a hub restart and of a reattachment
+  (2026-11-29); left a **decision**: a node restart releases a pickup claim the holder's run still works on (ADR-0124 keeps only a
+  handoff's; `follow-ups.md`).
 - [x] **M8.3 Messages that arrive**: a person's input ends an `inbox_wait` (built); a reply keeps its link across machines (M3.6,
   built); completion notices: an accepted task reaches the verified parent agent's inbox (ADR-0128, built) and the project's channel
   (ADR-0130, built); the dispatcher's personal notice is ADR-0130 decision 2, tracked under M8.2. Handoff delivery and acknowledgment are

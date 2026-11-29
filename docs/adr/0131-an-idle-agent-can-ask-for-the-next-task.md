@@ -181,4 +181,8 @@ was refused by the per-run limit (a recovery now counts only toward the node's).
 `a_reply_lost_after_the_claim_is_committed_comes_back_from_the_hub_after_it_restarts`): the hub's answers to one machine are held by a
 relay while the hub commits the claim, the link is cut (the agent is told `board.unavailable`), the hub stops and starts again on the
 same database; asked again, the node sends the same sequence and gets the committed `claimed` answer for the same task, a newer sequence
-gets `existing`, and one `TaskPickedUp` is recorded. Left: a reattachment with a real supervisor, end to end (covered by unit tests today).
+gets `existing`, and one `TaskPickedUp` is recorded. A reattachment with a real supervisor, end to end (2026-11-29, `hub_dial.rs`,
+`a_run_taken_up_again_by_a_restarted_node_recovers_its_sequence`): an agent the holder keeps takes a marked task, its node stops
+(the claim and the outcome row stay) and starts again with the same run; the new node asks sequence 0 and goes on one past the
+committed one. The board releases the claim at the node's start (ADR-0124 keeps only a handoff's), so the same run takes the task again
+as a second pickup; whether a retained run keeps its pickup claims is an open decision (`docs/backlog/follow-ups.md`).

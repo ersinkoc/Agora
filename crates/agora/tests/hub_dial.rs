@@ -2127,6 +2127,341 @@ fn a_reply_lost_after_the_claim_is_committed_comes_back_from_the_hub_after_it_re
     assert_eq!(owner(&hub), "alpha/a1");
 }
 
+/// ADR-0131's verification, end to end with a real supervisor: an agent its node started through the holder takes a marked task; the
+/// node stops (the agent keeps running) and starts again, taking the same run up again. While the node is away the claim and the run's
+/// outcome row stay at the hub. The new node knows no sequence for the run, so it asks the hub for the committed one (sequence 0) and
+/// goes on from it, one past it.
+///
+/// What the board does with the claim at the node's start is today's contract, pinned here: ADR-0124 keeps only a pending handoff's
+/// claim across a holder reattachment, so the claim is released at `NodeOnline`, the task is open and still marked, and the same run
+/// takes it again as a second pickup (`docs/backlog/follow-ups.md`, "a pickup claim across a holder reattachment").
+#[test]
+fn a_run_taken_up_again_by_a_restarted_node_recovers_its_sequence() {
+    // Where the build has the holder. Not on Windows, where a holder started under `cargo test` needs this whole process in the
+    // supervisor's job first (`hold_node.rs`, `holder_here`), which the other tests here must not run in.
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED
+        || !agora_platform::PTY_SUPPORTED
+        || !agora_platform::HOLDER_BUILT
+        || cfg!(windows)
+    {
+        return;
+    }
+    use agora_hub::store::EventStore;
+    use agora_node::uplink_client::MeshOut;
+    use agora_protocol::v1;
+    use agora_protocol::v1::{command_ok::Result as Ok_, command_request::Command as Cmd};
+    use prost::Message as _;
+    use serde_json::{json, Value};
+    let hub = hubside("alpha");
+    let addr = hub.listen("127.0.0.1:0");
+    // alpha: a node with the holder, whose policy allows the tool, and an agent kind that waits.
+    let root = tmp("reattach-take-next");
+    // The holder and the agent outlive a node by design; they end with the test, passed or not.
+    struct Leftovers(PathBuf, Arc<std::sync::atomic::AtomicU32>);
+    impl Drop for Leftovers {
+        fn drop(&mut self) {
+            let agent = self.1.load(std::sync::atomic::Ordering::SeqCst);
+            if agent != 0 {
+                let _ = agora_platform::terminate_process(agent);
+            }
+            if let Some(holder) = std::fs::read_to_string(self.0.join("run/hold.pid"))
+                .ok()
+                .and_then(|t| t.split_whitespace().next()?.parse::<u32>().ok())
+            {
+                let _ = agora_platform::terminate_process(holder);
+            }
+        }
+    }
+    let agent_pid = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let _leftovers = Leftovers(root.clone(), Arc::clone(&agent_pid));
+    for d in ["manifests", "data", "work"] {
+        std::fs::create_dir_all(root.join(d)).unwrap();
+    }
+    std::fs::write(
+        root.join("manifests/k.toml"),
+        "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"/bin/sh\", \"-c\", \"echo up; exec sleep 600\"]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("data").join(agora_node::daemon::POLICY_FILE),
+        "mesh.take_next = true\n",
+    )
+    .unwrap();
+    // The node's lock names this process, as `hold_node.rs` does: the holder checks who starts it.
+    agora_platform::ensure_private_dir(&root.join("run")).unwrap();
+    let me = std::process::id();
+    let started = agora_platform::process_start_time(me).unwrap();
+    std::fs::write(root.join("run/node.lock"), format!("{me} {started} test\n")).unwrap();
+    let cfg = agora_node::daemon::NodeConfig {
+        resume_all: false,
+        node_id: "alpha".into(),
+        socket: root.join("n.sock"),
+        data_dir: root.join("data"),
+        worktree_root: root.join("wt"),
+        manifests_dir: root.join("manifests"),
+        projects: vec![],
+        limits: Default::default(),
+    };
+    let holder = || agora_node::holder::HolderSetup {
+        home: root.clone(),
+        exe: env!("CARGO_BIN_EXE_agora").into(),
+    };
+    let linked = |node: &agora_node::daemon::Node, cert: Option<(String, String)>| {
+        let out = MeshOut::new();
+        node.mesh.set_remote(out.clone());
+        let mut link = hub.link(addr);
+        if let Some(cert) = cert {
+            (link.cert_pem, link.key_pem) = cert;
+        }
+        link.commands = node.socket().map(Path::to_path_buf);
+        link.mesh_out = Some(out);
+        link.mesh = Some(Arc::clone(&node.mesh));
+        spawn(Arc::clone(&node.events), link).unwrap()
+    };
+    let node = agora_node::daemon::Node::start_with_holder(&cfg, Some(holder())).unwrap();
+    let up = linked(&node, None);
+    let mut control = agora_node::control::Client::connect(node.socket().unwrap()).unwrap();
+    let Some(Ok_::DirectoryInfo(info)) = control
+        .call(Cmd::DirectoryInspect(v1::DirectoryInspect {
+            path: root.join("work").to_string_lossy().into_owned(),
+            create_project_id: false,
+            authorization: None,
+        }))
+        .unwrap()
+        .unwrap()
+        .result
+    else {
+        panic!("inspect");
+    };
+    let Some(Ok_::AgentLaunch(launched)) = control
+        .call(Cmd::AgentLaunch(v1::AgentLaunch {
+            path: info.path.clone(),
+            project_id: info.project_id.clone(),
+            kind: "k".into(),
+            ..Default::default()
+        }))
+        .unwrap()
+        .unwrap()
+        .result
+    else {
+        panic!("launch");
+    };
+    drop(control);
+    let id = AgentId::new(launched.agent_id.clone());
+    let owner_id = format!("alpha/{}", id.as_str());
+    let project = info.project_id.clone();
+    let held = |node: &agora_node::daemon::Node| {
+        node.supervisor
+            .lock()
+            .unwrap()
+            .held_agents()
+            .0
+            .contains(&id)
+    };
+    assert!(held(&node), "the agent runs in the holder");
+    let pid = node
+        .supervisor
+        .lock()
+        .unwrap()
+        .agent_pids()
+        .into_iter()
+        .find(|(a, _)| *a == id)
+        .map(|(_, p)| p)
+        .unwrap();
+    agent_pid.store(pid, std::sync::atomic::Ordering::SeqCst);
+    // beta: the board's second machine with the project.
+    let beta_dir = tmp("reattach-take-next-beta");
+    let beta = agora_node::daemon::Node::start(&agora_node::daemon::NodeConfig {
+        resume_all: false,
+        node_id: "beta".into(),
+        socket: beta_dir.join("c.sock"),
+        data_dir: beta_dir.join("data"),
+        worktree_root: beta_dir.join("wt"),
+        manifests_dir: beta_dir.join("manifests"),
+        projects: vec![],
+        limits: Default::default(),
+    })
+    .unwrap();
+    let _beta_up = linked(&beta, Some(hub.enroll("beta")));
+    beta.events
+        .checkout_discovered("beta", &project, Path::new("/work/p"));
+
+    let connect = |node: &agora_node::daemon::Node| {
+        let mut conn = agora_platform::local_connect(&node.mesh.socket_path(&id)).unwrap();
+        mcp(
+            &mut conn,
+            1,
+            "initialize",
+            json!({"protocolVersion": "2025-03-26"}),
+        );
+        conn
+    };
+    let call = |c: &mut agora_platform::LocalStream, name: &str, args: Value| -> Value {
+        let r = mcp(c, 9, "tools/call", json!({"name": name, "arguments": args}));
+        serde_json::from_str(r["content"][0]["text"].as_str().unwrap_or("null"))
+            .unwrap_or(Value::Null)
+    };
+    let listed = |c: &mut agora_platform::LocalStream| {
+        mcp(c, 2, "tools/list", json!({}))["tools"]
+            .as_array()
+            .is_some_and(|ts| ts.iter().any(|t| t["name"] == "task_take_next"))
+    };
+    let online = |node: &str| {
+        hub.state
+            .hub
+            .view()
+            .0
+            .nodes
+            .get(node)
+            .is_some_and(|n| n.online)
+    };
+    wait("the agent to reach the hub", || {
+        hub.state.hub.view().0.agents.contains_key(&owner_id)
+    });
+    let mut conn = connect(&node);
+    wait("alpha lists task_take_next", || listed(&mut conn));
+    hub.state.hub.store().enable_task_review(&project).unwrap();
+    wait("shared-board Review is enabled", || {
+        let (view, pos) = hub.state.hub.view();
+        server::snapshot_of(&view, pos)
+            .review_enabled_project_ids
+            .contains(&project)
+    });
+    hub.state
+        .hub
+        .task_pickup_set(&v1::TaskPickupSettingsSet {
+            project_id: project.clone(),
+            enabled: true,
+            node_ids: vec!["alpha".into()],
+            agent_kinds: vec!["k".into()],
+        })
+        .unwrap();
+    let created = call(&mut conn, "task_create", json!({"title": "take me"}));
+    let task = created["task_id"].as_str().unwrap().to_string();
+    hub.state
+        .hub
+        .task_pickup_eligible_set(
+            &v1::TaskPickupEligibleSet {
+                project_id: project.clone(),
+                task_id: task.clone(),
+                eligible: true,
+            },
+            server::now_ms(),
+        )
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(1100));
+    let first = call(&mut conn, "task_take_next", json!({}));
+    assert_eq!(
+        (first["outcome"].as_str(), first["task"]["task_id"].as_str()),
+        (Some("claimed"), Some(task.as_str())),
+        "{first}"
+    );
+    let committed = first["request_seq"].as_u64().unwrap();
+    let run = node
+        .supervisor
+        .lock()
+        .unwrap()
+        .list()
+        .into_iter()
+        .find(|v| v.id == id)
+        .and_then(|v| v.run_id)
+        .unwrap();
+    let row = || {
+        agora_hub::task_pickup::outcome(
+            hub.state.hub.store(),
+            &agora_hub::task_pickup::outcome_key(&project, "alpha", &run),
+        )
+        .unwrap()
+    };
+    assert!(row().is_some());
+    // The node records the holder before it goes; then it stops, and the agent keeps running.
+    wait("the holder in the ledger", || {
+        node.ledger
+            .get(id.as_str())
+            .is_some_and(|e| e.holder_pid != 0 && e.process().is_some())
+    });
+    drop(conn);
+    drop(up);
+    drop(node);
+    wait("alpha to be offline", || !online("alpha"));
+    let owner = || {
+        hub.state
+            .hub
+            .view()
+            .0
+            .tasks
+            .get(&format!("{project}/{task}"))
+            .map(|t| t.owner.clone())
+            .unwrap_or_default()
+    };
+    assert_eq!(owner(), owner_id, "a node away releases nothing");
+    assert!(
+        row().is_some(),
+        "the run's outcome row stays while its node is away"
+    );
+
+    // The node starts again and takes the same run up.
+    let node = agora_node::daemon::Node::start_with_holder(&cfg, Some(holder())).unwrap();
+    assert!(held(&node), "the agent was taken up again");
+    let again_run = node
+        .supervisor
+        .lock()
+        .unwrap()
+        .list()
+        .into_iter()
+        .find(|v| v.id == id)
+        .and_then(|v| v.run_id);
+    assert_eq!(again_run, Some(run), "the same run");
+    let _up = linked(&node, None);
+    wait("alpha to link again", || online("alpha"));
+    let mut conn = connect(&node);
+    wait("alpha lists task_take_next again", || listed(&mut conn));
+    std::thread::sleep(Duration::from_millis(1100));
+    // Today's contract (ADR-0124): the node's start released the claim; the task is open and still marked.
+    let marked = || {
+        let (view, pos) = hub.state.hub.view();
+        server::snapshot_of(&view, pos)
+            .tasks
+            .iter()
+            .any(|t| t.task_id == task && t.pickup_eligible)
+    };
+    wait("the claim to be released at the node's start", || {
+        owner().is_empty()
+    });
+    assert!(marked(), "the released task is still marked");
+    let again = call(&mut conn, "task_take_next", json!({}));
+    assert_eq!(
+        again["request_seq"].as_u64(),
+        Some(committed + 1),
+        "the node went on from the hub's committed sequence: {again}"
+    );
+    assert_eq!(
+        (again["outcome"].as_str(), again["task"]["task_id"].as_str()),
+        (Some("claimed"), Some(task.as_str())),
+        "the same run takes the released task again: {again}"
+    );
+    assert_eq!(owner(), owner_id);
+    let pickups: Vec<v1::TaskPickedUp> = hub
+        .state
+        .hub
+        .store()
+        .events_after(0, 100_000)
+        .unwrap()
+        .iter()
+        .filter_map(
+            |e| match v1::Event::decode(e.payload.as_slice()).ok()?.body? {
+                v1::event::Body::TaskPickedUp(p) if p.task_id == task => Some(p),
+                _ => None,
+            },
+        )
+        .collect();
+    assert_eq!(pickups.len(), 2, "each pickup is its own");
+    assert!(
+        pickups.iter().all(|p| p.run_id == run.to_vec()),
+        "both by the one run"
+    );
+}
+
 /// ADR-0039: two nodes share a project, so tasks, leases and handoffs are decided on the hub's board.
 /// ADR-0131 end to end: two machines whose policy allows `mesh.take_next` and a third whose does not, a real hub with the owner's
 /// settings and a marked task. Only the allowed machines list the tool; two idle agents race for the one marked task and exactly one
