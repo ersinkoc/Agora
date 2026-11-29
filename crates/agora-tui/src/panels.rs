@@ -20,6 +20,42 @@ pub struct Panels {
     pub changes: Vec<(String, Changes)>,
     /// M8.9: the conversations of the chat agents shown in panes that have not the keyboard, by hub-wide id (the caller follows them).
     pub conversations: Vec<(String, Vec<agora_protocol::v1::ChatEntry>)>,
+    /// M8.9: the top folder of each agent a Files or File manager panel shows, by hub-wide id (the caller asks the machines).
+    pub listings: Vec<(String, Listing)>,
+}
+
+/// An agent's top folder as a Files or File manager panel shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Listing {
+    /// Asked, no answer yet.
+    Asking,
+    /// The machine's error code.
+    Failed(String),
+    /// The agent has no folder or worktree to list.
+    Nowhere,
+    /// Its entries as the machine listed them (folders first, then files, each by name), and the names among them that hold changed
+    /// files (empty when its diff could not be read).
+    Entries {
+        entries: Vec<agora_protocol::v1::FileEntry>,
+        changed: Vec<String>,
+    },
+}
+
+impl Listing {
+    /// The listing of a top folder: `entries` sorted, and of the changed `paths` (relative, `/`-separated) the top names they are under.
+    pub fn of(entries: Vec<agora_protocol::v1::FileEntry>, paths: &[String]) -> Self {
+        let mut changed: Vec<String> = paths
+            .iter()
+            .filter_map(|p| p.split('/').find(|s| !s.is_empty()))
+            .map(str::to_string)
+            .collect();
+        changed.sort_unstable();
+        changed.dedup();
+        Listing::Entries {
+            entries: crate::files::sorted(entries),
+            changed,
+        }
+    }
 }
 
 /// An agent's changes as a Changes panel shows them.
@@ -45,6 +81,8 @@ pub struct Asked<'a> {
     pub changes: &'a [(String, Changes)],
     /// M8.9: the conversations followed for panes that have not the keyboard.
     pub conversations: &'a [(String, Vec<agora_protocol::v1::ChatEntry>)],
+    /// M8.9: the Files and File manager panels' agents' top folders.
+    pub listings: &'a [(String, Listing)],
 }
 
 impl Panels {
@@ -62,6 +100,7 @@ impl Panels {
             notices,
             changes,
             conversations,
+            listings,
         } = asked;
         Panels {
             traffic: (on(Draws::Messages) || on(Draws::Map)).then(|| {
@@ -81,6 +120,11 @@ impl Panels {
                 Vec::new()
             },
             conversations: conversations.to_vec(),
+            listings: if on(Draws::Files) || on(Draws::Manager) {
+                listings.to_vec()
+            } else {
+                Vec::new()
+            },
         }
     }
 }
@@ -147,5 +191,46 @@ mod tests {
         assert_eq!(boards[1].columns[2].total, 1);
         let p = Panels::of(&s, &[], Asked::default(), &|d| d == Draws::Map, 0, &text);
         assert!(p.traffic.is_some() && p.tasks.is_none());
+    }
+
+    #[test]
+    fn a_listing_sorts_its_entries_and_marks_the_top_names_that_hold_changes() {
+        let entry = |name: &str, is_dir: bool| agora_protocol::v1::FileEntry {
+            name: name.into(),
+            is_dir,
+            ..Default::default()
+        };
+        let got = Listing::of(
+            vec![
+                entry("README.md", false),
+                entry("src", true),
+                entry("Cargo.toml", false),
+                entry(".github", true),
+            ],
+            &[
+                "src/main.rs".into(),
+                "src/lib/a.rs".into(),
+                "README.md".into(),
+            ],
+        );
+        let Listing::Entries { entries, changed } = got else {
+            panic!("entries");
+        };
+        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, [".github", "src", "Cargo.toml", "README.md"]);
+        assert_eq!(changed, ["README.md", "src"]);
+        let listings = vec![("n/a".to_string(), Listing::Asking)];
+        let asked = Asked {
+            listings: &listings,
+            ..Asked::default()
+        };
+        let s = Snapshot::default();
+        assert!(Panels::of(&s, &[], asked, &|d| d == Draws::Tasks, 0, &text)
+            .listings
+            .is_empty());
+        assert_eq!(
+            Panels::of(&s, &[], asked, &|d| d == Draws::Manager, 0, &text).listings,
+            listings
+        );
     }
 }

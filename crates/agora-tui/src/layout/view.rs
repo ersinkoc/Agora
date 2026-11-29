@@ -229,6 +229,10 @@ pub enum Draws {
     Changes,
     /// M8.9: the pane's chat agent's conversation, read-only here (the pane with the keyboard is where one writes).
     Conversation,
+    /// M8.9: the pane's agent's top folder, folders first, the ones holding changes marked (`o` in the agent list browses it).
+    Files,
+    /// M8.9: the same folder as the file manager's list: each entry's size, and how many folders and files it holds.
+    Manager,
     /// M8.9: the map as a tree: the hub, its machines, their agents and helpers, and who wrote to whom lately (ADR-0129).
     Map,
     /// A pane showing nothing yet.
@@ -248,8 +252,8 @@ pub fn draws(panel: &str) -> Draws {
         "empty" => Draws::Empty,
         "conversation" => Draws::Conversation,
         "changes" => Draws::Changes,
-        "files" => Draws::Elsewhere(key!("tui-layout-panel-files")),
-        "manager" => Draws::Elsewhere(key!("tui-layout-panel-manager")),
+        "files" => Draws::Files,
+        "manager" => Draws::Manager,
         "tasks" => Draws::Tasks,
         "messages" => Draws::Messages,
         "usage" => Draws::Usage,
@@ -333,12 +337,13 @@ pub fn pane_title(p: &Pane, tiles: &Tiles<'_>) -> String {
         (Draws::Map, _) => t(key!("tui-layout-panel-map"), &[]),
         (Draws::Usage, _) => t(key!("tui-layout-panel-usage"), &[]),
         (Draws::Tasks, _) => t(key!("tui-layout-panel-tasks"), &[]),
-        (Draws::Changes | Draws::Conversation, _) => {
+        (which @ (Draws::Changes | Draws::Conversation | Draws::Files | Draws::Manager), _) => {
             let name = t(
-                if draws(&p.panel) == Draws::Changes {
-                    key!("tui-layout-panel-changes")
-                } else {
-                    key!("tui-layout-panel-conversation")
+                match which {
+                    Draws::Changes => key!("tui-layout-panel-changes"),
+                    Draws::Files => key!("tui-layout-panel-files"),
+                    Draws::Manager => key!("tui-layout-panel-manager"),
+                    _ => key!("tui-layout-panel-conversation"),
                 },
                 &[],
             );
@@ -713,6 +718,41 @@ pub fn draw(
                     }
                 }
             }
+            which @ (Draws::Files | Draws::Manager) => {
+                use crate::panels::Listing;
+                let agent = agent_of(pane, tiles.bindings);
+                let got = agent.and_then(|a| {
+                    tiles
+                        .panels
+                        .and_then(|p| p.listings.iter().find(|(id, _)| id == a))
+                        .map(|(_, l)| l)
+                });
+                match (agent, got) {
+                    (None, _) => say(buf, t(key!("tui-layout-empty-hint"), &[]), st.dim),
+                    (Some(_), None | Some(Listing::Asking)) => {
+                        say(buf, t(key!("tui-panel-files-asking"), &[]), st.dim)
+                    }
+                    (Some(_), Some(Listing::Nowhere)) => {
+                        say(buf, t(key!("tui-panel-files-nowhere"), &[]), st.dim)
+                    }
+                    (Some(_), Some(Listing::Failed(code))) => say(
+                        buf,
+                        t(
+                            key!("tui-files-failed"),
+                            &[("code", Arg::Str(code.clone()))],
+                        ),
+                        st.dim,
+                    ),
+                    (Some(_), Some(Listing::Entries { entries, changed })) => {
+                        let lines = if which == Draws::Files {
+                            folder(entries, changed, body.width, t, &st)
+                        } else {
+                            manager(entries, changed, body.width, t, &st)
+                        };
+                        Paragraph::new(lines).render(body, buf);
+                    }
+                }
+            }
             Draws::Empty => say(buf, t(key!("tui-layout-empty-hint"), &[]), st.dim),
             Draws::Elsewhere(name) => say(
                 buf,
@@ -1039,6 +1079,156 @@ fn changes(
     lines
 }
 
+/// The Files panel: the top folder's entries, folders first with a trailing `/`, each holding or being a changed file marked, a secret
+/// file marked private (ADR-0080), then how to browse it.
+fn folder(
+    entries: &[agora_protocol::v1::FileEntry],
+    changed: &[String],
+    width: u16,
+    t: Text<'_>,
+    st: &PaneStyles,
+) -> Vec<Line<'static>> {
+    let width = usize::from(width);
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    if entries.is_empty() {
+        lines.push(Line::styled(
+            cut(&t(key!("tui-files-empty"), &[]), width),
+            st.dim,
+        ));
+    }
+    let changed_mark = t(key!("tui-panel-files-changed"), &[]);
+    let private = t(key!("tui-files-private"), &[]);
+    for e in entries {
+        let name = crate::render::plain(&e.name);
+        let name = if e.is_dir { format!("{name}/") } else { name };
+        let mut note = Vec::new();
+        if changed.contains(&e.name) {
+            note.push(changed_mark.as_str());
+        }
+        if e.secret && !e.is_dir {
+            note.push(private.as_str());
+        }
+        let note = if note.is_empty() {
+            String::new()
+        } else {
+            format!("  {}", note.join(" · "))
+        };
+        let room = width.saturating_sub(note.chars().count() + 2);
+        lines.push(Line::from(vec![
+            Span::styled(
+                format!("  {}", cut(&name, room)),
+                if e.is_dir {
+                    st.strong
+                } else {
+                    Style::default()
+                },
+            ),
+            Span::styled(note, st.dim),
+        ]));
+    }
+    lines.push(Line::styled(
+        cut(&t(key!("tui-panel-files-open"), &[]), width),
+        st.dim,
+    ));
+    lines
+}
+
+/// The File manager panel: a heading, each entry with its size on the right (a folder none, a secret file "private"), the changed ones
+/// marked, then how many folders and files and their size, and how to browse it.
+fn manager(
+    entries: &[agora_protocol::v1::FileEntry],
+    changed: &[String],
+    width: u16,
+    t: Text<'_>,
+    st: &PaneStyles,
+) -> Vec<Line<'static>> {
+    let width = usize::from(width);
+    let row = |left: String, right: String, style: Style, right_style: Style| {
+        let right_w = right.chars().count();
+        let left = cut(&left, width.saturating_sub(right_w + 1));
+        let gap = width.saturating_sub(left.chars().count() + right_w).max(1);
+        Line::from(vec![
+            Span::styled(left, style),
+            Span::raw(" ".repeat(gap)),
+            Span::styled(right, right_style),
+        ])
+    };
+    let mut lines = vec![row(
+        t(key!("tui-manager-name"), &[]),
+        t(key!("tui-manager-size"), &[]),
+        st.strong,
+        st.strong,
+    )];
+    if entries.is_empty() {
+        lines.push(Line::styled(
+            cut(&t(key!("tui-files-empty"), &[]), width),
+            st.dim,
+        ));
+    }
+    let private = t(key!("tui-files-private"), &[]);
+    for e in entries {
+        let mark = if changed.contains(&e.name) {
+            "* "
+        } else {
+            "  "
+        };
+        let name = crate::render::plain(&e.name);
+        let name = if e.is_dir {
+            format!("{mark}{name}/")
+        } else {
+            format!("{mark}{name}")
+        };
+        let right = if e.is_dir {
+            String::new()
+        } else if e.secret {
+            private.clone()
+        } else {
+            crate::files::size(e.size_bytes)
+        };
+        lines.push(row(
+            name,
+            right,
+            if e.is_dir {
+                st.strong
+            } else {
+                Style::default()
+            },
+            st.dim,
+        ));
+    }
+    let folders = entries.iter().filter(|e| e.is_dir).count();
+    let files: Vec<_> = entries.iter().filter(|e| !e.is_dir).collect();
+    let bytes = files
+        .iter()
+        .filter(|e| !e.secret)
+        .fold(0u64, |n, e| n.saturating_add(e.size_bytes));
+    lines.push(Line::styled(
+        cut(
+            &t(
+                key!("tui-manager-count"),
+                &[
+                    ("folders", num(folders)),
+                    ("files", num(files.len())),
+                    ("size", Arg::Str(crate::files::size(bytes))),
+                ],
+            ),
+            width,
+        ),
+        st.dim,
+    ));
+    if !changed.is_empty() {
+        lines.push(Line::styled(
+            cut(&t(key!("tui-manager-changed"), &[]), width),
+            st.dim,
+        ));
+    }
+    lines.push(Line::styled(
+        cut(&t(key!("tui-panel-files-open"), &[]), width),
+        st.dim,
+    ));
+    lines
+}
+
 fn num(n: impl TryInto<i64>) -> Arg {
     Arg::Num(n.try_into().unwrap_or(i64::MAX))
 }
@@ -1317,12 +1507,14 @@ mod tests {
             ("tasks", Draws::Tasks),
             ("changes", Draws::Changes),
             ("conversation", Draws::Conversation),
+            ("files", Draws::Files),
+            ("manager", Draws::Manager),
             ("empty", Draws::Empty),
             ("machines-map", Draws::Unknown),
         ] {
             assert_eq!(draws(id), want, "{id}");
         }
-        for id in ["files", "theme", "manager", "plugin.x.y"] {
+        for id in ["theme", "plugin.x.y"] {
             assert!(matches!(draws(id), Draws::Elsewhere(_)), "{id}");
             assert!(!streams(id));
         }
@@ -1550,6 +1742,82 @@ mod tests {
         assert_eq!(lines[1], "  src/a.rs  +2 -1");
         assert_eq!(lines[2], "  .env  +4 -1  tui-changes-hidden()");
         assert_eq!(lines[3], "tui-changes-whole()");
+    }
+
+    #[test]
+    fn the_files_and_manager_panels_list_the_top_folder_with_changes_marked_and_a_secret_never_sized(
+    ) {
+        let text = |id: &str, args: &[(&str, Arg)]| {
+            let args: Vec<String> = args
+                .iter()
+                .map(|(k, v)| match v {
+                    Arg::Str(s) => format!("{k}={s}"),
+                    Arg::Num(n) => format!("{k}={n}"),
+                })
+                .collect();
+            format!("{id}({})", args.join(","))
+        };
+        let st = PaneStyles {
+            strong: Style::default(),
+            dim: Style::default(),
+            chosen: Style::default(),
+            attention: Style::default(),
+            line: Style::default(),
+            divider: "│",
+            themed: false,
+        };
+        let entry = |name: &str, is_dir: bool, size_bytes: u64, secret: bool| {
+            agora_protocol::v1::FileEntry {
+                name: name.into(),
+                is_dir,
+                size_bytes,
+                secret,
+            }
+        };
+        let crate::panels::Listing::Entries { entries, changed } = crate::panels::Listing::of(
+            vec![
+                entry(".env", false, 99, true),
+                entry("src", true, 0, false),
+                entry("README.md", false, 2048, false),
+                entry("bad\u{1b}[2J", false, 3, false),
+            ],
+            &["src/main.rs".into()],
+        ) else {
+            panic!("entries");
+        };
+        let flat = |lines: Vec<Line<'static>>| -> Vec<String> {
+            lines
+                .iter()
+                .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+                .collect()
+        };
+        let lines = flat(folder(&entries, &changed, 40, &text, &st));
+        assert_eq!(lines[0], "  src/  tui-panel-files-changed()");
+        assert_eq!(lines[1], "  .env  tui-files-private()");
+        assert_eq!(lines[2], "  README.md");
+        assert_eq!(lines[3], "  bad[2J", "plain text only");
+        assert_eq!(lines[4], "tui-panel-files-open()");
+        let lines = flat(manager(&entries, &changed, 60, &text, &st));
+        assert_eq!(
+            lines[0].split_whitespace().collect::<Vec<_>>(),
+            ["tui-manager-name()", "tui-manager-size()"]
+        );
+        assert_eq!(lines[1].trim_end(), "* src/");
+        assert!(
+            lines[2].starts_with("  .env") && lines[2].ends_with("tui-files-private()"),
+            "{}",
+            lines[2]
+        );
+        assert!(lines[3].ends_with("2.0 kB"), "{}", lines[3]);
+        assert_eq!(lines[3].chars().count(), 60);
+        assert_eq!(
+            lines[5], "tui-manager-count(folders=1,files=3,size=2.0 kB)",
+            "a secret's size is not counted"
+        );
+        assert_eq!(lines[6], "tui-manager-changed()");
+        assert_eq!(lines[7], "tui-panel-files-open()");
+        let empty = flat(folder(&[], &[], 40, &text, &st));
+        assert_eq!(empty, ["tui-files-empty()", "tui-panel-files-open()"]);
     }
 
     #[test]

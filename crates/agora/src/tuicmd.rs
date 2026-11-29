@@ -2796,16 +2796,16 @@ fn follow_convos(session: &mut Session, c: &mut Console) -> Result<bool, ()> {
 }
 
 /// M8.9: keeps `c.changes` to the agents the Changes panels show, and asks one machine for a diff when an agent is new there or files
-/// changed since its last answer (at most every 5 s each). Answers whether something to draw changed.
-fn refresh_changes(session: &mut Session, c: &mut Console) -> bool {
+/// changed since its last answer (at most every 5 s each). Answers whether something to draw changed, and whether it asked a machine.
+fn refresh_changes(session: &mut Session, c: &mut Console) -> (bool, bool) {
     use agora_tui::panels::Changes;
     const AGAIN: Duration = Duration::from_secs(5);
     let shown = c.app.agents_in(agora_tui::layout::view::Draws::Changes);
     let before = c.changes.len();
     c.changes.retain(|(a, ..)| shown.contains(a));
-    let mut changed = c.changes.len() != before;
+    let changed = c.changes.len() != before;
     let Some(s) = c.snapshot.as_ref() else {
-        return changed;
+        return (changed, false);
     };
     let hint = session.files_changed();
     let due = shown.iter().find(|a| {
@@ -2815,7 +2815,7 @@ fn refresh_changes(session: &mut Session, c: &mut Console) -> bool {
             .is_none_or(|(_, _, at_hint, at)| *at_hint != hint && at.elapsed() >= AGAIN)
     });
     let Some(agent) = due.cloned() else {
-        return changed;
+        return (changed, false);
     };
     let got = match agora_tui::client::place_of(s, &agent) {
         Some((node, target)) => match session.diff(&node, &target) {
@@ -2826,8 +2826,58 @@ fn refresh_changes(session: &mut Session, c: &mut Console) -> bool {
     };
     c.changes.retain(|(a, ..)| *a != agent);
     c.changes.push((agent, got, hint, Instant::now()));
-    changed = true;
-    changed
+    (true, true)
+}
+
+/// M8.9: keeps `c.listings` to the agents the Files and File manager panels show, and asks one machine for an agent's top folder (and
+/// its diff, to mark the entries holding changes) when the agent is new there or files changed since, at most every 5 s. Returns
+/// whether what the panels draw changed.
+fn refresh_listings(session: &mut Session, c: &mut Console) -> bool {
+    use agora_tui::layout::view::Draws;
+    use agora_tui::panels::Listing;
+    const AGAIN: Duration = Duration::from_secs(5);
+    let mut shown = c.app.agents_in(Draws::Files);
+    shown.extend(c.app.agents_in(Draws::Manager));
+    shown.sort();
+    shown.dedup();
+    let before = c.listings.len();
+    c.listings.retain(|(a, ..)| shown.contains(a));
+    let changed = c.listings.len() != before;
+    let Some(s) = c.snapshot.as_ref() else {
+        return changed;
+    };
+    let hint = session.files_changed();
+    let due = shown.iter().find(|a| {
+        c.listings
+            .iter()
+            .find(|(id, ..)| id == *a)
+            .is_none_or(|(_, _, at_hint, at)| *at_hint != hint && at.elapsed() >= AGAIN)
+    });
+    let Some(agent) = due.cloned() else {
+        return changed;
+    };
+    let got = match agora_tui::client::place_of(s, &agent) {
+        Some((node, place)) => match session.files_list(&node, &place, "") {
+            Ok(entries) => {
+                // The marks are a help: a diff that cannot be read leaves the entries unmarked.
+                let paths: Vec<String> = session
+                    .diff(&node, &place)
+                    .map(|d| {
+                        agora_tui::review::summary(&d.diff, &d.secret_files)
+                            .into_iter()
+                            .map(|f| f.path)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                Listing::of(entries, &paths)
+            }
+            Err(code) => Listing::Failed(code),
+        },
+        None => Listing::Nowhere,
+    };
+    c.listings.retain(|(a, ..)| *a != agent);
+    c.listings.push((agent, got, hint, Instant::now()));
+    true
 }
 
 /// ADR-0130: reads the notices the team chat shows: this person's own (every role; Amendment B) and, for the owner, each Review-enabled
@@ -3031,6 +3081,8 @@ struct Console {
     notices_refused: (bool, bool),
     /// M8.9: what each agent a Changes panel shows changed, with the `FilesChanged` count and the time it was asked at.
     changes: Vec<(String, agora_tui::panels::Changes, u64, Instant)>,
+    /// M8.9: the top folder of each agent a Files or File manager panel shows, with the `FilesChanged` count and the time it was asked at.
+    listings: Vec<(String, agora_tui::panels::Listing, u64, Instant)>,
     /// M8.9: the conversations followed for panes that have not the keyboard: the agent, its stream (0 once it ended), what it said, and
     /// when opening it last failed.
     convos: Vec<Convo>,
@@ -3339,6 +3391,7 @@ impl Console {
             notices_read: None,
             notices_refused: (false, false),
             changes: Vec::new(),
+            listings: Vec::new(),
             convos: Vec::new(),
             theme: ThemeUse::default(),
             layout_saved: String::new(),
@@ -3549,6 +3602,7 @@ fn console(
     c.notices_read = None;
     c.notices_refused = (false, false);
     c.changes.clear();
+    c.listings.clear();
     c.convos.clear();
     let mut pair_seen = c.pair.shown().len();
     loop {
@@ -3620,7 +3674,12 @@ fn console(
         }
         // M8.9: the Changes panels' diffs, one machine asked per turn of the loop (input outranks output): an agent new on screen, or one
         // whose machine said files changed, at most every 5 s.
-        redraw |= refresh_changes(session, c);
+        // The Files and File manager panels' folders likewise, in a turn that asked no diff for a Changes panel.
+        let (changed, asked) = refresh_changes(session, c);
+        redraw |= changed;
+        if !asked {
+            redraw |= refresh_listings(session, c);
+        }
         match follow_convos(session, c) {
             Ok(changed) => redraw |= changed,
             Err(()) => {
@@ -4597,6 +4656,11 @@ fn draw_console(
         .iter()
         .map(|cv| (cv.agent.clone(), cv.entries.clone()))
         .collect();
+    let listings: Vec<_> = c
+        .listings
+        .iter()
+        .map(|(a, l, ..)| (a.clone(), l.clone()))
+        .collect();
     let panels = c.snapshot.as_ref().map(|s| {
         agora_tui::panels::Panels::of(
             s,
@@ -4606,6 +4670,7 @@ fn draw_console(
                 notices: &c.notices,
                 changes: &changes,
                 conversations: &convos,
+                listings: &listings,
             },
             &|d| c.app.shows(|x| x == d),
             now_ms(),

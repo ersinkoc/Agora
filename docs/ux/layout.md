@@ -273,10 +273,12 @@ writes it back as the same JSON; the file the Rust writer makes was also read ba
   | `tasks` | Shared tasks (M8.9): every project's board that has tasks, Backlog, Doing and Done as the board shows them, read-only; `b` in the agent list opens the selected agent's board to give a task |
   | `changes` | Changes (M8.9): the files the pane's agent changed, each with its lines added and removed (a secret file's counts only, ADR-0080), asked of its machine when the agent comes on screen and again after its machine says files changed (at most every 5 s, one machine per turn of the loop); `r` in the agent list shows the whole diff |
   | `conversation` | Conversation (M8.9): the pane's chat agent's conversation, its last lines that fit, read-only with a hint to move there to write; an `agent` pane of a chat agent without the keyboard shows the same. Each is followed on a chat stream of its own while it is on screen (one opened per turn of the loop, the last 500 entries kept) |
+  | `files` | Files (M8.9): the pane's agent's top folder, folders first, the entries that hold changed files marked and a secret file marked private (ADR-0080); `o` in the agent list browses it. Asked of its machine as the Changes panel's diff is (when the agent comes on screen, again after its machine says files changed, at most every 5 s), in a turn that asked no diff for a Changes panel |
+  | `manager` | File manager (M8.9): the same folder as a list with each file's size (a secret file's never), the changed entries marked with `*`, and how many folders and files it holds and their size |
   | `empty` | how to show an agent here |
 
-  Every other panel (`files`, `manager`, `theme`, a plugin's) is kept and drawn
-  as a placeholder naming it: "Files: open in the window to see it." An id no client knows says "Unknown panel “…”: open in the
+  Every other panel (`preview`, `theme`, a plugin's) is kept and drawn
+  as a placeholder naming it: "Theme: open in the window to see it." An id no client knows says "Unknown panel “…”: open in the
   window to see it." A plugin's panel the window does not have is never named by its id: its bar says **Plugin panel** and the pane
   says that plugins are off in safe mode, or that the plugin is not added in this browser.
 - **Keys** (in the agent list: from a pane, Ctrl-] or F12 first, since inside a pane every key is the program's). Digits are free in

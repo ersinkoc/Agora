@@ -788,3 +788,12 @@ tui-board-offered-now = Boştaki ajanlara sunuldu.
 tui-board-unoffered-now = Artık boştaki ajanlara sunulmuyor.
 # M8.9: the Conversation panel in the terminal client.
 tui-layout-conversation-terminal = Bu ajan bir terminalde çalışıyor: onu bir ajan ya da terminal bölmesinde gösterin.
+# M8.9: terminal istemcisinde Dosyalar ve Dosya yöneticisi panelleri.
+tui-panel-files-asking = Makinesinden klasör isteniyor…
+tui-panel-files-nowhere = Bu ajanın listelenecek bir klasörü ya da worktree'si yok.
+tui-panel-files-changed = değişti
+tui-panel-files-open = Ajan listesinde o, dosyalara göz atar.
+tui-manager-name = Ad
+tui-manager-size = Boyut
+tui-manager-count = { $folders } klasör, { $files } dosya, { $size }
+tui-manager-changed = * değişen dosyalar içerir

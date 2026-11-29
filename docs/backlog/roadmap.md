@@ -80,11 +80,11 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
 - [x] **M8.8 The map**. [ADR-0129](../adr/0129-a-live-map-of-the-fleet.md) chose a fixed radial layout with no new dependency.
   The web panel shows this window, the hub, machines, agents and helpers, and animates messages, task assignments and delivered
   handoffs. The desktop app uses the same window. The terminal client names the panel as part of the accepted scope.
-- [ ] **M8.9 The terminal client catches up** with the web window (after M8.1 to M8.8). Built: the Team chat (`messages`), Map
+- [x] **M8.9 The terminal client catches up** with the web window (after M8.1 to M8.8). Built: the Team chat (`messages`), Map
   (`map`), Usage (`usage`, with plan limits) and Shared tasks (`tasks`, read-only) panels as text; the board's Review column with reading, accepting and returning reports,
   subtasks, held files and handoff deliveries with acknowledging an unconfirmed one; an agent's helper permissions (`e`: its machine's
   grants and other machines' standing grants, revoked from there); accepted-task notices in the team chat; the Changes panel; the board's owner settings (notices, automatic pickup, `m` to offer a
-  task); the Conversation panel (2026-11-29). Left: the Files and File manager panels.
+  task); the Conversation panel; the Files and File manager panels (2026-11-29).
 
 ---
 

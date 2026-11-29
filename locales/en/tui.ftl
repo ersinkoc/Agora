@@ -846,3 +846,18 @@ tui-board-offered-now = Offered to idle agents.
 tui-board-unoffered-now = No longer offered to idle agents.
 # M8.9: the Conversation panel in the terminal client.
 tui-layout-conversation-terminal = This agent works in a terminal: show it in an agent or terminal pane.
+# M8.9: the Files and File manager panels in the terminal client.
+tui-panel-files-asking = Asking its machine for the folder…
+tui-panel-files-nowhere = This agent has no folder or worktree to list.
+tui-panel-files-changed = changed
+tui-panel-files-open = o in the agent list browses the files.
+tui-manager-name = Name
+tui-manager-size = Size
+tui-manager-count = { $folders ->
+        [one] 1 folder
+       *[other] { $folders } folders
+    }, { $files ->
+        [one] 1 file
+       *[other] { $files } files
+    }, { $size }
+tui-manager-changed = * holds changed files

@@ -6518,7 +6518,7 @@ mod layout_tests {
         app.layout_act(layout_engine::Action::Bind {
             pane: ids[3].clone(),
             bind: None,
-            panel: Some("files".into()),
+            panel: Some("theme".into()),
         });
         app.layout_act(layout_engine::Action::Focus {
             pane: ids[0].clone(),
@@ -6574,7 +6574,7 @@ mod layout_tests {
         assert_eq!(cell(1, right, 12), "screen two  ");
         assert!(cell(15, left, 45).starts_with(" agent3"), "{:?}", line(15));
         assert!(
-            cell(15, right, 45).starts_with(" tui-layout-panel-files"),
+            cell(15, right, 45).starts_with(" tui-layout-panel-theme"),
             "{:?}",
             line(15)
         );
@@ -6586,7 +6586,7 @@ mod layout_tests {
             line(16)
         );
         assert!(
-            cell(17, right, 45).starts_with("panel=tui-layout-panel-files"),
+            cell(17, right, 45).starts_with("panel=tui-layout-panel-theme"),
             "{:?}",
             line(17)
         );

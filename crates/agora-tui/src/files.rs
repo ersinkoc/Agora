@@ -57,7 +57,8 @@ pub fn content(data: &[u8]) -> Content {
     )
 }
 
-fn size(n: u64) -> String {
+/// A file size in words a person reads: bytes, kB or MB.
+pub fn size(n: u64) -> String {
     match n {
         n if n >= 1 << 20 => format!("{:.1} MB", n as f64 / f64::from(1 << 20)),
         n if n >= 1 << 10 => format!("{:.1} kB", n as f64 / f64::from(1 << 10)),
