@@ -55,7 +55,9 @@ try {
 
   // One turn with thinking, a call that changes in place, and a plan with step status.
   await say('rich');
-  await page.waitForSelector('text=done', { timeout: 30000 });
+  // Wait for what only the finished turn shows: `text=done` also matched the plan header's "0 of 2 done", drawn with the plan's first update
+  // (a race mac lost on macOS: the check below then read "0 of 2 done").
+  await page.waitForFunction(() => document.querySelector('[data-plan] [data-status=completed]') && document.querySelector('[data-steps] [role=img][aria-label="Done"]'), null, { timeout: 30000 });
   check((await page.locator('[data-thought]').count()) === 1, 'thinking is one folded block');
   check((await page.locator('[data-steps]').count()) === 1 && (await page.locator('[data-steps] details, [data-steps] [data-status]').count()) === 1, 'a call that changed three times is one row');
   check((await page.locator('[data-steps] [role=img][aria-label="Done"]').count()) === 1, 'and shows a done mark');
