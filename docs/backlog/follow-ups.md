@@ -153,7 +153,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - `crates/agora/tests/hold_node.rs` `a_reattached_idle_agent_is_idle_not_unknown_even_when_its_screen_says_nothing`: "timed out waiting
   for the idle state" (the 20 s `wait_for`) once on Windows CI (run on 1aa60f2e, a test-only change to another test), after passing on
   the four Windows runs before it. Its agent is a PowerShell one-liner; a slow PowerShell start on a loaded runner is the likely cause.
-  Not looked into yet.
+  It failed before any node restart; 5 of 5 alone on WHITE (3 s each), the other 15 hold_node tests passed in that run. The failure
+  now prints the state and the screen (dd5e0ef8); read them before widening the wait.
 
 - `apps/web` e2e "The same plugin sandbox checks under WebKit": `a plugin taking the focus while not in use cannot keep it` failed once
   on CI run 46261157676 (88840a0c, a node-only commit): `stopped: ""; frames left 1`. Not looked into yet.
@@ -194,11 +195,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   CI macos (run 46143422617, ea6982e5, a web-only commit; 6e01c433's macos passed): after the resize to 60x7 the screen still lacked
   "probe redrawn" (the redraw had not arrived when it was read). Prove whether the test reads before the refeed lands before widening
   any wait.
-
-- `hold_node::a_reattached_idle_agent_is_idle_not_unknown_even_when_its_screen_says_nothing` (tests/hold_node.rs, "timed out waiting
-  for the idle state"): once on CI windows (run 46295241674, 1aa60f2e, a test-only commit), before any node restart: the held
-  PowerShell agent was not Idle within 20 s; 5 of 5 alone on WHITE (3 s each), the other 15 hold_node tests passed in that run. The
-  failure now prints the state and the screen; read them before widening the wait.
 
 - `panelcmd::tests::closing_the_panel_closes_the_port_and_the_next_run_gets_the_same_one` (panelcmd.rs:421): once on CI ubuntu
   (job 140634782042, d8b51d03), never alone; likely another test takes the freed port, as the exclusive-bind one below.
