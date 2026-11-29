@@ -153,7 +153,7 @@ pub fn tools() -> Vec<Value> {
                    ("refs", strings("Paths, commits or task ids the message refers to")),
                    ("reply_to", string("message_id from your inbox that this answers (answers an ask)"))],
                  &["to", "body"])),
-        t("ask", "Ask one agent a question and wait for its reply.",
+        t("ask", "Ask one agent on this machine a question and wait for its reply.",
           schema(&[("to", string("agent_id")), ("question", string("The question")),
                    ("timeout_s", number("Seconds to wait (default 600)"))], &["to", "question"])),
         t("inbox",

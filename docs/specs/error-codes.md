@@ -64,7 +64,7 @@ or a local response timeout has a localized retry message.
 | `board.subtasks_unavailable` | `project_id` | Subtask creation requires a Review-enabled shared board and a node link with `board.subtasks.v1` (ADR-0126) |
 | `board.not_allowed` | — | ADR-0112: the hub refuses `BoardCall{tool: "fleet_status"}` because it has people besides the owner (team mode, ADR-0049) and the owner has not turned the fleet view on (`agora hub fleet on`); the node then answers `machines_list` and `agents_list {scope: "hub"}` from itself, `partial: true` |
 | `mesh.recipient_unknown` | `to` | |
-| `mesh.recipient_remote` | `to` | An `ask` names an agent on another machine (`<node>/<agent>`): questions are answered only on the asker's machine; send a message instead |
+| `mesh.recipient_remote` | `to` | An `ask` names a `<node>/<agent>` address that is not an agent of this node (another machine's, or a node name mistyped: the broker keeps no list of nodes): questions are answered only on the asker's machine; send a message to reach another one |
 | `mesh.rate_limited` | — | Too many messages from this agent in the rate window |
 | `mesh.body_too_large` | `limit` | Message body over the size limit; pass a reference instead |
 | `mesh.too_many_refs` | `limit` | Too many references on one message |
