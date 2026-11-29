@@ -1,5 +1,5 @@
 // ADR-0113 step 4: the person's themes, packs and theme choice kept the same on their devices through the hub's opaque settings value.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CommandError } from '../net/live';
 import { writeTheme } from './file';
 import { createPackStore } from './kept';
@@ -346,6 +346,27 @@ describe('the engine', () => {
     await b.tick();
     await a.sync.refresh();
     expect(a.packs.list()).toEqual([]);
+  });
+
+  it('a pack forgotten in the millisecond it was kept stays forgotten on the other devices', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+    try {
+      const hub = fakeHub();
+      const a = device();
+      a.sync.attach(hub.ask);
+      await a.tick();
+      a.packs.keep(writePack({ name: 'Harbour set', themes: [{ theme: sand, name: 'Harbour' }], layouts: [] }));
+      await a.tick();
+      const b = device();
+      b.sync.attach(hub.ask);
+      await b.tick();
+      b.packs.forget(b.packs.list()[0]!.uid);
+      await b.tick();
+      await a.sync.refresh();
+      expect(a.packs.list()).toEqual([]);
+    } finally {
+      clock.mockRestore();
+    }
   });
 });
 

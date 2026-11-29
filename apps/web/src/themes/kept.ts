@@ -46,6 +46,8 @@ export function createPackStore(kv?: KV) {
     write(kv, PACKS_REMOVED_KEY, removed.length ? removed : undefined);
   };
   const same = (a: Record<string, unknown>, b: Record<string, unknown>) => JSON.stringify(a) === JSON.stringify(b);
+  // A mark counts only when it is later than the pack's `added` (sync.ts), so one forgotten in the millisecond it was kept is dated after it.
+  const forgottenAt = (p: KeptPack | undefined) => Math.max(Date.now(), (p?.added ?? 0) + 1);
   return {
     list: () => packs,
     subscribe: (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; },
@@ -61,7 +63,7 @@ export function createPackStore(kv?: KV) {
       let next = [...packs, kept];
       if (next.length > MAX_KEPT_PACKS) {
         const oldest = next.reduce((a, b) => (b.added < a.added ? b : a));
-        removed = removedOf([{ uid: oldest.uid, at: Date.now() }, ...removed]);
+        removed = removedOf([{ uid: oldest.uid, at: forgottenAt(oldest) }, ...removed]);
         next = next.filter((p) => p !== oldest);
       }
       packs = next;
@@ -72,8 +74,9 @@ export function createPackStore(kv?: KV) {
     /** Forgets a pack here and, through the hub, on the person's other devices (its themes, layouts and keys stay where they were added). */
     forget(uid: string) {
       if (!UID.test(uid)) return;
+      const had = packs.find((p) => p.uid === uid);
       packs = packs.filter((p) => p.uid !== uid);
-      removed = removedOf([{ uid, at: Date.now() }, ...removed]);
+      removed = removedOf([{ uid, at: forgottenAt(had) }, ...removed]);
       persist();
       notify();
     },
