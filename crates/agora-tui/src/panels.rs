@@ -9,7 +9,7 @@ use crate::render::Text;
 use crate::traffic::Traffic;
 use crate::usage::Usage;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Panels {
     /// The team chat and the map.
     pub traffic: Option<Traffic>,
@@ -18,6 +18,8 @@ pub struct Panels {
     pub tasks: Option<Vec<crate::board::Board>>,
     /// M8.9: what each agent a Changes panel shows changed, by hub-wide id (the caller asks the machines; this only carries it).
     pub changes: Vec<(String, Changes)>,
+    /// M8.9: the conversations of the chat agents shown in panes that have not the keyboard, by hub-wide id (the caller follows them).
+    pub conversations: Vec<(String, Vec<agora_protocol::v1::ChatEntry>)>,
 }
 
 /// An agent's changes as a Changes panel shows them.
@@ -41,6 +43,8 @@ pub struct Asked<'a> {
     pub notices: &'a [crate::traffic::Notice],
     /// M8.9: the Changes panels' agents' changes.
     pub changes: &'a [(String, Changes)],
+    /// M8.9: the conversations followed for panes that have not the keyboard.
+    pub conversations: &'a [(String, Vec<agora_protocol::v1::ChatEntry>)],
 }
 
 impl Panels {
@@ -57,6 +61,7 @@ impl Panels {
             quotas,
             notices,
             changes,
+            conversations,
         } = asked;
         Panels {
             traffic: (on(Draws::Messages) || on(Draws::Map)).then(|| {
@@ -75,6 +80,7 @@ impl Panels {
             } else {
                 Vec::new()
             },
+            conversations: conversations.to_vec(),
         }
     }
 }

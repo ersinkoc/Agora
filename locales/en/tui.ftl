@@ -844,3 +844,5 @@ tui-settings-saved = Saved.
 tui-board-offered = offered to idle agents
 tui-board-offered-now = Offered to idle agents.
 tui-board-unoffered-now = No longer offered to idle agents.
+# M8.9: the Conversation panel in the terminal client.
+tui-layout-conversation-terminal = This agent works in a terminal: show it in an agent or terminal pane.

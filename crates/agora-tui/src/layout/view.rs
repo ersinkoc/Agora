@@ -227,6 +227,8 @@ pub enum Draws {
     Tasks,
     /// M8.9: the files the pane's agent changed, with their counts (`r` in the agent list shows the whole diff).
     Changes,
+    /// M8.9: the pane's chat agent's conversation, read-only here (the pane with the keyboard is where one writes).
+    Conversation,
     /// M8.9: the map as a tree: the hub, its machines, their agents and helpers, and who wrote to whom lately (ADR-0129).
     Map,
     /// A pane showing nothing yet.
@@ -244,7 +246,7 @@ pub fn draws(panel: &str) -> Draws {
         "approvals" => Draws::Approvals,
         "fleet" => Draws::Fleet,
         "empty" => Draws::Empty,
-        "conversation" => Draws::Elsewhere(key!("tui-layout-panel-conversation")),
+        "conversation" => Draws::Conversation,
         "changes" => Draws::Changes,
         "files" => Draws::Elsewhere(key!("tui-layout-panel-files")),
         "manager" => Draws::Elsewhere(key!("tui-layout-panel-manager")),
@@ -331,8 +333,15 @@ pub fn pane_title(p: &Pane, tiles: &Tiles<'_>) -> String {
         (Draws::Map, _) => t(key!("tui-layout-panel-map"), &[]),
         (Draws::Usage, _) => t(key!("tui-layout-panel-usage"), &[]),
         (Draws::Tasks, _) => t(key!("tui-layout-panel-tasks"), &[]),
-        (Draws::Changes, _) => {
-            let name = t(key!("tui-layout-panel-changes"), &[]);
+        (Draws::Changes | Draws::Conversation, _) => {
+            let name = t(
+                if draws(&p.panel) == Draws::Changes {
+                    key!("tui-layout-panel-changes")
+                } else {
+                    key!("tui-layout-panel-conversation")
+                },
+                &[],
+            );
             match agent {
                 Some(a) => format!("{name}: {}", label(a)),
                 None => name,
@@ -516,18 +525,28 @@ pub fn draw(
                     ),
                     (Some(a), _) => match tiles.terminals.iter().find(|(id, _)| *id == a) {
                         Some((_, term)) => terminal(buf, *term, body),
-                        None if row.is_some_and(|r| !r.terminal) => say(
-                            buf,
-                            t(
-                                if draws(&pane.panel) == Draws::Agent {
-                                    key!("tui-layout-chat-focus")
-                                } else {
-                                    key!("tui-layout-no-terminal")
-                                },
-                                &[],
-                            ),
-                            st.dim,
-                        ),
+                        None if row.is_some_and(|r| !r.terminal) => {
+                            match conversation(tiles, a)
+                                .filter(|_| draws(&pane.panel) == Draws::Agent)
+                            {
+                                Some(entries) => {
+                                    let label = row.map_or(a, |r| r.label.trim());
+                                    conversation_lines(buf, entries, label, body, t);
+                                }
+                                None => say(
+                                    buf,
+                                    t(
+                                        if draws(&pane.panel) == Draws::Agent {
+                                            key!("tui-layout-chat-focus")
+                                        } else {
+                                            key!("tui-layout-no-terminal")
+                                        },
+                                        &[],
+                                    ),
+                                    st.dim,
+                                ),
+                            }
+                        }
                         None => say(buf, t(key!("tui-app-no-screen"), &[]), st.dim),
                     },
                 }
@@ -637,6 +656,23 @@ pub fn draw(
                 Some(boards) => Paragraph::new(tasks(boards, body.width, t, &st)).render(body, buf),
                 None => say(buf, t(key!("tui-tasks-none"), &[]), st.dim),
             },
+            Draws::Conversation => {
+                let agent = agent_of(pane, tiles.bindings);
+                let row = agent.and_then(|a| tiles.rows.iter().find(|r| !r.header && r.id == a));
+                match (agent, agent.and_then(|a| conversation(tiles, a))) {
+                    (None, _) => say(buf, t(key!("tui-layout-empty-hint"), &[]), st.dim),
+                    (Some(_), None) if row.is_some_and(|r| r.terminal) => say(
+                        buf,
+                        t(key!("tui-layout-conversation-terminal"), &[]),
+                        st.dim,
+                    ),
+                    (Some(_), None) => say(buf, t(key!("tui-app-no-screen"), &[]), st.dim),
+                    (Some(a), Some(entries)) => {
+                        let label = row.map_or(a, |r| r.label.trim());
+                        conversation_lines(buf, entries, label, body, t);
+                    }
+                }
+            }
             Draws::Changes => {
                 use crate::panels::Changes;
                 let agent = agent_of(pane, tiles.bindings);
@@ -919,6 +955,44 @@ fn tasks(
         st.dim,
     ));
     lines
+}
+
+/// The conversation followed for `agent`, if there is one.
+fn conversation<'a>(
+    tiles: &'a Tiles<'_>,
+    agent: &str,
+) -> Option<&'a [agora_protocol::v1::ChatEntry]> {
+    tiles
+        .panels?
+        .conversations
+        .iter()
+        .find(|(id, _)| id == agent)
+        .map(|(_, e)| e.as_slice())
+}
+
+/// A chat agent's conversation drawn in a pane that has not the keyboard: its last lines that fit, and the hint to move there.
+fn conversation_lines(
+    buf: &mut Buffer,
+    entries: &[agora_protocol::v1::ChatEntry],
+    label: &str,
+    body: Rect,
+    t: Text<'_>,
+) {
+    let view = crate::chat::View {
+        rich: crate::chat::is_rich(entries, &[]),
+        ..Default::default()
+    };
+    let lines: Vec<Line<'_>> = crate::render::render_chat_elsewhere(
+        entries,
+        label,
+        (usize::from(body.width), usize::from(body.height)),
+        t,
+        view,
+    )
+    .into_iter()
+    .map(|l| Line::raw(cut(&l, usize::from(body.width))))
+    .collect();
+    Paragraph::new(lines).render(body, buf);
 }
 
 /// The Changes panel: how many files changed, then each with its lines added and removed (a secret file's content is never shown,
@@ -1235,12 +1309,13 @@ mod tests {
             ("usage", Draws::Usage),
             ("tasks", Draws::Tasks),
             ("changes", Draws::Changes),
+            ("conversation", Draws::Conversation),
             ("empty", Draws::Empty),
             ("machines-map", Draws::Unknown),
         ] {
             assert_eq!(draws(id), want, "{id}");
         }
-        for id in ["files", "theme", "manager", "conversation", "plugin.x.y"] {
+        for id in ["files", "theme", "manager", "plugin.x.y"] {
             assert!(matches!(draws(id), Draws::Elsewhere(_)), "{id}");
             assert!(!streams(id));
         }

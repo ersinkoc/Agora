@@ -84,7 +84,7 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   (`map`), Usage (`usage`, with plan limits) and Shared tasks (`tasks`, read-only) panels as text; the board's Review column with reading, accepting and returning reports,
   subtasks, held files and handoff deliveries with acknowledging an unconfirmed one; an agent's helper permissions (`e`: its machine's
   grants and other machines' standing grants, revoked from there); accepted-task notices in the team chat; the Changes panel; the board's owner settings (notices, automatic pickup, `m` to offer a
-  task) (2026-11-29).
+  task); the Conversation panel (2026-11-29). Left: the Files and File manager panels.
 
 ---
 

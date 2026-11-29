@@ -786,3 +786,5 @@ tui-settings-saved = Kaydedildi.
 tui-board-offered = boştaki ajanlara sunuldu
 tui-board-offered-now = Boştaki ajanlara sunuldu.
 tui-board-unoffered-now = Artık boştaki ajanlara sunulmuyor.
+# M8.9: the Conversation panel in the terminal client.
+tui-layout-conversation-terminal = Bu ajan bir terminalde çalışıyor: onu bir ajan ya da terminal bölmesinde gösterin.

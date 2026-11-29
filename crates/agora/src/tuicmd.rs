@@ -2705,6 +2705,89 @@ fn connected_again(
 
 /// ADR-0106: what a new connection says of the person's role, kept in the console: the pairing answer and the picker's role (asking
 /// `PairStatus` only when [`agora_tui::role::learn`] says so), and whether the window only watches (a viewer).
+/// A conversation followed for a pane that has not the keyboard (M8.9).
+struct Convo {
+    agent: String,
+    stream: u32,
+    entries: Vec<ChatEntry>,
+    failed: Option<Instant>,
+}
+
+/// The most entries a followed conversation keeps (a pane shows its last lines).
+const CONVO_ENTRIES: usize = 500;
+
+/// M8.9: follows the conversations of the chat agents in Conversation panes and in agent panes: opens a stream for one new on screen
+/// (one per turn of the loop; a failed one is tried again after 5 s), closes those gone, and reads what came. `Err` when the link is
+/// lost. Answers whether something to draw changed.
+fn follow_convos(session: &mut Session, c: &mut Console) -> Result<bool, ()> {
+    use agora_tui::layout::view::Draws;
+    let Some(s) = c.snapshot.as_ref() else {
+        return Ok(false);
+    };
+    let chat_agent = |id: &String| {
+        s.agents.iter().any(|a| a.agent_id == *id && a.running)
+            && !s.terminals.iter().any(|t| t.agent_id == *id)
+    };
+    let mut wanted: Vec<String> = c.app.agents_in(Draws::Conversation);
+    wanted.extend(c.app.agents_in(Draws::Agent));
+    wanted.retain(chat_agent);
+    wanted.sort();
+    wanted.dedup();
+    let mut changed = false;
+    c.convos.retain(|cv| {
+        let keep = wanted.contains(&cv.agent);
+        if !keep && cv.stream != 0 {
+            session.terminal_close(cv.stream);
+        }
+        changed |= !keep;
+        keep
+    });
+    let due = wanted.iter().find(|a| {
+        c.convos.iter().find(|cv| cv.agent == **a).is_none_or(|cv| {
+            cv.stream == 0
+                && cv
+                    .failed
+                    .is_some_and(|at| at.elapsed() >= Duration::from_secs(5))
+        })
+    });
+    if let Some(agent) = due.cloned() {
+        let (node, local) = agent.split_once('/').unwrap_or(("", &agent));
+        let (stream, failed) = match session.chat_open(node, local) {
+            Ok(stream) => (stream, None),
+            Err(_) => (0, Some(Instant::now())),
+        };
+        c.convos.retain(|cv| cv.agent != agent);
+        c.convos.push(Convo {
+            agent,
+            stream,
+            entries: Vec::new(),
+            failed,
+        });
+    }
+    for cv in c.convos.iter_mut().filter(|cv| cv.stream != 0) {
+        // What came since the last turn, bounded so a busy agent never holds the loop.
+        for _ in 0..64 {
+            match session.chat_next(cv.stream, Duration::ZERO) {
+                ChatEvent::Lines(lines, replace) => {
+                    changed |= agora_tui::chat::merge(&mut cv.entries, lines, replace);
+                    let extra = cv.entries.len().saturating_sub(CONVO_ENTRIES);
+                    cv.entries.drain(..extra);
+                }
+                ChatEvent::Ended => {
+                    session.terminal_close(cv.stream);
+                    cv.stream = 0;
+                    cv.failed = Some(Instant::now());
+                    changed = true;
+                    break;
+                }
+                ChatEvent::Quiet => break,
+                ChatEvent::Lost => return Err(()),
+            }
+        }
+    }
+    Ok(changed)
+}
+
 /// M8.9: keeps `c.changes` to the agents the Changes panels show, and asks one machine for a diff when an agent is new there or files
 /// changed since its last answer (at most every 5 s each). Answers whether something to draw changed.
 fn refresh_changes(session: &mut Session, c: &mut Console) -> bool {
@@ -2941,6 +3024,9 @@ struct Console {
     notices_refused: (bool, bool),
     /// M8.9: what each agent a Changes panel shows changed, with the `FilesChanged` count and the time it was asked at.
     changes: Vec<(String, agora_tui::panels::Changes, u64, Instant)>,
+    /// M8.9: the conversations followed for panes that have not the keyboard: the agent, its stream (0 once it ended), what it said, and
+    /// when opening it last failed.
+    convos: Vec<Convo>,
     /// ADR-0113: the theme in use and how its file looked when it was last read.
     theme: ThemeUse,
     /// ADR-0068: the arrangement in use as last written to `tui-layout.json`, so it is written again only when it changed.
@@ -3246,6 +3332,7 @@ impl Console {
             notices_read: None,
             notices_refused: (false, false),
             changes: Vec::new(),
+            convos: Vec::new(),
             theme: ThemeUse::default(),
             layout_saved: String::new(),
             layout_file: None,
@@ -3455,6 +3542,7 @@ fn console(
     c.notices_read = None;
     c.notices_refused = (false, false);
     c.changes.clear();
+    c.convos.clear();
     let mut pair_seen = c.pair.shown().len();
     loop {
         // Watching a terminal: wake often, so typing echoes and output looks live; with a frame waiting to be drawn, wake when it may
@@ -3526,6 +3614,14 @@ fn console(
         // M8.9: the Changes panels' diffs, one machine asked per turn of the loop (input outranks output): an agent new on screen, or one
         // whose machine said files changed, at most every 5 s.
         redraw |= refresh_changes(session, c);
+        match follow_convos(session, c) {
+            Ok(changed) => redraw |= changed,
+            Err(()) => {
+                show_notice(say, c, say.text(key!("tui-lost"), hub_arg));
+                std::thread::sleep(Duration::from_secs(2));
+                return Next::Reconnect;
+            }
+        }
         // ADR-0113: an edited theme file shows at once.
         let (changed, theme_notice) = reload_theme(say, c);
         if let Some(n) = theme_notice {
@@ -4489,6 +4585,11 @@ fn draw_console(
         .iter()
         .map(|(a, ch, ..)| (a.clone(), ch.clone()))
         .collect();
+    let convos: Vec<_> = c
+        .convos
+        .iter()
+        .map(|cv| (cv.agent.clone(), cv.entries.clone()))
+        .collect();
     let panels = c.snapshot.as_ref().map(|s| {
         agora_tui::panels::Panels::of(
             s,
@@ -4497,6 +4598,7 @@ fn draw_console(
                 quotas: &c.quotas,
                 notices: &c.notices,
                 changes: &changes,
+                conversations: &convos,
             },
             &|d| c.app.shows(|x| x == d),
             now_ms(),

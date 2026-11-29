@@ -901,10 +901,50 @@ pub fn render_chat_view(
     entries: &[ChatEntry],
     agent: &str,
     typed: &str,
-    (cols, rows): (usize, usize),
+    size: (usize, usize),
     color: bool,
     t: Text<'_>,
     watching: bool,
+    view: crate::chat::View,
+) -> Vec<String> {
+    let foot = if watching {
+        Foot::Watching
+    } else {
+        Foot::Input
+    };
+    render_chat_foot(entries, agent, typed, size, color, t, foot, view)
+}
+
+/// What a conversation's last lines are: the hint and the line being typed, the watcher's hint, or (M8.9) the hint of a pane that has
+/// not the keyboard.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Foot {
+    Input,
+    Watching,
+    Elsewhere,
+}
+
+/// M8.9: a chat agent's conversation in a pane that has not the keyboard (the `conversation` panel): no line to type, and a hint to move
+/// there to write. Plain text, fitted to `size`.
+pub fn render_chat_elsewhere(
+    entries: &[ChatEntry],
+    agent: &str,
+    size: (usize, usize),
+    t: Text<'_>,
+    view: crate::chat::View,
+) -> Vec<String> {
+    render_chat_foot(entries, agent, "", size, false, t, Foot::Elsewhere, view)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_chat_foot(
+    entries: &[ChatEntry],
+    agent: &str,
+    typed: &str,
+    (cols, rows): (usize, usize),
+    color: bool,
+    t: Text<'_>,
+    foot: Foot,
     view: crate::chat::View,
 ) -> Vec<String> {
     let (bold, dim, reset) = if color {
@@ -960,20 +1000,20 @@ pub fn render_chat_view(
     }
     // The hint wraps to the width (a narrow pane showed only its start); the conversation gets what is left.
     let hint_width = cols.saturating_sub(1).max(10);
-    let hint_id = if watching {
-        key!("tui-chat-watching")
-    } else {
-        crate::chat::hint_key(view.rich)
+    let hint_id = match foot {
+        Foot::Watching => key!("tui-chat-watching"),
+        Foot::Elsewhere => key!("tui-layout-chat-focus"),
+        Foot::Input => crate::chat::hint_key(view.rich),
     };
     let hint = wrap_row(&t(hint_id, &[]), hint_width, hint_width);
-    let input = usize::from(!watching);
+    let input = usize::from(foot == Foot::Input);
     let room = rows.saturating_sub(1 + input + hint.len()).max(1);
     let skip = lines.len().saturating_sub(room);
     let mut out: Vec<String> = lines.into_iter().skip(skip).collect();
     for h in hint {
         out.push(format!("{dim}{h}{reset}"));
     }
-    if !watching {
+    if foot == Foot::Input {
         out.push(format!(
             "{} {}",
             t(key!("tui-chat-input"), &[]),
@@ -1312,6 +1352,40 @@ mod tests {
         assert_eq!(wrap_row("aa bb", 10, 10), ["aa bb"]);
         assert_eq!(wrap_row("aaaa bbbb", 5, 5), ["aaaa", "bbbb"]);
         assert!(wrap_row("", 5, 5).is_empty());
+    }
+
+    #[test]
+    fn a_conversation_in_a_pane_without_the_keyboard_has_no_line_to_type_on_and_says_where_to_write(
+    ) {
+        let entries = vec![ChatEntry {
+            role: ChatRole::Agent as i32,
+            kind: ChatKind::Text as i32,
+            text: "all green\x1b[2J".into(),
+            ..Default::default()
+        }];
+        let lines = render_chat_elsewhere(
+            &entries,
+            "agent-1",
+            (40, 6),
+            &t,
+            crate::chat::View::default(),
+        );
+        assert!(lines.len() <= 6, "{lines:#?}");
+        let said = lines.join(" ");
+        assert!(
+            said.contains("all") && said.contains("green[2J") && !said.contains('\x1b'),
+            "{lines:#?}"
+        );
+        assert!(
+            lines
+                .last()
+                .is_some_and(|l| l.starts_with("tui-layout-chat-focus")),
+            "{lines:#?}"
+        );
+        assert!(
+            !lines.iter().any(|l| l.starts_with("tui-chat-input")),
+            "{lines:#?}"
+        );
     }
 
     #[test]
