@@ -8,12 +8,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **The agent list's rename pencil takes room while hidden** (web, e16aa1f7): the pencil beside each row is `opacity-0` until hover or
-  focus but still occupies 24 px, and the row is `overflow-hidden`, so a row's trailing items are squeezed: the quota chip shows
-  "⚠ 97" with its "%" cut off and names and model labels truncate earlier (visual-regression home/welcome/plugin desktop, 0.14–0.16 %).
-  Keep the pencil out of the row's width until it shows (on touch, where it always shows, give it its own room), then refresh the
-  visual baselines in the same commit. The baselines are also stale since 11-27 for the gallery and Settings (their sizes changed,
-  which masks their pixel diff, the ADR-0138 chat cards included); refresh them only after this fix, after looking at each diff.
+- **Stale visual baselines for the gallery and Settings** (since 11-27): their sizes changed, which masks their pixel diff (the ADR-0138
+  chat cards included); refresh them after looking at each diff.
 
 - **Board handoffs and members** (**decision**, narrowed): a member now gets the hub board's `HandoffCreated` and `MessagePosted`
   (stamped `producer_id: "hub"`, hub-wide agent keys) when the sender is theirs, and for a handoff when both ends are, as the node's

@@ -163,9 +163,11 @@ export function Explorer({ by, onBy, spread, fleet, machines, open, current, pro
       <FinishedMark agentId={a.id} compact />
       <StatusMark state={a.state} />
     </button>}
-    {/* Rename and Close agent: the target is this row's agent. Shown on hover or focus; always on a touch screen. */}
-    {naming !== a.id && <span className="flex flex-none items-center opacity-0 focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
-      <button type="button" className="ide-iconbtn size-6" data-agent-rename={a.id} onClick={() => startNaming(a.id)} aria-label={t('agent-rename', { name: visible(a.name) })} title={t('agent-rename-short')}><Icon name="pencil" className="size-3.5" /></button>
+    {/* Rename and Close agent: the target is this row's agent. Shown on hover or focus; always on a touch screen. The pencil takes no
+        room of the row where it is shown only on hover or focus (it lies over the row's end as a chip, so the facts never shrink for
+        it); on a touch screen, where it always shows, it has room of its own. */}
+    {naming !== a.id && <span className="relative flex flex-none items-center opacity-0 focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
+      <button type="button" className="ide-iconbtn absolute inset-y-0 end-full my-auto size-6 bg-surface-2 [@media(hover:none)]:static [@media(hover:none)]:bg-transparent" data-agent-rename={a.id} onClick={() => startNaming(a.id)} aria-label={t('agent-rename', { name: visible(a.name) })} title={t('agent-rename-short')}><Icon name="pencil" className="size-3.5" /></button>
       <CloseAgentMenu agent={a} where="row" />
     </span>}
     </div>
