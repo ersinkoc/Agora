@@ -913,42 +913,72 @@ fn a_kept_agent_is_on_the_mesh_again_and_shown_running_after_its_node_restarts()
     );
 }
 
+/// `agora-fake-agent`, built fresh once per test binary (a binary left from an older checkout may lack newer flags).
+fn fake_agent() -> PathBuf {
+    let mut fake = PathBuf::from(AGORA);
+    fake.pop();
+    fake.push(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
+    static FRESH: std::sync::Once = std::sync::Once::new();
+    FRESH.call_once(|| {
+        assert!(
+            Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+                .args(["build", "-q", "-p", "agora-fake-agent"])
+                .status()
+                .expect("cargo")
+                .success()
+        );
+    });
+    fake
+}
+
+/// The arguments the probe agent of process `pid` was started with (`--probe-directory` writes them whole once it runs).
+fn probe_args(rig: &Rig, pid: u32) -> Vec<String> {
+    let file = rig.root.join(format!("probe-{pid}.json"));
+    wait_for("the probe's report", || file.is_file());
+    let report: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).expect("report")).expect("json");
+    report["args"]
+        .as_array()
+        .expect("args")
+        .iter()
+        .filter_map(|a| a.as_str().map(str::to_string))
+        .collect()
+}
+
 /// win/agent-63 (2026-11-29): an agent taken up from the holder whose process later ends is restarted with its `[mcp]` flag, as its
 /// first launch was; before, the node kept no launch configuration for it, and the restarted agent was off the mesh. Its shared
-/// servers' file kept on disk (ADR-0133 decision 2) is given to the restarted process too, not a new one. Not on Windows:
-/// `cmd /c` does not show the arguments added after its line reliably enough to read them on the screen.
+/// servers' file kept on disk (ADR-0133 decision 2) is given to the restarted process too, not a new one.
 #[test]
 fn a_kept_agent_restarted_after_its_take_up_keeps_its_mesh_flag() {
-    if !holder_here() || cfg!(windows) {
+    if !holder_here() {
         return;
     }
     let _serial = serial();
-    // `sh -c` takes the arguments after the script as `$0` and `$@`.
-    // One argument a line, so a long path never wraps a flag apart.
-    let rig = Rig::new(
-        "mcpflag",
-        &agent(
-            "echo argv:; for a in \"$0\" \"$@\"; do echo \"$a\"; done; sleep 600",
-            "",
-        ),
-    );
-    let manifest = rig.root.join("manifests/k.toml");
-    // `[mcp] shared_flag` needs engine 7 (agent-manifest.md).
-    let mut text = std::fs::read_to_string(&manifest)
-        .expect("manifest")
-        .replace("min_engine = 1", "min_engine = 7");
-    text.push_str("[mcp]\nmethod = \"cli_flag\"\npath = \".mcp.json\"\nflag = [\"--mcp-config\", \"{config_file}\"]\nshared_flag = [\"--shared-config\", \"{shared_config_file}\"]\n");
-    std::fs::write(&manifest, text).expect("manifest");
+    let rig = Rig::new("mcpflag", &up_and_wait());
+    // A probe that records its arguments and waits; `[mcp] shared_flag` needs engine 7 (agent-manifest.md).
+    let launch = serde_json::to_string(&[
+        fake_agent().to_string_lossy().into_owned(),
+        "--probe-directory".into(),
+        rig.root
+            .join("probe-{pid}.json")
+            .to_string_lossy()
+            .into_owned(),
+    ])
+    .expect("launch");
+    std::fs::write(
+        rig.root.join("manifests/k.toml"),
+        format!("kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 7\n[process]\nlaunch = {launch}\n[mcp]\nmethod = \"cli_flag\"\npath = \".mcp.json\"\nflag = [\"--mcp-config\", \"{{config_file}}\"]\nshared_flag = [\"--shared-config\", \"{{shared_config_file}}\"]\n"),
+    )
+    .expect("manifest");
     let node = rig.node();
     let id = rig.launch(&node);
     assert!(held(&node, &id), "the test agent must start in the holder");
-    wait_for("the first launch", || screen(&node, &id).contains("argv:"));
-    assert!(
-        screen(&node, &id).contains("--mcp-config"),
-        "the first launch has no mesh flag: {}",
-        screen(&node, &id)
-    );
     let pid = pid_of(&node, &id);
+    let first = probe_args(&rig, pid);
+    assert!(
+        first.iter().any(|a| a == "--mcp-config"),
+        "the first launch has no mesh flag: {first:?}"
+    );
     wait_for("the holder in the ledger", || {
         node.ledger.get(&id).is_some_and(|e| e.holder_pid != 0)
     });
@@ -978,17 +1008,14 @@ fn a_kept_agent_restarted_after_its_take_up_keeps_its_mesh_flag() {
             .map(|(_, p)| p)
     };
     wait_for("the restart", || running(&node).is_some_and(|p| p != pid));
-    wait_for("the restarted launch", || {
-        screen(&node, &id).contains("argv:")
-    });
-    let restarted = screen(&node, &id);
+    let restarted = probe_args(&rig, running(&node).expect("restarted"));
     assert!(
-        restarted.contains("--mcp-config"),
-        "the restarted agent lost its mesh flag: {restarted}"
+        restarted.iter().any(|a| a == "--mcp-config"),
+        "the restarted agent lost its mesh flag: {restarted:?}"
     );
     assert!(
-        restarted.contains("--shared-config"),
-        "the restarted agent lost its kept shared servers: {restarted}"
+        restarted.iter().any(|a| a == "--shared-config"),
+        "the restarted agent lost its kept shared servers: {restarted:?}"
     );
 }
 
