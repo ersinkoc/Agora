@@ -737,3 +737,13 @@ tui-review-failed = Pano bunu reddetti ({ $code }).
 tui-review-forbidden = Raporları yalnızca hub'ın sahibi okur ve karara bağlar.
 tui-review-accepted = Kabul edildi: görev bitti.
 tui-review-returned = Geri gönderildi: görev yeniden bekleyenlerde.
+# M8.9: task handoff deliveries on the terminal client's board (ADR-0121).
+tui-board-handoff-pending = { $name } için görev devri bekliyor
+tui-board-handoff-delivered = Görev devri { $name } alıcısına ulaştı
+tui-board-handoff-failed = { $name } için görev devri başarısız oldu
+tui-board-handoff-unresolved = { $name } için görev devri doğrulanamadı
+tui-board-handoff-acknowledged = { $name } için doğrulanamayan devir görüldü
+tui-board-handoff-acknowledge = u ile gördüğünü işaretle
+tui-board-handoff-history = { $count } önceki devir
+tui-board-handoff-acknowledged-now = Doğrulanamayan devir görüldü olarak işaretlendi; kuyruktaki yeri boşaldı.
+tui-board-handoff-none = Bu görevde görüldü olarak işaretlenecek doğrulanamayan devir yok.

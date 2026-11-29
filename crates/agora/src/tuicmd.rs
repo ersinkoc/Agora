@@ -5839,6 +5839,26 @@ fn board_view(say: &Say, session: &mut Session, ask: &mut Over<'_>, project: &st
                 Some(_) => notice = say.text(key!("tui-review-only"), &[]),
                 None => {}
             },
+            // ADR-0121: u acknowledges the card's unconfirmed handoff delivery, which frees its place in the queue (the owner's).
+            Wake::Key(b'u') => match cards
+                .get(at)
+                .and_then(|(_, card)| card.handoffs.iter().find(|h| h.acknowledgeable()))
+            {
+                Some(h) => {
+                    notice = match session.command_info(
+                        "",
+                        agora_tui::board::acknowledge_handoff(&h.delivery_id),
+                        Duration::from_secs(15),
+                    ) {
+                        Ok(_) => {
+                            ask.c.stale = true;
+                            say.text(key!("tui-board-handoff-acknowledged-now"), &[])
+                        }
+                        Err(e) => agora_tui::board::review_refusal_text(&e, &text),
+                    };
+                }
+                None => notice = say.text(key!("tui-board-handoff-none"), &[]),
+            },
             Wake::Gone | Wake::Key(b'q' | 0x1b | 3) => return String::new(),
             Wake::Key(_) | Wake::Redraw => {}
         }

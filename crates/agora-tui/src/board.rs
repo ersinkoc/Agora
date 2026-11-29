@@ -53,6 +53,43 @@ pub struct Card {
     pub subtasks: Option<(usize, usize)>,
     /// ADR-0125: the revision of the report waiting for the owner (what reading and deciding name); 0 when none waits.
     pub review_revision: u64,
+    /// ADR-0121: the task's handoff deliveries the card shows, newest first: those still going on, or else the latest finished one.
+    pub handoffs: Vec<Handoff>,
+    /// How many earlier, finished deliveries are not shown.
+    pub handoff_history: usize,
+}
+
+/// One delivery of a task's handoff to an agent (ADR-0121).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Handoff {
+    pub delivery_id: String,
+    pub state: HandoffState,
+    /// The receiving agent's name (plain, one line, cut short).
+    pub receiver: String,
+    /// The refusal's stable code, for a failed delivery (plain, cut short); empty otherwise.
+    pub error_code: String,
+    /// An unconfirmed delivery whose place in the queue the owner freed.
+    pub acknowledged: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HandoffState {
+    Pending,
+    Delivered,
+    Failed,
+    Unresolved,
+}
+
+impl Handoff {
+    /// Finished: delivered, failed, or an unconfirmed one the owner acknowledged.
+    pub fn settled(&self) -> bool {
+        matches!(self.state, HandoffState::Delivered | HandoffState::Failed) || self.acknowledged
+    }
+
+    /// The owner can acknowledge it: it could not be confirmed and holds its place in the queue.
+    pub fn acknowledgeable(&self) -> bool {
+        self.state == HandoffState::Unresolved && !self.acknowledged
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -304,7 +341,10 @@ pub fn board(s: &Snapshot, project_id: &str, given: &[(String, String)], t: Text
                 children.len(),
             )
         });
+        let (handoffs, handoff_history) = handoffs_of(s, project_id, &task.task_id);
         col.cards.push(Card {
+            handoffs,
+            handoff_history,
             task_id: task.task_id.clone(),
             title: one_line(&task.title, TITLE_MAX),
             owner,
@@ -342,6 +382,56 @@ pub fn board(s: &Snapshot, project_id: &str, given: &[(String, String)], t: Text
         held,
         held_total,
     }
+}
+
+/// `task`'s handoff deliveries as its card shows them (the web board's rule): newest first, those still going on, or else the latest
+/// finished one, and how many finished ones are left out.
+fn handoffs_of(s: &Snapshot, project_id: &str, task_id: &str) -> (Vec<Handoff>, usize) {
+    use agora_protocol::v1::TaskHandoffDeliveryState as St;
+    let all: Vec<Handoff> = s
+        .task_handoff_deliveries
+        .iter()
+        .rev()
+        .filter(|d| d.project_id == project_id && d.task_id == task_id && !d.delivery_id.is_empty())
+        .filter_map(|d| {
+            let state = match St::try_from(d.state).ok()? {
+                St::Pending => HandoffState::Pending,
+                St::Delivered => HandoffState::Delivered,
+                St::Failed => HandoffState::Failed,
+                St::Unresolved => HandoffState::Unresolved,
+                St::Unspecified => return None,
+            };
+            let receiver = s
+                .agents
+                .iter()
+                .find(|a| a.agent_id == d.receiver_agent_id)
+                .map_or_else(
+                    || local(&d.receiver_agent_id).to_string(),
+                    |a| agent_name(s, a),
+                );
+            Some(Handoff {
+                delivery_id: d.delivery_id.clone(),
+                state,
+                receiver: one_line(&receiver, NAME_MAX),
+                error_code: one_line(&d.error_code, 64),
+                acknowledged: d.acknowledged,
+            })
+        })
+        .collect();
+    let settled = all.iter().filter(|h| h.settled()).count();
+    let mut shown: Vec<Handoff> = all.iter().filter(|h| !h.settled()).cloned().collect();
+    if shown.is_empty() {
+        shown.extend(all.iter().find(|h| h.settled()).cloned());
+    }
+    let left = settled - shown.iter().filter(|h| h.settled()).count();
+    (shown, left)
+}
+
+/// ADR-0121: the owner frees the queue place of an unconfirmed handoff delivery (the hub's own command).
+pub fn acknowledge_handoff(delivery_id: &str) -> Command {
+    Command::AcknowledgeTaskHandoff(agora_protocol::v1::AcknowledgeTaskHandoff {
+        delivery_id: delivery_id.to_string(),
+    })
 }
 
 /// What one line of the board is.
@@ -422,6 +512,45 @@ pub fn board_lines(b: &Board, t: Text<'_>) -> Vec<(LineKind, String)> {
             }
             out.push((LineKind::Card(n), line));
             n += 1;
+            for h in &card.handoffs {
+                let name = [("name", Arg::Str(h.receiver.clone()))];
+                let id = if h.acknowledged {
+                    key!("tui-board-handoff-acknowledged")
+                } else {
+                    match h.state {
+                        HandoffState::Pending => key!("tui-board-handoff-pending"),
+                        HandoffState::Delivered => key!("tui-board-handoff-delivered"),
+                        HandoffState::Failed => key!("tui-board-handoff-failed"),
+                        HandoffState::Unresolved => key!("tui-board-handoff-unresolved"),
+                    }
+                };
+                let mut line = format!("    {}", t(id, &name));
+                if !h.error_code.is_empty() {
+                    line.push_str(&format!(" ({})", h.error_code));
+                }
+                if h.acknowledgeable() {
+                    line.push_str(&format!(
+                        " · {}",
+                        t(key!("tui-board-handoff-acknowledge"), &[])
+                    ));
+                }
+                out.push((LineKind::Quiet, line));
+            }
+            if card.handoff_history > 0 {
+                out.push((
+                    LineKind::Quiet,
+                    format!(
+                        "    {}",
+                        t(
+                            key!("tui-board-handoff-history"),
+                            &[(
+                                "count",
+                                Arg::Num(i64::try_from(card.handoff_history).unwrap_or(0))
+                            )]
+                        )
+                    ),
+                ));
+            }
         }
         if col.total > col.cards.len() {
             out.push((
@@ -1399,6 +1528,97 @@ mod tests {
         assert_eq!(
             review_refusal_text(&forbidden, &text),
             "tui-review-forbidden"
+        );
+    }
+
+    #[test]
+    fn a_card_shows_its_handoffs_still_going_on_or_else_the_latest_finished_one() {
+        use agora_protocol::v1::{TaskHandoffDeliveryChanged, TaskHandoffDeliveryState as St};
+        let d = |id: &str, task: &str, state: St, code: &str, acknowledged: bool| {
+            TaskHandoffDeliveryChanged {
+                delivery_id: id.into(),
+                project_id: "p1".into(),
+                task_id: task.into(),
+                receiver_agent_id: "mac/agent-1".into(),
+                state: state as i32,
+                error_code: code.into(),
+                acknowledged,
+                ..Default::default()
+            }
+        };
+        let mut s = snapshot();
+        s.task_handoff_deliveries = vec![
+            d(
+                "d1",
+                "t2",
+                St::Failed,
+                "mesh.recipient_unknown\x1b[2J",
+                false,
+            ),
+            d("d2", "t2", St::Delivered, "", false),
+            d("d3", "t2", St::Unresolved, "", false),
+            d("d4", "t2", St::Pending, "", false),
+            d("d5", "t3", St::Failed, "node.offline", false),
+            d("d6", "t3", St::Unresolved, "", true),
+        ];
+        let b = board(&s, "p1", &[], &text);
+        let doing = &b.columns[1].cards[0];
+        assert_eq!(
+            doing
+                .handoffs
+                .iter()
+                .map(|h| h.delivery_id.as_str())
+                .collect::<Vec<_>>(),
+            ["d4", "d3"],
+            "newest first, only those still going on"
+        );
+        assert_eq!(doing.handoff_history, 2);
+        assert!(doing.handoffs[1].acknowledgeable() && !doing.handoffs[0].acknowledgeable());
+        let done = &b.columns[2].cards[0];
+        assert_eq!(
+            done.handoffs.len(),
+            1,
+            "nothing going on: the latest finished one"
+        );
+        assert_eq!(done.handoffs[0].delivery_id, "d6");
+        assert_eq!(done.handoff_history, 1);
+        let lines: Vec<String> = board_lines(&b, &text).into_iter().map(|(_, l)| l).collect();
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("    tui-board-handoff-pending name=claude · ")),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("    tui-board-handoff-unresolved")
+                    && l.ends_with(" · tui-board-handoff-acknowledge")),
+            "{lines:?}"
+        );
+        assert!(
+            lines.contains(&"    tui-board-handoff-history count=2".to_string()),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("    tui-board-handoff-acknowledged")),
+            "{lines:?}"
+        );
+        match acknowledge_handoff("d3") {
+            Command::AcknowledgeTaskHandoff(a) => assert_eq!(a.delivery_id, "d3"),
+            other => panic!("{other:?}"),
+        }
+        // A failed delivery shows its code as plain text.
+        s.task_handoff_deliveries.truncate(1);
+        let b = board(&s, "p1", &[], &text);
+        let lines: Vec<String> = board_lines(&b, &text).into_iter().map(|(_, l)| l).collect();
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.ends_with("(mesh.recipient_unknown[2J)")),
+            "{lines:?}"
         );
     }
 

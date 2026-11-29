@@ -792,3 +792,16 @@ tui-review-failed = The board refused this ({ $code }).
 tui-review-forbidden = Only the hub's owner reads and decides reports.
 tui-review-accepted = Accepted: the task is done.
 tui-review-returned = Returned: the task is back in Backlog.
+# M8.9: task handoff deliveries on the terminal client's board (ADR-0121).
+tui-board-handoff-pending = Handoff to { $name } pending
+tui-board-handoff-delivered = Handoff delivered to { $name }
+tui-board-handoff-failed = Handoff to { $name } failed
+tui-board-handoff-unresolved = Handoff to { $name } could not be confirmed
+tui-board-handoff-acknowledged = Unconfirmed handoff to { $name } acknowledged
+tui-board-handoff-acknowledge = u acknowledges it
+tui-board-handoff-history = { $count ->
+        [one] 1 earlier handoff
+       *[other] { $count } earlier handoffs
+    }
+tui-board-handoff-acknowledged-now = The unconfirmed handoff is acknowledged; its place in the queue is free.
+tui-board-handoff-none = This task has no unconfirmed handoff to acknowledge.

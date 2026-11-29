@@ -58,7 +58,9 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
 - **Task handoff delivery** (ADR-0121). The owner sees waiting and unconfirmed deliveries on the task card. The latest
   finished delivery appears when there is no active one. Earlier results appear under **Handoff history**. A refused delivery
   includes its stable error code. Acknowledging an unconfirmed delivery frees its place in the queue and keeps its outcome in
-  history. The task stays with its current owner.
+  history. The task stays with its current owner. The terminal client's board shows the same lines under a card (the deliveries still
+  going on, newest first, or else the latest finished one, and how many earlier ones there are; a refusal with its code), and `u` on a
+  card acknowledges its unconfirmed delivery (M8.9).
 
 The Home sidebar groups a board by its logical project identity. Its folder name is a display label;
 two different projects with the same name stay separate. Each card shows its full selectable **Project identity**
