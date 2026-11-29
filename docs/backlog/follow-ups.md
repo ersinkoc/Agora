@@ -17,6 +17,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **ADR-0118: a confined agent's hooks file.** The node writes `<data>/hooks/<agent>.json` only for unconfined agents (step 4): the data folder is closed to confined agents (#1114) and decision 8 asks for the agent's private temporary folder or a folder of its own granted read-only. Settle that place per platform (Linux Landlock, macOS Seatbelt, Windows AppContainer/Low IL) and give confined agents their hooks; until then they keep to their screen (they still get the report token and may run `agora agent report` themselves).
 - **ADR-0118 step 4/5 (**human**): Claude Code's and Codex's hooks.** The writer, `flag` and the end-to-end path are built and tested with the fake agent; the shipped Claude Code manifest gets `[hooks]` only after a check on a real version (decision 9: events, stdin shape, `permission_prompt` matcher, and how it runs a hook command on Windows, whose quoting is POSIX today; no hooks file is written on Windows until then,
 `agora_platform::HOOK_COMMANDS_POSIX`). Codex waits on its own check.
+- **A board restored after a hub restart and a holder's new run** (review of the board's run tracking, 2026-11-29): a board loaded
+  lazily after the hub started again registers its lease holders (`load_retaining`) without the run they were on, so if such an
+  agent's run changed before the board's first `sync`, that agent stays registered and keeps the old run's lease and claim. Keep the
+  stored board's position per project and unregister a holder whose `run_since` is later than it at the first `sync`.
 - **Agent names on every device (decision).** A name given from the agent list (`apps/web/src/net/agentNames.ts`) is kept in that
   browser only. Keeping it the same on the phone and other browsers needs a second `UserSettings` key (the hub's key set is closed to
   `themes`, `settings.proto`), which is a schema change for the maintainer; showing it in the terminal client and to other agents

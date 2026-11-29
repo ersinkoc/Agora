@@ -6432,6 +6432,126 @@ mod tests {
         remove_db(&path);
     }
 
+    /// A run that ends and another run that takes the same local id with no board call between them: the new run inherits nothing
+    /// (the board looks at the run, not only the id). The same run announced again keeps its claim.
+    #[test]
+    fn a_new_run_with_the_same_id_inherits_no_claim_even_without_a_board_call_between() {
+        use agora_protocol::handshake::TASK_HANDOFF_V1;
+        use agora_protocol::v1::AgentExited;
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        let (_, _links) = stage_handoff(&hub, vec![TASK_HANDOFF_V1.into()]);
+        let made = board_result(call_task_board(
+            &hub,
+            "receiver",
+            "task_create",
+            serde_json::json!({"title": "mine"}),
+        ));
+        let task = made["task_id"].as_str().unwrap().to_string();
+        board_result(call_task_board(
+            &hub,
+            "receiver",
+            "task_claim",
+            serde_json::json!({"task_id": task}),
+        ));
+        emit_node_event(
+            &hub,
+            "receiver",
+            2,
+            Body::AgentExited(AgentExited {
+                agent_id: "a".into(),
+                exit_code: 1,
+            }),
+        );
+        let started = Event::decode(agent("receiver", 3, "a").as_slice()).unwrap();
+        let Some(Body::AgentStarted(mut a)) = started.body else {
+            panic!("expected start")
+        };
+        a.run_id = vec![9; 16];
+        emit_node_event(&hub, "receiver", 3, Body::AgentStarted(a));
+        board_result(call_task_board(
+            &hub,
+            "giver",
+            "task_list",
+            serde_json::json!({}),
+        ));
+        assert_eq!(
+            hub.view().0.tasks[&format!("p/{task}")].owner,
+            "",
+            "the new run took nothing over"
+        );
+
+        // The same, with the new run's first board call rolled back (the store refuses it): the board and the runs it recorded go
+        // back together, so the next call still sees the new run as new (review of the change).
+        let (hub, path) = hub_on_file("new-run-rollback");
+        let (_, _links) = stage_handoff(&hub, vec![TASK_HANDOFF_V1.into()]);
+        let made = board_result(call_task_board(
+            &hub,
+            "receiver",
+            "task_create",
+            serde_json::json!({"title": "mine"}),
+        ));
+        let task = made["task_id"].as_str().unwrap().to_string();
+        board_result(call_task_board(
+            &hub,
+            "receiver",
+            "task_claim",
+            serde_json::json!({"task_id": task}),
+        ));
+        emit_node_event(
+            &hub,
+            "receiver",
+            2,
+            Body::AgentExited(AgentExited {
+                agent_id: "a".into(),
+                exit_code: 1,
+            }),
+        );
+        let started = Event::decode(agent("receiver", 3, "a").as_slice()).unwrap();
+        let Some(Body::AgentStarted(mut a)) = started.body else {
+            panic!("expected start")
+        };
+        a.run_id = vec![9; 16];
+        emit_node_event(&hub, "receiver", 3, Body::AgentStarted(a));
+        let other = rusqlite::Connection::open(&path).unwrap();
+        other
+            .execute_batch(
+                "CREATE TRIGGER fail_board BEFORE INSERT ON settings WHEN NEW.key = 'board.p'
+            BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+            )
+            .unwrap();
+        let refused = call_task_board(
+            &hub,
+            "receiver",
+            "task_create",
+            serde_json::json!({"title": "refused"}),
+        );
+        assert!(
+            !matches!(
+                refused.verdict,
+                crate::board::Verdict::Done {
+                    is_error: false,
+                    ..
+                }
+            ),
+            "the store refused it"
+        );
+        other.execute_batch("DROP TRIGGER fail_board;").unwrap();
+        board_result(call_task_board(
+            &hub,
+            "giver",
+            "task_list",
+            serde_json::json!({}),
+        ));
+        assert_eq!(
+            hub.view().0.tasks[&format!("p/{task}")].owner,
+            "",
+            "the new run took nothing over after a rolled-back call"
+        );
+        drop(other);
+        drop(hub);
+        remove_db(&path);
+    }
+
     #[test]
     fn handoff_claim_opens_for_missing_or_ambiguous_evidence_and_replaced_runs() {
         use agora_protocol::handshake::TASK_HANDOFF_V1;

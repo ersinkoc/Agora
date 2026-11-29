@@ -163,7 +163,7 @@ struct Joins {
 }
 
 /// A project's board at one moment (see [`Boards::checkpoint`]).
-pub struct Checkpoint(Option<Mesh>);
+pub struct Checkpoint(Option<Mesh>, BTreeMap<String, u64>);
 
 // Reuse the metadata's protobuf encoding inside the board's JSON snapshot.
 fn review_json(report: &ReviewReport) -> Value {
@@ -190,6 +190,9 @@ pub struct Boards {
     joins: Mutex<Joins>,
     /// Nodes whose process started again while this hub runs: a board restored later still names their dead agents.
     restarted: Mutex<BTreeSet<String>>,
+    /// The run each agent was on each project's board as (the view's `run_since`, by project and hub-wide id): another run that
+    /// took the agent's id is a new agent there, never the old one's heir. Taken after `by_project`, never before it.
+    runs: Mutex<BTreeMap<(String, String), u64>>,
 }
 
 pub(crate) fn tool_error(code: ErrorCode, key: &str, value: &str) -> Value {
@@ -211,15 +214,23 @@ impl Boards {
         Self::default()
     }
 
-    /// Makes the board's agents match the running agents of the project in `view`.
-    fn sync(mesh: &mut Mesh, view: &View, project: &str, now_ms: u64) {
+    /// Makes the board's agents match the running agents of the project in `view`. An agent whose id another run now holds leaves
+    /// first (its claims not kept across a restart, its leases and asks go with it, as when it ends), so a new run that reuses a
+    /// local id inherits nothing, even when no board call came between the old run's end and the new one's start.
+    fn sync(&self, mesh: &mut Mesh, view: &View, project: &str, now_ms: u64) {
         let wanted: BTreeMap<&String, &crate::projection::AgentView> = view
             .agents
             .iter()
             .filter(|(_, a)| a.project_id == project && a.running)
             .collect();
+        let mut runs = self.runs.lock().unwrap_or_else(|e| e.into_inner());
+        runs.retain(|(p, agent), _| p != project || wanted.contains_key(agent));
         for (key, a) in &wanted {
             let id = AgentId::new(key.as_str());
+            let seen = runs.insert((project.to_string(), key.to_string()), a.run_since);
+            if seen.is_some_and(|run| run != a.run_since) && mesh.agent_ids().contains(&id) {
+                mesh.unregister(&id, now_ms);
+            }
             if !mesh.agent_ids().contains(&id) {
                 mesh.register(AgentInfo {
                     id,
@@ -301,7 +312,7 @@ impl Boards {
         let mesh = guard
             .entry(project.to_string())
             .or_insert_with(|| Mesh::new(Limits::default()));
-        Self::sync(mesh, view, project, now_ms);
+        self.sync(mesh, view, project, now_ms);
         mesh.release_orphans();
         mesh.expire_leases(now_ms);
         let agents: Vec<Value> = view
@@ -358,7 +369,17 @@ impl Boards {
     /// A copy of a project's board as it is now, to put back with [`restore`](Self::restore) when a change cannot be stored.
     pub fn checkpoint(&self, project: &str) -> Checkpoint {
         let g = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
-        Checkpoint(g.get(project).cloned())
+        // The runs the board's agents were on go back with it: a rolled-back call must not leave the new run recorded beside the old
+        // registration it removed (the next `sync` would then keep that registration and its claims).
+        let runs = self
+            .runs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|((p, _), _)| p == project)
+            .map(|((_, agent), run)| (agent.clone(), *run))
+            .collect();
+        Checkpoint(g.get(project).cloned(), runs)
     }
 
     /// Puts a project's board back as [`checkpoint`](Self::checkpoint) saw it (no board then: none now).
@@ -372,6 +393,14 @@ impl Boards {
                 g.remove(project);
             }
         }
+        let mut runs = self.runs.lock().unwrap_or_else(|e| e.into_inner());
+        runs.retain(|(p, _), _| p != project);
+        runs.extend(
+            saved
+                .1
+                .into_iter()
+                .map(|(agent, run)| ((project.to_string(), agent), run)),
+        );
     }
 
     /// Undoes a handoff whose message could not be delivered: the task goes back to the giver. Returns the audit events.
@@ -427,7 +456,7 @@ impl Boards {
                     }
             })
             .map_or("", |_| giver.as_str());
-        Self::sync(mesh, view, project, now_ms);
+        self.sync(mesh, view, project, now_ms);
         mesh.reassign_task(&delivery.task_id, &receiver, &AgentId::new(giver));
         mesh.take_events()
     }
@@ -1291,7 +1320,7 @@ impl Boards {
         if review_enabled {
             mesh.enable_review();
         }
-        Self::sync(mesh, view, project, now_ms);
+        self.sync(mesh, view, project, now_ms);
         mesh.release_orphans();
         mesh.expire_leases(now_ms);
 
@@ -1631,7 +1660,7 @@ impl Boards {
         let mesh = guard
             .entry(project.to_string())
             .or_insert_with(|| Mesh::new(Limits::default()));
-        Self::sync(mesh, view, project, now_ms);
+        self.sync(mesh, view, project, now_ms);
         mesh.expire_leases(now_ms);
         let max_text = mesh.limits().max_body_bytes;
         for l in work.leases.iter().take(MAX_JOIN_LEASES) {
