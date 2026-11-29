@@ -46,9 +46,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   running low shows twice; decide whether the card or Needs you folds them.
 - **Shared MCP servers at a URL whose headers need a secret** (ADR-0122 Amendment A point 4): still refused (`secret_needs_launcher`);
   the launcher could become a small stdio-to-HTTP bridge that adds the headers. Also a `share.launch` audit row on the node.
-- **Shared items after a crash restart** (review of 553cd461): items revoked between an agent's crash and its restart are still given
-  until the agent's next real start (the restart reuses the first launch's arguments); a secret server's launcher is judged again at each
-  instance (ADR-0133), so only servers without a secret and skills keep what they had.
+- **Shared items of a take-up without a ledger entry** (review of the crash-restart prune): a run taken up from the holder whose ledger
+  entry is gone gets no started-with list back, so its first restart prunes nothing: items revoked since stay in its kept servers'
+  file and skills folder (as before the prune). Rare (the ledger keeps every running agent); fix by pruning the kept file against
+  today's items when no list is known.
 - **Shared server launcher, residuals** (review of 36ded6a8): a launcher killed outright takes its server with it on Linux
   (`agora_platform::end_with_parent`, `PR_SET_PDEATHSIG`), but not what the server started (`npx`'s child, in its group) and not on
   macOS (no parent-death signal there): those run until their input closes. The group kill after the server was reaped could in

@@ -108,6 +108,10 @@ pub struct SharedGiven {
 /// for an agent taken up from the holder, whose launch ids came back with it (`SharedItems::recover`) and are not given anew.
 pub type KeptSharedHook = Box<dyn Fn(&AgentId) -> (PathBuf, PathBuf) + Send>;
 
+/// ADR-0122: before a terminal agent's process is started again with its first launch's arguments `(agent, project, kind)`: what it
+/// was given and may no longer have is taken out of its shared servers' file and skills.
+pub type RestartSharedHook = Box<dyn Fn(&AgentId, &str, &str) + Send>;
+
 /// ADR-0122: the shared items an agent gets at its launch `(agent, project, kind, takes servers, how it takes skills)`.
 pub type SharedHook = Box<
     dyn Fn(
@@ -1472,6 +1476,7 @@ pub struct Supervisor {
     /// (`kept_shared_hook`), not new ones: the process the holder kept was given those, and their launch ids came back with it.
     kept_shared: BTreeSet<AgentId>,
     kept_shared_hook: Option<KeptSharedHook>,
+    restart_shared_hook: Option<RestartSharedHook>,
     /// ADR-0064: the record of the worktrees this node makes, and the clean-up's claims; `None` records nothing (tests).
     workspaces: Option<Arc<crate::workspaces::Workspaces>>,
     /// ADR-0118: the owner's `agents.self_report = off`: no report token is given and every report is refused.
@@ -1507,6 +1512,7 @@ impl Supervisor {
             kept_launch: BTreeSet::new(),
             kept_shared: BTreeSet::new(),
             kept_shared_hook: None,
+            restart_shared_hook: None,
             workspaces: None,
             self_report_off: false,
             hooks_root: None,
@@ -2255,6 +2261,11 @@ impl Supervisor {
     /// ADR-0133 decision 2: where an agent's kept shared servers and skills are, for a restart after a take-up (`KeptSharedHook`).
     pub fn set_kept_shared_hook(&mut self, hook: KeptSharedHook) {
         self.kept_shared_hook = Some(hook);
+    }
+
+    /// ADR-0122: what is taken out of an agent's shared items before its process is started again (`RestartSharedHook`).
+    pub fn set_restart_shared_hook(&mut self, hook: RestartSharedHook) {
+        self.restart_shared_hook = Some(hook);
     }
 
     /// The arguments (and the files a confined process may read) that give a restarted agent taken up from the holder the shared
@@ -4861,6 +4872,11 @@ impl Supervisor {
             entry.extras.clone(),
             entry.folder.clone(),
         );
+        // ADR-0122: the restart is handed the first launch's shared servers' file and skills; what was removed, replaced or no longer
+        // allowed since is taken out of them first (a restart is not a launch: nothing new is added).
+        if let Some(hook) = &self.restart_shared_hook {
+            hook(id, &entry.agent.project.to_string(), &kind);
+        }
         // A restart of a process that died is never a resume by the node after its own stop: no "carry on" message here.
         let fresh_next = entry.fresh_next;
         let kept_launch = self.kept_launch.contains(id);

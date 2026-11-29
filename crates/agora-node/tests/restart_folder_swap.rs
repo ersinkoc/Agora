@@ -2,7 +2,7 @@
 //! at all. Gated: the agent waits for a gate file before it exits non-zero; each change is made before the gate opens, and restarts
 //! are driven by `tick` with a time past the back-off. Cases: unchanged (control), the folder swapped for a link, a folder above it
 //! swapped, the swap undone before a later restart (it recovers), and a start whose path was spelled through a link (as a temporary
-//! folder is on macOS) still restarts.
+//! folder is on macOS) still restarts. ADR-0122: each restart asks first for revoked shared items to be taken out.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 #[path = "private_home/mod.rs"]
 mod private_home;
@@ -199,11 +199,29 @@ fn a_restart_starts_in_the_folder_its_start_held_or_not_at_all() {
                 .any(|e| matches!(e, SupervisorEvent::Started { .. }))
     };
 
-    // Control: unchanged, the restart runs in the same folder.
+    // Control: unchanged, the restart runs in the same folder. ADR-0122: the restart first asks for what the agent may no longer
+    // have to be taken out of its shared items, once, with its project and kind.
     let c = case("control");
     let mut r = Run::start(&c, &c.own);
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let record = std::sync::Arc::clone(&asked);
+    r.sup
+        .set_restart_shared_hook(Box::new(move |id, project, kind| {
+            record.lock().unwrap().push((
+                id.as_str().to_string(),
+                project.to_string(),
+                kind.to_string(),
+            ));
+        }));
     let (ran, _) = r.crash_and_restart(&c);
     assert_eq!(ran.as_deref(), Some(c.own.to_str().unwrap()));
+    let asked = asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(
+        asked[0].1,
+        ProjectId::directory("node-1", &c.own.to_string_lossy()).to_string()
+    );
+    assert_eq!(asked[0].2, "crash");
     drop(r);
     let _ = std::fs::remove_dir_all(&c.base);
 

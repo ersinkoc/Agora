@@ -643,6 +643,11 @@ impl SharedItems {
 
     /// The words an agent of `kind` in `project` gets at its start, by name, at most `agora_protocol::share::MAX_PER_AGENT`.
     pub fn for_launch(&self, project: &str, kind: &str) -> Vec<ShareItemSigned> {
+        self.in_scope(project, kind, agora_protocol::share::MAX_PER_AGENT)
+    }
+
+    /// The items in use, not replaced, whose scope covers `project` and `kind`, at most `cap`, in name order.
+    fn in_scope(&self, project: &str, kind: &str, cap: usize) -> Vec<ShareItemSigned> {
         let st = self.st();
         if !st.policy.on {
             return Vec::new();
@@ -654,7 +659,7 @@ impl SharedItems {
                     && !st.replaced(w)
                     && covers(&w.scope.clone().unwrap_or_default(), project, kind)
             })
-            .take(agora_protocol::share::MAX_PER_AGENT)
+            .take(cap)
             .cloned()
             .collect()
     }
@@ -1299,6 +1304,86 @@ impl SharedItems {
             }
         }
         path
+    }
+
+    /// ADR-0122: `agent`'s process ended and is started again with its first launch's arguments, which name its servers' file and
+    /// skills folder. Judged again first, every item it was given that a launch now would not give it as that version (removed,
+    /// replaced by a newer version, out of scope, no longer trusted, sharing switched off) is taken out of the file, the folder and
+    /// what it was given; nothing new is added, since a restart is not a launch. The file and the plugin folder stay, since the restart's
+    /// arguments name them. A file that cannot be written again is removed, and a skill that cannot be removed takes the whole folder
+    /// with it: the restart then gets nothing (or fails to start) rather than revoked items.
+    pub fn prune_for_restart(&self, agent: &str, project: &str, kind: &str) {
+        let given = self.given(agent);
+        if given.is_empty() {
+            return;
+        }
+        self.rejudge();
+        // Every item still valid in scope, not only the first a launch takes: one published since, earlier in name order, must not
+        // push out an item the agent was given.
+        let in_scope = self.in_scope(project, kind, usize::MAX);
+        let skill_names: BTreeSet<String> = in_scope
+            .iter()
+            .filter(|w| w.item.as_ref().is_some_and(|i| i.skill.is_some()))
+            .map(|w| w.name.clone())
+            .collect();
+        let allowed: BTreeSet<(String, String)> = in_scope
+            .into_iter()
+            .map(|w| (w.name, w.item_hash))
+            .collect();
+        let (mut keep, gone): (Vec<_>, Vec<_>) = given
+            .into_iter()
+            .partition(|i| allowed.contains(&(i.name.clone(), i.item_hash.clone())));
+        if gone.is_empty() {
+            return;
+        }
+        let gone_names: BTreeSet<&str> = gone.iter().map(|i| i.name.as_str()).collect();
+        crate::log_line!(
+            "shared items: {agent} restarts without {} revoked since its launch",
+            gone.len()
+        );
+        let path = self.agent_file(agent);
+        if let Some(mut file) = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        {
+            let changed = file
+                .get_mut("mcpServers")
+                .and_then(Value::as_object_mut)
+                .is_some_and(|servers| {
+                    let before = servers.len();
+                    servers.retain(|name, _| !gone_names.contains(name.as_str()));
+                    servers.len() != before
+                });
+            // Written again even when nothing is left: the restart's arguments still name the file.
+            if changed {
+                let text = serde_json::to_string_pretty(&file).unwrap_or_default();
+                if agora_platform::write_private(&path, text.as_bytes()).is_err() {
+                    let _ = std::fs::remove_file(&path);
+                    // No servers now: what it was given says so.
+                    keep.retain(|i| skill_names.contains(&i.name));
+                }
+            }
+        }
+        // The plugin folder itself stays (the restart's arguments name it), with only the skills still given.
+        let skills = self.skills_dir(agent).join("skills");
+        for name in &gone_names {
+            if !agora_protocol::share::valid_name(name, agora_protocol::share::MAX_NAME) {
+                continue;
+            }
+            match std::fs::remove_dir_all(skills.join(name)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    let _ = std::fs::remove_dir_all(self.skills_dir(agent));
+                    // No skills now: what it was given says so.
+                    keep.retain(|i| !skill_names.contains(&i.name));
+                    break;
+                }
+                _ => {}
+            }
+        }
+        self.given
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(agent.to_string(), keep);
     }
 
     /// ADR-0133 decision 3: whether the hub's list was read since this node started (a binding taken back after a restart grants
@@ -2727,6 +2812,143 @@ mod tests {
         s.st().asking.clear();
         s.listed(vec![listed(&hash, 10)]);
         assert_eq!(s.for_launch("p", "k").len(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// ADR-0122: before a restart with its first launch's arguments, the items removed or replaced since the launch leave the agent's
+    /// servers' file, its plugin folder and what it was given; the rest stay, nothing new is added, and the file and folder the
+    /// arguments name stay even when emptied.
+    #[test]
+    fn a_restart_loses_the_items_revoked_since_its_launch_and_gains_none() {
+        let d = temp("restart-prune");
+        let s = open(&d, SharePolicy::default());
+        let layout = agora_adapters::manifest::SkillsLayout::ClaudePlugin;
+        let skill = |name: &str| ShareItem {
+            name: name.into(),
+            kind: ShareItemKind::Skill as i32,
+            mcp: None,
+            skill: Some(v1::SkillDef {
+                description: "rules".into(),
+                files: vec![v1::SkillFile {
+                    path: "SKILL.md".into(),
+                    content: format!("---\nname: {name}\ndescription: rules\n---\n").into_bytes(),
+                }],
+            }),
+        };
+        for (name, it) in [
+            ("db", item("db", "npx", "")),
+            ("docs", item("docs", "uvx", "")),
+            ("review", skill("review")),
+            ("style", skill("style")),
+        ] {
+            s.take(word(name, Some(it), 1, ShareScope::default()));
+        }
+        let servers = s.servers_for("agent-1", "p", "claude-code", Path::new("/run/m/a.sock"));
+        std::fs::create_dir_all(s.agent_file("agent-1").parent().unwrap()).unwrap();
+        std::fs::write(
+            s.agent_file("agent-1"),
+            agora_adapters::inject::shared_json(&servers),
+        )
+        .unwrap();
+        assert_eq!(s.skills_for("agent-1", "p", "claude-code", layout).len(), 2);
+        let names = |s: &SharedItems| {
+            let mut n: Vec<String> = s.given("agent-1").into_iter().map(|i| i.name).collect();
+            n.sort();
+            n
+        };
+        assert_eq!(names(&s), ["db", "docs", "review", "style"]);
+
+        // Nothing changed: nothing is touched.
+        s.prune_for_restart("agent-1", "p", "claude-code");
+        assert_eq!(names(&s), ["db", "docs", "review", "style"]);
+
+        // `db` and `review` removed, and a new item published: the restart loses the two and does not gain the new one.
+        s.take(word("db", None, 2, ShareScope::default()));
+        s.take(word("review", None, 2, ShareScope::default()));
+        s.take(word(
+            "new",
+            Some(item("new", "npx", "")),
+            2,
+            ShareScope::default(),
+        ));
+        s.prune_for_restart("agent-1", "p", "claude-code");
+        assert_eq!(names(&s), ["docs", "style"]);
+        let file: Value =
+            serde_json::from_str(&std::fs::read_to_string(s.agent_file("agent-1")).unwrap())
+                .unwrap();
+        let mut left: Vec<&String> = file["mcpServers"].as_object().unwrap().keys().collect();
+        left.sort();
+        assert_eq!(left, ["docs"]);
+        let plugin = s.skills_dir("agent-1");
+        assert!(!plugin.join("skills/review").exists());
+        assert!(plugin.join("skills/style/SKILL.md").is_file());
+
+        // A skill that cannot be removed as a folder (a file in its place) takes the whole folder, and what it was given loses
+        // every skill but keeps its servers.
+        s.take(word("lint", Some(skill("lint")), 2, ShareScope::default()));
+        s.take(word("tidy", Some(skill("tidy")), 2, ShareScope::default()));
+        s.restore_given("agent-2", Vec::new());
+        assert_eq!(s.skills_for("agent-2", "p", "claude-code", layout).len(), 3);
+        let p2 = s.skills_dir("agent-2");
+        std::fs::remove_dir_all(p2.join("skills/lint")).unwrap();
+        std::fs::write(p2.join("skills/lint"), "x").unwrap();
+        s.given
+            .lock()
+            .unwrap()
+            .get_mut("agent-2")
+            .unwrap()
+            .push(v1::SharedItemRef {
+                name: "docs".into(),
+                item_hash: s.st().used["docs"].item_hash.clone(),
+            });
+        s.take(word("lint", None, 3, ShareScope::default()));
+        s.prune_for_restart("agent-2", "p", "claude-code");
+        assert!(!p2.exists());
+        let mut left: Vec<String> = s.given("agent-2").into_iter().map(|i| i.name).collect();
+        left.sort();
+        assert_eq!(left, ["docs"]);
+        s.take(word("tidy", None, 3, ShareScope::default()));
+
+        // Everything left is removed: the file and the plugin folder the arguments name stay, empty.
+        s.take(word("docs", None, 3, ShareScope::default()));
+        s.take(word("style", None, 3, ShareScope::default()));
+        s.prune_for_restart("agent-1", "p", "claude-code");
+        assert!(names(&s).is_empty());
+        let file: Value =
+            serde_json::from_str(&std::fs::read_to_string(s.agent_file("agent-1")).unwrap())
+                .unwrap();
+        assert!(file["mcpServers"].as_object().unwrap().is_empty());
+        assert!(plugin.join(".claude-plugin/plugin.json").is_file());
+        assert!(!plugin.join("skills/style").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Review of the restart prune: an item published after the launch, earlier in name order than a full launch's last item, never
+    /// pushes that item out of a restart (a launch takes at most `MAX_PER_AGENT`; a restart keeps every item still valid).
+    #[test]
+    fn a_restart_keeps_a_full_launchs_items_when_one_is_published_before_them() {
+        let d = temp("restart-full");
+        let s = open(&d, SharePolicy::default());
+        let max = agora_protocol::share::MAX_PER_AGENT;
+        for i in 0..max {
+            let name = format!("b{i:02}");
+            s.take(word(
+                &name,
+                Some(item(&name, "npx", "")),
+                1,
+                ShareScope::default(),
+            ));
+        }
+        let servers = s.servers_for("agent-1", "p", "k", Path::new("/run/m/a.sock"));
+        assert_eq!(servers.len(), max);
+        s.take(word(
+            "a-new",
+            Some(item("a-new", "npx", "")),
+            2,
+            ShareScope::default(),
+        ));
+        s.prune_for_restart("agent-1", "p", "k");
+        assert_eq!(s.given("agent-1").len(), max);
         let _ = std::fs::remove_dir_all(&d);
     }
 

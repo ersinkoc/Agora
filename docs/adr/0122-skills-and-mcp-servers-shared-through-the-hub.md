@@ -168,7 +168,10 @@ mesh tool, not a hub message): proposed as a mesh tool name only, no schema chan
    servers in the agent's scope (`SharedItems::servers_for`, judged again first), writes them to
    `<data>/shared-items/agents/<agent>.json` (outside the worktree, readable by this user only; a confined agent may read it) and adds
    the manifest's `[mcp] shared_flag` (engine 7; Claude Code: a second `--mcp-config`, checked with `claude --help` on 2.1.332).
-   `AgentStarted.shared_items` names what it got; the file goes when the agent ends, gives up or is stopped. A kind without
+   `AgentStarted.shared_items` names what it got; the file goes when the agent ends, gives up or is stopped. A restart after a crash
+   reuses the first launch's arguments, so before it the node takes out of the file, the skills folder and that list every item a
+   launch now would not give as that version (removed, replaced, out of scope, untrusted, sharing off) and adds none
+   (`SharedItems::prune_for_restart`, test `a_restart_loses_the_items_revoked_since_its_launch_and_gains_none`). A kind without
    `shared_flag` gets no shared server: Codex takes MCP servers only as `-c` overrides, which would put a secret on its command line
    (visible to other processes), so it waits (follow-ups). The same test then starts an agent and checks its arguments, the file,
    its mode and its removal. **Secrets are not given yet** (agora-ac's review of afafe8f3): a secret must never sit in a file the
