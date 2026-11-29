@@ -189,6 +189,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `agora-node` + `agora` runs on WHITE (Windows, 2026-11-28, the M2.6 link version 3 branch, 6 jobs; 11.4 s against 7.8 s alone), then 3 of
   3 alone and passing in the next full run. Not looked into yet.
 
+- `apps/web` vitest depends on the machine's language: on WHITE (Windows, Turkish system locale, 2026-11-29, main at 2fe864da) about
+  30 tests fail before any change, e.g. `themes/tokens.test.ts` (5, the theme check's warnings come out in Turkish),
+  `richChat.test.tsx` "every new dynamic key…" ("78.3K" is "78,3B"), `net/approval.test.ts` and `net/directory.test.ts` (#1044 wording),
+  `usagePanel.test.tsx`. Node's `navigator.language` follows the system locale and `i18n.ts` picks it up; CI (Ubuntu, English) passes.
+  A test setup that sets the language to `en` (and the number locale) would make a local run mean the same everywhere.
+
 - `crates/agora-tui/tests/history_replay.rs:166` `a_fresh_pane_holds_the_replayed_history_and_a_resize_refeed_does_not_repeat_it`: once on
   CI macos (run 46143422617, ea6982e5, a web-only commit; 6e01c433's macos passed): after the resize to 60x7 the screen still lacked
   "probe redrawn" (the redraw had not arrived when it was read). Prove whether the test reads before the refeed lands before widening
