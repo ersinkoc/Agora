@@ -29,6 +29,11 @@ Things that trip a Windows checkout (all met on a real machine on 2026-11-11):
     string from the new message.
 - **Line endings.** With `core.autocrlf=true`, git rewrites CRLF in text files. Captured agent screens (`manifests/agents/fixtures/**/*.screen`) are marked
   `binary` in `.gitattributes` for that reason; a new kind of byte-exact fixture needs its own line there. Check the committed size (`git cat-file -s HEAD:<file>`).
+- **No holder from an agent's command tool** (2026-11-29). Claude Code's shell tool runs in a kill-on-close job that refuses breakaway,
+  so a node started from it runs its agents itself, with no holder and no error, and a holder or take-up check proves nothing. Confirm an
+  `agora hold` process exists first; see "A holder step needs a node that can start one" in
+  [real-machine-checklist.md](../reviews/real-machine-checklist.md). `cargo test` of `crates/agora/tests/hold_node.rs` is not affected:
+  its rig joins a job that allows breakaway.
 - **Paths.** `std::fs::canonicalize` answers `\\?\C:\...`, which `cmd.exe` refuses as a current folder (it silently runs in `C:\Windows`). Use
   `agora_platform::canonicalize_plain` for any folder a process starts in or a person sees.
 
