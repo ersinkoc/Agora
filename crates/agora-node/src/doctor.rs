@@ -1334,10 +1334,13 @@ mod tests {
             p.display().to_string()
         };
         let short = std::time::Duration::from_millis(500);
+        // A program that ends gets all the time it needs (a loaded CI runner took over 500 ms to start `sh`, run 46263382550);
+        // it ends at once, so this costs nothing. Only the ones that never end get the short limit.
+        let enough = std::time::Duration::from_secs(10);
         let good = script("good", "echo 'fake 1.0'");
-        assert_eq!(version_of(&good, short).as_deref(), Some("fake 1.0"));
+        assert_eq!(version_of(&good, enough).as_deref(), Some("fake 1.0"));
         let failing = script("failing", "echo 'fake 1.0'; exit 3");
-        assert_eq!(version_of(&failing, short), None);
+        assert_eq!(version_of(&failing, enough), None);
         for (name, body) in [
             ("stuck", "echo $$ > \"$0.pid\"; exec sleep 600"),
             (
@@ -1352,7 +1355,10 @@ mod tests {
                 began.elapsed() < std::time::Duration::from_secs(5),
                 "{name}"
             );
-            let pid = std::fs::read_to_string(format!("{p}.pid")).unwrap();
+            // Killed before it wrote its pid (a slow start): nothing of it is left to look for.
+            let Ok(pid) = std::fs::read_to_string(format!("{p}.pid")) else {
+                continue;
+            };
             let gone = (0..200).any(|_| {
                 let stat = std::fs::read_to_string(format!("/proc/{}/stat", pid.trim()));
                 // Gone, or a zombie no longer running (its parent reaps it).
