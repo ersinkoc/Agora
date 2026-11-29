@@ -1768,7 +1768,7 @@ pub struct Policy {
     /// at most the default 32 MiB, 0 for none) and for how long after it was last written (`chat.history_days`, at most the default 30).
     pub history: crate::transcript::Limits,
     /// ADR-0064: the workspace clean-up (`workspaces.clean = auto | off`, `workspaces.grace_hours`, `workspaces.max_gb`,
-    /// `workspaces.min_free_gb`).
+    /// `workspaces.min_free_gb`, `workspaces.build_output`).
     pub workspaces: crate::workspaces::Settings,
 }
 

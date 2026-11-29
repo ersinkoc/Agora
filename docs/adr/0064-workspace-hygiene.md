@@ -77,7 +77,33 @@ Not built:
   you" alert under the warning threshold (decision 5: a field in the node report); "Remove workspace", "Clean up workspaces on this
   machine" and "Clean build output" in the window and the terminal client (decisions 3, 4: commands with a listing and a confirmation
   that names the loss); the left-behind list in the window (decision 2).
-- **Needs a manifest-format change:** `[workspace] clean = [...]` (decision 4); only the two defaults are removed.
+- ~~**Needs a manifest-format change:** `[workspace] clean = [...]` (decision 4)~~: built as a node policy line instead (Amendment A).
 - Decision 1's cost hint in the start window ("needs about N MB of disk"); decision 6's clean-up runs after a refusal rather than
   before it (the start is refused at once, the pass is woken, and a retry may pass); build output of selected folders (open question:
   only offered, never automatic) is not offered.
+
+## Amendment A: the owner names more build output in the node policy, not in a manifest or project file
+
+Date: 2026-11-29. The maintainer left this choice to the developer ("pick as you see fit and go on", in chat, after the options were
+listed); the developer chose the node policy.
+
+Decision 4 said the build output patterns beyond the defaults come "from the manifest/project" (`[workspace] clean = [...]`). They come
+from the node policy file instead: `workspaces.build_output = dist, .venv` (comma-separated folder names, at most 16, each 1 to 64 of
+`[A-Za-z0-9._-]`, not starting with `-`, not ending in `.`, not `.git` in any case; repeats count once; an empty value names none, the default). A value
+not understood keeps the default and is a line the node did not understand, as for the other `workspaces.*` lines.
+
+Why not the other places:
+- **An agent manifest** describes an agent kind, not a project's build: the same project is built the same way whichever agent works
+  in it.
+- **A file in the project** is in the very checkout the clean-up deletes from, written by whoever can write the repository (the agent
+  working in that worktree, or anyone upstream of a cloned project), and its name would carry the product's name into people's
+  repositories. The node policy is the owner's alone and outside every confined agent's reach.
+
+What it changes and what it does not: the named folders are removed from a left-behind worktree the node made, after the grace period,
+once, exactly as the defaults are and under the same guards (a real folder at the top of the worktree, not a link or a reparse point,
+spelled at the top exactly as named, so a disk that ignores case never opens another folder for it, that git ignores and that holds nothing tracked; checked again right before removal with the worktree held in place; logged in
+`workspaces.log` as `build-output-removed:<names>`). Unlike the defaults they need no project file beside them. The list does not widen
+the ignored-files rule for removing a whole worktree (2026-11-27: only `DISPOSABLE_DIRS`, `DISPOSABLE_FILES` and `target/` beside a
+`Cargo.toml` may go with it); once its build output is removed, a worktree whose other ignored paths are all disposable may later be
+removed whole as before. No schema change; the window's clean-up buttons are still the schema step.
+

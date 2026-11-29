@@ -505,7 +505,7 @@ fn build_output_git_ignores_goes_from_a_workspace_left_behind_after_the_grace_pe
     assert!(rig.work.join("target").is_dir());
     assert_eq!(
         rig.clean(&users, T0 + 24 * H, true),
-        vec![Action::BuildOutputRemoved(vec!["target"])]
+        vec![Action::BuildOutputRemoved(vec!["target".to_string()])]
     );
     assert!(!rig.work.join("target").exists());
     assert!(rig.work.join("node_modules/x").is_file());
@@ -519,6 +519,73 @@ fn build_output_git_ignores_goes_from_a_workspace_left_behind_after_the_grace_pe
         vec![left_behind(Reason::Changes)]
     );
     assert!(rig.work.join("target").is_dir());
+}
+
+/// ADR-0064 Amendment A: the owner's `workspaces.build_output` names more folders, removed under the same guards as the defaults
+/// (ignored by git, a real folder at the top, nothing tracked) and without a project file beside them.
+#[test]
+fn the_owners_build_output_folders_go_too_under_the_same_guards() {
+    let rig = Rig::new("build-owner");
+    // The change to `.gitignore` is uncommitted work, so the workspace stays as left behind.
+    fs::write(
+        rig.work.join(".gitignore"),
+        "/target/\n/node_modules/\n/dist/\n/.venv/\n/vendor/\n/cache/\n/linked/\n",
+    )
+    .unwrap();
+    for d in ["dist/js", ".venv/lib", "kept", "vendor", "cache"] {
+        fs::create_dir_all(rig.work.join(d)).unwrap();
+    }
+    fs::write(rig.work.join("dist/js/app.js"), "x").unwrap();
+    fs::write(rig.work.join(".venv/lib/m.py"), "x").unwrap();
+    // Named but not ignored: the project's own.
+    fs::write(rig.work.join("kept/k.txt"), "k").unwrap();
+    // Named and ignored, but holding a tracked file.
+    fs::write(rig.work.join("vendor/v.txt"), "v").unwrap();
+    run_git(&rig.work, &["add", "-f", "vendor/v.txt"]);
+    run_git(&rig.work, &["commit", "-q", "-m", "vendored"]);
+    // Named in another case: the disk's spelling must match, or a disk that ignores case would open `cache/` for `Cache` while
+    // git's tracked-files check (exact case) passed. Kept on every disk.
+    fs::write(rig.work.join("cache/c.txt"), "c").unwrap();
+    // Named, ignored, but a link to a folder elsewhere: never followed.
+    let elsewhere = rig.top.join("elsewhere-owner");
+    fs::create_dir_all(&elsewhere).unwrap();
+    fs::write(elsewhere.join("keep.txt"), "keep\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&elsewhere, rig.work.join("linked")).unwrap();
+    #[cfg(windows)]
+    assert!(std::process::Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .arg(rig.work.join("linked"))
+        .arg(&elsewhere)
+        .status()
+        .unwrap()
+        .success());
+    let mut s = rig.ws.settings();
+    assert_eq!(
+        s.take(
+            "workspaces.build_output",
+            "dist, .venv, kept, vendor, Cache, linked"
+        ),
+        Some(true)
+    );
+    rig.ws.set_settings(s);
+    let users = rig.ended(T0);
+    rig.clean(&users, T0, true);
+    assert!(rig.work.join("dist").is_dir(), "within the grace period");
+    assert_eq!(
+        rig.clean(&users, T0 + 24 * H, true),
+        vec![Action::BuildOutputRemoved(vec![
+            "dist".to_string(),
+            ".venv".to_string()
+        ])]
+    );
+    assert!(!rig.work.join("dist").exists());
+    assert!(!rig.work.join(".venv").exists());
+    assert!(rig.work.join("kept/k.txt").is_file());
+    assert!(rig.work.join("vendor/v.txt").is_file());
+    assert!(rig.work.join("cache/c.txt").is_file());
+    assert!(elsewhere.join("keep.txt").is_file());
+    assert!(rig.log().contains("build-output-removed:dist,.venv"));
 }
 
 #[test]
@@ -570,7 +637,7 @@ fn the_cap_and_free_disk_refuse_a_new_worktree() {
     let mut s = rig.ws.settings();
     assert_eq!(rig.ws.room(), Ok(()));
     s.max_bytes = 4096;
-    rig.ws.set_settings(s);
+    rig.ws.set_settings(s.clone());
     assert_eq!(rig.ws.room(), Err(("workspaces_gb", 0)));
     assert!(rig.ws.take_wake(), "a refusal wakes the clean-up");
     s.max_bytes = 0;

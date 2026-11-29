@@ -24,7 +24,7 @@
 //!
 //! **Build output.** A left-behind worktree whose grace period passed has its `target/` (beside a `Cargo.toml`) and `node_modules/`
 //! (beside a `package.json`) removed, once: only a real folder at the top of the worktree that git says is ignored and holds nothing
-//! tracked. Nothing else is ever guessed.
+//! tracked. The owner may name more such folders (`workspaces.build_output`, ADR-0064 Amendment A); nothing else is ever guessed.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -102,8 +102,33 @@ pub fn needed_ignored(work: &Path, entries: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// At most this many names in `workspaces.build_output`.
+pub const MAX_BUILD_OUTPUT: usize = 16;
+
+/// The folder names of a `workspaces.build_output` line (comma-separated, blanks ignored, repeats once), or `None` when one cannot be a
+/// single folder at the top of a worktree: 1 to 64 of `[A-Za-z0-9._-]`, not starting with `-`, not ending in `.` (Windows drops
+/// trailing dots, so `...` would be the worktree itself and `dist.` would be `dist`), not `.git` (any case).
+fn build_output_names(value: &str) -> Option<Vec<String>> {
+    let mut names: Vec<String> = Vec::new();
+    for n in value.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+        let ok = n.len() <= 64
+            && !n.starts_with('-')
+            && !n.ends_with('.')
+            && !n.eq_ignore_ascii_case(".git")
+            && n.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+        if !ok {
+            return None;
+        }
+        if !names.iter().any(|x| x == n) {
+            names.push(n.to_string());
+        }
+    }
+    (names.len() <= MAX_BUILD_OUTPUT).then_some(names)
+}
+
 /// The owner's settings (policy file `workspaces.*`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     /// `workspaces.clean = auto | off`: the node's own pass removes what it may. `off` (or any other word) only lists.
     pub auto_clean: bool,
@@ -113,6 +138,9 @@ pub struct Settings {
     pub max_bytes: u64,
     /// `workspaces.min_free_gb`: below this much free disk the node refuses to make a worktree (default 3; 0: never refuses).
     pub min_free_bytes: u64,
+    /// `workspaces.build_output = dist, .venv`: more folders removed from a left-behind worktree as its build output, besides the
+    /// defaults, under the same guards (a real folder at its top that git ignores and that holds nothing tracked). Default none.
+    pub build_output: Vec<String>,
 }
 
 impl Default for Settings {
@@ -122,6 +150,7 @@ impl Default for Settings {
             grace_ms: 24 * HOUR_MS,
             max_bytes: 50 * GB,
             min_free_bytes: 3 * GB,
+            build_output: Vec::new(),
         }
     }
 }
@@ -146,6 +175,10 @@ impl Settings {
             })),
             "workspaces.min_free_gb" => Some(number().is_some_and(|g| {
                 self.min_free_bytes = g.saturating_mul(GB);
+                true
+            })),
+            "workspaces.build_output" => Some(build_output_names(value).is_some_and(|n| {
+                self.build_output = n;
                 true
             })),
             _ => None,
@@ -455,7 +488,7 @@ pub enum Action {
     /// `--dry-run`: it would have been removed.
     WouldRemove,
     /// It stays; its build output folders (by name) were removed.
-    BuildOutputRemoved(Vec<&'static str>),
+    BuildOutputRemoved(Vec<String>),
     /// Its folder was gone already: only the record was dropped.
     Forgotten,
     /// It stays as it is.
@@ -512,7 +545,10 @@ impl Workspaces {
     }
 
     pub fn settings(&self) -> Settings {
-        *self.settings.lock().unwrap_or_else(|e| e.into_inner())
+        self.settings
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn set_settings(&self, s: Settings) {
@@ -868,7 +904,7 @@ impl Workspaces {
                         && !r.build_output_removed
                         && now_ms >= from.saturating_add(settings.grace_ms) =>
                 {
-                    match self.remove_build_output(&mut r, users, now_ms) {
+                    match self.remove_build_output(&mut r, users, &settings.build_output, now_ms) {
                         Some(names) if !names.is_empty() => Action::BuildOutputRemoved(names),
                         _ => Action::Kept(state),
                     }
@@ -941,13 +977,15 @@ impl Workspaces {
         }
     }
 
-    /// ADR-0064 decision 4: removes the default build output folders of a left-behind workspace, under a claim, once.
+    /// ADR-0064 decision 4: removes the default build output folders of a left-behind workspace and those the owner named
+    /// (`extra`, Amendment A), under a claim, once.
     fn remove_build_output(
         &self,
         r: &mut Record,
         users: &dyn Fn() -> Users,
+        extra: &[String],
         now_ms: u64,
-    ) -> Option<Vec<&'static str>> {
+    ) -> Option<Vec<String>> {
         let claim = self.claim(r)?;
         if users().of(&r.links.work) == Use::Busy {
             return None;
@@ -955,10 +993,27 @@ impl Workspaces {
         self.in_place(r).ok()?;
         // Held, so that right before each removal the worktree is checked to be the folder at its path, not a link swapped in for it.
         let held = agora_platform::HeldFolder::open(&r.links.work).ok()?;
-        let mut removed = Vec::new();
-        for (marker, name) in BUILD_OUTPUT {
+        let mut removed: Vec<String> = Vec::new();
+        // The defaults only beside their project file; the owner's names wherever they are at the top.
+        let named = BUILD_OUTPUT
+            .iter()
+            .map(|&(marker, name)| (Some(marker), name))
+            .chain(extra.iter().map(|n| (None, n.as_str())));
+        // The names at the top as the disk spells them: on a disk that ignores case, `Vendor` would open `vendor/`, while git's
+        // "nothing tracked" check (`ls-files`) matches case exactly and would pass for tracked files there.
+        let spelled: Vec<std::ffi::OsString> = std::fs::read_dir(&r.links.work)
+            .ok()?
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        for (marker, name) in named {
             let work = &r.links.work;
-            if !std::fs::symlink_metadata(work.join(marker)).is_ok_and(|m| m.is_file()) {
+            if removed.iter().any(|x| x == name) || !spelled.iter().any(|s| s.as_os_str() == name) {
+                continue;
+            }
+            if marker.is_some_and(|m| {
+                !std::fs::symlink_metadata(work.join(m)).is_ok_and(|m| m.is_file())
+            }) {
                 continue;
             }
             let dir = work.join(name);
@@ -978,7 +1033,7 @@ impl Workspaces {
                 continue;
             }
             if std::fs::remove_dir_all(&dir).is_ok() {
-                removed.push(name);
+                removed.push(name.to_string());
             }
         }
         r.build_output_removed = true;
@@ -1325,6 +1380,38 @@ mod tests {
         assert_eq!(s.take("workspaces.clean", "yes"), Some(false));
         assert!(!s.auto_clean);
         assert_eq!(s.take("resume", "auto"), None);
+        // The owner's build output folders: names at the top of a worktree only, repeats once, and a bad name keeps the default.
+        assert_eq!(
+            s.take("workspaces.build_output", " dist, .venv,,dist "),
+            Some(true)
+        );
+        assert_eq!(s.build_output, ["dist", ".venv"]);
+        let long = "n".repeat(65);
+        for bad in [
+            "a/b",
+            "..",
+            ".",
+            "...",
+            "dist.",
+            ".GIT",
+            "-x",
+            "a b",
+            "x\\y",
+            "a:b",
+            "C~1",
+            long.as_str(),
+        ] {
+            assert_eq!(s.take("workspaces.build_output", bad), Some(false), "{bad}");
+            assert_eq!(s.build_output, ["dist", ".venv"], "{bad}");
+        }
+        let many = (0..=MAX_BUILD_OUTPUT)
+            .map(|i| format!("d{i}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        assert_eq!(s.take("workspaces.build_output", &many), Some(false));
+        assert_eq!(s.build_output, ["dist", ".venv"]);
+        assert_eq!(s.take("workspaces.build_output", ""), Some(true));
+        assert!(s.build_output.is_empty());
     }
 
     #[test]

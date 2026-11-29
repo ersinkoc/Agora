@@ -156,7 +156,9 @@ An agent started with its own worktree ("Separate worktree") leaves that folder 
 when nothing would be lost (no uncommitted change, no commit that is not on another branch or pushed, and no file git ignores other
 than build output and caches: an `.env`, a database or a key keeps it; the branch is kept), and keeps the rest. `agora workspaces` lists them with their state (`in-use`, `waiting`, `cleanable`, `left-behind` and why) and size;
 `agora workspaces clean --dry-run` shows what would go, and `agora workspaces clean [--older-than 7d]` removes it now. Folders you
-selected yourself are never removed. `workspaces.clean = off` in the node policy stops the automatic removal.
+selected yourself are never removed. `workspaces.clean = off` in the node policy stops the automatic removal, and
+`workspaces.build_output = dist, .venv` names more build output folders to remove from a left-behind worktree besides `target` and
+`node_modules` (only ones git ignores and that hold nothing tracked).
 
 ## Certificates
 
