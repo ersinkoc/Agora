@@ -81,7 +81,7 @@ describe('a group of tool calls (ADR-0138)', () => {
 
   it('says a step in the window\'s words when the agent\'s title only names the subject, a path as a dim folder and a bold file name', () => {
     const h = draw([
-      tool(1, 'Read packages/core/src/session/store.ts', { file_path: 'packages/core/src/session/store.ts' }, { callKind: 'read', status: 'failed' }),
+      tool(1, 'Read packages/core/src/session/store.ts', { file_path: 'packages/core/src/session/store.ts' }, { callKind: 'read', status: 'completed', output: 'x' }),
       tool(2, '`bun run test`', { command: 'bun run test' }, { callKind: 'run', status: 'completed' }),
       tool(3, 'Find every caller of retry in the crate', { pattern: 'retry' }, { callKind: 'search', status: 'completed' }),
     ]);
@@ -96,6 +96,26 @@ describe('a group of tool calls (ADR-0138)', () => {
     expect(b?.textContent).toContain('bun run test');
     // A title that says more than the subject is kept as the agent wrote it.
     expect(c?.textContent).toContain('Find every caller of retry in the crate');
+  });
+
+  it('says a step in the past tense only once it is done: a call that waits, runs, or a change that failed keeps the agent\'s title', () => {
+    setLanguage('tr');
+    const h = draw([
+      tool(1, 'Edit src/a.rs', { file_path: 'src/a.rs' }, { callKind: 'edit', status: 'pending' }),
+      tool(2, '`cargo test`', { command: 'cargo test' }, { callKind: 'run', status: 'in_progress' }),
+      tool(3, 'Delete src/b.rs', { file_path: 'src/b.rs' }, { callKind: 'delete', status: 'failed' }),
+      tool(4, '`cargo build`', { command: 'cargo build' }, { callKind: 'run', status: 'failed', output: 'error' }),
+      tool(5, 'Edit src/c.rs', { file_path: 'src/c.rs' }, { callKind: 'edit', status: 'completed' }),
+    ]);
+    const heads = rows(h).map((r) => (r.querySelector('summary, div')?.textContent ?? ''));
+    expect(heads[0]).toContain('Edit src/a.rs');
+    expect(heads[0]).not.toContain('Düzenlendi');
+    expect(heads[1]).not.toContain('Çalıştırıldı');
+    expect(heads[2]).toContain('Delete src/b.rs');
+    expect(heads[2]).not.toContain('Silindi');
+    // A command that failed did run.
+    expect(heads[3]).toContain('Çalıştırıldı');
+    expect(heads[4]).toContain('Düzenlendi');
   });
 
   it('makes hidden characters in a path, a chip and a failed output visible', () => {

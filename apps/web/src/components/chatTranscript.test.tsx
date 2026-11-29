@@ -20,7 +20,7 @@ describe('the conversation as drawn', () => {
     expect(items.filter((i) => i.kind === 'plan' && i.latest)).toHaveLength(1);
     const html = draw(demoConversation());
     // Tool groups are <details> without `open`; each says what it did in one line.
-    expect(html).toMatch(/<details class="group\/steps max-w-3xl[^>]*data-steps="5"/);
+    expect(html).toMatch(/<details class="[^"]*group\/steps max-w-3xl[^>]*data-steps="5"/);
     expect(html).not.toMatch(/data-steps="\d+"[^>]*\sopen/);
     expect(html).toContain('Read 3 files');
     expect(html).toContain('Ran a command');

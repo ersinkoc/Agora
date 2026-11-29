@@ -241,7 +241,7 @@ const VERBS: ReadonlySet<ToolAction> = new Set(['read', 'edit', 'run', 'search',
 function PathText({ path }: { path: string }) {
   const { dir, base } = pathParts(path);
   return (
-    <span dir="ltr" title={visible(path)} className="flex min-w-[min(4.5rem,100%)] font-mono text-xs" data-path>
+    <span dir="ltr" title={visible(path)} className="flex min-w-[min(4.5rem,100%)] @max-[16rem]/steps:min-w-[min(3rem,100%)] font-mono text-xs" data-path>
       {dir && <span className="min-w-0 shrink-[100] truncate text-muted">{visible(dir)}</span>}
       <span className="min-w-0 truncate font-semibold text-ink">{visible(base)}</span>
     </span>
@@ -282,7 +282,10 @@ const ToolStep = memo(function ToolStep({ line, diff, ended = false }: { line: C
   const [runOpen] = useState(() => line.status === 'in_progress' && !ended && !!line.output);
   const status = line.status && shownStatus(line.status, ended);
   const failedOutput = line.status === 'failed' && !!line.output;
-  const plain = !v.raw && onlyNamesSubject(v.title, v.subject);
+  // The verb is past tense ("Edited", "Ran"): only for a call that is done (or whose node sends no status), and for a command or search that
+  // failed (it did run). A call that waits, runs, was stopped, or a change that failed keeps the agent's own title.
+  const plain = !v.raw && (line.status === undefined || line.status === 'completed' || (line.status === 'failed' && (action === 'run' || action === 'search')))
+    && onlyNamesSubject(v.title, v.subject);
   const showsSubject = v.subject && !titleSays(v.title, v.subject);
   const title = v.title ? <Inlines parts={inlineTitle(visible(v.title))} /> : t(`tool-${action}`);
   const heading = v.raw
@@ -300,7 +303,7 @@ const ToolStep = memo(function ToolStep({ line, diff, ended = false }: { line: C
       </>;
   const icon = <StepIcon colour={stepColour(action, line.status)} action={action} />;
   const tail = <>
-    {took !== undefined && <span className="flex-none text-xs text-muted tabular-nums" data-took>{preciseDuration(took)}</span>}
+    {took !== undefined && <span className="flex-none text-xs text-muted tabular-nums @max-[22rem]/steps:hidden" data-took>{preciseDuration(took)}</span>}
     {status && <CallMark status={status} />}
   </>;
   const failedBox = failedOutput && line.output !== undefined
@@ -316,7 +319,8 @@ const ToolStep = memo(function ToolStep({ line, diff, ended = false }: { line: C
         <summary className={`${ROW} cursor-pointer list-none rounded-s hover:bg-surface-2 [&::-webkit-details-marker]:hidden`} title={fullStamp(line.atMs)}>
           {icon}{heading}
           <span className="flex-1" />
-          {d && <Counts added={d.added} removed={d.removed} />}
+          {/* On the narrowest card the counts give way (the change under the row shows them); the mark never does. */}
+          {d && <span className="flex-none @max-[16rem]/steps:hidden"><Counts added={d.added} removed={d.removed} /></span>}
           {tail}
           <Icon name="chevron" className={CHEVRON} />
         </summary>
@@ -359,7 +363,7 @@ const ReadsRow = memo(function ReadsRow({ items, ended }: { items: StepItem[]; e
             {names.length > SHOWN_READS && <span className="flex-none self-center text-xs text-muted">+{names.length - SHOWN_READS}</span>}
           </span>
           <span className="flex-1" />
-          {took !== undefined && <span className="flex-none text-xs text-muted tabular-nums" data-took>{preciseDuration(took)}</span>}
+          {took !== undefined && <span className="flex-none text-xs text-muted tabular-nums @max-[22rem]/steps:hidden" data-took>{preciseDuration(took)}</span>}
           {done && <CallMark status="completed" />}
           <Icon name="chevron" className="size-3 flex-none text-muted transition-transform motion-reduce:transition-none rtl:rotate-180 group-open/reads:rotate-90!" />
         </summary>
@@ -394,7 +398,7 @@ export const ToolSteps = memo(function ToolSteps({ lines, running = false, ended
     ? <ReadsRow key={`r${r.items[0]?.line.id}`} items={r.items} ended={ended} />
     : <ToolStep key={r.item.line.id} line={r.item.line} diff={r.item.diff} ended={ended} />);
   return (
-    <details open={start || flagged || flag ? true : undefined} className={`group/steps max-w-3xl overflow-hidden rounded-m border bg-surface-1 ${flag === 'needs-you' ? 'border-needs-you/70' : flag ? 'border-danger/70' : 'border-line'}`} data-steps={sum.total} data-flag={flag}>
+    <details open={start || flagged || flag ? true : undefined} className={`@container/steps group/steps max-w-3xl overflow-hidden rounded-m border bg-surface-1 ${flag === 'needs-you' ? 'border-needs-you/70' : flag ? 'border-danger/70' : 'border-line'}`} data-steps={sum.total} data-flag={flag}>
       <summary className="grid min-w-0 pointer-coarse:min-h-11 cursor-pointer list-none content-center gap-1.5 px-3 pt-2 pb-1.5 text-xs text-muted hover:text-ink group-open/steps:border-b group-open/steps:border-line [&::-webkit-details-marker]:hidden" aria-label={`${t('chat-steps-open')}: ${t('chat-steps-count', { count: sum.total })}`}>
         <span className="flex min-h-5 pointer-coarse:min-h-8 min-w-0 items-center gap-2">
           <Icon name="chevron" className="size-3 flex-none text-muted transition-transform motion-reduce:transition-none rtl:rotate-180 group-open/steps:rotate-90!" />
@@ -403,7 +407,7 @@ export const ToolSteps = memo(function ToolSteps({ lines, running = false, ended
           {failed > 0 && <span className="inline-flex h-5 flex-none items-center gap-1 rounded-full border border-(--line-danger) bg-tint-danger px-2 font-medium text-danger" data-failed-pill><Icon name="close" className="size-3" />{t('chat-steps-failed-pill', { count: failed })}</span>}
           <span className="min-w-0 flex-1 truncate">{kinds.join(' · ')}{more > 0 ? ` · +${more}` : ''}{sum.last ? <span className="max-md:hidden">{` — ${visible(sum.last)}`}</span> : null}</span>
           {/* A failed call is said by the pill; the words stay for the agent's own state, and for a failed group whose calls carry no status. */}
-          {flag && (flag !== 'call-failed' || failed === 0) && <span className={`flex flex-none items-center gap-1 text-xs font-medium ${flag === 'needs-you' ? 'text-needs-you' : 'text-danger'}`}><Icon name="warn" className="size-3" />{flag === 'call-failed' ? t('chat-steps-call-failed', { count: 1 }) : t(flag === 'failed' ? 'chat-steps-failed' : 'chat-steps-needs-you')}</span>}
+          {flag && (flag !== 'call-failed' || failed === 0) && <span className={`flex flex-none items-center gap-1 text-xs font-medium ${flag === 'needs-you' ? 'text-needs-you' : 'text-danger'}`}><Icon name="warn" className="size-3" /><span className="@max-[22rem]/steps:sr-only">{flag === 'call-failed' ? t('chat-steps-call-failed', { count: 1 }) : t(flag === 'failed' ? 'chat-steps-failed' : 'chat-steps-needs-you')}</span></span>}
         </span>
         <span aria-hidden className="flex max-w-full gap-0.5" data-strip>
           {items.map((i) => <span key={i.line.id} className={`step-seg min-w-0.5 max-w-7 flex-1 ${COLOUR[stepColour(i.action, i.line.status)]}`} />)}

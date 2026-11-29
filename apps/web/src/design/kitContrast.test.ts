@@ -191,6 +191,15 @@ describe('tool step kind colours (ADR-0138)', () => {
     expect(uses('.step-kind-failed', '--step-fg')).toBe('danger');
     expect(uses('.step-icon', 'color')).toBe('step-fg');
   });
+  it('are not taken from a theme file that names them', () => {
+    for (const file of [
+      { 'agora-theme': 1, name: 'Kinds', scheme: 'dark', tokens: { 'kind-read': '#ff0000', 'kind-edit': '#ff0000' } },
+      { 'agora-theme': 2, name: 'Kinds', dark: { tokens: { 'kind-run': '#ff0000' } } },
+    ]) {
+      const p = parseTheme(file);
+      if (p.ok) expect(Object.keys(p.tokens).filter((k) => k.startsWith('kind-')), JSON.stringify(file)).toEqual([]);
+    }
+  });
   for (const theme of BUILT_IN) {
     it(`${theme.id}: every kind's icon reaches 3:1 on its own tint, and on every surface (the strip's segments)`, () => {
       const t = theme.tokens;
