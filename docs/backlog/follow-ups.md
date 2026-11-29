@@ -57,8 +57,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   to the names of the moment (re-made when they change) is the shape that would fit; build it only if people keep asking to drop the
   warning without Tailscale.
 - **Durable node handoff writes**: the node writes, syncs and prunes records while it holds the broker mutex. Measure worst-case contention before moving I/O out of the lock.
-- **Linked-worktree pinning and a rewritten `commondir`** (needs a proof): with git 2.53, refs (`HEAD`, `refs/heads/<wt>`) may still
-  resolve through a rewritten `commondir`; the test checks config and hooks only.
 - **Confinement on Linux, residuals of #1146:** a grant that leads below a closed path (anything inside the node's data folder) passes
   both checks (no no-follow walk like macOS's #545); where `/home` links into `/var` (Fedora Atomic), the default `/var` read grant holds
   the node's folder and every confined start is refused (needs a design: leave the home folder out of that grant).
