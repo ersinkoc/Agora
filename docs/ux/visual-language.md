@@ -65,10 +65,16 @@ Users see plain words; internal terms stay in code and docs (`glossary.md` lists
   (ADR-0059, ADR-0090 Amendment A), a lightning bolt with no words whose meaning is its tooltip and accessible name. It is never amber, so
   it cannot be read as "needs you" or as the quota chip (an amber warning sign that always shows its percentage); shape (bolt against
   triangle) and the words in the tooltip carry the difference too, never the colour alone.
+  A second exception, scoped to one card (ADR-0138): in a chat agent's log a **tool step** has a round icon tinted by its **kind**
+  (read and fetch blue, search violet, edit, delete and move amber, run green, think and other grey; a failed call red), and the strip
+  under its group's header has one segment per step in the same colour. These are the fixed `--kind-*` tokens (`tokens.css`, never a
+  theme colour, checked for 3:1 on every built-in surface and on their own tint); they name a kind, not a state, always sit beside the
+  step's verb and icon, and are used nowhere else, so outside that card amber still means only "needs you" and blue and green still
+  mean working and finished.
 - **State is color + shape + motion + text.** Never color alone (color-blind safe, WCAG 2.2 AA).
 - **Colour is a surface, never a stripe** (ADR-0102). State and identity show as soft tinted backgrounds, hairline borders, pills and
   avatars, never as a thick bar on one side of a card, row or tile. The only edge bars are content conventions: the diff's 2 px line bar
-  above, and a quote in a chat. A soft tint of a state colour is allowed as the background of the thing in that state.
+  above, the same bar on what a failed tool call printed in a chat log (ADR-0138), and a quote in a chat. A soft tint of a state colour is allowed as the background of the thing in that state.
 - **One meaning per colour** (ADR-0102). Amber means only "needs you" (plus the quota warning sign, with its triangle and percentage).
   Red is the one **danger** role (`--danger`, the fixed `--diff-removed`, never a theme colour): a failed agent, errors shown to the
   person, deleted files and lines, destructive actions (Forget, Remove, Delete, a destructive dialog's primary button) and acting without

@@ -5,7 +5,7 @@ import { parseHunks } from '../net/diff';
 import { blocks, inlines, type Block, type Inline } from '../net/markdown';
 import { titleSays, toolView, type ToolAction } from '../net/tool';
 import { actionOf, changedFiles, stepsSummary, type GroupFlag, type TranscriptItem } from '../net/transcript';
-import { callMs, currentStep, outputTail, planProgress, planSteps, stepTone, type StepStatus, type StepTone } from '../net/chatView';
+import { callMs, currentStep, foldReads, outputTail, pathParts, planProgress, planSteps, stepColour, type StepColour, type StepRow, type StepStatus } from '../net/chatView';
 import { preciseDuration } from '../net/time';
 import { useHighlightedCode } from '../highlight/useHighlight';
 import { Icon, type IconName } from './Icon';
@@ -160,7 +160,6 @@ function inlineTitle(title: string): Inline[] {
   return /^`[^`]+`$/.test(title) ? [{ kind: 'code', text: title.slice(1, -1) }] : inlines(title);
 }
 
-const TONE: Record<StepTone, string> = { edit: 'text-accent', run: 'text-working', plain: 'text-muted' };
 const CHEVRON = 'size-3 flex-none text-muted transition-transform motion-reduce:transition-none rtl:rotate-180 group-open:rotate-90!';
 
 // The lines of a change: a hunk bar, then each line with its number; added and deleted lines say so by glyph and bar as well as colour.
@@ -209,12 +208,12 @@ export function CallMark({ status }: { status: ShownStatus }) {
 
 // What a call printed: the last lines (the end of a run is what matters), the rest on request. Text from a tool: plain text.
 const OUTPUT_TAIL = 12;
-function OutputBlock({ text, cut }: { text: string; cut?: boolean }) {
+function OutputBlock({ text, cut, failed = false }: { text: string; cut?: boolean; failed?: boolean }) {
   const [full, setFull] = useState(false);
   const tail = useMemo(() => outputTail(text, full ? Number.MAX_SAFE_INTEGER : OUTPUT_TAIL), [text, full]);
   return (
-    <div data-output>
-      <pre dir="ltr" className="m-0 max-h-60 overflow-auto font-mono text-xs leading-5 break-all whitespace-pre-wrap text-muted">{visible(tail.text)}</pre>
+    <div data-output={failed ? 'failed' : ''}>
+      <pre dir="ltr" className={`m-0 max-h-60 overflow-auto font-mono text-xs leading-5 break-all whitespace-pre-wrap ${failed ? 'text-danger' : 'text-muted'}`}>{visible(tail.text)}</pre>
       {tail.hidden > 0 && <button type="button" className="mt-1 text-xs text-muted underline underline-offset-2 hover:text-ink pointer-coarse:min-h-11" onClick={() => setFull(true)}>{t('chat-diff-show-all', { count: tail.hidden + OUTPUT_TAIL })}</button>}
       {cut && <p className="m-0 mt-1 text-xs text-muted">{t('tool-output-cut')}</p>}
     </div>
@@ -232,67 +231,155 @@ function PlaceChips({ places, skip }: { places: readonly { path: string; line: n
   </>;
 }
 
-// One thing the agent did: an icon tile, a sentence, the file or command it was about as a chip, and the full input folded underneath.
-// An edit that has its diff shows the change inside the row. With the node's data (ADR-0090) the row also has the call's status mark,
-// how long it took, the files it touched and, folded, what it printed.
+// ADR-0138: a step's colour as the class that sets it (the icon, the strip's segment): its kind's, or the red when its call failed.
+const COLOUR: Record<StepColour, string> = { read: 'step-kind-read', search: 'step-kind-search', edit: 'step-kind-edit', run: 'step-kind-run', failed: 'step-kind-failed', plain: 'step-kind-plain' };
+// The kinds whose subject is a file: shown as a dim folder and a whole, bold file name (the folder gives way first on a narrow row).
+const ON_FILES: ReadonlySet<ToolAction> = new Set(['read', 'edit', 'delete', 'move']);
+// The kinds that have a verb of their own for a title that only names the subject ("Read store.ts", "Ran npm test").
+const VERBS: ReadonlySet<ToolAction> = new Set(['read', 'edit', 'run', 'search', 'fetch', 'delete', 'move']);
+
+function PathText({ path }: { path: string }) {
+  const { dir, base } = pathParts(path);
+  return (
+    <span dir="ltr" title={visible(path)} className="flex min-w-[min(4.5rem,100%)] font-mono text-xs" data-path>
+      {dir && <span className="min-w-0 shrink-[100] truncate text-muted">{visible(dir)}</span>}
+      <span className="min-w-0 truncate font-semibold text-ink">{visible(base)}</span>
+    </span>
+  );
+}
+const SubjectText = ({ action, subject }: { action: ToolAction; subject: string }) => (ON_FILES.has(action)
+  ? <PathText path={subject} />
+  : <code dir="ltr" className="min-w-0 truncate font-mono text-xs text-muted">{visible(subject)}</code>);
+
+// Whether the agent's title says no more than its verb and the subject ("Read src/a.rs", "`npm test`"): then the row says it in the
+// window's own words, the verb and the subject. A title that says more is shown as the agent wrote it.
+function onlyNamesSubject(title: string, subject: string): boolean {
+  if (!subject) return false;
+  if (!title) return true;
+  if (!titleSays(title, subject)) return false;
+  const base = subject.split(/[\\/]/).pop() ?? '';
+  const rest = title.replace(subject, '').replace(base, '').replace(/`/g, '').trim();
+  return !/\s/.test(rest);
+}
+
+const StepIcon = ({ colour, action }: { colour: StepColour; action: ToolAction }) => (
+  <span aria-hidden className={`step-icon relative z-[1] ${COLOUR[colour]}`}><Icon name={ICONS[action]} className="size-3" /></span>
+);
+const ROW = 'flex min-h-9 pointer-coarse:min-h-11 min-w-0 items-center gap-2.5 px-3 py-1 text-[0.8125rem]';
+// What sits under a row, past the timeline: an edit's change, a failed call's output, the folded input.
+const UNDER = 'ms-11 me-3 mb-1.5 overflow-hidden rounded-s';
+
+// One thing the agent did (ADR-0138): a round icon in its kind's colour on the group's timeline, the verb and the file or command (or the
+// agent's own title when it says more), and the full input folded underneath. An edit that has its diff shows the change under its row.
+// With the node's data (ADR-0090) the row also has the call's status mark, how long it took, the files it touched and, folded, what it
+// printed; what a failed call printed is shown open under its row, on the red tint, whenever the call fails.
 const ToolStep = memo(function ToolStep({ line, diff, ended = false }: { line: ChatLine; diff?: ChatLine; ended?: boolean }) {
   const v = useMemo(() => toolView(line.text), [line.text]);
   const d = useMemo(() => (diff ? parseHunks(diff.text) : undefined), [diff]);
   const action = actionOf(line, v.action);
   const took = callMs(line);
-  const showsSubject = v.subject && !titleSays(v.title, v.subject);
   // A command that is running shows its output from the start (read once; afterwards the fold is the reader's).
   const [runOpen] = useState(() => line.status === 'in_progress' && !ended && !!line.output);
   const status = line.status && shownStatus(line.status, ended);
+  const failedOutput = line.status === 'failed' && !!line.output;
+  const plain = !v.raw && onlyNamesSubject(v.title, v.subject);
+  const showsSubject = v.subject && !titleSays(v.title, v.subject);
+  const title = v.title ? <Inlines parts={inlineTitle(visible(v.title))} /> : t(`tool-${action}`);
   const heading = v.raw
     ? <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted">{visible(v.raw)}</span>
-    : <>
-      <span className="isolate min-w-0 shrink-0 font-medium text-ink">{v.title ? <Inlines parts={inlineTitle(visible(v.title))} /> : t(`tool-${action}`)}</span>
-      {showsSubject && <code dir="ltr" className="min-w-0 truncate rounded-xs border border-line bg-surface-2 px-2 py-0.5 font-mono text-xs text-muted">{visible(v.subject)}</code>}
-      {line.locations && <PlaceChips places={line.locations} skip={showsSubject ? v.subject : undefined} />}
-    </>;
-  const row = 'flex min-h-9 pointer-coarse:min-h-11 min-w-0 items-center gap-2.5 px-3 py-1.5 text-[0.8125rem]';
-  const icon = <span aria-hidden className={`grid size-5.5 flex-none place-items-center rounded-xs border border-line bg-surface-2 ${TONE[stepTone(action)]}`}><Icon name={ICONS[action]} className="size-3.5" /></span>;
+    : plain
+      ? <>
+        <span className="flex-none font-semibold text-ink">{VERBS.has(action) ? t(`tool-did-${action}`) : title}</span>
+        <SubjectText action={action} subject={v.subject} />
+        {line.locations && <PlaceChips places={line.locations} skip={v.subject} />}
+      </>
+      : <>
+        <span className="isolate min-w-0 shrink-0 font-semibold text-ink">{title}</span>
+        {showsSubject && <SubjectText action={action} subject={v.subject} />}
+        {line.locations && <PlaceChips places={line.locations} skip={showsSubject ? v.subject : undefined} />}
+      </>;
+  const icon = <StepIcon colour={stepColour(action, line.status)} action={action} />;
   const tail = <>
     {took !== undefined && <span className="flex-none text-xs text-muted tabular-nums" data-took>{preciseDuration(took)}</span>}
     {status && <CallMark status={status} />}
   </>;
-  if (v.details.length === 0 && !v.raw && !d && !line.output) return <div className={row} title={fullStamp(line.atMs)} data-status={status}>{icon}{heading}<span className="flex-1" />{tail}</div>;
+  const failedBox = failedOutput && line.output !== undefined
+    ? <div className={`${UNDER} tool-output-failed px-3 py-2`}><OutputBlock text={line.output} cut={line.outputCut} failed /></div>
+    : null;
+  if (v.details.length === 0 && !v.raw && !d && !(line.output && !failedOutput)) {
+    return <li className="min-w-0" data-status={status}><div className={ROW} title={fullStamp(line.atMs)}>{icon}{heading}<span className="flex-1" />{tail}</div>{failedBox}</li>;
+  }
+  // One element per call carries its status (the row, or its fold): the chat's own checks count calls that way.
   return (
-    <details className="group" open={(d && d.lines.length <= 24) || runOpen ? true : undefined} data-diff-path={diff?.path} data-status={status}>
-      <summary className={`${row} cursor-pointer list-none hover:bg-surface-2 [&::-webkit-details-marker]:hidden`} title={fullStamp(line.atMs)}>
-        {icon}{heading}
-        <span className="flex-1" />
-        {d && <Counts added={d.added} removed={d.removed} />}
-        {tail}
-        <Icon name="chevron" className={CHEVRON} />
-      </summary>
-      {d && diff ? <div className="border-t border-line"><DiffLines lines={d.lines} fallback={diff.text} /></div> : (
-        <div className="border-t border-line bg-surface-0 px-3.5 py-2">
-          {v.raw ? <pre dir="ltr" className="m-0 max-h-60 overflow-auto font-mono text-xs break-all whitespace-pre-wrap">{visible(v.raw)}</pre> : <>
-            {action === 'run' && v.subject && <pre dir="ltr" className="m-0 mb-2 max-h-52 overflow-auto font-mono text-xs leading-6 break-all whitespace-pre-wrap text-muted"><span aria-hidden className="select-none">$ </span>{visible(v.subject)}</pre>}
-            {line.output && <div className={v.details.length ? 'mb-2 border-b border-line pb-2' : ''}><OutputBlock text={line.output} cut={line.outputCut} /></div>}
-            <dl dir="ltr" className="m-0 grid max-h-72 grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 overflow-auto font-mono text-xs">
-              {v.details.map(([k, val], i) => <div key={i} className="contents">
-                <dt className="text-muted">{visible(k)}</dt>
-                <dd className="m-0 break-words whitespace-pre-wrap">{visible(val)}</dd>
-              </div>)}
-            </dl>
-          </>}
-        </div>
-      )}
-    </details>
+    <li className="min-w-0">
+      <details className="group" open={(d && d.lines.length <= 24) || runOpen ? true : undefined} data-diff-path={diff?.path} data-status={status}>
+        <summary className={`${ROW} cursor-pointer list-none rounded-s hover:bg-surface-2 [&::-webkit-details-marker]:hidden`} title={fullStamp(line.atMs)}>
+          {icon}{heading}
+          <span className="flex-1" />
+          {d && <Counts added={d.added} removed={d.removed} />}
+          {tail}
+          <Icon name="chevron" className={CHEVRON} />
+        </summary>
+        {d && diff ? <div className={`${UNDER} border border-line`}><DiffLines lines={d.lines} fallback={diff.text} /></div> : (
+          <div className={`${UNDER} border border-line bg-surface-0 px-3 py-2`}>
+            {v.raw ? <pre dir="ltr" className="m-0 max-h-60 overflow-auto font-mono text-xs break-all whitespace-pre-wrap">{visible(v.raw)}</pre> : <>
+              {action === 'run' && v.subject && <pre dir="ltr" className="m-0 mb-2 max-h-52 overflow-auto font-mono text-xs leading-6 break-all whitespace-pre-wrap text-muted"><span aria-hidden className="select-none">$ </span>{visible(v.subject)}</pre>}
+              {line.output && !failedOutput && <div className={v.details.length ? 'mb-2 border-b border-line pb-2' : ''}><OutputBlock text={line.output} cut={line.outputCut} /></div>}
+              <dl dir="ltr" className="m-0 grid max-h-72 grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 overflow-auto font-mono text-xs">
+                {v.details.map(([k, val], i) => <div key={i} className="contents">
+                  <dt className="text-muted">{visible(k)}</dt>
+                  <dd className="m-0 break-words whitespace-pre-wrap">{visible(val)}</dd>
+                </div>)}
+              </dl>
+            </>}
+          </div>
+        )}
+      </details>
+      {failedBox}
+    </li>
   );
 });
 
-// Tool calls in a row are one bordered group, with a header that says how many steps and, when the entries carry times, how long they took;
-// then what kinds. `open` is only where a group starts (the newest when it appears): afterwards the reader owns the fold, so a newer
-// group arriving never folds one under them. The data has no status per call, so a flag is the agent's own state (it waits on you, or
-// ended with an error) on its newest group: a group that was flagged opens and stays open, and is never hidden in a fold meanwhile.
+type StepItem = { line: ChatLine; action: ToolAction; diff?: ChatLine; subject: string };
+// ADR-0138: reads in a row that finished are one row, "Read 3 files" with a chip per file; opened, each read is its own row again (its
+// input, its time and mark). A read that failed, runs or waits is never folded in (`foldReads`).
+const SHOWN_READS = 3;
+const ReadsRow = memo(function ReadsRow({ items, ended }: { items: StepItem[]; ended: boolean }) {
+  const took = items.reduce<number | undefined>((n, i) => { const ms = callMs(i.line); return ms === undefined ? n : (n ?? 0) + ms; }, undefined);
+  const done = items.every((i) => i.line.status === 'completed');
+  const names = items.map((i) => i.subject).filter((n) => n);
+  return (
+    <li className="min-w-0" data-reads={items.length}>
+      <details className="group/reads">
+        <summary className={`${ROW} cursor-pointer list-none rounded-s hover:bg-surface-2 [&::-webkit-details-marker]:hidden`}>
+          <StepIcon colour="read" action="read" />
+          <span className="flex-none font-semibold text-ink">{t('chat-act-read', { count: items.length })}</span>
+          <span className="flex min-w-0 gap-1.5 overflow-hidden max-md:hidden">
+            {names.slice(0, SHOWN_READS).map((n, i) => <code key={i} dir="ltr" title={visible(n)} data-place className="min-w-0 max-w-40 truncate rounded-xs border border-line bg-surface-2 px-2 py-0.5 font-mono text-xs text-muted">{visible(pathParts(n).base)}</code>)}
+            {names.length > SHOWN_READS && <span className="flex-none self-center text-xs text-muted">+{names.length - SHOWN_READS}</span>}
+          </span>
+          <span className="flex-1" />
+          {took !== undefined && <span className="flex-none text-xs text-muted tabular-nums" data-took>{preciseDuration(took)}</span>}
+          {done && <CallMark status="completed" />}
+          <Icon name="chevron" className="size-3 flex-none text-muted transition-transform motion-reduce:transition-none rtl:rotate-180 group-open/reads:rotate-90!" />
+        </summary>
+        <ol className="m-0 ms-8 list-none p-0">{items.map((i) => <ToolStep key={i.line.id} line={i.line} diff={i.diff} ended={ended} />)}</ol>
+      </details>
+    </li>
+  );
+}, (a, b) => a.ended === b.ended && a.items.length === b.items.length && a.items.every((x, i) => x.line === b.items[i]?.line && x.diff === b.items[i]?.diff));
+
+// Tool calls in a row are one card (ADR-0138): a header that says how many steps and, when the entries carry times, how long they took, a
+// red pill when calls failed, then what kinds; under it a strip with one segment per step in its colour; then the steps on a timeline.
+// `open` is only where a group starts (the newest when it appears): afterwards the reader owns the fold, so a newer group arriving never
+// folds one under them. A flag is the agent's own state (it waits on you, or ended with an error) on its newest group: a group that was
+// flagged opens and stays open, and is never hidden in a fold meanwhile.
 const SHOWN_KINDS = 3;
 // `ended` (#908): the turn of this group is over, so a call in it that still says it runs is drawn stopped and nothing spins.
 export const ToolSteps = memo(function ToolSteps({ lines, running = false, ended = false, flag, open = false, diffs }: { lines: ChatLine[]; running?: boolean; ended?: boolean; flag?: GroupFlag; open?: boolean; diffs?: ReadonlyMap<number, ChatLine> }) {
   const sum = useMemo(() => stepsSummary(lines), [lines]);
+  const items = useMemo(() => lines.map((l): StepItem => { const v = toolView(l.text); return { line: l, action: actionOf(l, v.action), diff: diffs?.get(l.id), subject: v.subject }; }), [lines, diffs]);
+  const rows = useMemo(() => foldReads(items), [items]);
   // With the node's per-call status (ADR-0090) the spinner follows the calls themselves; without it, the agent's own state.
   const rich = lines.some((l) => l.status !== undefined);
   const spinning = rich ? !ended && lines.some((l) => l.status === 'in_progress') : running;
@@ -303,24 +390,32 @@ export const ToolSteps = memo(function ToolSteps({ lines, running = false, ended
   const [start] = useState(open);
   const [flagged, setFlagged] = useState(!!flag);
   if (flag && !flagged) setFlagged(true);
+  const row = (r: StepRow<StepItem>) => (r.kind === 'reads'
+    ? <ReadsRow key={`r${r.items[0]?.line.id}`} items={r.items} ended={ended} />
+    : <ToolStep key={r.item.line.id} line={r.item.line} diff={r.item.diff} ended={ended} />);
   return (
-    <details open={start || flagged || flag ? true : undefined} className={`group max-w-3xl overflow-hidden rounded-m border bg-surface-1 ${flag === 'needs-you' ? 'border-needs-you/70' : flag ? 'border-danger/70' : 'border-line'}`} data-steps={sum.total} data-flag={flag}>
-      <summary className="flex min-h-9 pointer-coarse:min-h-11 min-w-0 cursor-pointer list-none items-center gap-2 bg-surface-2 px-3 py-1.5 text-xs text-muted hover:text-ink [&::-webkit-details-marker]:hidden" aria-label={`${t('chat-steps-open')}: ${t('chat-steps-count', { count: sum.total })}`}>
-        {spinning && !flag
-          ? <span role="img" aria-label={t('chat-working')} className="size-3.5 flex-none animate-spin rounded-full border-2 border-line border-t-working motion-reduce:animate-none" />
-          : <Icon name="board" className="size-3.5 flex-none" />}
-        <span className="flex-none font-medium text-ink">{t('chat-steps-count', { count: sum.total })}{sum.spanMs ? ` · ${preciseDuration(sum.spanMs)}` : ''}</span>
-        <span className="min-w-0 flex-1 truncate max-md:hidden">{kinds.join(' · ')}{more > 0 ? ` · +${more}` : ''}{sum.last ? ` — ${visible(sum.last)}` : ''}</span>
-        <span className="flex-1 md:hidden" />
-        {flag && <span className={`flex flex-none items-center gap-1 text-xs font-medium ${flag === 'needs-you' ? 'text-needs-you' : 'text-danger'}`}><Icon name="warn" className="size-3" />{flag === 'call-failed' ? t('chat-steps-call-failed', { count: failed }) : t(flag === 'failed' ? 'chat-steps-failed' : 'chat-steps-needs-you')}</span>}
-        <Icon name="chevron" className={CHEVRON} />
+    <details open={start || flagged || flag ? true : undefined} className={`group/steps max-w-3xl overflow-hidden rounded-m border bg-surface-1 ${flag === 'needs-you' ? 'border-needs-you/70' : flag ? 'border-danger/70' : 'border-line'}`} data-steps={sum.total} data-flag={flag}>
+      <summary className="grid min-w-0 pointer-coarse:min-h-11 cursor-pointer list-none content-center gap-1.5 px-3 pt-2 pb-1.5 text-xs text-muted hover:text-ink group-open/steps:border-b group-open/steps:border-line [&::-webkit-details-marker]:hidden" aria-label={`${t('chat-steps-open')}: ${t('chat-steps-count', { count: sum.total })}`}>
+        <span className="flex min-h-5 pointer-coarse:min-h-8 min-w-0 items-center gap-2">
+          <Icon name="chevron" className="size-3 flex-none text-muted transition-transform motion-reduce:transition-none rtl:rotate-180 group-open/steps:rotate-90!" />
+          <span className="flex-none text-ink">{t('chat-steps-count', { count: sum.total })}{sum.spanMs ? ` · ${preciseDuration(sum.spanMs)}` : ''}</span>
+          {spinning && !flag && <span role="img" aria-label={t('chat-working')} className="size-3.5 flex-none animate-spin rounded-full border-2 border-line border-t-working motion-reduce:animate-none" />}
+          {failed > 0 && <span className="inline-flex h-5 flex-none items-center gap-1 rounded-full border border-(--line-danger) bg-tint-danger px-2 font-medium text-danger" data-failed-pill><Icon name="close" className="size-3" />{t('chat-steps-failed-pill', { count: failed })}</span>}
+          <span className="min-w-0 flex-1 truncate">{kinds.join(' · ')}{more > 0 ? ` · +${more}` : ''}{sum.last ? <span className="max-md:hidden">{` — ${visible(sum.last)}`}</span> : null}</span>
+          {/* A failed call is said by the pill; the words stay for the agent's own state, and for a failed group whose calls carry no status. */}
+          {flag && (flag !== 'call-failed' || failed === 0) && <span className={`flex flex-none items-center gap-1 text-xs font-medium ${flag === 'needs-you' ? 'text-needs-you' : 'text-danger'}`}><Icon name="warn" className="size-3" />{flag === 'call-failed' ? t('chat-steps-call-failed', { count: 1 }) : t(flag === 'failed' ? 'chat-steps-failed' : 'chat-steps-needs-you')}</span>}
+        </span>
+        <span aria-hidden className="flex max-w-full gap-0.5" data-strip>
+          {items.map((i) => <span key={i.line.id} className={`step-seg min-w-0.5 max-w-7 flex-1 ${COLOUR[stepColour(i.action, i.line.status)]}`} />)}
+        </span>
       </summary>
-      <div className="grid grid-cols-1 divide-y divide-line border-t border-line">
-        {lines.map((l) => <ToolStep key={l.id} line={l} diff={diffs?.get(l.id)} ended={ended} />)}
-      </div>
+      <ol className="relative m-0 grid list-none grid-cols-1 p-0 py-1 before:absolute before:start-[1.4375rem] before:top-4 before:bottom-4 before:w-px before:bg-line-strong">
+        {rows.map(row)}
+      </ol>
     </details>
   );
-  // An entry that changed in place is a new object under the same id (ADR-0090): compare the lines themselves, not only how many.
+  // An entry that changed in place is a new object under the same id (ADR-0090): compare the lines themselves, not only how many, and an
+  // edit's diff per line (audit F256): a diff updated in place draws again.
 }, (a, b) => a.running === b.running && a.ended === b.ended && a.flag === b.flag && a.lines.length === b.lines.length && a.lines.every((l, i) => l === b.lines[i] && a.diffs?.get(l.id) === b.diffs?.get(l.id)) && (a.diffs?.size ?? 0) === (b.diffs?.size ?? 0));
 
 // A file the agent changed that no step claimed: a card with its name and how much changed, the lines numbered and coloured; a long

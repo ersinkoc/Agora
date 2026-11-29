@@ -222,9 +222,10 @@ describe('no bar on one side (the stylesheet and the components)', () => {
     }
     expect(rule(".ide-row[aria-current='true']")).toContain('var(--tint-accent)');
     expect(rule('.fm-row:focus-visible')).toContain('inset 0 0 0 2px var(--accent)'); // a ring on all four sides
-    // The only edge bars left are content conventions: the diff's 2 px line bar (visual-language.md §2).
+    // The only edge bars left are content conventions: the diff's 2 px line bar (visual-language.md §2) and the same bar on a failed tool
+    // call's output in a chat log (ADR-0138 decision 3).
     const sideBars = css.split('\n').filter((l) => /inset\s+-?[1-9]\d*(\.\d+)?px\s+0\s+0/.test(l));
-    expect(sideBars.every((l) => l.includes('.diff-bar-'))).toBe(true);
+    expect(sideBars.every((l) => l.includes('.diff-bar-') || l.trimStart().startsWith('.tool-output-failed {'))).toBe(true);
   });
 
   it('has no inset start bar in any component', () => {

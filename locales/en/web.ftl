@@ -2079,6 +2079,16 @@ tool-status-failed = Failed
 tool-status-stopped = Stopped
 tool-output-cut = The output was shortened.
 chat-thinking = Thinking…
+# ADR-0138: a step's verb when the agent's own title only names the file or command ("Read store.ts", "Ran npm test").
+tool-did-read = Read
+tool-did-edit = Edited
+tool-did-run = Ran
+tool-did-search = Searched
+tool-did-fetch = Fetched
+tool-did-delete = Deleted
+tool-did-move = Moved
+# ADR-0138: the pill in a step group's header when calls in it failed.
+chat-steps-failed-pill = { $count } failed
 chat-steps-call-failed = { $count ->
     [one] A step failed
    *[other] { $count } steps failed

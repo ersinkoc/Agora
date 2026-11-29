@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatLine } from './chat';
-import { asksUnderHeader, atOf, groupTurns, initial, pairDiffs, planProgress, stepTone } from './chatView';
+import { asksUnderHeader, atOf, foldReads, groupTurns, initial, pairDiffs, pathParts, planProgress, stepColour } from './chatView';
 import { transcript } from './transcript';
 import { preciseDuration } from './time';
 
@@ -28,13 +28,45 @@ describe('turns', () => {
   });
 });
 
-describe('step tone', () => {
-  it('tints edits and commands and leaves the rest quiet', () => {
-    expect(stepTone('edit')).toBe('edit');
-    expect(stepTone('run')).toBe('run');
-    expect(stepTone('read')).toBe('plain');
-    expect(stepTone('search')).toBe('plain');
-    expect(stepTone('other')).toBe('plain');
+describe('step colour (ADR-0138)', () => {
+  it('names the kind: reads and fetches blue, searches violet, changes amber, commands green, the rest grey', () => {
+    expect(['read', 'fetch', 'search', 'edit', 'delete', 'move', 'run', 'think', 'other'].map((a) => stepColour(a as Parameters<typeof stepColour>[0])))
+      .toEqual(['read', 'read', 'search', 'edit', 'edit', 'edit', 'run', 'plain', 'plain']);
+  });
+  it("is the red for a call that failed, whatever its kind, and the kind's for every other status", () => {
+    expect(stepColour('read', 'failed')).toBe('failed');
+    expect(stepColour('think', 'failed')).toBe('failed');
+    expect(stepColour('run', 'in_progress')).toBe('run');
+    expect(stepColour('edit', 'completed')).toBe('edit');
+  });
+});
+
+describe('folded reads (ADR-0138)', () => {
+  type S = { id: number; action: 'read' | 'edit' | 'run'; line: { status?: 'completed' | 'failed' | 'in_progress' | 'pending' }; diff?: unknown };
+  const s = (id: number, action: S['action'], status?: S['line']['status'], diff?: unknown): S => ({ id, action, line: { status }, diff });
+  const shape = (items: S[]) => foldReads(items).map((r) => (r.kind === 'one' ? r.item.id : r.items.map((i) => i.id)));
+  it('folds two or more finished reads in a row, keeps a single read and everything else as it is', () => {
+    expect(shape([s(1, 'read', 'completed'), s(2, 'read', 'completed'), s(3, 'read', 'completed'), s(4, 'edit', 'completed'), s(5, 'read', 'completed'), s(6, 'run')])).toEqual([[1, 2, 3], 4, 5, 6]);
+  });
+  it('folds reads from a node that sends no status', () => {
+    expect(shape([s(1, 'read'), s(2, 'read')])).toEqual([[1, 2]]);
+  });
+  it('never hides a read that failed, runs, waits or carries a diff: it breaks the run and keeps its row', () => {
+    expect(shape([s(1, 'read', 'completed'), s(2, 'read', 'failed'), s(3, 'read', 'completed')])).toEqual([1, 2, 3]);
+    expect(shape([s(1, 'read', 'completed'), s(2, 'read', 'completed'), s(3, 'read', 'in_progress'), s(4, 'read', 'pending')])).toEqual([[1, 2], 3, 4]);
+    expect(shape([s(1, 'read', 'completed'), s(2, 'read', 'completed', {}), s(3, 'read', 'completed')])).toEqual([1, 2, 3]);
+  });
+  it('keeps the calls in order and loses none', () => {
+    const items = [s(1, 'read'), s(2, 'read'), s(3, 'run'), s(4, 'read'), s(5, 'read'), s(6, 'read', 'failed')];
+    expect(foldReads(items).flatMap((r) => (r.kind === 'one' ? [r.item] : r.items))).toEqual(items);
+  });
+});
+
+describe('path parts', () => {
+  it('splits a folder from a file name on either slash', () => {
+    expect(pathParts('packages/core/src/store.ts')).toEqual({ dir: 'packages/core/src/', base: 'store.ts' });
+    expect(pathParts('C:\\work\\a.rs')).toEqual({ dir: 'C:\\work\\', base: 'a.rs' });
+    expect(pathParts('README.md')).toEqual({ dir: '', base: 'README.md' });
   });
 });
 

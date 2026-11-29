@@ -5,7 +5,10 @@
    `--agent-*` are the colours an agent is told apart by (its avatar, its name: "claude · amber"), assigned, never a state, darker in Light so
    they stay visible on a white surface (at least 3:1, a test checks it).
    A theme (docs/ux/themes.md) sets these same variables on the page; the values here are the Dark and Light themes, shown until
-   the script has applied the chosen one (src/themes/tokens.ts holds the same values; a test keeps them equal). */
+   the script has applied the chosen one (src/themes/tokens.ts holds the same values; a test keeps them equal).
+   `--kind-*` are the colours of a tool step's kind in a chat log (ADR-0138): read, search, edit, run. They name a kind, not a state, and
+   are used only on a step's icon and the strip of its group; fixed per scheme like the red (a theme cannot set them; themes/tints.ts
+   holds the same values and the kit's contrast test checks them on every built-in theme). */
 :root {
   --font-ui: 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
@@ -51,6 +54,10 @@
   --state-unknown: #8f8f9b;
   --diff-removed: #f87171;
   --on-danger: #0b0b14;
+  --kind-read: #60a5fa;
+  --kind-search: #a78bfa;
+  --kind-edit: #f5a524;
+  --kind-run: #4ade80;
   --agent-amber: #ffb454;
   --agent-teal: #4fd1c5;
   --agent-violet: #a78bfa;
@@ -78,6 +85,10 @@
   --state-unknown: #6a6a76;
   --diff-removed: #a82117;
   --on-danger: #ffffff;
+  --kind-read: #175fb5;
+  --kind-search: #6d28d9;
+  --kind-edit: #9a5200;
+  --kind-run: #146c36;
   --agent-amber: #b45309;
   --agent-teal: #0f766e;
   --agent-violet: #6d28d9;
@@ -106,7 +117,11 @@
     --state-idle: #5b5b68;
     --state-unknown: #6a6a76;
     --diff-removed: #a82117;
-  --on-danger: #ffffff;
+    --on-danger: #ffffff;
+    --kind-read: #175fb5;
+    --kind-search: #6d28d9;
+    --kind-edit: #9a5200;
+    --kind-run: #146c36;
     --agent-amber: #b45309;
     --agent-teal: #0f766e;
     --agent-violet: #6d28d9;

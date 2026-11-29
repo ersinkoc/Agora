@@ -89,7 +89,10 @@ describe('a tool call with the node\'s data', () => {
   it('opens a group with a failed call, folded or not, and says so; a spinner follows the calls themselves', () => {
     const html = renderToStaticMarkup(<ToolSteps lines={[call(1, { status: 'failed' })]} flag="call-failed" />);
     expect(html).toMatch(/<details[^>]*\sopen/);
-    expect(html).toContain('A step failed');
+    // ADR-0138: the header says it with a red pill that counts the failed calls.
+    expect(html).toMatch(/data-failed-pill[^>]*>.*1 failed/);
+    // A failed group whose calls carry no status (an older node) still says it in words.
+    expect(renderToStaticMarkup(<ToolSteps lines={[call(1, {})]} flag="call-failed" />)).toContain('A step failed');
     expect(renderToStaticMarkup(<ToolSteps lines={[call(1, { status: 'completed' })]} running />)).not.toContain('animate-spin'); // the agent works, but no call does
     expect(renderToStaticMarkup(<ToolSteps lines={[call(1, { status: 'in_progress' })]} />)).toContain('animate-spin');
   });

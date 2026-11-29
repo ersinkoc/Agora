@@ -9,6 +9,14 @@ export const TINT_STRENGTH: Readonly<Record<Scheme, number>> = { dark: 0.14, lig
 export const DANGER: Readonly<Record<Scheme, string>> = { dark: '#f87171', light: '#a82117' };
 // The label and thumb on the red (`--on-danger` of tokens.css): fixed beside it, never the theme's on-accent.
 export const ON_DANGER: Readonly<Record<Scheme, string>> = { dark: '#0b0b14', light: '#ffffff' };
+// The colours of a tool step's kind in a chat log (`--kind-*` of tokens.css, ADR-0138): fixed like the red, never a theme colour, used only
+// on a step's icon and its group's strip. Each icon sits on its own soft tint (`--tint`) with a hairline (`--line`), as a role's does.
+export const STEP_KINDS = ['read', 'search', 'edit', 'run'] as const;
+export type StepKindColour = (typeof STEP_KINDS)[number];
+export const KIND: Readonly<Record<Scheme, Readonly<Record<StepKindColour, string>>>> = {
+  dark: { read: '#60a5fa', search: '#a78bfa', edit: '#f5a524', run: '#4ade80' },
+  light: { read: '#175fb5', search: '#6d28d9', edit: '#9a5200', run: '#146c36' },
+};
 // How much of a colour app.css mixes into the panels for an agent's badge (`.kit-avatar`), a role's icon chip (`.kit-chip`), and how
 // much text into them for a chosen option (`--surface-raised`).
 export const AVATAR_STRENGTH = 0.22;

@@ -1,5 +1,5 @@
 import type { TranscriptItem } from './transcript';
-import type { ChatLine } from './chat';
+import type { CallStatus, ChatLine } from './chat';
 import { toolView, type ToolAction } from './tool';
 
 // How a conversation is laid out on screen, as data: which items form one agent turn, how a tool step is toned, how far a plan is.
@@ -32,10 +32,47 @@ export function groupTurns(items: readonly TranscriptItem[]): Row[] {
   return out;
 }
 
-/** The tint of a step's icon: a change takes the accent, a command the "needs you" colour (it acts on the machine), the rest stay quiet. */
-export type StepTone = 'edit' | 'run' | 'plain';
-export function stepTone(action: ToolAction): StepTone {
-  return action === 'edit' || action === 'delete' || action === 'move' ? 'edit' : action === 'run' ? 'run' : 'plain';
+/** ADR-0138: the colour a tool step is drawn in (its round icon and its segment of the group's strip): its kind's, or the red when the
+ * call failed. Reading and fetching share blue, every change to files amber, a command green, a search violet; thinking and calls of no
+ * known kind stay grey. The colour names the kind; the verb and the icon beside it say the same in words and shape. */
+export type StepColour = 'read' | 'search' | 'edit' | 'run' | 'failed' | 'plain';
+export function stepColour(action: ToolAction, status?: CallStatus): StepColour {
+  if (status === 'failed') return 'failed';
+  switch (action) {
+    case 'read': case 'fetch': return 'read';
+    case 'search': return 'search';
+    case 'edit': case 'delete': case 'move': return 'edit';
+    case 'run': return 'run';
+    default: return 'plain';
+  }
+}
+
+/** One row of a step group: a call of its own, or consecutive reads folded into one row ("Read 3 files"). */
+export type StepRow<T> = { kind: 'one'; item: T } | { kind: 'reads'; items: T[] };
+/** ADR-0138: two or more reads in a row that finished (or whose node sends no status) are one row; each stays reachable inside it. A read
+ * that failed, still runs, waits, or carries a diff breaks the run and keeps its own row, so a red or waiting step is never hidden. */
+export function foldReads<T extends { action: ToolAction; line: Pick<ChatLine, 'status'>; diff?: unknown }>(items: readonly T[]): StepRow<T>[] {
+  const out: StepRow<T>[] = [];
+  let run: T[] = [];
+  const flush = () => {
+    if (run.length >= 2) out.push({ kind: 'reads', items: run });
+    else for (const item of run) out.push({ kind: 'one', item });
+    run = [];
+  };
+  for (const item of items) {
+    const folds = item.action === 'read' && (item.line.status === undefined || item.line.status === 'completed') && !item.diff;
+    if (folds) { run.push(item); continue; }
+    flush();
+    out.push({ kind: 'one', item });
+  }
+  flush();
+  return out;
+}
+
+/** A path as a folder and a file name (either slash), so a row can dim the one and keep the other whole. */
+export function pathParts(path: string): { dir: string; base: string } {
+  const cut = path.replace(/\\/g, '/').lastIndexOf('/');
+  return cut < 0 ? { dir: '', base: path } : { dir: path.slice(0, cut + 1), base: path.slice(cut + 1) };
 }
 
 /** How long a call took, in ms, once the node has measured both ends (ADR-0090); undefined while it runs or when the node did not say. */

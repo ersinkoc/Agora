@@ -1976,6 +1976,16 @@ tool-status-failed = Başarısız
 tool-status-stopped = Durduruldu
 tool-output-cut = Çıktı kısaltıldı.
 chat-thinking = Düşünüyor…
+# ADR-0138: ajanın başlığı yalnızca dosyayı ya da komutu söylediğinde adımın fiili ("store.ts okundu", "npm test çalıştırıldı").
+tool-did-read = Okundu
+tool-did-edit = Düzenlendi
+tool-did-run = Çalıştırıldı
+tool-did-search = Arandı
+tool-did-fetch = Getirildi
+tool-did-delete = Silindi
+tool-did-move = Taşındı
+# ADR-0138: adım grubunun başlığında, içindeki çağrılardan biri başarısız olduğunda görünen etiket.
+chat-steps-failed-pill = { $count } başarısız
 chat-steps-call-failed = { $count ->
     [one] Bir adım başarısız oldu
    *[other] { $count } adım başarısız oldu

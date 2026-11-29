@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
-  AVATAR_STRENGTH, CHIP_STRENGTH, DANGER, INDICATORS as EDITOR_INDICATORS, ON_DANGER as EDITOR_ON_DANGER, RAISED_STRENGTH, ROLE_KIT_COLOUR, TINT_ROLES, TINT_STRENGTH,
+  AVATAR_STRENGTH, CHIP_STRENGTH, DANGER, INDICATORS as EDITOR_INDICATORS, KIND, ON_DANGER as EDITOR_ON_DANGER, RAISED_STRENGTH, ROLE_KIT_COLOUR, STEP_KINDS, TINT_ROLES, TINT_STRENGTH,
   type KitColour, kitPalette, mix, roleColours, roleMix,
 } from '../themes/tints';
 import {
@@ -173,6 +173,32 @@ describe('widget kit colours (ADR-0102)', () => {
           expect(at(d.line[r], d.tint[r]), `${theme.id}: line-${r} on tint-${r}`).toBeGreaterThanOrEqual(1.4);
         }
       });
+    });
+  }
+});
+
+// ADR-0138: the colours of a tool step's kind, fixed per scheme like the red. Each icon is drawn in its kind's colour on that colour's soft
+// tint (`.step-icon`), and the strip under a group's header has one segment per step in the same colour.
+describe('tool step kind colours (ADR-0138)', () => {
+  it('are fixed in tokens.css, held equal in themes/tints.ts, and no theme file can set them', () => {
+    const system = block(tokensCss, ':root:not([data-theme])');
+    for (const k of STEP_KINDS) {
+      for (const scheme of ['dark', 'light'] as const) expect(value(schemeBlock[scheme], `kind-${k}`), `${scheme} --kind-${k}`).toBe(KIND[scheme][k]);
+      expect(value(system, `kind-${k}`), `system light --kind-${k}`).toBe(KIND.light[k]);
+      expect(TOKEN_NAMES).not.toContain(`kind-${k}`);
+      expect(uses(`.step-kind-${k}`, '--step-fg')).toBe(`kind-${k}`);
+    }
+    expect(uses('.step-kind-failed', '--step-fg')).toBe('danger');
+    expect(uses('.step-icon', 'color')).toBe('step-fg');
+  });
+  for (const theme of BUILT_IN) {
+    it(`${theme.id}: every kind's icon reaches 3:1 on its own tint, and on every surface (the strip's segments)`, () => {
+      const t = theme.tokens;
+      for (const k of STEP_KINDS) {
+        const fg = KIND[theme.scheme][k];
+        expect(contrast(fg, mix(fg, TINT[theme.scheme], t['surface-1'])), `${theme.id}: ${k} icon on its tint`).toBeGreaterThanOrEqual(3);
+        for (const s of SURFACES) expect(contrast(fg, t[s]), `${theme.id}: ${k} on ${s}`).toBeGreaterThanOrEqual(3);
+      }
     });
   }
 });

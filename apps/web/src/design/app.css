@@ -333,6 +333,9 @@
   /* A changed line says so by shape as well as colour: a bar on its left edge (the +/- glyph sits in the line). Content colours, not states. */
   .diff-bar-add { box-shadow: inset 2px 0 0 var(--state-finished); }
   .diff-bar-del { box-shadow: inset 2px 0 0 var(--diff-removed); }
+  /* A failed call's output in a chat log (ADR-0138 decision 3): what the program printed, on the danger tint with the diff's 2 px bar on
+     its leading edge. Content, like the diff, which is why it may have a bar; nothing else in the chat does. */
+  .tool-output-failed { background: var(--tint-danger); box-shadow: inset 2px 0 0 var(--danger); }
   /* The changed words of a changed line: the role's soft tint (text keeps 4.5:1 on it, the muted syntax ink too) and an underline in the
      role's colour, which says it by shape. A stronger fill took the code's ink under 4.5:1 (visual pass 2026-11, finding 17). The underline
      runs on across the highlighter's spans and never changes the row's height. */
@@ -612,6 +615,17 @@
   .kit-tone-finished { --kit-fg: var(--state-finished); --kit-tint: var(--tint-finished); --kit-line: var(--line-finished); }
   .kit-tone-danger { --kit-fg: var(--danger); --kit-tint: var(--tint-danger); --kit-line: var(--line-danger); }
   .kit-tone-idle { --kit-fg: var(--state-idle); --kit-tint: var(--tint-idle); --kit-line: var(--border); }
+  /* A tool step's kind in a chat log (ADR-0138): its round icon is the kind's colour on the kind's soft tint with a hairline, and its
+     group's strip has one segment per step in that colour. A failed step is the red whatever its kind; think and other calls are grey.
+     The colours name a kind, not a state, and appear nowhere else; the verb and the icon beside them carry the meaning. */
+  .step-kind-read { --step-fg: var(--kind-read); }
+  .step-kind-search { --step-fg: var(--kind-search); }
+  .step-kind-edit { --step-fg: var(--kind-edit); }
+  .step-kind-run { --step-fg: var(--kind-run); }
+  .step-kind-failed { --step-fg: var(--danger); }
+  .step-kind-plain { --step-fg: var(--text-muted); }
+  .step-icon { display: grid; flex: none; place-items: center; width: 1.375rem; height: 1.375rem; border-radius: var(--radius-full); color: var(--step-fg); background: color-mix(in oklab, var(--step-fg) var(--tint), var(--surface-1)); border: 1px solid color-mix(in oklab, var(--step-fg) var(--line), var(--surface-1)); }
+  .step-seg { height: 2px; border-radius: var(--radius-full); background: var(--step-fg); }
   .kit-tone-plain { --kit-fg: var(--text-muted); --kit-tint: var(--surface-2); --kit-line: var(--border); }
 
   .kit-btn { @apply inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-s border border-button-line bg-button font-medium text-button-ink transition-[background-color,border-color,filter] duration-150 disabled:cursor-not-allowed disabled:opacity-50; height: 2rem; padding-inline: 0.875rem; font-size: var(--text-body); }
