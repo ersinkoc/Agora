@@ -147,6 +147,13 @@ describe('a text field keeps what types text', () => {
     expect(s.press('alt+1', 'text')).toEqual({ kind: 'ran', command: 'pane.tab-1' });
     expect(s.press('alt+shift+2', 'text')).toEqual({ kind: 'ran', command: 'side.place-2' });
   });
+  it('on Windows AltGr arrives as Ctrl+Alt: in a field it types a character, elsewhere the binding acts', () => {
+    const s = setup({ entries: [{ command: 'go.home', keys: ['ctrl+alt+q'] }] });
+    const altGr = { ...key('ctrl+alt+q'), key: '@', getModifierState: (k: string) => k === 'AltGraph' };
+    expect(s.d.handle(altGr, 'text').kind).toBe('none');
+    expect(s.d.handle(altGr, 'other')).toEqual({ kind: 'ran', command: 'go.home' });
+    expect(s.press('ctrl+alt+q', 'text')).toEqual({ kind: 'ran', command: 'go.home' }); // Ctrl+Alt pressed as such still acts
+  });
   it('on a Mac Option+key types a character, so it stays the field\'s', () => {
     const s = setup(EMPTY_FILE, { mac: true });
     expect(s.press('alt+1', 'text').kind).toBe('none');
@@ -182,6 +189,15 @@ describe('chords', () => {
     s.press('ctrl+g');
     expect(s.press('escape').kind).toBe('none');
     expect(s.press('h').kind).toBe('none');
+  });
+  it('a chord started elsewhere does not take a terminal\'s key; a key that reaches past the terminal still completes it', () => {
+    const s = setup({ entries: [{ command: 'go.home', keys: ['ctrl+g h'] }, { command: 'go.keyboard', keys: ['ctrl+g ctrl+shift+s'] }] });
+    expect(s.press('ctrl+g').kind).toBe('pending');
+    expect(s.press('h', 'terminal').kind).toBe('none');
+    expect(s.d.pending()).toBeUndefined();
+    expect(s.press('ctrl+g').kind).toBe('pending');
+    expect(s.press('ctrl+shift+s', 'terminal')).toEqual({ kind: 'ran', command: 'go.keyboard' });
+    expect(s.ran).toEqual(['go.keyboard']);
   });
   it('stops waiting after CHORD_MS', () => {
     const s = setup(chord);

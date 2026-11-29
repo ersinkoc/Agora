@@ -68,9 +68,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Fleet answer** (F182x, suspected): an offline machine keeps its last `agents_running` while none of its agents are listed; the hub
   answers `fleet_status` without checking that the asking node's link agreed `mesh.fleet_status.v1`; two clones differing only in case on
   one older node get commands in the latest clone's spelling; a `Repo.GIT` remote does not fold (`.git` stripped case-sensitively).
-- **Web and terminal client** (suspected, #1232): on Windows AltGr arrives as Ctrl+Alt, so a Ctrl+Alt+Q binding takes AltGr+Q from
-  text fields; a chord started outside a terminal completes before the terminal-keeps-its-keys rule; `agora … 2>&1 | head -1` can panic
-  writing to a closed stderr; the terminal client's `load_file` checks a theme's size, then reads the whole file.
 - **Title rules** (#1204): the stale title after a denied or escaped approval and after Esc mid-turn is not captured (**human**: real
   captures).
 - **`ask` to an agent on another machine** answers `mesh.recipient_unknown` (mesh-tools.md: `ask` stays node-local), although
@@ -162,6 +159,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   node writes its state before anything is signalled. Linux needs D-Bus.
 
 ## Flaky tests (fix with a proof)
+
+- Two in 1 full local `cargo test -p agora` run on blackview (2026-11-29, load average about 7; right after `npm run build` in
+  `apps/web`), each passing alone after: `tests/self_report.rs:103` (both hook-report tests: agent-1 did not reach the wanted state
+  within the 40 s wait) and `tests/plugin_kit.rs:167` `new_makes_a_plugin_that_packs_and_passes_and_never_overwrites` (a scaffold file
+  differed from `apps/web/plugins/starter`; the web build runs `tsc -p plugins` over that folder, so check whether it rewrites a starter
+  file the binary embeds).
 
 - CI run 46218523033 on 2ad100e4 (a TUI-only commit), each once: `agora-hub` `preview_net::tests::a_preview_goes_through_its_own_origin_with_only_its_own_cookies`
   on Windows (preview_net.rs:941, `enter` refused `preview.unavailable` reason `no_origin`), and `agora-node` `tests/agent_spawn.rs`

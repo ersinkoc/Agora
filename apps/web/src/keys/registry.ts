@@ -94,7 +94,9 @@ export interface DispatchEnv {
 
 /**
  * The key matcher, pure apart from the chord it waits on. Rules, in order:
- * 1. A second key while a chord waits (within CHORD_MS) completes it, or the chord is dropped and the key is taken as a new one.
+ * 0. In a text field AltGr types a character (Windows reports it as Ctrl+Alt: AltGr+Q is "@" on a German keyboard), never a command.
+ * 1. A second key while a chord waits (within CHORD_MS) completes it, or the chord is dropped and the key is taken as a new one. In a
+ *    terminal only a key that reaches past it (rule 3) completes one: a chord started elsewhere does not take the program's key.
  * 2. A fixed key (commands.ts) is never a command here: the safe-mode key is heard by the window before this, and Esc, Tab, the arrows,
  *    a terminal's copy, find and paste and a field's editing keys stay what they are.
  * 3. A terminal keeps its keys: only a key it can never receive (any ⌘ key, Ctrl+Shift+letter) acts from it, and no chord starts there.
@@ -109,7 +111,7 @@ export function createDispatcher(env: DispatchEnv) {
   return {
     pending: () => pending?.first,
     cancel: () => { pending = undefined; },
-    handle(e: KeyEventLike & { defaultPrevented?: boolean; repeat?: boolean }, where: Where): Outcome {
+    handle(e: KeyEventLike & { defaultPrevented?: boolean; repeat?: boolean; getModifierState?: (key: string) => boolean }, where: Where): Outcome {
       if (e.defaultPrevented) return { kind: 'none' };
       // ADR-0114 Amendment B (B6): a held key runs a plugin's command once.
       const runs = (command: string) => !(e.repeat && isPluginCommandId(command)) && run(command);
@@ -118,7 +120,8 @@ export function createDispatcher(env: DispatchEnv) {
       const map = env.map();
       const waiting = pending && now() - pending.at <= CHORD_MS ? pending.first : undefined;
       pending = undefined;
-      if (waiting) {
+      if (where === 'text' && e.getModifierState?.('AltGraph') === true) return { kind: 'none' };
+      if (waiting && (where !== 'terminal' || reachesPastTerminal(s))) {
         const seq = [waiting, s];
         const done = map.find((b) => b.binding.length === 2 && startsWith(b.binding, seq) && available(b.command));
         if (done && runs(done.command)) return { kind: 'ran', command: done.command };
