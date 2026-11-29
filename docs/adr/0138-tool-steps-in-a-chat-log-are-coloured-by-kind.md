@@ -1,6 +1,7 @@
 # 0138. Tool steps in a chat log are coloured by their kind
-Status: Proposed
+Status: Accepted
 Date: 2026-11-29
+Accepted: 2026-11-29 (the maintainer, in the Windows session's chat: "Kabul, uygula", as proposed).
 
 ## Context
 
