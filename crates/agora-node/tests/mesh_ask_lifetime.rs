@@ -162,7 +162,16 @@ fn closing_one_mcp_connection_cancels_its_asks_and_preserves_the_other_connectio
         .mesh()
         .lock()
         .unwrap()
-        .send_message(&AgentId::new("b"), "a", "kept answer", &[], Some(&kept), 0)
+        // On the wall clock: an answer waits for its pickup from when it came (an hour, audit F247), and the waiting connection reads
+        // it by the wall clock, so an answer dated 0 would read as long expired.
+        .send_message(
+            &AgentId::new("b"),
+            "a",
+            "kept answer",
+            &[],
+            Some(&kept),
+            agora_node::grants::now_ms(),
+        )
         .unwrap();
     let reply = surviving.reply();
     let text = reply["result"]["content"][0]["text"].as_str().unwrap();
