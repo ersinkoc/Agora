@@ -195,6 +195,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   "probe redrawn" (the redraw had not arrived when it was read). Prove whether the test reads before the refeed lands before widening
   any wait.
 
+- `hold_node::a_reattached_idle_agent_is_idle_not_unknown_even_when_its_screen_says_nothing` (tests/hold_node.rs, "timed out waiting
+  for the idle state"): once on CI windows (run 46295241674, 1aa60f2e, a test-only commit), before any node restart: the held
+  PowerShell agent was not Idle within 20 s; 5 of 5 alone on WHITE (3 s each), the other 15 hold_node tests passed in that run. The
+  failure now prints the state and the screen; read them before widening the wait.
+
 - `panelcmd::tests::closing_the_panel_closes_the_port_and_the_next_run_gets_the_same_one` (panelcmd.rs:421): once on CI ubuntu
   (job 140634782042, d8b51d03), never alone; likely another test takes the freed port, as the exclusive-bind one below.
 

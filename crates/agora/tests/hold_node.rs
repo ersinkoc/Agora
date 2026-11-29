@@ -365,9 +365,17 @@ fn a_reattached_idle_agent_is_idle_not_unknown_even_when_its_screen_says_nothing
         .held_agents()
         .1
         .expect("the holder's identity");
-    wait_for("the idle state", || {
-        state_of(&node, &id) == Some(agora_core::AgentState::Idle)
-    });
+    // Once on Windows CI (run 46295241674, 1aa60f2e) Idle did not come within 20 s, never here: the failure says what was there.
+    let end = Instant::now() + Duration::from_secs(20);
+    while state_of(&node, &id) != Some(agora_core::AgentState::Idle) {
+        assert!(
+            Instant::now() < end,
+            "timed out waiting for the idle state; state: {:?}, screen: {:?}",
+            state_of(&node, &id),
+            screen(&node, &id).trim_end()
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
     // The ledger can learn Idle before it records the holder. The next node needs both to restore the agent.
     let end = Instant::now() + Duration::from_secs(60);
     loop {
