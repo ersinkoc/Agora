@@ -287,12 +287,22 @@ fn output_within(
 ) -> Option<(std::process::ExitStatus, Vec<u8>)> {
     use std::process::Stdio;
     agora_platform::own_process_group(&mut cmd);
-    let mut child = cmd
-        .stdin(Stdio::null())
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
+        .stderr(Stdio::null());
+    // A program just written (an update, an install, a test's script) can be "busy" for a moment when another thread forked while its
+    // file was still open for writing (ETXTBSY): tried again for up to a second, as `agent_install` does.
+    let mut tries = 0;
+    let mut child = loop {
+        match cmd.spawn() {
+            Ok(c) => break c,
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 40 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            Err(_) => return None,
+        }
+    };
     let deadline = std::time::Instant::now() + timeout;
     let (tx, rx) = std::sync::mpsc::channel();
     if let Some(mut stdout) = child.stdout.take() {

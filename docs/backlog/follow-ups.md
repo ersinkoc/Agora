@@ -167,6 +167,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   on CI run 46261157676 (88840a0c, a node-only commit): `stopped: ""; frames left 1`. Not looked into yet. Again on run 46306576945
   (97e05651, a test-only commit), the same words.
 
+- `crates/agora/tests/front_door.rs:330` `status_says_not_connected_while_the_hub_refuses_the_node` failed once on Windows CI (run on
+  d9f36145, a doc-comment-only commit): "The node could not leave the job of the terminal that started it … did not start within 20 s".
+  Not looked into yet.
+
 - `crates/agora-node/tests/skip_approval.rs:1265` `a_queued_prompt_waits_for_a_mode_reported_just_after_the_turn_ends` failed once on
   macOS CI (run 46304996382 on 2dcb1269, a docs-only commit); 27 others in the file passed. Not looked into yet.
 
