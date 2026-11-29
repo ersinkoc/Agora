@@ -147,9 +147,9 @@ export function FileManager({ files, rootName, onTerminal, terminalWhy }: {
     const path = joinPath(dir, item.name);
     setPreview({ path, item });
     setCursor(path);
+    const token = ++reading.current;
     if (item.secret) { setContent('secret'); return; }
     setContent('loading');
-    const token = ++reading.current;
     files.read(path).then(
       (b) => {
         if (token !== reading.current) return;

@@ -96,6 +96,7 @@ export function TerminalView({ source, label }: { source: TerminalSource; label:
       window.removeEventListener('agora-terminal-prefs', onPrefs);
       if (prefsRaf !== undefined) cancelAnimationFrame(prefsRaf);
       window.clearTimeout(bell.current);
+      delete el.dataset.bell;
       window.removeEventListener('agora-terminal-size', onSize);
       window.removeEventListener('agora-theme', onSize);
       observer.disconnect();

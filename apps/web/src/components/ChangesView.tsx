@@ -71,6 +71,13 @@ export function ChangesView({ load, read, changed }: {
   const [rounds] = useState(() => new Rounds());
 
   useEffect(() => {
+    setFilter('all');
+    setQuery('');
+    setClosedFolders(new Set());
+    setShowAll(new Set());
+  }, [load]);
+
+  useEffect(() => {
     let live = true;
     rounds.next();
     setDiff('loading');

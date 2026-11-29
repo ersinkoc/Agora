@@ -128,12 +128,16 @@ export function AttentionLayer({ items, stale = false, phone = false, onResolve,
   useEffect(() => {
     const here = new Set(items.map((i) => i.key));
     notified.current = new Set([...notified.current].filter((k) => here.has(k)));
+    if (mode === 'off' || notifyMode === 'off' || !canNotify()) {
+      if (timer.current !== undefined) { clearTimeout(timer.current); timer.current = undefined; }
+      return;
+    }
     const fresh = items.filter((i) => !notified.current.has(i.key));
-    if (fresh.length === 0 || mode === 'off' || notifyMode === 'off' || !canNotify() || timer.current !== undefined) return;
+    if (fresh.length === 0 || timer.current !== undefined) return;
     const send = () => {
       timer.current = undefined;
       const now = live.current;
-      if (now.items.length === 0 || inFront() || !canNotify()) return;
+      if (now.items.length === 0 || now.notifyMode === 'off' || inFront() || !canNotify()) return;
       lastSent.current = Date.now();
       notified.current = new Set(now.items.map((i) => i.key));
       show(now.items, now.notifyMode, () => { window.focus(); reveal(); });

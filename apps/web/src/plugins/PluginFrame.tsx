@@ -206,14 +206,24 @@ export function PluginFrame({ plugin, panel, granted, view, dev, host }: { plugi
       const give = () => { const data = projectChat(agent.id, lines); answer(id, data, first); first = false; };
       let cancel: (() => void) | undefined;
       const timeout = setTimeout(() => { if (first) { if (cancel) pendingReads.delete(cancel); conn.close(); refuse(id, w); first = false; } }, READ_TIMEOUT_MS);
+      let sync = true;
       const conn = v.chat.connect((batch, replace) => {
         lines = replace ? [...batch] : mergeLines(lines, batch);
-        if (!w) { if (first) { clearTimeout(timeout); if (cancel) pendingReads.delete(cancel); give(); queueMicrotask(() => conn.close()); } return; }
+        if (!w) {
+          if (first) {
+            clearTimeout(timeout);
+            if (!sync && cancel) pendingReads.delete(cancel);
+            give();
+            queueMicrotask(() => conn.close());
+          }
+          return;
+        }
         clearTimeout(timeout);
         give();
       });
+      sync = false;
       if (w) w.close = () => { clearTimeout(timeout); conn.close(); };
-      else { cancel = () => { clearTimeout(timeout); conn.close(); }; pendingReads.add(cancel); }
+      else if (first) { cancel = () => { clearTimeout(timeout); conn.close(); }; pendingReads.add(cancel); }
     };
 
     const on = (msg: Inbound) => {

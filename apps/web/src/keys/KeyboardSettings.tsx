@@ -66,6 +66,13 @@ export function KeyboardSettings({ store = keyStore, mac = IS_MAC }: { store?: K
       return `${commandLabel(d)} ${d.id} ${keys}`.toLowerCase().includes(q);
     });
   }, [query, state.map, mac]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A filter that hides the command being recorded ends the recording, so its chord timer cannot finish into a row no longer shown.
+  useEffect(() => {
+    if (recording && !rows.some((d) => d.id === recording.id)) {
+      window.clearTimeout(timer.current);
+      setRecording(undefined);
+    }
+  }, [rows, recording]);
 
   const save = (id: string, keys: readonly string[] | undefined) => { setRefused(undefined); store.set(withKeys(store.state().file, id, keys)); };
   const finish = (id: string, strokes: readonly Stroke[]) => {

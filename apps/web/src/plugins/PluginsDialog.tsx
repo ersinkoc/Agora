@@ -74,12 +74,19 @@ export function PluginsDialog({ onClose }: { onClose: () => void }) {
     if (picked === 'failed') file.current?.click();
     else if (picked) await choose(picked.file, picked.handle);
   };
+  const saving = useRef(false);
   const save = async (s: Extract<Screen, { at: 'grant' }>) => {
+    if (saving.current) return;
     if (s.text === undefined) {
+      saving.current = true;
       const gen = screenGen.current;
-      const kept = await pluginStore.regrant(s.plugin.manifest.id, s.allow);
-      if (screenGen.current !== gen) return;
-      goScreen(kept ? { at: 'list' } : { at: 'list', error: t('plugin-grant-failed') });
+      try {
+        const kept = await pluginStore.regrant(s.plugin.manifest.id, s.allow);
+        if (screenGen.current !== gen) return;
+        goScreen(kept ? { at: 'list' } : { at: 'list', error: t('plugin-grant-failed') });
+      } finally {
+        saving.current = false;
+      }
       return;
     }
     const kept = pluginStore.install(s.plugin, s.text, s.allow);
@@ -159,7 +166,7 @@ export function PluginsDialog({ onClose }: { onClose: () => void }) {
                   <Button onClick={() => void load()}>{t('plugin-load')}</Button></>}
               <Button variant="primary" onClick={onClose}>{t('plugins-done')}</Button>
             </div>
-          </> : <Grant titleId={titleId} screen={screen} onChange={(allow) => setScreen({ ...screen, allow })} onCancel={() => setScreen({ at: 'list' })} onSave={() => void save(screen)} twin={screen.dev ? hubTwin(screen.plugin.manifest.id) : undefined} />}
+          </> : <Grant titleId={titleId} screen={screen} onChange={(allow) => setScreen({ ...screen, allow })} onCancel={() => goScreen({ at: 'list' })} onSave={() => void save(screen)} twin={screen.dev ? hubTwin(screen.plugin.manifest.id) : undefined} />}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

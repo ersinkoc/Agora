@@ -1008,7 +1008,8 @@ pub fn screenshot(
     if !is_on(store).map_err(internal)? {
         return Err(Error::new(ErrorCode::PluginCatalogOff));
     }
-    let not_found = || Error::new(ErrorCode::PluginNotFound).with("plugin_id", id);
+    let shown: String = id.chars().take(40).collect();
+    let not_found = || Error::new(ErrorCode::PluginNotFound).with("plugin_id", shown.as_str());
     if bound(store).map_err(internal)?.is_none() {
         return Err(not_found());
     }

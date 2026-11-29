@@ -370,6 +370,9 @@ impl Previews {
         if all == !forward_id.is_empty() {
             return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "forward_id"));
         }
+        if !all && !self.table().open.contains_key(forward_id) {
+            return Err(Error::new(ErrorCode::PreviewUnknown).with("forward_id", forward_id));
+        }
         let mut changed = self.sweep(now_ms);
         let mut t = self.table();
         let ids: Vec<String> = if all {
@@ -377,7 +380,8 @@ impl Previews {
         } else if t.open.contains_key(forward_id) {
             vec![forward_id.to_string()]
         } else {
-            return Err(Error::new(ErrorCode::PreviewUnknown).with("forward_id", forward_id));
+            // Sweeping just expired this forward; report its expiry instead of discarding `changed`.
+            return Ok(changed);
         };
         for id in ids {
             if let Some(f) = t.open.remove(&id) {

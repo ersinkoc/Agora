@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { NoAskBadge } from './NoAskBadge';
 import { LimitChip } from './Quota';
@@ -56,6 +56,9 @@ export function Explorer({ by, onBy, spread, fleet, machines, open, current, pro
   // Naming an agent (net/agentNames.ts): the row being named, kept here by id so a fleet update or a windowed row does not lose it.
   const [naming, setNaming] = useState<string | undefined>();
   const namingDone = useRef(false);
+  useEffect(() => {
+    if (naming !== undefined && !fleet.some((a) => !a.closed && a.id === naming)) setNaming(undefined);
+  }, [fleet, naming]);
   const startNaming = (id: string) => { namingDone.current = false; setNaming(id); };
   const endNaming = (a: AgentTileModel, value: string | undefined) => {
     if (namingDone.current) return; // Enter or Escape already ended it; the blur that follows does nothing

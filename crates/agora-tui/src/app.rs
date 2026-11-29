@@ -1769,6 +1769,10 @@ impl App {
 
     fn mouse(&mut self, m: Mouse, cx: &Ctx<'_>, area: Rect, out: &mut Vec<Action>) {
         if !self.mouse || self.palette.is_some() || cx.covered {
+            if matches!(m.kind, MouseKind::Up) {
+                self.drag = None;
+                self.selecting = false;
+            }
             return;
         }
         let a = self.areas(area);

@@ -43,7 +43,6 @@ export async function loadHubPlugins(hub: HubLink, version: string, cache: Map<s
   let list: agora.v1.IPluginInfo[];
   try { list = (await hub.command({ pluginList: {} })).pluginList?.plugins ?? []; } catch { return []; }
   const out: HubPlugin[] = [];
-  const kept = new Set<string>();
   for (const info of list.slice(0, MAX_HUB_PLUGINS)) {
     const id = info.pluginId ?? '', sha = info.sha256 ?? '';
     if (!id || !/^[0-9a-f]{64}$/.test(sha) || out.some((p) => p.plugin.manifest.id === id)) continue;
@@ -57,11 +56,8 @@ export async function loadHubPlugins(hub: HubLink, version: string, cache: Map<s
     }
     if (plugin.manifest.id !== id || plugin.manifest.version !== info.version) continue;
     cache.set(sha, plugin);
-    kept.add(sha);
     out.push({ plugin, info: { sha256: sha } });
   }
-  // Only what the hub still has stays cached.
-  for (const sha of [...cache.keys()]) if (!kept.has(sha)) cache.delete(sha);
   return out;
 }
 

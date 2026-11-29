@@ -38,6 +38,7 @@ export function ThemeEditor() {
   const [problems, setProblems] = useState<string[]>([]);
   const file = useRef<HTMLInputElement>(null);
   const other = useRef<HTMLInputElement>(null);
+  const otherGen = useRef(0);
   // A colour file of another app, converted and waiting in the import dialog for Add or Cancel.
   const [imported, setImported] = useState<Converted>();
   const [pack, setPack] = useState<'export' | 'import' | undefined>();
@@ -100,9 +101,11 @@ export function ThemeEditor() {
             const f = e.target.files?.[0];
             e.target.value = '';
             if (!f) return;
+            const gen = ++otherGen.current;
             setProblems([]);
             // A file over the cap is refused before it is read at all.
-            setImported(f.size > MAX_FILE_BYTES ? { ok: false, error: 'too-large' } : convertTheme(await f.text(), f.name, t('theme-import-default-name')));
+            const next = f.size > MAX_FILE_BYTES ? { ok: false as const, error: 'too-large' as const } : convertTheme(await f.text(), f.name, t('theme-import-default-name'));
+            if (otherGen.current === gen) setImported(next);
           }} />
       </div>
       {imported && <ImportDialog result={imported} onClose={() => setImported(undefined)} onAdded={(r) => { setImported(undefined); report(r); }} />}

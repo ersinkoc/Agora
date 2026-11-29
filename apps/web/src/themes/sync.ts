@@ -319,6 +319,7 @@ export function createThemeSync(env: SyncEnv) {
   let view: SyncView = { status: env.safe ? 'safe' : 'local', waiting: [], invalid: [] };
   let timer: unknown;
   let applying = false;
+  let attachGen = 0;
   let chain: Promise<void> = Promise.resolve();
   const listeners = new Set<() => void>();
   const show = (next: Partial<SyncView>) => { view = { ...view, ...next }; listeners.forEach((l) => l()); };
@@ -329,8 +330,9 @@ export function createThemeSync(env: SyncEnv) {
   const run = (f: () => Promise<void>) => { chain = chain.then(f, f); return chain; };
 
   // Merges with what the hub last said, keeps the result here when it changes anything, and writes the value when it differs.
-  async function push(attempt: number): Promise<void> {
-    if (!active() || !remote || !ask || pauseIfClaimed()) return;
+  async function push(attempt: number, gen = attachGen): Promise<void> {
+    if (!active() || !remote || !ask || pauseIfClaimed() || gen !== attachGen) return;
+    const currentAsk = ask;
     // Another person's value (this browser last synced with someone else): their themes, marks, choice and packs replace this browser's,
     // and nothing of the previous person's goes up (theirs is in their own value already).
     const replace = foreign;
@@ -347,30 +349,33 @@ export function createThemeSync(env: SyncEnv) {
     if (bytes(text).length > (env.maxBytes ?? MAX_SYNC_BYTES)) { show({ status: 'too-large', waiting: m.waiting, invalid: m.invalid }); return; }
     show({ status: 'syncing', waiting: m.waiting, invalid: m.invalid });
     try {
-      const r = (await ask({ userSettingsSet: { key: 'themes', value: bytes(text), baseVersion: version } })).userSettings;
+      const r = (await currentAsk({ userSettingsSet: { key: 'themes', value: bytes(text), baseVersion: version } })).userSettings;
+      if (gen !== attachGen) return;
       version = num(r?.version);
       remoteText = text;
       const again = readSync(text);
       remote = again.ok ? again.remote : remote;
       show({ status: 'synced' });
     } catch (e) {
+      if (gen !== attachGen) return;
       const code = codeOf(e);
       // Another window wrote first: read again, merge, write again (a few times at most).
-      if (code === 'settings.stale' && attempt < 3) { await pull(attempt + 1); return; }
+      if (code === 'settings.stale' && attempt < 3) { await pull(attempt + 1, gen); return; }
       show({ status: code === 'settings.too_large' ? 'too-large' : 'error' });
     }
   }
 
-  async function pull(attempt = 0): Promise<void> {
-    if (!active() || !ask || pauseIfClaimed()) return;
+  async function pull(attempt = 0, gen = attachGen): Promise<void> {
+    if (!active() || !ask || pauseIfClaimed() || gen !== attachGen) return;
+    const currentAsk = ask;
     show({ status: 'syncing' });
     let r: agora.v1.IUserSettingsValue | null | undefined;
-    try { r = (await ask({ userSettingsGet: { key: 'themes' } })).userSettings; } catch (e) {
-      if (!active() || !ask || pauseIfClaimed()) return;
+    try { r = (await currentAsk({ userSettingsGet: { key: 'themes' } })).userSettings; } catch (e) {
+      if (!active() || !ask || pauseIfClaimed() || gen !== attachGen) return;
       if (isOlderHub(e)) { older = true; show({ status: 'older', waiting: [], invalid: [] }); } else show({ status: 'error' });
       return;
     }
-    if (!active() || !ask || pauseIfClaimed()) return;
+    if (!active() || !ask || pauseIfClaimed() || gen !== attachGen) return;
     const raw = r?.value;
     // Bytes as protobufjs gives them (a Uint8Array, or a Buffer, possibly of another realm).
     const text = raw && ArrayBuffer.isView(raw) ? new TextDecoder().decode(raw) : '';
@@ -392,7 +397,7 @@ export function createThemeSync(env: SyncEnv) {
       writeTag(tag);
     }
     mine = tag;
-    await push(attempt);
+    await push(attempt, gen);
   }
 
   // A change here is written once the changes settle; when the last read failed (the hub could not be reached), it reads first.
@@ -411,6 +416,7 @@ export function createThemeSync(env: SyncEnv) {
     /** The hub this window is connected to (`undefined`: none yet, or none at all; `hasHub` says which). A new connection reads first. */
     attach(next: SyncAsk | undefined, hasHub = !!next) {
       if (next === ask && hasHub === hub) return;
+      attachGen++;
       ask = next;
       hub = hasHub;
       older = false;

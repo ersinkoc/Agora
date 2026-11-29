@@ -86,6 +86,8 @@ export function FilesView({ files, load, changed, compact = false }: {
     setFinding(false);
     setNeedle('');
     setHit(0);
+    setOnlyChanged(false);
+    setQuery('');
   }, [files]);
   useEffect(() => {
     generation.current++;

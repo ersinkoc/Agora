@@ -282,7 +282,15 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
     const gen = ++sendGen.current;
     setBusy(true);
     setSentMark(lines.length ? (lines[lines.length - 1] as ChatLine).id : 0);
-    const r = await send(agent, body);
+    let r: boolean | PromptResult;
+    try {
+      r = await send(agent, body);
+    } catch {
+      if (sendGen.current !== gen) return;
+      setBusy(false);
+      setSent(promptFailure(undefined));
+      return;
+    }
     if (sendGen.current !== gen) return;
     setBusy(false);
     const res: PromptResult = typeof r === 'boolean' ? { ok: r } : r;

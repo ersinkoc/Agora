@@ -1,6 +1,6 @@
 // The owner's side of pairing in the window (ADR-0065): holds the cards in React state (memory only: nothing here touches localStorage,
 // sessionStorage, the console or the page title), asks the hub whether this session is the owner's, and sends the owner's answers.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PairAnswer } from '../components/PairRequest';
 import type { PairingUi } from '../components/Pairing';
 import type { Live, LinkState } from './live';
@@ -18,6 +18,8 @@ export function usePairing(api: Live | undefined, link: LinkState, role: PersonR
   const [state, setState] = useState(emptyPairState);
   const dispatch = useCallback((n: PairNote) => setState((s) => applyPairNote(s, n)), []);
   // A new hub connection starts from nothing: what the last session knew is not carried over.
+  const apiRef = useRef(api);
+  apiRef.current = api;
   useEffect(() => { setState(emptyPairState()); }, [api]);
 
   // Is this session the owner's? The hub answers `PairStatus` to the owner only; everyone else gets `auth.forbidden`. That answer is
@@ -47,10 +49,12 @@ export function usePairing(api: Live | undefined, link: LinkState, role: PersonR
 
   const onAnswer = useCallback(async (card: PairCard, approve: boolean, replace: boolean): Promise<PairAnswer> => {
     if (!api) return 'failed';
+    const current = api;
     try {
-      await api.command('', approve ? { pairApprove: { pairId: card.pairId, replace: replace && !!card.nameTaken } } : { pairDeny: { pairId: card.pairId } });
+      await current.command('', approve ? { pairApprove: { pairId: card.pairId, replace: replace && !!card.nameTaken } } : { pairDeny: { pairId: card.pairId } });
       return 'ok';
     } catch (e) {
+      if (apiRef.current !== current) return 'failed';
       // The hub keeps the request open and says the name already belongs to a machine: the card then asks about Replace.
       const c = e as { code?: string; params?: Record<string, string> };
       if (c.code === 'pair.state' && c.params?.state === 'name_in_use') { dispatch({ type: 'name-taken', id: card.id }); return 'taken'; }
@@ -59,11 +63,23 @@ export function usePairing(api: Live | undefined, link: LinkState, role: PersonR
   }, [api, dispatch]);
   const onOpen = useCallback(async (): Promise<boolean> => {
     if (!api) return false;
-    try { dispatch({ type: 'window', window: windowOf((await api.command('', { pairOpen: {} })).pairStatus) }); return true; } catch { return false; }
+    const current = api;
+    try {
+      const ok = await current.command('', { pairOpen: {} });
+      if (apiRef.current !== current) return false;
+      dispatch({ type: 'window', window: windowOf(ok.pairStatus) });
+      return true;
+    } catch { return false; }
   }, [api, dispatch]);
   const onClose = useCallback(async (): Promise<boolean> => {
     if (!api) return false;
-    try { await api.command('', { pairClose: {} }); dispatch({ type: 'window', window: { open: false, closesAtMs: 0, pending: 0 } }); return true; } catch { return false; }
+    const current = api;
+    try {
+      await current.command('', { pairClose: {} });
+      if (apiRef.current !== current) return false;
+      dispatch({ type: 'window', window: { open: false, closesAtMs: 0, pending: 0 } });
+      return true;
+    } catch { return false; }
   }, [api, dispatch]);
 
   const ui = useMemo<PairingUi | undefined>(() => (state.owner === 'yes' ? {

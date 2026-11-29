@@ -87,13 +87,26 @@ export function PickupMark({ projectId, taskId, marked }: { projectId: string; t
   const api = useContext(BoardPickupContext);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const gen = useRef(0);
+  useEffect(() => {
+    gen.current++;
+    setBusy(false);
+    setFailed(false);
+  }, [projectId, taskId]);
   if (!api) return null;
   if (!api.mark) return marked ? <span className="text-xs text-muted">{t('board-pickup-marked')}</span> : null;
   const mark = api.mark;
   return <span className="flex min-w-0 flex-wrap items-center gap-2">
     {marked && <span className="text-xs text-muted">{t('board-pickup-marked')}</span>}
     <button type="button" className="kit-btn kit-btn--ghost kit-btn--sm w-fit" disabled={busy}
-      onClick={() => { setBusy(true); setFailed(false); mark(projectId, taskId, !marked).catch(() => setFailed(true)).finally(() => setBusy(false)); }}>
+      onClick={() => {
+        const cur = gen.current;
+        setBusy(true);
+        setFailed(false);
+        mark(projectId, taskId, !marked)
+          .catch(() => { if (gen.current === cur) setFailed(true); })
+          .finally(() => { if (gen.current === cur) setBusy(false); });
+      }}>
       {t(marked ? 'board-pickup-unmark' : 'board-pickup-mark')}
     </button>
     {failed && <span role="alert" className="text-xs text-danger">{t('board-pickup-failed')}</span>}

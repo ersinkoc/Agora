@@ -92,7 +92,8 @@ impl<'a> Users<'a> {
         } else {
             base
         };
-        let conn = self.store.lock()?;
+        let mut conn = self.store.lock()?;
+        let tx = crate::store::write_tx(&mut conn)?;
         // The ids the hub itself writes (`owner` for the owner's sessions and audit rows, `hub` for the shared board) are never a person's.
         let reserved = |id: &str| matches!(id, "owner" | "hub");
         // The devices a removed person registered stay listed under their id (the owner may still revoke them, ADR-0061), so that id
@@ -102,9 +103,10 @@ impl<'a> Users<'a> {
         let mut id = base.clone();
         let mut n = 1;
         while reserved(&id)
-            || conn
+            || tx
                 .query_row(
                     "SELECT 1 FROM users WHERE id = ?1
+                     UNION ALL SELECT 1 FROM grants WHERE user_id = ?1
                      UNION ALL SELECT 1 FROM user_devices WHERE user_id = ?1
                      UNION ALL SELECT 1 FROM user_settings WHERE user_id = ?1
                      UNION ALL SELECT 1 FROM user_settings_tags WHERE user_id = ?1
@@ -119,11 +121,12 @@ impl<'a> Users<'a> {
             n += 1;
             id = format!("{base}-{n}");
         }
-        conn.execute(
+        tx.execute(
             "INSERT INTO users (id, name, role, created_ms) VALUES (?1, ?2, ?3, ?4)",
             params![id, name, role.as_str(), to_i64(now_ms)],
         )
         .map_err(db)?;
+        tx.commit().map_err(db)?;
         drop(conn);
         let _ = crate::audit::Audit::new(self.store).record(
             now_ms,
@@ -287,8 +290,9 @@ impl<'a> Users<'a> {
     pub fn grant(&self, id: &str, node: &str, project: &str) -> Result<bool, StoreError> {
         let project = agora_core::fold_project_id(project);
         let project = project.as_ref();
-        let conn = self.store.lock()?;
-        let known = conn
+        let mut conn = self.store.lock()?;
+        let tx = crate::store::write_tx(&mut conn)?;
+        let known = tx
             .query_row("SELECT 1 FROM users WHERE id = ?1", [id], |_| Ok(()))
             .optional()
             .map_err(db)?
@@ -296,11 +300,12 @@ impl<'a> Users<'a> {
         if !known {
             return Ok(false);
         }
-        conn.execute(
+        tx.execute(
             "INSERT OR IGNORE INTO grants (user_id, node, project) VALUES (?1, ?2, ?3)",
             params![id, node, project],
         )
         .map_err(db)?;
+        tx.commit().map_err(db)?;
         drop(conn);
         let _ = crate::audit::Audit::new(self.store).record(
             crate::server::now_ms(),

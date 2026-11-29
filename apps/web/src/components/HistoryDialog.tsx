@@ -10,6 +10,7 @@ export function HistoryDialog({ agent, load, onClose }: { agent: AgentTileModel;
   const [commits, setCommits] = useState<CommitItem[] | 'loading' | 'failed'>('loading');
   useEffect(() => {
     let live = true;
+    setCommits('loading');
     load(agent).then((c) => { if (live) setCommits(c); }, () => { if (live) setCommits('failed'); });
     return () => { live = false; };
   }, [agent, load]);
