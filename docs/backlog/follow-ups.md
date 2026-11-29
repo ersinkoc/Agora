@@ -11,6 +11,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **ADR-0118: a confined agent's hooks file.** The node writes `<data>/hooks/<agent>.json` only for unconfined agents (step 4): the data folder is closed to confined agents (#1114) and decision 8 asks for the agent's private temporary folder or a folder of its own granted read-only. Settle that place per platform (Linux Landlock, macOS Seatbelt, Windows AppContainer/Low IL) and give confined agents their hooks; until then they keep to their screen (they still get the report token and may run `agora agent report` themselves).
 - **ADR-0118 step 4/5 (**human**): Claude Code's and Codex's hooks.** The writer, `flag` and the end-to-end path are built and tested with the fake agent; the shipped Claude Code manifest gets `[hooks]` only after a check on a real version (decision 9: events, stdin shape, `permission_prompt` matcher, and how it runs a hook command on Windows, whose quoting is POSIX today; no hooks file is written on Windows until then,
 `agora_platform::HOOK_COMMANDS_POSIX`). Codex waits on its own check.
+- **Secret-bearing starts before the hub's list (decision, ADR-0133 decision 3).** A binding taken back after a node restart grants
+  nothing until the node has read the hub's list since it started (`verifying`); a fresh binding (an agent started after the restart)
+  is granted from the items kept on disk at once, also while no hub answers. Decision 3 says a node that cannot refresh trust refuses
+  a fresh secret-bearing instance until it can verify the current item: gating every grant would also stop a node without its hub from
+  starting such servers for new agents (nodes are autonomous). Also open: a version the hub has replaced is granted until the new one
+  is fetched (the binding's `item_hash` is not compared with the hub's listed hash). The maintainer's call.
 - **A pickup claim across a holder reattachment (decision).** ADR-0124 keeps only a pending handoff's claim when a node restarts and
   its holder keeps the run; every other claim follows the old cleanup. So a task an idle agent took with `task_take_next` (ADR-0131) is
   released at the node's `NodeOnline` even though the same process goes on working on it: the task is open and still marked, any
@@ -33,8 +39,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the launcher could become a small stdio-to-HTTP bridge that adds the headers. Also a `share.launch` audit row on the node.
 - **Shared items after a crash restart** (review of 553cd461): items revoked between an agent's crash and its restart are still given
   until the agent's next real start (the restart reuses the first launch's arguments); a secret server's launcher is judged again at each
-  instance (ADR-0133), so only servers without a secret and skills keep what they had. ADR-0133's node-restart recovery for a held run and
-  the URL bridge are not built.
+  instance (ADR-0133), so only servers without a secret and skills keep what they had. An agent the holder kept through a node restart
+  gets its secret servers' bindings back (ADR-0133), but its started-with list (`AgentStarted.shared_items`) is not restored: the node's
+  record of what it was given starts empty after the restart.
 - **Shared server launcher, residuals** (review of 36ded6a8): a launcher killed outright leaves its server (its own process group) running
   until its input closes (`PR_SET_PDEATHSIG` in a `pre_exec` in agora-platform would end it on Linux); the group kill after the server
   was reaped could in theory hit a reused group id in that instant (signal before reaping, `wait_unreaped`).

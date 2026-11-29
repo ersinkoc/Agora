@@ -2387,11 +2387,19 @@ impl Node {
 
         // Every agent that launches joins the mesh and, if its manifest has `[mcp]`, is handed its own endpoint. Set before the holder's
         // agents are taken up: each joins the mesh again at the same path through this hook, so its running bridge reconnects (#906).
+        // ADR-0133: the shared items are made further down; each run an agent starts as binds its launches from then on.
+        let shared_runs: Arc<std::sync::OnceLock<Arc<crate::shared_items::SharedItems>>> =
+            Arc::new(std::sync::OnceLock::new());
         {
             let for_abort = Arc::clone(&mesh);
             let for_runs = Arc::clone(&mesh);
             let mesh = Arc::clone(&mesh);
+            let shared_runs = Arc::clone(&shared_runs);
             sup.set_run_hook(Box::new(move |id, project, run| {
+                // Called under the supervisor's lock; binding a run takes only the shared items' own lock.
+                if let (Some(shared), Some(run)) = (shared_runs.get(), run) {
+                    shared.bind_run(id.as_str(), run);
+                }
                 for_runs.bind_handoff_run(id, project, run)
             }));
             sup.set_launch_hook(Box::new(move |l| {
@@ -2596,6 +2604,20 @@ impl Node {
             Arc::clone(&approvals),
             policy.share.clone(),
         ));
+        {
+            // ADR-0133 decision 2: the holder's agents were taken up above; a binding kept on disk comes back only for the same run
+            // (the supervisor's list is read and let go before the shared items' lock is taken).
+            let running: Vec<(String, [u8; 16], String, String)> = supervisor
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .list()
+                .into_iter()
+                .filter(|v| v.running)
+                .filter_map(|v| Some((v.id.as_str().to_string(), v.run_id?, v.project, v.kind)))
+                .collect();
+            shared.recover(&running);
+            let _ = shared_runs.set(Arc::clone(&shared));
+        }
         {
             // ADR-0122 step 3b: each launch gets the shared MCP servers in its scope, judged again and with this node's own secrets.
             let for_hook = Arc::clone(&shared);

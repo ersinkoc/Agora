@@ -110,7 +110,8 @@ pub(crate) fn read_answer(line: &str) -> Answer {
     )
 }
 
-/// How long the launcher keeps asking while the node still holds the previous server (`instance_live`, `too_soon`).
+/// How long the launcher keeps asking while the node still holds the previous server (`instance_live`, `too_soon`), or has not yet
+/// read the hub's list since it started again (`verifying`, ADR-0133).
 const WAIT_FOR_ROOM: Duration = Duration::from_secs(8);
 
 /// How long the launcher waits for the node's answer.
@@ -154,7 +155,8 @@ pub(crate) fn ask_with_room(
         let (answer, conn) = ask(socket, item, launch_id)?;
         match &answer {
             Answer::Refused(r)
-                if (r == "instance_live" || r == "too_soon") && Instant::now() < until =>
+                if matches!(r.as_str(), "instance_live" | "too_soon" | "verifying")
+                    && Instant::now() < until =>
             {
                 drop(conn);
                 std::thread::sleep(Duration::from_millis(500));

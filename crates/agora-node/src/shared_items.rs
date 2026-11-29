@@ -20,6 +20,7 @@ use agora_protocol::v1::{
     self, command_ok, command_request, event::Body, ShareItemInfo, ShareItemSigned,
 };
 use prost::Message;
+use serde_json::{json, Value};
 
 use crate::approvals::NodeApprovals;
 
@@ -33,6 +34,9 @@ pub const RETRY: Duration = Duration::from_secs(5);
 /// The folder under the node's data folder.
 pub const DIR: &str = "shared-items";
 const NEWEST_FILE: &str = "newest";
+/// ADR-0133 decision 2: the bindings of the running agents, so a run the holder keeps through a node restart gets its own back. Holds
+/// no secret value (launch ids, items, runs, and a live server's process); readable by this user only, written whole each time.
+const LAUNCHES_FILE: &str = "launches.json";
 
 /// This node's word on shared items (`policy`): `share.items = off` gives none; `share.mcp_commands`, when set, are the only
 /// programs a shared MCP server may run here.
@@ -225,6 +229,8 @@ struct State {
     /// `(name, hash)` being fetched.
     asking: BTreeSet<(String, String)>,
     next_poll: Option<Instant>,
+    /// The hub's list was read since this node started: what is in use is the hub's current word (ADR-0133 decision 3).
+    listed: bool,
 }
 
 pub struct SharedItems {
@@ -264,6 +270,10 @@ struct Launch {
     failed_at: Option<Instant>,
     /// When instances were started in the last minute (at most [`STARTS_PER_MINUTE`]).
     starts: VecDeque<Instant>,
+    /// The agent's run the binding is for, once the process started (ADR-0133 decision 1).
+    run: Option<[u8; 16]>,
+    /// Taken back after a node restart for the same run (decision 2): no instance is granted until the hub's list was read again.
+    recovered: bool,
 }
 
 /// ADR-0133: a server instance the launcher started (or is starting) for a binding.
@@ -503,6 +513,33 @@ pub fn fill_secrets(
     Ok(out)
 }
 
+fn run_hex(run: &[u8; 16]) -> String {
+    run.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn run_from_hex(text: &str) -> Option<[u8; 16]> {
+    if text.len() != 32 || !text.is_ascii() {
+        return None;
+    }
+    let mut run = [0u8; 16];
+    for (i, b) in run.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    Some(run)
+}
+
+fn process_from_json(
+    o: &serde_json::Map<String, Value>,
+) -> Option<agora_platform::ProcessIdentity> {
+    Some(agora_platform::ProcessIdentity {
+        pid: u32::try_from(o.get("pid")?.as_u64()?).ok()?,
+        group: u32::try_from(o.get("group")?.as_u64()?).ok()?,
+        started: o.get("started")?.as_u64()?,
+        boot: o.get("boot")?.as_str()?.to_string(),
+        name: o.get("name")?.as_str()?.to_string(),
+    })
+}
+
 impl SharedItems {
     /// Opens the node's shared items under `data` (what was used before is checked again, with today's trust and policy).
     pub fn open(
@@ -694,8 +731,11 @@ impl SharedItems {
                             next_generation: 1,
                             failed_at: None,
                             starts: VecDeque::new(),
+                            run: None,
+                            recovered: false,
                         },
                     );
+                    self.persist(&launches);
                 }
                 given.push(v1::SharedItemRef {
                     name: w.name.clone(),
@@ -861,6 +901,7 @@ impl SharedItems {
         launch_id: &str,
     ) -> Result<crate::mesh_server::LaunchPlan, &'static str> {
         let now = Instant::now();
+        let listed = self.st().listed;
         // ADR-0133: the binding stays for the agent's run; one instance at a time, a pause after a bad end, a budget per minute. The
         // instance is reserved here, so a second ask while this one is answered is refused, and released if this one is refused.
         let given = {
@@ -870,6 +911,11 @@ impl SharedItems {
             };
             if l.agent != agent || l.item != item {
                 return Err("unknown_launch");
+            }
+            // Decision 3: a binding taken back after a restart waits until the hub's current list was read (a removal made while the
+            // node was down then counts); the launcher asks again meanwhile.
+            if l.recovered && !listed {
+                return Err("verifying");
             }
             if let Some(inst) = &l.instance {
                 let alive = match &inst.process {
@@ -906,10 +952,21 @@ impl SharedItems {
                 dropped: false,
             });
             l.starts.push_back(now);
-            (
+            let given = (
                 generation,
                 (l.item_hash.clone(), l.project.clone(), l.kind.clone()),
-            )
+            );
+            // Kept before the plan leaves: a node that stops while the server runs knows an instance was granted. A grant that
+            // cannot be kept is not made (a restart could otherwise take the binding back beside a running server).
+            if !self.persist(&launches) {
+                if let Some(l) = launches.get_mut(launch_id) {
+                    l.instance = None;
+                    l.starts.pop_back();
+                }
+                crate::log_line!("shared launch: {agent} {item} refused: not_recorded");
+                return Err("not_recorded");
+            }
+            given
         };
         let (generation, given) = given;
         let answer = self.plan_for(item, &given);
@@ -932,6 +989,7 @@ impl SharedItems {
                         l.starts.pop_back();
                     }
                 }
+                self.persist(&launches);
                 Err(reason)
             }
         }
@@ -1047,6 +1105,7 @@ impl SharedItems {
             .filter(|i| i.generation == generation)
         {
             inst.process = agora_platform::process_identity(pid).ok();
+            self.persist(&launches);
         }
     }
 
@@ -1075,6 +1134,7 @@ impl SharedItems {
                 "shared launch: {agent} {item} ended{}",
                 if clean { "" } else { " badly" }
             );
+            self.persist(&launches);
         }
     }
 
@@ -1098,6 +1158,13 @@ impl SharedItems {
                 {
                     inst.dropped = true;
                 }
+                // A server whose process was never said (the moment before the launcher's word, and always on Windows): over for
+                // this node, as a bad end, but kept as granted with its liveness unknown, so a restart never takes the binding back
+                // while that server may still run (ADR-0133 decision 2).
+                Some(inst) if inst.process.is_none() => {
+                    inst.dropped = true;
+                    l.failed_at = Some(Instant::now());
+                }
                 Some(_) => {
                     l.instance = None;
                     l.failed_at = Some(Instant::now());
@@ -1105,6 +1172,7 @@ impl SharedItems {
                 None => {}
             }
             crate::log_line!("shared launch: {agent} {item} launcher gone");
+            self.persist(&launches);
         }
     }
 
@@ -1128,12 +1196,145 @@ impl SharedItems {
             })
     }
 
+    /// ADR-0133 decision 3: whether the hub's list was read since this node started (a binding taken back after a restart grants
+    /// nothing before).
+    pub fn verified(&self) -> bool {
+        self.st().listed
+    }
+
+    /// ADR-0133 decision 1: the agent's process started as run `run`; its bindings are for that run from now on (a restart of the
+    /// agent's process keeps its bindings, as it keeps their launch ids, for the new run).
+    pub fn bind_run(&self, agent: &str, run: [u8; 16]) {
+        let mut launches = self.launches.lock().unwrap_or_else(|e| e.into_inner());
+        let mut changed = false;
+        for l in launches.values_mut().filter(|l| l.agent == agent) {
+            if l.run != Some(run) {
+                l.run = Some(run);
+                changed = true;
+            }
+        }
+        if changed {
+            self.persist(&launches);
+        }
+    }
+
+    /// ADR-0133 decision 2, once at the node's start after the holder's agents were taken up: the bindings kept on disk come back
+    /// only for an agent running now as the same run (`running`: agent, run, project, kind; a held process's run is its pid, start
+    /// time and boot, so the same run is the same process), in the same project and kind. A server a binding had granted comes back
+    /// as still live while its process (pid, start time, boot) runs, and as over once it is gone; a grant whose server's process was
+    /// never known cannot be reconciled, so that binding is not taken back (the agent restarts to get one). Everything else is
+    /// dropped, and the file is written again.
+    pub fn recover(&self, running: &[(String, [u8; 16], String, String)]) {
+        let entries: Vec<Value> = std::fs::read_to_string(self.dir.join(LAUNCHES_FILE))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
+        let mut launches = self.launches.lock().unwrap_or_else(|e| e.into_inner());
+        for e in entries {
+            let text = |k: &str| e.get(k).and_then(Value::as_str).map(str::to_string);
+            let (Some(id), Some(agent), Some(item), Some(item_hash), Some(project), Some(kind)) = (
+                text("id"),
+                text("agent"),
+                text("item"),
+                text("item_hash"),
+                text("project"),
+                text("kind"),
+            ) else {
+                continue;
+            };
+            let Some(run) = text("run").and_then(|r| run_from_hex(&r)) else {
+                continue;
+            };
+            if launches.contains_key(&id)
+                || !running
+                    .iter()
+                    .any(|(a, r, p, k)| *a == agent && *r == run && *p == project && *k == kind)
+            {
+                continue;
+            }
+            let instance = match e.get("instance") {
+                None | Some(Value::Null) => None,
+                Some(Value::Object(o)) => match process_from_json(o) {
+                    Some(p) if agora_platform::process_still_running(&p) => Some(Instance {
+                        generation: 1,
+                        process: Some(p),
+                        dropped: true,
+                    }),
+                    Some(_) => None,
+                    None => {
+                        crate::log_line!(
+                            "shared launch: {agent} {item} not taken back: liveness unknown"
+                        );
+                        continue;
+                    }
+                },
+                Some(_) => {
+                    crate::log_line!(
+                        "shared launch: {agent} {item} not taken back: liveness unknown"
+                    );
+                    continue;
+                }
+            };
+            crate::log_line!("shared launch: {agent} {item} taken back for the same run");
+            launches.insert(
+                id,
+                Launch {
+                    agent,
+                    item,
+                    item_hash,
+                    project,
+                    kind,
+                    instance,
+                    next_generation: 2,
+                    failed_at: None,
+                    starts: VecDeque::new(),
+                    run: Some(run),
+                    recovered: true,
+                },
+            );
+        }
+        self.persist(&launches);
+    }
+
+    /// Writes the bindings to [`LAUNCHES_FILE`] (`write_private` writes beside and renames over it, so a stop in between leaves the
+    /// old file or the new one). Whether it was written: a grant that was not is refused; otherwise a binding not kept is only one a
+    /// restart cannot take back.
+    fn persist(&self, launches: &BTreeMap<String, Launch>) -> bool {
+        let rows: Vec<Value> = launches
+            .iter()
+            .map(|(id, l)| {
+                let instance = match &l.instance {
+                    None => Value::Null,
+                    Some(Instance {
+                        process: Some(p), ..
+                    }) => json!({"pid": p.pid, "group": p.group, "started": p.started, "boot": p.boot, "name": p.name}),
+                    // Granted, its process not known (yet, or on a platform that binds it to its launcher).
+                    Some(_) => Value::String("unknown".into()),
+                };
+                json!({
+                    "id": id, "agent": l.agent, "item": l.item, "item_hash": l.item_hash, "project": l.project, "kind": l.kind,
+                    "run": l.run.map(|r| run_hex(&r)), "instance": instance,
+                })
+            })
+            .collect();
+        let _ = std::fs::create_dir_all(&self.dir);
+        agora_platform::write_private(
+            &self.dir.join(LAUNCHES_FILE),
+            Value::Array(rows).to_string().as_bytes(),
+        )
+        .is_ok()
+    }
+
     /// The agent ended: its file of shared servers is removed, what it was given forgotten, and its launch ids spent.
     pub fn agent_ended(&self, agent: &str) {
-        self.launches
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .retain(|_, l| l.agent != agent);
+        {
+            let mut launches = self.launches.lock().unwrap_or_else(|e| e.into_inner());
+            let before = launches.len();
+            launches.retain(|_, l| l.agent != agent);
+            if launches.len() != before {
+                self.persist(&launches);
+            }
+        }
         let _ = std::fs::remove_file(self.agent_file(agent));
         let _ = std::fs::remove_dir_all(self.skills_dir(agent));
         self.given
@@ -1207,6 +1408,7 @@ impl SharedItems {
         let mut fetch = Vec::new();
         {
             let mut st = self.st();
+            st.listed = true;
             let names: BTreeSet<&str> = list.iter().map(|i| i.name.as_str()).collect();
             let gone: Vec<String> = st
                 .used
@@ -2223,6 +2425,151 @@ mod tests {
         assert!(s.instance_revoked("agent-1", "db", &id), "removed");
         s.agent_ended("agent-1");
         assert!(s.instance_revoked("agent-1", "db", &id), "the agent ended");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// ADR-0133 decision 2: after a node restart a binding comes back only for the same run (a held process's run is its process),
+    /// its granted server reconciled by its process; a grant whose server was never known, another run and an ended agent get none.
+    /// The binding waits for the hub's list before it grants (decision 3); an item removed while the node was down is refused. The
+    /// file never holds a secret value.
+    #[test]
+    fn a_binding_comes_back_after_a_node_restart_only_for_the_same_run() {
+        let d = temp("recover");
+        let policy = SharePolicy {
+            secrets: ["DB".to_string()].into_iter().collect(),
+            ..SharePolicy::default()
+        };
+        let setup = |s: &SharedItems| {
+            let mut db = item("db", "npx", "");
+            db.mcp.as_mut().unwrap().env = vec![v1::ShareValue {
+                name: "DB_URL".into(),
+                value: "{secret:DB}".into(),
+            }];
+            s.take(word("db", Some(db), 1, ShareScope::default()));
+            s.set_secrets(Box::new(|n| {
+                (n == "DB").then(|| "postgres://hidden".to_string())
+            }));
+        };
+        let knows_processes = agora_platform::process_identity(std::process::id()).is_ok();
+        let sock = Path::new("/run/m/agent.sock");
+        let s = open(&d, policy.clone());
+        setup(&s);
+        let ids: Vec<String> = (1..=4)
+            .map(|n| {
+                let agent = format!("agent-{n}");
+                let id = s.servers_for(&agent, "p", "k", sock)[0].args[4].clone();
+                s.bind_run(&agent, [n; 16]);
+                id
+            })
+            .collect();
+        // agent-1's server runs (a helper process that runs until its input closes stands for it); agent-3's was granted and its
+        // process never said.
+        let g = s.launch("agent-1", "db", &ids[0]).unwrap().instance;
+        let mut server = knows_processes.then(|| {
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "shared_items::tests::waits_for_its_input",
+                    "--ignored",
+                    "--nocapture",
+                ])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap()
+        });
+        match &server {
+            Some(p) => s.instance_started("agent-1", "db", &ids[0], g, p.id()),
+            None => s.instance_ended("agent-1", "db", &ids[0], g, true),
+        }
+        let g3 = s.launch("agent-3", "db", &ids[2]).unwrap().instance;
+        s.agent_ended("agent-4");
+        // The node stops: each launcher's connection ends, and every instance it held is said dropped (as `LaunchesHeld` does).
+        if server.is_some() {
+            s.instance_dropped("agent-1", "db", &ids[0], g);
+        }
+        s.instance_dropped("agent-3", "db", &ids[2], g3);
+        let file = std::fs::read_to_string(d.join(DIR).join(LAUNCHES_FILE)).unwrap();
+        assert!(!file.contains("postgres://hidden"), "{file}");
+        assert!(
+            !file.contains("agent-4"),
+            "an ended agent's bindings go: {file}"
+        );
+        drop(s);
+
+        // The node starts again: agent-1 and agent-3 are taken up as the same runs, agent-2 as another.
+        let s = open(&d, policy.clone());
+        setup(&s);
+        let running = |two: u8| {
+            vec![
+                (
+                    "agent-1".to_string(),
+                    [1; 16],
+                    "p".to_string(),
+                    "k".to_string(),
+                ),
+                (
+                    "agent-2".to_string(),
+                    [two; 16],
+                    "p".to_string(),
+                    "k".to_string(),
+                ),
+                (
+                    "agent-3".to_string(),
+                    [3; 16],
+                    "p".to_string(),
+                    "k".to_string(),
+                ),
+            ]
+        };
+        s.recover(&running(9));
+        assert_eq!(
+            s.launch("agent-2", "db", &ids[1]),
+            Err("unknown_launch"),
+            "another run"
+        );
+        assert_eq!(
+            s.launch("agent-3", "db", &ids[2]),
+            Err("unknown_launch"),
+            "a grant whose server was never known cannot be reconciled"
+        );
+        assert_eq!(s.launch("agent-1", "db", &ids[0]), Err("verifying"));
+        let hash = s.st().used["db"].item_hash.clone();
+        s.listed(vec![ShareItemInfo {
+            name: "db".into(),
+            item_hash: hash,
+            ..Default::default()
+        }]);
+        if let Some(mut p) = server.take() {
+            assert_eq!(
+                s.launch("agent-1", "db", &ids[0]),
+                Err("instance_live"),
+                "its server still runs"
+            );
+            // The server ends (nobody tells the node): the binding is free again.
+            drop(p.stdin.take());
+            p.wait().unwrap();
+        }
+        let plan = s.launch("agent-1", "db", &ids[0]).unwrap();
+        assert_eq!(
+            plan.env,
+            [("DB_URL".to_string(), "postgres://hidden".to_string())]
+        );
+        s.instance_ended("agent-1", "db", &ids[0], plan.instance, true);
+        let file = std::fs::read_to_string(d.join(DIR).join(LAUNCHES_FILE)).unwrap();
+        assert!(
+            file.contains("agent-1") && !file.contains("agent-2") && !file.contains("agent-3"),
+            "{file}"
+        );
+        assert!(!file.contains("postgres://hidden"), "{file}");
+        drop(s);
+
+        // Again, and the item was removed at the hub while the node was down: the list says so, and the binding grants nothing.
+        let s = open(&d, policy);
+        setup(&s);
+        s.recover(&running(2));
+        s.listed(Vec::new());
+        assert_eq!(s.launch("agent-1", "db", &ids[0]), Err("unknown_item"));
         let _ = std::fs::remove_dir_all(&d);
     }
 

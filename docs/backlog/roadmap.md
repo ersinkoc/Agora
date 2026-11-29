@@ -65,7 +65,7 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   Claude Code, Settings → Shared with agents for MCP servers, secrets through the node's launcher (Amendment A) and each agent's
   started-with list in its pane, skills for Claude Code (a plugin folder per agent, shared from the window's form), and
   [ADR-0133](../adr/0133-shared-mcp-servers-can-restart-within-an-agent-run.md)'s restarts and URL bridge (its server stream and session end
-  too, 2026-11-29); left: skills for other kinds (a real check per kind), and recovering a launch binding after a node restart.
+  too, 2026-11-29), and a held run's bindings taken back after a node restart (2026-11-29); left: skills for other kinds (a real check per kind).
 - [ ] **M8.5 Agents never stop, also through updates**: the Windows holder (M2.6, **win**); the node's exec handoff (M2.7); the hub
   hands out signed node builds after approval (M7.8); a whole-fleet update from the window that keeps every agent and its state
   Recovery (the maintainer, 2026-11-27): a whole-machine power loss (hub, node, supervisors, holder and agents killed at once) brings

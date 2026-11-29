@@ -5,7 +5,7 @@
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use agora_core::AgentId;
@@ -5971,6 +5971,325 @@ fn an_agent_starts_a_helper_on_another_machine_with_the_persons_decision_there()
         all.iter().filter(|row| row.kind == "task_accepted").count(),
         1
     );
+}
+
+/// ADR-0133 decision 2 end to end: a shared MCP server that needs a secret, published by a device this machine trusts, runs for an
+/// agent the holder keeps, through the real launcher. The node stops: the launcher's connection ends, so it closes the server. The
+/// node starts again and takes the same run up; once it has read the hub's list, the agent's launcher, asked again with the launch id
+/// the agent was started with, gets the server back with its secret. The node's file of bindings never holds the secret.
+#[test]
+fn a_held_agents_shared_server_comes_back_after_its_node_restarts() {
+    // Where the build has the holder; not on Windows (see `a_run_taken_up_again_by_a_restarted_node_recovers_its_sequence`).
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED
+        || !agora_platform::PTY_SUPPORTED
+        || !agora_platform::HOLDER_BUILT
+        || cfg!(windows)
+    {
+        return;
+    }
+    use agora_node::uplink_client::MeshOut;
+    use agora_protocol::share::{signed_message, Action};
+    use agora_protocol::v1;
+    use std::io::BufRead;
+    const SECRET: &str = "generated-7f3c9a1e-not-real";
+    let hub = hubside("alpha");
+    let addr = hub.listen("127.0.0.1:0");
+    let (trusted, _) = agora_tui::device::Device::generate().unwrap();
+    {
+        let at = server::now_ms();
+        let name = "Browser".to_string();
+        let message =
+            agora_hub::devices::register_message(&trusted.id, &name, &trusted.public_key(), at);
+        agora_hub::devices::Devices::new(hub.state.hub.store())
+            .register(
+                "owner",
+                &v1::DeviceRegister {
+                    device_id: trusted.id.clone(),
+                    name,
+                    public_key: trusted.public_key(),
+                    signed_at_ms: at,
+                    signature: trusted.sign(&message).unwrap(),
+                },
+                at,
+            )
+            .unwrap();
+    }
+    let mut fake = std::path::PathBuf::from(env!("CARGO_BIN_EXE_agora"));
+    fake.pop();
+    fake.push(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
+    static FRESH: std::sync::Once = std::sync::Once::new();
+    FRESH.call_once(|| {
+        assert!(std::process::Command::new(
+            std::env::var("CARGO").unwrap_or_else(|_| "cargo".into())
+        )
+        .args(["build", "-q", "-p", "agora-fake-agent"])
+        .status()
+        .unwrap()
+        .success());
+    });
+    // The server says the environment it got (so the test sees the secret arrive), then waits.
+    let item = v1::ShareItem {
+        name: "db".into(),
+        kind: v1::ShareItemKind::McpServer as i32,
+        mcp: Some(v1::McpServerDef {
+            command: fake.to_string_lossy().into_owned(),
+            args: vec!["--print-env".into()],
+            env: vec![v1::ShareValue {
+                name: "DB_URL".into(),
+                value: "{secret:DB}".into(),
+            }],
+            ..Default::default()
+        }),
+        skill: None,
+    };
+    {
+        let hash = agora_hub::shares::item_hash(&item);
+        let scope = v1::ShareScope::default();
+        let at = server::now_ms();
+        let w = v1::ShareItemSigned {
+            item: Some(item),
+            scope: Some(scope.clone()),
+            issued_ms: at,
+            item_hash: hash.clone(),
+            signer_device_id: trusted.id.clone(),
+            signature: trusted
+                .sign(&signed_message(Action::Publish, "db", &hash, &scope, at))
+                .unwrap(),
+            name: "db".into(),
+        };
+        agora_hub::shares::Shares::new(hub.state.hub.store())
+            .apply("owner", &w, at)
+            .unwrap();
+    }
+
+    let root = tmp("held-shared-server");
+    // The holder, the agent and any launcher outlive a node by design; they end with the test, passed or not.
+    struct Leftovers(PathBuf, Arc<Mutex<Vec<u32>>>);
+    impl Drop for Leftovers {
+        fn drop(&mut self) {
+            for pid in self.1.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+                let _ = agora_platform::terminate_process(*pid);
+            }
+            if let Some(holder) = std::fs::read_to_string(self.0.join("run/hold.pid"))
+                .ok()
+                .and_then(|t| t.split_whitespace().next()?.parse::<u32>().ok())
+            {
+                let _ = agora_platform::terminate_process(holder);
+            }
+        }
+    }
+    let pids = Arc::new(Mutex::new(Vec::new()));
+    let _leftovers = Leftovers(root.clone(), Arc::clone(&pids));
+    let data = root.join("data");
+    let manifests = root.join("manifests");
+    for d in [&data, &manifests] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let launch = serde_json::to_string(&vec![
+        fake.to_string_lossy().into_owned(),
+        "--probe-directory".into(),
+        root.join("probe-{pid}.json").to_string_lossy().into_owned(),
+    ])
+    .unwrap();
+    std::fs::write(
+        manifests.join("probe.toml"),
+        format!("kind = \"probe\"\ndisplay_name = \"Probe\"\nversion = \"1\"\nmin_engine = 7\n[process]\nlaunch = {launch}\n[mcp]\nmethod = \"cli_flag\"\npath = \".mcp.json\"\nflag = [\"--mcp-config\", \"{{config_file}}\"]\nshared_flag = [\"--mcp-config\", \"{{shared_config_file}}\"]\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        data.join(agora_node::daemon::POLICY_FILE),
+        "share.secrets = DB\n",
+    )
+    .unwrap();
+    agora_node::credentials::SecretStore::in_data(&data)
+        .set("DB", &agora_node::credentials::Secret::new(SECRET).unwrap())
+        .unwrap();
+    agora_node::approvals::trust_device(
+        &data.join(agora_node::approvals::TRUSTED_DEVICES_FILE),
+        &trusted.id,
+        &trusted.public_key_hex(),
+    )
+    .unwrap();
+    let repo = root.join("proj");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("a.txt"), "x").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "init"]);
+    // The node's lock names this process, as `hold_node.rs` does: the holder checks who starts it.
+    agora_platform::ensure_private_dir(&root.join("run")).unwrap();
+    let me = std::process::id();
+    let started = agora_platform::process_start_time(me).unwrap();
+    std::fs::write(root.join("run/node.lock"), format!("{me} {started} test\n")).unwrap();
+    let cfg = agora_node::daemon::NodeConfig {
+        resume_all: false,
+        node_id: "alpha".into(),
+        socket: root.join("c.sock"),
+        data_dir: data.clone(),
+        worktree_root: root.join("wt"),
+        manifests_dir: manifests,
+        projects: vec![repo],
+        limits: Default::default(),
+    };
+    let holder = || agora_node::holder::HolderSetup {
+        home: root.clone(),
+        exe: env!("CARGO_BIN_EXE_agora").into(),
+    };
+    let linked = |node: &agora_node::daemon::Node| {
+        let out = MeshOut::new();
+        node.shared.set_link(out.clone());
+        let mut link = hub.link(addr);
+        link.mesh_out = Some(out);
+        link.shared = Some(Arc::clone(&node.shared));
+        spawn(Arc::clone(&node.events), link).unwrap()
+    };
+    let node = agora_node::daemon::Node::start_with_holder(&cfg, Some(holder())).unwrap();
+    let up = linked(&node);
+    wait("the machine to use the item", || {
+        node.shared.verified() && !node.shared.for_launch("p", "probe").is_empty()
+    });
+    let mut local = agora_node::control::Client::connect(&cfg.socket).unwrap();
+    let Some(v1::command_ok::Result::AgentStart(a)) = local
+        .call(v1::command_request::Command::AgentStart(v1::AgentStart {
+            kind: "probe".into(),
+            ..Default::default()
+        }))
+        .unwrap()
+        .unwrap()
+        .result
+    else {
+        panic!("not started");
+    };
+    drop(local);
+    let id = AgentId::new(a.agent_id.clone());
+    let held = |node: &agora_node::daemon::Node| {
+        node.supervisor
+            .lock()
+            .unwrap()
+            .held_agents()
+            .0
+            .contains(&id)
+    };
+    assert!(held(&node), "the agent runs in the holder");
+    if let Some((_, pid)) = node
+        .supervisor
+        .lock()
+        .unwrap()
+        .agent_pids()
+        .into_iter()
+        .find(|(a, _)| *a == id)
+    {
+        pids.lock().unwrap().push(pid);
+    }
+    // What the agent's own tool would run: the server's entry in its file of shared servers (`mcp-launch --socket S db ID`), with
+    // this build's `agora` (the node names its own binary, which here is the test).
+    let written: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(node.shared.agent_file(id.as_str())).unwrap(),
+    )
+    .unwrap();
+    let args: Vec<String> = written["mcpServers"]["db"]["args"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(args[0], "mcp-launch", "{args:?}");
+    let run_launcher = || {
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_agora"))
+            .args(&args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        pids.lock().unwrap().push(child.id());
+        let out = child.stdout.take().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let end = Instant::now() + Duration::from_secs(30);
+        let mut seen = Vec::new();
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            match rx.recv_timeout(left) {
+                Ok(line) if line.trim_end() == format!("ENV DB_URL={SECRET}") => break,
+                Ok(line) => seen.push(line),
+                Err(_) => panic!("the server never said its secret; it said {seen:?}"),
+            }
+        }
+        child
+    };
+    let exited = |child: &mut std::process::Child, what: &str| {
+        let end = Instant::now() + Duration::from_secs(15);
+        while child.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < end, "{what}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let mut first = run_launcher();
+    let bindings = data
+        .join(agora_node::shared_items::DIR)
+        .join("launches.json");
+    // The node knows the server's process before it stops (otherwise the grant is one it could not reconcile, and is not taken back).
+    let server_pid = || -> Option<u32> {
+        let kept: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&bindings).ok()?).ok()?;
+        kept.as_array()?
+            .iter()
+            .find(|b| b["agent"] == id.as_str())?["instance"]["pid"]
+            .as_u64()
+            .and_then(|p| u32::try_from(p).ok())
+    };
+    wait("the node to know the server's process", || {
+        server_pid().is_some()
+    });
+    let old_server = server_pid().unwrap();
+    pids.lock().unwrap().push(old_server);
+    let kept = std::fs::read_to_string(&bindings).unwrap();
+    assert!(!kept.contains(SECRET), "{kept}");
+
+    // The node stops; the agent keeps running in the holder, and the launcher closes its server with the node's connection.
+    wait("the holder in the ledger", || {
+        node.ledger
+            .get(id.as_str())
+            .is_some_and(|e| e.holder_pid != 0 && e.process().is_some())
+    });
+    drop(up);
+    drop(node);
+    exited(&mut first, "the launcher ends when its node goes");
+    wait("the old server to be gone", || {
+        !agora_platform::process_exists(old_server)
+    });
+
+    // The node starts again with the same run. The agent's launcher asks before the node has read the hub's list (it is answered
+    // `verifying` and asks again); the link comes up, the list is read, and the launcher gets the server back.
+    let node = agora_node::daemon::Node::start_with_holder(&cfg, Some(holder())).unwrap();
+    assert!(held(&node), "the agent was taken up again");
+    assert!(!node.shared.verified());
+    let (mut again, _up) = std::thread::scope(|s| {
+        let up = s.spawn(|| {
+            std::thread::sleep(Duration::from_millis(500));
+            linked(&node)
+        });
+        let again = run_launcher();
+        (again, up.join().unwrap())
+    });
+    let kept = std::fs::read_to_string(&bindings).unwrap();
+    assert!(
+        kept.contains(id.as_str()) && !kept.contains(SECRET),
+        "{kept}"
+    );
+    // The agent ends: its binding goes, and the launcher is told to close its server.
+    node.supervisor.lock().unwrap().stop(&id).ok();
+    node.shared.agent_ended(id.as_str());
+    exited(&mut again, "the launcher ends with its agent");
+    let kept = std::fs::read_to_string(&bindings).unwrap();
+    assert!(!kept.contains(id.as_str()), "{kept}");
 }
 
 /// ADR-0122 step 3 through a real hub: the owner published two shared MCP servers, one signed by a device this machine trusts and one
