@@ -78,10 +78,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `.mcp.json` is not read and `wstack mcp add` refuses ids outside its own catalog. Nothing to change on Agora's side; a note went to
   WrongStack's developer. Recheck on the next WrongStack release (the `wrongstack` manifest's `[mcp]` stays as it is).
 
-- ADR-0130 Amendment B end to end: two real nodes, a supervised agent and a person's dispatch through the hub, through to the
-  acceptance and the person's window reading its notice after `PersonalNoticesChanged`. Today each end is tested on its own (the hub's
-  whole flow on a real board in `hub.rs`, the node's claim in `mesh_server.rs`); the existing hub-and-node tests announce agents
-  without supervising them, and `TaskDispatch` needs a running one.
 - `prompt.prepare` has been shown in a real browser only refusing: the demo window has no hub, so it cannot type to an agent. Placing
   the text, the plugin line, Send held until the person comes, the read-to-end hold and the extra question are covered in jsdom
   (`pluginDraft.test.tsx`). Add a real-browser run against a hub with a structured fake agent (agora-ac's review of 18e26b43).

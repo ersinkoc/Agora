@@ -78,6 +78,9 @@ fn hubside(node_id: &str) -> Hubside {
                 agora_protocol::handshake::MESH_SPAWN_REMOTE.into(),
                 // ADR-0122: the hub keeps shared items; a node whose policy gives them offers it too.
                 agora_protocol::handshake::SHARE_ITEMS.into(),
+                // ADR-0095, ADR-0130 Amendment B: a task given through the hub, with the dispatcher's reference.
+                "task.dispatch".into(),
+                agora_protocol::handshake::TASK_DISPATCH_REF_V1.into(),
             ],
             required: vec![],
         },
@@ -5562,4 +5565,334 @@ fn a_machine_uses_only_the_shared_items_a_device_it_trusts_signed() {
         "its file of shared servers and its skills to go with it",
         || !shared_file.exists() && !skills_dir.exists(),
     );
+}
+
+/// ADR-0130 Amendment B end to end: the owner gives a shared-board task to an agent through a real hub and node; the hub writes its
+/// reference into the dispatch, the node carries it into the claim it makes, and when the owner accepts the agent's report the task
+/// comes back to them as their own notice (`PersonalNoticesPage`), with a hint pushed to their window. A task the agent claimed by
+/// itself, accepted the same way, gives no such notice.
+#[test]
+fn a_task_the_owner_gives_through_the_hub_comes_back_to_them_as_their_notice_when_accepted() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    use agora_node::control::Client;
+    use agora_node::uplink_client::MeshOut;
+    use agora_protocol::frame::kinds;
+    use agora_protocol::frame::{Frame, STREAM_COMMANDS, STREAM_EVENTS};
+    use agora_protocol::v1::{self, command_request::Command as Cmd};
+    use prost::Message;
+    use serde_json::{json, Value};
+    let mut fake = std::path::PathBuf::from(env!("CARGO_BIN_EXE_agora"));
+    fake.pop();
+    fake.push(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
+    static FRESH: std::sync::Once = std::sync::Once::new();
+    FRESH.call_once(|| {
+        assert!(std::process::Command::new(
+            std::env::var("CARGO").unwrap_or_else(|_| "cargo".into())
+        )
+        .args(["build", "-q", "-p", "agora-fake-agent"])
+        .status()
+        .unwrap()
+        .success());
+    });
+    let hub = hubside("laptop");
+    let addr = hub.listen("127.0.0.1:0");
+    let dir = tmp("dispatcher-notice");
+    let repo = dir.join("myproject");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("a.txt"), "x").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "init"]);
+    let manifests = dir.join("manifests");
+    std::fs::create_dir_all(&manifests).unwrap();
+    std::fs::write(
+        manifests.join("ad.toml"),
+        format!("kind = \"adapted\"\ndisplay_name = \"A\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"--adapter\"]\n", fake.to_string_lossy()),
+    )
+    .unwrap();
+    let cfg = agora_node::daemon::NodeConfig {
+        resume_all: false,
+        node_id: "laptop".into(),
+        socket: dir.join("c.sock"),
+        data_dir: dir.join("data"),
+        worktree_root: dir.join("wt"),
+        manifests_dir: manifests,
+        projects: vec![repo],
+        limits: Default::default(),
+    };
+    let node = agora_node::daemon::Node::start(&cfg).unwrap();
+    let out = MeshOut::new();
+    node.mesh.set_remote(out.clone());
+    let mut link = hub.link(addr);
+    link.commands = Some(cfg.socket.clone());
+    link.mesh_out = Some(out);
+    link.mesh = Some(Arc::clone(&node.mesh));
+    let _uplink = spawn(Arc::clone(&node.events), link).unwrap();
+    let mut local = Client::connect(&cfg.socket).unwrap();
+    let started = local
+        .call(Cmd::AgentStart(v1::AgentStart {
+            kind: "adapted".into(),
+            ..Default::default()
+        }))
+        .unwrap()
+        .unwrap();
+    let Some(v1::command_ok::Result::AgentStart(s)) = started.result else {
+        panic!("not started");
+    };
+    let agent = s.agent_id.clone();
+    let key = format!("laptop/{agent}");
+    wait("the agent reaches the hub with its project", || {
+        hub.state
+            .hub
+            .view()
+            .0
+            .agents
+            .get(&key)
+            .is_some_and(|a| !a.project_id.is_empty())
+    });
+    let project = hub.state.hub.view().0.agents[&key].project_id.clone();
+    wait("the node's link offers the dispatcher's reference", || {
+        hub.state
+            .hub
+            .router()
+            .nodes_with(agora_protocol::handshake::TASK_DISPATCH_REF_V1)
+            .iter()
+            .any(|n| n == "laptop")
+    });
+    // A board is shared once its project is on two machines: a second one has a copy too.
+    let desk_dir = tmp("dispatcher-notice-desk");
+    std::fs::create_dir_all(desk_dir.join("data")).unwrap();
+    let desk_cfg = agora_node::daemon::NodeConfig {
+        resume_all: false,
+        node_id: "desk".into(),
+        socket: desk_dir.join("c.sock"),
+        data_dir: desk_dir.join("data"),
+        worktree_root: desk_dir.join("wt"),
+        manifests_dir: desk_dir.join("manifests"),
+        projects: vec![],
+        limits: Default::default(),
+    };
+    let desk = agora_node::daemon::Node::start(&desk_cfg).unwrap();
+    let mut desk_link = hub.link(addr);
+    (desk_link.cert_pem, desk_link.key_pem) = hub.enroll("desk");
+    let _desk_uplink = spawn(Arc::clone(&desk.events), desk_link).unwrap();
+    desk.events
+        .checkout_discovered("desk", &project, Path::new("/work/myproject"));
+    hub.state.hub.store().enable_task_review(&project).unwrap();
+    wait("shared-board Review is enabled", || {
+        let (view, pos) = hub.state.hub.view();
+        server::snapshot_of(&view, pos)
+            .review_enabled_project_ids
+            .contains(&project)
+    });
+    let mut worker =
+        agora_platform::local_connect(&node.mesh.socket_path(&AgentId::new(&agent))).unwrap();
+    mcp(
+        &mut worker,
+        1,
+        "initialize",
+        json!({"protocolVersion": "2025-03-26"}),
+    );
+    let tool = |c: &mut agora_platform::LocalStream, name: &str, args: Value| -> Value {
+        let response = mcp(
+            c,
+            20,
+            "tools/call",
+            json!({"name": name, "arguments": args}),
+        );
+        assert_ne!(response["isError"], true, "{name}: {response}");
+        serde_json::from_str(response["content"][0]["text"].as_str().unwrap()).unwrap()
+    };
+
+    let mut window = hub.client(addr);
+    let f = |stream_id, kind, payload| Frame {
+        stream_id,
+        kind,
+        seq: None,
+        payload,
+    };
+    hub.rt
+        .block_on(window.send(&f(
+            STREAM_EVENTS,
+            kinds::SUBSCRIBE,
+            v1::Subscribe::default().encode_to_vec(),
+        )))
+        .unwrap();
+    // One command from the window, its answer, and whether a hint of this person's notices came meanwhile.
+    let mut hinted = false;
+    let mut call =
+        |window: &mut agora_protocol::ws::Conn<_>, target: &str, cmd: Cmd| -> v1::CommandResponse {
+            let request = v1::CommandRequest {
+                request_id: "dispatcher-notice".into(),
+                target_node: target.into(),
+                command: Some(cmd),
+                ..Default::default()
+            };
+            hub.rt.block_on(async {
+                window
+                    .send(&f(STREAM_COMMANDS, 0, request.encode_to_vec()))
+                    .await
+                    .unwrap();
+                loop {
+                    let frame = tokio::time::timeout(Duration::from_secs(20), window.recv())
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .unwrap();
+                    if frame.stream_id == STREAM_EVENTS {
+                        if let Ok(pe) = v1::PositionedEvent::decode(frame.payload.as_slice()) {
+                            if matches!(
+                                pe.event.and_then(|e| e.body),
+                                Some(v1::event::Body::PersonalNoticesChanged(_))
+                            ) {
+                                hinted = true;
+                            }
+                        }
+                    }
+                    if (frame.stream_id, frame.kind) == (STREAM_COMMANDS, 1) {
+                        return v1::CommandResponse::decode(frame.payload.as_slice()).unwrap();
+                    }
+                }
+            })
+        };
+    let ok = |r: &v1::CommandResponse| {
+        assert!(
+            matches!(r.result, Some(v1::command_response::Result::Ok(_))),
+            "{r:?}"
+        );
+    };
+    let accept = |call: &mut dyn FnMut(
+        &mut agora_protocol::ws::Conn<_>,
+        &str,
+        Cmd,
+    ) -> v1::CommandResponse,
+                  window: &mut agora_protocol::ws::Conn<_>,
+                  task: &str| {
+        let r = call(
+            window,
+            "",
+            Cmd::TaskReviewDecide(v1::TaskReviewDecide {
+                project_id: project.clone(),
+                task_id: task.into(),
+                report_revision: 1,
+                decision: v1::TaskReviewDecision::Accept as i32,
+            }),
+        );
+        ok(&r);
+    };
+    let notices = |call: &mut dyn FnMut(
+        &mut agora_protocol::ws::Conn<_>,
+        &str,
+        Cmd,
+    ) -> v1::CommandResponse,
+                   window: &mut agora_protocol::ws::Conn<_>|
+     -> Vec<v1::PersonalNotice> {
+        let r = call(
+            window,
+            "",
+            Cmd::PersonalNoticesPage(v1::PersonalNoticesPage {
+                after_created_ms: 0,
+                after_notice_id: String::new(),
+                limit: 50,
+            }),
+        );
+        match r.result {
+            Some(v1::command_response::Result::Ok(v1::CommandOk {
+                result: Some(v1::command_ok::Result::PersonalNoticesPage(p)),
+            })) => p.notices,
+            other => panic!("{other:?}"),
+        }
+    };
+
+    // The owner turns on the notices of tasks they give (no channel).
+    let r = call(
+        &mut window,
+        "",
+        Cmd::ProjectNoticesSettingsSet(v1::ProjectNoticesSettingsSet {
+            project_id: project.clone(),
+            dispatcher: true,
+            channel: String::new(),
+        }),
+    );
+    ok(&r);
+    // Given by the owner through the hub: the node claims it for the agent with the hub's reference.
+    let given = tool(
+        &mut worker,
+        "task_create",
+        json!({"title": "Given by the owner"}),
+    );
+    let given = given["task_id"].as_str().unwrap().to_string();
+    let r = call(
+        &mut window,
+        "laptop",
+        Cmd::TaskDispatch(v1::TaskDispatch {
+            project_id: project.clone(),
+            task_id: given.clone(),
+            agent_id: agent.clone(),
+            by_user: String::new(),
+            dispatch_ref: Vec::new(),
+        }),
+    );
+    ok(&r);
+    wait(
+        "the hub sees the dispatched task claimed by the agent",
+        || {
+            hub.state
+                .hub
+                .view()
+                .0
+                .tasks
+                .get(&format!("{project}/{given}"))
+                .is_some_and(|t| t.owner == key)
+        },
+    );
+    tool(
+        &mut worker,
+        "task_complete",
+        json!({"task_id": given, "summary": "done as asked", "refs": []}),
+    );
+    assert!(
+        notices(&mut call, &mut window).is_empty(),
+        "nothing before the owner accepts"
+    );
+    accept(&mut call, &mut window, &given);
+    let mine = notices(&mut call, &mut window);
+    assert_eq!(mine.len(), 1, "{mine:?}");
+    assert_eq!(
+        (mine[0].task_id.as_str(), mine[0].report_revision),
+        (given.as_str(), 1)
+    );
+    assert_eq!(
+        agora_core::fold_project_id(&mine[0].project_id),
+        agora_core::fold_project_id(&project)
+    );
+
+    // Claimed by the agent itself: accepted the same way, it is nobody's dispatch.
+    let own = tool(
+        &mut worker,
+        "task_create",
+        json!({"title": "Taken by the agent"}),
+    );
+    let own = own["task_id"].as_str().unwrap().to_string();
+    tool(&mut worker, "task_claim", json!({"task_id": own}));
+    tool(
+        &mut worker,
+        "task_complete",
+        json!({"task_id": own, "summary": "done on my own", "refs": []}),
+    );
+    accept(&mut call, &mut window, &own);
+    let after = notices(&mut call, &mut window);
+    assert_eq!(
+        after.len(),
+        1,
+        "no notice for a task nobody gave: {after:?}"
+    );
+    drop(call);
+    assert!(
+        hinted,
+        "the owner's window was told that their notices changed"
+    );
+    drop(node);
 }

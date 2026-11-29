@@ -177,5 +177,8 @@ read now. The window reads its page on connecting and after each hint (`usePerso
 gave · task accepted", and the board card offers the owner the switch. Tests: `dispatch_ref.rs`, `hub.rs`
 `a_dispatchers_notice_comes_only_from_a_verified_claim_of_their_own_dispatch` (a forged reference, the wrong run, a failed dispatch, a
 returned report, another person, a lost grant), `mesh_server.rs` `a_dispatch_claims_with_the_hubs_reference_and_the_run_and_nothing_else_carries_it`,
-`agora-protocol/tests/dispatch_ref.rs`, `net/personalNotices.test.ts`, `net/notices.test.tsx`. Left: an end-to-end run with two real nodes,
-a supervised agent and a person's dispatch through the hub (follow-ups).
+`agora-protocol/tests/dispatch_ref.rs`, `net/personalNotices.test.ts`, `net/notices.test.tsx`. End to end (2026-11-29):
+`crates/agora/tests/hub_dial.rs` `a_task_the_owner_gives_through_the_hub_comes_back_to_them_as_their_notice_when_accepted`: a real hub,
+two nodes sharing the project, a supervised agent; the owner turns the dispatcher's notices on, gives a task through the hub, the agent
+reports, the owner accepts, and the owner's `PersonalNoticesPage` holds that task, with `PersonalNoticesChanged` pushed to their window;
+a task the agent claimed by itself and that was accepted the same way adds none.
