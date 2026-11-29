@@ -475,6 +475,11 @@ fn build_profile(sb: &crate::Sandbox, git_config: Option<&std::path::Path>) -> i
 }
 
 /// Whether a component of `p`, from the end up to (not including) the first that is a `denied` folder, is a symbolic link.
+///
+/// It relies on [`walk`] having run first with the agent-link check: a link the agent could have made anywhere on the way (one to the
+/// node's home included) has already refused the start (`WritableIsLink`). A link that leads to a denied folder itself is that folder
+/// as the node spells it (a home reached through `~/.agora-lan -> /Volumes/...`), so it ends the search rather than counting; only a
+/// link below it, which would point the reopening somewhere else, leaves the item out (mac/agent-40's and win/agent-63's review).
 fn linked_below(p: &std::path::Path, denied: &[std::path::PathBuf]) -> bool {
     for a in p.ancestors() {
         if std::fs::canonicalize(a).is_ok_and(|real| denied.contains(&real)) {
@@ -1786,6 +1791,25 @@ mod sandbox_tests {
             "{text}\n{p}"
         );
         assert!(!text.contains("OPEN"), "{text}\n{p}");
+        // A node read spelled through a link the agent could have made (in a folder it may write, leading to the home) refuses the start
+        // in `walk`, before `linked_below` is asked (win/agent-63's review): the safety rests on that, not on the order in `linked_below`.
+        let writable =
+            std::path::PathBuf::from(format!("/tmp/agora-noderead-w-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&writable);
+        std::fs::create_dir_all(&writable).unwrap();
+        std::os::unix::fs::symlink(&home, writable.join("h")).unwrap();
+        let through = writable.join("h/data/shared-items/agents/a.json");
+        let planted = crate::Sandbox {
+            read: [sb.read.clone(), vec![through.clone()]].concat(),
+            write: [sb.write.clone(), vec![writable.clone()]].concat(),
+            node_reads: vec![through],
+            ..sb.clone()
+        };
+        assert_eq!(
+            crate::sandbox_refusal(&super::profile(&planted).unwrap_err()),
+            Some(crate::SandboxRefusal::WritableIsLink)
+        );
+        let _ = std::fs::remove_dir_all(&writable);
         // Without `node_reads` the same `read` entries stay left out (#545), as before.
         let p = super::profile(&crate::Sandbox {
             node_reads: vec![],
