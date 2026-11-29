@@ -1,5 +1,5 @@
-import { execSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ReactElement } from 'react';
@@ -291,8 +291,10 @@ describe('quick win: a machine shows its id only when its name is shared', () =>
 describe('quick win: text is never smaller than 12 px', () => {
   it('counts and times use tabular figures', () => expect(read('src/design/app.css')).toMatch(/body \{[^}]*font-variant-numeric: tabular-nums/));
   it('no 10 or 11 px text size is left in the window', () => {
-    
-    const hits = execSync("grep -rnE 'text-\\[(0\\.6[0-9]*|0\\.5[0-9]*)rem\\]|text-\\[1[01]px\\]' src --include=*.tsx --include=*.css || true", { encoding: 'utf8' });
-    expect(hits).toBe('');
+    // Read in Node, not with a shell's grep (Windows has neither grep nor `true` in its shell), so the check means the same everywhere.
+    const files = (dir: string): string[] => readdirSync(dir).flatMap((f) => { const p = join(dir, f); return statSync(p).isDirectory() ? files(p) : /\.(tsx|css)$/.test(f) ? [p] : []; });
+    const small = /text-\[(0\.6[0-9]*|0\.5[0-9]*)rem\]|text-\[1[01]px\]/;
+    const hits = files('src').flatMap((f) => read(f).split('\n').flatMap((l, i) => (small.test(l) ? [`${f}:${i + 1}: ${l.trim()}`] : [])));
+    expect(hits).toEqual([]);
   });
 });

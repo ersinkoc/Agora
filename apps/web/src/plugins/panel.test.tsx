@@ -145,7 +145,8 @@ describe('a plugin panel in the window', () => {
 
 describe('the frame\'s page', () => {
   // A Rust string constant of web.rs, its line continuations joined.
-  const rs = readFileSync(join(__dirname, '../../../../crates/agora-hub/src/web.rs'), 'utf8');
+  // A Windows checkout (core.autocrlf) has CRLF line ends; the line continuations are matched with LF.
+  const rs = readFileSync(join(__dirname, '../../../../crates/agora-hub/src/web.rs'), 'utf8').replace(/\r\n/g, '\n');
   const constant = (name: string) => {
     const m = new RegExp(`const ${name}: &str = "((?:[^"\\\\]|\\\\.)*)";`, 's').exec(rs);
     return m?.[1]?.replace(/\\\n\s*/g, '');

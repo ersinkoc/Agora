@@ -125,8 +125,9 @@ describe('agora manual plugins', () => {
       // The topic's own Python recipe, run where Python is installed, starting from a manifest whose hash is wrong.
       const recipe = /python3 - <<'EOF'\n([\s\S]*?)\nEOF\n/.exec(block('plugins', 'sh'))?.[1];
       expect(recipe).toBeDefined();
+      // On Windows `python3` can be the Store's stand-in, which runs and fails (9009): only a Python that answers counts.
       const python = spawnSync('python3', ['--version']);
-      if (!python.error) {
+      if (!python.error && python.status === 0) {
         writeFileSync(join(dir, 'agora-plugin.json'), manifest.replace(/[0-9a-f]{64}/, '0'.repeat(64)));
         const run = spawnSync('python3', ['-'], { cwd: dir, input: recipe });
         expect(run.status, String(run.stderr)).toBe(0);

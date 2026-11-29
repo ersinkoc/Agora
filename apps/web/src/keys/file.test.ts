@@ -34,7 +34,11 @@ describe('reading a keybindings file', () => {
     const deep = '['.repeat(20000) + ']'.repeat(20000);
     const text = `{"version":1,"bindings":[{"command":"go.home","keys":[${deep}, 3]}]}`;
     expect(new TextEncoder().encode(text).length).toBeLessThan(MAX_FILE_BYTES);
-    expect(refused(text)).toEqual([{ code: 'key', command: 'go.home', key: '' }, { code: 'key', command: 'go.home', key: '3' }]);
+    const issues = refused(text) as { code: string; command: string; key: string }[];
+    expect(issues.map(({ code, command }) => ({ code, command }))).toEqual([{ code: 'key', command: 'go.home' }, { code: 'key', command: 'go.home' }]);
+    // Shown as nothing where JSON.stringify runs out of stack at that depth, or as its text, cut, where it does not (Node 26 on Windows).
+    expect(issues[0]?.key, issues[0]?.key).toMatch(/^\[*$/);
+    expect(issues[1]?.key).toBe('3');
   });
   it('refuses unknown fields at every level (a closed set)', () => {
     expect(refused(file([], { name: 'mine' }))).toEqual([{ code: 'field', at: 'name' }]);

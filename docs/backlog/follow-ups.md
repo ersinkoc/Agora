@@ -210,12 +210,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `agora-node` + `agora` runs on WHITE (Windows, 2026-11-28, the M2.6 link version 3 branch, 6 jobs; 11.4 s against 7.8 s alone), then 3 of
   3 alone and passing in the next full run. Not looked into yet.
 
-- `apps/web` vitest depends on the machine's language: on WHITE (Windows, Turkish system locale, 2026-11-29, main at 2fe864da) about
-  30 tests fail before any change, e.g. `themes/tokens.test.ts` (5, the theme check's warnings come out in Turkish),
-  `richChat.test.tsx` "every new dynamic key…" ("78.3K" is "78,3B"), `net/approval.test.ts` and `net/directory.test.ts` (#1044 wording),
-  `usagePanel.test.tsx`. Node's `navigator.language` follows the system locale and `i18n.ts` picks it up; CI (Ubuntu, English) passes.
-  A test setup that sets the language to `en` (and the number locale) would make a local run mean the same everywhere.
-
 - Two browser scripts that CI does not run are behind the window (found on WHITE 2026-11-29, the same on 8e3e436f, before the chat
   restyle): `scripts/e2e-layout.mjs` waits for 4 tabs after starting four Shell agents, but the window now also opens the Fleet panel
   as a tab of that pane (`tab-p1`, ADR-0129), so it times out at its first wait; its tab counts, drag and maximize steps need the Fleet

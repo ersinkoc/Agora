@@ -25,5 +25,5 @@ export default defineConfig({
   plugins: [longWithoutWasm, react(), tailwindcss()],
   define: { __AGORA_VERSION__: JSON.stringify(version) },
   server: { fs: { allow: ['../..'] } },
-  test: { environment: 'node' },
+  test: { environment: 'node', setupFiles: ['src/testSetup.ts'] },
 });
