@@ -43,6 +43,16 @@ agent's or machine's name as `<agent>` or `<machine>` (the window gives agents n
   the run started, and only by its id or process id from the run's own `agora status`/`agora agent list`.
 - **Never install a login service on a machine that has its own Agora service** (the names `agora-hub`/`agora-node` are shared):
   the `agora service` steps are for a machine without one, or are skipped.
+- **A holder step needs a node that can start one** (ADR-0079; WHITE 2026-11-29). Check that an `agora hold --home <the run's home>`
+  process is running before you trust any holder or take-up step; without one the node runs its agents itself, says nothing, and the
+  step tests nothing. Two things prevent a holder:
+  - A bare `agora node run` takes no role lock, and the holder admits only the process named in `run/node.lock` or that process's
+    direct child (the supervisor's node). Start the node through the front door (`agora`), or hold the lock for it as the
+    `crates/agora/tests/hold_node.rs` rig does: write `<pid> <start time> test` for the parent process, then start the node as its child.
+  - On Windows, an agent's command tool (Claude Code's, for one) runs in a kill-on-close job that refuses breakaway. A node or
+    supervisor started from it cannot start a holder that outlives it. Run such steps from a terminal the person opened, or start the
+    node outside that job (`Invoke-CimMethod -ClassName Win32_Process -MethodName Create`; the new process does not inherit the
+    caller's environment, so set `AGORA_HOME` in its own command).
 - **Clean up, only this run:** stop the S3 node (Ctrl-C in its own shell), then, with `AGORA_HOME=$RM/home`, check that `agora
   status` names that folder and run `agora down --agents`; then delete exactly that one folder (`rm -rf -- "$RM"`, never a pattern or a
   parent). The build of `agora-fake-agent` in `$RM/src` goes with it.
