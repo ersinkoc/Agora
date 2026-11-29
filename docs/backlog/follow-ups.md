@@ -59,9 +59,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Confinement on Linux, residuals of #1146:** a grant that leads below a closed path (anything inside the node's data folder) passes
   both checks (no no-follow walk like macOS's #545); where `/home` links into `/var` (Fedora Atomic), the default `/var` read grant holds
   the node's folder and every confined start is refused (needs a design: leave the home folder out of that grant).
-- **Fleet answer** (F182x, suspected): an offline machine keeps its last `agents_running` while none of its agents are listed; two
-  clones differing only in case on one older node get commands in the latest clone's spelling; a `Repo.GIT` remote does not fold
-  (`.git` stripped case-sensitively).
+- **Fleet answer** (F182x, suspected, narrowed): two clones differing only in case on one older node get commands in the latest
+  clone's spelling. (An offline machine's last `agents_running` beside no listed agents is the spec, now said in mesh-tools.md; a
+  `Repo.GIT` remote folds on the case-insensitive hosts, ADR-0115, and stays exact elsewhere by design.)
 - **Title rules** (#1204): the stale title after a denied or escaped approval and after Esc mid-turn is not captured (**human**: real
   captures).
 

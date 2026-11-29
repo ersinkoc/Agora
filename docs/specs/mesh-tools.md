@@ -404,7 +404,8 @@ pick a machine for a helper. The node asks the hub once with `BoardCall{tool: "f
 (no new message) and waits at most 3 s. The hub answers with only facts it projects from node events:
 `{ machines: [{ id, online, os, build, agents_running, last_seen_ms }], agents: [{ agent_id, kind, machine, project, state, workspace,
 parent }], partial }`: every machine it knows whose latest link agreed on `mesh.fleet_status.v1` (offline ones too, by their last link;
-a machine the owner forgot is left out), every running agent on such a machine while it is online (`agent_id` is `<node>/<agent>`, what `send_message` takes; `state` is the window's word: `working`, `blocked`, `idle`,
+a machine the owner forgot is left out), every running agent on such a machine while it is online (an offline machine's `agents_running` is its last report: its agents may
+still run, as nodes are autonomous, but none is listed until it is back; `agent_id` is `<node>/<agent>`, what `send_message` takes; `state` is the window's word: `working`, `blocked`, `idle`,
 `done`, `unknown`; `workspace` is the folder on its machine, its worktree or the folder it was started in), at most 64 machines and 200 agents, `partial: true` when either cap cut
 the list. Never `doing`, a label, a task, a message or a file name.
 
