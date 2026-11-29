@@ -3,13 +3,16 @@
 // frame page's own for that one path (ADR-0114 Amendment A). `web.rs` tests the same headers per path.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = new URL('..', import.meta.url).pathname;
+// `fileURLToPath`, not `.pathname`, which is `/D:/…` on Windows.
+const root = fileURLToPath(new URL('..', import.meta.url));
 const rs = readFileSync(join(root, 'crates/agora-hub/src/web.rs'), 'utf8');
 function constant(name) {
   const m = new RegExp(`const ${name}: &str = "((?:[^"\\\\]|\\\\.)*)";`, 's').exec(rs);
   if (!m) throw new Error(`web.rs: no constant ${name}`);
-  return m[1].replace(/\\\n\s*/g, '');
+  // A Windows checkout has CR LF line ends; a `\` left before the CR would stay in the header, which Node refuses.
+  return m[1].replace(/\\\r?\n\s*/g, '');
 }
 export const APP_CSP = constant('APP_CSP');
 export const PLUGIN_FRAME_CSP = constant('PLUGIN_FRAME_CSP');
