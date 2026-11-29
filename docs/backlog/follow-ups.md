@@ -15,10 +15,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `max-w-full` follows the block, not the parent). Adding `self-stretch` to the `[data-remote-scope]` div bounds it by the parent; the
   segmented control then wraps or truncates in place (checked: the page no longer scrolls at 300 px).
 
-- **"Jump to latest" covers the Files-changed chip on the Mac** (`e2e-chat-touch` "button session.rs: covered by Jump to latest",
-  macOS only; it passes on Linux and WHITE). The chat's pill has the `terminal-jump` class, which `measure()` hides before hit-testing,
-  so the pill that covers it must appear while measuring (a re-render after the scroll on the Mac's slower layout) or be another
-  element. Rerun on the Mac with the covering element's outerHTML printed before changing the log's layout.
+- **`e2e-chat-touch` "button session.rs: covered by Jump to latest" on the Mac** (test-only, intermittent: 1 of 5 runs on macOS Chrome
+  158; Linux and WHITE pass). mac/agent-40 caught it: `elementFromPoint` at the chip returns the `<path>` of the chat's own
+  `.terminal-jump` pill, which `measure()` had already set to `visibility: hidden`; Mac Chrome sometimes still hit-tests that hidden
+  button's SVG child. Nothing to change in the UI (the pill floats there by design); in `measure()` hide it with `display: none` (or
+  ignore hits inside `.terminal-jump`).
 
 - **`e2e-helper-rows` fails 6 checks on Linux, already before e16aa1f7**, so not the rename pencil: at 200 px a helper row shows
   54/105 px (rose) and 58/105 px (sky) of its name in a 150/162 px row (100 % and 125 % text), and at 272 px with large text a row's
