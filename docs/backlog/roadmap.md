@@ -81,7 +81,7 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   The web panel shows this window, the hub, machines, agents and helpers, and animates messages, task assignments and delivered
   handoffs. The desktop app uses the same window. The terminal client names the panel as part of the accepted scope.
 - [ ] **M8.9 The terminal client catches up** with the web window (after M8.1 to M8.8). Built: the Team chat (`messages`), Map
-  (`map`) and Usage (`usage`, with plan limits) panels as text (2026-11-29).
+  (`map`), Usage (`usage`, with plan limits) and Shared tasks (`tasks`, read-only) panels as text (2026-11-29).
 
 ---
 

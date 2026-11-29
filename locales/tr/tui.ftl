@@ -716,3 +716,6 @@ tui-quota-unknown = Bu araçtan limit bilgisi yok: { $kinds }
 tui-quota-span-days = { $days } gün { $hours } sa
 tui-quota-span-hours = { $hours } sa { $minutes } dk
 tui-quota-span-minutes = { $minutes } dk
+# M8.9: the Shared tasks panel in the terminal client (read-only; the board opens with b).
+tui-tasks-none = Henüz görev yok. Ajanların bir projeye eklediği görevler burada görünür.
+tui-tasks-give = Ajan listesinde b, seçili ajanın panosunu açar.

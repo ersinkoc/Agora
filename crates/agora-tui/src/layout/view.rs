@@ -223,6 +223,8 @@ pub enum Draws {
     Messages,
     /// M8.9: tokens, context and plan limits (`crate::usage`).
     Usage,
+    /// M8.9: every project's board, read-only (`b` in the agent list gives a task).
+    Tasks,
     /// M8.9: the map as a tree: the hub, its machines, their agents and helpers, and who wrote to whom lately (ADR-0129).
     Map,
     /// A pane showing nothing yet.
@@ -244,7 +246,7 @@ pub fn draws(panel: &str) -> Draws {
         "changes" => Draws::Elsewhere(key!("tui-layout-panel-changes")),
         "files" => Draws::Elsewhere(key!("tui-layout-panel-files")),
         "manager" => Draws::Elsewhere(key!("tui-layout-panel-manager")),
-        "tasks" => Draws::Elsewhere(key!("tui-layout-panel-tasks")),
+        "tasks" => Draws::Tasks,
         "messages" => Draws::Messages,
         "usage" => Draws::Usage,
         "preview" => Draws::Elsewhere(key!("tui-layout-panel-preview")),
@@ -270,10 +272,8 @@ pub struct Tiles<'a> {
     /// The pane in focus has the keyboard (its bar is in the accent); otherwise it is only marked.
     pub keyboard: bool,
     pub zoomed: bool,
-    /// M8.9: what the team chat and the map draw; `None` before the first snapshot.
-    pub traffic: Option<&'a crate::traffic::Traffic>,
-    /// M8.9: what the Usage panel draws; `None` before the first snapshot.
-    pub usage: Option<&'a crate::usage::Usage>,
+    /// M8.9: what the panels that read the snapshot draw; `None` before the first snapshot.
+    pub panels: Option<&'a crate::panels::Panels>,
     pub t: Text<'a>,
 }
 
@@ -328,6 +328,7 @@ pub fn pane_title(p: &Pane, tiles: &Tiles<'_>) -> String {
         (Draws::Messages, _) => t(key!("tui-layout-panel-messages"), &[]),
         (Draws::Map, _) => t(key!("tui-layout-panel-map"), &[]),
         (Draws::Usage, _) => t(key!("tui-layout-panel-usage"), &[]),
+        (Draws::Tasks, _) => t(key!("tui-layout-panel-tasks"), &[]),
         (Draws::Empty, _) => t(key!("tui-layout-panel-empty"), &[]),
         (Draws::Elsewhere(name), _) => t(name, &[]),
         (Draws::Unknown, _) => p.panel.clone(),
@@ -589,7 +590,8 @@ pub fn draw(
             }
             Draws::Messages => {
                 let lines = tiles
-                    .traffic
+                    .panels
+                    .and_then(|p| p.traffic.as_ref())
                     .map(|tr| team_chat(tr, body.width, t, &st))
                     .unwrap_or_default();
                 if lines.is_empty() {
@@ -600,7 +602,8 @@ pub fn draw(
             }
             Draws::Map => {
                 let lines = tiles
-                    .traffic
+                    .panels
+                    .and_then(|p| p.traffic.as_ref())
                     .map(|tr| map(tr, body.width, t, &st))
                     .unwrap_or_default();
                 if lines.is_empty() {
@@ -609,9 +612,21 @@ pub fn draw(
                     Paragraph::new(lines).render(body, buf);
                 }
             }
-            Draws::Usage => match tiles.usage.filter(|u| !u.is_empty()) {
+            Draws::Usage => match tiles
+                .panels
+                .and_then(|p| p.usage.as_ref())
+                .filter(|u| !u.is_empty())
+            {
                 Some(u) => Paragraph::new(usage(u, body.width, t, &st)).render(body, buf),
                 None => say(buf, t(key!("tui-usage-none"), &[]), st.dim),
+            },
+            Draws::Tasks => match tiles
+                .panels
+                .and_then(|p| p.tasks.as_deref())
+                .filter(|b| !b.is_empty())
+            {
+                Some(boards) => Paragraph::new(tasks(boards, body.width, t, &st)).render(body, buf),
+                None => say(buf, t(key!("tui-tasks-none"), &[]), st.dim),
             },
             Draws::Empty => say(buf, t(key!("tui-layout-empty-hint"), &[]), st.dim),
             Draws::Elsewhere(name) => say(
@@ -798,6 +813,35 @@ fn map(
             }
         })
         .collect()
+}
+
+/// Every project's board, read-only: the project's name, then its columns as the board shows them (`crate::board::board_lines`), and
+/// how to give a task. Task text is drawn as plain text on one line.
+fn tasks(
+    boards: &[crate::board::Board],
+    width: u16,
+    t: Text<'_>,
+    st: &PaneStyles,
+) -> Vec<Line<'static>> {
+    use crate::board::LineKind;
+    let width = usize::from(width);
+    let mut lines = Vec::new();
+    for b in boards {
+        lines.push(Line::styled(cut(&b.project, width), st.strong));
+        for (kind, text) in crate::board::board_lines(b, t) {
+            let style = match kind {
+                LineKind::Heading => st.strong,
+                LineKind::Card(_) => Style::default(),
+                LineKind::Quiet => st.dim,
+            };
+            lines.push(Line::styled(cut(&format!("  {text}"), width), style));
+        }
+    }
+    lines.push(Line::styled(
+        cut(&t(key!("tui-tasks-give"), &[]), width),
+        st.dim,
+    ));
+    lines
 }
 
 fn num(n: impl TryInto<i64>) -> Arg {
@@ -1075,6 +1119,7 @@ mod tests {
             ("messages", Draws::Messages),
             ("map", Draws::Map),
             ("usage", Draws::Usage),
+            ("tasks", Draws::Tasks),
             ("empty", Draws::Empty),
             ("machines-map", Draws::Unknown),
         ] {
@@ -1085,7 +1130,6 @@ mod tests {
             "changes",
             "theme",
             "manager",
-            "tasks",
             "conversation",
             "plugin.x.y",
         ] {
@@ -1152,7 +1196,15 @@ mod tests {
             approval: String::new(),
         };
         let rows = vec![row(1), row(2)];
-        let traffic = crate::traffic::Traffic::of(&s, &rows, &|_| String::new(), 61_000);
+        let panels = crate::panels::Panels {
+            traffic: Some(crate::traffic::Traffic::of(
+                &s,
+                &rows,
+                &|_| String::new(),
+                61_000,
+            )),
+            ..Default::default()
+        };
         let mut ws = grid(Preset::TwoByOne, 0);
         let ids: Vec<String> = super::super::tree::panes_of(&ws.layout.root)
             .iter()
@@ -1188,8 +1240,7 @@ mod tests {
             focus: None,
             keyboard: false,
             zoomed: false,
-            traffic: Some(&traffic),
-            usage: None,
+            panels: Some(&panels),
             t: &text,
         };
         let st = PaneStyles {
@@ -1244,6 +1295,38 @@ mod tests {
         );
         assert!(screen[older + 2].contains("second …"), "{all}");
         assert!(!all.contains("third"), "{all}");
+    }
+
+    #[test]
+    fn the_tasks_panel_lists_each_projects_columns_and_says_how_to_give_a_task() {
+        use agora_protocol::v1::{Snapshot, TaskSnapshot};
+        let s = Snapshot {
+            tasks: vec![TaskSnapshot {
+                project_id: "p".into(),
+                task_id: "t1".into(),
+                title: "Fix the header".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let text = |id: &str, _: &[(&str, Arg)]| id.to_string();
+        let st = PaneStyles {
+            strong: Style::default(),
+            dim: Style::default(),
+            chosen: Style::default(),
+            attention: Style::default(),
+            line: Style::default(),
+            divider: "│",
+            themed: false,
+        };
+        let boards = crate::panels::boards(&s, &text);
+        let lines: Vec<String> = tasks(&boards, 80, &text, &st)
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect();
+        assert_eq!(lines[1], "  tui-board-col-backlog");
+        assert_eq!(lines[2], "    Fix the header");
+        assert_eq!(lines.last().map(String::as_str), Some("tui-tasks-give"));
     }
 
     #[test]

@@ -15,6 +15,7 @@ pub mod launch;
 pub mod layout;
 pub mod pair;
 pub mod pane;
+pub mod panels;
 pub mod picker;
 pub mod preview;
 pub mod render;

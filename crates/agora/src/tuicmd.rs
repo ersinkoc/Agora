@@ -4360,26 +4360,17 @@ fn draw_console(
     });
     let ended_text = say.text(key!("tui-state-finished"), &[]);
     let no_screen = ended.then_some(ended_text.as_str());
-    // M8.9: the Usage panel, only while a pane shows it.
-    let usage = c
-        .snapshot
-        .as_ref()
-        .filter(|_| c.app.shows_usage())
-        .map(|s| agora_tui::usage::Usage::of(s, rows, &c.quotas, now_ms()));
-    // M8.9: the team chat and the map, only while a pane shows one.
-    let traffic = c
-        .snapshot
-        .as_ref()
-        .filter(|_| c.app.shows_traffic())
-        .map(|s| {
-            let now = now_ms();
-            agora_tui::traffic::Traffic::of(
-                s,
-                rows,
-                &|n| agora_tui::render::presence_text(n, now, &text),
-                now,
-            )
-        });
+    // M8.9: the panels that read the snapshot (team chat, map, usage, tasks), only those a pane shows.
+    let panels = c.snapshot.as_ref().map(|s| {
+        agora_tui::panels::Panels::of(
+            s,
+            rows,
+            &c.quotas,
+            &|d| c.app.shows(|x| x == d),
+            now_ms(),
+            &text,
+        )
+    });
     // A chat agent's conversation as it fits the pane: what it runs with first, then its lines, a note, and the line being typed.
     let pane = c.app.areas(area).terminal;
     let conversation = chat
@@ -4412,8 +4403,7 @@ fn draw_console(
                 details: &details,
                 notice: &notice,
                 no_screen,
-                traffic: traffic.as_ref(),
-                usage: usage.as_ref(),
+                panels: panels.as_ref(),
                 conversation: conversation.as_deref(),
                 dialog,
                 note: note.as_deref(),

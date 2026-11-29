@@ -771,3 +771,6 @@ tui-quota-unknown = No limit information from this tool: { $kinds }
 tui-quota-span-days = { $days } d { $hours } h
 tui-quota-span-hours = { $hours } h { $minutes } min
 tui-quota-span-minutes = { $minutes } min
+# M8.9: the Shared tasks panel in the terminal client (read-only; the board opens with b).
+tui-tasks-none = No tasks yet. Tasks that agents add to a project appear here.
+tui-tasks-give = b in the agent list opens the selected agent's board.

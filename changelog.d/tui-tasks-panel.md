@@ -1,0 +1,1 @@
+- The terminal client draws the Shared tasks panel of a layout: every project's board with its Backlog, Doing and Done, read-only.
