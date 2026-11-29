@@ -806,6 +806,11 @@ impl Mesh {
             .collect()
     }
 
+    /// The task claims kept now while their owners wait to reannounce on the shared board.
+    pub fn retained_claims(&self) -> &BTreeMap<TaskId, AgentId> {
+        &self.retained_claims
+    }
+
     /// Keep only these exact task claims while their owners wait to reannounce on the shared board. Returns the claims kept before
     /// that are no longer kept (their owner's run ended, or another run took its id), for the caller to give back.
     pub fn retain_claims(&mut self, claims: BTreeMap<TaskId, AgentId>) -> Vec<(TaskId, AgentId)> {

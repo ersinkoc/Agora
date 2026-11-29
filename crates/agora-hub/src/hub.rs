@@ -54,6 +54,7 @@ impl BoardRuns {
             let receiver = agora_core::AgentId::new(pending.receiver());
             if pending.receiver_run(&g.view).is_some_and(|agent| {
                 (agent.running || agent.awaiting_restart_start)
+                    && !agent.forgotten
                     && agent.run_since <= task.board_position
             }) {
                 runs.retained.insert(agora_core::TaskId::new(id), receiver);
@@ -65,8 +66,14 @@ impl BoardRuns {
         // its owner's run is the one that made it: running, or awaiting its start after its node said the holder kept that exact run
         // (`NodeOnline.retained_agent_runs`), since before the task's last board change. A run that ended, a run that another took the
         // agent's id over from, and a node without that evidence give it back as before.
+        // Only this project's tasks: the view's keys are `<project>/<task>`, so they are one range of the map.
         let prefix = format!("{project}/");
-        for (key, task) in &g.view.tasks {
+        for (key, task) in g
+            .view
+            .tasks
+            .range(prefix.clone()..)
+            .take_while(|(k, _)| k.starts_with(&prefix))
+        {
             let Some(id) = key.strip_prefix(&prefix) else {
                 continue;
             };
@@ -76,9 +83,11 @@ impl BoardRuns {
             {
                 continue;
             }
+            // A forgotten agent (or one of a forgotten machine) keeps nothing: its claims go back at the board's next look.
             if g.view.agents.get(&task.owner).is_some_and(|agent| {
                 agent.project_id == project
                     && (agent.running || agent.awaiting_restart_start)
+                    && !agent.forgotten
                     && agent.run_since <= task.board_position
             }) {
                 runs.retained.insert(
@@ -825,12 +834,19 @@ impl Hub {
                         .map(|pending| pending.board_project.clone())
                         .chain(
                             g.view
-                                .tasks
-                                .values()
-                                .filter(|t| {
-                                    t.owner == agent && !t.done && self.boards.has(&t.project_id)
-                                })
-                                .map(|t| t.project_id.clone()),
+                                .agents
+                                .get(&agent)
+                                .map(|a| a.project_id.clone())
+                                .filter(|project| {
+                                    self.boards.has(project) && {
+                                        let prefix = format!("{project}/");
+                                        g.view
+                                            .tasks
+                                            .range(prefix.clone()..)
+                                            .take_while(|(k, _)| k.starts_with(&prefix))
+                                            .any(|(_, t)| t.owner == agent && !t.done)
+                                    }
+                                }),
                         )
                         .collect();
                     for project in projects {
@@ -858,9 +874,11 @@ impl Hub {
         now_ms: u64,
     ) -> Result<(), StoreError> {
         let runs = BoardRuns::for_project(g, project);
+        // A claim kept until now that is kept no more may be given back here, which changes the board too.
         let may_change = g.board_restarts.contains_key(project)
             || !runs.lost.is_empty()
-            || self.boards.has_events(project);
+            || self.boards.has_events(project)
+            || self.boards.retain_would_drop(project, &runs.retained);
         let before = may_change.then(|| self.boards.checkpoint(project));
         let events = self.board_run_changes(g, project, runs, now_ms);
         if !events.is_empty() {
@@ -6329,6 +6347,89 @@ mod tests {
             ));
             assert_eq!(owner(&hub, &task), "", "{evidence:?}/{new_run}");
         }
+    }
+
+    /// Review of ADR-0124 Amendment A: a kept claim of an agent forgotten while it waited for its restart goes back at the board's
+    /// next look; and a kept claim given back while the store refuses the board stays where the view says (the board is put back),
+    /// then goes back once the store takes it.
+    #[test]
+    fn a_kept_claim_goes_back_for_a_forgotten_agent_and_never_half_way_when_the_store_refuses() {
+        use agora_protocol::handshake::TASK_HANDOFF_V1;
+        use agora_protocol::v1::AgentExited;
+        let claimed = |hub: &Hub| {
+            let made = board_result(call_task_board(
+                hub,
+                "receiver",
+                "task_create",
+                serde_json::json!({"title": "mine"}),
+            ));
+            let task = made["task_id"].as_str().unwrap().to_string();
+            board_result(call_task_board(
+                hub,
+                "receiver",
+                "task_claim",
+                serde_json::json!({"task_id": task}),
+            ));
+            task
+        };
+        let owner = |hub: &Hub, task: &str| hub.view().0.tasks[&format!("p/{task}")].owner.clone();
+        let board_owner = |hub: &Hub, task: &str| {
+            let rows = board_result(call_task_board(
+                hub,
+                "giver",
+                "task_list",
+                serde_json::json!({}),
+            ));
+            rows.as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["task_id"] == task)
+                .map(|t| t["owner"].as_str().unwrap_or("").to_string())
+                .unwrap_or_default()
+        };
+        // Forgotten while it waited: given back at the next look.
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        let (_, _links) = stage_handoff(&hub, vec![TASK_HANDOFF_V1.into()]);
+        let task = claimed(&hub);
+        restart_receiver(&hub, &[2]);
+        assert_eq!(owner(&hub, &task), "receiver/a");
+        hub.forget_agent("receiver/a", crate::server::now_ms())
+            .unwrap();
+        assert_eq!(
+            board_owner(&hub, &task),
+            "",
+            "a forgotten agent keeps nothing"
+        );
+        assert_eq!(owner(&hub, &task), "");
+
+        // The store refuses the board when the kept run ends: nothing changes, in the board or the view; then it goes back.
+        let (hub, path) = hub_on_file("kept-claim-store-refused");
+        let (_, _links) = stage_handoff(&hub, vec![TASK_HANDOFF_V1.into()]);
+        let task = claimed(&hub);
+        restart_receiver(&hub, &[2]);
+        let other = rusqlite::Connection::open(&path).unwrap();
+        other
+            .execute_batch(
+                "CREATE TRIGGER fail_board BEFORE INSERT ON settings WHEN NEW.key = 'board.p'
+            BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+            )
+            .unwrap();
+        emit_node_event(
+            &hub,
+            "receiver",
+            4,
+            Body::AgentExited(AgentExited {
+                agent_id: "a".into(),
+                exit_code: 1,
+            }),
+        );
+        assert_eq!(owner(&hub, &task), "receiver/a", "the view kept it");
+        other.execute_batch("DROP TRIGGER fail_board;").unwrap();
+        assert_eq!(board_owner(&hub, &task), "", "given back once stored");
+        assert_eq!(owner(&hub, &task), "");
+        drop(other);
+        drop(hub);
+        remove_db(&path);
     }
 
     #[test]

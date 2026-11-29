@@ -457,6 +457,24 @@ impl Boards {
             .is_some_and(Mesh::has_events)
     }
 
+    /// Whether keeping only `retained` would stop keeping a claim the project's board keeps now (ADR-0124 Amendment A: that claim may
+    /// then be given back, a change to store).
+    pub(crate) fn retain_would_drop(
+        &self,
+        project: &str,
+        retained: &BTreeMap<TaskId, AgentId>,
+    ) -> bool {
+        self.by_project
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(project)
+            .is_some_and(|mesh| {
+                mesh.retained_claims()
+                    .iter()
+                    .any(|(task, agent)| retained.get(task) != Some(agent))
+            })
+    }
+
     pub(crate) fn defer_events(&self, project: &str, events: Vec<Body>) {
         let mut g = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(mesh) = g.get_mut(project) {

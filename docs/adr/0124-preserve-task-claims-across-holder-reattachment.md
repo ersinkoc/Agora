@@ -60,8 +60,9 @@ prevent. ADR-0131 already says a temporary disconnect releases nothing.
 
 Built (2026-11-29): `BoardRuns::for_project` (`crates/agora-hub/src/hub.rs`) adds the project's other claims of such runs to the kept
 ones; `Mesh::retain_claims` returns the claims it stops keeping and the board gives back those whose owner is not on it; an agent's
-start, end or interruption reconciles every board where it holds a claim. Tests: `hub.rs`
-`an_ordinary_claim_of_a_kept_run_survives_its_nodes_restart_until_that_run_ends` and
+start, end or interruption reconciles the board of its project where it holds a claim. Review of 0cd481d2: a forgotten agent (or one of a forgotten machine) keeps no claim, the handoff's included, so it goes back at the board's next look; and a reconcile that may give a kept claim back keeps the board aside first, so a store that refuses it leaves the board and the view as they were. Tests: `hub.rs`
+`an_ordinary_claim_of_a_kept_run_survives_its_nodes_restart_until_that_run_ends`,
+`a_kept_claim_goes_back_for_a_forgotten_agent_and_never_half_way_when_the_store_refuses` and
 `handoff_claim_survives_holder_restart_and_lazy_board_restore` (its ordinary claim is now kept), and end to end
 `crates/agora/tests/hub_dial.rs` `a_run_taken_up_again_by_a_restarted_node_recovers_its_sequence` (a real supervisor and holder: the
 pickup claim is never released, the run gets it back as `existing`, one `TaskPickedUp`).
