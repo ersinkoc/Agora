@@ -4377,8 +4377,10 @@ mod memory_tests {
             std::thread::sleep(std::time::Duration::from_millis(100));
         };
         let measured = agents_memory(&[pid]);
-        // Counted once, however often it is named.
+        // Counted once, however often it is named. Measured again after it, since the child may still be growing (its `exec` of
+        // `sleep` lands between two samples on a busy machine: CI run 46261157676 saw 10 MB against 5 MB with no double count).
         let again = agents_memory(&[pid, pid]);
+        let after = agents_memory(&[pid]).max(measured);
         let own = agora_platform::process_stats(pid)
             .map(|s| s.rss_bytes)
             .expect("stats");
@@ -4390,8 +4392,8 @@ mod memory_tests {
             "the child is counted too: {measured} vs {own}"
         );
         assert!(
-            again.abs_diff(measured) < measured / 2,
-            "{again} vs {measured}"
+            again < after + after / 2,
+            "{again} vs {measured} and {after}"
         );
         assert_eq!(
             agents_memory(&[u32::MAX - 1]),
