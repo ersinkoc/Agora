@@ -684,3 +684,16 @@ tui-bell-on = Bir ajan bitirdiğinde ya da sizi beklediğinde zil çalar.
 tui-bell-off = Zil kapalı. Liste, biten ya da sizi bekleyen ajanları yine işaretler.
 tui-settings-not-kept = { $file } dosyasına kaydedilemedi; çıkana kadar geçerli.
 tui-finished-unseen = ✓ Siz bakmıyorken bitti. Açınca bu işaret kalkar.
+# M8.9: the team chat and the map panels in the terminal client.
+tui-messages-none = Henüz mesaj yok. Ajanlar birbirine yazdığında buradan izleyebilirsiniz.
+tui-messages-from-to = { $from } → { $to }
+tui-messages-between = makineler arası
+tui-messages-via = bildiren: { $machine }
+tui-ago = { $unit ->
+        [s] { $n } sn
+        [min] { $n } dk
+        [h] { $n } sa
+       *[d] { $n } gün
+    } önce
+tui-map-hub = Hub · { $machines } makine · { $agents } ajan
+tui-map-traffic = { $count } mesaj

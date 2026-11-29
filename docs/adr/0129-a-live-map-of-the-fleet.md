@@ -55,4 +55,8 @@ between them, in the web window and the desktop app"; **decision**: an ADR and a
    terminal client names the panel and says to open it in the window.
 2. Tasks and handoffs: done (2026-11-27). A task given to an agent (its owner on a shared board) and a handoff delivered to one move
    as a small card from the hub to that agent, once each (`taskSignals`, `fromHub`); reduced motion flashes the agent instead.
+3. The terminal client's text version (M8.9): done (2026-11-29). The `map` panel draws the same picture as a tree
+   (`crates/agora-tui/src/traffic.rs`, `layout/view.rs`): the hub with its machine and agent counts, its machines by name (an offline one
+   dim with when it was last seen), each machine's agents with their helpers under them (ADR-0057), and how many of the recent messages
+   each agent wrote or got, where the window moves a dot. Nothing moves in a terminal; the counts change as the snapshot does.
 

@@ -222,6 +222,8 @@ pub struct Screen<'a> {
     pub notice: &'a str,
     /// What the pane says when the active tab has no screen, instead of "opening" (for example: the agent has finished).
     pub no_screen: Option<&'a str>,
+    /// M8.9: what the team chat and the map panels draw (`None` before the first snapshot).
+    pub traffic: Option<&'a crate::traffic::Traffic>,
     /// A chat agent's conversation, drawn in the pane instead of a terminal: its lines as they fit the pane, the last one being the
     /// line being typed (the cursor goes to its end).
     pub conversation: Option<&'a [String]>,
@@ -535,6 +537,18 @@ impl App {
         let changed = next != t.bindings;
         t.bindings = next;
         changed
+    }
+
+    /// M8.9: a pane of the tiled layout is the team chat or the map, so a frame needs their text ([`crate::traffic::Traffic`]).
+    pub fn shows_traffic(&self) -> bool {
+        self.tiled.as_ref().is_some_and(|t| {
+            layout_tree::panes_of(&t.ws.layout.root).iter().any(|p| {
+                matches!(
+                    layout_view::draws(&p.panel),
+                    layout_view::Draws::Messages | layout_view::Draws::Map
+                )
+            })
+        })
     }
 
     /// Where each pane of the tiled layout goes in a window of `area`; `None` while the arrangement is the tabs.
@@ -1735,6 +1749,7 @@ impl App {
                     focus: None,
                     keyboard: false,
                     zoomed: false,
+                    traffic: None,
                     t: cx.t,
                 };
                 layout_view::bar_item_at(placed, &panes, &tiles, m.col)
@@ -2209,6 +2224,7 @@ impl App {
                     focus: t.ws.focus.as_deref(),
                     keyboard: self.focus == Focus::Terminal && self.palette.is_none(),
                     zoomed: t.ws.zoom.is_some(),
+                    traffic: s.traffic,
                     t: s.t,
                 };
                 let styles = layout_view::PaneStyles {
@@ -3097,6 +3113,7 @@ mod tests {
                     terminal: term,
                     details: &details,
                     notice: "",
+                    traffic: None,
                     no_screen: None,
                     conversation: None,
                     dialog: None,
@@ -3654,6 +3671,7 @@ mod tests {
                     terminal: None,
                     details: &[],
                     notice: "",
+                    traffic: None,
                     no_screen: None,
                     conversation: None,
                     dialog: None,
@@ -3699,6 +3717,7 @@ mod tests {
                         terminal: None,
                         details: &[],
                         notice: "",
+                        traffic: None,
                         no_screen: None,
                         conversation: None,
                         dialog: None,
@@ -3866,6 +3885,7 @@ mod tests {
                     terminal: None,
                     details: &[],
                     notice: "",
+                    traffic: None,
                     no_screen: None,
                     conversation: None,
                     dialog: None,
@@ -3920,6 +3940,7 @@ mod tests {
                     terminal: None,
                     details: &[],
                     notice: "",
+                    traffic: None,
                     no_screen: None,
                     conversation: None,
                     dialog: Some(&question),
@@ -4391,6 +4412,7 @@ mod tests {
                         terminal: None,
                         details: &[],
                         notice: "",
+                        traffic: None,
                         no_screen: None,
                         conversation: None,
                         dialog: None,
@@ -4687,6 +4709,7 @@ mod tests {
                     terminal: None,
                     details: &[],
                     notice: "",
+                    traffic: None,
                     no_screen: None,
                     conversation: Some(&conversation),
                     dialog: None,
@@ -5661,6 +5684,7 @@ mod theme_tests {
                     terminal: None,
                     details: &details,
                     notice: "",
+                    traffic: None,
                     no_screen: None,
                     conversation: None,
                     dialog,
@@ -5845,6 +5869,7 @@ mod theme_tests {
                         terminal: None,
                         details: &details,
                         notice: "",
+                        traffic: None,
                         no_screen: None,
                         conversation: None,
                         dialog: None,
@@ -6020,6 +6045,7 @@ mod theme_tests {
                             terminal: None,
                             details: &[],
                             notice: "",
+                            traffic: None,
                             no_screen: None,
                             conversation: None,
                             dialog: None,
@@ -6227,6 +6253,7 @@ mod layout_tests {
                 focus: None,
                 keyboard: false,
                 zoomed: false,
+                traffic: None,
                 t: &text,
             },
         );
@@ -6484,6 +6511,7 @@ mod layout_tests {
                     terminal: Some(&one),
                     details: &details,
                     notice: "",
+                    traffic: None,
                     no_screen: None,
                     conversation: None,
                     dialog: None,

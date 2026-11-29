@@ -721,3 +721,25 @@ tui-bell-on = The bell rings when an agent finishes or needs you.
 tui-bell-off = The bell is off. The list still marks agents that finish or need you.
 tui-settings-not-kept = It could not be kept in { $file }, so it holds until you quit.
 tui-finished-unseen = ✓ Finished while you were away. Open it to clear this mark.
+# M8.9: the team chat and the map panels in the terminal client.
+tui-messages-none = No messages yet. When agents write to each other, you can follow it here.
+tui-messages-from-to = { $from } → { $to }
+tui-messages-between = between machines
+tui-messages-via = reported by { $machine }
+tui-ago = { $unit ->
+        [s] { $n } s
+        [min] { $n } min
+        [h] { $n } h
+       *[d] { $n } d
+    } ago
+tui-map-hub = Hub · { $machines ->
+        [one] 1 machine
+       *[other] { $machines } machines
+    } · { $agents ->
+        [one] 1 agent
+       *[other] { $agents } agents
+    }
+tui-map-traffic = { $count ->
+        [one] 1 message
+       *[other] { $count } messages
+    }

@@ -219,6 +219,10 @@ pub enum Draws {
     Approvals,
     /// The agent list.
     Fleet,
+    /// M8.9: the team chat, newest first (`crate::traffic`).
+    Messages,
+    /// M8.9: the map as a tree: the hub, its machines, their agents and helpers, and who wrote to whom lately (ADR-0129).
+    Map,
     /// A pane showing nothing yet.
     Empty,
     /// A panel of the window this client does not draw: its name (a Fluent key) and "open in the window".
@@ -239,10 +243,10 @@ pub fn draws(panel: &str) -> Draws {
         "files" => Draws::Elsewhere(key!("tui-layout-panel-files")),
         "manager" => Draws::Elsewhere(key!("tui-layout-panel-manager")),
         "tasks" => Draws::Elsewhere(key!("tui-layout-panel-tasks")),
-        "messages" => Draws::Elsewhere(key!("tui-layout-panel-messages")),
+        "messages" => Draws::Messages,
         "usage" => Draws::Elsewhere(key!("tui-layout-panel-usage")),
         "preview" => Draws::Elsewhere(key!("tui-layout-panel-preview")),
-        "map" => Draws::Elsewhere(key!("tui-layout-panel-map")),
+        "map" => Draws::Map,
         "theme" => Draws::Elsewhere(key!("tui-layout-panel-theme")),
         p if p.starts_with("plugin.") => Draws::Elsewhere(key!("tui-layout-panel-plugin")),
         _ => Draws::Unknown,
@@ -264,6 +268,8 @@ pub struct Tiles<'a> {
     /// The pane in focus has the keyboard (its bar is in the accent); otherwise it is only marked.
     pub keyboard: bool,
     pub zoomed: bool,
+    /// M8.9: what the team chat and the map draw; `None` before the first snapshot.
+    pub traffic: Option<&'a crate::traffic::Traffic>,
     pub t: Text<'a>,
 }
 
@@ -315,6 +321,8 @@ pub fn pane_title(p: &Pane, tiles: &Tiles<'_>) -> String {
         },
         (Draws::Approvals, _) => t(key!("tui-layout-panel-approvals"), &[]),
         (Draws::Fleet, _) => t(key!("tui-layout-panel-fleet"), &[]),
+        (Draws::Messages, _) => t(key!("tui-layout-panel-messages"), &[]),
+        (Draws::Map, _) => t(key!("tui-layout-panel-map"), &[]),
         (Draws::Empty, _) => t(key!("tui-layout-panel-empty"), &[]),
         (Draws::Elsewhere(name), _) => t(name, &[]),
         (Draws::Unknown, _) => p.panel.clone(),
@@ -574,6 +582,28 @@ pub fn draw(
                     Paragraph::new(lines).render(body, buf);
                 }
             }
+            Draws::Messages => {
+                let lines = tiles
+                    .traffic
+                    .map(|tr| team_chat(tr, body.width, t, &st))
+                    .unwrap_or_default();
+                if lines.is_empty() {
+                    say(buf, t(key!("tui-messages-none"), &[]), st.dim);
+                } else {
+                    Paragraph::new(lines).render(body, buf);
+                }
+            }
+            Draws::Map => {
+                let lines = tiles
+                    .traffic
+                    .map(|tr| map(tr, body.width, t, &st))
+                    .unwrap_or_default();
+                if lines.is_empty() {
+                    say(buf, t(key!("tui-app-tree-empty"), &[]), st.dim);
+                } else {
+                    Paragraph::new(lines).render(body, buf);
+                }
+            }
             Draws::Empty => say(buf, t(key!("tui-layout-empty-hint"), &[]), st.dim),
             Draws::Elsewhere(name) => say(
                 buf,
@@ -593,6 +623,172 @@ pub fn draw(
             ),
         }
     }
+}
+
+/// How long ago `then_ms` was, at `now_ms`, in words.
+fn ago(now_ms: u64, then_ms: u64, t: Text<'_>) -> String {
+    let s = now_ms.saturating_sub(then_ms) / 1000;
+    let (unit, n) = match s {
+        0..=59 => ("s", s),
+        60..=3599 => ("min", s / 60),
+        3600..=86_399 => ("h", s / 3600),
+        _ => ("d", s / 86_400),
+    };
+    t(
+        key!("tui-ago"),
+        &[
+            ("unit", Arg::Str(unit.into())),
+            ("n", Arg::Num(i64::try_from(n).unwrap_or(i64::MAX))),
+        ],
+    )
+}
+
+/// The team chat: the newest message first, each as who wrote to whom and how long ago, then its text cut to two lines (as the web
+/// window's rows). Agent text is drawn as plain text only.
+fn team_chat(
+    tr: &crate::traffic::Traffic,
+    width: u16,
+    t: Text<'_>,
+    st: &PaneStyles,
+) -> Vec<Line<'static>> {
+    let width = usize::from(width);
+    let mut lines = Vec::new();
+    for m in tr.messages.iter().rev() {
+        let to = if m.to.starts_with('#') {
+            crate::render::plain(&m.to).replace('\n', " ")
+        } else {
+            tr.name(&m.to)
+        };
+        let mut head = t(
+            key!("tui-messages-from-to"),
+            &[("from", Arg::Str(tr.name(&m.from))), ("to", Arg::Str(to))],
+        );
+        if m.between_machines() {
+            head = format!("{head} · {}", t(key!("tui-messages-between"), &[]));
+        }
+        if let Some(via) = &m.via {
+            head = format!(
+                "{head} · {}",
+                t(
+                    key!("tui-messages-via"),
+                    &[(
+                        "machine",
+                        Arg::Str(crate::render::plain(via).replace('\n', " "))
+                    )]
+                )
+            );
+        }
+        let when = ago(tr.now_ms, m.at_ms, t);
+        lines.push(Line::from(vec![
+            Span::styled(
+                cut(&head, width.saturating_sub(when.chars().count() + 2)),
+                st.strong,
+            ),
+            Span::styled(format!("  {when}"), st.dim),
+        ]));
+        let text = crate::render::plain(&m.body);
+        let mut body: Vec<&str> = text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect();
+        let more = body.len() > 2;
+        body.truncate(2);
+        for (i, l) in body.iter().enumerate() {
+            let last = i + 1 == body.len();
+            let l = if last && more {
+                format!("{l} …")
+            } else {
+                (*l).to_string()
+            };
+            lines.push(Line::raw(format!("  {}", cut(&l, width.saturating_sub(2)))));
+        }
+    }
+    lines
+}
+
+/// The map as a tree: the hub, its machines (an offline one dim, with when it was last seen), each machine's agents with their helpers
+/// under them, and how many of the recent messages each agent wrote or got.
+fn map(
+    tr: &crate::traffic::Traffic,
+    width: u16,
+    t: Text<'_>,
+    st: &PaneStyles,
+) -> Vec<Line<'static>> {
+    use crate::traffic::Place;
+    let width = usize::from(width);
+    tr.map
+        .iter()
+        .map(|l| {
+            let room = width.saturating_sub(l.lead.chars().count());
+            let lead = Span::styled(l.lead.clone(), st.dim);
+            match &l.place {
+                Place::Hub { machines, agents } => Line::styled(
+                    cut(
+                        &t(
+                            key!("tui-map-hub"),
+                            &[
+                                (
+                                    "machines",
+                                    Arg::Num(i64::try_from(*machines).unwrap_or(i64::MAX)),
+                                ),
+                                (
+                                    "agents",
+                                    Arg::Num(i64::try_from(*agents).unwrap_or(i64::MAX)),
+                                ),
+                            ],
+                        ),
+                        width,
+                    ),
+                    st.strong,
+                ),
+                Place::Machine { online, presence } => {
+                    let name = crate::render::plain(&l.name).replace('\n', " ");
+                    let text = if *online {
+                        format!("● {name}")
+                    } else {
+                        format!("○ {name}  {presence}")
+                    };
+                    Line::from(vec![
+                        lead,
+                        Span::styled(cut(&text, room), if *online { st.strong } else { st.dim }),
+                    ])
+                }
+                Place::Agent {
+                    needs_you,
+                    running,
+                    state,
+                    traffic,
+                } => {
+                    let mark = if *needs_you { "! " } else { "" };
+                    let talk = if *traffic > 0 {
+                        format!(
+                            "  {}",
+                            t(
+                                key!("tui-map-traffic"),
+                                &[(
+                                    "count",
+                                    Arg::Num(i64::try_from(*traffic).unwrap_or(i64::MAX))
+                                )],
+                            )
+                        )
+                    } else {
+                        String::new()
+                    };
+                    let name = crate::render::plain(&l.name).replace('\n', " ");
+                    let text = format!("{mark}{name}  {state}{talk}");
+                    let style = if *needs_you {
+                        st.attention
+                    } else if *running {
+                        Style::default()
+                    } else {
+                        st.dim
+                    };
+                    Line::from(vec![lead, Span::styled(cut(&text, room), style)])
+                }
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -671,6 +867,8 @@ mod tests {
             ("agent", Draws::Agent),
             ("approvals", Draws::Approvals),
             ("fleet", Draws::Fleet),
+            ("messages", Draws::Messages),
+            ("map", Draws::Map),
             ("empty", Draws::Empty),
             ("machines-map", Draws::Unknown),
         ] {
@@ -682,7 +880,6 @@ mod tests {
             "theme",
             "manager",
             "tasks",
-            "messages",
             "usage",
             "conversation",
             "plugin.x.y",
@@ -691,5 +888,155 @@ mod tests {
             assert!(!streams(id));
         }
         assert!(streams("agent") && streams("terminal") && !streams("approvals"));
+        assert!(!streams("map") && !streams("messages"));
+    }
+
+    #[test]
+    fn the_map_and_the_team_chat_draw_from_the_snapshot_as_plain_text() {
+        use agora_protocol::v1::{
+            event::Body, AgentSnapshot, Event, MessagePosted, NodeSnapshot, PositionedEvent,
+            Snapshot,
+        };
+        let posted = |pos: u64, from: &str, to: &str, body: &str| PositionedEvent {
+            pos,
+            event: Some(Event {
+                producer_id: "mac".into(),
+                at_ms: 1_000,
+                body: Some(Body::MessagePosted(MessagePosted {
+                    message_id: format!("m{pos}"),
+                    from_agent_id: from.into(),
+                    to: to.into(),
+                    body: body.into(),
+                })),
+                ..Default::default()
+            }),
+        };
+        let s = Snapshot {
+            pos: 9,
+            nodes: vec![NodeSnapshot {
+                node_id: "mac".into(),
+                hostname: "mac".into(),
+                online: true,
+                ..Default::default()
+            }],
+            agents: (1..=2)
+                .map(|i| AgentSnapshot {
+                    agent_id: format!("mac/agent-{i}"),
+                    node_id: "mac".into(),
+                    kind: "shell".into(),
+                    running: true,
+                    ..Default::default()
+                })
+                .collect(),
+            recent_messages: vec![
+                posted(1, "agent-1", "agent-2", "first\x1b[2Jline\nsecond\nthird"),
+                posted(2, "agent-2", "#build", "green"),
+            ],
+            ..Default::default()
+        };
+        let row = |i: usize| crate::app::Row {
+            id: format!("mac/agent-{i}"),
+            label: format!(" a{i}"),
+            state: "idle".into(),
+            needs_you: false,
+            terminal: true,
+            header: false,
+            group: false,
+            request: false,
+            request_always: false,
+            approval: String::new(),
+        };
+        let rows = vec![row(1), row(2)];
+        let traffic = crate::traffic::Traffic::of(&s, &rows, &|_| String::new(), 61_000);
+        let mut ws = grid(Preset::TwoByOne, 0);
+        let ids: Vec<String> = super::super::tree::panes_of(&ws.layout.root)
+            .iter()
+            .map(|p| p.id.clone())
+            .collect();
+        for (id, panel) in ids.iter().zip(["map", "messages"]) {
+            ws = reduce(
+                &ws,
+                &Action::Bind {
+                    pane: id.clone(),
+                    bind: None,
+                    panel: Some(panel.into()),
+                },
+            );
+        }
+        let area = Rect::new(0, 0, 180, 12);
+        let placement = place(&ws, area);
+        let panes = super::super::tree::panes_of(&ws.layout.root);
+        let text = |id: &str, args: &[(&str, Arg)]| {
+            let args: Vec<String> = args
+                .iter()
+                .map(|(k, v)| match v {
+                    Arg::Str(s) => format!("{k}={s}"),
+                    Arg::Num(n) => format!("{k}={n}"),
+                })
+                .collect();
+            format!("{id}({})", args.join(","))
+        };
+        let tiles = Tiles {
+            rows: &rows,
+            terminals: &[],
+            bindings: &Bindings::default(),
+            focus: None,
+            keyboard: false,
+            zoomed: false,
+            traffic: Some(&traffic),
+            t: &text,
+        };
+        let st = PaneStyles {
+            strong: Style::default(),
+            dim: Style::default(),
+            chosen: Style::default(),
+            attention: Style::default(),
+            line: Style::default(),
+            divider: "│",
+            themed: false,
+        };
+        let mut buf = Buffer::empty(area);
+        draw(
+            &mut buf,
+            &placement,
+            &panes,
+            &tiles,
+            st,
+            &mut |_, _, _| {},
+            &mut |_, _, _| {},
+        );
+        let screen: Vec<String> = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect()
+            })
+            .collect();
+        let all = screen.join("\n");
+        // The map: the hub, the machine, its agents with how many messages each wrote or got.
+        assert!(all.contains("tui-map-hub(machines=1,agents=2)"), "{all}");
+        assert!(
+            all.contains("├─ ● mac") || all.contains("└─ ● mac"),
+            "{all}"
+        );
+        assert!(all.contains("a1  idle  tui-map-traffic(count=1)"), "{all}");
+        assert!(all.contains("a2  idle  tui-map-traffic(count=2)"), "{all}");
+        // The team chat: newest first, the text as plain lines, at most two.
+        let newest = screen
+            .iter()
+            .position(|l| l.contains("from=a2,to=#build"))
+            .unwrap_or_else(|| panic!("{all}"));
+        let older = screen
+            .iter()
+            .position(|l| l.contains("from=a1,to=a2"))
+            .unwrap_or_else(|| panic!("{all}"));
+        assert!(newest < older, "{all}");
+        assert!(screen[older].contains("tui-ago(unit=min,n=1)"), "{all}");
+        assert!(
+            screen[older + 1].contains("first[2Jline"),
+            "the escape is dropped: {all}"
+        );
+        assert!(screen[older + 2].contains("second …"), "{all}");
+        assert!(!all.contains("third"), "{all}");
     }
 }

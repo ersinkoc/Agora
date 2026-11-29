@@ -4355,6 +4355,20 @@ fn draw_console(
     });
     let ended_text = say.text(key!("tui-state-finished"), &[]);
     let no_screen = ended.then_some(ended_text.as_str());
+    // M8.9: the team chat and the map, only while a pane shows one.
+    let traffic = c
+        .snapshot
+        .as_ref()
+        .filter(|_| c.app.shows_traffic())
+        .map(|s| {
+            let now = now_ms();
+            agora_tui::traffic::Traffic::of(
+                s,
+                rows,
+                &|n| agora_tui::render::presence_text(n, now, &text),
+                now,
+            )
+        });
     // A chat agent's conversation as it fits the pane: what it runs with first, then its lines, a note, and the line being typed.
     let pane = c.app.areas(area).terminal;
     let conversation = chat
@@ -4387,6 +4401,7 @@ fn draw_console(
                 details: &details,
                 notice: &notice,
                 no_screen,
+                traffic: traffic.as_ref(),
                 conversation: conversation.as_deref(),
                 dialog,
                 note: note.as_deref(),

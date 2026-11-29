@@ -108,6 +108,7 @@ fn run(
                         terminal: term,
                         details: &details,
                         notice: "",
+                        traffic: None,
                         no_screen: None,
                         conversation: None,
                         dialog: None,

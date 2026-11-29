@@ -24,3 +24,4 @@ pub mod split;
 pub mod termio;
 pub mod theme;
 pub mod tool;
+pub mod traffic;

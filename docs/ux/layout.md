@@ -267,9 +267,11 @@ writes it back as the same JSON; the file the Rust writer makes was also read ba
   | `agent` | its terminal; a chat agent's conversation in the pane in focus (another pane says to move there) |
   | `approvals` | Needs you: each agent that waits, with its state. Answering stays where it was: y / n in the list, Alt+Y / Alt+N in the agent's pane |
   | `fleet` | the agent list, read-only |
+  | `messages` | Team chat (M8.9): the newest message first, who wrote to whom and how long ago, then its text cut to two lines, as plain text (`crates/agora-tui/src/traffic.rs`, from the snapshot's recent messages, folded as the web window folds them) |
+  | `map` | Map (M8.9, ADR-0129 as text): the hub, its machines by name (an offline one dim, with when it was last seen), each machine's agents with their helpers under them, and how many of the recent messages each agent wrote or got |
   | `empty` | how to show an agent here |
 
-  Every other panel (`conversation`, `changes`, `files`, `manager`, `tasks`, `messages`, `usage`, `theme`, a plugin's) is kept and drawn
+  Every other panel (`conversation`, `changes`, `files`, `manager`, `tasks`, `usage`, `theme`, a plugin's) is kept and drawn
   as a placeholder naming it: "Files: open in the window to see it." An id no client knows says "Unknown panel “…”: open in the
   window to see it." A plugin's panel the window does not have is never named by its id: its bar says **Plugin panel** and the pane
   says that plugins are off in safe mode, or that the plugin is not added in this browser.
