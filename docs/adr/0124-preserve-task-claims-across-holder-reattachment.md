@@ -43,3 +43,25 @@ a restart without retention evidence. Verify the matching claim survives a hub r
 board calls between `NodeOnline` and `AgentStarted` cannot give the claim to another run and that a later board edit wins.
 Run the holder integration with a hub and a disposable node, verifying the receiver's single inbox entry and the task owner
 after reconnect. Add new golden fixtures for the startup field.
+
+## Amendment A (2026-11-29, the maintainer's decision in chat): every claim of the kept run
+
+Decision 2's exception is widened from the pending handoff's claim to every task claim the kept run holds, a manual claim and an idle
+agent's `task_take_next` pickup (ADR-0131) alike. A claim is kept while its owner's run is the one that made it: the hub's previous
+record of the agent in that project is running, or awaits its start after its node listed that exact run in
+`NodeOnline.retained_agent_runs`, since before the task's last board change. Missing or ambiguous evidence, another run, a replacement
+process with the same local ID and a run that ends give the claim back as before; a kept claim whose run ends before it is announced
+again is given back at once, and one whose agent is on the board again goes back with that agent when it leaves, as any claim does.
+Leases keep their existing contract. No message changes.
+
+Why: the holder keeps the very process that works on the task; giving its claim back at the node's start left the task open (and, for
+a pickup, still marked), so another idle agent could take it while the first went on with it, the duplicate work the board is there to
+prevent. ADR-0131 already says a temporary disconnect releases nothing.
+
+Built (2026-11-29): `BoardRuns::for_project` (`crates/agora-hub/src/hub.rs`) adds the project's other claims of such runs to the kept
+ones; `Mesh::retain_claims` returns the claims it stops keeping and the board gives back those whose owner is not on it; an agent's
+start, end or interruption reconciles every board where it holds a claim. Tests: `hub.rs`
+`an_ordinary_claim_of_a_kept_run_survives_its_nodes_restart_until_that_run_ends` and
+`handoff_claim_survives_holder_restart_and_lazy_board_restore` (its ordinary claim is now kept), and end to end
+`crates/agora/tests/hub_dial.rs` `a_run_taken_up_again_by_a_restarted_node_recovers_its_sequence` (a real supervisor and holder: the
+pickup claim is never released, the run gets it back as `existing`, one `TaskPickedUp`).

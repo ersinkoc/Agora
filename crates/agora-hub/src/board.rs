@@ -477,7 +477,14 @@ impl Boards {
         let Some(mesh) = g.get_mut(project) else {
             return Vec::new();
         };
-        mesh.retain_claims(retained);
+        // A claim no longer kept whose owner is not on the board (its run ended while it was kept across a restart) is given back;
+        // an owner still registered gives it back through `sync` when it leaves, as any agent does.
+        let registered = mesh.agent_ids();
+        for (task, owner) in mesh.retain_claims(retained) {
+            if !registered.contains(&owner) {
+                mesh.task_release(&owner, task.as_str());
+            }
+        }
         for (task, receiver) in lost {
             mesh.task_release(receiver, task);
         }
@@ -1091,7 +1098,7 @@ impl Boards {
         let mesh = g
             .entry(project.to_string())
             .or_insert_with(|| Mesh::new(Limits::default()));
-        mesh.retain_claims(retained);
+        let _ = mesh.retain_claims(retained);
         mesh.import_tasks(next, &tasks);
         let (leases, ended): (Vec<(String, AgentId, u64)>, Vec<_>) = restored_leases
             .into_iter()

@@ -61,6 +61,32 @@ impl BoardRuns {
                 runs.lost.push((id.clone(), receiver));
             }
         }
+        // The maintainer's decision of 2026-11-29 (ADR-0124 Amendment A): every other claim of the project is kept the same way while
+        // its owner's run is the one that made it: running, or awaiting its start after its node said the holder kept that exact run
+        // (`NodeOnline.retained_agent_runs`), since before the task's last board change. A run that ended, a run that another took the
+        // agent's id over from, and a node without that evidence give it back as before.
+        let prefix = format!("{project}/");
+        for (key, task) in &g.view.tasks {
+            let Some(id) = key.strip_prefix(&prefix) else {
+                continue;
+            };
+            if task.done
+                || task.owner.is_empty()
+                || runs.retained.contains_key(&agora_core::TaskId::new(id))
+            {
+                continue;
+            }
+            if g.view.agents.get(&task.owner).is_some_and(|agent| {
+                agent.project_id == project
+                    && (agent.running || agent.awaiting_restart_start)
+                    && agent.run_since <= task.board_position
+            }) {
+                runs.retained.insert(
+                    agora_core::TaskId::new(id),
+                    agora_core::AgentId::new(task.owner.clone()),
+                );
+            }
+        }
         runs
     }
 }
@@ -788,6 +814,8 @@ impl Hub {
                         self.reconcile_after_agent_event(g, &project, at_ms);
                     }
                 } else if let Some(agent) = changed_agent {
+                    // The boards where this agent waits for a handoff or holds a claim: a claim kept across a restart is given back
+                    // once the agent's events say that run ended (ADR-0124 decision 3, Amendment A).
                     let projects: std::collections::BTreeSet<_> = g
                         .handoffs
                         .values()
@@ -795,6 +823,15 @@ impl Hub {
                             pending.receiver() == agent && self.boards.has(&pending.board_project)
                         })
                         .map(|pending| pending.board_project.clone())
+                        .chain(
+                            g.view
+                                .tasks
+                                .values()
+                                .filter(|t| {
+                                    t.owner == agent && !t.done && self.boards.has(&t.project_id)
+                                })
+                                .map(|t| t.project_id.clone()),
+                        )
                         .collect();
                     for project in projects {
                         self.reconcile_after_agent_event(g, &project, at_ms);
@@ -6090,9 +6127,11 @@ mod tests {
         ));
         restart_receiver(&hub, &[2]);
         assert_eq!(hub.view().0.tasks[&format!("p/{id}")].owner, "receiver/a");
-        assert!(hub.view().0.tasks[&format!("p/{ordinary}")]
-            .owner
-            .is_empty());
+        // ADR-0124 Amendment A: an ordinary claim of the run the holder kept is kept too.
+        assert_eq!(
+            hub.view().0.tasks[&format!("p/{ordinary}")].owner,
+            "receiver/a"
+        );
         assert!(hub
             .pending_handoffs(crate::server::now_ms(), |_| true, 1)
             .is_empty());
@@ -6184,6 +6223,112 @@ mod tests {
         assert_eq!(rows[0]["owner"], "receiver/a");
         drop(hub);
         remove_db(&path);
+    }
+
+    /// ADR-0124 Amendment A (the maintainer's decision of 2026-11-29): a claim of a run its node says the holder kept stays its own
+    /// through the node's restart (no other agent can take it meanwhile) and after the same run is announced again; it is given back
+    /// when that run ends, and at once when the evidence is missing, ambiguous or names another run, or another run takes the id.
+    #[test]
+    fn an_ordinary_claim_of_a_kept_run_survives_its_nodes_restart_until_that_run_ends() {
+        use agora_protocol::handshake::TASK_HANDOFF_V1;
+        use agora_protocol::v1::AgentExited;
+        let claimed = |hub: &Hub| {
+            let made = board_result(call_task_board(
+                hub,
+                "receiver",
+                "task_create",
+                serde_json::json!({"title": "mine"}),
+            ));
+            let task = made["task_id"].as_str().unwrap().to_string();
+            board_result(call_task_board(
+                hub,
+                "receiver",
+                "task_claim",
+                serde_json::json!({"task_id": task}),
+            ));
+            task
+        };
+        let owner = |hub: &Hub, task: &str| hub.view().0.tasks[&format!("p/{task}")].owner.clone();
+        // The holder kept the run (evidence [2], the receiver's run): kept through the restart and the same run's announcement.
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        let (_, _links) = stage_handoff(&hub, vec![TASK_HANDOFF_V1.into()]);
+        let task = claimed(&hub);
+        restart_receiver(&hub, &[2]);
+        assert_eq!(owner(&hub, &task), "receiver/a");
+        let taken = call_task_board(
+            &hub,
+            "giver",
+            "task_claim",
+            serde_json::json!({"task_id": task}),
+        );
+        assert!(
+            matches!(
+                taken.verdict,
+                crate::board::Verdict::Done { is_error: true, .. }
+            ),
+            "nobody else takes it meanwhile"
+        );
+        restart_receiver_agent(&hub, 2);
+        board_result(call_task_board(
+            &hub,
+            "giver",
+            "task_list",
+            serde_json::json!({}),
+        ));
+        assert_eq!(owner(&hub, &task), "receiver/a");
+        // That run ends: the claim is given back.
+        emit_node_event(
+            &hub,
+            "receiver",
+            5,
+            Body::AgentExited(AgentExited {
+                agent_id: "a".into(),
+                exit_code: 0,
+            }),
+        );
+        // As for any agent that ends, the board gives its claims back when it next looks (its next call syncs the agents).
+        board_result(call_task_board(
+            &hub,
+            "giver",
+            "task_list",
+            serde_json::json!({}),
+        ));
+        assert_eq!(owner(&hub, &task), "", "the kept run ended");
+        // The kept run ends before it was announced again (not on the board then): given back at once.
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        let (_, _links) = stage_handoff(&hub, vec![TASK_HANDOFF_V1.into()]);
+        let task = claimed(&hub);
+        restart_receiver(&hub, &[2]);
+        assert_eq!(owner(&hub, &task), "receiver/a");
+        emit_node_event(
+            &hub,
+            "receiver",
+            4,
+            Body::AgentExited(AgentExited {
+                agent_id: "a".into(),
+                exit_code: 1,
+            }),
+        );
+        assert_eq!(
+            owner(&hub, &task),
+            "",
+            "the kept run ended before its announcement"
+        );
+        // Missing, ambiguous or other evidence, or another run taking the id: given back as before.
+        for (evidence, new_run) in [(&[][..], 2), (&[2, 9][..], 2), (&[9][..], 2), (&[2][..], 9)] {
+            let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+            let (_, _links) = stage_handoff(&hub, vec![TASK_HANDOFF_V1.into()]);
+            let task = claimed(&hub);
+            restart_receiver(&hub, evidence);
+            restart_receiver_agent(&hub, new_run);
+            board_result(call_task_board(
+                &hub,
+                "giver",
+                "task_list",
+                serde_json::json!({}),
+            ));
+            assert_eq!(owner(&hub, &task), "", "{evidence:?}/{new_run}");
+        }
     }
 
     #[test]

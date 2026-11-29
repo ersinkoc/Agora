@@ -2138,9 +2138,8 @@ fn a_reply_lost_after_the_claim_is_committed_comes_back_from_the_hub_after_it_re
 /// outcome row stay at the hub. The new node knows no sequence for the run, so it asks the hub for the committed one (sequence 0) and
 /// goes on from it, one past it.
 ///
-/// What the board does with the claim at the node's start is today's contract, pinned here: ADR-0124 keeps only a pending handoff's
-/// claim across a holder reattachment, so the claim is released at `NodeOnline`, the task is open and still marked, and the same run
-/// takes it again as a second pickup (`docs/backlog/follow-ups.md`, "a pickup claim across a holder reattachment").
+/// The claim stays the run's through the node's restart (ADR-0124 Amendment A, the maintainer's decision of 2026-11-29): the task is
+/// never open meanwhile, and the agent asking again gets it back as `existing`, recorded as one pickup.
 #[test]
 fn a_run_taken_up_again_by_a_restarted_node_recovers_its_sequence() {
     // Where the build has the holder. Not on Windows, where a holder started under `cargo test` needs this whole process in the
@@ -2423,18 +2422,7 @@ fn a_run_taken_up_again_by_a_restarted_node_recovers_its_sequence() {
     let mut conn = connect(&node);
     wait("alpha lists task_take_next again", || listed(&mut conn));
     std::thread::sleep(Duration::from_millis(1100));
-    // Today's contract (ADR-0124): the node's start released the claim; the task is open and still marked.
-    let marked = || {
-        let (view, pos) = hub.state.hub.view();
-        server::snapshot_of(&view, pos)
-            .tasks
-            .iter()
-            .any(|t| t.task_id == task && t.pickup_eligible)
-    };
-    wait("the claim to be released at the node's start", || {
-        owner().is_empty()
-    });
-    assert!(marked(), "the released task is still marked");
+    assert_eq!(owner(), owner_id, "the node's start gave nothing back");
     let again = call(&mut conn, "task_take_next", json!({}));
     assert_eq!(
         again["request_seq"].as_u64(),
@@ -2443,11 +2431,11 @@ fn a_run_taken_up_again_by_a_restarted_node_recovers_its_sequence() {
     );
     assert_eq!(
         (again["outcome"].as_str(), again["task"]["task_id"].as_str()),
-        (Some("claimed"), Some(task.as_str())),
-        "the same run takes the released task again: {again}"
+        (Some("existing"), Some(task.as_str())),
+        "the run gets its claim back: {again}"
     );
     assert_eq!(owner(), owner_id);
-    let pickups: Vec<v1::TaskPickedUp> = hub
+    let released = hub
         .state
         .hub
         .store()
@@ -2456,16 +2444,27 @@ fn a_run_taken_up_again_by_a_restarted_node_recovers_its_sequence() {
         .iter()
         .filter_map(
             |e| match v1::Event::decode(e.payload.as_slice()).ok()?.body? {
-                v1::event::Body::TaskPickedUp(p) if p.task_id == task => Some(p),
+                v1::event::Body::TaskChanged(t) if t.task_id == task => Some(t.claimed_by_agent_id),
                 _ => None,
             },
         )
-        .collect();
-    assert_eq!(pickups.len(), 2, "each pickup is its own");
-    assert!(
-        pickups.iter().all(|p| p.run_id == run.to_vec()),
-        "both by the one run"
-    );
+        .skip_while(|o| o.is_empty())
+        .any(|o| o.is_empty());
+    assert!(!released, "the task was never open after it was claimed");
+    let pickups = hub
+        .state
+        .hub
+        .store()
+        .events_after(0, 100_000)
+        .unwrap()
+        .iter()
+        .filter(|e| {
+            v1::Event::decode(e.payload.as_slice()).is_ok_and(|ev| {
+                matches!(ev.body, Some(v1::event::Body::TaskPickedUp(ref p)) if p.task_id == task)
+            })
+        })
+        .count();
+    assert_eq!(pickups, 1, "one pickup");
 }
 
 /// ADR-0039: two nodes share a project, so tasks, leases and handoffs are decided on the hub's board.

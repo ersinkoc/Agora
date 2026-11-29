@@ -1,0 +1,1 @@
+- A task an agent holds stays its own when its machine's node restarts while the agent keeps running, so no other agent can take it in between.

@@ -184,5 +184,5 @@ same database; asked again, the node sends the same sequence and gets the commit
 gets `existing`, and one `TaskPickedUp` is recorded. A reattachment with a real supervisor, end to end (2026-11-29, `hub_dial.rs`,
 `a_run_taken_up_again_by_a_restarted_node_recovers_its_sequence`): an agent the holder keeps takes a marked task, its node stops
 (the claim and the outcome row stay) and starts again with the same run; the new node asks sequence 0 and goes on one past the
-committed one. The board releases the claim at the node's start (ADR-0124 keeps only a handoff's), so the same run takes the task again
-as a second pickup; whether a retained run keeps its pickup claims is an open decision (`docs/backlog/follow-ups.md`).
+committed one, and gets its claim back as `existing`: the claim is never released at the node's start (ADR-0124 Amendment A, the
+maintainer's decision of 2026-11-29).

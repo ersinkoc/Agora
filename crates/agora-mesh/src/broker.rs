@@ -806,9 +806,14 @@ impl Mesh {
             .collect()
     }
 
-    /// Keep only these exact task claims while their owners wait to reannounce on the shared board.
-    pub fn retain_claims(&mut self, claims: BTreeMap<TaskId, AgentId>) {
-        self.retained_claims = claims;
+    /// Keep only these exact task claims while their owners wait to reannounce on the shared board. Returns the claims kept before
+    /// that are no longer kept (their owner's run ended, or another run took its id), for the caller to give back.
+    pub fn retain_claims(&mut self, claims: BTreeMap<TaskId, AgentId>) -> Vec<(TaskId, AgentId)> {
+        let before = std::mem::replace(&mut self.retained_claims, claims);
+        before
+            .into_iter()
+            .filter(|(task, agent)| self.retained_claims.get(task) != Some(agent))
+            .collect()
     }
 
     /// The agent leaves the registry, loses its leases and open asks, and gives back claims that were not retained.
