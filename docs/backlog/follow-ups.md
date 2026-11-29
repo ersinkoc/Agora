@@ -175,7 +175,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - `crates/agora/tests/front_door.rs:330` `status_says_not_connected_while_the_hub_refuses_the_node` failed once on Windows CI (run on
   d9f36145, a doc-comment-only commit): "The node could not leave the job of the terminal that started it … did not start within 20 s".
-  Not looked into yet. Again on Windows CI (run on d9f36145, a docs-only commit): "The node did not start within 20 s", after its note that it could not leave the terminal's job.
+  Again on Windows CI (run on d9f36145, a docs-only commit): "The node did not start within 20 s", after its note that it could not leave the terminal's job.
+  The first failed 15 s after the suite began, before the 20 s wait could run out, and no "could not start" line followed: the spawn
+  worked and the lock's process (the supervisor) was seen ended. Candidates: the supervisor missing the 5 s `HANDOFF` for the front
+  door's lock write, a refusal by the node child, or a binding failure under CI's job; each leaves a line in `node.log`. The front
+  door tests now print `logs/` when a start fails: read it on the next sighting before changing anything. Passes 11/11 on WHITE.
 
 - `crates/agora-node/tests/skip_approval.rs:1265` `a_queued_prompt_waits_for_a_mode_reported_just_after_the_turn_ends` failed once on
   macOS CI (run 46304996382 on 2dcb1269, a docs-only commit); 27 others in the file passed. Not looked into yet.

@@ -27,6 +27,18 @@ fn run(home: &Path, args: &[&str]) -> (i32, String, String) {
     )
 }
 
+/// What the roles wrote in `logs/`, for a failed start's message: the front door only names the log, which is gone once the test ends
+/// (a Windows CI start, run on d9f36145, said only "did not start").
+fn logs(home: &Path) -> String {
+    let mut text = String::new();
+    for role in ["node", "hub"] {
+        if let Ok(t) = std::fs::read_to_string(home.join("logs").join(format!("{role}.log"))) {
+            text.push_str(&format!("\n--- {role}.log ---\n{t}"));
+        }
+    }
+    text
+}
+
 /// A short folder: the node's socket path must stay under ~100 bytes.
 fn tmp(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("agfd-{}-{name}", std::process::id()));
@@ -327,7 +339,7 @@ fn status_says_not_connected_while_the_hub_refuses_the_node() {
     }
     let _down = Down(home.clone());
     let (code, out, err) = run(&home, &[]);
-    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(code, 0, "{out}{err}{}", logs(&home));
     let mut last = String::new();
     let hub = format!("not connected to wss://127.0.0.1:{port}");
     wait_for(
@@ -468,7 +480,7 @@ fn the_supervisor_restarts_a_crashed_node_and_never_leaves_it_behind() {
     let _down = Down(home.clone());
     let up = |what: &str| {
         let (code, out, err) = run(&home, &[]);
-        assert_eq!(code, 0, "{what}: {out}{err}");
+        assert_eq!(code, 0, "{what}: {out}{err}{}", logs(&home));
         let supervisor = lock_pid(&home, "node").expect("a node lock");
         let mut node = None;
         wait_for(
@@ -940,7 +952,7 @@ fn agora_down_stops_the_node_cleanly_and_its_kept_agent_loses_nothing() {
     let _down = DownAgents(home.clone());
     let up = || {
         let (code, out, err) = run(&home, &[]);
-        assert_eq!(code, 0, "{out}{err}");
+        assert_eq!(code, 0, "{out}{err}{}", logs(&home));
         wait_for("the node", Duration::from_secs(30), || {
             run(&home, &["agent", "list"]).0 == 0
         });
@@ -1231,7 +1243,7 @@ fn an_os_shutdown_that_stops_the_node_and_its_agents_at_once_leaves_them_to_resu
     let _down = DownAgents(home.clone());
     let up = || {
         let (code, out, err) = run(&home, &[]);
-        assert_eq!(code, 0, "{out}{err}");
+        assert_eq!(code, 0, "{out}{err}{}", logs(&home));
         wait_for("the node", Duration::from_secs(30), || {
             run(&home, &["agent", "list"]).0 == 0
         });
@@ -1351,7 +1363,7 @@ fn agora_down_while_an_agent_starts_still_keeps_the_usage_being_gathered() {
     let _slow = SlowKind::add(&home);
     let _down = DownAgents(home.clone());
     let (code, out, err) = run(&home, &[]);
-    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(code, 0, "{out}{err}{}", logs(&home));
     wait_for("the node", Duration::from_secs(30), || {
         run(&home, &["agent", "list"]).0 == 0
     });
@@ -1453,7 +1465,7 @@ fn a_power_loss_takes_hub_node_and_agents_at_once_and_all_come_back_by_themselve
     let linked = format!("connected to wss://localhost:{port} as ");
     let up = || {
         let (code, out, err) = run(&home, &[]);
-        assert_eq!(code, 0, "{out}{err}");
+        assert_eq!(code, 0, "{out}{err}{}", logs(&home));
         let mut s = String::new();
         wait_for(
             "the hub and the node, linked",
