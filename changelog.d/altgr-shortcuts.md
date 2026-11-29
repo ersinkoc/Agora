@@ -1,1 +1,0 @@
-- Typing characters with AltGr in the web window's text fields no longer triggers Ctrl+Alt shortcuts (ADR-0068).

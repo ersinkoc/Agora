@@ -1,0 +1,1 @@
+- In a text field AltGr types its character on Windows instead of running a Ctrl+Alt binding, and a key chord started elsewhere no longer takes a key meant for a terminal. A theme file that grows after its size was checked is no longer read whole.

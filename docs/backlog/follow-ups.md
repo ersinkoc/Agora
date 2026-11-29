@@ -65,20 +65,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   flows); a hanging holder can stall a busy held terminal for up to 10 s. Learn of a held program's end off that thread.
 - **Pairing client** (not proven): a dial timeout while a name lookup runs on the blocking pool can make `agora join` outlast its wait by
   the resolver's timeout; shut the runtime down without waiting.
-- **Fleet answer** (F182x, suspected): an offline machine keeps its last `agents_running` while none of its agents are listed; the hub
-  answers `fleet_status` without checking that the asking node's link agreed `mesh.fleet_status.v1`; two clones differing only in case on
-  one older node get commands in the latest clone's spelling; a `Repo.GIT` remote does not fold (`.git` stripped case-sensitively).
-- **Web and terminal client** (suspected, #1232): on Windows AltGr arrives as Ctrl+Alt, so a Ctrl+Alt+Q binding takes AltGr+Q from
-  text fields; a chord started outside a terminal completes before the terminal-keeps-its-keys rule; `agora … 2>&1 | head -1` can panic
-  writing to a closed stderr; the terminal client's `load_file` checks a theme's size, then reads the whole file.
+- **Fleet answer** (F182x, suspected): an offline machine keeps its last `agents_running` while none of its agents are listed; two
+  clones differing only in case on one older node get commands in the latest clone's spelling; a `Repo.GIT` remote does not fold
+  (`.git` stripped case-sensitively).
 - **Title rules** (#1204): the stale title after a denied or escaped approval and after Esc mid-turn is not captured (**human**: real
   captures).
 - **`ask` to an agent on another machine** answers `mesh.recipient_unknown` (mesh-tools.md: `ask` stays node-local), although
   `agents_list` shows that id; a code that says the target is on another machine would explain it (seen from mac, 2026-11-26).
 
-- **An empty agent scope can stay listed** (2026-11-27, after the per-agent scopes): an agent killed right after its start can leave its
-  `agora-<agent>-<n>.scope` active with no process (0 tasks, 0 bytes) until it is stopped. Harmless (it holds nothing), but such units
-  pile up on a node that starts many short agents: stop an empty one when its agent ends (`systemctl --user stop`, platform code).
 - **WrongStack agents have no mesh** (external, WrongStack 1.7.22, 2026-11-27): `wstack --mcp-config <file>` starts Agora's
   `agora mesh stdio` and completes `initialize` and `tools/list`, but WrongStack never adds the server's tools to its catalog
   (`tool_search` finds none; `tool_use` says "not found" for every name). Reproduced with a one-tool stdio server; a project
@@ -163,6 +157,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- Two in 1 full local `cargo test -p agora` run on blackview (2026-11-29, load average about 7; right after `npm run build` in
+  `apps/web`), each passing alone after: `tests/self_report.rs:103` (both hook-report tests: agent-1 did not reach the wanted state
+  within the 40 s wait) and `tests/plugin_kit.rs:167` `new_makes_a_plugin_that_packs_and_passes_and_never_overwrites` (a scaffold file
+  differed from `apps/web/plugins/starter`; the web build runs `tsc -p plugins` over that folder, so check whether it rewrites a starter
+  file the binary embeds).
+
 - CI run 46218523033 on 2ad100e4 (a TUI-only commit), each once: `agora-hub` `preview_net::tests::a_preview_goes_through_its_own_origin_with_only_its_own_cookies`
   on Windows (preview_net.rs:941, `enter` refused `preview.unavailable` reason `no_origin`), and `agora-node` `tests/agent_spawn.rs`
   `a_helper_acts_without_asking_only_when_the_signed_decision_names_it` on Ubuntu (line 1450: `agent.not_found` where
@@ -178,7 +178,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   1`): 1 in 1 full `agora-node` run on blackview on 2026-11-29 (the shared checkout's eighth audit batch, which does not touch handoffs),
   3 of 3 alone; the count is read once, likely before a late write lands under load.
 
-- `crates/agora/tests/hub_link.rs` `a_resync_keeps_a_running_agents_shared_board_work` failed once on Ubuntu CI (c88b1564: a `lease_acquire` for `alpha/agent-1` answered `agent.not_found` right after the links came up), passes locally 3/3; and `crates/agora-node/tests/agent_spawn.rs` `a_decision_handled_as_the_node_stops_starts_no_helper` failed once on Ubuntu CI (b6305592). Both look like a race between a link coming up and the hub knowing the node's agents; reproduce under load before changing either. The same answer came again in the shared scene of `board_calls_during_a_resync_never_free_a_running_agents_work` (tests/hub_link.rs:532, `lease_acquire` for `alpha/agent-2`, CI run 46215902890 on 9a7d2a33, a TUI-only commit), 0 of 40 alone on blackview; the node records `AgentStarted` before it answers the start, so look at the resync snapshot under the 16 KiB event cap next.
+- `crates/agora/tests/hub_link.rs` `a_resync_keeps_a_running_agents_shared_board_work` failed once on Ubuntu CI (c88b1564: a `lease_acquire` for `alpha/agent-1` answered `agent.not_found` right after the links came up), passes locally 3/3; and `crates/agora-node/tests/agent_spawn.rs` `a_decision_handled_as_the_node_stops_starts_no_helper` failed once on Ubuntu CI (b6305592). Both look like a race between a link coming up and the hub knowing the node's agents; reproduce under load before changing either. The same answer came again in the shared scene of `board_calls_during_a_resync_never_free_a_running_agents_work` (tests/hub_link.rs:532, `lease_acquire` for `alpha/agent-2`, CI run 46215902890 on 9a7d2a33, a TUI-only commit; again, the same line, in CI run 46251759674 on df96be61, a test-only commit), 0 of
+40 alone on blackview; the node records `AgentStarted` before it answers the start, so look at the resync snapshot under the 16 KiB event cap next.
 
 - `crates/agora/tests/hub_dial.rs` `a_clients_terminal_is_relayed_through_the_hub_with_input_and_close`: 1 in 1 full
   `agora-platform` + `agora-node` + `agora` run on WHITE (Windows, 2026-11-28, 19094f5d + the M2.6 Hello/watch fix, 6 jobs), then 3 of

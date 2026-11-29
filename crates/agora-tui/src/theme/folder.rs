@@ -154,7 +154,7 @@ impl Loaded {
 }
 
 /// Reads one file of the folder, a theme or a pack (the same size cap for both): refused as too large from its size alone, before
-/// anything is read.
+/// anything is read, and never read past the cap (a file that grows after its size was asked is still refused, not read whole).
 pub fn load(path: &Path) -> Loaded {
     let theme = |i: Issue| Loaded::Theme(Read::Refused(vec![i.into()]));
     match std::fs::metadata(path) {
@@ -163,7 +163,7 @@ pub fn load(path: &Path) -> Loaded {
         Ok(_) => {}
         Err(_) => return theme(Issue::Unreadable),
     }
-    match std::fs::read(path) {
+    match read_capped(path, MAX_FILE_BYTES) {
         Ok(bytes) if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_FILE_BYTES => {
             theme(Issue::TooLarge)
         }
@@ -184,6 +184,17 @@ pub fn load(path: &Path) -> Loaded {
         }
         Err(_) => theme(Issue::Unreadable),
     }
+}
+
+/// At most `cap` + 1 bytes of the file at `path`: enough to tell it is over the cap without reading the rest.
+fn read_capped(path: &Path, cap: u64) -> std::io::Result<Vec<u8>> {
+    let f = std::fs::File::open(path)?;
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(
+        &mut std::io::Read::take(f, cap.saturating_add(1)),
+        &mut bytes,
+    )?;
+    Ok(bytes)
 }
 
 /// Reads one theme file (a pack is not one theme: it is refused here as not a theme file).
@@ -680,6 +691,10 @@ mod tests {
             load_file(&d.join("none.json")),
             Read::Refused(vec![Issue::Unreadable.into()])
         );
+        // The read itself stops one byte past the cap, so a file that grew after its size was asked is not read whole.
+        std::fs::write(&big, b"0123456789").unwrap();
+        assert_eq!(read_capped(&big, 4).unwrap(), b"01234");
+        assert_eq!(read_capped(&big, 10).unwrap(), b"0123456789");
         let _ = std::fs::remove_dir_all(&d);
     }
 
