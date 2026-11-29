@@ -2036,6 +2036,10 @@ fn a_reply_lost_after_the_claim_is_committed_comes_back_from_the_hub_after_it_re
             agent_kinds: vec!["shell".into()],
         })
         .unwrap();
+    // The run asks once with nothing marked, so the node knows its sequence: the ask whose answer is lost below is then the claim
+    // itself, not the node's first question for the committed sequence (whose answer would be held too, so no claim would be made).
+    let first = call(&mut ac, "task_take_next", json!({}));
+    assert_eq!(first["outcome"], "empty", "{first}");
     let created = call(&mut ac, "task_create", json!({"title": "take me once"}));
     let task = created["task_id"].as_str().unwrap().to_string();
     hub.state
@@ -2063,6 +2067,8 @@ fn a_reply_lost_after_the_claim_is_committed_comes_back_from_the_hub_after_it_re
 
     // The hub's answers to alpha are held; the claim is committed at the hub; then alpha's link is cut, so the answer never arrives.
     relay.hold.store(true, SeqCst);
+    // A read the relay had already begun (at most 20 ms) ends before the ask.
+    std::thread::sleep(Duration::from_millis(100));
     let lost = std::thread::scope(|s| {
         let asked = s.spawn(|| call(&mut ac, "task_take_next", json!({})));
         wait("the hub to commit the claim", || owner(&hub) == "alpha/a1");
