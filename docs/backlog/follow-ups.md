@@ -156,12 +156,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
-- On CI run 46218523033 (2ad100e4, a `tuicmd.rs`-only commit), passing on the runs before and after it:
-  `crates/agora-node/tests/agent_spawn.rs:1450` `a_helper_acts_without_asking_only_when_the_signed_decision_names_it` (Ubuntu, answered
-  `agent.not_found` where `agent.option_invalid` was expected, likely the same link/agent-known race as the hub_link entries below), and
-  `agora-hub` `preview_net::tests::a_preview_goes_through_its_own_origin_with_only_its_own_cookies` (Windows, preview_net.rs:941, refused
-  `preview.unavailable` / `no_origin`). Not looked into yet.
-
 - CI run 46218523033 on 2ad100e4 (a TUI-only commit), each once: `agora-hub` `preview_net::tests::a_preview_goes_through_its_own_origin_with_only_its_own_cookies`
   on Windows (preview_net.rs:941, `enter` refused `preview.unavailable` reason `no_origin`), and `agora-node` `tests/agent_spawn.rs`
   `a_helper_acts_without_asking_only_when_the_signed_decision_names_it` on Ubuntu (line 1450: `agent.not_found` where
@@ -210,6 +204,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - `mesh_bridge::while_disconnected_a_batch_gets_a_batch_of_errors_and_notifications_get_nothing` ("an array", 1 in 350 at 12 threads).
 - `mesh_bridge::the_bridge_ends_when_the_clients_output_is_gone` ("the bridge lingers", 1 in 350).
 - `hubcli::store_tests::overlapping_saves_never_mix_two_enrollments` (hubcli.rs:2292, 1 in 40 suite runs).
-- `doctor::tests::a_version_probe_that_does_not_end_is_killed_and_counts_as_not_working` on Ubuntu (doctor.rs:1338): timing.
+- `doctor::tests::a_version_probe_that_does_not_end_is_killed_and_counts_as_not_working` on Ubuntu (doctor.rs:1338): timing. Again on CI run 46220332342 (bc83fd57, a docs-only commit): the probe answered `None` where `Some("fake 1.0")` was expected.
 - Windows `control.rs` timing: one more test seen on 0.3.40's main runs, name not recorded (the stuck-write test's 5 s budget is
   now 20 s).
