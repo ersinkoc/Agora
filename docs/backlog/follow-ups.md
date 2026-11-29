@@ -48,8 +48,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (`agora_platform::end_with_parent`, `PR_SET_PDEATHSIG`), but not what the server started (`npx`'s child, in its group) and not on
   macOS (no parent-death signal there): those run until their input closes. The group kill after the server was reaped could in
   theory hit a reused group id in that instant (signal before reaping, `wait_unreaped`).
-- **Shared skills, smaller gaps** (review of 5c7c1410): a kind with `[skills]` but no `[mcp]` (or no mesh endpoint) gets no skill,
-  since the shared items are handed out with the mesh server; every agent's plugin folder is named `shared`, which would clash with a
+- **Shared skills, a smaller gap** (review of 5c7c1410): every agent's plugin folder is named `shared`, which would clash with a
   person's own plugin of that name in Claude Code.
 - **Shared MCP servers for Codex and WrongStack** (ADR-0122 step 3b): Codex takes MCP servers only as `-c mcp_servers.NAME...` overrides,
   which would put a filled secret on its command line (readable by other processes of the machine); find a way that keeps secrets off

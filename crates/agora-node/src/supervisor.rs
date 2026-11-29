@@ -3036,10 +3036,32 @@ impl Supervisor {
             endpoint,
             self.kinds.get(kind).and_then(|k| k.manifest.mcp.clone()),
         ) else {
+            // ADR-0122 step 5: skills need no mesh, so a kind with `[skills]` and no `[mcp]` (or no endpoint) gets them too.
+            let (mut argv, mut read) = (Vec::new(), Vec::new());
+            if fresh_shared {
+                let skills_spec = self.kinds.get(kind).and_then(|k| k.manifest.skills.clone());
+                if let Some(sk) = skills_spec {
+                    if let Some(given) = self
+                        .shared_hook
+                        .as_ref()
+                        .and_then(|h| h(id, project, kind, false, Some(sk.layout)))
+                    {
+                        if !given.skills.is_empty() {
+                            argv.extend(
+                                agora_adapters::inject::skills_args(&sk, &given.skills_dir)
+                                    .map_err(|e| SupervisorError::Spawn(format!("skills: {e}")))?,
+                            );
+                            read.push(given.skills_dir);
+                        }
+                    }
+                }
+            }
+            argv.extend(hook_args);
+            read.extend(hook_file);
             return Ok(Extras {
                 socket,
-                argv: hook_args,
-                read: hook_file.into_iter().collect(),
+                argv,
+                read,
                 ..none()
             });
         };
@@ -7188,6 +7210,52 @@ mod adapter_option_tests {
             vec![bridge],
             "the bridge file itself, not its folder"
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// ADR-0122 step 5 (review of 5c7c1410): a kind with `[skills]` and no `[mcp]` gets the shared skills too; they need no mesh.
+    #[test]
+    fn a_kind_with_skills_and_no_mesh_gets_its_shared_skills() {
+        let root = std::env::temp_dir().join(format!("agora-sup-skills-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (worktree, skills) = (root.join("work"), root.join("skills"));
+        std::fs::create_dir_all(&worktree).unwrap();
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"skilled\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 7\n[process]\nlaunch = [\"claude\"]\n\
+                 [skills]\nlayout = \"claude_plugin\"\nflag = [\"--plugin-dir\", \"{skills_dir}\"]\n",
+            )
+            .unwrap(),
+        );
+        sup.set_launch_hook(Box::new(|_| None));
+        let dir = skills.clone();
+        sup.set_shared_hook(Box::new(move |_, _, _, servers, layout| {
+            assert!(!servers, "no servers without the mesh");
+            assert!(layout.is_some());
+            Some(SharedGiven {
+                servers_file: PathBuf::new(),
+                servers: Vec::new(),
+                skills_dir: dir.clone(),
+                skills: vec![("review".into(), agora_protocol::v1::SkillDef::default())],
+            })
+        }));
+        let extras = sup
+            .inject(&AgentId::new("agent-1"), "skilled", "p", &worktree, None)
+            .unwrap();
+        assert_eq!(
+            extras.argv,
+            [
+                "--plugin-dir".to_string(),
+                skills.to_string_lossy().into_owned()
+            ]
+        );
+        assert_eq!(extras.read, vec![skills]);
         let _ = std::fs::remove_dir_all(&root);
     }
 
