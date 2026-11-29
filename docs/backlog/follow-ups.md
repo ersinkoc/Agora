@@ -62,8 +62,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Confinement on Linux, residuals of #1146:** a grant that leads below a closed path (anything inside the node's data folder) passes
   both checks (no no-follow walk like macOS's #545); where `/home` links into `/var` (Fedora Atomic), the default `/var` read grant holds
   the node's folder and every confined start is refused (needs a design: leave the home folder out of that grant).
-- **`pump`'s lag path** (control.rs, needs a proof): after a restart the resync can reach the next process's handle; likely needs a
-  launch-id check.
 - **Held terminal end check:** a `list` round trip to the holder on the terminal's actor thread (at most once a second while output
   flows); a hanging holder can stall a busy held terminal for up to 10 s. Learn of a held program's end off that thread.
 - **Fleet answer** (F182x, suspected): an offline machine keeps its last `agents_running` while none of its agents are listed; two
