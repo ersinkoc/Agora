@@ -947,7 +947,7 @@ impl EventSink {
             // the same arguments, which name them.
             if let SupervisorEvent::Exited { agent, .. }
             | SupervisorEvent::GaveUp { agent, .. }
-            | SupervisorEvent::Stopped { agent } = e
+            | SupervisorEvent::Stopped { agent, .. } = e
             {
                 let restarts = matches!(e, SupervisorEvent::Exited { .. })
                     && events.iter().any(
@@ -1073,8 +1073,12 @@ impl EventSink {
                     // are not part of the event log.
                     _ => {}
                 },
-                SupervisorEvent::Stopped { agent } => {
-                    // Stopped on request: the exit code is not known (same convention as the terminal exit frame).
+                SupervisorEvent::Stopped {
+                    agent,
+                    already_ended: false,
+                } => {
+                    // Stopped on request: the exit code is not known (same convention as the terminal exit frame). One whose process
+                    // had ended already (a restart was pending) said its exit and its terminal's close then: nothing is said twice.
                     self.record(Body::AgentExited(v1::AgentExited {
                         agent_id: agent.as_str().to_string(),
                         exit_code: crate::ledger::STOPPED_ON_REQUEST,
@@ -2934,7 +2938,7 @@ impl Node {
                             // ADR-0057: an agent's helper grants and waiting start end when it exits or is stopped.
                             if let SupervisorEvent::Exited { agent, .. }
                             | SupervisorEvent::GaveUp { agent, .. }
-                            | SupervisorEvent::Stopped { agent } = e
+                            | SupervisorEvent::Stopped { agent, .. } = e
                             {
                                 spawner.agent_ended(agent);
                             }
@@ -2943,7 +2947,7 @@ impl Node {
                             // later.
                             if let SupervisorEvent::Exited { agent, .. }
                             | SupervisorEvent::GaveUp { agent, .. }
-                            | SupervisorEvent::Stopped { agent }
+                            | SupervisorEvent::Stopped { agent, .. }
                             | SupervisorEvent::SkipRefused { agent, .. }
                             | SupervisorEvent::AdapterCrashed { agent } = e
                             {
@@ -3132,7 +3136,7 @@ impl Node {
                                     }
                                     chat.skip_refused(agent, policy, setting, now);
                                 }
-                                SupervisorEvent::Stopped { agent }
+                                SupervisorEvent::Stopped { agent, .. }
                                 | SupervisorEvent::AdapterCrashed { agent } => {
                                     chat.set_working(agent, false);
                                     // The spawner first: a start the agent waited for is withdrawn and its slot released, before
@@ -4594,6 +4598,60 @@ mod announce_tests {
         assert_eq!(states, [("own".into(), true), ("seen".into(), false)]);
     }
 
+    /// A stop that cancels a pending restart (the agent's process exited, and its exit and terminal's close were recorded) records
+    /// no second `AgentExited` or `TerminalClosed`; a stop of a running agent records both.
+    #[test]
+    fn a_stop_during_a_pending_restart_says_no_second_exit() {
+        let s = sink("stop-pending");
+        launched(&s, "crashed", true);
+        launched(&s, "running", true);
+        let views = [view("crashed", false, true), view("running", false, true)];
+        let mark = s.next_seq() - 1;
+        s.supervisor_events(
+            &[
+                SupervisorEvent::Exited {
+                    agent: AgentId::new("crashed"),
+                    status: agora_platform::ExitStatus {
+                        code: Some(1),
+                        signal: None,
+                    },
+                },
+                SupervisorEvent::Stopped {
+                    agent: AgentId::new("crashed"),
+                    already_ended: true,
+                },
+                SupervisorEvent::Stopped {
+                    agent: AgentId::new("running"),
+                    already_ended: false,
+                },
+            ],
+            &views,
+        );
+        let ends: Vec<String> = said(&s, mark)
+            .into_iter()
+            .filter_map(|b| match b {
+                Body::AgentExited(x) => Some(format!("exited {} {}", x.agent_id, x.exit_code)),
+                Body::TerminalClosed(t) => Some(format!("closed {}", t.terminal_id)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            ends,
+            [
+                "exited crashed 1".to_string(),
+                format!(
+                    "closed {}",
+                    crate::control::terminal_id_of(&AgentId::new("crashed"))
+                ),
+                format!("exited running {}", crate::ledger::STOPPED_ON_REQUEST),
+                format!(
+                    "closed {}",
+                    crate::control::terminal_id_of(&AgentId::new("running"))
+                ),
+            ]
+        );
+    }
+
     /// ADR-0055 section 2: without `NodeOnline` every agent of this process is stated once. An ended one gets `AgentExited` with
     /// the last exit code recorded for it (the stop convention `i32::MIN` when none was) and `TerminalClosed` if it had a terminal;
     /// a running one is announced as before. With `NodeOnline` (ADR-0054) ended agents are not mentioned.
@@ -4629,6 +4687,7 @@ mod announce_tests {
                 },
                 SupervisorEvent::Stopped {
                     agent: AgentId::new("stopped"),
+                    already_ended: false,
                 },
             ],
             &views,
@@ -4803,7 +4862,10 @@ mod announce_tests {
                 agent: id("term"),
                 exit_code: Some(1),
             },
-            SupervisorEvent::Stopped { agent: id("chat") },
+            SupervisorEvent::Stopped {
+                agent: id("chat"),
+                already_ended: false,
+            },
         ] {
             restart_notice(&board, &e, &views, 7);
         }

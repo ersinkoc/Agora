@@ -209,7 +209,10 @@ fn start_in_own_worktree_report_states_stop_and_resume() {
 
     // Stop (already exited) and resume without a session id: layout-only fallback, fresh process.
     let events = sup.stop(&id).unwrap();
-    assert!(events.contains(&SupervisorEvent::Stopped { agent: id.clone() }));
+    assert!(events.contains(&SupervisorEvent::Stopped {
+        agent: id.clone(),
+        already_ended: true
+    }));
     let events = sup.resume(&id, Instant::now()).unwrap();
     assert!(events.contains(&SupervisorEvent::Resumed {
         agent: id.clone(),
@@ -484,7 +487,15 @@ fn stopping_cancels_a_pending_restart() {
         ev.iter()
             .any(|e| matches!(e, SupervisorEvent::Restarting { .. }))
     });
-    sup.stop(&id).unwrap();
+    // Its exit was said already: the stop says it ended no process (no second exit and terminal close are recorded for it).
+    let stopped = sup.stop(&id).unwrap();
+    assert!(
+        stopped.contains(&SupervisorEvent::Stopped {
+            agent: id.clone(),
+            already_ended: true
+        }),
+        "{stopped:?}"
+    );
     std::thread::sleep(Duration::from_millis(600));
     assert!(sup.tick(Instant::now()).is_empty());
     assert!(!sup.list()[0].running);

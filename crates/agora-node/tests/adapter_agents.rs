@@ -465,7 +465,10 @@ fn stopping_an_adapter_agent_ends_its_session() {
     let id = start(&mut s, &e, "adp4");
     until(&mut s, state_is(AgentState::Idle));
     let ev = s.stop(&id).unwrap();
-    assert!(ev.contains(&SupervisorEvent::Stopped { agent: id.clone() }));
+    assert!(ev.contains(&SupervisorEvent::Stopped {
+        agent: id.clone(),
+        already_ended: false
+    }));
     // #902: a person's stop is a stop, never a give-up with an exit (in the stop's answer or the ticks after it).
     std::thread::sleep(Duration::from_millis(200));
     let after = s.tick(Instant::now());

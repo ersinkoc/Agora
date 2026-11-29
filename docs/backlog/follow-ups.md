@@ -55,20 +55,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Board handoffs and members** (**decision**): a handoff made with the hub board's `handoff` tool is stamped `producer_id: "hub"`, so
   `Scope::admit` hides it from a member even when both ends are theirs (`lease_visible` special-cases the hub id; messages and handoffs do
   not).
-- **Helper-start request race** (node): the re-announce path can send a request between `approvals.request_start` and `requests.insert`
-  (`spawn.rs`); decided in that window, it is filed afterwards and never expires.
 - **Linked-worktree pinning and a rewritten `commondir`** (needs a proof): with git 2.53, refs (`HEAD`, `refs/heads/<wt>`) may still
   resolve through a rewritten `commondir`; the test checks config and hooks only.
 - **Confinement on Linux, residuals of #1146:** a grant that leads below a closed path (anything inside the node's data folder) passes
   both checks (no no-follow walk like macOS's #545); where `/home` links into `/var` (Fedora Atomic), the default `/var` read grant holds
   the node's folder and every confined start is refused (needs a design: leave the home folder out of that grant).
-- **Stop during a pending restart** (control.rs, needs a proof): may emit a second `AgentExited(i32::MIN)` and `TerminalClosed`.
 - **`pump`'s lag path** (control.rs, needs a proof): after a restart the resync can reach the next process's handle; likely needs a
   launch-id check.
 - **Held terminal end check:** a `list` round trip to the holder on the terminal's actor thread (at most once a second while output
   flows); a hanging holder can stall a busy held terminal for up to 10 s. Learn of a held program's end off that thread.
-- **Pairing client** (not proven): a dial timeout while a name lookup runs on the blocking pool can make `agora join` outlast its wait by
-  the resolver's timeout; shut the runtime down without waiting.
 - **Fleet answer** (F182x, suspected): an offline machine keeps its last `agents_running` while none of its agents are listed; two
   clones differing only in case on one older node get commands in the latest clone's spelling; a `Repo.GIT` remote does not fold
   (`.git` stripped case-sensitively).

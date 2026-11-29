@@ -218,6 +218,8 @@ pub enum SupervisorEvent {
     },
     Stopped {
         agent: AgentId,
+        /// Its process had ended already (it exited and a restart was pending): the exit was said then, so nothing ends now.
+        already_ended: bool,
     },
     /// ADR-0094: what a person runs by hand in a plain terminal changed: the kind of the program in its foreground now, or `None`
     /// when no program a manifest names is (it ended). Only the node's process lookup says it.
@@ -4990,6 +4992,7 @@ impl Supervisor {
         if let Some(e) = self.adapters.get_mut(id) {
             let mut events = Vec::new();
             e.restart_at = None;
+            let already_ended = !e.running;
             if e.running {
                 // A stop ends the adapter process too (`shutdown`, then kill), as it ends a terminal agent's process.
                 if let Some(adapter) = e.adapter.take() {
@@ -5021,7 +5024,10 @@ impl Supervisor {
                     tags: dropped,
                 });
             }
-            events.push(SupervisorEvent::Stopped { agent: id.clone() });
+            events.push(SupervisorEvent::Stopped {
+                agent: id.clone(),
+                already_ended,
+            });
             return Ok(events);
         }
         let entry = self
@@ -5030,11 +5036,16 @@ impl Supervisor {
             .ok_or_else(|| SupervisorError::NotFound(id.clone()))?;
         let mut events = Vec::new();
         entry.restart_at = None;
+        // No terminal: its process exited and a restart was pending (the exit and the terminal's close were said then).
+        let already_ended = entry.terminal.is_none();
         // Dropping the handle kills the process and joins the actor.
         entry.terminal = None;
         self.ended_usage.push(id.clone());
         set_state(entry, AgentState::Done, Origin::Node, &mut events);
-        events.push(SupervisorEvent::Stopped { agent: id.clone() });
+        events.push(SupervisorEvent::Stopped {
+            agent: id.clone(),
+            already_ended,
+        });
         Ok(events)
     }
 
@@ -6055,6 +6066,7 @@ fn refuse_skipping(
     e.verdict = None;
     e.awaiting = (false, false);
     e.restart_at = None;
+    let already_ended = !e.running;
     e.running = false;
     let adapter = e.adapter.take();
     let git_config = e.git_config.take();
@@ -6088,7 +6100,10 @@ fn refuse_skipping(
         policy,
         setting,
     });
-    events.push(SupervisorEvent::Stopped { agent: id.clone() });
+    events.push(SupervisorEvent::Stopped {
+        agent: id.clone(),
+        already_ended,
+    });
 }
 
 /// ADR-0090: a queued prompt becomes the turn. The send itself is made on a thread of its own, so a hung adapter cannot stall the tick
