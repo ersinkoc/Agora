@@ -25,11 +25,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      # A hang fails fast instead of holding the job for the runner's 6 hours (Windows hung 44 minutes twice): the step normally takes
-      # 4-6 minutes. libtest names a test that runs past 60 s ("has been running for over 60 seconds"), and "Running <binary>" names
+      # A hang fails fast instead of holding the job for the runner's 6 hours (Windows hung 44 minutes twice). The step takes 5-10 minutes on
+      # Linux and macOS and about 25 on Windows (2026-11-29: a run that was still passing tests hit the old 25-minute limit). libtest names a test that runs past 60 s ("has been running for over 60 seconds"), and "Running <binary>" names
       # the test binary; the step after this one lists what was left running when the hang was a process holding the step's output.
       - run: cargo test --workspace
-        timeout-minutes: 25
+        timeout-minutes: 40
       - name: Processes left running (after a failure or a hang)
         if: failure()
         shell: bash
