@@ -1270,7 +1270,7 @@ impl Hub {
         }
         // ADR-0112: the hub-wide view for agents is read only and belongs to no project's board.
         if call.tool == "fleet_status" {
-            return self.fleet_call(&g.view, &g.fleet_agreed, call);
+            return self.fleet_call(&g.view, &g.fleet_agreed, node, call);
         }
         // ADR-0115: an older node names a repository on a case-insensitive host in its own case; the board is the folded project's.
         let project = agora_core::fold_project_id(&call.project_id);
@@ -2580,11 +2580,14 @@ impl Hub {
     }
 
     /// ADR-0112: `fleet_status`, answered for a solo hub, or a team hub whose owner turned it on; refused `board.not_allowed`
-    /// otherwise. It names no project and takes no arguments.
+    /// otherwise. It names no project and takes no arguments. Only a node whose own latest link agreed on `mesh.fleet_status.v1` is
+    /// answered (Amendment A: one that did not is not in the view either); another gets `protocol.capability_missing`, and answers its
+    /// agents from itself alone.
     fn fleet_call(
         &self,
         view: &crate::projection::View,
         agreed: &std::collections::BTreeSet<String>,
+        node: &str,
         call: &agora_protocol::v1::BoardCall,
     ) -> crate::board::Answer {
         let invalid = |field: &str| crate::board::Answer {
@@ -2604,6 +2607,17 @@ impl Hub {
             .is_ok_and(|v| v.is_object())
         {
             return invalid("arguments_json");
+        }
+        if !agreed.contains(node) {
+            let cap = agora_protocol::handshake::FLEET_STATUS_V1;
+            return crate::board::answer(crate::board::Verdict::Done {
+                result: crate::board::tool_error(
+                    agora_protocol::ErrorCode::ProtocolCapabilityMissing,
+                    "capability",
+                    cap,
+                ),
+                is_error: true,
+            });
         }
         if !crate::users::fleet_allowed(&self.store) {
             return crate::board::fleet_refused();
@@ -6894,6 +6908,19 @@ mod tests {
         assert_eq!(answered(&hub).0["machines"].as_array().unwrap().len(), 2);
         let _n2 = hub.node_link_opened("n2", Vec::new(), 5).unwrap();
         assert_eq!(answered(&hub).0["machines"].as_array().unwrap().len(), 1);
+        // A node whose link did not agree is not answered at all (it answers its agents from itself).
+        match hub.board_call("n2", &call, 6).verdict {
+            crate::board::Verdict::Done { result, is_error } => {
+                assert!(is_error);
+                let text: serde_json::Value =
+                    serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+                assert_eq!(
+                    text,
+                    serde_json::json!({"error": {"code": "protocol.capability_missing", "params": {"capability": "mesh.fleet_status.v1"}}})
+                );
+            }
+            other => panic!("{other:?}"),
+        }
 
         crate::users::Users::new(hub.store())
             .add("Eda", crate::users::Role::Member, 2)

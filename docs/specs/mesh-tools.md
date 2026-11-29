@@ -417,7 +417,8 @@ the list. Never `doing`, a label, a task, a message or a file name.
   `-32602`.
 - **Capability.** A hub that answers `fleet_status` offers `mesh.fleet_status.v1`, and a node offers it when its policy allows; the node
   lists `machines_list` and `scope` in `tools/list` only while its hub's `Welcome` agreed on it (an older hub withdraws it at the next
-  connection) and messages may cross nodes (`mesh.remote`).
+  connection) and messages may cross nodes (`mesh.remote`). The hub answers only a node whose own latest link agreed on it; another
+  gets `protocol.capability_missing` (`capability`).
 - **Without the hub's answer** (the node does not offer the view, no hub, an older hub, a refusal, an error, or 3 s without an answer)
   both tools answer from this node alone: `machines_list` lists this machine
   (`online: true`, its OS, its version, its running agents, `last_seen_ms` now), `agents_list` the default scope's rows; `partial: true` on every row.
