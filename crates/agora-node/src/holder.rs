@@ -12,7 +12,7 @@
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use agora_platform::{ExitStatus, HeldControl, HeldSignal, ProcessWatch, TerminalHandle};
@@ -228,6 +228,8 @@ impl HolderSession {
         Arc::new(AgentLink {
             session: Arc::clone(self),
             agent: agent.to_string(),
+            end: Arc::default(),
+            released: AtomicBool::new(false),
         })
     }
 }
@@ -389,6 +391,81 @@ impl Write for PipeWriter {
 struct AgentLink {
     session: Arc<HolderSession>,
     agent: String,
+    end: Arc<EndCheck>,
+    /// The agent was given back to the holder (sent once, after its end was handed to the terminal).
+    released: AtomicBool,
+}
+
+/// How long the terminal's actor waits for the holder's answer to "has it ended?" before it goes on with the output and takes the
+/// answer at its next check. A holder answers in well under a millisecond; one that hangs no longer stalls the terminal (it used to,
+/// for up to the link's 10 s).
+const END_CHECK_WAIT: Duration = Duration::from_millis(50);
+
+/// Asks the holder whether a held agent ended on a thread of its own, at most one question at a time, so the terminal's actor (which
+/// asks at most once a second while output flows) never waits on a holder that hangs for longer than [`END_CHECK_WAIT`].
+#[derive(Default)]
+struct EndCheck {
+    state: Mutex<EndState>,
+    answered: Condvar,
+}
+
+#[derive(Default)]
+enum EndState {
+    /// Nothing asked, or the last answer was "still running".
+    #[default]
+    Idle,
+    Asking,
+    Ended(ExitStatus),
+    /// The holder could not say (it ended, or no longer knows the agent): final.
+    Unknown(io::ErrorKind),
+}
+
+impl EndCheck {
+    fn lock(&self) -> MutexGuard<'_, EndState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `ask` puts the question to the holder. Returns what is known after at most
+    /// [`END_CHECK_WAIT`]: `Ok(None)` while it runs or the answer is still out, the status or the error once one came.
+    fn check(
+        self: &Arc<Self>,
+        ask: impl FnOnce() -> io::Result<Option<ExitStatus>> + Send + 'static,
+    ) -> io::Result<Option<ExitStatus>> {
+        let mut st = self.lock();
+        if matches!(*st, EndState::Idle) {
+            *st = EndState::Asking;
+            let me = Arc::clone(self);
+            let spawned = std::thread::Builder::new()
+                .name("held-end".into())
+                .spawn(move || {
+                    // A panic in the question must not leave it out for good (the terminal would wait for an end forever).
+                    let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(ask))
+                        .unwrap_or_else(|_| Err(io::Error::other("the end check panicked")));
+                    let mut st = me.lock();
+                    *st = match answer {
+                        Ok(None) => EndState::Idle,
+                        Ok(Some(s)) => EndState::Ended(s),
+                        Err(e) => EndState::Unknown(e.kind()),
+                    };
+                    me.answered.notify_all();
+                });
+            if spawned.is_err() {
+                // No thread now: asked again at the next check.
+                *st = EndState::Idle;
+                return Ok(None);
+            }
+            st = self
+                .answered
+                .wait_timeout_while(st, END_CHECK_WAIT, |s| matches!(s, EndState::Asking))
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+        match &*st {
+            EndState::Ended(s) => Ok(Some(*s)),
+            EndState::Unknown(k) => Err(io::Error::from(*k)),
+            EndState::Idle | EndState::Asking => Ok(None),
+        }
+    }
 }
 
 impl HeldControl for AgentLink {
@@ -405,20 +482,27 @@ impl HeldControl for AgentLink {
     }
 
     fn exit_status(&self) -> io::Result<Option<ExitStatus>> {
-        let list = self.session.call(|c| c.list()).map_err(to_io)?;
-        match list.into_iter().find(|a| a.agent == self.agent) {
-            Some(AgentInfo {
-                state: AgentState::Exited { code, signal },
-                ..
-            }) => {
-                // Taken: the holder forgets it, and ends when that was its last agent.
-                let _ = self.session.release(&self.agent);
-                Ok(Some(ExitStatus { code, signal }))
+        let (session, agent) = (Arc::clone(&self.session), self.agent.clone());
+        let status = self.end.check(move || {
+            let list = session.call(|c| c.list()).map_err(to_io)?;
+            match list.into_iter().find(|a| a.agent == agent) {
+                Some(AgentInfo {
+                    state: AgentState::Exited { code, signal },
+                    ..
+                }) => Ok(Some(ExitStatus { code, signal })),
+                Some(_) => Ok(None),
+                // The holder does not know it any more: its end cannot be known.
+                None => Err(io::Error::from(io::ErrorKind::NotFound)),
             }
-            Some(_) => Ok(None),
-            // The holder does not know it any more: its end cannot be known.
-            None => Err(io::Error::from(io::ErrorKind::NotFound)),
+        })?;
+        // Taken only once the end is handed to the terminal (which keeps it at once): the holder then forgets it, and ends when that
+        // was its last agent. A node that detaches or ends between the answer and this point leaves the end with the holder for the
+        // next node to read. Sent here, before the terminal reports the end, so a restart under the same id finds the holder free of
+        // it; the terminal's output is over by then, so a holder that hangs on it holds only the end (as before), not the output.
+        if status.is_some() && !self.released.swap(true, Ordering::AcqRel) {
+            let _ = self.session.release(&self.agent);
         }
+        Ok(status)
     }
 }
 
@@ -681,8 +765,93 @@ impl HolderHub {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    /// Waits (up to 10 s) until `end.check` gives something other than "still out", asking with `ask` each time it is idle.
+    fn settled(
+        end: &Arc<EndCheck>,
+        ask: impl Fn() -> io::Result<Option<ExitStatus>> + Send + Sync + Clone + 'static,
+        done: impl Fn(&io::Result<Option<ExitStatus>>) -> bool,
+    ) -> io::Result<Option<ExitStatus>> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let a = ask.clone();
+            let r = end.check(a);
+            if done(&r) {
+                return r;
+            }
+            assert!(Instant::now() < deadline, "the answer never came");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// The follow-up "held terminal end check": a holder that hangs on the question does not hold the terminal's actor (it goes on
+    /// after `END_CHECK_WAIT`), one question is out at a time, and the answer is taken at a later check; an end and an error are
+    /// final, and a question that panics ends the check instead of leaving it out for good.
+    #[test]
+    fn a_hanging_holder_never_stalls_the_end_check_and_its_answer_comes_later() {
+        let end = Arc::new(EndCheck::default());
+        let (release, gate) = std::sync::mpsc::channel::<()>();
+        let (started_tx, started) = std::sync::mpsc::channel::<()>();
+        let asked = Arc::new(AtomicU64::new(0));
+        let n = Arc::clone(&asked);
+        let first = end.check(move || {
+            n.fetch_add(1, Ordering::SeqCst);
+            let _ = started_tx.send(());
+            let _ = gate.recv();
+            Ok(Some(ExitStatus {
+                code: Some(3),
+                signal: None,
+            }))
+        });
+        // It came back although the holder has not answered (the gate is still shut).
+        assert!(matches!(first, Ok(None)));
+        started.recv_timeout(Duration::from_secs(10)).unwrap();
+        // While the first question is out, no second one is put.
+        let n = Arc::clone(&asked);
+        let again = end.check(move || {
+            n.fetch_add(1, Ordering::SeqCst);
+            Ok(None)
+        });
+        assert!(matches!(again, Ok(None)));
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        release.send(()).unwrap();
+        let got = settled(&end, || Ok(None), |r| matches!(r, Ok(Some(_))));
+        assert_eq!(got.unwrap().unwrap().code, Some(3));
+        // Final: not asked again.
+        assert_eq!(end.check(|| unreachable!()).unwrap().unwrap().code, Some(3));
+
+        // "Still running" goes back to idle and is asked again; an error is final.
+        let end = Arc::new(EndCheck::default());
+        let n = Arc::new(AtomicU64::new(0));
+        let (a, b) = (Arc::clone(&n), Arc::clone(&n));
+        settled(
+            &end,
+            move || {
+                a.fetch_add(1, Ordering::SeqCst);
+                Ok(None)
+            },
+            move |_| b.load(Ordering::SeqCst) >= 2,
+        )
+        .unwrap();
+        let e = settled(
+            &end,
+            || Err(io::Error::from(io::ErrorKind::NotFound)),
+            |r| r.is_err(),
+        );
+        assert_eq!(e.unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert_eq!(
+            end.check(|| unreachable!()).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+
+        // A question that panics ends the check with an error rather than leaving it out.
+        let end = Arc::new(EndCheck::default());
+        let e = settled(&end, || panic!("boom"), |r| r.is_err());
+        assert!(e.is_err());
+    }
 
     #[test]
     fn only_a_final_error_ends_a_pipe_agent_and_a_passing_refusal_is_tried_again_a_while() {

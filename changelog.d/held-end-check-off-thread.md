@@ -1,0 +1,1 @@
+- A held agent's terminal no longer stalls when the holder is slow to answer whether the agent ended: the node asks on a thread of its own and the terminal waits at most 50 ms for the answer.

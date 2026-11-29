@@ -165,8 +165,10 @@ next frame's.
   restarts from the give-up budget). The same applies to a pipe agent (below).
 - **After the start:** the node reads and writes the master it received itself; nothing passes through the holder per byte. Its copies
   of the master and of the link are close-on-exec. Resize and the foreground process use the master directly; a signal and the agent's
-  end go over the link (`Signal`/`Stop`, `List` then `Release`). A terminal's exit is polled (the actor looks about once a second
-  while idle and at the end of the terminal), one `List` round trip each.
+  end go over the link (`Signal`/`Stop`, `List` then `Release`). A terminal's exit is polled (the actor looks about once a second,
+  idle or not, and at the end of the terminal), one `List` round trip each, put on a thread of its own: one question at a time per
+  agent, and the actor waits at most 50 ms for the answer and otherwise takes it at its next look, so a holder that hangs never
+  stalls the terminal's output.
 - **When the node stops cleanly** (`Supervisor::shutdown`): each held terminal is let go (`PtyControl::detach`: its reader ends, its
   copy of the master closes, its drop no longer kills) and the link closes, so the next node attaches at once. When it is killed the
   kernel does the same, and the holder starts reading when the process has ended (item 5 above).
