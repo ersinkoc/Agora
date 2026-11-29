@@ -2712,7 +2712,9 @@ fn fill_adapter_input(n: &Node, agent: &agora_core::AgentId) {
         });
         std::thread::sleep(Duration::from_millis(5));
     }
-    let end = Instant::now() + Duration::from_secs(5);
+    // Generous: a loaded runner (Windows CI, run 46287668971) took over 5 s to block on the 1 MiB write and fill the queue; a passing
+    // run returns as soon as one call finds it full.
+    let end = Instant::now() + Duration::from_secs(30);
     loop {
         let left = end.saturating_duration_since(Instant::now());
         match rx.recv_timeout(left) {

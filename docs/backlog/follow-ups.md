@@ -198,7 +198,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - `control::a_prompt_never_given_to_a_full_adapter_input_is_taken_back` (tests/control.rs:2721, "the adapter's input never filled"): 1 in
   1 full `agora-node` run on blackview on 2026-11-28 (the shared checkout's audit changes on 6e01c433+), 3 of 3 alone; the setup's
-  5 s wait for the adapter's input to fill likely loses to a loaded machine.
+  5 s wait for the adapter's input to fill likely loses to a loaded machine. Again on Windows CI (run 46287668971, bf3e84d3, a test-only
+  commit); the wait is now 30 s. Remove this entry if it stays quiet; otherwise look for a fill that never happens.
 
 - `panelcmd::tests::closing_the_panel_closes_the_port_and_the_next_run_gets_the_same_one` (panelcmd.rs:421): once on CI ubuntu
   (job 140634782042, d8b51d03), never alone; likely another test takes the freed port, as the exclusive-bind one below.
