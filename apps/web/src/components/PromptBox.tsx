@@ -103,6 +103,8 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
   const textNow = useRef(text);
   textNow.current = text;
   const sendGen = useRef(0);
+  // A stop's own count (audit F274): a prompt sent while a stop is on its way does not strand the stop's answer.
+  const stopGen = useRef(0);
   // Another agent in the same box: what was being sent, typed, asked or prepared by a plugin belongs to the one before. Declared before
   // the drafts effects so it runs first: the box is empty again when the new agent's waiting draft is picked, and that draft stays. Not on
   // the first draw (nothing belongs to another agent then, and a draft prepared before the box was drawn must stay).
@@ -111,6 +113,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
     if (shownAgent.current === agent.id) return;
     shownAgent.current = agent.id;
     sendGen.current++;
+    stopGen.current++;
     textNow.current = '';
     setBusy(false);
     setSent(undefined);
@@ -320,19 +323,19 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
   const canStop = !!actions.cancelTurn && rich && working;
   const stopTurn = async (dropQueue: boolean) => {
     if (!actions.cancelTurn) return;
-    // An answer for an agent no longer shown (`sendGen` moves with it) changes nothing here; a rejection reads as a failed stop.
-    const gen = sendGen.current;
+    // An answer for an agent no longer shown, or for an earlier stop, changes nothing here; a rejection reads as a failed stop.
+    const gen = ++stopGen.current;
     setStopping('busy');
     setStopFailed(undefined);
     try {
       const r = await actions.cancelTurn(agent.id, dropQueue);
-      if (sendGen.current !== gen) return;
+      if (stopGen.current !== gen) return;
       if (r !== true) setStopFailed(refusalKey(typeof r === 'string' ? r : '') ?? 'turn-stop-failed');
       if (r === true) setDropAsk(false);
     } catch {
-      if (sendGen.current === gen) setStopFailed('turn-stop-failed');
+      if (stopGen.current === gen) setStopFailed('turn-stop-failed');
     } finally {
-      if (sendGen.current === gen) setStopping(undefined);
+      if (stopGen.current === gen) setStopping(undefined);
     }
   };
 

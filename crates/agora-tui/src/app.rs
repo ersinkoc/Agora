@@ -689,9 +689,12 @@ impl App {
             width: tree_w,
             ..body
         };
-        let tree_divider = (tree_w > 0).then_some(body.x + tree_w);
-        let middle_x = body.x + tree_w + u16::from(tree_w > 0);
-        let middle_w = room.saturating_sub(tree_w + u16::from(tree_w > 0));
+        let tree_divider = (tree_w > 0).then_some(body.x.saturating_add(tree_w));
+        let middle_x = body
+            .x
+            .saturating_add(tree_w)
+            .saturating_add(u16::from(tree_w > 0));
+        let middle_w = room.saturating_sub(tree_w.saturating_add(u16::from(tree_w > 0)));
         let middle = Rect {
             x: middle_x,
             width: middle_w,
@@ -725,13 +728,13 @@ impl App {
                     ..middle
                 };
                 let tab_rule = rules.then_some(Rect {
-                    y: middle.y + tabs.height,
+                    y: middle.y.saturating_add(tabs.height),
                     height: 1,
                     ..middle
                 });
-                let below_tabs = tabs.height + u16::from(rules);
+                let below_tabs = tabs.height.saturating_add(u16::from(rules));
                 let terminal = Rect {
-                    y: middle.y + below_tabs,
+                    y: middle.y.saturating_add(below_tabs),
                     height: middle.height.saturating_sub(below_tabs),
                     ..middle
                 };
@@ -739,7 +742,7 @@ impl App {
             }
         };
         let (inspector, inspector_divider) = if show_inspector {
-            let x = middle.right() + 1;
+            let x = middle.right().saturating_add(1);
             (
                 Rect {
                     x,
@@ -762,7 +765,7 @@ impl App {
         let room = |r: Rect| {
             if chrome.roomy && r.width > 8 {
                 Rect {
-                    x: r.x + 1,
+                    x: r.x.saturating_add(1),
                     width: r.width - 2,
                     ..r
                 }
@@ -1925,9 +1928,9 @@ impl App {
         // A drag shows its result at once; the widths are clamped again when drawn.
         if self.drag.is_some() {
             let fitted = self.areas(area);
-            self.tree_width = fitted.tree.width.max(MIN_TREE.min(self.tree_width));
-            if fitted.inspector.width > 0 {
-                self.inspector_width = fitted.inspector.width;
+            self.tree_width = fitted.tree_box.width.max(MIN_TREE.min(self.tree_width));
+            if fitted.inspector_box.width > 0 {
+                self.inspector_width = fitted.inspector_box.width;
             }
         }
     }

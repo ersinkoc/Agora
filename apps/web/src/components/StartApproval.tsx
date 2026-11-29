@@ -1,4 +1,4 @@
-import { useId, useState, type ReactElement, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ReactElement, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { approvalName } from '../net/approvalText';
 import type { StartOption } from '../net/approval';
@@ -93,6 +93,14 @@ export function StartApproval({ approval, start, busy, onResolve, density = 'car
   // asks for, with "Keep asking" as the primary button (which goes back to the card, where it can be denied).
   const skipping = start.options.filter((o) => o.skipsPermissions);
   const [confirming, setConfirming] = useState(false);
+  useEffect(() => {
+    setMore(false);
+    setNested(false);
+    setAnyKind(false);
+    setBelow(false);
+    setHours(0);
+    setConfirming(false);
+  }, [approval.id]);
   // The same request can show in two places at once (its pane and the details panel): each names its own choice.
   const scope = useId();
   // The node gives a grant only when the request says it may (inside the asker's folder, not a shell); the choice is not offered otherwise.

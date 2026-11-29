@@ -657,17 +657,28 @@ pub struct Status {
 }
 
 pub fn status(store: &SqliteStore) -> Result<Status, StoreError> {
-    let updated_ms = store
-        .setting(UPDATED_SETTING)?
+    use rusqlite::OptionalExtension;
+    let conn = store.lock()?;
+    let tx = conn.unchecked_transaction()?;
+    let setting = |k: &str| -> Result<Option<Vec<u8>>, StoreError> {
+        Ok(tx
+            .query_row("SELECT value FROM settings WHERE key = ?1", [k], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    };
+    let updated_ms = setting(UPDATED_SETTING)?
         .and_then(|v| String::from_utf8(v).ok())
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
-    let themes: i64 = store
-        .lock()?
-        .query_row("SELECT COUNT(*) FROM theme_catalog", [], |r| r.get(0))?;
+    let themes: i64 = tx.query_row("SELECT COUNT(*) FROM theme_catalog", [], |r| r.get(0))?;
+    let on = setting(SWITCH_SETTING)?.as_deref() == Some(b"on".as_slice());
+    let url = setting(URL_SETTING)?
+        .and_then(|v| String::from_utf8(v).ok())
+        .unwrap_or_else(|| DEFAULT_INDEX_URL.to_string());
     Ok(Status {
-        on: is_on(store)?,
-        url: saved_url(store)?,
+        on,
+        url,
         updated_ms,
         themes: usize::try_from(themes).unwrap_or(0),
     })

@@ -181,7 +181,7 @@ pub fn package_dir(home: &Path, name: &str, version: &str) -> PathBuf {
 
 /// The Agora folder (`AGORA_HOME`, else `~/.agora`), where installed adapters and the stored registry index live.
 pub fn agora_home() -> PathBuf {
-    if let Some(h) = std::env::var_os("AGORA_HOME") {
+    if let Some(h) = std::env::var_os("AGORA_HOME").filter(|h| !h.is_empty()) {
         return PathBuf::from(h);
     }
     std::env::var_os("HOME")

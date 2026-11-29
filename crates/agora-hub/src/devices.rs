@@ -177,8 +177,9 @@ impl<'a> Devices<'a> {
             return Err(Error::new(ErrorCode::DeviceSignatureInvalid)
                 .with("device_id", r.device_id.as_str()));
         }
-        let conn = self.store.lock().map_err(store_error)?;
-        let existing: Option<(String, Vec<u8>)> = conn
+        let mut conn = self.store.lock().map_err(store_error)?;
+        let tx = crate::store::write_tx(&mut conn).map_err(|e| store_error(e.into()))?;
+        let existing: Option<(String, Vec<u8>)> = tx
             .query_row(
                 "SELECT user_id, public_key FROM user_devices WHERE device_id = ?1",
                 [&r.device_id],
@@ -192,15 +193,16 @@ impl<'a> Devices<'a> {
                     .with("device_id", r.device_id.as_str()))
             }
             Some(_) => {
-                conn.execute(
+                tx.execute(
                     "UPDATE user_devices SET name = ?2, last_used_ms = ?3, signed_at_ms = ?4, signature = ?5 WHERE device_id = ?1",
                     params![r.device_id, r.name, to_i64(now_ms), to_i64(r.signed_at_ms), r.signature],
                 )
                 .map_err(|e| store_error(e.into()))?;
+                tx.commit().map_err(|e| store_error(e.into()))?;
                 Ok(())
             }
             None => {
-                let count: i64 = conn
+                let count: i64 = tx
                     .query_row(
                         "SELECT COUNT(*) FROM user_devices WHERE user_id = ?1 AND revoked_ms = 0",
                         [user],
@@ -212,12 +214,13 @@ impl<'a> Devices<'a> {
                         .with("resource", "devices")
                         .with("limit", MAX_DEVICES_PER_USER as i64));
                 }
-                conn.execute(
+                tx.execute(
                     "INSERT INTO user_devices (device_id, user_id, name, public_key, created_ms, last_used_ms, signed_at_ms, signature)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7)",
                     params![r.device_id, user, r.name, r.public_key, to_i64(now_ms), to_i64(r.signed_at_ms), r.signature],
                 )
                 .map_err(|e| store_error(e.into()))?;
+                tx.commit().map_err(|e| store_error(e.into()))?;
                 Ok(())
             }
         }
@@ -225,6 +228,10 @@ impl<'a> Devices<'a> {
 
     fn rows(&self, user: Option<&str>) -> Result<Vec<DeviceInfo>, Error> {
         let conn = self.store.lock().map_err(store_error)?;
+        Self::rows_in(&conn, user)
+    }
+
+    fn rows_in(conn: &rusqlite::Connection, user: Option<&str>) -> Result<Vec<DeviceInfo>, Error> {
         let mut stmt = conn
             .prepare(
                 "SELECT device_id, name, public_key, created_ms, last_used_ms, user_id, approval_asked_ms, revoked_ms, signed_at_ms, signature
@@ -277,23 +284,40 @@ impl<'a> Devices<'a> {
     /// hub's owner (sessions without a person, and people with the owner role) and every person with a grant on a project of that node
     /// (ADR-0049). Other people's devices are never sent to it.
     pub fn list_for_node(&self, node: &str) -> Result<Vec<DeviceInfo>, Error> {
-        let users = crate::users::Users::new(self.store);
-        let people = users.list().map_err(store_error)?;
-        let prefix = format!("{node}/");
+        let conn = self.store.lock().map_err(store_error)?;
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(|e| store_error(e.into()))?;
         let mut relevant: Vec<String> = vec!["owner".to_string()];
-        for u in people {
-            let works_here = u.role == crate::users::Role::Owner
-                || users
-                    .grants_of(&u.id)
-                    .map_err(store_error)?
-                    .iter()
-                    .any(|g| g.starts_with(&prefix));
-            if works_here {
-                relevant.push(u.id);
+        {
+            let mut st = tx
+                .prepare("SELECT id, role FROM users")
+                .map_err(|e| store_error(e.into()))?;
+            let rows = st
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .map_err(|e| store_error(e.into()))?;
+            for row in rows {
+                let (id, role) = row.map_err(|e| store_error(e.into()))?;
+                if role == "owner" {
+                    relevant.push(id);
+                }
             }
         }
-        Ok(self
-            .rows(None)?
+        {
+            let mut st = tx
+                .prepare("SELECT DISTINCT user_id FROM grants WHERE node = ?1")
+                .map_err(|e| store_error(e.into()))?;
+            let rows = st
+                .query_map([node], |r| r.get::<_, String>(0))
+                .map_err(|e| store_error(e.into()))?;
+            for row in rows {
+                let id = row.map_err(|e| store_error(e.into()))?;
+                if !relevant.contains(&id) {
+                    relevant.push(id);
+                }
+            }
+        }
+        Ok(Self::rows_in(&tx, None)?
             .into_iter()
             .filter(|d| d.user_id.is_empty() || relevant.contains(&d.user_id))
             .collect())
@@ -318,6 +342,21 @@ impl<'a> Devices<'a> {
     /// A registered device of `user`, or `device.unknown` (another person's device looks the same as none).
     fn own(&self, user: &str, id: &str) -> Result<Vec<u8>, Error> {
         match self.device(id)? {
+            Some((owner, key)) if owner == user => Ok(key),
+            _ => Err(Error::new(ErrorCode::DeviceUnknown).with("device_id", id)),
+        }
+    }
+
+    fn own_in(conn: &rusqlite::Connection, user: &str, id: &str) -> Result<Vec<u8>, Error> {
+        let row: Option<(String, Vec<u8>)> = conn
+            .query_row(
+                "SELECT user_id, public_key FROM user_devices WHERE device_id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| store_error(e.into()))?;
+        match row {
             Some((owner, key)) if owner == user => Ok(key),
             _ => Err(Error::new(ErrorCode::DeviceUnknown).with("device_id", id)),
         }
@@ -377,20 +416,20 @@ impl<'a> Devices<'a> {
             return Err(Error::new(ErrorCode::DeviceEndorsementExpired)
                 .with("device_id", e.device_id.as_str()));
         }
-        let key = self.own(user, &e.device_id)?;
+        let mut conn = self.store.lock().map_err(store_error)?;
+        let tx = crate::store::write_tx(&mut conn).map_err(|e| store_error(e.into()))?;
+        let key = Self::own_in(&tx, user, &e.device_id)?;
         if key != e.public_key {
             return Err(
                 Error::new(ErrorCode::DeviceKeyMismatch).with("device_id", e.device_id.as_str())
             );
         }
-        let endorser = self.own(user, &e.endorser_device_id)?;
+        let endorser = Self::own_in(&tx, user, &e.endorser_device_id)?;
         // Verified before it is stored or carried: the hub keeps only what the endorser's registered key signed.
         if !verifies(&endorser, &endorse_message(e), &e.signature) {
             return Err(Error::new(ErrorCode::DeviceSignatureInvalid)
                 .with("device_id", e.device_id.as_str()));
         }
-        let mut conn = self.store.lock().map_err(store_error)?;
-        let tx = crate::store::write_tx(&mut conn).map_err(|e| store_error(e.into()))?;
         // The same signed endorsement again is kept once.
         tx.execute(
             "INSERT OR IGNORE INTO device_endorsements (device_id, endorser, issued_ms, expires_ms, signature, payload) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -433,14 +472,14 @@ impl<'a> Devices<'a> {
         if r.issued_at_ms > now_ms.saturating_add(ASK_SKEW_MS) {
             return Err(invalid("issued_at_ms"));
         }
-        self.own(user, &r.device_id)?;
-        let revoker = self.own(user, &r.revoker_device_id)?;
+        let mut conn = self.store.lock().map_err(store_error)?;
+        let tx = crate::store::write_tx(&mut conn).map_err(|e| store_error(e.into()))?;
+        Self::own_in(&tx, user, &r.device_id)?;
+        let revoker = Self::own_in(&tx, user, &r.revoker_device_id)?;
         if !verifies(&revoker, &revoke_message(r), &r.signature) {
             return Err(Error::new(ErrorCode::DeviceSignatureInvalid)
                 .with("device_id", r.device_id.as_str()));
         }
-        let mut conn = self.store.lock().map_err(store_error)?;
-        let tx = crate::store::write_tx(&mut conn).map_err(|e| store_error(e.into()))?;
         tx.execute(
             "DELETE FROM device_revocations WHERE issued_ms < ?1",
             [to_i64(now_ms.saturating_sub(REVOCATION_KEPT_MS))],

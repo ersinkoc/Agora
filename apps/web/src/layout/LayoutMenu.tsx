@@ -1,5 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { visible } from '../net/hidden';
@@ -128,6 +128,8 @@ function ListDialog({ onApply, onClose }: { onApply: (l: Named) => void; onClose
 function ImportDialog({ onImport, onClose }: { onImport: (l: import('./tree').Layout) => void; onClose: () => void }) {
   const [text, setText] = useState('');
   const [error, setError] = useState<LayoutError | undefined>();
+  const readGen = useRef(0);
+  useEffect(() => () => { readGen.current++; }, []);
   const submit = () => {
     const parsed = deserialiseLayout(text);
     if (parsed.ok) onImport(parsed.layout); else setError(parsed.error);
@@ -136,12 +138,14 @@ function ImportDialog({ onImport, onClose }: { onImport: (l: import('./tree').La
     <Shell title={t('layout-import-title')} onClose={onClose}>
       <label className="grid gap-1 text-[0.8125rem]">{t('layout-import-paste')}
         <textarea className="min-h-40 rounded-s border border-line bg-surface-0 p-2 font-mono text-xs text-ink" value={text} spellCheck={false}
-          aria-invalid={!!error} aria-describedby={error ? 'layout-import-error' : undefined} onChange={(e) => { setText(e.target.value); setError(undefined); }} />
+          aria-invalid={!!error} aria-describedby={error ? 'layout-import-error' : undefined} onChange={(e) => { readGen.current++; setText(e.target.value); setError(undefined); }} />
       </label>
       <label className="grid gap-1 text-[0.8125rem]">{t('layout-import-file')}
         <input type="file" accept=".json,application/json" className="text-xs" onChange={(e) => {
           const f = e.target.files?.[0];
-          if (f) void f.text().then((s) => { setText(s); setError(undefined); }).catch(() => setError('json'));
+          if (!f) return;
+          const gen = ++readGen.current;
+          void f.text().then((s) => { if (readGen.current === gen) { setText(s); setError(undefined); } }).catch(() => { if (readGen.current === gen) setError('json'); });
         }} />
       </label>
       {error && <p id="layout-import-error" role="alert" className="m-0 text-danger">{errorText(error)}</p>}

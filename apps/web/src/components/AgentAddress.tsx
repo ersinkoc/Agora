@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
@@ -6,12 +6,23 @@ import { visible } from '../net/hidden';
 // The hub-qualified id is the routing address. Never manufacture one from a host/display name.
 export function AgentAddress({ agent }: { agent: AgentTileModel }) {
   const [state, setState] = useState<'copied' | 'failed'>();
+  const copyGen = useRef(0);
+  useEffect(() => {
+    copyGen.current++;
+    setState(undefined);
+  }, [agent.id]);
+  useEffect(() => () => { copyGen.current++; }, []);
   if (!agent.machineId) return null;
   const address = agent.id;
   const shown = visible(address);
   const copy = async () => {
-    try { await navigator.clipboard.writeText(address); setState('copied'); }
-    catch { setState('failed'); }
+    const gen = ++copyGen.current;
+    try {
+      await navigator.clipboard.writeText(address);
+      if (copyGen.current === gen) setState('copied');
+    } catch {
+      if (copyGen.current === gen) setState('failed');
+    }
   };
   return <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line bg-surface-1 px-3 py-2 text-xs">
     <span className="text-muted">{t('agent-address')}</span>

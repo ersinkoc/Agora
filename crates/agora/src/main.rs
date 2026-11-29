@@ -279,7 +279,7 @@ impl Say {
 }
 
 pub(crate) fn home() -> PathBuf {
-    if let Some(h) = std::env::var_os("AGORA_HOME") {
+    if let Some(h) = std::env::var_os("AGORA_HOME").filter(|h| !h.is_empty()) {
         return PathBuf::from(h);
     }
     std::env::var_os("HOME")

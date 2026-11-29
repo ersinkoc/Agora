@@ -577,7 +577,7 @@ pub fn draw(f: &mut Frame<'_>, v: &ListView<'_>) {
         .collect();
     Paragraph::new(rows).render(
         Rect {
-            y: area.y + 2,
+            y: area.y.saturating_add(2),
             height: list_h,
             ..area
         },
@@ -588,7 +588,11 @@ pub fn draw(f: &mut Frame<'_>, v: &ListView<'_>) {
             .wrap(Wrap { trim: false })
             .render(
                 Rect {
-                    y: area.y + 2 + list_h + 1,
+                    y: area
+                        .y
+                        .saturating_add(2)
+                        .saturating_add(list_h)
+                        .saturating_add(1),
                     height: about_h,
                     ..area
                 },

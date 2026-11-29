@@ -1890,6 +1890,9 @@ impl Mesh {
         now_ms: u64,
     ) -> Result<String, MeshError> {
         let project = self.caller(by)?.project.clone();
+        if paths.is_empty() {
+            return Err(MeshError::LeaseInvalidPath(String::new()));
+        }
         if !self.ids_open(1) {
             return Err(MeshError::IdsUnreserved);
         }

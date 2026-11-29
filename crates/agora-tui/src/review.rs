@@ -207,8 +207,8 @@ pub fn draw(
     ])
     .render(head, buf);
     let body = Rect {
-        y: area.y + head.height,
-        height: area.height.saturating_sub(head.height + 1),
+        y: area.y.saturating_add(head.height),
+        height: area.height.saturating_sub(head.height.saturating_add(1)),
         ..area
     };
     let shown: Vec<Line<'_>> = if lines.is_empty() {

@@ -437,7 +437,7 @@ function DividerLine({ d, host, dispatch }: { d: Divider; host: { current: HTMLD
       style={style} className={`group z-10 touch-none outline-none ${row ? 'cursor-col-resize' : 'cursor-row-resize'}`}
       onPointerDown={(e) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); dragging.current = true; }}
       onPointerMove={(e) => { if (dragging.current) fromPointer(e.clientX, e.clientY); }}
-      onPointerUp={() => { dragging.current = false; }} onPointerCancel={() => { dragging.current = false; }}
+      onPointerUp={() => { dragging.current = false; }} onPointerCancel={() => { dragging.current = false; }} onLostPointerCapture={() => { dragging.current = false; }}
       onKeyDown={(e) => {
         const step = e.shiftKey ? 0.1 : 0.02;
         const rtl = getComputedStyle(e.currentTarget).direction === 'rtl';

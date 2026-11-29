@@ -698,12 +698,6 @@ fn setting_text(store: &SqliteStore, key: &str) -> Result<Option<String>, StoreE
     Ok(store.setting(key)?.and_then(|v| String::from_utf8(v).ok()))
 }
 
-fn setting_u64(store: &SqliteStore, key: &str) -> Result<u64, StoreError> {
-    Ok(setting_text(store, key)?
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0))
-}
-
 /// Replaces the stored catalog with `fetched`, remembers the address, the serial and the key it was verified under, and says when, and
 /// raises `key`'s floor to it, in one transaction. The floor is read again inside that transaction, so an update that read an older
 /// floor (two at once) cannot lower it: `fetched` below it is refused and nothing changes.
@@ -895,16 +889,23 @@ pub struct Status {
 }
 
 pub fn status(store: &SqliteStore) -> Result<Status, StoreError> {
-    let plugins: i64 = store
-        .lock()?
-        .query_row("SELECT COUNT(*) FROM plugin_catalog", [], |r| r.get(0))?;
+    let conn = store.lock()?;
+    let tx = conn.unchecked_transaction()?;
+    let plugins: i64 = tx.query_row("SELECT COUNT(*) FROM plugin_catalog", [], |r| r.get(0))?;
+    let text = |k| -> Result<Option<String>, StoreError> {
+        Ok(setting_in(&tx, k)?.and_then(|v| String::from_utf8(v).ok()))
+    };
+    let u64_val =
+        |k| -> Result<u64, StoreError> { Ok(text(k)?.and_then(|s| s.parse().ok()).unwrap_or(0)) };
     Ok(Status {
-        on: is_on(store)?,
-        url: saved_url(store)?,
-        updated_ms: setting_u64(store, UPDATED_SETTING)?,
-        serial: setting_u64(store, SERIAL_SETTING)?,
+        on: setting_in(&tx, SWITCH_SETTING)?.as_deref() == Some(b"on".as_slice()),
+        url: text(URL_SETTING)?.unwrap_or_else(|| DEFAULT_INDEX_URL.to_string()),
+        updated_ms: u64_val(UPDATED_SETTING)?,
+        serial: u64_val(SERIAL_SETTING)?,
         plugins: usize::try_from(plugins).unwrap_or(0),
-        key: key(store)?.map(|k| k.fingerprint()),
+        key: text(KEY_SETTING)?
+            .and_then(|t| PublicKey::parse(&t).ok())
+            .map(|k| k.fingerprint()),
     })
 }
 

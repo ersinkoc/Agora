@@ -254,6 +254,18 @@ describe('chords', () => {
     expect(s.press('h').kind).toBe('none');
     expect(s.ran).toEqual([]);
   });
+  it('a chord started outside a terminal does not take its second key from the terminal', () => {
+    const chordOutside: KeyFile = { entries: [{ command: 'go.home', keys: ['ctrl+g h'] }] };
+    const s = setup(chordOutside);
+    expect(s.press('ctrl+g').kind).toBe('pending');
+    expect(s.press('h', 'terminal')).toEqual({ kind: 'none' });
+    expect(s.ran).toEqual([]);
+    expect(s.press('h')).toEqual({ kind: 'none' }); // the key dropped the stale chord
+    // Control: the same second key outside the terminal still completes the chord.
+    const control = setup(chordOutside);
+    expect(control.press('ctrl+g').kind).toBe('pending');
+    expect(control.press('h')).toEqual({ kind: 'ran', command: 'go.home' });
+  });
 });
 
 describe('the window listens after the page', () => {

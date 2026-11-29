@@ -84,12 +84,15 @@ export function CloseConfirm({ agent, where }: { agent: AgentTileModel; where: C
     }
   };
   return (
-    <Dialog.Root open onOpenChange={(o) => { if (!o) closeAsk.cancel(); }}>
+    <Dialog.Root open onOpenChange={(o) => { if (!o && !busy) closeAsk.cancel(); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
         {/* Its keys stay in it: Escape closes this dialog only (never the pane, the panel or the list it was opened from, whose React tree
             the portal shares), and a typed letter is never a window shortcut behind it. */}
         <Dialog.Content ref={content} role="alertdialog" aria-describedby={body} data-close-confirm onOpenAutoFocus={(e) => { e.preventDefault(); content.current?.querySelector<HTMLButtonElement>('[data-close-keep]')?.focus(); }}
+          onEscapeKeyDown={(e) => { if (busy) e.preventDefault(); }}
+          onPointerDownOutside={(e) => { if (busy) e.preventDefault(); }}
+          onInteractOutside={(e) => { if (busy) e.preventDefault(); }}
           onKeyDown={(e) => { if (e.key === 'Escape' || (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1)) e.stopPropagation(); }}
           className="fixed left-1/2 top-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1 overflow-auto rounded-l border border-line bg-surface-raised p-5 text-ink shadow-pop">
           <span aria-hidden className="kit-chip kit-tone-danger row-span-2"><Icon name="close" /></span>
@@ -100,7 +103,7 @@ export function CloseConfirm({ agent, where }: { agent: AgentTileModel; where: C
             {error && <p role="alert" className="m-0 mt-1 text-danger">{t('close-failed-prefix', { reason: t(closeReasonKey(error)) })}</p>}
           </div>
           <div className="col-span-2 mt-4 flex flex-wrap justify-end gap-2">
-            <Button data-close-keep onClick={() => closeAsk.cancel()}>{t('close-keep')}</Button>
+            <Button data-close-keep disabled={busy} onClick={() => closeAsk.cancel()}>{t('close-keep')}</Button>
             <Button variant="danger" disabled={busy} onClick={() => void go()}><Icon name="close" className="size-3.5" />{t('close-agent')}</Button>
           </div>
         </Dialog.Content>

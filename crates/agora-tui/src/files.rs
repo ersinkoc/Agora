@@ -78,7 +78,7 @@ fn frame_parts(f: &mut Frame<'_>, head: Line<'_>, body: Vec<Line<'_>>, foot: Lin
     );
     Paragraph::new(body).render(
         Rect {
-            y: area.y + area.height.min(1),
+            y: area.y.saturating_add(area.height.min(1)),
             height: area.height.saturating_sub(2),
             ..area
         },

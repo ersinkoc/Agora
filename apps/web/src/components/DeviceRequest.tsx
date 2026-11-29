@@ -30,6 +30,17 @@ export function DeviceRequest({ request, machines, onApprove, onLater, inline }:
     setChosen(new Set(machines.map((m) => m.id)));
     setState('idle');
   }, [request.id]);
+  useEffect(() => {
+    const ids = new Set(machines.map((m) => m.id));
+    setChosen((prev) => {
+      let changed = false;
+      for (const id of prev) if (!ids.has(id)) { changed = true; break; }
+      if (!changed) return prev;
+      const next = new Set<string>();
+      for (const id of prev) if (ids.has(id)) next.add(id);
+      return next;
+    });
+  }, [machines]);
   useEffect(() => () => { reqGen.current++; }, []);
   const all = machines.every((m) => chosen.has(m.id));
   const approve = async () => {
