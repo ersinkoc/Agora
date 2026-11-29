@@ -2729,7 +2729,14 @@ fn follow_convos(session: &mut Session, c: &mut Console) -> Result<bool, ()> {
             && !s.terminals.iter().any(|t| t.agent_id == *id)
     };
     let mut wanted: Vec<String> = c.app.agents_in(Draws::Conversation);
-    wanted.extend(c.app.agents_in(Draws::Agent));
+    // The agent in focus already has the chat pane's own stream (`follow_chat`): another agent pane of it needs none of its own.
+    let focused = c.app.active_agent().map(str::to_string);
+    wanted.extend(
+        c.app
+            .agents_in(Draws::Agent)
+            .into_iter()
+            .filter(|a| Some(a) != focused.as_ref()),
+    );
     wanted.retain(chat_agent);
     wanted.sort();
     wanted.dedup();
