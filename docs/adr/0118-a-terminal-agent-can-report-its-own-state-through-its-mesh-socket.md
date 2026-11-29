@@ -277,8 +277,14 @@ The maintainer resolved these questions on 2026-11-27.
    `'<agora>' agent report --state STATE --event 'NAME' [--session-from 'PATH']` with every word from the manifest or the path quoted
    for a POSIX shell (golden file `crates/agora-adapters/tests/fixtures/hooks/claude_settings.json`); `hooks_args` expands `flag`. The
    node writes it at each launch as `<data>/hooks/<agent>.json` (owner-only), appends `flag`, and removes it when the agent ends (not
-   for an exit that is restarted). **Placement:** only for unconfined agents: the data folder is closed to confined agents (#1114) and
-   decision 8 wants a place of their own, so a confined agent keeps to its screen until that is settled per platform (follow-up). The
+   for an exit that is restarted). **Placement:** an unconfined agent reads it where it is. A confined agent is given that one file read only (never a
+   write: it holds commands its tool runs), and the node's own program its commands run (a kind without `[mcp]` is granted it nowhere
+   else), where the system opens one file below the node's folders: Linux, whose Landlock grant below a closed folder opens just that
+   file (`agora_platform::NODE_FILE_GRANT_WHEN_CONFINED`; the node refuses only a grant at or above its folders, #1114). macOS is left
+   out until a reopened file is measured there (its Seatbelt profile closes the node's folders after every grant and leaves out a read
+   below them), and Windows writes no hooks file yet. Test: `crates/agora/tests/self_report.rs`
+   `a_confined_agents_hooks_file_drives_its_reports_too` (both confined levels, the agent's program in a folder of its own; it fails
+   without the file's grant or the program's). The
    fake agent takes `--settings FILE` and runs a frame's `hook` event's commands through `sh` with the event's JSON on standard input,
    as Claude Code does: `crates/agora/tests/self_report.rs` `the_written_hooks_file_drives_the_reports_and_goes_with_the_agent`
    (blocked, working, idle through the written file, and the file gone after the stop). Left (**human**): Claude Code's `[hooks]` in its

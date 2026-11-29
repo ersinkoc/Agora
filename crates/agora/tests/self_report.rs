@@ -2,6 +2,8 @@
 //! agent is `agora-fake-agent --script` (never a real one); a frame's `report` runs `agora agent report` as a hook would, with the
 //! socket and token the node gave the agent. Its screen matches no rule, so every state seen is the report's.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+#[path = "short_socket/mod.rs"]
+mod short_socket;
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -50,6 +52,9 @@ fn git(dir: &Path, args: &[&str]) {
 struct Rig {
     node: Option<Child>,
     home: PathBuf,
+    repo: PathBuf,
+    /// A confined rig's home, out of the agent's reach; removed after the node ends (fields drop after `drop`).
+    _dir: Option<short_socket::SocketDir>,
 }
 
 impl Drop for Rig {
@@ -69,7 +74,7 @@ impl Rig {
     fn cli(&self, args: &[&str]) -> (i32, String, String) {
         let out = Command::new(AGORA)
             .args(args)
-            .current_dir(self.home.join("demo"))
+            .current_dir(&self.repo)
             .env("AGORA_HOME", &self.home)
             .env("AGORA_LANG", "en")
             .output()
@@ -145,17 +150,56 @@ fn rig_with(tag: &str, hooks: &str, script: &str) -> Option<Rig> {
         return None;
     }
     let home = std::env::temp_dir().join(format!("agora-selfrep-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
     let repo = home.join("demo");
+    rig_in(home, repo, None, "", fake_agent(), hooks, script)
+}
+
+/// [`rig_with`] with the agent confined at `level` (`sandbox = LEVEL` in the node's policy), its home in a folder out of the agent's
+/// reach (a node refuses a confined start whose grants reach its own folders).
+fn confined_rig(tag: &str, level: &str, hooks: &str, script: &str) -> Rig {
+    let dir = short_socket::SocketDir::new(
+        &Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("srep-{tag}-{}", std::process::id())),
+        &format!("srep-{tag}"),
+    );
+    // The project beside the node's home, not in it: a confined agent never starts in a folder the node keeps closed.
+    let (home, repo) = (dir.path().join("h"), dir.path().join("demo"));
+    let _ = std::fs::remove_dir_all(&repo);
+    // The agent's program in a folder of its own: its folder is granted, and the node's program must not be found there by chance.
+    let program = dir.path().join("bin/agora-fake-agent");
+    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+    std::fs::copy(fake_agent(), &program).unwrap();
+    rig_in(
+        home,
+        repo,
+        Some(dir),
+        &format!("sandbox = {level}\n"),
+        program.display().to_string(),
+        hooks,
+        script,
+    )
+    .unwrap()
+}
+
+fn rig_in(
+    home: PathBuf,
+    repo: PathBuf,
+    dir: Option<short_socket::SocketDir>,
+    policy: &str,
+    program: String,
+    hooks: &str,
+    script: &str,
+) -> Option<Rig> {
+    let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&repo).unwrap();
     git(&repo, &["init", "-q", "-b", "main"]);
     git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
     std::fs::create_dir_all(home.join("manifests")).unwrap();
-    let script_path = home.join("script.toml");
+    // In the project, which a confined agent may read (the node's home is closed to it).
+    let script_path = repo.join(".fake-script.toml");
     std::fs::write(&script_path, script).unwrap();
     let q = |s: &str| serde_json::to_string(s).unwrap();
     let launch = serde_json::to_string(&[
-        fake_agent(),
+        program,
         "--script".into(),
         script_path.display().to_string(),
     ])
@@ -170,7 +214,16 @@ fn rig_with(tag: &str, hooks: &str, script: &str) -> Option<Rig> {
         ),
     )
     .unwrap();
-    let mut rig = Rig { node: None, home };
+    if !policy.is_empty() {
+        std::fs::create_dir_all(home.join("data")).unwrap();
+        std::fs::write(home.join("data/policy"), policy).unwrap();
+    }
+    let mut rig = Rig {
+        node: None,
+        home,
+        repo: repo.clone(),
+        _dir: dir,
+    };
     rig.node = Some(
         Command::new(AGORA)
             .args(["node", "run", "--project"])
@@ -228,12 +281,39 @@ fn the_written_hooks_file_drives_the_reports_and_goes_with_the_agent() {
         eprintln!("skipped: no `sh` on PATH, or hooks files are not written on this system");
         return;
     }
-    let script = "[[frame]]\ntext = \"Quiet screen\"\nhook = \"Notification\"\nmatcher = \"permission_prompt\"\ndelay_ms = 3000\n\
-        [[frame]]\ntext = \"Still quiet\"\nhook = \"UserPromptSubmit\"\ndelay_ms = 3000\n\
-        [[frame]]\ntext = \"Quiet again\"\nhook = \"Stop\"\ndelay_ms = 120000\n";
-    let Some(rig) = rig_with("file", CLAUDE_LIKE_HOOKS, script) else {
+    let Some(rig) = rig_with("file", CLAUDE_LIKE_HOOKS, HOOK_SCRIPT) else {
         return;
     };
+    drives_and_goes(&rig);
+}
+
+/// ADR-0118 decision 8: a confined agent is given its hooks file alone, read only, where the system can open one file below the node's
+/// folders (Linux); its hooks then report as an unconfined agent's do, at both confined levels.
+#[test]
+fn a_confined_agents_hooks_file_drives_its_reports_too() {
+    if !sh_on_path()
+        || !agora_platform::HOOK_COMMANDS_POSIX
+        || !agora_platform::NODE_FILE_GRANT_WHEN_CONFINED
+        || !agora_platform::sandbox_supported()
+    {
+        eprintln!("skipped: a confined agent gets no hooks file on this system");
+        return;
+    }
+    for level in ["worktree", "worktree-offline"] {
+        if level == "worktree-offline" && !agora_platform::offline_supported() {
+            continue;
+        }
+        let rig = confined_rig(level, level, CLAUDE_LIKE_HOOKS, HOOK_SCRIPT);
+        drives_and_goes(&rig);
+    }
+}
+
+const HOOK_SCRIPT: &str = "[[frame]]\ntext = \"Quiet screen\"\nhook = \"Notification\"\nmatcher = \"permission_prompt\"\ndelay_ms = 3000\n\
+    [[frame]]\ntext = \"Still quiet\"\nhook = \"UserPromptSubmit\"\ndelay_ms = 3000\n\
+    [[frame]]\ntext = \"Quiet again\"\nhook = \"Stop\"\ndelay_ms = 120000\n";
+
+/// The hooks file's reports set blocked, working and idle; the file is what the kind asked for and goes when the agent is stopped.
+fn drives_and_goes(rig: &Rig) {
     rig.wait_state("blocked");
     let files = find(&rig.home, "hooks/agent-1.json");
     assert_eq!(files.len(), 1, "{files:?}");

@@ -1,0 +1,1 @@
+- On Linux, a confined agent whose kind reports its state through hooks now gets its hooks file too, read only, instead of keeping to what its screen shows.

@@ -36,7 +36,18 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the user. This was so before the take-up kept the agent's mesh flags (2026-11-29); check it on Windows, and give the restart a new
   identity with a re-registered endpoint if it holds.
 
-- **ADR-0118: a confined agent's hooks file.** The node writes `<data>/hooks/<agent>.json` only for unconfined agents (step 4): the data folder is closed to confined agents (#1114) and decision 8 asks for the agent's private temporary folder or a folder of its own granted read-only. Settle that place per platform (Linux Landlock, macOS Seatbelt, Windows AppContainer/Low IL) and give confined agents their hooks; until then they keep to their screen (they still get the report token and may run `agora agent report` themselves).
+- **ADR-0118: a confined agent's hooks file on macOS and Windows.** On Linux a confined agent gets its hooks file read only (decision 8).
+  macOS: the Seatbelt profile closes the node's folders after every grant and `build_profile` leaves out a read that resolves below
+  them (only the generated Git config is reopened); reopen the exact file there after measuring it on a Mac, then set
+  `NODE_FILE_GRANT_WHEN_CONFINED`. Windows: no hooks file until decision 9's check of how the tool runs a command hook.
+- **Refuse write grants below the node's data folder** (agora-ac's review of the confined hooks file, T86): `first_protected_reachable`
+  refuses only a grant at or above a protected path, so an owner `sandbox.write` entry inside `<data>` (say `<data>/hooks`) passes and
+  would let a confined agent rewrite other agents' hooks files. Refuse write grants at or below the data folder while still allowing
+  read grants below it; it also closes part of the #1146 residual. Check first that no legitimate write grant lies there.
+- **Suspected, macOS: confined agents may not read the node's files they are given** (found while placing the hooks file, not measured):
+  `build_profile`'s `resolve` drops a read entry that resolves below a denied folder, and the node's home is denied. The shared
+  servers' file (`<data>/shared-items/agents/<agent>.json`), the shared skills folder and a directory agent's `.sessions` config would
+  then be unreadable to a confined agent on a Mac. Asked of the Mac session: one confined start with a shared server.
 - **ADR-0118 step 4/5 (**human**): Claude Code's and Codex's hooks.** The writer, `flag` and the end-to-end path are built and tested with the fake agent; the shipped Claude Code manifest gets `[hooks]` only after a check on a real version (decision 9: events, stdin shape, `permission_prompt` matcher, and how it runs a hook command on Windows, whose quoting is POSIX today; no hooks file is written on Windows until then,
 `agora_platform::HOOK_COMMANDS_POSIX`). Codex waits on its own check.
 - **Merged boards and the stored position** (review of the restored board's first sync, 2026-11-29): a board merged from an older hub's

@@ -1524,18 +1524,20 @@ impl Supervisor {
         self.hooks_root = Some(std::path::absolute(&root).unwrap_or(root));
     }
 
-    /// ADR-0118 step 4: the hooks file of a kind with `[hooks]`, written for this launch, and the arguments that name it; nothing when
-    /// reports are off, the agent has no mesh endpoint, the node has no folder for them, or agents are confined here: the file lives in
-    /// the node's data folder, which a confined agent is kept out of (decision 8), so a confined agent keeps to its screen until a
-    /// place of its own is settled.
+    /// ADR-0118 step 4: the hooks file of a kind with `[hooks]`, written for this launch, the arguments that name it, and what a
+    /// confined agent must read for it (the file, and the node's own program its commands run); nothing when reports are off, the
+    /// agent has no mesh endpoint, or the node has no folder for them. Decision 8: a confined agent is given the file alone, read only,
+    /// where the system can open one file below the node's folders ([`agora_platform::NODE_FILE_GRANT_WHEN_CONFINED`]: Linux);
+    /// elsewhere a confined agent keeps to its screen.
     fn hooks_for(
         &self,
         id: &AgentId,
         kind: &str,
         endpoint: Option<&agora_adapters::inject::Endpoint>,
-    ) -> Result<(Vec<String>, Option<PathBuf>), SupervisorError> {
+    ) -> Result<(Vec<String>, Vec<PathBuf>), SupervisorError> {
         let spec = self.kinds.get(kind).and_then(|k| k.manifest.hooks.as_ref());
-        let confined = self.sandbox.level != crate::sandbox::Level::Off
+        let confined = (self.sandbox.level != crate::sandbox::Level::Off
+            && !agora_platform::NODE_FILE_GRANT_WHEN_CONFINED)
             || !agora_platform::HOOK_COMMANDS_POSIX;
         let (Some(endpoint), Some(spec), Some(root), false, false) = (
             endpoint,
@@ -1544,21 +1546,28 @@ impl Supervisor {
             self.self_report_off,
             confined,
         ) else {
-            return Ok((Vec::new(), None));
+            return Ok((Vec::new(), Vec::new()));
         };
         let text = match spec.format.as_str() {
             "claude_settings_json" => {
                 agora_adapters::inject::claude_settings_json(spec, &endpoint.command)
             }
-            _ => return Ok((Vec::new(), None)),
+            _ => return Ok((Vec::new(), Vec::new())),
         };
         let file = root.join(format!("{}.json", id.as_str()));
         std::fs::create_dir_all(root).map_err(|e| SupervisorError::Spawn(e.to_string()))?;
         agora_platform::write_private(&file, text.as_bytes())
             .map_err(|e| SupervisorError::Spawn(e.to_string()))?;
+        // Written through a rename, so it is the file just written; checked again, since a confined agent's grant follows a link
+        // and must never open another agent's hooks file (agora-ac's review).
+        if !std::fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file()) {
+            return Err(SupervisorError::Spawn("hooks: not a plain file".into()));
+        }
         let args = agora_adapters::inject::hooks_args(spec, &file)
             .map_err(|e| SupervisorError::Spawn(format!("hooks: {e}")))?;
-        Ok((args, Some(file)))
+        // A confined agent reads the file and runs the node's program its commands name (also for a kind without `[mcp]`, whose
+        // launch grants that program nowhere else); never a write: the file holds commands its tool runs.
+        Ok((args, vec![file, endpoint.command.clone()]))
     }
 
     /// ADR-0118: the owner's `agents.self_report` policy (on unless the policy file says `off`). Applies to launches after it; a report
@@ -3042,7 +3051,7 @@ impl Supervisor {
         };
         let socket = endpoint.as_ref().map(|e| e.socket.clone());
         // ADR-0118 step 4: the hooks that report the agent's state, for a kind with `[hooks]`, with or without `[mcp]`.
-        let (hook_args, hook_file) = self.hooks_for(id, kind, endpoint.as_ref())?;
+        let (hook_args, hook_reads) = self.hooks_for(id, kind, endpoint.as_ref())?;
         let (Some(endpoint), Some(spec)) = (
             endpoint,
             self.kinds.get(kind).and_then(|k| k.manifest.mcp.clone()),
@@ -3068,7 +3077,7 @@ impl Supervisor {
                 }
             }
             argv.extend(hook_args);
-            read.extend(hook_file);
+            read.extend(hook_reads);
             return Ok(Extras {
                 socket,
                 argv,
@@ -3158,7 +3167,7 @@ impl Supervisor {
             }
         }
         argv.extend(hook_args);
-        read.extend(hook_file);
+        read.extend(hook_reads);
         Ok(Extras {
             read,
             argv,
