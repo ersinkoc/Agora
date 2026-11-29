@@ -41,7 +41,9 @@ try {
   const items = page.locator('[role=menu] [role=menuitemradio]');
   const openMenu = async button => { if (!(await page.locator('[role=menu]').count())) await button.click(); await page.locator('[role=menu]').waitFor(); };
   const closeMenu = () => page.keyboard.press('Escape');
-  const dialog = page.locator('[role=alertdialog]');
+  // A confirmation of the window's own. The attention dialog (`.attention-card`) that the machine's own request for the owner's approval
+  // may open is that request, not a confirmation of the window's, so it is left out.
+  const dialog = page.locator('[role=alertdialog]:not(.attention-card)');
   // The window may draw the screen again once more after it opens (the agent's settings arrive): type when the box keeps what is typed.
   const say = async text => {
     for (let i = 0; i < 5; i++) {

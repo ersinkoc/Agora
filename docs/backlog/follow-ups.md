@@ -211,12 +211,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `agora-node` + `agora` runs on WHITE (Windows, 2026-11-28, the M2.6 link version 3 branch, 6 jobs; 11.4 s against 7.8 s alone), then 3 of
   3 alone and passing in the next full run. Not looked into yet.
 
-- Two browser scripts that CI does not run are behind the window (found on WHITE 2026-11-29, the same on 8e3e436f, before the chat
-  restyle): `scripts/e2e-layout.mjs` waits for 4 tabs after starting four Shell agents, but the window now also opens the Fleet panel
-  as a tab of that pane (`tab-p1`, ADR-0129), so it times out at its first wait; its tab counts, drag and maximize steps need the Fleet
-  tab taken into account. `scripts/e2e-session-options.mjs` "choosing it opens no confirmation dialog of the window's own" counts every
-  `[role=alertdialog]`, and the attention dialog (AttentionLayer) now opens for the machine's request, so it fails although no dialog of
-  the window's own opens; it should leave the attention dialog out (or put it aside with Later first).
+- `scripts/e2e-layout.mjs` (not run by CI) is behind the window (found on WHITE 2026-11-29, the same on 8e3e436f): it waits for 4 tabs
+  after starting four Shell agents, but the window now also opens the Fleet panel as a tab of that pane (`tab-p1`, ADR-0129), so it
+  times out at its first wait; the 2 x 2 preset then holds the Fleet panel and three terminals, and every later step counts four
+  terminals. Which panes a preset fills when the Fleet panel is among the tabs is the layout's call; the script follows it.
 
 - `crates/agora-tui/tests/history_replay.rs:166` `a_fresh_pane_holds_the_replayed_history_and_a_resize_refeed_does_not_repeat_it`: once on
   CI macos (run 46143422617, ea6982e5, a web-only commit; 6e01c433's macos passed): after the resize to 60x7 the screen still lacked
