@@ -2683,11 +2683,20 @@ fn a_kept_card_whose_agent_stops_is_cancelled_once() {
     );
 }
 
-/// Fills the input of `agent`'s adapter (one that stopped reading): a large prompt the writer blocks on and enough small ones to fill
-/// its queue, each on a thread of its own. Returns once a call found the queue full (`given` false).
+/// Fills the input of `agent`'s adapter (one that stopped reading): a large prompt the writer blocks on, then small ones until a call
+/// finds the queue full (`given` false), each on a thread of its own. Small prompts keep coming until then, so a slow machine that
+/// starts the large prompt's thread late (its writes may then only block once small ones filled the pipe) still fills the queue
+/// (failed on Windows CI run 46287668971 with a fixed count of 80).
 fn fill_adapter_input(n: &Node, agent: &agora_core::AgentId) {
     let (tx, rx) = std::sync::mpsc::channel();
-    for i in 0..80 {
+    // Generous: a passing run returns as soon as one call finds the queue full.
+    let end = Instant::now() + Duration::from_secs(30);
+    for i in 0..1000 {
+        match rx.try_recv() {
+            Ok(true) => return,
+            _ if Instant::now() >= end => panic!("the adapter's input never filled"),
+            _ => {}
+        }
         let call = n
             .supervisor
             .lock()
@@ -2712,9 +2721,6 @@ fn fill_adapter_input(n: &Node, agent: &agora_core::AgentId) {
         });
         std::thread::sleep(Duration::from_millis(5));
     }
-    // Generous: a loaded runner (Windows CI, run 46287668971) took over 5 s to block on the 1 MiB write and fill the queue; a passing
-    // run returns as soon as one call finds it full.
-    let end = Instant::now() + Duration::from_secs(30);
     loop {
         let left = end.saturating_duration_since(Instant::now());
         match rx.recv_timeout(left) {
