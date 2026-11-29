@@ -153,6 +153,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- `agora-node` `doctor::tests::a_version_probe_that_does_not_end_is_killed_and_counts_as_not_working`: the script that answers at once
+  read `None` again on Ubuntu CI (run on 1b4e614d), now with the 10 s limit 634a3d8e gave it, so that commit's diagnosis (a slow `sh`
+  start against 500 ms) was wrong. What is left: `version_of` gives `None` when the spawn fails (only `ETXTBSY` is retried, for 1 s:
+  another test's fork can hold the just-written script open until it execs) or the script does not exit 0. Next time, make
+  `output_within` say which (a test-only probe of the spawn error) before changing anything.
+
 - `crates/agora-node/tests/supervisor.rs:703` `a_program_started_by_hand_in_a_plain_terminal_is_read_with_its_kinds_rules`: "the
   renamed program never finished" (its 20 s wait for "Done.") once on Ubuntu CI (run on 60ff6f5e, a web-test-only commit). Not looked
   into yet.
