@@ -69,8 +69,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (`.git` stripped case-sensitively).
 - **Title rules** (#1204): the stale title after a denied or escaped approval and after Esc mid-turn is not captured (**human**: real
   captures).
-- **`ask` to an agent on another machine** answers `mesh.recipient_unknown` (mesh-tools.md: `ask` stays node-local), although
-  `agents_list` shows that id; a code that says the target is on another machine would explain it (seen from mac, 2026-11-26).
 
 - **WrongStack agents have no mesh** (external, WrongStack 1.7.22, 2026-11-27): `wstack --mcp-config <file>` starts Agora's
   `agora mesh stdio` and completes `initialize` and `tools/list`, but WrongStack never adds the server's tools to its catalog

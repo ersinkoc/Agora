@@ -1,0 +1,1 @@
+- An agent's `ask` to an agent on another machine is refused at once with `mesh.recipient_remote` (questions are answered only on the asker's machine; send a message instead), instead of `mesh.recipient_unknown` for an id `agents_list` shows.

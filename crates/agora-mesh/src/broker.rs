@@ -159,6 +159,8 @@ pub enum MeshError {
     /// The caller is not registered (its id).
     UnknownAgent(String),
     RecipientUnknown(String),
+    /// `ask` names an agent on another node: questions stay on the asker's node (the address as resolved).
+    RecipientRemote(String),
     BodyTooLarge,
     TooManyRefs,
     RateLimited,
@@ -202,6 +204,9 @@ impl MeshError {
             }
             Self::RecipientUnknown(to) => {
                 Error::new(ErrorCode::MeshRecipientUnknown).with("to", to.as_str())
+            }
+            Self::RecipientRemote(to) => {
+                Error::new(ErrorCode::MeshRecipientRemote).with("to", to.as_str())
             }
             Self::BodyTooLarge => {
                 Error::new(ErrorCode::MeshBodyTooLarge).with("limit", limit(limits.max_body_bytes))
@@ -1141,7 +1146,12 @@ impl Mesh {
         if to.starts_with('#') {
             return Err(MeshError::RecipientUnknown(to.to_string()));
         }
-        self.caller(from)?;
+        let info = self.caller(from)?.clone();
+        // An `ask` is answered only on this node; one to an agent of another node would wait out its timeout for nothing.
+        let local = self.local_address(&info, to);
+        if split_address(local).is_some() && !self.agents.contains_key(&AgentId::new(local)) {
+            return Err(MeshError::RecipientRemote(local.to_string()));
+        }
         // Forget the caller's asks that ran out (unanswered or past the answered pickup window).
         self.asks
             .retain(|_, a| &a.from != from || a.deadline_ms > now_ms);
@@ -2304,6 +2314,40 @@ mod tests {
     }
 
     #[test]
+    fn an_ask_to_an_agent_of_another_node_is_refused_at_once_and_holds_no_slot() {
+        let mut m = mesh();
+        let e = m
+            .ask(&id("a"), "server/agent-9", "q?", None, 0)
+            .unwrap_err();
+        assert_eq!(e, MeshError::RecipientRemote("server/agent-9".into()));
+        let err = e.to_error(&Limits::default());
+        assert_eq!(err.code, ErrorCode::MeshRecipientRemote);
+        assert_eq!(err.code.as_str(), "mesh.recipient_remote");
+        // Nothing was posted and no open-ask slot is taken: the asker's own node is still asked as before.
+        assert!(m.outbox.is_empty());
+        for _ in 0..m.limits.max_open_asks {
+            m.ask(&id("a"), "b", "q?", None, 0).unwrap();
+        }
+        // This node's own name in front still means "here".
+        assert_eq!(
+            m.ask(&id("a"), "laptop/b", "q?", None, 0).unwrap_err(),
+            MeshError::TooManyOpenAsks
+        );
+        // An agent the node has registered under a full `<node>/<agent>` id (the hub's board) is not another node's.
+        m.register(agent("n2/x", "p", "laptop"));
+        assert!(m.ask(&id("b"), "n2/x", "q?", None, 0).is_ok());
+        // A channel is still unknown to `ask`, and an unregistered caller is still refused first.
+        assert_eq!(
+            m.ask(&id("a"), "#dev", "q?", None, 0).unwrap_err(),
+            MeshError::RecipientUnknown("#dev".into())
+        );
+        assert!(matches!(
+            m.ask(&id("ghost"), "server/agent-9", "q?", None, 0),
+            Err(MeshError::UnknownAgent(_))
+        ));
+    }
+
+    #[test]
     fn unknown_recipients_and_unregistered_callers_are_refused() {
         let mut m = mesh();
         let e = m
@@ -3331,10 +3375,11 @@ mod tests {
         fn asks_handoffs_and_odd_addresses_stay_refused() {
             let mut m = mesh();
             let a1 = AgentId::new("a1");
-            assert!(matches!(
+            // An `ask` says the agent is on another node (the follow-up seen from mac, 2026-11-26).
+            assert_eq!(
                 m.ask(&a1, "n2/b7", "q?", None, 1),
-                Err(MeshError::RecipientUnknown(_))
-            ));
+                Err(MeshError::RecipientRemote("n2/b7".into()))
+            );
             assert!(matches!(
                 m.handoff(&a1, "n2/b7", None, "s", &[], 1),
                 Err(MeshError::RecipientUnknown(_))
