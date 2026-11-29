@@ -156,6 +156,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- `apps/web/src/themes/sync.test.ts` "carries packs to another device, where nothing of them is applied until picked": failed once on
+  CI (run 46215902890 on 9a7d2a33, a TUI-only commit; line 348, device a still listed the pack after b forgot it and a read again),
+  5 of 5 locally. Its sibling with a frozen clock passes, so look at the order of b's forget write and a's refresh with a real clock.
+  The shared checkout has uncommitted work in `themes/sync.ts`: leave the fix to whoever owns that.
+
 - `hub_streams::a_negotiated_handoff_returns_one_receipt_and_rejects_a_different_run` (tests/hub_streams.rs:725, `handoffs_in(&n, ..) ==
   1`): 1 in 1 full `agora-node` run on blackview on 2026-11-29 (the shared checkout's eighth audit batch, which does not touch handoffs),
   3 of 3 alone; the count is read once, likely before a late write lands under load.
