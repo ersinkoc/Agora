@@ -13,10 +13,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   copies already did (ADR-0103's both-ends rule, applied to the hub's keys the way leases were). The maintainer may still narrow it:
   `HandoffCreated.summary` is shared-board task text, and a member otherwise sees no board (`TaskChanged` stays hidden).
 
-- `project_notice::prune` and `prune_hub` read the notices and delete the old ones in separate store calls, not one write
-  transaction (audit F238). The audit's transactional rewrite was made on the code from before personal notices (ADR-0130) and
-  would have dropped them from the hub-wide limit, so it was not carried over; redo it on the current `prune`/`prune_hub`.
-
 - A terminal agent taken up from the holder and later restarted (its process ended) runs with no confined identity: the take-up
   registers its mesh endpoint with none (the held process has none to match), and the restart keeps that. Where confinement is keyed
   on an identity (a Windows AppContainer), the restarted process would then start unconfined, and its endpoint admits any process of

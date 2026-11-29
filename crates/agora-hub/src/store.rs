@@ -731,6 +731,33 @@ impl SqliteStore {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Reads the settings under each of `prefixes` (no glob character in them) and deletes the keys `pick` names among them, in one
+    /// write transaction: what is counted is what is deleted from, with no write between (audit F238). Returns how many went.
+    pub(crate) fn prune_settings(
+        &self,
+        prefixes: &[&str],
+        pick: impl FnOnce(Vec<(String, Vec<u8>)>) -> Vec<String>,
+    ) -> Result<usize, StoreError> {
+        let mut conn = self.lock()?;
+        let tx = write_tx(&mut conn)?;
+        let mut rows = Vec::new();
+        {
+            let mut statement =
+                tx.prepare("SELECT key, value FROM settings WHERE key GLOB ?1 ORDER BY key")?;
+            for prefix in prefixes {
+                let found = statement
+                    .query_map([format!("{prefix}*")], |row| Ok((row.get(0)?, row.get(1)?)))?;
+                rows.extend(found.collect::<Result<Vec<(String, Vec<u8>)>, _>>()?);
+            }
+        }
+        let gone = pick(rows);
+        for key in &gone {
+            tx.execute("DELETE FROM settings WHERE key = ?1", [key])?;
+        }
+        tx.commit()?;
+        Ok(gone.len())
+    }
+
     pub(crate) fn handoff_settings(&self) -> Result<Vec<Vec<u8>>, StoreError> {
         let conn = self.lock()?;
         let mut stmt = conn

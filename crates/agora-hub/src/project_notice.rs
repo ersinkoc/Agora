@@ -152,47 +152,76 @@ fn of_project(store: &SqliteStore, project: &str) -> Result<Vec<v1::ProjectNotic
 }
 
 /// Removes what the limits and the expiry no longer keep: notices older than 30 days, then the oldest beyond 50 of `project`'s channel,
-/// then the oldest beyond 10,000 on the hub. Never touches the board.
+/// then the oldest beyond 10,000 on the hub. Never touches the board. Read and removed in one write transaction (audit F238).
 pub fn prune(store: &SqliteStore, project: &str, now_ms: u64) -> Result<(), StoreError> {
-    let mut mine = of_project(store, project)?;
-    mine.sort_by(|a, b| (b.created_ms, &b.notice_id).cmp(&(a.created_ms, &a.notice_id)));
-    for (i, n) in mine.iter().enumerate() {
-        if i >= PER_CHANNEL || now_ms.saturating_sub(n.created_ms) > KEEP_MS {
-            store.remove_setting(&notice_key(&n.project_id, &n.notice_id))?;
-        }
-    }
-    prune_hub(store)
+    let glob = notices_glob(project);
+    store.prune_settings(&[NOTICE_PREFIX, PERSONAL_PREFIX], |rows| {
+        let kept = Kept::of(rows);
+        let mine: Vec<&Kept> = kept
+            .iter()
+            .filter(|n| n.key.starts_with(&glob) && n.project.as_deref() == Some(project))
+            .collect();
+        gone(&kept, mine, PER_CHANNEL, now_ms)
+    })?;
+    Ok(())
 }
 
-/// The hub-wide limit, over channel and personal notices together (decision 4): the oldest beyond 10,000 go.
-fn prune_hub(store: &SqliteStore) -> Result<(), StoreError> {
-    let mut all: Vec<(u64, String, String)> = all_of(store, NOTICE_PREFIX)?
-        .into_iter()
-        .map(|n| {
-            (
-                n.created_ms,
-                n.notice_id.clone(),
-                notice_key(&n.project_id, &n.notice_id),
-            )
-        })
-        .collect();
-    all.extend(
-        store
-            .settings_with_prefix_keyed(PERSONAL_PREFIX)?
-            .into_iter()
-            .filter_map(|(k, b)| {
-                v1::PersonalNotice::decode(b.as_slice())
-                    .ok()
-                    .map(|n| (n.created_ms, n.notice_id, k))
-            }),
-    );
-    if all.len() > ON_HUB {
-        all.sort();
-        for (_, _, key) in &all[..all.len() - ON_HUB] {
-            store.remove_setting(key)?;
-        }
+/// A notice as the limits see it: its key, when it was made, its id, and its project (a channel notice; `None` for a personal one).
+struct Kept {
+    key: String,
+    created_ms: u64,
+    notice_id: String,
+    project: Option<String>,
+}
+
+impl Kept {
+    /// The channel and personal notices among `rows` (one that cannot be read is left alone).
+    fn of(rows: Vec<(String, Vec<u8>)>) -> Vec<Kept> {
+        rows.into_iter()
+            .filter_map(|(key, bytes)| {
+                if key.starts_with(NOTICE_PREFIX) {
+                    let n = v1::ProjectNotice::decode(bytes.as_slice()).ok()?;
+                    Some(Kept {
+                        key,
+                        created_ms: n.created_ms,
+                        notice_id: n.notice_id,
+                        project: Some(n.project_id),
+                    })
+                } else {
+                    let n = v1::PersonalNotice::decode(bytes.as_slice()).ok()?;
+                    Some(Kept {
+                        key,
+                        created_ms: n.created_ms,
+                        notice_id: n.notice_id,
+                        project: None,
+                    })
+                }
+            })
+            .collect()
     }
-    Ok(())
+}
+
+/// The keys to remove: of `own` (one channel's or one person's notices among `all`), those older than 30 days and the oldest beyond
+/// `most`; then, of everything left, the oldest beyond the hub-wide 10,000 (decision 4).
+fn gone(all: &[Kept], mut own: Vec<&Kept>, most: usize, now_ms: u64) -> Vec<String> {
+    own.sort_by(|a, b| (b.created_ms, &b.notice_id).cmp(&(a.created_ms, &a.notice_id)));
+    let mut gone: std::collections::BTreeSet<&str> = own
+        .iter()
+        .enumerate()
+        .filter(|(i, n)| *i >= most || now_ms.saturating_sub(n.created_ms) > KEEP_MS)
+        .map(|(_, n)| n.key.as_str())
+        .collect();
+    let mut left: Vec<(u64, &str, &str)> = all
+        .iter()
+        .filter(|n| !gone.contains(n.key.as_str()))
+        .map(|n| (n.created_ms, n.notice_id.as_str(), n.key.as_str()))
+        .collect();
+    if left.len() > ON_HUB {
+        left.sort();
+        let over = left.len() - ON_HUB;
+        gone.extend(left[..over].iter().map(|(_, _, key)| *key));
+    }
+    gone.into_iter().map(str::to_string).collect()
 }
 
 fn personal_glob(user: &str) -> String {
@@ -238,16 +267,19 @@ fn personal_of(
         .collect())
 }
 
-/// Removes `user`'s notices older than 30 days and the oldest beyond 50, then applies the hub-wide limit. Never touches the board.
+/// Removes `user`'s notices older than 30 days and the oldest beyond 50, then applies the hub-wide limit. Never touches the board. Read
+/// and removed in one write transaction (audit F238).
 pub fn personal_prune(store: &SqliteStore, user: &str, now_ms: u64) -> Result<(), StoreError> {
-    let mut mine = personal_of(store, user)?;
-    mine.sort_by(|a, b| (b.1.created_ms, &b.1.notice_id).cmp(&(a.1.created_ms, &a.1.notice_id)));
-    for (i, (key, n)) in mine.iter().enumerate() {
-        if i >= PER_RECIPIENT || now_ms.saturating_sub(n.created_ms) > KEEP_MS {
-            store.remove_setting(key)?;
-        }
-    }
-    prune_hub(store)
+    let glob = personal_glob(user);
+    store.prune_settings(&[NOTICE_PREFIX, PERSONAL_PREFIX], |rows| {
+        let kept = Kept::of(rows);
+        let mine: Vec<&Kept> = kept
+            .iter()
+            .filter(|n| n.project.is_none() && n.key.starts_with(&glob))
+            .collect();
+        gone(&kept, mine, PER_RECIPIENT, now_ms)
+    })?;
+    Ok(())
 }
 
 /// One page of `user`'s own notices, oldest first after the cursor, at most `limit` (1 to 50), and whether more follow; a notice of a
@@ -308,6 +340,43 @@ pub fn page(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// Audit F238: the limits pick from one reading, a channel's (or a person's) own first, then the hub-wide one over channel and
+    /// personal notices together, oldest first.
+    #[test]
+    fn the_limits_take_a_channels_expired_and_extra_then_the_hubs_oldest() {
+        let kept = |key: String, created_ms: u64, project: Option<&str>| Kept {
+            notice_id: key.clone(),
+            key,
+            created_ms,
+            project: project.map(str::to_string),
+        };
+        let now = KEEP_MS + 1_000_000;
+        let mut all: Vec<Kept> = (0..ON_HUB as u64)
+            .map(|i| kept(format!("personal.{i:05}"), now - 900_000 + i, None))
+            .collect();
+        all.push(kept("channel.old".into(), 1, Some("p")));
+        for i in 0..(PER_CHANNEL as u64 + 2) {
+            all.push(kept(
+                format!("channel.{i:03}"),
+                now - 500_000 + i,
+                Some("p"),
+            ));
+        }
+        let own: Vec<&Kept> = all.iter().filter(|n| n.project.is_some()).collect();
+        let mut out = gone(&all, own, PER_CHANNEL, now);
+        out.sort();
+        // The channel: the expired one and its two oldest beyond 50. Then the hub: 10,000 + 50 left, so its 50 oldest (personal) go.
+        assert!(out.contains(&"channel.old".to_string()));
+        assert!(
+            out.contains(&"channel.000".to_string()) && out.contains(&"channel.001".to_string())
+        );
+        assert!(!out.contains(&"channel.002".to_string()));
+        let personal: Vec<&String> = out.iter().filter(|k| k.starts_with("personal.")).collect();
+        assert_eq!(personal.len(), PER_CHANNEL);
+        assert_eq!(personal[0], "personal.00000");
+        assert_eq!(out.len(), 3 + PER_CHANNEL);
+    }
 
     fn store(name: &str) -> (SqliteStore, std::path::PathBuf) {
         let path =
