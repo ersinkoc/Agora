@@ -46,12 +46,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (checked on 2.1.332 on macOS, [the note](../reviews/2026-11-30-claude-code-hooks-macos.md), with decision 9's amendment:
   `PermissionRequest` says blocked too). On Windows no hooks file is written until a check of how Claude Code runs a hook command
   there (its quoting is POSIX today, `agora_platform::HOOK_COMMANDS_POSIX`). Codex waits on its own check.
-- **Merged boards and the stored position** (review of the restored board's first sync, 2026-11-29): a board merged from an older hub's
-  per-spelling boards (ADR-0115) is checked from the earliest part's stored position (never the unsafe way), so a lease from a part
-  stored at a later position, held by a run that began between the two, is taken for a new run and given back (a false positive;
-  older hubs rarely stored a position, and a merge happens once). A part with no position is judged by the earliest positioned part:
-  if it was really stored earlier still, a run that began in between could inherit its work (an upgrade window only). A position per
-  lease would settle both.
 - **Agent names beyond the person's windows (decision).** ADR-0140 keeps a name given from the agent list the same on the person's
   devices (the `agent_names` settings value, opaque to the hub). Showing it in the terminal client and to other agents would need the
   hub to keep names as data it reads, which ADR-0140 left out.

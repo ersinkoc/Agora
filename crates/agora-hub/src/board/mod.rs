@@ -170,7 +170,35 @@ struct Joins {
 }
 
 /// A project's board at one moment (see [`Boards::checkpoint`]).
-pub struct Checkpoint(Option<Mesh>, BTreeMap<String, u64>, Option<u64>);
+pub struct Checkpoint(Option<Mesh>, BTreeMap<String, u64>, Option<Loaded>);
+
+/// A board restored from the store and not synced since: the hub position it was stored through, and for a board merged from parts
+/// stored at different positions, each holder's own part's position (follow-ups, "Merged boards and the stored position"). A holder
+/// not listed is judged by `through`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Loaded {
+    through: u64,
+    holders: BTreeMap<String, u64>,
+}
+
+impl Loaded {
+    /// The position `holder`'s registrations stand for.
+    fn of(&self, holder: &str) -> u64 {
+        self.holders.get(holder).copied().unwrap_or(self.through)
+    }
+}
+
+/// The per-holder positions a stored board carries (`positions`, written by a merge), each a whole number.
+fn positions_of(v: &Value) -> BTreeMap<String, u64> {
+    v["positions"]
+        .as_object()
+        .map(|m| {
+            m.iter()
+                .filter_map(|(k, pos)| Some((k.clone(), pos.as_u64()?)))
+                .collect()
+        })
+        .unwrap_or_default()
+}
 
 // Reuse the metadata's protobuf encoding inside the board's JSON snapshot.
 fn review_json(report: &ReviewReport) -> Value {
@@ -200,10 +228,10 @@ pub struct Boards {
     /// The run each agent was on each project's board as (the view's `run_since`, by project and hub-wide id): another run that
     /// took the agent's id is a new agent there, never the old one's heir. Taken after `by_project`, never before it.
     runs: Mutex<BTreeMap<(String, String), u64>>,
-    /// Boards restored from the store and not synced since: the hub position each was stored through. Their agents were registered
-    /// (as lease holders) with no run, so the first `sync` takes one whose run began after that position for a new run, never the
-    /// old one's. Taken after `runs`, never before it.
-    loaded: Mutex<BTreeMap<String, u64>>,
+    /// Boards restored from the store and not synced since: the hub position each was stored through (each holder's own, for a merged
+    /// board). Their agents were registered (as lease holders) with no run, so the first `sync` takes one whose run began after that
+    /// position for a new run, never the old one's. Taken after `runs`, never before it.
+    loaded: Mutex<BTreeMap<String, Loaded>>,
 }
 
 pub(crate) fn tool_error(code: ErrorCode, key: &str, value: &str) -> Value {
@@ -247,7 +275,9 @@ impl Boards {
             let seen = runs.insert((project.to_string(), key.to_string()), a.run_since);
             let another_run = match seen {
                 Some(run) => run != a.run_since,
-                None => through.is_some_and(|pos| a.run_since > pos),
+                None => through
+                    .as_ref()
+                    .is_some_and(|l| a.run_since > l.of(key.as_str())),
             };
             if another_run && mesh.agent_ids().contains(&id) {
                 mesh.unregister(&id, now_ms);
@@ -405,7 +435,7 @@ impl Boards {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(project)
-            .copied();
+            .cloned();
         Checkpoint(g.get(project).cloned(), runs, loaded)
     }
 
@@ -430,7 +460,7 @@ impl Boards {
         );
         let mut loaded = self.loaded.lock().unwrap_or_else(|e| e.into_inner());
         match saved.2 {
-            Some(pos) => loaded.insert(project.to_string(), pos),
+            Some(l) => loaded.insert(project.to_string(), l),
             None => loaded.remove(project),
         };
     }
@@ -633,14 +663,23 @@ impl Boards {
         use agora_mesh::broker::TaskStatus;
         let g = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
         let mesh = g.get(project)?;
-        // Not synced since it was restored: its registrations still date from the position it was stored through, and a later one
-        // written now would let a run begun in between pass for the old one at the next restore.
-        let through = self
+        // Not synced since it was restored: its registrations still date from the position it was stored through (each holder's
+        // own, for a merged board), and a later one written now would let a run begun in between pass for the old one at the next
+        // restore.
+        let loaded = self
             .loaded
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(project)
-            .map_or(through, |pos| through.min(*pos));
+            .cloned();
+        let positions: Option<BTreeMap<String, u64>> =
+            loaded.as_ref().filter(|l| !l.holders.is_empty()).map(|l| {
+                l.holders
+                    .iter()
+                    .map(|(h, pos)| (h.clone(), through.min(*pos)))
+                    .collect()
+            });
+        let through = loaded.map_or(through, |l| through.min(l.through));
         let (next, tasks) = mesh.export_tasks();
         let leases: Vec<Value> = mesh
             .export_leases(project, now_ms)
@@ -662,11 +701,12 @@ impl Boards {
                 })
             })
             .collect();
-        Some(
-            json!({"next": next, "tasks": tasks, "leases": leases, "through": through})
-                .to_string()
-                .into_bytes(),
-        )
+        let mut stored =
+            json!({"next": next, "tasks": tasks, "leases": leases, "through": through});
+        if let Some(positions) = positions {
+            stored["positions"] = json!(positions);
+        }
+        Some(stored.to_string().into_bytes())
     }
 
     /// ADR-0115: one stored board from several of one project's boards (an older hub kept one per spelling of a
@@ -859,19 +899,50 @@ impl Boards {
                 json!({"board": "lease_conflict", "path": path, "other": holder}),
             ));
         }
-        // Each part was stored through its own position, and the merged board keeps one: the earliest, so a run that began after any
-        // part was stored is never taken for the run that held that part's work (a later one could let it inherit). A part with no
-        // position (0, or none) does not turn the check off for the others. The cost: a run that began between two parts' positions
-        // gives back a later part's work it did hold, as when it ends.
+        // Each part was stored through its own position. The merged board keeps the earliest as `through` (an older hub reads only that,
+        // the safe way: a run that began after any part was stored never inherits), and each holder's own part's position in
+        // `positions` (follow-ups, "Merged boards and the stored position"): a holder is judged by the part that held its work, so a run
+        // that began between two parts' positions keeps a later part's work it did hold. A holder in a part with no position (an older
+        // hub) is given 0, never another part's position, which could be later than its own: its run is taken for a new one and gives
+        // the work back, as when it ends. A holder in several parts takes the earliest. With no positioned part at all nothing changes.
         let through = boards
             .iter()
             .filter_map(|b| b["through"].as_u64())
             .filter(|pos| *pos != 0)
             .min();
+        let mut positions = BTreeMap::<String, u64>::new();
+        if through.is_some() {
+            for b in &boards {
+                let pos = b["through"].as_u64().unwrap_or(0);
+                // A part merged before (its own `positions`) keeps each of its holders' own; anyone else in it, the part's.
+                let own = positions_of(b);
+                let mut holders = BTreeSet::<String>::new();
+                for l in b["leases"].as_array().into_iter().flatten() {
+                    if let Some(h) = l["holder"].as_str() {
+                        holders.insert(h.to_string());
+                    }
+                }
+                for t in tasks_of(b) {
+                    if let Some(o) = t["owner"].as_str() {
+                        holders.insert(o.to_string());
+                    }
+                }
+                for h in holders {
+                    let mine = own.get(&h).copied().unwrap_or(pos);
+                    positions
+                        .entry(h)
+                        .and_modify(|p| *p = (*p).min(mine))
+                        .or_insert(mine);
+                }
+            }
+        }
+        let mut stored =
+            json!({"next": next, "tasks": tasks, "leases": leases, "through": through});
+        if !positions.is_empty() {
+            stored["positions"] = json!(positions);
+        }
         Merged {
-            bytes: json!({"next": next, "tasks": tasks, "leases": leases, "through": through})
-                .to_string()
-                .into_bytes(),
+            bytes: stored.to_string().into_bytes(),
             notices,
             restated,
             linked,
@@ -1225,6 +1296,11 @@ impl Boards {
         // Apply any startup the snapshot predates, including events the hub saved before a crash.
         // For snapshots written by an older hub, use the restarts this hub saw while the board was unloaded.
         let through = v["through"].as_u64().filter(|pos| *pos != 0);
+        // A merged board's holders each stand for their own part's position (`positions`); the rest for `through`.
+        let loaded_now = through.map(|through| Loaded {
+            through,
+            holders: positions_of(&v),
+        });
         let dead: BTreeSet<AgentId> = tasks
             .iter()
             .filter_map(|t| t.owner.clone())
@@ -1232,8 +1308,10 @@ impl Boards {
             .filter(|id| {
                 id.as_str()
                     .split_once('/')
-                    .is_some_and(|(node, _)| match through {
-                        Some(pos) => node_starts.get(node).is_some_and(|start| *start > pos),
+                    .is_some_and(|(node, _)| match &loaded_now {
+                        Some(l) => node_starts
+                            .get(node)
+                            .is_some_and(|start| *start > l.of(id.as_str())),
                         None => restarted.contains(node),
                     })
             })
@@ -1245,8 +1323,8 @@ impl Boards {
         let mut runs = self.runs.lock().unwrap_or_else(|e| e.into_inner());
         runs.retain(|(p, _), _| p != project);
         let mut loaded = self.loaded.lock().unwrap_or_else(|e| e.into_inner());
-        match through {
-            Some(pos) => loaded.insert(project.to_string(), pos),
+        match loaded_now {
+            Some(l) => loaded.insert(project.to_string(), l),
             None => loaded.remove(project),
         };
     }

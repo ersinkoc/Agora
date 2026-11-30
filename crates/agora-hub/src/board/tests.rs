@@ -1335,6 +1335,95 @@ mod board_tests {
         );
     }
 
+    /// Follow-ups, "Merged boards and the stored position": each holder is checked from the position of the part that held its work,
+    /// not from the earliest part's. A run that began after another part was stored, but before its own part was, keeps its lease (the
+    /// false positive the earliest position gave).
+    #[test]
+    fn a_merged_board_checks_each_holder_from_its_own_parts_position() {
+        let lease = json!({"paths": ["README.md"], "ttl_s": 600});
+        let mut v = view(&["alpha", "beta"]);
+        let held = Boards::new();
+        assert_eq!(
+            code(&run(&held, &v, "alpha", "lease_acquire", lease.clone(), 2)),
+            ""
+        );
+        let lease_part = held.snapshot_through("p", 3, 20).unwrap();
+        let other = Boards::new();
+        run(
+            &other,
+            &v,
+            "beta",
+            "task_create",
+            json!({"title": "t", "detail": "d", "depends_on": []}),
+            2,
+        );
+        let early_part = other.snapshot_through("p", 3, 10).unwrap();
+        // Begun after the early part was stored, before the lease's own part was: the run that held the lease.
+        v.agents.get_mut("alpha/a").unwrap().run_since = 15;
+        for parts in [
+            [early_part.clone(), lease_part.clone()],
+            [lease_part.clone(), early_part.clone()],
+        ] {
+            let b = Boards::new();
+            let m = b.merge_snapshots(&parts, 3, |_| true);
+            b.load("p", &m.bytes, 3);
+            assert_eq!(
+                code(&run(&b, &v, "beta", "lease_acquire", lease.clone(), 4)),
+                "lease.held"
+            );
+        }
+        // Stored again before its first sync (a store at a later position): each holder keeps its own part's position, never the later
+        // one, and the next restore judges the same way.
+        let b = Boards::new();
+        let m = b.merge_snapshots(&[early_part, lease_part], 3, |_| true);
+        b.load("p", &m.bytes, 3);
+        let again = b.snapshot_through("p", 3, 1000).unwrap();
+        let stored: Value = serde_json::from_slice(&again).unwrap();
+        assert_eq!(stored["through"], 10);
+        assert_eq!(stored["positions"]["alpha/a"], 20);
+        let b = Boards::new();
+        b.load("p", &again, 3);
+        assert_eq!(
+            code(&run(&b, &v, "beta", "lease_acquire", lease.clone(), 4)),
+            "lease.held"
+        );
+        // A run begun after its own part was stored is a new run all the same.
+        v.agents.get_mut("alpha/a").unwrap().run_since = 25;
+        let b = Boards::new();
+        b.load("p", &again, 3);
+        assert_eq!(code(&run(&b, &v, "beta", "lease_acquire", lease, 4)), "");
+    }
+
+    /// The other half: a holder whose part has no position (an older hub) is never judged by another part's position, which could be
+    /// later than its own: a run that may have begun after its part was stored inherits nothing (it gives the work back, as when it
+    /// ends; the safe way, since the part's own time is not known).
+    #[test]
+    fn a_merged_board_never_lends_a_position_to_a_part_without_one() {
+        let lease = json!({"paths": ["README.md"], "ttl_s": 600});
+        let mut v = view(&["alpha", "beta"]);
+        let held = Boards::new();
+        assert_eq!(
+            code(&run(&held, &v, "alpha", "lease_acquire", lease.clone(), 2)),
+            ""
+        );
+        let unpositioned_lease = held.snapshot("p", 3).unwrap();
+        let other = Boards::new();
+        run(
+            &other,
+            &v,
+            "beta",
+            "task_create",
+            json!({"title": "t", "detail": "d", "depends_on": []}),
+            2,
+        );
+        let positioned = other.snapshot_through("p", 3, 20).unwrap();
+        v.agents.get_mut("alpha/a").unwrap().run_since = 15;
+        let b = Boards::new();
+        let m = b.merge_snapshots(&[positioned, unpositioned_lease], 3, |_| true);
+        b.load("p", &m.bytes, 3);
+        assert_eq!(code(&run(&b, &v, "beta", "lease_acquire", lease, 4)), "");
+    }
+
     /// Review of the board's run tracking (2026-11-29): a board restored after a hub restart registers its lease holders with no run.
     /// At its first sync, a holder whose run began after the stored position is a new run that took the id: the old run's lease and
     /// claim go; one whose run began before it keeps them.
