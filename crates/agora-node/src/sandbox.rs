@@ -294,6 +294,54 @@ const SYSTEM_READ: &[&str] = &[
     "/var",
 ];
 
+/// [`SYSTEM_READ`] where one of them holds, by where it really is, a place an agent must not read (`avoid`: the person's home folder
+/// and the node's closed paths): Fedora Atomic links `/home` to `/var/home`, so `/var` holds them, and Landlock cannot grant a folder
+/// "but" a part of it. Such a folder is granted as its entries instead, all but the one on the way there, down to it; an entry that is
+/// a link leading there, or a folder that cannot be listed, is left out (never wider). Every other one is granted whole, as before.
+fn system_reads(avoid: &[PathBuf]) -> Vec<PathBuf> {
+    let avoid: Vec<PathBuf> = avoid.iter().map(|p| canonical(p)).collect();
+    let mut out = Vec::new();
+    for s in SYSTEM_READ {
+        split_read(Path::new(s), &avoid, 0, &mut out);
+    }
+    out
+}
+
+/// What [`system_reads`] keeps out: the person's home folder and the folder of homes it is in (other people's homes, never granted on
+/// a usual layout where `/home` is no system folder; not when that is `/`), and the node's own paths.
+fn avoid_paths(home: Option<PathBuf>, node: impl Iterator<Item = PathBuf>) -> Vec<PathBuf> {
+    let homes = home.as_ref().map(|h| canonical(h)).and_then(|h| {
+        h.parent()
+            .filter(|p| p.parent().is_some())
+            .map(Path::to_path_buf)
+    });
+    home.into_iter().chain(homes).chain(node).collect()
+}
+
+/// See [`system_reads`]: `p` whole, or its entries but the way to `avoid`.
+fn split_read(p: &Path, avoid: &[PathBuf], depth: usize, out: &mut Vec<PathBuf>) {
+    let real = canonical(p);
+    // At or below a place to avoid (also through a link from elsewhere, `/var/x -> ~/notes`): left out (agora-ac's review).
+    if avoid.iter().any(|a| real.starts_with(a)) {
+        return;
+    }
+    if !avoid.iter().any(|a| a.starts_with(&real)) {
+        out.push(p.to_path_buf());
+        return;
+    }
+    // A link on the way to one (a link could lead back up), and anything past a depth no real path has: left out.
+    let link = std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink());
+    if link || depth >= 64 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(p) else {
+        return;
+    };
+    for e in entries.flatten() {
+        split_read(&e.path(), avoid, depth + 1, out);
+    }
+}
+
 /// A path from a manifest or from the node's `policy`: absolute, or `~/` (`~\` too) below the home folder. Anything else (relative
 /// paths, `..`) is ignored, never guessed at.
 pub fn expand(p: &str) -> Option<PathBuf> {
@@ -574,7 +622,20 @@ impl SandboxPolicy {
         worktree: &Path,
         program: &str,
     ) -> agora_platform::Sandbox {
-        let mut read: Vec<PathBuf> = SYSTEM_READ.iter().map(PathBuf::from).collect();
+        // Where only a refusal keeps the node's paths closed (Linux), the system folders never hold them or the person's home.
+        let mut read: Vec<PathBuf> = if agora_platform::PROTECTED_PATHS_BY_REFUSAL {
+            let avoid = avoid_paths(
+                crate::usage_files::home_dir(),
+                self.protect
+                    .iter()
+                    .chain(self.data_dir.iter())
+                    .chain(self.control_token.iter())
+                    .cloned(),
+            );
+            system_reads(&avoid)
+        } else {
+            SYSTEM_READ.iter().map(PathBuf::from).collect()
+        };
         // The agent's own program folder, when it is named by path (never a filesystem root).
         if program.contains(['/', std::path::MAIN_SEPARATOR]) {
             if let Some(dir) = Path::new(program).parent() {
@@ -1002,6 +1063,62 @@ mod tests {
         assert_eq!(d.level_for("p", "codex"), Worktree);
         assert_eq!(d.for_agent("p", "codex").level, Worktree);
         assert!(d.any_confined());
+    }
+
+    /// #1146 residual (Fedora Atomic, `/home -> /var/home`): a system folder that holds the person's home or a node path is granted as
+    /// its entries but the way there; a link on the way is left out; one that holds neither is granted whole.
+    #[test]
+    fn a_system_folder_holding_the_home_is_granted_without_it() {
+        if !agora_platform::PROTECTED_PATHS_BY_REFUSAL {
+            return;
+        }
+        let base = std::env::temp_dir().join(format!("agora-sysread-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for d in [
+            "var/lib",
+            "var/log",
+            "var/home/u/.agora",
+            "var/home/u/notes",
+            "var/home/other",
+            "usr/bin",
+        ] {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+        }
+        let base = std::fs::canonicalize(&base).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(base.join("var/home"), base.join("home")).unwrap();
+            std::os::unix::fs::symlink(base.join("var"), base.join("var/up")).unwrap();
+            // A link from elsewhere into the home (agora-ac's review).
+            std::os::unix::fs::symlink(base.join("var/home/u/notes"), base.join("var/x")).unwrap();
+        }
+        // The home and the node's folder as the node spells them, through the link.
+        let avoid: Vec<PathBuf> = avoid_paths(
+            Some(base.join("home/u")),
+            std::iter::once(base.join("home/u/.agora")),
+        )
+        .iter()
+        .map(|p| canonical(p))
+        .collect();
+        assert!(
+            avoid.contains(&base.join("var/home")),
+            "the folder of homes: {avoid:?}"
+        );
+        let mut out = Vec::new();
+        split_read(&base.join("var"), &avoid, 0, &mut out);
+        split_read(&base.join("usr"), &avoid, 0, &mut out);
+        out.sort();
+        let mut want = vec![base.join("usr"), base.join("var/lib"), base.join("var/log")];
+        want.sort();
+        assert_eq!(
+            out, want,
+            "the homes, the node folder, a link into the home and the link back up are left out"
+        );
+        // Without the folder of homes, another person's home is the one entry kept there.
+        let mut out = Vec::new();
+        split_read(&base.join("var"), &avoid[..1], 0, &mut out);
+        assert!(out.contains(&base.join("var/home/other")) && !out.contains(&base.join("var/x")));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

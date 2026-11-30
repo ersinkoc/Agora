@@ -56,9 +56,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   before a line raised its level stays as it was launched until its next launch (a running process cannot be confined later); the
   window shows its confinement as launched, not "restart to apply" yet.
 - **Durable node handoff writes**: the node writes, syncs and prunes records while it holds the broker mutex. Measure worst-case contention before moving I/O out of the lock.
-- **Confinement on Linux, residual of #1146:** where `/home` links
-  into `/var` (Fedora Atomic), the default `/var` read grant holds the node's folder and every confined start is refused (needs a design:
-  leave the home folder out of that grant).
 - **Fleet answer** (F182x, suspected, narrowed): two clones differing only in case on one older node get commands in the latest
   clone's spelling. (An offline machine's last `agents_running` beside no listed agents is the spec, now said in mesh-tools.md; a
   `Repo.GIT` remote folds on the case-insensitive hosts, ADR-0115, and stays exact elsewhere by design.)
