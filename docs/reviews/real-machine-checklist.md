@@ -405,7 +405,7 @@ not built: nothing to check.
   continue its own session. Start it again instead." and, with `--again`, starts it again in its folder. (A plain `rm-acp` is also
   offered `resume`: any ACP agent that reported a session is; without `--load-session` it comes back without its conversation, as
   in RM-20.)
-- **Evidence so far:** none recorded.
+- **Evidence so far:** [macOS 2026-11-30](2026-11-30-real-machine-macos.md): pass.
 
 ### RM-21 An agent starts helpers, with the user's signed approval
 - **OS:** Linux, macOS, Windows.
@@ -457,14 +457,16 @@ not built: nothing to check.
 - **Builds:** needs Agora 0.3.35 or newer (or a build of `main` with #1007 and #1012); on 0.3.33, record as **skip** ("not in 0.3.33").
 - **Do:** S1, S2 (the fake agent from 0.3.35 or later: `ask-kinds`), S4. Start `rm-acp` and send `ask-kinds allow_always,allow_once`
   (the plain `ask` prompt offers no "always" option). On the card, choose "Allow always". Send the same prompt again and answer it in
-  `agora tui`: in the agent's tab or chat, Alt+A opens the request box, and `A` there allows it always. **Needs a person:** the same
+  `agora tui`: in the agent's tab or chat, Alt+A opens the request box, and `A` there allows it always. The terminal client is a
+  device of its own: if it says "This device is not trusted by that machine yet", trust it as in S4 (`agora node trust --from-hub`,
+  comparing the fingerprint it shows) and answer again. **Needs a person:** the same
   with an agent that remembers the answer (see "Which entries a platform session can run alone"), then a second matching request.
 - **See:** the card shows "Allow always" beside Allow and Deny, with the note that the agent remembers this answer and decides what it
   covers and how long it keeps it; the request box's line says "A allows it always (the agent remembers it)"; after each answer the
   agent replies `selected:allow_always`, and its row shows "Asks less" (`[asks less]` in the terminal client) until it ends or starts
   again. The fake agent asks again on every prompt, by design. With an agent that remembers the answer (needs a person), a later
   matching request goes ahead without a card.
-- **Evidence so far:** none recorded.
+- **Evidence so far:** [macOS 2026-11-30](2026-11-30-real-machine-macos.md): pass (the fake-agent part).
 
 ### RM-25 Trusting your devices in one step
 - **OS:** Linux, macOS, Windows.
@@ -510,7 +512,8 @@ not built: nothing to check.
 - **OS:** Linux, macOS, Windows (ADR-0103).
 - **Builds:** needs Agora 0.3.36 or newer (or a build of `main` with ADR-0103); on 0.3.33, record as **skip** ("not in 0.3.33").
 - **Do:** S1, S2, S5. Start two Shells in `$RM/proj` (a `#channel` message goes to the project's other running agents, so it needs
-  a second one). Open "Team chat" (it only shows what agents write; the window cannot send there). With S5 as the first Shell, call
+  a second one). Open "Team chat" (the speech-bubble button in the right-hand rail; it only shows what agents write, the window
+  cannot send there; it stays open across a reload, and clicking its button again closes it). With S5 as the first Shell, call
   `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"send_message","arguments":{"to":"#rm","body":"RM-63 hello"}}}`.
   Then: (1) reload the window; (2) open a second browser tab on the same hub; (3) with the first tab still open, restart the hub:
   `agora down`, then start again with `agora` (the run's `AGORA_HOME`; on Linux and macOS the Shells keep running with their
@@ -519,7 +522,7 @@ not built: nothing to check.
 - **See:** before the reload, Team chat shows `RM-63 hello` from the first Shell to `#rm` (on one machine the node delivers it
   without the `[#rm] ` prefix a shared project's copies get); after the reload, in the new tab and in the first tab once it has
   reconnected, the message is there at once, with no new message sent (a window gets at most the newest 50 messages and 256 KiB across every project it can see).
-- **Evidence so far:** none recorded.
+- **Evidence so far:** [macOS 2026-11-30](2026-11-30-real-machine-macos.md): pass.
 
 ### RM-29 Shared project board (tasks, leases)
 - **OS:** Linux, macOS, Windows.
@@ -749,9 +752,10 @@ not built (the window says how many files are not shown): nothing to check.
      terminal. Ctrl-C, then `printf '\033[?1049l\033[0 q'` (PowerShell: `[Console]::Write("$e[?1049l$e[0 q")`) to go back.
 - **See:** 1: each late window scrolls back to the earlier lines (up to its history setting; 2000 lines in the terminal client),
   not only the last screen. 2: a click shows a mouse report (`^[[M` and three more characters; in PowerShell `27 91
-  77 …`), so clicks reach the program, and the cursor is a bar. 3: the wheel shows arrow keys (`^[[A` / `^[[B`, three a notch in
+  77 …`), so clicks reach the program, and in the window the cursor is a bar (the terminal client draws its own cursor and
+  ignores the program's shape, `docs/ux/terminal-fidelity.md` item 4). 3: the wheel shows arrow keys (`^[[A` / `^[[B`, three a notch in
   the terminal client), not history recall and not mouse reports.
-- **Evidence so far:** none recorded.
+- **Evidence so far:** [macOS 2026-11-30](2026-11-30-real-machine-macos.md): pass (the cursor shape in the window; the terminal client draws its own).
 
 ### RM-53 A shared terminal takes the smallest window's size
 - **OS:** Linux, macOS, Windows.
@@ -810,14 +814,15 @@ not built (the window says how many files are not shown): nothing to check.
   ("not in <version>").
 - **Do:** S1, S2. Make four things to look at: a request (`rm-chat`, prompt `ask`); a failed agent (a second `rm-chat`, sent
   `crash` after each restart until it shows "Ended with an error", as in RM-13); an agent that acts without asking (Start an agent,
-  Which agent: `rm-probe`, How it acts: "Don't ask", then "Start without asking"); and a confirm that destroys something (Close agent
-  on any agent, then leave it with "Keep it running"). Look at each in all six built-in themes: Settings > Appearance > "Edit
+  Which agent: `rm-probe`, How it acts: "Don't ask", then "Start without asking" in the dialog, then Start); and a confirm that
+  destroys something (Close agent on any agent, for example "Close agent: <agent>" in the command search, then leave it with "Keep
+  it running"). Look at each in all six built-in themes: Settings > Appearance > "Edit
   theme", then under "Dark theme" Dark, High contrast, Large text and Slate, and under "Light theme" Light and Sand (with "Colour
   scheme" set to the matching Dark or Light).
 - **See:** in every theme amber appears only for "Needs you" (the card, its count) and the quota warning sign; the `rm-probe` agent
   carries a red lightning bolt named "Runs without asking" (its tooltip); the failed agent and Close agent's button are red;
   change counts, offline machines and versions are neutral tags; all text stays readable.
-- **Evidence so far:** none recorded.
+- **Evidence so far:** [macOS 2026-11-30](2026-11-30-real-machine-macos.md): pass.
 
 ### RM-59 Terminal client (TUI)
 - **OS:** Linux, macOS, Windows (Windows Terminal).
