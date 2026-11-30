@@ -5,12 +5,14 @@ import { StateBadge } from '../components/StateBadge';
 import { t } from '../i18n';
 import type { PanelState } from '../layout/panels';
 import { visible } from '../net/hidden';
-import { officeActivity, officePlan, taskColumns, type OfficeSelection } from './model';
+import { officeActivity, officePlan, taskColumns, type OfficeActivity, type OfficeSelection } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, officeKey, type WalkTarget } from './scene';
 import { officePlaces } from './directory';
 import { PlaceSearch } from './PlaceSearch';
 import { Traffic } from './Traffic';
 import { WalkHud } from './WalkHud';
+import { CampusOverview } from './CampusOverview';
+import { campusOverview, campusProjects } from './overview';
 import type { RecallCue } from './recall';
 import './office.css';
 
@@ -23,7 +25,13 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
   const places = useMemo(() => officePlaces(buildings), [buildings]);
   const agents = useMemo(() => new Map(places.flatMap((place) => place.location.agent ? [[place.location.agent, place] as const] : [])), [places]);
   const routes = useMemo(() => new Map(activity.filter((item) => item.kind !== 'task').map((item) => [item.key, item])), [activity]);
-  const [pane, setPane] = useState<'places' | 'traffic'>('places');
+  const projects = useMemo(() => campusProjects(buildings, boards), [buildings, boards]);
+  const [pane, setPane] = useState<'campus' | 'places' | 'traffic'>('campus');
+  const [projectId, setProjectId] = useState('');
+  const project = projects.find((entry) => entry.id === projectId);
+  const overview = useMemo(() => campusOverview(project?.buildings ?? buildings,
+    project ? boards.filter((board) => board.projectId === project.id) : boards, messages, routes),
+    [project, buildings, boards, messages, routes]);
   const [routeKey, setRouteKey] = useState<string>();
   const [openedBoard, setOpenedBoard] = useState<{ id: string; trigger: HTMLElement }>();
   const [recallCues, setRecallCues] = useState<readonly RecallCue[]>([]);
@@ -47,7 +55,19 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
     setRouteKey(undefined);
     setPane('places');
   }, []);
+  const showCampus = () => {
+    setPicked(undefined);
+    setWalkKey(undefined);
+    setRouteKey(undefined);
+    setPane('campus');
+  };
+  const showRoute = (next?: OfficeActivity) => {
+    if (next) setWalkKey(undefined);
+    setRouteKey(next?.key);
+  };
   const route = routeKey ? routes.get(routeKey) : undefined;
+  const scopedCampus = pane === 'campus' && !!project && !route;
+  const sceneBuildings = scopedCampus ? project.buildings : buildings;
   const board = boards.find((entry) => entry.projectId === openedBoard?.id);
   const building = buildings.find((entry) => entry.id === picked?.machine);
   const floor = building?.floors.find((entry) => entry.id === picked?.floor);
@@ -117,7 +137,7 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
     if (!scene) return;
     scene.setPlan(plan);
     scene.setPaused(paused || link !== 'live');
-    scene.update(buildings, sceneSelection, route);
+    scene.update(sceneBuildings, sceneSelection, route);
     scene.setWalk(walking);
     const keys = new Set(activity.map((event) => event.key));
     if (booted.current && !paused && link === 'live') {
@@ -129,8 +149,8 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
 
   if (!hasBuildings) return <div className="fleet-map fleet-map--empty"><p className="muted">{t('machines-empty')}</p></div>;
 
-  const total = buildings.reduce((sum, item) => sum + item.floors.reduce((n, level) => n + level.agents.length, 0), 0);
-  const hint = !building && buildings.length > CAMPUS_LIMIT ? 'office-more-buildings'
+  const total = sceneBuildings.reduce((sum, item) => sum + item.floors.reduce((n, level) => n + level.agents.length, 0), 0);
+  const hint = !building && sceneBuildings.length > CAMPUS_LIMIT ? 'office-more-buildings'
     : building && !floor && building.floors.length > FLOOR_LIMIT ? 'office-more-floors'
       : floor && floor.agents.length > DESK_LIMIT ? 'office-more-agents' : undefined;
 
@@ -153,12 +173,16 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
               ))}
               {!unavailable && !walking && !route && !building && <>
                 <span className="office-tag office-hub" data-point="hub" hidden>{t('map-hub')}</span>
-                {buildings.slice(0, CAMPUS_LIMIT).map((entry) => (
-                  <button key={entry.id} type="button" className="office-tag" data-point={officeKey(entry.id)} hidden onClick={() => selectMachine(entry.id)}>
+                {sceneBuildings.slice(0, CAMPUS_LIMIT).map((entry) => {
+                  const waiting = pane === 'campus' ? overview.attentionByMachine.get(entry.id) ?? 0 : 0;
+                  return <button key={entry.id} type="button" className="office-tag" data-point={officeKey(entry.id)} hidden
+                    onClick={() => visit({ machine: entry.id, floor: scopedCampus ? entry.floors[0]?.id : undefined })}>
                     <span className="office-dot" data-online={entry.online} aria-hidden="true" />
                     {visible(entry.name)}
-                  </button>
-                ))}
+                    {waiting > 0 && <span className="office-campus-alert" data-state="needs-you" aria-label={t('office-waiting', { count: waiting })}
+                      title={t('office-waiting', { count: waiting })}><Icon name="bell" />{waiting}</span>}
+                  </button>;
+                })}
               </>}
               {!unavailable && !walking && !route && building && !floor && building.floors.slice(0, FLOOR_LIMIT).map((entry) => (
                 <button key={entry.id} type="button" className="office-tag" data-point={officeKey(building.id, entry.id)} hidden onClick={() => selectFloor(entry.id)}>
@@ -190,14 +214,15 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
 
           <div className="office-title">
             <h2>{t('office-title')}</h2>
-            <p>{t('office-count', { count: buildings.length, agents: total })}</p>
+            {scopedCampus && <strong dir="auto" className="office-campus-scope">{visible(project.name)}</strong>}
+            <p>{t('office-count', { count: sceneBuildings.length, agents: total })}</p>
           </div>
           {!unavailable && (building || route) && <nav className="office-breadcrumb" aria-label={t('office-breadcrumb')}>
             {route ? <>
               <span><Icon name="branch" />{t('office-route-caption')}</span>
               <button type="button" className="kit-btn kit-btn--sm" onClick={() => setRouteKey(undefined)}>{t('office-close-route')}</button>
             </> : building && <>
-              <button type="button" className="kit-btn kit-btn--sm" onClick={() => visit()}>{t('office-campus')}</button>
+              <button type="button" className="kit-btn kit-btn--sm" onClick={showCampus}>{t('office-campus')}</button>
               <button type="button" className="kit-btn kit-btn--sm" aria-current={!floor ? 'location' : undefined} onClick={() => selectMachine(building.id)}>
                 {visible(building.name)}
               </button>
@@ -229,6 +254,9 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
 
         <aside className="office-inspector" aria-label={t('office-directory')}>
           <div className="office-mode" role="group" aria-label={t('office-navigation')}>
+            <button type="button" className="kit-btn kit-btn--sm" aria-pressed={pane === 'campus'} onClick={showCampus}>
+              <Icon name="grid" />{t('office-campus')}
+            </button>
             <button type="button" className="kit-btn kit-btn--sm" aria-pressed={pane === 'places'} onClick={() => {
               setPane('places');
               setRouteKey(undefined);
@@ -237,7 +265,7 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
               <Icon name="chat" />{t('office-activity')}{messages.length > 0 && <span className="office-numeric">{messages.length}</span>}
             </button>
           </div>
-          {!unavailable && pane === 'places' && <div aria-live="polite">
+          {!unavailable && pane !== 'traffic' && !route && <div aria-live="polite">
             {recalling.length > 0 && <section className="office-section office-recalls">
               <h3>{t('office-recalls')}</h3>
               <ul className="office-list">
@@ -257,11 +285,13 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
               </ul>
             </section>}
           </div>}
-          {pane === 'traffic' ? <Traffic messages={messages} agents={agents} routes={unavailable ? new Map() : routes}
-            selection={selection} route={route} onVisit={visit} onRoute={(next) => {
-              if (next) setWalkKey(undefined);
-              setRouteKey(next?.key);
-            }} /> :
+          {pane === 'campus' ? <CampusOverview overview={overview} projects={projects} project={project}
+            route={route} onProject={(id) => {
+              setProjectId(id);
+              setRouteKey(undefined);
+            }} onVisit={visit} onRoute={unavailable ? undefined : showRoute} onBoard={(id, trigger) => void openBoard(id, trigger)} />
+          : pane === 'traffic' ? <Traffic messages={messages} agents={agents} routes={unavailable ? new Map() : routes}
+            selection={selection} route={route} onVisit={visit} onRoute={showRoute} /> :
           <PlaceSearch places={places} onVisit={visit}>
             <div className="office-nav">
               <label>

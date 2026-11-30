@@ -1,0 +1,91 @@
+import type { BoardModel, MessageModel } from '../net/view';
+import { officeMessageKey, onBreak, type OfficeActivity, type OfficeBuilding, type OfficeSelection } from './model';
+
+export function campusProjects(buildings: readonly OfficeBuilding[], boards: readonly BoardModel[]) {
+  const projects = new Map(boards.map((board) => [board.projectId, {
+    id: board.projectId, name: board.project, board: true, buildings: [] as OfficeBuilding[],
+  }]));
+  for (const building of buildings) {
+    for (const floor of building.floors) {
+      if (!floor.projectId) continue;
+      let project = projects.get(floor.projectId);
+      if (!project) {
+        project = { id: floor.projectId, name: floor.name, board: false, buildings: [] };
+        projects.set(floor.projectId, project);
+      }
+      project.buildings.push({ ...building, floors: [floor] });
+    }
+  }
+  return [...projects.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+}
+
+interface CampusRoute {
+  key: string;
+  from: string;
+  to: string;
+  count: number;
+  latest: OfficeActivity;
+}
+
+export function campusOverview(
+  buildings: readonly OfficeBuilding[],
+  boards: readonly BoardModel[],
+  messages: readonly MessageModel[],
+  routes: ReadonlyMap<string, OfficeActivity>,
+) {
+  const machines = new Map(buildings.map((building) => [building.id, building]));
+  const agentIds = new Set<string>();
+  const needsYou: { location: OfficeSelection; name: string; machine: string; floor: string }[] = [];
+  const attentionByMachine = new Map<string, number>();
+  let working = 0;
+  let idle = 0;
+  let online = 0;
+  for (const building of buildings) {
+    if (building.online) online++;
+    for (const floor of building.floors) {
+      for (const agent of floor.agents) {
+        agentIds.add(agent.id);
+        if (!building.online) continue;
+        if (agent.state === 'needs-you') {
+          needsYou.push({ location: { machine: building.id, floor: floor.id, agent: agent.id },
+            name: agent.name, machine: building.name, floor: floor.name });
+          attentionByMachine.set(building.id, (attentionByMachine.get(building.id) ?? 0) + 1);
+        }
+        if (agent.state === 'working') working++;
+        if (onBreak(agent, true)) idle++;
+      }
+    }
+  }
+
+  // Boards are shared by all floors of the same project. Count each one from the board data.
+  const tasks = { open: 0, claimed: 0, review: 0 };
+  const work = boards.flatMap((board) => {
+    let count = 0;
+    let review = 0;
+    for (const task of board.tasks) {
+      if (task.status === 'done') continue;
+      tasks[task.status]++;
+      count++;
+      if (task.status === 'review') review++;
+    }
+    return count ? [{ id: board.projectId, name: board.project, count, review }] : [];
+  }).sort((a, b) => b.review - a.review || b.count - a.count || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+
+  const connections = new Map<string, CampusRoute>();
+  const seen = new Set<string>();
+  // The client's message window is ordered newest first.
+  for (const message of messages) {
+    const event = routes.get(officeMessageKey(message));
+    if (message.via || event?.kind !== 'capsule' || seen.has(event.key) || !event.from) continue;
+    if (!agentIds.has(event.from) || !agentIds.has(event.to)) continue;
+    const source = event.fromMachine && machines.get(event.fromMachine);
+    const target = event.toMachine && machines.get(event.toMachine);
+    if (!source || !target || source.id === target.id) continue;
+    seen.add(event.key);
+    const key = JSON.stringify([source.id, target.id]);
+    const known = connections.get(key);
+    if (known) known.count++;
+    else connections.set(key, { key, from: source.name, to: target.name, count: 1, latest: event });
+  }
+  return { online, working, idle, needsYou, attentionByMachine, tasks, work, connections: [...connections.values()] };
+}

@@ -2604,6 +2604,23 @@ board-review-decision-failed = Could not save this decision. Check the task and 
 office-view = 3D Office
 office-title = Live Office
 office-campus = Campus
+office-campus-project = Project across machines
+office-campus-all-projects = All projects
+office-campus-online = Online buildings
+office-campus-work = Project work
+office-campus-no-work = No active tasks
+office-campus-locations = Project locations
+office-campus-no-locations = No machines have this project open
+office-campus-routes = Between buildings
+office-campus-no-routes = No recent messages between buildings
+office-campus-route-count = { $count ->
+    [one] One recent delivery
+   *[other] { $count } recent deliveries
+}
+office-campus-task-count = { $count ->
+    [one] One active task
+   *[other] { $count } active tasks
+}
 office-machine = Building
 office-floor = Floor
 office-all-floors = All floors
@@ -2616,7 +2633,13 @@ office-scene = 3D office. Drag to orbit, scroll or pinch to zoom, and use arrow 
 office-controls = Click to inspect · Drag to orbit · Scroll or pinch to zoom
 office-pause = Pause motion
 office-play = Resume motion
-office-count = { $count } buildings · { $agents } agents
+office-count = { $count ->
+    [one] One building
+   *[other] { $count } buildings
+} · { $agents ->
+    [one] One agent
+   *[other] { $agents } agents
+}
 office-floors = { $count ->
     [one] One floor
    *[other] { $count } floors
@@ -2635,7 +2658,10 @@ office-task-done = Done
 office-more-buildings = Choose a building to see the rest of the campus.
 office-more-floors = Choose a floor to see the rest of this building.
 office-more-agents = Choose an agent in the directory to visit their desk.
-office-agents = { $count } agents
+office-agents = { $count ->
+    [one] One agent
+   *[other] { $count } agents
+}
 office-back-floor = Back to { $name }
 office-message-route = { $from } → { $to }
 office-workspace = Workspace

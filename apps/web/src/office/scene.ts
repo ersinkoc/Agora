@@ -399,8 +399,9 @@ export class OfficeScene {
     if (!this.route) return;
     const path = this.flightPath(this.route);
     if (!path) return;
-    const color = this.palette.accent.clone().lerp(this.palette.porcelain, this.palette.daylight ? 0.05 : 0.67);
-    this.tracer = new Mesh(new TubeGeometry(path, 96, 0.13, 6, false), new MeshBasicMaterial({ color }));
+    const color = this.palette.accent.clone().lerp(this.palette.ink, this.palette.daylight ? 0.2 : 0.72);
+    const radius = this.route.kind === 'capsule' ? 0.23 : 0.13;
+    this.tracer = new Mesh(new TubeGeometry(path, 96, radius, 6, false), new MeshBasicMaterial({ color }));
     this.model.add(this.tracer);
   }
 

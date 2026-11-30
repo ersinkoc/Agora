@@ -60,6 +60,12 @@ running agent gets a desk. Choose a building, floor or agent from the scene or t
 Drag to orbit, scroll or pinch to zoom, or right-drag to pan. With the scene focused, arrow keys
 also pan. Use **Full screen** to explore the campus at the size of your screen. Open an agent from its desk to use its normal controls and answer requests.
 
+**Campus** shows online buildings, working and idle agents, agents who need you, and work
+in the backlog, in progress or in review. Pick a project to see its floors across machines.
+Select any location to visit its floor, or open the shared board from the project summary.
+The **Between buildings** list groups recent deliveries by direction. Select a row to trace
+the latest delivery through the pneumatic network. Use **Traffic** for individual messages.
+
 The board mirrors the project's shared tasks. New direct messages fly as paper planes within
 a building or travel in pneumatic capsules through the hub between buildings. New task assignments
 and delivered handoffs move as cards. A task delivery brings the recipient
@@ -75,7 +81,7 @@ handoff, or change to a working state brings them back to their floor. Agents wa
 for your OK stay where you can find them. The **Idle** filter locates agents eligible for a
 break in the directory. The gardens use the same reported state for terminal and
 structured agents. A trail marks the way back while the agent is in motion.
-**Returning to work** under **Places** shows who is on the way and the task title when a
+**Returning to work** under **Campus** and **Places** shows who is on the way and the task title when a
 delivery started the trip. Select an agent there or in the scene to follow their route.
 Drag to look elsewhere. **Reset camera** resumes following.
 

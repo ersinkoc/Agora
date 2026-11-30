@@ -220,7 +220,7 @@
 
 .office-mode {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   padding: var(--space-2);
   gap: var(--space-1);
   border-bottom: 1px solid var(--border);
@@ -381,3 +381,53 @@
 .office-recalls .office-row { padding-block: var(--space-2); }
 .office-recalls .office-row > span { min-width: 0; }
 .office-recall-task { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.office-mode .kit-btn { font-size: var(--text-12); padding-inline: var(--space-1); }
+.office-project-filter { display: block; padding: 0; border: 0; }
+.office-campus-scope { display: block; max-width: 13rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--text-13); }
+
+.office-campus-metrics, .office-work-counts {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-2) 0 0;
+}
+
+.office-campus-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.office-campus-metrics > div {
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  background: var(--surface-0);
+}
+.office-campus-metrics dt {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.office-campus-metrics svg { width: 0.9rem; height: 0.9rem; flex: none; }
+.office-campus-metrics dd {
+  margin: var(--space-1) 0 0;
+  color: var(--text);
+  font-size: var(--text-20);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.office-campus-alert {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--office-status);
+  font-variant-numeric: tabular-nums;
+}
+.office-campus-alert svg { width: 0.8rem; height: 0.8rem; color: inherit; }
+.office-work-bar { display: flex; gap: var(--space-1); height: var(--space-2); }
+.office-work-bar span { border-radius: var(--radius-s); background: var(--office-work-status, var(--text-muted)); }
+.office-overview [data-status='claimed'] { --office-work-status: var(--state-working); }
+.office-overview [data-status='review'] { --office-work-status: var(--accent); }
+.office-work-counts { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-block-end: var(--space-2); }
+.office-work-counts dt { color: var(--text-muted); font-size: var(--text-12); }
+.office-work-counts dd { margin: 0; font-size: var(--text-14); font-weight: 650; font-variant-numeric: tabular-nums; }
+.office-campus-more { margin: var(--space-2) 0 0; }
