@@ -8,6 +8,7 @@ _Nothing yet._
 
 ## 0.3.47
 
+- The Files pane no longer shows or opens git's own folder when it is reached by another name: on Windows its 8.3 short name (`GIT~1`), and on every system a link that leads into it.
 - A task board merged from an older hub's boards for one project checks its agents' runs from the earliest point any of those boards was stored, so an agent started after one of them was stored never inherits that board's file leases or claimed tasks, whichever board is read first (ADR-0115).
 - The terminal client's task picker skips machines that the hub reports cannot take tasks (ADR-0132).
 - A node whose link folder is joined again under another name while it runs keeps connecting as the machine it is, with its latest certificate, and its log says to restart it to connect under the new name, instead of being refused by the hub on every try; the log says so again when that certificate nears its end and when it has ended.
