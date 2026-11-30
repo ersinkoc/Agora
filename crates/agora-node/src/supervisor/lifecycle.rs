@@ -14,6 +14,10 @@ impl Supervisor {
         extras: &Extras,
         folder: Option<&agora_platform::HeldFolder>,
     ) -> Result<TerminalHandle, SupervisorError> {
+        // ADR-0047 decision 1: every launch, a restart after a crash included, while the policy file cannot be read.
+        if self.sandbox.is_unreadable() {
+            return Err(SupervisorError::PolicyUnreadable(kind.to_string()));
+        }
         let mut argv = argv.to_vec();
         // ADR-0087 item 3: a program `agora agent install` made is found first, then the user's PATH (the node's own, as before).
         if let Some(first) = argv.first_mut() {

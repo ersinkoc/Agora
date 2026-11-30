@@ -14,6 +14,7 @@ node-policy_denied = { $rule ->
         [registry_signed_start] { $kind } başlarken programını indirir; bu yüzden onu yalnızca güvendiğiniz cihazlardan birinde imzalanan bir başlatma başlatabilir (penceredeki Başlat ya da terminal istemcisinde klasörde başlatma), hub tek başına başlatamaz.
         [registry_off] Bu makinenin politikası ACP kayıt defterinin ajanlarını kapatıyor (`agents.registry`: `off`); { $kind } başlatılmadı.
         [registry_denied] Bu makinenin politikası { $kind } ajanını kapatıyor (`agents.registry.deny`).
+        [policy_unreadable] Bu makinenin politika dosyası okunamıyor, bu yüzden { $kind } başlatılmadı: içindeki bir satır onu kısıtlıyor olabilir. agora doctor dosyanın adını söyler.
        *[other] { $node_id } makinesi buna izin vermiyor (kural: { $rule }).
     }
 node-resource_limit = { $resource } için makine sınırına ulaşıldı (sınır: { $limit }).

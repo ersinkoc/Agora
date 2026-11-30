@@ -209,6 +209,8 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
             p.self_report = false;
             // ...and may deny preview ports (ADR-0088 decision 3).
             p.preview_ports.deny_all = true;
+            // ...and may confine any agent (ADR-0047 decision 1, maintainer 2026-11-30): no agent starts, rather than one unconfined.
+            p.sandbox = crate::sandbox::Sandboxes::unreadable();
             return p;
         }
     };

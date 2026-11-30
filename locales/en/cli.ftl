@@ -207,6 +207,7 @@ doctor-policy-problems = { $detail ->
     [one] One line
    *[other] { $detail } lines
 } of the node's policy file could not be understood; until they are fixed, no agent may skip its permission questions.
+doctor-policy-unreadable = The node's policy file { $detail } exists but cannot be read, so no agent starts on this machine: a line in it may confine them. Let the user Agora runs as read it (or remove it to use the defaults), then restart the node ("agora node run").
 doctor-show-secret = The file browser and the review screen show secret files (.env files, private keys, ...) in full to everyone who may look at a project (policy: files.show_secret = true).
 doctor-agent-broken = { $detail } ({ $from ->
         [built-in] built in

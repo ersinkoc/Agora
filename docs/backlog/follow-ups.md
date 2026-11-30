@@ -57,8 +57,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   to the names of the moment (re-made when they change) is the shape that would fit; build it only if people keep asking to drop the
   warning without Tailscale.
 - **Lowering confinement per project or kind** (ADR-0047 decision 1, decided 2026-11-30): `sandbox.project.<id>` and `sandbox.kind.<kind>`
-  only raise the default, and no exemption lowers it. A policy file the node cannot read leaves confinement at `off` today; it is to
-  refuse the starts that would have been confined instead (being built). And an agent the holder kept running from
+  only raise the default, and no exemption lowers it; a policy file the node cannot read refuses every start (done). An agent the holder kept running from
   before a line raised its level stays as it was launched until its next launch (a running process cannot be confined later); the
   window shows its confinement as launched, not "restart to apply" yet.
 - **Durable node handoff writes**: the node writes, syncs and prunes records while it holds the broker mutex. Measured 2026-11-30 on

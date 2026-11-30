@@ -22,6 +22,10 @@ Agents are data, not code (AGENTS.md), so any confinement must apply to a manife
    node sets up for any confined agent (its control token, ADR-0082) is set up when any line confines, and a helper (ADR-0057) is never
    started less confined than the agent asking for it (`node.policy_denied`, `rule = sandbox`). `agora doctor` checks the strictest
    level any agent may have.
+   *Maintainer's decision (2026-11-30, "evet"):* no exemption lowers confinement for a project or kind; lines only raise. A policy file
+   that exists and cannot be read fails closed: no agent is started, launched again after a crash or resumed while it cannot be read,
+   since any line in it may have confined it (`node.policy_denied`, `rule = policy_unreadable`), and one that got past would be held to
+   `worktree-offline` with no extra folders, never to none. `agora doctor` fails with the file's name.
    *Implementation note (macOS):* Seatbelt names only `localhost` or every host, so on macOS the level allows this machine and the
    node's unix sockets and nothing else; manifest-named hosts are not expressible there. Linux and Windows refuse the level until they
    have network rules.

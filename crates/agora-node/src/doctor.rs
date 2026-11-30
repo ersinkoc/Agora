@@ -176,6 +176,15 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
         },
         level.name(),
     ));
+    // ADR-0047 decision 1 (maintainer, 2026-11-30): a policy file the node cannot read refuses every start, since any line in it may
+    // have confined the agent. Detail: the file.
+    if policy.sandbox.is_unreadable() {
+        out.push(check(
+            "policy-unreadable",
+            Status::Fail,
+            policy_file.display().to_string(),
+        ));
+    }
     // ADR-0047 decision 1: each project's or kind's line, with its level (a line only raises the default for what it names).
     for (line, l) in policy.sandbox.lines() {
         out.push(check(
@@ -1056,6 +1065,34 @@ mod tests {
                 .map(|c| c.1.as_str()),
             Some("DOCKER_HOST")
         );
+    }
+
+    /// ADR-0047 decision 1: a policy file that exists and cannot be read (here: a folder) fails the doctor, naming the file; a readable
+    /// one does not.
+    #[test]
+    fn an_unreadable_policy_file_is_a_failure_that_names_it() {
+        let dir = tmp("policy-unreadable");
+        let data = dir.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let inputs = Inputs {
+            data_dir: data.clone(),
+            socket: dir.join("none.sock"),
+            manifests_dir: dir.join("manifests"),
+            agora_home: none_home(),
+        };
+        let file = data.join(crate::daemon::POLICY_FILE);
+        std::fs::write(&file, "sandbox = off\n").unwrap();
+        assert!(find(&run(&inputs), "policy-unreadable").is_empty());
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir_all(&file).unwrap();
+        let checks = run(&inputs);
+        let c = find(&checks, "policy-unreadable");
+        assert_eq!(c.len(), 1, "{checks:?}");
+        assert_eq!(
+            (c[0].status, c[0].detail.as_str()),
+            (Status::Fail, file.display().to_string().as_str())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

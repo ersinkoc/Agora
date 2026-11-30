@@ -516,8 +516,12 @@ impl Supervisor {
         }
     }
 
-    /// #1133: a registry kind the owner's policy switches off is not started, by any path.
+    /// #1133: a registry kind the owner's policy switches off is not started, by any path. Nor is any agent while the policy file
+    /// cannot be read (ADR-0047 decision 1): any line in it may have confined it.
     pub(super) fn refuse_registry(&self, kind: &str) -> Result<(), SupervisorError> {
+        if self.sandbox.is_unreadable() {
+            return Err(SupervisorError::PolicyUnreadable(kind.to_string()));
+        }
         match self.registry_refusal(kind) {
             Some(rule) => Err(SupervisorError::RegistryRefused(kind.to_string(), rule)),
             None => Ok(()),

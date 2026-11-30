@@ -396,10 +396,13 @@ impl Supervisor {
             .map(Option::flatten);
         let holder = self.holder.clone();
         let kept_launch = self.kept_launch.contains(id);
+        // ADR-0047 decision 1: an unreadable policy file restarts nothing, as if it could not be confined.
         let Some(enforceable) = self.adapters.get(id).map(|e| {
-            self.sandbox
-                .for_agent(&e.agent.project.to_string(), &e.agent.kind)
-                .enforceable()
+            !self.sandbox.is_unreadable()
+                && self
+                    .sandbox
+                    .for_agent(&e.agent.project.to_string(), &e.agent.kind)
+                    .enforceable()
         }) else {
             return;
         };

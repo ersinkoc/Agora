@@ -842,6 +842,7 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
             ("devices-none", _) => key!("doctor-devices-none"),
             ("skip-permissions", _) => key!("doctor-skip-permissions"),
             ("policy-problems", _) => key!("doctor-policy-problems"),
+            ("policy-unreadable", _) => key!("doctor-policy-unreadable"),
             ("remote-password-set", _) => key!("doctor-remote-password-set"),
             ("remote-password-missing", _) => key!("doctor-remote-password-missing"),
             ("remote-password-missing-tailnet", _) => {

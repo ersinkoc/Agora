@@ -58,6 +58,8 @@ pub struct Sandboxes {
     policy: SandboxPolicy,
     by_project: Vec<(String, Level)>,
     by_kind: std::collections::BTreeMap<String, Level>,
+    /// The policy file exists and could not be read ([`Self::unreadable`]).
+    unreadable: bool,
 }
 
 /// Whether a `sandbox.project.<line>` names `project`: the same project id (as ids compare, ADR-0115), or, for a line without a
@@ -89,6 +91,25 @@ impl Sandboxes {
             policy,
             ..Self::default()
         }
+    }
+
+    /// ADR-0047 decision 1 (maintainer, 2026-11-30): the policy file exists and could not be read, so any line in it may have
+    /// confined any agent. The node fails closed: every start is refused ([`Self::is_unreadable`]), and should one get past, it is
+    /// held to the strictest level with no extra folders, never to none.
+    pub fn unreadable() -> Self {
+        Self {
+            policy: SandboxPolicy {
+                level: Level::WorktreeOffline,
+                ..SandboxPolicy::default()
+            },
+            unreadable: true,
+            ..Self::default()
+        }
+    }
+
+    /// Whether the policy file could not be read: then no agent is started ([`Self::unreadable`]).
+    pub fn is_unreadable(&self) -> bool {
+        self.unreadable
     }
 
     /// A project's line; a second line for the same project (compared as project ids are, case folded) keeps the stricter.

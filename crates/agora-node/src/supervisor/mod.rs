@@ -639,6 +639,9 @@ pub enum SupervisorError {
     /// #1133: the owner's `agents.registry` policy switches this registry kind off: `(kind, rule)`, the rule `registry_off` or
     /// `registry_denied`. Nothing was started.
     RegistryRefused(String, &'static str),
+    /// ADR-0047 decision 1: the node's policy file exists and could not be read, so it may confine this agent and no agent is started:
+    /// `(kind)`, said as `node.policy_denied {rule: policy_unreadable}`.
+    PolicyUnreadable(String),
     /// The node is at one of its limits; `resource` is `agents` or `terminals`.
     ResourceLimit {
         resource: &'static str,
@@ -658,6 +661,10 @@ impl SupervisorError {
             Self::RegistryRefused(k, rule) => Error::new(ErrorCode::NodePolicyDenied)
                 .with("node_id", "")
                 .with("rule", *rule)
+                .with("kind", k.as_str()),
+            Self::PolicyUnreadable(k) => Error::new(ErrorCode::NodePolicyDenied)
+                .with("node_id", "")
+                .with("rule", "policy_unreadable")
                 .with("kind", k.as_str()),
             Self::PublisherRevoked(k, p) => Error::new(ErrorCode::AgentPublisherRevoked)
                 .with("kind", k.as_str())

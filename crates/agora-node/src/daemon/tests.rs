@@ -868,6 +868,13 @@ mod announce_tests {
             (p.skip_permissions, p.problems),
             (S::Forbid, vec!["unreadable".to_string()])
         );
+        // ...and no agent starts (ADR-0047 decision 1); one that got past would be held to the strictest level, never to none.
+        assert!(p.sandbox.is_unreadable());
+        assert_eq!(
+            p.sandbox.for_agent("p", "k").level,
+            crate::sandbox::Level::WorktreeOffline
+        );
+        assert!(!read_policy(&dir.join("absent")).sandbox.is_unreadable());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

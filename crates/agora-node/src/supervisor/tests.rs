@@ -661,6 +661,54 @@ mod adapter_option_tests {
         ));
     }
 
+    /// ADR-0047 decision 1 (maintainer, 2026-11-30): with a policy file the node cannot read, no agent starts, of any kind, and no
+    /// launch happens (a restart after a crash goes through the same spawn), said as `node.policy_denied {rule: policy_unreadable}`.
+    #[test]
+    fn an_unreadable_policy_refuses_every_start_and_launch() {
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        sup.register(
+            Manifest::parse(
+                "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"k\"]\n",
+            )
+            .unwrap(),
+        );
+        sup.set_sandbox(crate::sandbox::Sandboxes::default());
+        assert!(
+            sup.refuse_unconfinable("p", "k").is_ok(),
+            "a readable policy"
+        );
+        sup.set_sandbox(crate::sandbox::Sandboxes::unreadable());
+        let refused = sup.refuse_unconfinable("p", "k");
+        assert!(
+            matches!(&refused, Err(SupervisorError::PolicyUnreadable(k)) if k == "k"),
+            "{refused:?}"
+        );
+        let e = refused.unwrap_err().to_protocol();
+        assert_eq!(e.code, ErrorCode::NodePolicyDenied);
+        assert_eq!(
+            (e.params.get("rule"), e.params.get("kind")),
+            (Some(&"policy_unreadable".into()), Some(&"k".into()))
+        );
+        let spawned = sup.spawn_terminal(
+            &AgentId::new("agent-1"),
+            "p",
+            "k",
+            &["k".to_string()],
+            &std::env::temp_dir(),
+            &Extras::default(),
+            None,
+        );
+        assert!(
+            matches!(spawned, Err(SupervisorError::PolicyUnreadable(_))),
+            "a launch"
+        );
+    }
+
     /// #1009: a running adapter agent under `skip_permissions = confined_only` that offers a mode (`bypass`), a model (`yolo`) and a
     /// config value (`approvals` = `turbo`) that make it act without asking, beside ones that ask. No adapter process: nothing is
     /// called (a call that passed every check ends in `call_of`'s `NotFound`).
