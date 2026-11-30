@@ -19,6 +19,7 @@ const MAX_FLIGHTS = 12;
 const FLIGHT_MS = 2200;
 
 export const officeKey = (...parts: string[]) => JSON.stringify(parts);
+export const boardKey = (machine: string, floor: string) => `board:${officeKey(machine, floor)}`;
 
 interface Figure {
   home: Vector3;
@@ -77,6 +78,8 @@ export class OfficeScene {
   private post = new Vector3();
   private repositoryDock = new Vector3();
   private repositoryNode?: string;
+  private repositoryBoard?: string;
+  private boardPorts = new Map<string, Vector3>();
   private repositoryVisible = false;
   private buildingPorts = new Map<string, Vector3>();
   private agentPorts = new Map<string, Vector3>();
@@ -229,6 +232,7 @@ export class OfficeScene {
     this.agentLabels.clear();
     this.figures.clear();
     this.buildingPorts.clear();
+    this.boardPorts.clear();
     this.agentPorts.clear();
     this.flights = [];
     this.trafficModels = { message: [], capsule: [], task: [] };
@@ -304,6 +308,11 @@ export class OfficeScene {
         const mail = port.clone().setY(origin.y + 0.91);
         postalStation(b, p, mail, origin.z + 4.65, style.facade, building.online);
         const board = origin.clone().add(new Vector3(3.4, 0, -3.55));
+        if (floor.hasBoard) {
+          const key = boardKey(building.id, floor.id);
+          this.boardPorts.set(key, board.clone().add(new Vector3(0, 1.24, 0)));
+          this.labels.set(key, board.clone().add(new Vector3(0, 2.67, -0.5)));
+        }
         desks.forEach((agent, deskIndex) => {
           const { x, z } = deskPosition(deskIndex);
           const at = origin.clone().add(new Vector3(x, 0, z));
@@ -395,16 +404,17 @@ export class OfficeScene {
     this.invalidate();
   }
 
-  setRepositoryNode(node?: string) {
-    if (node === this.repositoryNode) return;
+  setRepositoryNode(node?: string, board?: string) {
+    if (node === this.repositoryNode && board === this.repositoryBoard) return;
     this.repositoryNode = node;
+    this.repositoryBoard = board;
     this.drawRoute();
     this.invalidate();
   }
 
-  deliverRepository(node: string, count: number) {
+  deliverRepository(node: string, count: number, board?: string) {
     if (this.paused || this.reduced.matches || !this.sceneVisible || document.hidden) return;
-    const route = this.repositoryPath(node);
+    const route = this.repositoryPath(node, board);
     if (!route || count === 0) return;
     const start = performance.now();
     for (let i = 0; i < Math.min(3, count); i++) {
@@ -416,11 +426,11 @@ export class OfficeScene {
     this.invalidate();
   }
 
-  private repositoryPath(node?: string) {
-    const port = node ? this.buildingPorts.get(node) : undefined;
-    if (!port || !this.repositoryVisible) return;
+  private repositoryPath(node?: string, board?: string) {
+    if (!this.repositoryVisible) return;
+    const end = board ? this.boardPorts.get(board) : (node ? this.buildingPorts.get(node)?.clone().add(new Vector3(0, 0.8, 0)) : undefined);
+    if (!end) return;
     const start = this.repositoryDock.clone();
-    const end = port.clone().add(new Vector3(0, 0.8, 0));
     const middle = start.clone().lerp(end, 0.5);
     middle.y += Math.max(4, start.distanceTo(end) * 0.32);
     return new QuadraticBezierCurve3(start, middle, end);
@@ -442,7 +452,7 @@ export class OfficeScene {
 
   private drawRoute() {
     this.clearRoute();
-    const path = this.route ? this.flightPath(this.route) : this.repositoryPath(this.repositoryNode);
+    const path = this.route ? this.flightPath(this.route) : this.repositoryPath(this.repositoryNode, this.repositoryBoard);
     if (!path) return;
     const color = this.palette.accent.clone().lerp(this.palette.ink, this.palette.daylight ? 0.2 : 0.72);
     const radius = this.route?.kind === 'capsule' ? 0.23 : 0.13;

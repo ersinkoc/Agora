@@ -72,7 +72,12 @@ from GitHub to the machine tracking that repository. Without a previous complete
 item first seen in a list may already have existed, so the Office only announces confirmed
 changes to items it already knew. In the GitHub building you can also select an online
 workspace to read its local commit history. A local commit does not establish that it was
-pushed. Use `agora manual github` for binding setup and poll timing.
+pushed. When the tracker offers **Add to task board**, it opens an investigation task for that
+pull request or issue. The Office shows the acknowledged task and traces its delivery to
+a board on campus. Select **Open project board** to continue the existing assignment
+workflow. When **Draft action** is available, a project owner can also save a private
+GitHub action draft from the building. A draft stays in the queue until a separate
+decision. Use `agora manual github` for binding setup and poll timing.
 
 The board mirrors the project's shared tasks. New direct messages fly as paper planes within
 a building or travel in pneumatic capsules through the hub between buildings. New task assignments

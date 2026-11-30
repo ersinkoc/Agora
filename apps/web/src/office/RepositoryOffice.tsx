@@ -2,21 +2,27 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { Icon } from '../components/Icon';
 import { ProjectGitHub, ProjectGitHubContext } from '../components/ProjectGitHub';
 import { t } from '../i18n';
+import { agora } from '../gen/agora.js';
 import type { PanelSources } from '../layout/panels';
 import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
 import type { CommitItem } from '../net/history';
+import type { BoardModel } from '../net/view';
 import type { campusProjects } from './overview';
 import { repositoryDeliveries, type RepositoryDelivery, type RepositoryResult } from './repository';
 
 type Project = ReturnType<typeof campusProjects>[number];
+interface Investigation { task: string; number: number; pull: boolean }
 
-export function RepositoryOffice({ projects, project, fleet, live, loadHistory, onProject, onReport }: {
+export function RepositoryOffice({ projects, project, fleet, live, loadHistory, board, onProject, onReport, onInvestigated, onBoard }: {
   projects: readonly Project[];
   project?: Project;
   fleet: readonly AgentTileModel[];
   live: boolean;
   loadHistory?: PanelSources['loadHistory'];
+  board?: BoardModel;
+  onInvestigated: (projectId: string, node?: string) => void;
+  onBoard: (id: string, trigger: HTMLElement) => void;
   onProject: (id: string) => void;
   onReport: (projectId: string, node?: string, deliveries?: RepositoryDelivery[]) => void;
 }) {
@@ -32,19 +38,27 @@ export function RepositoryOffice({ projects, project, fleet, live, loadHistory, 
       </label>
     </div>
     {project && <RepositoryProject key={project.id} project={project} fleet={fleet}
-      live={live} loadHistory={loadHistory} onReport={onReport} />}
+      live={live} loadHistory={loadHistory} board={board} onReport={onReport} onInvestigated={onInvestigated} onBoard={onBoard} />}
   </section>;
 }
 
-function RepositoryProject({ project, fleet, live, loadHistory, onReport }: {
+function RepositoryProject({ project, fleet, live, loadHistory, board, onReport, onInvestigated, onBoard }: {
   project: Project;
   fleet: readonly AgentTileModel[];
   live: boolean;
   loadHistory?: PanelSources['loadHistory'];
+  board?: BoardModel;
+  onInvestigated: (projectId: string, node?: string) => void;
+  onBoard: (id: string, trigger: HTMLElement) => void;
   onReport: (projectId: string, node?: string, deliveries?: RepositoryDelivery[]) => void;
 }) {
   const prior = useRef<RepositoryResult | undefined>(undefined);
   const [updates, setUpdates] = useState<RepositoryDelivery[]>([]);
+  const confirmed = useRef<Investigation | undefined>(undefined);
+  const seen = useRef(new Set<string>());
+  const [investigation, setInvestigation] = useState<Investigation>();
+  const receipt = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (investigation) receipt.current?.focus(); }, [investigation]);
   const report = useCallback((result?: RepositoryResult) => {
     const next = result ? repositoryDeliveries(prior.current, result) : [];
     const scope = result?.summary;
@@ -71,9 +85,17 @@ function RepositoryProject({ project, fleet, live, loadHistory, onReport }: {
     command: async (node, body) => {
       const current = generation.current;
       const reading = body.projectGithubGet?.projectId === project.id && !body.projectGithubGet.refresh;
+      const request = body.projectGithubInvestigate;
+      if (request) confirmed.current = undefined;
       try {
         const response = await command(node, body);
-        if (reading && connected && current === generation.current) report(response.projectGithub ?? undefined);
+        if (connected && current === generation.current) {
+          if (reading) report(response.projectGithub ?? undefined);
+          const task = response.projectGithubInvestigation?.taskId;
+          if (request?.projectId === project.id && task && request.number) {
+            confirmed.current = { task, number: request.number, pull: request.kind === agora.v1.GitHubItemKind.GIT_HUB_ITEM_KIND_PULL_REQUEST };
+          }
+        }
         return response;
       } catch (error) {
         if (reading && connected && current === generation.current) report();
@@ -83,10 +105,36 @@ function RepositoryProject({ project, fleet, live, loadHistory, onReport }: {
   } : undefined, [command, connected, project.id, report]);
   useEffect(() => { if (!connected) report(); }, [connected, report]);
 
+  const receive = () => {
+    const delivery = confirmed.current;
+    confirmed.current = undefined;
+    if (!delivery) return;
+    setInvestigation(delivery);
+    if (!seen.current.has(delivery.task)) {
+      seen.current.add(delivery.task);
+      onInvestigated(project.id, prior.current?.nodeId ?? undefined);
+    }
+  };
+  const task = investigation && board?.tasks.find((entry) => entry.taskId === investigation.task ||
+    entry.id === `${project.id}/${investigation.task}`);
+
   return <>
+    {investigation && <div ref={receipt} tabIndex={-1} className="office-repository-entry office-investigation">
+      <div role="status">
+        <small>{t(investigation.pull ? 'github-pull-requests' : 'github-issues')} · #{investigation.number}</small>
+        <strong dir="auto">{task ? visible(task.title) : t('office-board')}</strong>
+        {task && <small>{t(`office-task-${task.status}`)}</small>}
+      </div>
+      {board && <button type="button" className="kit-btn kit-btn--sm"
+        onClick={(event) => onBoard(project.id, event.currentTarget)}>{t('office-open-board')}</button>}
+    </div>}
     <div className="office-repository-tracker">
-      <ProjectGitHubContext.Provider value={tracker}><ProjectGitHub projectId={project.id} /></ProjectGitHubContext.Provider>
+      <ProjectGitHubContext.Provider value={tracker}>
+        <ProjectGitHub projectId={project.id} onInvestigated={receive} showDrafts />
+      </ProjectGitHubContext.Provider>
     </div>
+    {!investigation && board && <button type="button" className="kit-btn kit-btn--sm"
+      onClick={(event) => onBoard(project.id, event.currentTarget)}>{t('office-open-board')}</button>}
     {updates.length > 0 && <div className="office-repository-activity">
       <h4>{t('console-activity')}</h4>
       <ul className="office-list">{updates.map((delivery, index) => (

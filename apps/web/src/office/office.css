@@ -452,3 +452,12 @@
   font-size: var(--text-12);
 }
 .office-repository-entry :is(code, small) { color: var(--text-muted); }
+
+.office-investigation {
+  margin-block-start: var(--space-3);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface-1));
+}
+
+.office-investigation small { display: block; }
+.office-investigation .kit-btn { justify-self: start; }
