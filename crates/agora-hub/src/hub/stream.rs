@@ -1,0 +1,382 @@
+//! The fleet view, keeping boards in the store, and publishing, replaying and subscribing to events.
+
+use super::*;
+
+impl Hub {
+    /// ADR-0112: `fleet_status`, answered for a solo hub, or a team hub whose owner turned it on; refused `board.not_allowed`
+    /// otherwise. It names no project and takes no arguments. Only a node whose own latest link agreed on `mesh.fleet_status.v1` is
+    /// answered (Amendment A: one that did not is not in the view either); another gets `protocol.capability_missing`, and answers its
+    /// agents from itself alone.
+    pub(super) fn fleet_call(
+        &self,
+        view: &crate::projection::View,
+        agreed: &std::collections::BTreeSet<String>,
+        node: &str,
+        call: &agora_protocol::v1::BoardCall,
+    ) -> crate::board::Answer {
+        let invalid = |field: &str| crate::board::Answer {
+            verdict: crate::board::Verdict::Invalid(
+                agora_protocol::Error::new(agora_protocol::ErrorCode::ProtocolInvalidMessage)
+                    .with("field", field),
+            ),
+            events: Vec::new(),
+            handoff: None,
+            fanout: None,
+            notices: Vec::new(),
+        };
+        if !call.project_id.is_empty() {
+            return invalid("project_id");
+        }
+        if !serde_json::from_str::<serde_json::Value>(&call.arguments_json)
+            .is_ok_and(|v| v.is_object())
+        {
+            return invalid("arguments_json");
+        }
+        if !agreed.contains(node) {
+            let cap = agora_protocol::handshake::FLEET_STATUS_V1;
+            return crate::board::answer(crate::board::Verdict::Done {
+                result: crate::board::tool_error(
+                    agora_protocol::ErrorCode::ProtocolCapabilityMissing,
+                    "capability",
+                    cap,
+                ),
+                is_error: true,
+            });
+        }
+        if !crate::users::fleet_allowed(&self.store) {
+            return crate::board::fleet_refused();
+        }
+        crate::board::fleet_answer(view, agreed)
+    }
+
+    /// Restores an uninitialized board and returns its storage key, with the notices the restore owes agents. Callers hold the hub
+    /// lock so calls and joins cannot reload over one another's newer in-memory work.
+    pub(super) fn restore_board(
+        &self,
+        g: &mut Inner,
+        project: &str,
+        now_ms: u64,
+    ) -> (String, Vec<crate::board::Notice>) {
+        let key = format!("board.{project}");
+        if self.boards.has(project) {
+            return (key, Vec::new());
+        }
+        let mut parts = Vec::new();
+        if let Ok(Some(bytes)) = self.store.setting(&key) {
+            parts.push(bytes);
+        }
+        let own = parts.first().cloned();
+        // ADR-0115: boards an older hub stored under the project's spellings in another case (one per spelling it saw). Each is
+        // merged into the folded project's board once (`board-merged.<spelling>` remembers it, so a restart does not add it twice)
+        // and the result is stored under the folded id; the old records are left for a downgrade.
+        let spellings: std::collections::BTreeSet<String> = g
+            .view
+            .spellings_of(project)
+            .filter(|s| *s != project)
+            .map(str::to_string)
+            .collect();
+        let mut merged = Vec::new();
+        for spelling in spellings {
+            let marker = format!("board-merged.{spelling}");
+            if !matches!(self.store.setting(&marker), Ok(None)) {
+                continue;
+            }
+            if let Ok(Some(bytes)) = self.store.setting(&format!("board.{spelling}")) {
+                parts.push(bytes);
+                merged.push(marker);
+            }
+        }
+        let runs = BoardRuns::for_project(g, project);
+        match (parts.len(), merged.is_empty()) {
+            (0, _) => {}
+            (1, true) => self.boards.load_retaining(
+                project,
+                &parts[0],
+                now_ms,
+                runs.retained,
+                &g.view.node_starts,
+            ),
+            _ => {
+                let m = self
+                    .boards
+                    .merge_snapshots(&parts, now_ms, |a| runs_in(&g.view, a, project));
+                let none = self.boards.checkpoint(project);
+                self.boards.load_retaining(
+                    project,
+                    &m.bytes,
+                    now_ms,
+                    runs.retained.clone(),
+                    &g.view.node_starts,
+                );
+                // #1150: the window learns what the merge changed (a task with a new id, and the one that kept the id it had), and
+                // the merged board is stored with its markers and those events in one transaction. A board stored without its
+                // markers would be merged again at the next start and its tasks added twice; so if the store refuses, the folded
+                // board is used alone, as it was stored, and the merge is tried again at the next start.
+                let mut restated = m.restated;
+                // Publish a base row if this is the first time a linked task appears in this view.
+                restated.extend(m.linked.into_iter().filter(|id| {
+                    !g.view
+                        .tasks
+                        .get(&format!("{project}/{id}"))
+                        .is_some_and(|task| task.board_revision.is_some())
+                }));
+                let mut changes = self.boards.task_changes(project, &restated);
+                changes.extend(self.boards.reconcile_runs(
+                    project,
+                    runs.retained.clone(),
+                    &runs.lost,
+                    std::iter::empty::<&str>(),
+                    now_ms,
+                ));
+                // As after a join, only an agent running in the project is told (a node that started again lost its agents). One
+                // whose machine is not connected now (after a hub start, before it is back) is told when it connects: the markers
+                // are stored, so this merge will not run again to tell it, and its notices are stored with them (#1150).
+                let mut notices = Vec::new();
+                let mut owed =
+                    std::collections::BTreeMap::<String, Vec<crate::board::Notice>>::new();
+                for n in m.notices {
+                    if !runs_in(&g.view, &format!("{}/{}", n.to_node, n.to_agent), project) {
+                        continue;
+                    }
+                    if self.router.is_connected(&n.to_node) {
+                        notices.push(n);
+                    } else {
+                        let list = match owed.entry(n.to_node.clone()) {
+                            std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                            std::collections::btree_map::Entry::Vacant(e) => {
+                                e.insert(self.owed_notices(&n.to_node))
+                            }
+                        };
+                        if list.len() < OWED_NOTICES {
+                            list.push(n);
+                        }
+                    }
+                }
+                let settings: Vec<(String, Vec<u8>)> = merged
+                    .into_iter()
+                    .map(|marker| (marker, project.as_bytes().to_vec()))
+                    .chain(owed.iter().map(|(node, list)| {
+                        (format!("{OWED_NOTICES_KEY}{node}"), owed_bytes(list))
+                    }))
+                    .collect();
+                let stored = self.write_unrecorded(g).is_ok()
+                    && self
+                        .store_board(g, project, &key, changes, (&settings, None), now_ms)
+                        .is_ok();
+                if !stored {
+                    self.boards.restore(project, none);
+                    if let Some(bytes) = own {
+                        self.boards.load_retaining(
+                            project,
+                            &bytes,
+                            now_ms,
+                            runs.retained,
+                            &g.view.node_starts,
+                        );
+                    }
+                    return (key, Vec::new());
+                }
+                return (key, notices);
+            }
+        }
+        (key, Vec::new())
+    }
+
+    /// Stores `project`'s board under `key` with the hub's events `bodies` and the further `settings`, in one transaction, and
+    /// publishes the events once stored.
+    pub(super) fn store_board(
+        &self,
+        g: &mut Inner,
+        project: &str,
+        key: &str,
+        bodies: Vec<Body>,
+        (settings, remove): (&[(String, Vec<u8>)], Option<&str>),
+        now_ms: u64,
+    ) -> Result<(), StoreError> {
+        self.write_unrecorded(g)?;
+        let snapshot = self
+            .boards
+            .snapshot_through(project, now_ms, g.pos)
+            .ok_or_else(|| StoreError(format!("no board for {project}")))?;
+        let all: Vec<(&str, &[u8])> = std::iter::once((key, snapshot.as_slice()))
+            .chain(settings.iter().map(|(k, v)| (k.as_str(), v.as_slice())))
+            .collect();
+        self.store_hub_events(g, bodies, &all, remove, now_ms)
+    }
+
+    pub(super) fn store_hub_events(
+        &self,
+        g: &mut Inner,
+        bodies: Vec<Body>,
+        settings: &[(&str, &[u8])],
+        remove: Option<&str>,
+        now_ms: u64,
+    ) -> Result<(), StoreError> {
+        let first = g.hub_seq + 1;
+        let events: Vec<Event> = bodies
+            .into_iter()
+            .zip(first..)
+            .map(|(body, seq)| Event {
+                producer_id: RESERVED_HUB_ID.to_string(),
+                seq,
+                at_ms: now_ms,
+                body: Some(body),
+            })
+            .collect();
+        let payloads: Vec<(u64, Vec<u8>)> =
+            events.iter().map(|e| (now_ms, e.encode_to_vec())).collect();
+        let positions = self.store.append_batch_with_setting_changes(
+            RESERVED_HUB_ID,
+            first,
+            &payloads,
+            settings,
+            remove,
+        )?;
+        g.hub_seq += events.len() as u64;
+        for (pos, event) in positions.into_iter().zip(events) {
+            Self::publish(g, Delivered { pos, event });
+        }
+        Ok(())
+    }
+
+    /// ADR-0115: `req` as `node` should get it: a project it names in the spelling that node last reported for it (an older node
+    /// spells a repository on a case-insensitive host in its own case and knows it only so). Commands that name no project, and every
+    /// command to a node that spells it folded, are unchanged. A launch keeps its project as signed (the node answered it itself).
+    pub fn spelled_for(
+        &self,
+        node: &str,
+        mut req: agora_protocol::v1::CommandRequest,
+    ) -> agora_protocol::v1::CommandRequest {
+        use agora_protocol::v1::command_request::Command as C;
+        let project = match req.command.as_mut() {
+            Some(C::AgentStart(c)) => &mut c.project_id,
+            Some(C::TaskUpdate(c)) => &mut c.project_id,
+            Some(C::TaskDispatch(c)) => &mut c.project_id,
+            Some(C::BoardJoin(c)) => &mut c.project_id,
+            Some(C::DeliverTaskHandoff(c)) => &mut c.project_id,
+            Some(C::DeliverTaskAcceptanceNotice(c)) => &mut c.project_id,
+            _ => return req,
+        };
+        let g = self.lock();
+        let spelled = g.view.spelled_for(node, project);
+        if spelled != project.as_str() {
+            *project = spelled.to_string();
+        }
+        req
+    }
+
+    pub(super) fn publish(g: &mut Inner, d: Delivered) {
+        // An answer to a waiting approval: how long the agent waited, both times on the asking machine's clock.
+        if let Some(Body::ApprovalResolved(r)) = &d.event.body {
+            let key = crate::projection::qualified(&d.event.producer_id, &r.approval_id);
+            if let Some(a) = g.view.approvals.get(&key) {
+                let waited = d.event.at_ms.saturating_sub(a.requested_at_ms);
+                g.approval_wait
+                    .observe(std::time::Duration::from_millis(waited));
+            }
+        }
+        let back = g.view.brings_back(&d.event);
+        // #1036: whether this fact takes a node offline, for board membership's next look.
+        let presence = presence_of(&d.event).map(|node| {
+            let online = g.view.nodes.get(node).is_some_and(|n| n.online);
+            (node.to_string(), online)
+        });
+        g.view.apply_at(d.pos, &d.event);
+        if let Some((node, true)) = presence {
+            if !g.view.nodes.get(&node).is_some_and(|n| n.online) {
+                g.left.insert(node);
+            }
+        }
+        g.pos = d.pos;
+        // ADR-0073: a forgotten machine came back. A client that joined while it was hidden holds none of its folders or agents, and
+        // no event will say them again; every client is let go, reconnects from its position and, being before this one, gets a
+        // snapshot (see `subscribe_within`).
+        if back {
+            g.view.remembered_at = d.pos;
+            g.subs.clear();
+            return;
+        }
+        // `try_send`: a full queue means the subscriber is too slow; drop it rather than stall every other node.
+        let before = g.subs.len();
+        g.subs.retain(|s| match s.try_send(d.clone()) {
+            Ok(()) => true,
+            Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => false,
+        });
+        g.subs_dropped = g
+            .subs_dropped
+            .saturating_add(u64::try_from(before - g.subs.len()).unwrap_or(u64::MAX));
+    }
+
+    /// The stored events after `after`, or `None` when they come to more than `max_bytes`: then a snapshot is cheaper and bounded.
+    /// The size is asked of the store first, so a replay over budget copies no payload at all (#519 review: a page of 1 000 large
+    /// events was read into memory before the check).
+    pub(super) fn replay(
+        &self,
+        after: u64,
+        max_bytes: usize,
+    ) -> Result<Option<Vec<Delivered>>, StoreError> {
+        if self.store.payload_bytes_after(after)? > u64::try_from(max_bytes).unwrap_or(u64::MAX) {
+            return Ok(None);
+        }
+        let mut backlog = Vec::new();
+        let (mut at, mut bytes) = (after, 0usize);
+        loop {
+            let page = self.store.events_after(at, PAGE)?;
+            let Some(last) = page.last() else { break };
+            at = last.pos;
+            bytes += page.iter().map(|e| e.payload.len()).sum::<usize>();
+            if bytes > max_bytes {
+                return Ok(None);
+            }
+            backlog.extend(page.iter().filter_map(decode));
+        }
+        Ok(Some(backlog))
+    }
+
+    /// Subscribes from `after` (the last position the subscriber saw), or from the start with `None`. If `after`
+    /// is ahead of the log (the hub was restored from an older backup), or further behind than [`MAX_REPLAY_EVENTS`] or
+    /// [`MAX_REPLAY_BYTES`] of replay, the subscriber gets a snapshot instead.
+    pub fn subscribe(&self, after: Option<u64>) -> Result<Subscription, StoreError> {
+        self.subscribe_within(after, MAX_REPLAY_EVENTS, MAX_REPLAY_BYTES)
+    }
+
+    pub(super) fn subscribe_within(
+        &self,
+        after: Option<u64>,
+        max_events: u64,
+        max_bytes: usize,
+    ) -> Result<Subscription, StoreError> {
+        let mut g = self.lock();
+        let (tx, rx) = sync_channel(SUBSCRIBER_BUFFER);
+        // Positions only grow (one per stored event), so `pos - n` bounds the number of events to replay before any is read.
+        let backlog = match after {
+            Some(n)
+                if n <= g.pos
+                    && g.pos - n <= max_events
+                    && n >= g.view.remembered_at
+                    && (g.view.distrusted_until == 0 || n > g.view.distrusted_until) =>
+            {
+                self.replay(n, max_bytes)?
+            }
+            _ => None,
+        };
+        let sub = match backlog {
+            Some(backlog) => Subscription {
+                snapshot: None,
+                backlog,
+                live: rx,
+            },
+            None => Subscription {
+                snapshot: Some((g.view.clone(), g.pos)),
+                backlog: Vec::new(),
+                live: rx,
+            },
+        };
+        g.subs.push(tx);
+        Ok(sub)
+    }
+
+    pub fn subscriber_count(&self) -> usize {
+        self.lock().subs.len()
+    }
+}

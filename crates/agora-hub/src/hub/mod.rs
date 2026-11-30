@@ -1,0 +1,735 @@
+//! The hub: one place that owns the store and the live view, takes events from node sessions, and fans them
+//! out to subscribers (clients). No sockets and no framing: the server layer authenticates a peer, runs a
+//! [`NodeSession`] for it and hands payloads here; a client connection calls [`Hub::subscribe`].
+//!
+//! Guarantees:
+//! - An event is applied to the store, folded into the view and offered to subscribers as one step under one lock,
+//!   so a subscription that takes its snapshot (or backlog) and registers for live events in that same step sees
+//!   every event exactly once, in order, however many nodes are ingesting at the same time.
+//! - A subscriber that cannot keep up is dropped, not waited for: ingestion never blocks on a slow client. It
+//!   reconnects with `after = last position seen` and gets the backlog (or a fresh snapshot if too far behind).
+//! - Facts only the hub can know (a node's connection dropped) are recorded as events from producer `hub`, in the
+//!   same log, so every client learns them the same way and a rebuilt view agrees with the live one.
+
+use std::ops::Deref;
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use agora_protocol::v1::event::Body;
+use agora_protocol::v1::TaskHandoffDeliveryState as DeliveryState;
+use agora_protocol::v1::{self, Event, NodeLink, NodeLinkReason, NodeOffline};
+use prost::Message;
+
+use crate::ca::RESERVED_HUB_ID;
+use crate::projection::View;
+use crate::session::{Ingest, NodeSession, SessionError};
+use crate::store::{Append, EventStore, SqliteStore, StoreError};
+
+mod boards;
+mod ingest;
+mod stream;
+mod tasks;
+
+/// Events a subscriber may have queued before it is considered too slow and dropped.
+pub const SUBSCRIBER_BUFFER: usize = 1024;
+const PAGE: usize = 1000;
+/// A subscriber that resumes from a position replays at most this many events, or this many bytes of them; further behind, it gets
+/// a fresh snapshot instead (architecture review R3). Replay runs under the hub lock, so its cost must not grow with how long a
+/// client was away: every node's ingest and every other client waits while it runs.
+pub const MAX_REPLAY_EVENTS: u64 = 10_000;
+pub const MAX_REPLAY_BYTES: usize = 8 << 20;
+
+#[derive(Default)]
+struct BoardRuns {
+    retained: std::collections::BTreeMap<agora_core::TaskId, agora_core::AgentId>,
+    lost: Vec<(String, agora_core::AgentId)>,
+}
+
+impl BoardRuns {
+    fn for_project(g: &Inner, project: &str) -> Self {
+        let mut runs = Self::default();
+        for pending in g.handoffs.values().filter(|p| p.board_project == project) {
+            let id = &pending.delivery.task_id;
+            let Some(task) = g.view.tasks.get(&format!("{project}/{id}")) else {
+                continue;
+            };
+            if task.board_revision != Some(pending.task_revision) {
+                continue;
+            }
+            let receiver = agora_core::AgentId::new(pending.receiver());
+            if pending.receiver_run(&g.view).is_some_and(|agent| {
+                (agent.running || agent.awaiting_restart_start)
+                    && !agent.forgotten
+                    && agent.run_since <= task.board_position
+            }) {
+                runs.retained.insert(agora_core::TaskId::new(id), receiver);
+            } else {
+                runs.lost.push((id.clone(), receiver));
+            }
+        }
+        // The maintainer's decision of 2026-11-29 (ADR-0124 Amendment A): every other claim of the project is kept the same way while
+        // its owner's run is the one that made it: running, or awaiting its start after its node said the holder kept that exact run
+        // (`NodeOnline.retained_agent_runs`), since before the task's last board change. A run that ended, a run that another took the
+        // agent's id over from, and a node without that evidence give it back as before.
+        // Only this project's tasks: the view's keys are `<project>/<task>`, so they are one range of the map.
+        let prefix = format!("{project}/");
+        for (key, task) in g
+            .view
+            .tasks
+            .range(prefix.clone()..)
+            .take_while(|(k, _)| k.starts_with(&prefix))
+        {
+            let Some(id) = key.strip_prefix(&prefix) else {
+                continue;
+            };
+            if task.done
+                || task.owner.is_empty()
+                || runs.retained.contains_key(&agora_core::TaskId::new(id))
+            {
+                continue;
+            }
+            // A forgotten agent (or one of a forgotten machine) keeps nothing: its claims go back at the board's next look.
+            if g.view.agents.get(&task.owner).is_some_and(|agent| {
+                agent.project_id == project
+                    && (agent.running || agent.awaiting_restart_start)
+                    && !agent.forgotten
+                    && agent.run_since <= task.board_position
+            }) {
+                runs.retained.insert(
+                    agora_core::TaskId::new(id),
+                    agora_core::AgentId::new(task.owner.clone()),
+                );
+            }
+        }
+        runs
+    }
+}
+
+/// One event with its place in the global log.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Delivered {
+    pub pos: u64,
+    pub event: Event,
+}
+
+/// What a new subscriber receives.
+pub struct Subscription {
+    /// Present when the subscriber asked from the start, or asked from a position the hub cannot serve.
+    pub snapshot: Option<(View, u64)>,
+    /// Events after the requested position, oldest first (empty with a snapshot).
+    pub backlog: Vec<Delivered>,
+    /// Everything after the snapshot/backlog, live. Closed when the subscriber falls behind.
+    pub live: Receiver<Delivered>,
+}
+
+struct Inner {
+    view: View,
+    pos: u64,
+    hub_seq: u64,
+    handoffs: crate::handoff::Queue,
+    task_notices: crate::task_notice::Queue,
+    /// A board restart transaction that must be retried before another board operation.
+    board_restarts: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+    subs: Vec<SyncSender<Delivered>>,
+    /// Subscribers let go because their queue was full (a slow window) or closed (`GET /api/metrics`).
+    subs_dropped: u64,
+    /// How long an agent waited for a person's answer (`GET /api/metrics`).
+    approval_wait: crate::metrics::Histogram,
+    /// #996: presence facts about connections that ended while the store refused the write, oldest first, with the hub clock of
+    /// the end. They are written before any later hub fact (so a node's next `NodeLink { up }` always comes after them) and by
+    /// [`Hub::record_unrecorded`] once the store works again. Memory only: a hub that restarts records every node offline anyway.
+    unrecorded: std::collections::VecDeque<(Body, u64)>,
+    /// #1036: nodes a published fact took offline since board membership last looked ([`Hub::board_membership`]). Membership
+    /// compares the online nodes with its last look, so a node that left and came back between two looks (its late end and its
+    /// redial's `up` written together, #996) would otherwise look as if it never left.
+    left: std::collections::BTreeSet<String>,
+    /// ADR-0112 Amendment A: the machines whose latest link agreed on `mesh.fleet_status.v1`; only they and their agents are in the
+    /// hub-wide view. Kept when the link ends (an offline machine is decided by its last link), memory only: after a hub restart a
+    /// machine is left out until it connects again.
+    fleet_agreed: std::collections::BTreeSet<String>,
+    /// ADR-0131: `task_take_next` requests of the current second (memory only).
+    pickup_rate: crate::task_pickup::Rate,
+}
+
+/// #1150: board notices for agents whose machine was not connected when they were made (a merge of an older hub's boards runs at
+/// the first board call after a start, often before every machine is back) are kept in the hub's settings under this prefix and the
+/// machine's id (`board-notices.<node>`, a JSON list of `{"agent", "body"}`, oldest first), stored with the merge that made them, so a
+/// hub that restarts before the machine is back still has them. Given and removed when it connects ([`Hub::take_owed_notices`]);
+/// dropped when the machine is forgotten.
+const OWED_NOTICES_KEY: &str = "board-notices.";
+
+/// A run id as hex (the limits' key).
+fn tp_hex(run: &[u8; 16]) -> String {
+    run.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The most board notices kept for one machine that is not connected (see [`OWED_NOTICES_KEY`]).
+const OWED_NOTICES: usize = 1024;
+
+/// What `board-notices.<node>` says is owed to `node`; a value the hub did not write reads as nothing.
+fn owed_from(node: &str, bytes: &[u8]) -> Vec<crate::board::Notice> {
+    let Ok(items) = serde_json::from_slice::<Vec<serde_json::Value>>(bytes) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|v| {
+            Some(crate::board::Notice {
+                to_node: node.to_string(),
+                to_agent: v.get("agent")?.as_str()?.to_string(),
+                body: v.get("body")?.as_str()?.to_string(),
+            })
+        })
+        .collect()
+}
+
+fn owed_bytes(owed: &[crate::board::Notice]) -> Vec<u8> {
+    let items: Vec<serde_json::Value> = owed
+        .iter()
+        .map(|n| serde_json::json!({"agent": n.to_agent, "body": n.body}))
+        .collect();
+    serde_json::Value::Array(items).to_string().into_bytes()
+}
+
+/// Whether `agent` (`<node>/<agent>`) runs in `project`, as the board's `sync` keeps an agent registered. An agent of a forgotten
+/// machine does not (ADR-0073: nothing is owed to it, #1150), until the machine connects again.
+fn runs_in(view: &View, agent: &str, project: &str) -> bool {
+    view.agents
+        .get(agent)
+        .is_some_and(|a| a.running && !a.forgotten && a.project_id == project)
+}
+
+pub struct Hub {
+    /// The hub's own numbers (`GET /api/metrics`, when `--metrics` turned it on).
+    metrics: crate::metrics::Metrics,
+    metrics_on: std::sync::atomic::AtomicBool,
+    boards: crate::board::Boards,
+    /// ADR-0095: each person's recent task dispatches, across all their windows.
+    dispatches: crate::dispatch::DispatchRates,
+    /// ADR-0130 Amendment B: the references of routed dispatches waiting for their claim and answer (memory only).
+    dispatch_refs: crate::dispatch_ref::DispatchRefs,
+    /// ADR-0130 Amendment B: a counter per person, raised when their own notices change; each of their windows compares it with the one
+    /// it last saw and tells its window to read them again (`PersonalNoticesChanged`, never in the log).
+    personal_hints: Mutex<std::collections::HashMap<String, u64>>,
+    /// ADR-0113 step 4 and ADR-0114: each person's writes of their settings value and of their plugin grants.
+    settings_writes: crate::dispatch::WriteRates,
+    grant_writes: crate::dispatch::WriteRates,
+    /// ADR-0065: pairing sessions, in memory only.
+    pairing: crate::pairing_net::Shared,
+    prices: std::sync::RwLock<(std::sync::Arc<crate::usage::Catalog>, u64)>,
+    store: Arc<SqliteStore>,
+    /// At most one node event job is scheduled on the blocking pool per hub.
+    pub(crate) event_writer: Arc<tokio::sync::Semaphore>,
+    /// #996: whether a task is retrying the presence facts the store refused (at most one per hub).
+    pub(crate) recording_later: std::sync::atomic::AtomicBool,
+    router: std::sync::Arc<crate::router::Router>,
+    /// ADR-0088 Amendment A: the preview origins (ports, tickets, tokens, relayed connections).
+    previews: std::sync::Arc<crate::preview_net::PreviewNet>,
+    /// ADR-0108: the forgets owed to each node, kept in the store.
+    forgets: Arc<crate::forgets::Forgets>,
+    /// ADR-0119: the cross-machine helper starts this hub carries (chains, pending starts, per-machine limits), in memory only.
+    helpers: std::sync::Mutex<crate::helpers::HelperBroker>,
+    inner: Mutex<Inner>,
+}
+
+fn decode(e: &crate::store::StoredEvent) -> Option<Delivered> {
+    Event::decode(e.payload.as_slice())
+        .ok()
+        .map(|event| Delivered { pos: e.pos, event })
+}
+
+/// ADR-0057: the audit row an event about agents starting agents makes, as `(who, action, node, outcome, at_ms)`. `who` is the asking
+/// agent as `<node>/<agent>`. A start is recorded once (an `AgentStarted` said again for an agent the hub knows is not a new start).
+fn spawn_audit(
+    view: &crate::projection::View,
+    event: &Event,
+) -> Option<(String, String, String, String, u64)> {
+    let node = event.producer_id.clone();
+    let q = |id: &str| format!("{node}/{id}");
+    let row = |who: String, action: &str, outcome: String| {
+        Some((who, action.to_string(), node.clone(), outcome, event.at_ms))
+    };
+    match event.body.as_ref()? {
+        // #1150: a request stated after its decision (a late re-announcement) asks nothing again.
+        Body::ApprovalRequested(a)
+            if a.action == "agent.start" && !view.approval_decided(&node, &a.approval_id) =>
+        {
+            row(q(&a.agent_id), "agent.start.asked", a.approval_id.clone())
+        }
+        Body::ApprovalResolved(r) => {
+            let asked = view.approvals.get(&q(&r.approval_id))?;
+            if asked.action != "agent.start" {
+                return None;
+            }
+            let outcome = match (r.approved, r.signer_device_id.is_empty()) {
+                (true, _) => format!(
+                    "approved:{}:grant={}:nested={}",
+                    r.signer_device_id, r.helper_grant, r.helpers_may_start
+                ),
+                (false, false) => format!("denied:{}", r.signer_device_id),
+                (false, true) => "withdrawn".to_string(),
+            };
+            // The view keeps the asking agent by its hub-wide key already.
+            row(asked.agent_id.clone(), "agent.start.decided", outcome)
+        }
+        Body::AgentStartRefused(r) => row(q(&r.agent_id), "agent.start", r.code.clone()),
+        Body::AgentStarted(s)
+            if !s.parent_agent_id.is_empty() && !view.agents.contains_key(&q(&s.agent_id)) =>
+        {
+            row(
+                q(&s.parent_agent_id),
+                "agent.start",
+                format!("ok:{}", q(&s.agent_id)),
+            )
+        }
+        // ADR-0059: every start with an option that skips permissions is audited with its options, however it was started (through
+        // the hub or at the machine). The node never gives a helper one.
+        Body::AgentStarted(s)
+            if s.skips_permissions && !view.agents.contains_key(&q(&s.agent_id)) =>
+        {
+            row(
+                q(&s.agent_id),
+                "agent.launch_options",
+                format!("skips_permissions:{}", s.launch_options.join(",")),
+            )
+        }
+        _ => None,
+    }
+}
+
+/// ADR-0088 Amendment A: a preview token holds while the session it was asked from exists (every way a session ends ends it,
+/// whichever process ended it) and the device that opened its forward is still the person's and not revoked.
+fn preview_validity(store: Arc<SqliteStore>) -> crate::preview_net::Validity {
+    Box::new(move |session: &str, creator: &str, user: &str| {
+        let Some(hash) = (0..session.len())
+            .step_by(2)
+            .map(|i| {
+                session
+                    .get(i..i + 2)
+                    .and_then(|b| u8::from_str_radix(b, 16).ok())
+            })
+            .collect::<Option<Vec<u8>>>()
+        else {
+            return false;
+        };
+        let Ok(conn) = store.lock() else {
+            return false;
+        };
+        let session_alive = conn
+            .query_row(
+                "SELECT 1 FROM sessions WHERE token_hash = ?1 AND expires_ms > ?2",
+                rusqlite::params![
+                    hash,
+                    i64::try_from(crate::server::now_ms()).unwrap_or(i64::MAX)
+                ],
+                |_| Ok(()),
+            )
+            .is_ok();
+        let device_theirs = conn
+            .query_row(
+                "SELECT 1 FROM user_devices WHERE device_id = ?1 AND user_id = ?2 AND revoked_ms = 0",
+                [creator, user],
+                |_| Ok(()),
+            )
+            .is_ok();
+        session_alive && device_theirs
+    })
+}
+
+impl Hub {
+    /// Opens the hub on a store, rebuilding the view from the log. See [`Hub::open_at`].
+    pub fn open(store: SqliteStore) -> Result<Self, StoreError> {
+        Self::open_at(store, crate::server::now_ms())
+    }
+
+    /// Opens the hub on a store, rebuilding the view from the log, at `now_ms` (hub clock).
+    ///
+    /// ADR-0070: presence is the hub's fact about live connections, and a hub that has just opened has none. A node the rebuilt
+    /// view shows online (its last presence fact says so: the hub stopped without recording the end of its connection, or the
+    /// fact is an old `NodeOnline` from before ADR-0070) is recorded offline here, before any connection is accepted: `NodeOffline`
+    /// for clients from before ADR-0070, then `NodeLink { up: false, reason: closed }` for the node's latest connection, with
+    /// `last_heard_ms` the last time the log heard of the node (not now), so "last seen" stays true. Nothing is recorded for a node
+    /// already offline, so opening again adds nothing.
+    pub fn open_at(store: SqliteStore, now_ms: u64) -> Result<Self, StoreError> {
+        let (view, pos) = View::rebuild(&store)?;
+        let hub_seq = store.acked(RESERVED_HUB_ID)?;
+        let handoffs = crate::handoff::load(&store)?;
+        let task_notices = crate::task_notice::load(&store)?;
+        let store = Arc::new(store);
+        let router = crate::router::Router::new();
+        let previews = Arc::new(crate::preview_net::PreviewNet::with_validity(
+            Arc::clone(&router),
+            preview_validity(Arc::clone(&store)),
+        ));
+        let hub = Self {
+            metrics: crate::metrics::Metrics::default(),
+            metrics_on: std::sync::atomic::AtomicBool::new(false),
+            dispatches: crate::dispatch::DispatchRates::default(),
+            dispatch_refs: crate::dispatch_ref::DispatchRefs::default(),
+            personal_hints: Mutex::new(std::collections::HashMap::new()),
+            settings_writes: crate::dispatch::WriteRates::new(
+                crate::dispatch::MAX_SETTINGS_WRITES,
+                crate::dispatch::WRITE_WINDOW,
+            ),
+            grant_writes: crate::dispatch::WriteRates::new(
+                crate::dispatch::MAX_GRANT_WRITES,
+                crate::dispatch::WRITE_WINDOW,
+            ),
+            boards: crate::board::Boards::new(),
+            pairing: crate::pairing_net::Shared::new(),
+            prices: std::sync::RwLock::new((crate::usage::Catalog::bundled(), 0)),
+            forgets: Arc::new(crate::forgets::Forgets::new(Arc::clone(&store))),
+            helpers: std::sync::Mutex::new(crate::helpers::HelperBroker::default()),
+            store,
+            event_writer: Arc::new(tokio::sync::Semaphore::new(1)),
+            recording_later: std::sync::atomic::AtomicBool::new(false),
+            previews,
+            router,
+            inner: Mutex::new(Inner {
+                view,
+                pos,
+                hub_seq,
+                handoffs,
+                task_notices,
+                board_restarts: Default::default(),
+                subs: Vec::new(),
+                subs_dropped: 0,
+                approval_wait: crate::metrics::Histogram::with_bounds(&crate::metrics::ANSWER_US),
+                unrecorded: std::collections::VecDeque::new(),
+                left: std::collections::BTreeSet::new(),
+                fleet_agreed: std::collections::BTreeSet::new(),
+                pickup_rate: crate::task_pickup::Rate::default(),
+            }),
+        };
+        {
+            let mut g = hub.lock();
+            let stale: Vec<(String, u64, u64)> = g
+                .view
+                .nodes
+                .iter()
+                .filter(|(_, n)| n.online)
+                .map(|(id, n)| (id.clone(), n.link_generation, n.last_event_ms))
+                .collect();
+            for (node, generation, last_heard_ms) in stale {
+                hub.emit(
+                    &mut g,
+                    Body::NodeOffline(NodeOffline {
+                        node_id: node.clone(),
+                    }),
+                    now_ms,
+                )?;
+                hub.emit(
+                    &mut g,
+                    Body::NodeLink(NodeLink {
+                        node_id: node,
+                        up: false,
+                        reason: NodeLinkReason::Closed as i32,
+                        generation,
+                        last_heard_ms,
+                    }),
+                    now_ms,
+                )?;
+            }
+        }
+        // Upgrade queues created before ADR-0121. The write also initializes expired rows.
+        hub.refresh_handoff_statuses(now_ms, true, |_| false)?;
+        hub.refresh_task_review_projects(now_ms)?;
+        Ok(hub)
+    }
+
+    /// Replaces the price table (overrides already applied) and says when it was refreshed (ms since the epoch; 0 for the
+    /// table bundled with the release).
+    pub fn set_prices(&self, catalog: crate::usage::Catalog, at_ms: u64) {
+        if let Ok(mut p) = self.prices.write() {
+            *p = (std::sync::Arc::new(catalog), at_ms);
+        }
+    }
+
+    /// Tokens and estimated cost per agent (ADR-0033). An agent whose model has no price has no estimate; an agent that reported its
+    /// own cost in US dollars (ADR-0058) has that instead.
+    pub fn usage_report(&self) -> agora_protocol::v1::UsageReportResult {
+        use crate::usage::{Cost, Usage};
+        let (catalog, prices_at_ms) = match self.prices.read() {
+            Ok(p) => (std::sync::Arc::clone(&p.0), p.1),
+            Err(_) => (crate::usage::Catalog::bundled(), 0),
+        };
+        let (view, _) = self.view();
+        let mut total = 0u64;
+        let agents = view
+            .agents
+            .iter()
+            .map(|(id, a)| {
+                let usage = Usage {
+                    input_tokens: a.input_tokens,
+                    output_tokens: a.output_tokens,
+                    ..Usage::default()
+                };
+                // ADR-0058: a cost the agent reported itself in US dollars is what it cost; only without one is it estimated.
+                let reported = a
+                    .session
+                    .cost_micros
+                    .filter(|_| a.session.currency == "USD");
+                let micro_usd =
+                    reported.or_else(|| catalog.cost(&a.model, &usage, None).map(Cost::micro_usd));
+                total = total.saturating_add(micro_usd.unwrap_or(0));
+                agora_protocol::v1::AgentUsage {
+                    agent_id: id.clone(),
+                    model: a.model.clone(),
+                    input_tokens: a.input_tokens,
+                    output_tokens: a.output_tokens,
+                    micro_usd,
+                }
+            })
+            .collect();
+        agora_protocol::v1::UsageReportResult {
+            agents,
+            total_micro_usd: total,
+            prices_at_ms,
+        }
+    }
+
+    /// The pairing state (ADR-0065): the switch, the sessions, the limits. Memory only.
+    pub fn pairing(&self) -> &crate::pairing_net::Shared {
+        &self.pairing
+    }
+
+    /// ADR-0095: the per-person dispatch counts (`task.dispatch_limited`).
+    pub fn dispatches(&self) -> &crate::dispatch::DispatchRates {
+        &self.dispatches
+    }
+
+    /// ADR-0130 Amendment B: writes a reference into `req` when it is a person's dispatch to a node whose link agreed on
+    /// `task.dispatch_ref.v1` (a client's own value is always replaced); the reference, to settle when the node answers.
+    pub fn issue_dispatch_ref(
+        &self,
+        who: &str,
+        req: &mut agora_protocol::v1::CommandRequest,
+    ) -> Option<Vec<u8>> {
+        let Some(agora_protocol::v1::command_request::Command::TaskDispatch(d)) =
+            req.command.as_mut()
+        else {
+            return None;
+        };
+        d.dispatch_ref.clear();
+        let node = req.target_node.as_str();
+        if node.is_empty()
+            || !self
+                .router
+                .has_capability(node, agora_protocol::handshake::TASK_DISPATCH_REF_V1)
+        {
+            return None;
+        }
+        let project = agora_core::fold_project_id(&d.project_id);
+        let reference = self.dispatch_refs.issue(
+            who,
+            project.as_ref(),
+            &d.task_id,
+            node,
+            &d.agent_id,
+            std::time::Instant::now(),
+        )?;
+        d.dispatch_ref.clone_from(&reference);
+        Some(reference)
+    }
+
+    /// ADR-0130 Amendment B: the node answered the dispatch that carried `reference` (`done`: a `TaskDispatchResult`). The claim it made
+    /// has its provenance verified, or forgotten when the dispatch did not happen.
+    pub fn dispatch_answered(&self, reference: &[u8], done: bool) {
+        let outcome = match self.dispatch_refs.answered(reference, done) {
+            crate::dispatch_ref::Answered::Nothing => Ok(()),
+            crate::dispatch_ref::Answered::Verify { project, task } => {
+                crate::dispatch_ref::verify(self.store(), &project, &task)
+            }
+            crate::dispatch_ref::Answered::Drop { project, task } => {
+                crate::dispatch_ref::forget(self.store(), &project, &task)
+            }
+        };
+        if let Err(e) = outcome {
+            crate::log_line!("dispatch provenance not settled: {e:?}");
+        }
+    }
+
+    /// ADR-0130 Amendment B: how many times `user`'s own notices changed (0 before any), for their windows to compare.
+    pub fn personal_hint(&self, user: &str) -> u64 {
+        self.personal_hints
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(user)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    fn raise_personal_hint(&self, user: &str) {
+        *self
+            .personal_hints
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(user.to_string())
+            .or_insert(0) += 1;
+    }
+
+    /// ADR-0130 Amendment B: a page of `user`'s own notices, each of a project they can read now (`projects`: `node/project` grants;
+    /// `None`: all, the owner).
+    pub fn personal_notices_page(
+        &self,
+        user: &str,
+        projects: Option<&std::collections::BTreeSet<String>>,
+        req: &agora_protocol::v1::PersonalNoticesPage,
+        now_ms: u64,
+    ) -> Result<agora_protocol::v1::PersonalNoticesPageResult, agora_protocol::Error> {
+        let can_read = |project: &str| {
+            projects.is_none_or(|grants| {
+                grants.iter().any(|g| {
+                    g.split_once('/')
+                        .is_some_and(|(_, p)| agora_core::fold_project_id(p).as_ref() == project)
+                })
+            })
+        };
+        crate::project_notice::personal_page(self.store(), user, req, now_ms, can_read).map_err(
+            |_| {
+                agora_protocol::Error::new(agora_protocol::ErrorCode::Internal)
+                    .with("incident_id", "personal_notices.page")
+            },
+        )
+    }
+
+    /// ADR-0113 step 4: each person's writes of their own settings value (`rate.limited`).
+    pub fn settings_writes(&self) -> &crate::dispatch::WriteRates {
+        &self.settings_writes
+    }
+
+    /// ADR-0114: each person's plugin grant changes (`rate.limited`).
+    pub fn grant_writes(&self) -> &crate::dispatch::WriteRates {
+        &self.grant_writes
+    }
+
+    /// Where connected nodes wait for commands (ADR-0029).
+    /// ADR-0119: the cross-machine helper starts this hub carries.
+    pub fn helpers(&self) -> std::sync::MutexGuard<'_, crate::helpers::HelperBroker> {
+        self.helpers.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn router(&self) -> &std::sync::Arc<crate::router::Router> {
+        &self.router
+    }
+
+    /// ADR-0088 Amendment A: the preview origins.
+    pub fn previews(&self) -> &std::sync::Arc<crate::preview_net::PreviewNet> {
+        &self.previews
+    }
+
+    pub fn store(&self) -> &SqliteStore {
+        &self.store
+    }
+
+    /// ADR-0108: the forgets owed to each node.
+    pub fn forgets(&self) -> &Arc<crate::forgets::Forgets> {
+        &self.forgets
+    }
+
+    pub(crate) fn shared_store(&self) -> Arc<SqliteStore> {
+        Arc::clone(&self.store)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        // A panic while holding the lock cannot leave the view half-applied (apply is the last step), so keep going.
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Turns on `GET /api/metrics` (`agora hub run --metrics`). The numbers are counted either way; this only lets them be read.
+    pub fn enable_metrics(&self) {
+        self.metrics_on
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether `GET /api/metrics` was turned on.
+    pub fn metrics_on(&self) -> bool {
+        self.metrics_on.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The hub's numbers in the Prometheus text format, or `None` when they were not turned on.
+    pub fn metrics_text(&self) -> Option<String> {
+        if !self.metrics_on.load(std::sync::atomic::Ordering::Relaxed) {
+            return None;
+        }
+        let gauges = {
+            let g = self.lock();
+            crate::metrics::Gauges {
+                nodes_known: g.view.nodes.len(),
+                nodes_online: g.view.nodes.values().filter(|n| n.online).count(),
+                subscribers: g.subs.len(),
+                subscribers_dropped: g.subs_dropped,
+                approvals_waiting: g.view.approvals.len(),
+                approval_wait: g.approval_wait.snapshot(),
+                relays_dropped: self.router.relays_dropped(),
+                terminal_bytes: self.router.terminal_bytes(),
+                events_stored: g.pos,
+                resyncs: 0,
+                node_commands_queued: 0,
+                node_commands_unanswered: 0,
+            }
+        };
+        // The router's own lock, taken after the hub's is let go.
+        let (node_commands_queued, node_commands_unanswered) = self.router.node_load();
+        // Read outside the hub's lock: it is a query on the store.
+        let resyncs = self.store.resync_count().unwrap_or(0);
+        Some(self.metrics.render(&crate::metrics::Gauges {
+            resyncs,
+            node_commands_queued,
+            node_commands_unanswered,
+            ..gauges
+        }))
+    }
+
+    /// Whether any node by this id has ever been seen (online or not).
+    pub fn node_known(&self, node: &str) -> bool {
+        self.lock().view.nodes.contains_key(node)
+    }
+
+    /// Captures a command's shown target and whether the machine is known, under one projection lock.
+    pub(crate) fn audit_target<'a>(
+        &self,
+        req: &'a agora_protocol::v1::CommandRequest,
+    ) -> (crate::audit::Target<'a>, bool) {
+        let g = self.lock();
+        let target =
+            crate::audit::Target::for_command(&req.target_node, req.command.as_ref(), &g.view);
+        (target, g.view.nodes.contains_key(&req.target_node))
+    }
+
+    /// ADR-0108: the project of `node`'s agent `agent` (its own id), for the audit row of a forget passed on to it; empty when not known.
+    pub(crate) fn agent_project(&self, node: &str, agent: &str) -> String {
+        self.lock()
+            .view
+            .agents
+            .get(&crate::projection::qualified(node, agent))
+            .map(|a| a.project_id.clone())
+            .unwrap_or_default()
+    }
+
+    /// The current view and the log position it reflects.
+    pub fn view(&self) -> (View, u64) {
+        let g = self.lock();
+        (g.view.clone(), g.pos)
+    }
+
+    pub(crate) fn shadows_local_task(&self, event: &Event) -> bool {
+        event.producer_id != RESERVED_HUB_ID
+            && matches!(event.body, Some(Body::TaskChanged(_)))
+            && self.lock().view.shadows_local_task(event)
+    }
+}
+
+/// The node a presence fact can take offline (the view decides whether it does): the one a hub's `NodeOffline` or `NodeLink` names,
+/// or the sender of a node's own `NodeOffline` (see `View::apply`).
+fn presence_of(event: &Event) -> Option<&str> {
+    match &event.body {
+        Some(Body::NodeOffline(e)) if event.producer_id == RESERVED_HUB_ID => Some(&e.node_id),
+        Some(Body::NodeOffline(_)) => Some(&event.producer_id),
+        Some(Body::NodeLink(e)) if !e.up => Some(&e.node_id),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,511 @@
+//! Taking events in from nodes: ingesting, reconciling, forgetting agents and nodes, node links, and writing to the store.
+
+use super::*;
+
+impl Hub {
+    /// Passes one payload from a node's session through the store, the view and the subscribers.
+    pub fn ingest(
+        &self,
+        session: &mut NodeSession<impl Deref<Target = SqliteStore>>,
+        payload: &[u8],
+    ) -> Result<Ingest, SessionError> {
+        let asked = std::time::Instant::now();
+        let mut g = self.lock();
+        let held = std::time::Instant::now();
+        self.metrics.lock_wait.observe(held - asked);
+        let outcome = self.ingest_locked(&mut g, session, payload);
+        self.metrics.ingest.observe(held.elapsed());
+        outcome
+    }
+
+    pub(super) fn ingest_locked(
+        &self,
+        g: &mut MutexGuard<'_, Inner>,
+        session: &mut NodeSession<impl Deref<Target = SqliteStore>>,
+        payload: &[u8],
+    ) -> Result<Ingest, SessionError> {
+        let (outcome, stored) = session.event_stored(payload)?;
+        if let Ingest::Applied { pos, .. } | Ingest::Resynced { pos, .. } = outcome {
+            crate::metrics::saturating_add(&self.metrics.events_ingested, 1);
+            // The session already decoded it successfully, so this cannot fail; stay defensive anyway.
+            if let Ok(event) = Event::decode(stored.as_deref().unwrap_or(payload)) {
+                let at_ms = event.at_ms;
+                let (restarted, changed_agent) = match &event.body {
+                    Some(Body::NodeOnline(_)) => (Some(event.producer_id.clone()), None),
+                    Some(Body::AgentStarted(a)) => (
+                        None,
+                        Some(crate::projection::qualified(
+                            &event.producer_id,
+                            &a.agent_id,
+                        )),
+                    ),
+                    Some(Body::AgentExited(a)) => (
+                        None,
+                        Some(crate::projection::qualified(
+                            &event.producer_id,
+                            &a.agent_id,
+                        )),
+                    ),
+                    Some(Body::AgentInterrupted(a)) => (
+                        None,
+                        Some(crate::projection::qualified(
+                            &event.producer_id,
+                            &a.agent_id,
+                        )),
+                    ),
+                    _ => (None, None),
+                };
+                // Read before the event is folded in: whether an agent is new, and what a decision was about.
+                let audit = spawn_audit(&g.view, &event);
+                // ADR-0088 Amendment A: a forward opened or ended; one that ended takes its port, tokens and connections with it.
+                if let Some(Body::PreviewChanged(c)) = &event.body {
+                    if let Some(f) = &c.forward {
+                        self.previews.changed(&event.producer_id, f);
+                    }
+                }
+                // ADR-0122: a machine that will not give a shared item to its agents says so; kept against that item's version.
+                if let Some(Body::ShareItemRefused(r)) = &event.body {
+                    if r.node_id == event.producer_id {
+                        if let Err(e) = crate::shares::Shares::new(&self.store).refusal(
+                            &event.producer_id,
+                            r,
+                            at_ms,
+                        ) {
+                            crate::log_line!(
+                                "share: refusal from {} not kept: {e:?}",
+                                event.producer_id
+                            );
+                        }
+                    }
+                }
+                // ADR-0119 (review of step 3, finding 2): a helper with a parent on another machine joins that machine's chain only when
+                // the hub sees it start new here under exactly the parent a carried start named.
+                if let Some(Body::AgentStarted(st)) = &event.body {
+                    if !st.parent_node_id.is_empty() {
+                        let new = !g
+                            .view
+                            .agents
+                            .contains_key(&format!("{}/{}", event.producer_id, st.agent_id));
+                        let verified = self.helpers().agent_started(
+                            &event.producer_id,
+                            &st.agent_id,
+                            &st.parent_node_id,
+                            &st.parent_node_agent_id,
+                            (new, &st.run_id, &st.project_id),
+                            crate::server::now_ms(),
+                        );
+                        self.remember_task_notice_parent(verified);
+                    }
+                }
+                Self::publish(g, Delivered { pos, event });
+                if let Some((who, action, node, outcome, at_ms)) = audit {
+                    let _ = crate::audit::Audit::new(self.store())
+                        .record(at_ms, &who, &action, &node, &outcome);
+                }
+                if let Some(node) = restarted.as_deref() {
+                    self.boards.note_restart(node);
+                    for project in self.boards.loaded_projects() {
+                        g.board_restarts
+                            .entry(project.clone())
+                            .or_default()
+                            .insert(node.to_string());
+                        self.reconcile_after_agent_event(g, &project, at_ms);
+                    }
+                } else if let Some(agent) = changed_agent {
+                    // The boards where this agent waits for a handoff or holds a claim: a claim kept across a restart is given back
+                    // once the agent's events say that run ended (ADR-0124 decision 3, Amendment A).
+                    let projects: std::collections::BTreeSet<_> = g
+                        .handoffs
+                        .values()
+                        .filter(|pending| {
+                            pending.receiver() == agent && self.boards.has(&pending.board_project)
+                        })
+                        .map(|pending| pending.board_project.clone())
+                        .chain(
+                            g.view
+                                .agents
+                                .get(&agent)
+                                .map(|a| a.project_id.clone())
+                                .filter(|project| {
+                                    self.boards.has(project) && {
+                                        let prefix = format!("{project}/");
+                                        g.view
+                                            .tasks
+                                            .range(prefix.clone()..)
+                                            .take_while(|(k, _)| k.starts_with(&prefix))
+                                            .any(|(_, t)| t.owner == agent && !t.done)
+                                    }
+                                }),
+                        )
+                        .collect();
+                    for project in projects {
+                        self.reconcile_after_agent_event(g, &project, at_ms);
+                    }
+                }
+            }
+        }
+        Ok(outcome)
+    }
+
+    pub(super) fn reconcile_after_agent_event(&self, g: &mut Inner, project: &str, now_ms: u64) {
+        if let Err(error) =
+            self.reconcile_board_runs(g, project, &format!("board.{project}"), now_ms)
+        {
+            crate::log_line!("board restart reconciliation: {project}: {error}");
+        }
+    }
+
+    pub(super) fn reconcile_board_runs(
+        &self,
+        g: &mut Inner,
+        project: &str,
+        key: &str,
+        now_ms: u64,
+    ) -> Result<(), StoreError> {
+        let runs = BoardRuns::for_project(g, project);
+        // A claim kept until now that is kept no more may be given back here, which changes the board too.
+        let may_change = g.board_restarts.contains_key(project)
+            || !runs.lost.is_empty()
+            || self.boards.has_events(project)
+            || self.boards.retain_would_drop(project, &runs.retained);
+        let before = may_change.then(|| self.boards.checkpoint(project));
+        let events = self.board_run_changes(g, project, runs, now_ms);
+        if !events.is_empty() {
+            if let Err(error) = self.store_board(g, project, key, events, (&[], None), now_ms) {
+                if let Some(before) = before {
+                    self.boards.restore(project, before);
+                }
+                return Err(error);
+            }
+        }
+        g.board_restarts.remove(project);
+        Ok(())
+    }
+
+    pub(super) fn board_run_changes(
+        &self,
+        g: &Inner,
+        project: &str,
+        runs: BoardRuns,
+        now_ms: u64,
+    ) -> Vec<Body> {
+        self.boards.reconcile_runs(
+            project,
+            runs.retained,
+            &runs.lost,
+            g.board_restarts.get(project).into_iter().flatten(),
+            now_ms,
+        )
+    }
+
+    // Join results and legacy reverts have already happened on the node. Keep accepting them in
+    // memory if the store refuses, and retry their events with the board on the next operation.
+    pub(super) fn record_accepted_board_changes(
+        &self,
+        g: &mut Inner,
+        project: &str,
+        key: &str,
+        events: Vec<Body>,
+        now_ms: u64,
+    ) {
+        if !events.is_empty()
+            && self
+                .store_board(g, project, key, events.clone(), (&[], None), now_ms)
+                .is_err()
+        {
+            self.boards.defer_events(project, events);
+        }
+    }
+
+    /// ADR-0053: the hub stops listing a closed agent. `agent` is the hub-wide key. Refused while it runs; its earlier events stay in
+    /// the store, and its tokens and cost still count.
+    ///
+    /// ADR-0108: the forget is then owed to the agent's node (also for an agent forgotten before, so a forget the node refused while
+    /// the agent still ran there can be made again), which removes the saved conversation and the Resume offer once it hears of it
+    /// (`server.rs` sends it). Returns the node and the node's own id of the agent.
+    pub fn forget_agent(
+        &self,
+        agent: &str,
+        now_ms: u64,
+    ) -> Result<(String, String), agora_protocol::Error> {
+        use agora_protocol::{Error, ErrorCode};
+        let mut g = self.lock();
+        let forgotten = match g.view.agents.get(agent) {
+            None => return Err(Error::new(ErrorCode::AgentNotFound).with("agent_id", agent)),
+            Some(a) if a.running => {
+                return Err(Error::new(ErrorCode::AgentRunning).with("agent_id", agent))
+            }
+            Some(a) => a.forgotten,
+        };
+        if !forgotten {
+            self.emit(
+                &mut g,
+                Body::AgentForgotten(agora_protocol::v1::AgentForgotten {
+                    agent_id: agent.to_string(),
+                }),
+                now_ms,
+            )
+            .map_err(|_| Error::new(ErrorCode::Internal))?;
+        }
+        drop(g);
+        let (node, local) = agent.split_once('/').unwrap_or((agent, ""));
+        if !local.is_empty() {
+            if let Err(e) = self.forgets.add(node, local) {
+                // Operational log, not UI text: the hub has forgotten the agent; its node keeps the file until retention removes it.
+                crate::log_line!("agent.forget: {agent}: not owed to its node: {e}");
+            }
+        }
+        Ok((node.to_string(), local.to_string()))
+    }
+
+    /// ADR-0122: announces a shared item's change (written by the hub, no content) to every subscriber the scope lets see it.
+    pub fn share_item_changed(
+        &self,
+        changed: agora_protocol::v1::ShareItemChanged,
+        now_ms: u64,
+    ) -> Result<(), agora_protocol::Error> {
+        let mut g = self.lock();
+        self.emit(&mut g, Body::ShareItemChanged(changed), now_ms)
+            .map_err(|_| agora_protocol::Error::new(agora_protocol::ErrorCode::Internal))
+    }
+
+    /// ADR-0073: the hub stops listing an offline machine and what it ran. With `refuse_return`, every certificate enrolled under it
+    /// is revoked first, so its next connection is refused until it enrolls again. History stays, and usage still counts.
+    pub fn forget_node(
+        &self,
+        node: &str,
+        refuse_return: bool,
+        now_ms: u64,
+    ) -> Result<(), agora_protocol::Error> {
+        use agora_protocol::{Error, ErrorCode};
+        let mut g = self.lock();
+        // #996: a machine that left while the store refused the record is offline; it is written first so the check sees it.
+        self.write_unrecorded(&mut g)
+            .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "node.forget"))?;
+        match g.view.nodes.get(node) {
+            None => return Err(Error::new(ErrorCode::NodeUnknown).with("node_id", node)),
+            Some(n) if n.online => {
+                return Err(Error::new(ErrorCode::NodeOnline).with("node_id", node))
+            }
+            Some(n) if n.forgotten && !refuse_return => return Ok(()),
+            Some(_) => {}
+        }
+        if refuse_return {
+            crate::enroll::Enrollment::new(self.store())
+                .revoke(node, now_ms)
+                .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "node.forget"))?;
+        }
+        self.emit(
+            &mut g,
+            Body::NodeForgotten(agora_protocol::v1::NodeForgotten {
+                node_id: node.to_string(),
+                refused_return: refuse_return,
+            }),
+            now_ms,
+        )
+        .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "node.forget"))?;
+        // #1150: nor are its board notices.
+        if let Err(e) = self
+            .store
+            .remove_setting(&format!("{OWED_NOTICES_KEY}{node}"))
+        {
+            // Operational log, not UI text.
+            crate::log_line!("node.forget: {node}: its board notices stay: {e}");
+        }
+        drop(g);
+        self.previews.end_node(node);
+        // ADR-0108: nothing is owed to a machine the owner forgot (its files go by retention, as before).
+        if let Err(e) = self.forgets.drop_node(node) {
+            // Operational log, not UI text.
+            crate::log_line!("node.forget: {node}: its pending forgets stay: {e}");
+        }
+        Ok(())
+    }
+
+    /// A node's connection ended without it saying goodbye: record that it is offline.
+    pub fn node_disconnected(&self, node: &str, now_ms: u64) -> Result<(), StoreError> {
+        let mut g = self.lock();
+        self.emit(
+            &mut g,
+            Body::NodeOffline(NodeOffline {
+                node_id: node.to_string(),
+            }),
+            now_ms,
+        )
+    }
+
+    /// ADR-0070: a node's connection is open after the handshake. Records `NodeLink { up }` and registers it with the router
+    /// (commands reach it from now on) under one lock, so the log's order of presence facts is the order the connections really
+    /// took turns in. Returns the registration, the node's commands and this connection's generation. Nothing the node runs is
+    /// touched: a reconnect is not a process start.
+    ///
+    /// #957: when the fact cannot be stored, the connection is not registered and the error is returned, so the caller ends it and
+    /// the node dials again (within seconds) and is recorded then. Before, the router took the node and the failure was dropped: the
+    /// machine stayed connected and healthy but offline in every view, and nothing ever corrected it.
+    pub fn node_link_opened(
+        &self,
+        node: &str,
+        capabilities: Vec<String>,
+        now_ms: u64,
+    ) -> Result<
+        (
+            crate::router::Registration,
+            tokio::sync::mpsc::UnboundedReceiver<crate::router::ToNode>,
+            u64,
+        ),
+        StoreError,
+    > {
+        let mut g = self.lock();
+        let generation = g
+            .view
+            .nodes
+            .get(node)
+            .map_or(0, |n| n.link_generation)
+            .saturating_add(1);
+        // ADR-0112 Amendment A: a machine is in the hub-wide view only while its latest link agreed on it. A link whose opening the
+        // store refuses is not registered, and the agreement of the link before it does not stay: the machine is left out until a
+        // link is recorded (review of #1205).
+        let agreed = capabilities
+            .iter()
+            .any(|c| c == agora_protocol::handshake::FLEET_STATUS_V1);
+        let opened = self.emit(
+            &mut g,
+            Body::NodeLink(NodeLink {
+                node_id: node.to_string(),
+                up: true,
+                reason: NodeLinkReason::Opened as i32,
+                generation,
+                last_heard_ms: now_ms,
+            }),
+            now_ms,
+        );
+        if agreed && opened.is_ok() {
+            g.fleet_agreed.insert(node.to_string());
+        } else {
+            g.fleet_agreed.remove(node);
+        }
+        opened?;
+        // ADR-0132: what this link negotiated, of the capabilities the hub publishes. A failure to store it leaves the windows not knowing
+        // (they keep their behaviour from before), never a past link's word.
+        let _published = self.emit(
+            &mut g,
+            Body::NodeCapabilitiesChanged(agora_protocol::v1::NodeCapabilitiesChanged {
+                node_id: node.to_string(),
+                generation,
+                capabilities: Some(agora_protocol::v1::NodeCapabilities {
+                    names: crate::projection::published_capabilities(&capabilities),
+                }),
+            }),
+            now_ms,
+        );
+        let (registration, commands) = self.router.register_with_capabilities(node, capabilities);
+        Ok((registration, commands, generation))
+    }
+
+    /// ADR-0070: a node's connection ended (`silent`: the hub closed it after its deadline). Unregisters it and records
+    /// `NodeLink { up: false }` under one lock. When a newer connection of the node had already replaced this one, the fact says
+    /// `replaced` and the node stays online; otherwise the hub also records `NodeOffline`, which clients from before ADR-0070
+    /// understand. `last_heard_ms` is when the hub last received anything on this connection. Returns whether this was the node's
+    /// current connection (the node is offline once the facts are stored).
+    ///
+    /// #996: facts the store refuses are not dropped. They are kept in order and written before any later hub fact (a node that
+    /// dials again is recorded down, then up) and by [`Hub::record_unrecorded`], which the server retries until the store works
+    /// ([`Hub::has_unrecorded`]). Before, the failure was dropped: the router had let the node go, but every view kept the machine
+    /// online until it came back or the hub restarted.
+    pub fn node_link_closed(
+        &self,
+        registration: crate::router::Registration,
+        generation: u64,
+        silent: bool,
+        last_heard_ms: u64,
+        now_ms: u64,
+    ) -> bool {
+        let mut g = self.lock();
+        let node = registration.node().to_string();
+        let current = registration.end();
+        let reason = match (current, silent) {
+            (false, _) => NodeLinkReason::Replaced,
+            (true, true) => NodeLinkReason::Silent,
+            (true, false) => NodeLinkReason::Closed,
+        };
+        if current {
+            g.unrecorded.push_back((
+                Body::NodeOffline(NodeOffline {
+                    node_id: node.clone(),
+                }),
+                now_ms,
+            ));
+        }
+        g.unrecorded.push_back((
+            Body::NodeLink(NodeLink {
+                node_id: node,
+                up: false,
+                reason: reason as i32,
+                generation,
+                last_heard_ms,
+            }),
+            now_ms,
+        ));
+        // What the store refuses stays in `unrecorded` (see above); the caller checks `has_unrecorded`.
+        let _kept = self.write_unrecorded(&mut g);
+        current
+    }
+
+    /// #996: writes the presence facts the store refused before, oldest first. `Ok` when none is left.
+    pub fn record_unrecorded(&self) -> Result<(), StoreError> {
+        let mut g = self.lock();
+        self.write_unrecorded(&mut g)
+    }
+
+    /// #996: whether presence facts the store refused are still waiting to be written.
+    pub fn has_unrecorded(&self) -> bool {
+        !self.lock().unrecorded.is_empty()
+    }
+
+    /// Writes the facts in `unrecorded` in order, stopping at the first the store refuses (it and the ones after it stay).
+    ///
+    /// A fact the store does not apply (its number is already taken, or is not the next: the hub's count of its own facts no longer
+    /// matches the store's) is an error too, never dropped: it stays, the count is read again from the store, and the next
+    /// attempt numbers it from there.
+    pub(super) fn write_unrecorded(&self, g: &mut Inner) -> Result<(), StoreError> {
+        while let Some((body, at_ms)) = g.unrecorded.front().cloned() {
+            if !self.write(g, body, at_ms)? {
+                let seq = g.hub_seq + 1;
+                g.hub_seq = self.store.acked(RESERVED_HUB_ID)?;
+                return Err(StoreError(format!(
+                    "the hub's fact {seq} was not applied; the store holds {}",
+                    g.hub_seq
+                )));
+            }
+            g.unrecorded.pop_front();
+        }
+        Ok(())
+    }
+
+    /// Records an event the hub itself produced (as the reserved hub producer). Facts the store refused before are written first
+    /// (#996), so the log keeps the order things happened in: a node's late `NodeOffline` can never land after its next `up`.
+    pub(super) fn emit(&self, g: &mut Inner, body: Body, now_ms: u64) -> Result<(), StoreError> {
+        self.write_unrecorded(g)?;
+        self.write(g, body, now_ms).map(|_| ())
+    }
+
+    /// Appends one hub fact and publishes it. Returns whether the store applied it (not a duplicate or a gap).
+    pub(super) fn write(&self, g: &mut Inner, body: Body, now_ms: u64) -> Result<bool, StoreError> {
+        let seq = g.hub_seq + 1;
+        let event = Event {
+            producer_id: RESERVED_HUB_ID.to_string(),
+            seq,
+            at_ms: now_ms,
+            body: Some(body),
+        };
+        if let Append::Applied { pos } =
+            self.store
+                .append(RESERVED_HUB_ID, seq, now_ms, &event.encode_to_vec())?
+        {
+            g.hub_seq = seq;
+            Self::publish(g, Delivered { pos, event });
+            return Ok(true);
+        }
+        Ok(false)
+    }
+}

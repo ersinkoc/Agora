@@ -1,0 +1,567 @@
+//! Project boards on the hub: membership, owed notices, board calls, dispatch provenance and take-next.
+
+use super::*;
+
+impl Hub {
+    /// ADR-0039 amendment B: the `(node, project)` pairs that must hand over their local work now (see `Boards::membership`).
+    ///
+    /// #1036: a node the log took offline since the last look is no longer a remembered member, even if it is online again now
+    /// (its end and its next `up` written in one step), so it is asked as after any other return.
+    pub fn board_membership(&self, now_ms: u64) -> Vec<(String, String)> {
+        let mut g = self.lock();
+        let left = std::mem::take(&mut g.left);
+        self.boards.forget_members(&left);
+        self.boards.membership(&g.view, now_ms)
+    }
+
+    /// #1150: whether `producer`'s approval `approval_id` was already decided (see [`View::approval_decided`]).
+    pub fn approval_decided(&self, producer: &str, approval_id: &str) -> bool {
+        self.lock().view.approval_decided(producer, approval_id)
+    }
+
+    /// #1150: the board notices kept for `node` while it was not connected (see [`OWED_NOTICES_KEY`]), for the connection that
+    /// just opened to send; each is given once. If the store refuses to remove them they are still given (a notice given twice is
+    /// better than one never given), and may be given again at the next connection.
+    pub fn take_owed_notices(&self, node: &str) -> Vec<crate::board::Notice> {
+        let _g = self.lock();
+        let owed = self.owed_notices(node);
+        if !owed.is_empty() {
+            if let Err(e) = self
+                .store
+                .remove_setting(&format!("{OWED_NOTICES_KEY}{node}"))
+            {
+                // Operational log, not UI text.
+                crate::log_line!("board notices: {node}: given but still stored: {e}");
+            }
+        }
+        owed
+    }
+
+    /// The board notices stored for `node` (see [`OWED_NOTICES_KEY`]). Callers hold the hub lock, so no merge adds to them meanwhile.
+    pub(super) fn owed_notices(&self, node: &str) -> Vec<crate::board::Notice> {
+        match self.store.setting(&format!("{OWED_NOTICES_KEY}{node}")) {
+            Ok(Some(bytes)) => owed_from(node, &bytes),
+            _ => Vec::new(),
+        }
+    }
+
+    /// A node will not answer its `BoardJoin`: board calls stop waiting for it.
+    pub fn board_join_settled(&self, node: &str, project: &str) {
+        self.boards.join_settled(node, project);
+    }
+
+    /// Puts what `node` handed over for `project` on the board, publishes the board's events and returns the notices for agents.
+    pub fn board_joined(
+        &self,
+        node: &str,
+        project: &str,
+        work: &agora_protocol::v1::BoardJoinResult,
+        now_ms: u64,
+    ) -> Vec<crate::board::Notice> {
+        let mut g = self.lock();
+        let (key, mut notices) = self.restore_board(&mut g, project, now_ms);
+        let mut changes =
+            self.board_run_changes(&g, project, BoardRuns::for_project(&g, project), now_ms);
+        g.board_restarts.remove(project);
+        let (events, joined) = self.boards.joined(&g.view, node, project, work, now_ms);
+        changes.extend(events);
+        self.record_accepted_board_changes(&mut g, project, &key, changes, now_ms);
+        notices.extend(joined);
+        notices
+    }
+
+    /// A handoff could not be delivered after the board accepted it: give the task back to the giver.
+    pub fn board_revert(&self, h: &crate::board::Handoff, now_ms: u64) {
+        let mut g = self.lock();
+        let project = &h.project_id;
+        let key = format!("board.{project}");
+        let mut changes =
+            self.board_run_changes(&g, project, BoardRuns::for_project(&g, project), now_ms);
+        g.board_restarts.remove(project);
+        changes.extend(self.boards.revert_handoff(h));
+        self.record_accepted_board_changes(&mut g, project, &key, changes, now_ms);
+    }
+
+    /// A board tool call from `node` (ADR-0039). The caller's identity is the connection's, never the call's. Events the
+    /// board produced are published here; a handoff to pass on to another node is returned for the caller to forward.
+    pub fn board_call(
+        &self,
+        node: &str,
+        call: &agora_protocol::v1::BoardCall,
+        now_ms: u64,
+    ) -> crate::board::Answer {
+        let refused = || crate::board::Answer {
+            verdict: crate::board::Verdict::Invalid(
+                agora_protocol::Error::new(agora_protocol::ErrorCode::Internal)
+                    .with("incident_id", "board.store"),
+            ),
+            events: Vec::new(),
+            handoff: None,
+            fanout: None,
+            notices: Vec::new(),
+        };
+        let mut g = self.lock();
+        // #996: a machine that left while the store refused the record is offline before the board decides anything (a handoff
+        // to it is refused), and the board's events come after that record in the log.
+        if self.write_unrecorded(&mut g).is_err() {
+            return refused();
+        }
+        // ADR-0112: the hub-wide view for agents is read only and belongs to no project's board.
+        if call.tool == "fleet_status" {
+            return self.fleet_call(&g.view, &g.fleet_agreed, node, call);
+        }
+        // ADR-0115: an older node names a repository on a case-insensitive host in its own case; the board is the folded project's.
+        let project = agora_core::fold_project_id(&call.project_id);
+        let project = project.as_ref();
+        let subtask = call.tool == agora_mesh::mcp::SUBTASK_TOOL;
+        if subtask
+            && (!g.view.review_projects.contains(project)
+                || !self
+                    .router
+                    .has_capability(node, agora_protocol::handshake::BOARD_SUBTASKS_V1))
+        {
+            return crate::board::subtasks_unavailable(project);
+        }
+        let (key, notices) = self.restore_board(&mut g, project, now_ms);
+        if self
+            .reconcile_board_runs(&mut g, project, &key, now_ms)
+            .is_err()
+        {
+            let mut answer = refused();
+            answer.notices = notices;
+            return answer;
+        }
+        // ADR-0131: an idle agent's automatic pickup, answered by the hub alone (never by a node's own board).
+        if call.tool == crate::task_pickup::TOOL {
+            let mut a = self.take_next(&mut g, node, call, project, &key, now_ms);
+            a.notices.extend(notices);
+            return a;
+        }
+        // A change is answered as done only once it is stored, and the board with its audit events is stored in one transaction:
+        // all of it or none (#517 review: a partly written change published one grant of a refused lease batch, and a failed undo
+        // brought a refused claim back after a restart). Until then the board as it was is kept aside, to be put back.
+        let before =
+            crate::board::changes_board(&call.tool).then(|| self.boards.checkpoint(project));
+        let mut a = self.boards.call(
+            &g.view,
+            node,
+            &call.from_agent,
+            project,
+            &call.tool,
+            &call.arguments_json,
+            now_ms,
+        );
+        a.notices.extend(notices);
+        if subtask
+            && !matches!(
+                a.verdict,
+                crate::board::Verdict::Done {
+                    is_error: false,
+                    ..
+                }
+            )
+        {
+            if let Some(board) = before {
+                self.boards.restore(project, board);
+            }
+            a.events.clear();
+            return a;
+        }
+        if a.events.is_empty() {
+            if !matches!(
+                a.verdict,
+                crate::board::Verdict::Done {
+                    is_error: false,
+                    ..
+                }
+            ) {
+                if let Some(board) = before {
+                    self.boards.restore(project, board);
+                }
+            }
+            return a;
+        }
+        let mut events = std::mem::take(&mut a.events);
+        if self
+            .bind_parent_for_report(&g, node, call, &events)
+            .is_err()
+        {
+            if let Some(board) = before {
+                self.boards.restore(project, board);
+            }
+            let mut answer = refused();
+            answer.notices = a.notices;
+            return answer;
+        }
+        let pending = match self.prepare_handoff(&g, a.handoff.as_ref(), &events, now_ms) {
+            Ok(pending) => pending,
+            Err(error) => {
+                if let Some(board) = before {
+                    self.boards.restore(project, board);
+                }
+                let mut r = refused();
+                r.verdict = crate::board::Verdict::Invalid(error);
+                r.notices = a.notices;
+                return r;
+            }
+        };
+        let mut settings: Vec<(String, Vec<u8>)> = pending
+            .as_ref()
+            .map(|p| {
+                events.push(p.status(DeliveryState::Pending, now_ms, ""));
+                (p.key(), p.encode_to_vec())
+            })
+            .into_iter()
+            .collect();
+        // ADR-0130 Amendment B: a dispatch's claim records who gave the task, in the claim's own transaction; a task that changes hands
+        // (another owner, or none: back to Backlog, a handoff) loses what an earlier claim recorded.
+        let (provenance, forgotten) =
+            self.dispatch_provenance(&g, node, call, project, &a, &events);
+        settings.extend(provenance);
+        // Only once stored does anyone hear of it: the view, the windows and the nodes.
+        match self.store_board(
+            &mut g,
+            project,
+            &key,
+            events,
+            (settings.as_slice(), None),
+            now_ms,
+        ) {
+            Ok(()) => {
+                for task in forgotten {
+                    if let Err(e) = crate::dispatch_ref::forget(self.store(), project, &task) {
+                        crate::log_line!("dispatch provenance not forgotten: {e:?}");
+                    }
+                }
+                if let Some(pending) = pending {
+                    g.handoffs
+                        .insert(pending.delivery.delivery_id.clone(), pending);
+                    // The durable queue owns delivery from now on, including if the giver disconnects.
+                    a.handoff = None;
+                }
+                a
+            }
+            Err(_) => {
+                if let Some(board) = before {
+                    self.boards.restore(project, board);
+                }
+                let mut r = refused();
+                r.notices = a.notices;
+                r
+            }
+        }
+    }
+
+    /// ADR-0130 Amendment B: the person to tell that `task` of `project` was accepted: the owner turned the dispatcher's notices on,
+    /// and the task's provenance is verified and names the task's owner now and that agent's current run.
+    pub(super) fn dispatcher_of(&self, g: &Inner, project: &str, task: &str) -> Option<String> {
+        let on = crate::project_notice::settings(self.store(), project)
+            .ok()?
+            .dispatcher;
+        let p = crate::dispatch_ref::get(self.store(), project, task)
+            .ok()
+            .flatten()?;
+        let owner = g
+            .view
+            .tasks
+            .get(&format!("{project}/{task}"))?
+            .owner
+            .clone();
+        let run_now = g.view.agents.get(&p.agent).and_then(|a| a.run_id);
+        (on && p.verified && owner == p.agent && run_now == Some(p.run)).then_some(p.user)
+    }
+
+    /// ADR-0130 Amendment B: what this board call does to dispatch provenance: the row to keep when it is a successful `task_claim`
+    /// carrying a reference that fits (issued for this person's dispatch of this task to this agent of this node, and the run is the
+    /// agent's current one in the hub's view: the node's word alone never names it), and the tasks of `events` whose owner is now
+    /// another agent or none, whose earlier provenance goes. A reference that does not fit records nothing; the claim stands.
+    pub(super) fn dispatch_provenance(
+        &self,
+        g: &Inner,
+        node: &str,
+        call: &agora_protocol::v1::BoardCall,
+        project: &str,
+        answer: &crate::board::Answer,
+        events: &[Body],
+    ) -> (Option<(String, Vec<u8>)>, Vec<String>) {
+        let caller = crate::projection::qualified(node, &call.from_agent);
+        let claimed = (call.tool == "task_claim"
+            && matches!(
+                answer.verdict,
+                crate::board::Verdict::Done {
+                    is_error: false,
+                    ..
+                }
+            ))
+        .then(|| serde_json::from_str::<serde_json::Value>(&call.arguments_json).ok())
+        .flatten()
+        .and_then(|v| v["task_id"].as_str().map(str::to_string));
+        let mut row = None;
+        if let (Some(task), false) = (&claimed, call.dispatch_ref.is_empty()) {
+            let run = <[u8; 16]>::try_from(call.from_run_id.as_slice())
+                .ok()
+                .filter(|run| {
+                    g.view.agents.get(&caller).is_some_and(|a| {
+                        a.running && !a.forgotten && a.node_id == node && a.run_id == Some(*run)
+                    })
+                });
+            let user = run.and_then(|_| {
+                self.dispatch_refs.consume(
+                    &call.dispatch_ref,
+                    node,
+                    project,
+                    task,
+                    &call.from_agent,
+                    std::time::Instant::now(),
+                )
+            });
+            if let (Some(run), Some(user)) = (run, user) {
+                row = Some(crate::dispatch_ref::row(
+                    project,
+                    task,
+                    &crate::dispatch_ref::Provenance {
+                        user,
+                        agent: caller.clone(),
+                        run,
+                        verified: false,
+                    },
+                ));
+            }
+        }
+        let forgotten = events
+            .iter()
+            .filter_map(|b| match b {
+                Body::TaskChanged(e) if e.project_id == project => Some(e),
+                _ => None,
+            })
+            .filter(|e| row.is_none() || claimed.as_deref() != Some(e.task_id.as_str()))
+            .filter(|e| {
+                crate::dispatch_ref::get(self.store(), project, &e.task_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|p| p.agent != e.claimed_by_agent_id)
+            })
+            .map(|e| e.task_id.clone())
+            .collect();
+        (row, forgotten)
+    }
+
+    /// ADR-0131 Amendment A: `task_take_next` for the run `call.from_run_id` of agent `call.from_agent` of `node`, under the hub's
+    /// lock (the board, the view's marks and the outcome rows cannot move meanwhile). In order: the link's capability, the limits, the
+    /// run (running on this node, in this project), the owner's settings and allow-lists, the board's join; then the run's sequence
+    /// (0 recovers, an older one is stale, the same one is answered again); then a claim the run already holds; then the first marked
+    /// open task in the board's creation order (ties by id) the board lets it claim. A claim, its `TaskPickedUp` and the outcome row
+    /// are stored in one transaction.
+    pub(super) fn take_next(
+        &self,
+        g: &mut Inner,
+        node: &str,
+        call: &agora_protocol::v1::BoardCall,
+        project: &str,
+        key: &str,
+        now_ms: u64,
+    ) -> crate::board::Answer {
+        use crate::board::{answer, tool_error, Verdict};
+        use crate::task_pickup as tp;
+        use agora_protocol::ErrorCode;
+        use serde_json::json;
+        let fail = |code: ErrorCode, k: &str, v: &str| {
+            answer(Verdict::Done {
+                result: tool_error(code, k, v),
+                is_error: true,
+            })
+        };
+        let off = |reason: &str| fail(ErrorCode::TaskPickupOff, "reason", reason);
+        let internal = || fail(ErrorCode::Internal, "incident_id", "task_pickup.take");
+        let ok = |v: &serde_json::Value| {
+            answer(Verdict::Done {
+                result: json!({"content": [{"type": "text", "text": v.to_string()}], "isError": false}),
+                is_error: false,
+            })
+        };
+        let cap = agora_protocol::handshake::BOARD_TAKE_NEXT_V1;
+        if !self.router.has_capability(node, cap) {
+            return fail(ErrorCode::ProtocolCapabilityMissing, "capability", cap);
+        }
+        if let Err(limit) = g.pickup_rate.admit_node(now_ms, node) {
+            return fail(ErrorCode::RateLimited, "limit", &limit.to_string());
+        }
+        let Ok(run) = <[u8; 16]>::try_from(call.from_run_id.as_slice()) else {
+            return off("unknown_run");
+        };
+        let caller = crate::projection::qualified(node, &call.from_agent);
+        let Some(agent) = g.view.agents.get(&caller).filter(|a| {
+            a.running
+                && !a.forgotten
+                && !a.awaiting_restart_start
+                && a.node_id == node
+                && a.run_id == Some(run)
+                && agora_core::fold_project_id(&a.project_id) == project
+        }) else {
+            return off("unknown_run");
+        };
+        let (kind, skips) = (agent.kind.clone(), agent.skips_permissions);
+        // A recovery (sequence 0) claims nothing and is followed at once by the node's real request, so only the node's limit counts it.
+        if call.request_seq != 0 {
+            if let Err(limit) = g
+                .pickup_rate
+                .admit_run(now_ms, project, node, &tp_hex(&run))
+            {
+                return fail(ErrorCode::RateLimited, "limit", &limit.to_string());
+            }
+        }
+        let Ok(settings) = tp::settings(self.store(), project) else {
+            return internal();
+        };
+        if !settings.enabled {
+            return off("owner_off");
+        }
+        if !g.view.review_projects.contains(project) {
+            return off("review_off");
+        }
+        if crate::board::nodes_with(&g.view, project).len() < 2 {
+            return off("not_shared");
+        }
+        if !settings.node_ids.iter().any(|n| n == node) {
+            return off("node");
+        }
+        if !settings.agent_kinds.contains(&kind) {
+            return off("kind");
+        }
+        // The node says this before it asks; the hub, which recorded the run's start, says it too.
+        if skips {
+            return off("skips_permissions");
+        }
+        if self.boards.joining(project, now_ms) {
+            return fail(ErrorCode::BoardUnavailable, "project_id", project);
+        }
+        // Rows of runs that ended go first, so the rows are bounded by the running runs.
+        let view = &g.view;
+        if tp::prune(self.store(), project, |n, a, r| {
+            view.agents
+                .get(&crate::projection::qualified(n, a))
+                .is_some_and(|x| x.running && x.node_id == n && x.run_id == Some(*r))
+        })
+        .is_err()
+        {
+            return internal();
+        }
+        let row_key = tp::outcome_key(project, node, &run);
+        let Ok(stored) = tp::outcome(self.store(), &row_key) else {
+            return internal();
+        };
+        let seq = call.request_seq;
+        match &stored {
+            _ if seq == 0 => {
+                return ok(&stored.map_or_else(
+                    || json!({"outcome": "empty", "request_seq": 0}),
+                    |o| o.result,
+                ));
+            }
+            Some(o) if seq < o.seq => {
+                return fail(
+                    ErrorCode::TaskPickupStale,
+                    "committed_seq",
+                    &o.seq.to_string(),
+                );
+            }
+            Some(o) if seq == o.seq => return ok(&o.result),
+            _ => {}
+        }
+        let row = |result: serde_json::Value| tp::Outcome {
+            project: project.to_string(),
+            node: node.to_string(),
+            agent: call.from_agent.clone(),
+            run,
+            seq,
+            result,
+        };
+        // Every board call's own events (a released orphan's claim, say) are kept and stored with the answer, as for any board call.
+        let mut kept: Vec<Body> = Vec::new();
+        let mut board = |tool: &str, args: serde_json::Value| {
+            let a = self.boards.call(
+                &g.view,
+                node,
+                &call.from_agent,
+                project,
+                tool,
+                &args.to_string(),
+                now_ms,
+            );
+            kept.extend(a.events);
+            match a.verdict {
+                Verdict::Done {
+                    result,
+                    is_error: false,
+                } => Some(agora_mesh::mcp::tool_result_value(&result)),
+                _ => None,
+            }
+        };
+        let before = self.boards.checkpoint(project);
+        // A claim the run already holds is answered as it is; nothing new is claimed. A task in Review holds no slot.
+        let Some(Some(claimed)) = board("task_list", json!({"status": "claimed"})) else {
+            self.boards.restore(project, before);
+            return internal();
+        };
+        let mut result = None;
+        let mut picked = None;
+        if let Some(task) = claimed.as_array().and_then(|ts| {
+            ts.iter()
+                .find(|t| t["owner"].as_str() == Some(caller.as_str()))
+        }) {
+            result = Some(json!({"outcome": "existing", "request_seq": seq, "task": task}));
+        } else {
+            let mut candidates: Vec<(u64, String)> = g
+                .view
+                .tasks
+                .iter()
+                .filter(|(_, t)| {
+                    t.project_id == project && t.pickup_eligible && !t.done && t.owner.is_empty()
+                })
+                .filter_map(|(k, t)| {
+                    k.strip_prefix(&format!("{project}/"))
+                        .map(|id| (t.board_position, id.to_string()))
+                })
+                .collect();
+            candidates.sort();
+            for (_, task_id) in candidates {
+                if board("task_claim", json!({"task_id": task_id})).is_none() {
+                    continue;
+                }
+                let task = board("task_list", json!({"task_id": task_id}))
+                    .flatten()
+                    .and_then(|v| v.as_array().and_then(|ts| ts.first().cloned()))
+                    .unwrap_or_else(|| json!({"task_id": task_id}));
+                result = Some(json!({"outcome": "claimed", "request_seq": seq, "task": task}));
+                picked = Some(task_id);
+                break;
+            }
+        }
+        let result = result.unwrap_or_else(|| json!({"outcome": "empty", "request_seq": seq}));
+        let mut bodies = kept;
+        if let Some(task_id) = picked {
+            bodies.push(Body::TaskPickedUp(agora_protocol::v1::TaskPickedUp {
+                project_id: project.to_string(),
+                task_id,
+                node_id: node.to_string(),
+                agent_id: caller.clone(),
+                run_id: run.to_vec(),
+                at_ms: now_ms,
+                rule: tp::RULE.into(),
+            }));
+        }
+        let settings = [(row_key, row(result.clone()).encode())];
+        let stored = if bodies.is_empty() {
+            self.store().set_setting(&settings[0].0, &settings[0].1)
+        } else {
+            self.store_board(g, project, key, bodies, (&settings, None), now_ms)
+        };
+        match stored {
+            Ok(()) => ok(&result),
+            Err(_) => {
+                self.boards.restore(project, before);
+                internal()
+            }
+        }
+    }
+}
