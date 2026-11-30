@@ -51,8 +51,117 @@ pub struct RelayFrame {
     pub payload: Vec<u8>,
 }
 
-/// Frames a client may have queued before its relay is closed (it resubscribes and gets a fresh snapshot).
+/// Frames a client may have queued, over all its relays, before the relay furthest behind is closed (it resubscribes and gets a
+/// fresh snapshot).
 const RELAY_QUEUE: usize = 512;
+
+/// A window's terminal and chat frames on their way to it: a queue per client stream, drained one frame from each in turn, so a
+/// frame of a quiet terminal (a key's echo) never waits behind the backlog of the terminals flooding beside it (ADR-0022, "input
+/// beats output"; `docs/design/performance.md`, "Many panes in a real browser"). Holds at most [`RELAY_QUEUE`] frames over all the
+/// streams; when full, the stream with the most waiting is the one let go ([`Router::relay_frame`]).
+pub struct ClientQueue {
+    fair: Mutex<Fair>,
+    ready: tokio::sync::Notify,
+}
+
+#[derive(Default)]
+struct Fair {
+    /// Client streams with frames waiting, in the order they are served; each with its frames and whether it is a terminal's.
+    streams: std::collections::VecDeque<(u32, bool, std::collections::VecDeque<RelayFrame>)>,
+    total: usize,
+}
+
+impl ClientQueue {
+    fn new() -> Self {
+        ClientQueue {
+            fair: Mutex::new(Fair::default()),
+            ready: tokio::sync::Notify::new(),
+        }
+    }
+
+    fn fair(&self) -> std::sync::MutexGuard<'_, Fair> {
+        self.fair.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Queues `frame`; `Err` with it when [`RELAY_QUEUE`] frames already wait.
+    fn push(&self, frame: RelayFrame, terminal: bool) -> Result<(), RelayFrame> {
+        let mut q = self.fair();
+        if q.total >= RELAY_QUEUE {
+            return Err(frame);
+        }
+        q.total += 1;
+        match q.streams.iter_mut().find(|(s, _, _)| *s == frame.stream) {
+            Some((_, _, frames)) => frames.push_back(frame),
+            None => {
+                let stream = frame.stream;
+                q.streams
+                    .push_back((stream, terminal, std::collections::VecDeque::from([frame])));
+            }
+        }
+        drop(q);
+        self.ready.notify_one();
+        Ok(())
+    }
+
+    /// The client stream with the most frames waiting (the one furthest behind) among those `live` says still have a relay. Frames
+    /// of a relay that already ended (a terminal's last output and its exit) are never dropped: the window still needs them. (A
+    /// window that subscribes again on the same client stream while those still wait joins their queue; that stream then counts as
+    /// live, and letting it go drops the old exit too, which is harmless: the window gets a fresh snapshot.)
+    fn longest(&self, live: impl Fn(u32) -> bool) -> Option<u32> {
+        let q = self.fair();
+        q.streams
+            .iter()
+            .filter(|(s, _, _)| live(*s))
+            .max_by_key(|(_, _, frames)| frames.len())
+            .map(|(s, _, _)| *s)
+    }
+
+    /// Drops what waits for `stream` (its relay was let go: the client gets a fresh snapshot instead); the terminal bytes dropped.
+    fn purge(&self, stream: u32) -> u64 {
+        let mut q = self.fair();
+        let Some(i) = q.streams.iter().position(|(s, _, _)| *s == stream) else {
+            return 0;
+        };
+        let (_, terminal, frames) = q.streams.remove(i).unwrap_or_default();
+        q.total -= frames.len();
+        if terminal {
+            frames.iter().map(|f| f.payload.len() as u64).sum()
+        } else {
+            0
+        }
+    }
+
+    /// The next frame, taking one from each waiting stream in turn.
+    pub fn try_recv(&self) -> Option<RelayFrame> {
+        let mut q = self.fair();
+        let (stream, terminal, mut frames) = q.streams.pop_front()?;
+        let frame = frames.pop_front();
+        if !frames.is_empty() {
+            q.streams.push_back((stream, terminal, frames));
+        }
+        if frame.is_some() {
+            q.total -= 1;
+        }
+        frame
+    }
+
+    /// Waits for the next frame ([`Self::try_recv`]). Always `Some`: the option is for `select!`.
+    pub async fn recv(&self) -> Option<RelayFrame> {
+        loop {
+            let ready = self.ready.notified();
+            if let Some(f) = self.try_recv() {
+                return Some(f);
+            }
+            ready.await;
+        }
+    }
+}
+
+/// Where a relay's frames go: a window's fair queue, or a preview link's own channel.
+enum Sink {
+    Window(Arc<ClientQueue>),
+    Preview(mpsc::Sender<RelayFrame>),
+}
 
 /// The most commands queued for one node connection and not yet written to it (architecture review R5). The connection's loop
 /// writes them as they come, so the queue only grows while a write to the node waits (it gives up after 25 s); this bounds what
@@ -85,7 +194,7 @@ struct Relay {
     client_stream: u32,
     /// The terminal this relay shows; `None` for a chat.
     terminal: Option<String>,
-    to_client: mpsc::Sender<RelayFrame>,
+    to_client: Sink,
     closed: Arc<Mutex<Vec<u32>>>,
 }
 
@@ -178,7 +287,7 @@ impl Default for Router {
 pub struct ClientRelays {
     router: Arc<Router>,
     id: ClientId,
-    tx: mpsc::Sender<RelayFrame>,
+    queue: Arc<ClientQueue>,
     closed: Arc<Mutex<Vec<u32>>>,
 }
 
@@ -318,16 +427,16 @@ impl Router {
     }
 
     /// A client connection's relay endpoint, and the queue its terminal frames arrive on.
-    pub fn client(self: &Arc<Self>) -> (ClientRelays, mpsc::Receiver<RelayFrame>) {
-        let (tx, rx) = mpsc::channel(RELAY_QUEUE);
+    pub fn client(self: &Arc<Self>) -> (ClientRelays, Arc<ClientQueue>) {
+        let queue = Arc::new(ClientQueue::new());
         (
             ClientRelays {
                 router: Arc::clone(self),
                 id: ClientId(Arc::new(())),
-                tx,
+                queue: Arc::clone(&queue),
                 closed: Arc::default(),
             },
-            rx,
+            queue,
         )
     }
 
@@ -364,7 +473,7 @@ impl Router {
                 client: client.id.clone(),
                 client_stream,
                 terminal: terminal.map(str::to_string),
-                to_client: client.tx.clone(),
+                to_client: Sink::Window(Arc::clone(&client.queue)),
                 closed: Arc::clone(&client.closed),
             },
         );
@@ -522,32 +631,98 @@ impl Router {
         let bytes = payload.len() as u64;
         // Only terminal relays count for the terminal metrics (#574 review: a chat snapshot is not terminal output).
         let terminal = r.terminal.is_some();
-        let sent = r.to_client.try_send(RelayFrame {
-            stream: r.client_stream,
+        let client_stream = r.client_stream;
+        let frame = RelayFrame {
+            stream: client_stream,
             kind,
             payload,
-        });
-        if sent.is_ok() && terminal {
-            crate::metrics::saturating_add(&self.terminal_bytes, bytes);
-        }
-        let exited = kind == 3;
-        if sent.is_err() || exited {
-            if sent.is_err() && terminal {
-                crate::metrics::saturating_add(&self.relays_dropped, 1);
-            }
-            if let Some(r) = relays.remove(&key) {
-                if sent.is_err() {
-                    r.closed
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .push(r.client_stream);
-                    drop(relays);
-                    self.tell_node(node, ToNode::Close { stream });
-                    if let Some(t) = r.terminal {
-                        self.reshape(node, &t);
+        };
+        // Relays let go here, told to their nodes once the lock is released: (node, node stream, terminal).
+        let mut ended: Vec<(String, u32, Option<String>)> = Vec::new();
+        let sent = match &r.to_client {
+            Sink::Preview(tx) => tx.try_send(frame).is_ok(),
+            Sink::Window(q) => {
+                let q = Arc::clone(q);
+                let client = r.client.clone();
+                match q.push(frame, terminal) {
+                    Ok(()) => true,
+                    // The window is RELAY_QUEUE frames behind: the stream furthest behind is let go. When that is another one, this
+                    // frame takes its room, so a quiet terminal never loses its relay to the ones flooding beside it.
+                    Err(frame) => {
+                        let relay_of = |s: u32| {
+                            relays
+                                .iter()
+                                .find(|(_, v)| v.client == client && v.client_stream == s)
+                                .map(|(k, _)| k.clone())
+                        };
+                        match q.longest(|s| relay_of(s).is_some()) {
+                            Some(victim) if victim != client_stream => {
+                                if let Some((k, v)) =
+                                    relay_of(victim).and_then(|k| relays.remove(&k).map(|v| (k, v)))
+                                {
+                                    self.let_go(&q, &v);
+                                    ended.push((k.0, k.1, v.terminal));
+                                }
+                                q.push(frame, terminal).is_ok()
+                            }
+                            _ => false,
+                        }
                     }
                 }
             }
+        };
+        if sent && terminal {
+            crate::metrics::saturating_add(&self.terminal_bytes, bytes);
+        }
+        let exited = kind == 3;
+        if !sent || exited {
+            if let Some(r) = relays.remove(&key) {
+                if !sent {
+                    if let Sink::Window(q) = &r.to_client {
+                        self.let_go(q, &r);
+                    } else {
+                        r.closed
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .push(r.client_stream);
+                        if terminal {
+                            crate::metrics::saturating_add(&self.relays_dropped, 1);
+                        }
+                    }
+                    ended.push((node.to_string(), stream, r.terminal));
+                }
+            }
+        }
+        drop(relays);
+        for (n, s, t) in ended {
+            self.tell_node(&n, ToNode::Close { stream: s });
+            if let Some(t) = t {
+                self.reshape(&n, &t);
+            }
+        }
+    }
+
+    /// A window's relay `r`, already out of the table, is let go for being too far behind: what waits for it is dropped (the window
+    /// gets a fresh snapshot when it subscribes again), its stream is listed as closed, and a terminal's counts as dropped.
+    fn let_go(&self, q: &ClientQueue, r: &Relay) {
+        self.purged(q.purge(r.client_stream));
+        r.closed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(r.client_stream);
+        if r.terminal.is_some() {
+            crate::metrics::saturating_add(&self.relays_dropped, 1);
+        }
+    }
+
+    /// Terminal bytes counted as delivered that were dropped from a window's queue before it read them.
+    fn purged(&self, bytes: u64) {
+        if bytes > 0 {
+            let _ = self
+                .terminal_bytes
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |b| {
+                    Some(b.saturating_sub(bytes))
+                });
         }
     }
 
@@ -968,7 +1143,7 @@ impl Router {
                     client: ClientId(Arc::new(())),
                     client_stream: stream,
                     terminal: None,
-                    to_client: to_hub,
+                    to_client: Sink::Preview(to_hub),
                     closed: Arc::default(),
                 },
             );
@@ -1475,7 +1650,7 @@ mod tests {
     fn terminal_frames_reach_the_client_and_a_slow_client_loses_its_relay() {
         let r = Router::new();
         let (_reg, mut node_rx) = r.register("n");
-        let (client, mut frames) = r.client();
+        let (client, frames) = r.client();
         let stream = r.open_relay("n", &client, 7, None);
         r.relay_frame("n", stream, 1, b"snap".to_vec());
         let f = frames.try_recv().unwrap();
@@ -1499,14 +1674,14 @@ mod tests {
         // a chat relay (snapshot, events) and a frame that was not delivered count for neither.
         let r = Router::new();
         let (_reg, _node_rx) = r.register("n");
-        let (client, mut frames) = r.client();
+        let (client, frames) = r.client();
         let chat = r.open_relay("n", &client, 5, None);
         let term = r.open_relay("n", &client, 6, Some("t-1"));
         r.relay_frame("n", chat, 10, vec![7; 4104]);
         r.relay_frame("n", chat, 11, vec![7; 30]);
         r.relay_frame("n", term, 1, b"snap".to_vec());
         r.relay_frame("n", term, 0, vec![1, 2, 3, 4]);
-        while frames.try_recv().is_ok() {}
+        while frames.try_recv().is_some() {}
         assert_eq!(r.terminal_bytes(), 8);
         assert_eq!(r.relays_dropped(), 0);
 
@@ -1516,15 +1691,90 @@ mod tests {
         }
         assert_eq!(client.take_closed(), vec![5]);
         assert_eq!((r.terminal_bytes(), r.relays_dropped()), (8, 0));
-        while frames.try_recv().is_ok() {}
+        while frames.try_recv().is_some() {}
 
-        // A terminal relay that does not keep up: RELAY_QUEUE frames of 2 bytes reach the queue, the next one ends the relay.
+        // A terminal relay that does not keep up: RELAY_QUEUE frames of 2 bytes reach the queue, the next one ends the relay, and
+        // what waited for it is dropped unread (the window subscribes again for a snapshot), so it never counts as delivered.
         for _ in 0..=RELAY_QUEUE {
             r.relay_frame("n", term, 0, vec![0; 2]);
         }
         assert_eq!(client.take_closed(), vec![6]);
         assert_eq!(r.relays_dropped(), 1);
-        assert_eq!(r.terminal_bytes(), 8 + 2 * RELAY_QUEUE as u64);
+        assert_eq!(r.terminal_bytes(), 8);
+        assert!(frames.try_recv().is_none());
+    }
+
+    /// ADR-0022 "input beats output" (`docs/design/performance.md`, "Many panes in a real browser"): five terminals of one window
+    /// fill its queue; a frame of a sixth, quiet one (a key's echo) takes the room of the terminal furthest behind, which is the one
+    /// let go, and comes out after one frame of each other terminal, not after their whole backlog.
+    #[test]
+    fn a_quiet_terminal_keeps_its_relay_and_its_turn_while_others_flood_the_window() {
+        let r = Router::new();
+        let (_reg, mut node_rx) = r.register("n");
+        let (client, frames) = r.client();
+        let floods: Vec<u32> = (1..=5)
+            .map(|i| r.open_relay("n", &client, i, Some(&format!("t{i}"))))
+            .collect();
+        let quiet = r.open_relay("n", &client, 6, Some("t6"));
+        // The first terminal is furthest behind by one frame.
+        r.relay_frame("n", floods[0], 0, vec![1]);
+        for k in 0..RELAY_QUEUE - 1 {
+            r.relay_frame("n", floods[k % 5], 0, vec![1]);
+        }
+        assert!(client.take_closed().is_empty());
+        r.relay_frame("n", quiet, 0, b"echo".to_vec());
+        assert_eq!(
+            client.take_closed(),
+            vec![1],
+            "the terminal furthest behind is let go"
+        );
+        assert!(matches!(node_rx.try_recv(), Ok(ToNode::Close { stream: s }) if s == floods[0]));
+        let order: Vec<u32> = std::iter::from_fn(|| frames.try_recv())
+            .take(5)
+            .map(|f| f.stream)
+            .collect();
+        assert_eq!(
+            order,
+            vec![2, 3, 4, 5, 6],
+            "one frame of each other terminal, then the echo"
+        );
+        // The quiet terminal still has its relay.
+        r.relay_frame("n", quiet, 0, b"more".to_vec());
+        assert!(client.take_closed().is_empty());
+    }
+
+    /// The frames of a relay that already ended (a terminal's last output and its exit) are never the ones dropped for room: the
+    /// window still needs its exit. The longest live relay is let go instead.
+    #[test]
+    fn an_ended_terminals_last_frames_are_never_dropped_for_room() {
+        let r = Router::new();
+        let (_reg, _node_rx) = r.register("n");
+        let (client, frames) = r.client();
+        let ended = r.open_relay("n", &client, 1, Some("t1"));
+        let busy = r.open_relay("n", &client, 2, Some("t2"));
+        let quiet = r.open_relay("n", &client, 3, Some("t3"));
+        // The ended terminal holds more frames than any other, its exit last; the busy one fills the rest of the queue.
+        let held = RELAY_QUEUE / 2 + 10;
+        for _ in 0..held {
+            r.relay_frame("n", ended, 0, vec![1]);
+        }
+        r.relay_frame("n", ended, 3, Vec::new());
+        for _ in 0..RELAY_QUEUE - held - 1 {
+            r.relay_frame("n", busy, 0, vec![1]);
+        }
+        assert!(client.take_closed().is_empty());
+        r.relay_frame("n", quiet, 0, b"echo".to_vec());
+        assert_eq!(
+            client.take_closed(),
+            vec![2],
+            "the live terminal furthest behind, not the ended one"
+        );
+        let all: Vec<RelayFrame> = std::iter::from_fn(|| frames.try_recv()).collect();
+        assert!(
+            all.iter().any(|f| f.stream == 1 && f.kind == 3),
+            "the exit is still delivered"
+        );
+        assert!(all.iter().any(|f| f.stream == 3), "the echo is delivered");
     }
 
     #[test]
@@ -1714,11 +1964,11 @@ mod tests {
         let control = Router::new();
         let (_reg, _node_rx) = control.register("n");
         let (old, _old_frames) = control.client();
-        let (current, mut current_frames) = control.client();
+        let (current, current_frames) = control.client();
         let stream = control.open_relay("n", &current, 1, None);
         drop(old);
         control.relay_frame("n", stream, 0, vec![1]);
-        assert!(current_frames.try_recv().is_ok());
+        assert!(current_frames.try_recv().is_some());
         println!("CONTROL OK");
 
         let target = Router::new();
@@ -1727,11 +1977,11 @@ mod tests {
         let (old, _old_frames) = target.client();
         target.next.store(u64::MAX, Ordering::Relaxed);
         let (_at_max, _max_frames) = target.client();
-        let (current, mut current_frames) = target.client();
+        let (current, current_frames) = target.client();
         let stream = target.open_relay("n", &current, 1, None);
         drop(old);
         target.relay_frame("n", stream, 0, vec![1]);
-        let actual = current_frames.try_recv().is_ok();
+        let actual = current_frames.try_recv().is_some();
         println!("EXPECTED: true");
         println!("ACTUAL: {actual}");
         if actual {
@@ -1753,7 +2003,7 @@ mod tests {
                 r.next.store(u64::MAX, Ordering::Relaxed);
                 let (_boundary, _boundary_frames) = r.client();
             }
-            let (current, mut frames) = r.client();
+            let (current, frames) = r.client();
             let current_stream = r.open_relay("n", &current, 8, None);
             if close_one {
                 old.close(7);
@@ -1761,7 +2011,7 @@ mod tests {
                 drop(old);
             }
             r.relay_frame("n", current_stream, 0, vec![1]);
-            assert!(frames.try_recv().is_ok());
+            assert!(frames.try_recv().is_some());
             assert!(!r
                 .relays
                 .lock()
@@ -1871,12 +2121,12 @@ mod tests {
     fn a_terminal_exit_ends_the_relay_after_delivering_it() {
         let r = Router::new();
         let (_reg, _rx) = r.register("n");
-        let (client, mut frames) = r.client();
+        let (client, frames) = r.client();
         let s = r.open_relay("n", &client, 5, None);
         r.relay_frame("n", s, 3, vec![0, 0, 0, 0]);
         assert_eq!(frames.try_recv().unwrap().kind, 3);
         r.relay_frame("n", s, 0, vec![1]);
-        assert!(frames.try_recv().is_err(), "nothing after the exit");
+        assert!(frames.try_recv().is_none(), "nothing after the exit");
     }
 
     /// The sizes the node was sent since the last call (closes are skipped).
@@ -2146,7 +2396,7 @@ mod tests {
                     }
                     if i % 256 == 255 {
                         for (_, rx, _) in &mut windows {
-                            while rx.try_recv().is_ok() {}
+                            while rx.try_recv().is_some() {}
                         }
                     }
                 }

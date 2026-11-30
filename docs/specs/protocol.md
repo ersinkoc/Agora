@@ -268,9 +268,13 @@ The hub reserves a dynamic
 stream on the node's connection, forwards the request on it, answers on stream 1, and then copies the node's terminal frames
 (kinds 0..=4 above; any kind is copied) to the client's stream without decoding or storing them. Input and resize are ordinary routed commands.
 Kind 255 (`STREAM_CLOSE`, empty payload) ends a dynamic stream from either side: the client closing, the node leaving, or the
-terminal exiting (after the exit frame) ends the relay. A client that falls 512 frames behind is not waited for: the hub closes
-its relay on both sides and the client resubscribes for a fresh snapshot (a hub-side simplification of ADR-0029's "the node
-resends a snapshot"; the result for the client is the same and the node is never slowed). On the node, a thread bridges the
+terminal exiting (after the exit frame) ends the relay. The hub queues a client's frames per stream and sends one frame of each
+waiting stream in turn, so a quiet terminal's frame (a key's echo) never waits behind the backlog of others flooding beside it. A
+client that falls 512 frames behind (over all its streams) is not waited for: the hub closes the relay of its stream with the most
+frames waiting, on both sides, drops what waited for it, and the client resubscribes for a fresh snapshot (a hub-side
+simplification of ADR-0029's "the node resends a snapshot"; the result for the client is the same and the node is never slowed). A
+stream whose relay already ended (its exit queued) is never the one dropped; when only such frames fill the queue, the stream whose
+frame arrives is the one closed, as before. On the node, a thread bridges the
 stream from the node's own control socket to the hub connection through a bounded queue.
 
 Shared terminal size (ADR-0072, Accepted; `agora-hub::router`, no new message): several windows may watch one terminal, and it gets the smallest size

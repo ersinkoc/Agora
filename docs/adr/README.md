@@ -154,3 +154,4 @@ Date: YYYY-MM-DD
 | 0136 | Machines report their CPU, memory and disks | Accepted |
 | 0137 | The node proves it reached its own holder by a key in the run folder | Accepted |
 | 0138 | Tool steps in a chat log are coloured by their kind | Accepted |
+| 0139 | A window's terminal output is paced by what it has read | Accepted |

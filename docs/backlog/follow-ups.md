@@ -10,11 +10,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - **Input behind other panes' output** (ADR-0022 "input beats output", measured 2026-11-30, `scripts/perf-panes.mjs`, design/performance.md
   "Many panes in a real browser"): with five panes of one window flooding, a key's echo in a sixth pane takes p95 358–411 ms (35 ms
-  quiet). The hub's per-window `RELAY_QUEUE` (512 frames, FIFO across the window's terminals) holds about half of it; the WebSocket
-  writer and TCP send buffer the rest. Fix inside the hub (no schema): a queue per subscription drained round-robin, an overflow that
-  closes only the stream that overflowed, and a cap on frames in flight on the socket; a browser-free test in
-  `crates/agora-hub/tests/flood_latency.rs` (a slow-reading window, five flooding streams, one single-frame stream) for before and
-  after. Check too whether today's whole-queue overflow can close a quiet pane's relay.
+  quiet). The hub's per-window queue is now fair per stream (a quiet terminal keeps its relay and its turn), which ended the lost
+  echoes but not the wait: `crates/agora-hub/tests/flood_latency.rs` `a_keys_echo_while_five_other_panes_of_the_window_flood` (a
+  window reading 10 MB/s) still has p95 ~500 ms, the bytes held in the socket buffers on both sides, FIFO across the window's
+  terminals. Capping the hub's unsent bytes (`TCP_NOTSENT_LOWAT`, one experiment: p95 181 ms at 16 KiB) needs a hub → `agora-platform`
+  edge and still leaves the receiver's buffer; ending it needs the window's consumption fed back (credits: a schema change).
+  Being built: [ADR-0139](../adr/0139-a-windows-terminal-output-is-paced-by-what-it-has-read.md) (Accepted 2026-11-30, window credits).
 
 - **Board handoffs and members** (**decision**, narrowed): a member now gets the hub board's `HandoffCreated` and `MessagePosted`
   (stamped `producer_id: "hub"`, hub-wide agent keys) when the sender is theirs, and for a handoff when both ends are, as the node's

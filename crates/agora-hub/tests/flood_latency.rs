@@ -331,3 +331,211 @@ async fn commands_to_one_machine_while_another_floods_output() {
     scenario("flood to another window", Flood::OtherWindow).await;
     scenario("flood to this window", Flood::SameWindow).await;
 }
+
+// ---- Input behind other panes' output (follow-ups, `scripts/perf-panes.mjs`): one window watches six terminals of one machine,
+// five of them flooding, and reads slower than they write, as a browser drawing them does. A small frame on the sixth (a key's
+// echo) must not wait behind the other five's backlog.
+
+const PANES: u32 = 6;
+const ECHO_PANE: u32 = PANES; // terminals t1..t6; t6 is the one typed into
+
+/// What the window saw: how many other frames it read between the node writing an echo and the echo arriving, and how long it took.
+#[derive(Default)]
+struct Echoes {
+    behind: Vec<u64>,
+    waited: Vec<Duration>,
+    lost: u64,
+    /// Times the hub let the echo's own relay go (the window then subscribes again).
+    echo_closed: u64,
+}
+
+/// Machine `a` with six terminals: answers every subscription (a window subscribes again after the hub closed a relay), floods 4 KiB
+/// output frames on t1..t5's live streams until `stop`, and on t6 writes one small frame every 50 ms, noting when (`sent`) and how
+/// many frames the window had read at that moment (`read_at_send`).
+fn six_terminals(
+    mut a: Conn<TcpStream>,
+    stop: Arc<AtomicBool>,
+    sent: Arc<std::sync::Mutex<Vec<(u64, Instant, u64)>>>,
+    read: Arc<AtomicU64>,
+) {
+    tokio::spawn(async move {
+        let mut live: std::collections::HashMap<u32, u32> = std::collections::HashMap::new(); // node stream -> pane
+        let chunk = vec![b'x'; 4096];
+        let mut next_echo = tokio::time::Instant::now() + Duration::from_millis(300);
+        let mut n = 0u64;
+        let mut turn = 0usize;
+        let mut sends = 0u64;
+        while !stop.load(Ordering::Relaxed) {
+            // Requests and closes from the hub, looked at every 64 frames (a timed wait costs a timer tick, about 1 ms).
+            sends += 1;
+            while sends % 64 == 1 || live.is_empty() {
+                let Ok(Ok(Some(fr))) =
+                    tokio::time::timeout(Duration::from_millis(1), a.recv()).await
+                else {
+                    break;
+                };
+                if fr.stream_id >= FIRST_DYNAMIC_STREAM && fr.kind == 0 {
+                    let req = v1::CommandRequest::decode(fr.payload.as_slice()).unwrap();
+                    if let Some(command_request::Command::TerminalSubscribe(s)) = &req.command {
+                        let pane: u32 = s.terminal_id.trim_start_matches('t').parse().unwrap();
+                        live.insert(fr.stream_id, pane);
+                    }
+                    let body = ok(req.request_id, command_ok::Result::Empty(v1::Empty {}));
+                    a.send(&f(STREAM_COMMANDS, 1, body)).await.unwrap();
+                } else if fr.kind == agora_protocol::frame::STREAM_CLOSE {
+                    live.remove(&fr.stream_id);
+                }
+                if !live.is_empty() && sends % 64 != 1 {
+                    break;
+                }
+            }
+            if tokio::time::Instant::now() >= next_echo {
+                next_echo += Duration::from_millis(50);
+                if let Some((&s, _)) = live.iter().find(|(_, &p)| p == ECHO_PANE) {
+                    n += 1;
+                    sent.lock()
+                        .unwrap()
+                        .push((n, Instant::now(), read.load(Ordering::Relaxed)));
+                    if a.send(&f(s, 0, n.to_le_bytes().to_vec())).await.is_err() {
+                        return;
+                    }
+                }
+            }
+            let floods: Vec<u32> = live
+                .iter()
+                .filter(|(_, &p)| p != ECHO_PANE)
+                .map(|(&s, _)| s)
+                .collect();
+            if floods.is_empty() {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+                continue;
+            }
+            turn = (turn + 1) % floods.len();
+            if a.send(&f(floods[turn], 0, chunk.clone())).await.is_err() {
+                return;
+            }
+        }
+    });
+}
+
+fn subscribe_pane(pane: u32) -> Frame {
+    let sub = v1::CommandRequest {
+        request_id: format!("sub{pane}"),
+        target_node: "a".into(),
+        command: Some(command_request::Command::TerminalSubscribe(
+            v1::TerminalSubscribe {
+                terminal_id: format!("t{pane}"),
+                ..Default::default()
+            },
+        )),
+        ..Default::default()
+    };
+    f(FIRST_DYNAMIC_STREAM + pane, 0, sub.encode_to_vec())
+}
+
+/// One window watching all six terminals, reading at most `rate` bytes a second; runs for `secs` and reports what the echoes met.
+async fn panes_in_one_window(rate: u64, secs: u64) -> (Echoes, u64) {
+    let st = Arc::new(ServerState {
+        hub: Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap()),
+        support: Support {
+            generations: vec![1],
+            capabilities: vec![],
+            required: vec![],
+        },
+        ca: None,
+        lockout: Arc::new(Lockout::new()),
+        auth: Box::new(Tokens),
+        assets: None,
+        sessions: None,
+    });
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(server::run(l, Arc::clone(&st), None));
+    let a = node(&st, "a").await;
+    let stop = Arc::new(AtomicBool::new(false));
+    let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let read = Arc::new(AtomicU64::new(0));
+    six_terminals(a, Arc::clone(&stop), Arc::clone(&sent), Arc::clone(&read));
+    let mut me = window(addr).await;
+    for pane in 1..=PANES {
+        me.send(&subscribe_pane(pane)).await.unwrap();
+    }
+    let mut out = Echoes::default();
+    let mut seen = std::collections::HashSet::new();
+    let mut bytes = 0u64;
+    let started = Instant::now();
+    let end = started + Duration::from_secs(secs);
+    while Instant::now() < end {
+        let Ok(Ok(Some(fr))) = tokio::time::timeout(Duration::from_millis(200), me.recv()).await
+        else {
+            continue;
+        };
+        read.fetch_add(1, Ordering::Relaxed);
+        bytes += fr.payload.len() as u64;
+        let pane = fr.stream_id.wrapping_sub(FIRST_DYNAMIC_STREAM);
+        if (1..=PANES).contains(&pane) && fr.kind == agora_protocol::frame::STREAM_CLOSE {
+            // The hub ended this relay (too far behind): subscribe again, as a window does.
+            if pane == ECHO_PANE {
+                out.echo_closed += 1;
+            }
+            me.send(&subscribe_pane(pane)).await.unwrap();
+        } else if pane == ECHO_PANE && fr.kind == 0 && fr.payload.len() == 8 {
+            let n = u64::from_le_bytes(fr.payload.as_slice().try_into().unwrap());
+            if let Some(&(_, at, r)) = sent.lock().unwrap().iter().find(|(k, _, _)| *k == n) {
+                if seen.insert(n) {
+                    out.waited.push(at.elapsed());
+                    out.behind.push(read.load(Ordering::Relaxed) - r - 1);
+                }
+            }
+        }
+        // Read no faster than `rate`, as a window that draws what it reads.
+        let due = started + Duration::from_secs_f64(bytes as f64 / rate as f64);
+        if let Some(wait) = due.checked_duration_since(Instant::now()) {
+            tokio::time::sleep(wait).await;
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    // An echo written in the last second may still be on its way: not counted as lost.
+    let written = sent
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, at, _)| at.elapsed() > Duration::from_secs(1))
+        .count() as u64;
+    out.lost = written.saturating_sub(seen.len() as u64);
+    (out, bytes)
+}
+
+fn report_echoes(name: &str, e: &Echoes, bytes: u64, secs: u64) {
+    let mut w = e.waited.clone();
+    w.sort();
+    let mut b = e.behind.clone();
+    b.sort();
+    let p = |q: f64| w[((w.len() as f64 - 1.0) * q) as usize].as_secs_f64() * 1000.0;
+    let pb = |q: f64| b[((b.len() as f64 - 1.0) * q) as usize];
+    println!(
+        "{name}: echoes {} (lost {}, its relay let go {} times), waited p50 {:.1} ms p95 {:.1} ms max {:.1} ms; frames read ahead of it p50 {} p95 {} max {}; window read {:.1} MB/s",
+        w.len(),
+        e.lost,
+        e.echo_closed,
+        p(0.5),
+        p(0.95),
+        p(1.0),
+        pb(0.5),
+        pb(0.95),
+        pb(1.0),
+        bytes as f64 / 1e6 / secs as f64
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "measurement"]
+async fn a_keys_echo_while_five_other_panes_of_the_window_flood() {
+    for (name, rate) in [
+        ("window reads 10 MB/s", 10_000_000),
+        ("window reads 30 MB/s", 30_000_000),
+    ] {
+        let (e, bytes) = panes_in_one_window(rate, 6).await;
+        report_echoes(name, &e, bytes, 6);
+    }
+}

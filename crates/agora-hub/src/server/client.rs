@@ -519,7 +519,7 @@ where
         last_pos = last_pos.max(d.pos);
     }
     let mut checked = tokio::time::Instant::now();
-    let (relays, mut relay_frames) = hub.router().client();
+    let (relays, relay_frames) = hub.router().client();
     // ADR-0065: only the owner is told who is asking to join (the card carries the number); memory only, never the event log.
     let mut pair_feed = None;
     if owner && hub.pairing().enabled() {
@@ -537,7 +537,7 @@ where
             }
         }
         // Terminal frames from nodes, and streams the hub ended.
-        while let Ok(rf) = relay_frames.try_recv() {
+        while let Some(rf) = relay_frames.try_recv() {
             conn.send(&frame(rf.stream, rf.kind, rf.payload)).await?;
         }
         for s in relays.take_closed() {
