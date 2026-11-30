@@ -22,8 +22,9 @@ export function ScreenPasswordSettings({ passwordSet, onSet, idle, onIdle }: {
   const [again, setAgain] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<string | undefined>();
+  // An answer after the form is gone, or for an earlier submit, changes nothing. Not reset when `passwordSet` turns true: that is
+  // this form's own save arriving (a reset there dropped "Password saved", CI run on 0352b115).
   const setGen = useRef(0);
-  useEffect(() => { setGen.current++; setBusy(false); setResult(undefined); }, [passwordSet, onSet]);
   useEffect(() => () => { setGen.current++; }, []);
   const id = useId();
   const submit = () => {
