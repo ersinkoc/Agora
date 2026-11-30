@@ -1,1 +1,0 @@
-- Open 3D Office from Map to explore machines, project floors and agent desks, with live approvals, shared tasks, paper planes and pneumatic message capsules.

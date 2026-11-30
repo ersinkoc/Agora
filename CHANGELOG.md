@@ -6,6 +6,51 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.48
+
+- Visit a dedicated GitHub building in the 3D Office to inspect a project's pull requests, issues, and local commit history. Updates observed by the existing tracker travel to the machine assigned to that repository.
+- A project's GitHub tab tracks open pull requests and issues, including draft and check status, on a configured machine. Check results stay available when that machine is offline.
+- The 3D Office opens with a campus overview of agents who need you, active project work, and recent deliveries between buildings. Filter the scene to a shared project across machines, visit any of its floors, or trace a capsule route.
+- `agora node account` makes agent accounts on a machine, each in a folder of its own, signs them in there and chooses the one a kind
+  starts with; a chosen account is used or the start is refused, never swapped for another login (ADR-0134; for kinds whose
+  description names their configuration folder)
+- Follow agents from the 3D Office garden back to work, with directional trails, live arrival labels, and the task title when a delivery calls them in.
+- Agora can read Claude Code's plan limits from its status line: the node starts it with a status line of its own that reports the
+  five-hour and weekly windows and then shows your own status line as before. Ready, but off until it is checked on a real Claude Code
+  version (ADR-0091)
+- Claude Code agents report their state through Claude Code's own hooks (Linux and macOS): a prompt, a tool, a permission
+  question and the end of a turn show at once instead of after the screen is read (ADR-0118)
+- On macOS a shared MCP server no longer outlives its launcher when the launcher is killed outright: it ends with everything it
+  started, as it already did on Linux
+- Idle agents walk in 3D Office gardens and return to their floors when work arrives.
+- An answer given in an agent's full-size view that a machine refuses (for one, a machine that does not trust this browser yet) now says why there, as Home does, instead of leaving the request as it was without a word.
+- Walk through a 3D Office floor at eye level, with keyboard and touch movement and nearby desk and board inspection.
+- On a machine that joined a hub elsewhere, plain `agora` opens the hub's window through this machine's node when its interface is
+  the browser, as `agora web` does there, instead of only saying that Agora runs (ADR-0056)
+- The Projects panel summarizes work across machines. Open any project to see its task board, workspace folders and locked files.
+- `agora agent install` installs an agent whose release ships as a `.tar.gz`: only the one program the signed list names is taken out
+  of it, and an archive with unsafe paths, links out of it or a missing or doubled program installs nothing (ADR-0087)
+- A machine whose policy file exists but cannot be read starts no agents instead of starting them unconfined, says why in its own
+  words, and `agora doctor` names the file (ADR-0047)
+- Find and inspect agents in the 3D Office with campus search, top view, project boards and message routes.
+- Typing into one terminal stays quick while other terminals in the same window flood output: the web window and the terminal
+  client tell the hub how much they have read, and the hub sends no more than they can take, keeping the rest in turn per terminal
+  (ADR-0139)
+- Give the 3D Office distinct cutaway buildings, landscaped courtyards, detailed rooms and a central pneumatic sorting pavilion.
+- Open 3D Office from Map to explore machines, project floors and agent desks, with live approvals, shared tasks, paper planes and pneumatic message capsules.
+- A name you give an agent in the agent list is the same on your phone and your other browsers: the hub keeps it with your own
+  settings, and clearing a name clears it everywhere (ADR-0140). With an older hub the name stays in that browser, as before
+- On Windows with confinement switched on, an agent kept through a node restart whose process later ends is started again confined and still reaches the mesh, instead of losing it.
+- A terminal you type into keeps showing your keys while other terminals in the same window flood output: the hub sends each
+  terminal's output in turn instead of in one line, and when a window falls far behind it restarts only the terminal furthest
+  behind, never a quiet one (ADR-0022)
+- On macOS (and in any shell that does not export `HOSTNAME`) the terminal client names itself after the machine again: it
+  registered as "Terminal on " with no name, so it could not be told apart when trusting devices
+- A second agent program run by hand in the same Shell shows its state again: after the first one ended, a later `claude` or `codex`
+  in that terminal was recognised but its state stayed unknown (ADR-0094, M8.7)
+- WrongStack 1.7 is read again: its state (idle, working, needs you) shows whether it was started as an agent or by hand in a Shell,
+  and its "Continue anyway?" question when started by hand counts as needing you (ADR-0094, M8.7)
+
 ## 0.3.47
 
 - The Files pane no longer shows or opens git's own folder when it is reached by another name: on Windows its 8.3 short name (`GIT~1`), and on every system a link that leads into it.

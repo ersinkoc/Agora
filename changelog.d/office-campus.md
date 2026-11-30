@@ -1,1 +1,0 @@
-- The 3D Office opens with a campus overview of agents who need you, active project work, and recent deliveries between buildings. Filter the scene to a shared project across machines, visit any of its floors, or trace a capsule route.

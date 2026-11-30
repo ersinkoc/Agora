@@ -1,1 +1,0 @@
-- Walk through a 3D Office floor at eye level, with keyboard and touch movement and nearby desk and board inspection.

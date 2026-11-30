@@ -1,1 +1,0 @@
-- Idle agents walk in 3D Office gardens and return to their floors when work arrives.

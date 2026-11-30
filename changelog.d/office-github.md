@@ -1,1 +1,0 @@
-- Visit a dedicated GitHub building in the 3D Office to inspect a project's pull requests, issues, and local commit history. Updates observed by the existing tracker travel to the machine assigned to that repository.

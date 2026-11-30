@@ -1,1 +1,0 @@
-- The Projects panel summarizes work across machines. Open any project to see its task board, workspace folders and locked files.
