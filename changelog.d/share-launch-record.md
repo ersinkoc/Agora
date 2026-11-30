@@ -1,0 +1,1 @@
+- The node keeps a record of every start of a shared server that needs a secret (`<data>/shared-items/launch.log`: when, which item, which agent, the outcome; never the secret).

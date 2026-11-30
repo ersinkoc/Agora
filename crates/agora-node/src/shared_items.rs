@@ -246,6 +246,11 @@ impl State {
     }
 }
 
+/// The node's record of shared launches (`share.launch` lines), in its shared-items folder.
+pub const LAUNCH_LOG: &str = "launch.log";
+/// Past this size the record starts again, the one before kept as `launch.log.1`.
+const LAUNCH_LOG_MAX: u64 = 256 * 1024;
+
 pub struct SharedItems {
     dir: PathBuf,
     node_id: String,
@@ -412,7 +417,9 @@ impl crate::mesh_server::SharedLaunch for SharedItems {
         item: &str,
         launch_id: &str,
     ) -> Result<crate::mesh_server::LaunchPlan, &'static str> {
-        SharedItems::launch(self, agent.as_str(), item, launch_id)
+        let out = SharedItems::launch(self, agent.as_str(), item, launch_id);
+        self.record_launch(agent.as_str(), item, out.as_ref().err().copied());
+        out
     }
     fn started(
         &self,
@@ -926,6 +933,40 @@ impl SharedItems {
     /// ADR-0122 Amendment A: where this node's secrets are read from (its store, ADR-0084).
     pub fn set_secrets(&self, reader: SecretReader) {
         *self.secret.lock().unwrap_or_else(|e| e.into_inner()) = Some(reader);
+    }
+
+    /// ADR-0122 Amendment A point 6: one line of the node's own record of shared launches, `<data>/shared-items/launch.log` (owner
+    /// only, best effort): when, `share.launch`, the item, the agent and the outcome (`ok` or the refusal), never the launch id, the
+    /// environment or a value. The record keeps its newest [`LAUNCH_LOG_MAX`] bytes or so (the one before is kept as `launch.log.1`),
+    /// so an agent that asks again and again cannot fill the disk.
+    fn record_launch(&self, agent: &str, item: &str, refused: Option<&str>) {
+        use std::io::Write;
+        let shown = |v: &str| -> String {
+            v.chars()
+                .take(64)
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/') {
+                        c
+                    } else {
+                        '?'
+                    }
+                })
+                .collect()
+        };
+        let path = self.dir.join(LAUNCH_LOG);
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() >= LAUNCH_LOG_MAX) {
+            let _ = std::fs::rename(&path, self.dir.join(format!("{LAUNCH_LOG}.1")));
+        }
+        let line = format!(
+            "{} share.launch item={} agent={} outcome={}\n",
+            crate::daemon::now_ms(),
+            shown(item),
+            shown(agent),
+            refused.unwrap_or("ok")
+        );
+        if let Ok(mut f) = agora_platform::open_append_owner_created(&path) {
+            let _ = f.write_all(line.as_bytes());
+        }
     }
 
     /// ADR-0122 Amendment A: what the launcher of `item` for `agent` starts, for the launch id it was given at the agent's launch.
@@ -2521,14 +2562,33 @@ mod tests {
             !format!("{server:?}").contains("postgres"),
             "the secret is in no part of the file"
         );
+        // Through the mesh's door, as the launcher asks: each ask is a line of the node's record (ADR-0122 Amendment A point 6).
+        use crate::mesh_server::SharedLaunch;
         assert_eq!(
-            s.launch("agent-2", "db", &id),
-            Err("unknown_launch"),
+            SharedLaunch::launch(&s, &agora_core::AgentId::new("agent-2"), "db", &id).err(),
+            Some("unknown_launch"),
             "another agent's ask spends nothing it may use"
         );
         let got = s.servers_for("agent-1", "p", "k", sock);
         let id = got[0].args[4].clone();
-        let plan = s.launch("agent-1", "db", &id).unwrap();
+        let plan =
+            SharedLaunch::launch(&s, &agora_core::AgentId::new("agent-1"), "db", &id).unwrap();
+        let record = std::fs::read_to_string(d.join("shared-items").join(LAUNCH_LOG)).unwrap();
+        let lines: Vec<&str> = record
+            .lines()
+            .map(|l| l.split_once(' ').unwrap().1)
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "share.launch item=db agent=agent-2 outcome=unknown_launch",
+                "share.launch item=db agent=agent-1 outcome=ok"
+            ]
+        );
+        assert!(
+            !record.contains(&id) && !record.contains("postgres"),
+            "{record}"
+        );
         assert_eq!(
             (plan.command.as_str(), plan.args.as_slice()),
             ("npx", &["-y".to_string(), "db-mcp".to_string()][..])
