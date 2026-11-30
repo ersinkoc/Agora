@@ -121,6 +121,26 @@ pub(super) struct Asked {
 
 /// How often the asking side asks a remote helper's state again while an agent waits on it, and how long one output request waits.
 const FOLLOW_EVERY: Duration = Duration::from_secs(2);
+
+#[cfg(test)]
+impl Spawner {
+    /// A start `caller` asked of `target`, waiting, for a test of what settles it; its ticket.
+    pub(super) fn ask_for_test(&self, caller: &AgentId, target: &str) -> u64 {
+        let mut st = self.st();
+        let ticket = Spawner::new_ticket(&mut st, None);
+        st.remote.asked.insert(
+            vec![7],
+            Asked {
+                ticket,
+                target: target.to_string(),
+                caller: caller.clone(),
+                run: Vec::new(),
+                deadline: Instant::now() + Duration::from_secs(60),
+            },
+        );
+        ticket
+    }
+}
 /// Short, since it holds the agent's mesh connection while it waits (review of the follow: a waiting call is a follow-up).
 const OUTPUT_WAIT: Duration = Duration::from_secs(10);
 /// `agent_output` calls for helpers on other machines waiting at once on this node (each connection has its own cap of waiting
@@ -1242,7 +1262,6 @@ impl Spawner {
     pub fn release_remote(&self, caller: &AgentId, stop_helpers: bool) {
         let targets = {
             let mut st = self.st();
-            st.busy.remove(caller);
             let (run, targets) = st.remote.targets.remove(caller).unwrap_or_default();
             for h in st.remote.children.remove(caller).unwrap_or_default() {
                 st.remote.followed.remove(&h);
@@ -1262,6 +1281,12 @@ impl Spawner {
                         ));
                     }
                 }
+            }
+            // The one who settles a start gives its mark back: only when a start waiting on another machine was withdrawn here. A
+            // start still waiting on this machine keeps its mark when this runs before a stop that may fail (`AgentStop` with its
+            // helpers); `agent_ended` gives it back once the agent is gone.
+            if !waiting.is_empty() {
+                st.busy.remove(caller);
             }
             (run, targets, waiting)
         };

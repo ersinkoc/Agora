@@ -1448,6 +1448,49 @@ mod tests {
         assert!(carries_marker("ΑΣΒ", &["ΑΣ".to_string()]));
     }
 
+    fn spawner() -> Spawner {
+        use crate::supervisor::{NodeLimits, RestartPolicy, SupervisorConfig};
+        let sup = Supervisor::new(SupervisorConfig {
+            node: agora_core::NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: crate::terminal::TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        Spawner::new(
+            "n",
+            Path::new("/nowhere"),
+            Arc::new(Mutex::new(sup)),
+            Arc::new(NodeApprovals::new("n", Box::new(crate::approvals::DenyAll))),
+            None,
+            Arc::new(crate::chat::ChatBoard::default()),
+        )
+    }
+
+    /// Review of the audit rounds (follow-ups, "A helper's start no longer marked busy after a failed stop"): the people's stop with
+    /// helpers lets the machines an agent asked go before the stop itself, which may fail and leave the agent running. Its own start
+    /// that is still waiting here keeps its mark, so a second one is refused as before; only a start waiting on another machine, which
+    /// this withdraws, gives the mark back (the one who settles a start gives its mark back).
+    #[test]
+    fn letting_the_asked_machines_go_keeps_a_start_still_waiting_here_marked() {
+        let s = spawner();
+        let caller = AgentId::new("agent-1");
+        assert!(s.reserve(&caller).is_ok());
+        s.release_remote(&caller, true);
+        let again = s.reserve(&caller).unwrap_err().0;
+        assert_eq!(again, helper_limit("pending", 1));
+        // The agent ends: its mark goes.
+        s.agent_ended(&caller);
+        assert!(s.reserve(&caller).is_ok());
+        // A start waiting on another machine is withdrawn by the release, and its mark with it.
+        let ticket = s.ask_for_test(&caller, "beta");
+        s.release_remote(&caller, true);
+        assert!(matches!(s.st().tickets.get(&ticket), Some(Some(Err(_)))));
+        assert!(
+            s.reserve(&caller).is_ok(),
+            "the withdrawn start gave its mark back"
+        );
+    }
+
     #[test]
     fn output_is_cut_from_the_top_at_a_line() {
         let lines: Vec<String> = (0..10).map(|i| format!("line {i}")).collect();
