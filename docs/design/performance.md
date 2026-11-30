@@ -305,6 +305,20 @@ The machine itself was not starving threads: a busy loop in Node during the 150 
 EcoQoS for background processes changed nothing. The quiet echo is a frame slower than on Linux (36 ms against 18–19 ms). Both are in
 [follow-ups](../backlog/follow-ups.md) ("Renderer stalls on Windows with several panes flooding").
 
+**The same in a headed Edge (2026-12-01, mesh task t-512).** Microsoft Edge 158, headed on WHITE's display (100 % scaling, 60 Hz), the page
+at a device scale factor of 1.25 and 1.5, a debug build of `main` at c5c38948. The stalls are the same, so they are not an artefact of
+headless Chromium; headless Chromium on Windows drew with the GPU too (WebGL reports ANGLE on Direct3D 11), so "software frames" in the
+script's first line holds on Linux only.
+
+| Scenario (4 MB per pane), headed Edge | 125 % | 150 % |
+| --- | --- | --- |
+| idle, six panes | frames p50 16.7 ms, p95 16.8 ms | the same |
+| one pane flooding | frames p95 16.8 ms, max 94 ms, no long task (7.6 MB/s) | frames p95 33.3 ms, max 316 ms, no long task (5.2 MB/s) |
+| four panes flooding | frames p95 468 ms, 4 of 57 over 33 ms, 2 long tasks of up to 472 ms (6.6 MB/s) | p95 447 ms, 5 of 56, 3 long tasks of up to 498 ms (5.6 MB/s) |
+| six panes flooding | frames p95 412 ms, 7 of 87 over 33 ms, 6 long tasks of up to 494 ms (5.7 MB/s) | p95 443 ms, 7 of 91, 4 long tasks of up to 492 ms (5.9 MB/s) |
+| key → echo drawn, the other five quiet | p50 36 ms, p95 36.6 ms | p50 36 ms, p95 36.6 ms |
+| key → echo drawn, five panes of the same window flooding | p50 46 ms, **p95 1.23 s**, max 1.81 s (59 of 60 within 2 s) | p50 36 ms, **p95 1.77 s**, max 1.83 s (57 of 60) |
+
 ### Commands through the hub while another machine floods output (architecture review R5)
 
 `crates/agora-hub/tests/flood_latency.rs` (release, `--ignored`; a real hub on loopback, Linux, 4 runtime threads): a window sends an
