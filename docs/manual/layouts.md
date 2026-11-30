@@ -74,7 +74,10 @@ Idle agents with no active claim walk in their machine's garden. An assignment, 
 handoff, or change to a working state brings them back to their floor. Agents waiting
 for your OK stay where you can find them. The **Idle** filter locates agents eligible for a
 break in the directory. The gardens use the same reported state for terminal and
-structured agents.
+structured agents. A trail marks the way back while the agent is in motion.
+**Returning to work** under **Places** shows who is on the way and the task title when a
+delivery started the trip. Select an agent there or in the scene to follow their route.
+Drag to look elsewhere. **Reset camera** resumes following.
 
 Use **Places** to search across the campus. Press Enter to visit the first result, or use
 **Needs you** to find agents waiting for you. Click a floor or desk in the scene to inspect

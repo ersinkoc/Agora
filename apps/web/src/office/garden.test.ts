@@ -2,7 +2,7 @@ import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { BASE_FLOOR_Y, deskPosition } from './floorPlan';
 import { LEVEL_H } from './scenery';
-import { gardenPosition, gardenRoutes, moveInGarden, placeInGarden } from './garden';
+import { gardenPosition, gardenRoutes, moveInGarden, placeInGarden, placeOnBoardWalk, placeOnRecall, projectTrip, remainingRecall } from './garden';
 import type { AgentTileModel } from '../model';
 import type { BoardModel, MachineModel } from '../net/view';
 import { officePlan, onBreak } from './model';
@@ -12,7 +12,8 @@ describe('the garden', () => {
   const floor = new Vector3(lot.x, BASE_FLOOR_Y + LEVEL_H, lot.z - 0.9);
   const desk = deskPosition(2);
   const home = new Vector3(floor.x + desk.x, floor.y, floor.z + desk.z);
-  const routes = gardenRoutes(home, floor, lot);
+  const board = floor.clone().add(new Vector3(3.4, 0, -3.55));
+  const routes = gardenRoutes(home, floor, lot, board);
   const point = new Vector3();
 
   it('walks on the garden path at ground level and can return to an upstairs desk', () => {
@@ -34,6 +35,27 @@ describe('the garden', () => {
     moveInGarden(routes, position, false, 0.035);
     expect(position.commute).toBeLessThan(before);
     expect(position.commute).toBeGreaterThan(before - 0.2);
+  });
+
+  it('traces either side of the loop back to the gate and ends at the desk', () => {
+    for (const fraction of [0.2, 0.8]) {
+      const position = { commute: routes.commute.length, loop: routes.loop.length * fraction };
+      const distance = remainingRecall(routes, position);
+      const gate = routes.loop.points[0];
+      expect(placeOnRecall(routes, position, 0, point)).toEqual(placeInGarden(routes, position, new Vector3()));
+      expect(placeOnRecall(routes, position, distance - routes.commute.length, point)).toEqual(gate);
+      expect(placeOnRecall(routes, position, distance, point)).toEqual(home);
+    }
+    expect(placeOnBoardWalk(routes, routes.board.length, point)).toEqual(board);
+  });
+
+  it('keeps the walker on the trail when the scene zooms into a floor', () => {
+    const translation = new Vector3(-lot.x, 0, -lot.z);
+    const shifted = gardenRoutes(home.clone().add(translation), floor.clone().add(translation), new Vector3(), board.clone().add(translation));
+    const position = gardenPosition(routes, true, 3);
+    const projected = projectTrip(position, routes, shifted);
+    expect(projected.commute).toBe(shifted.commute.length);
+    expect(placeInGarden(shifted, projected, point).distanceTo(placeInGarden(routes, position, new Vector3()).add(translation))).toBeLessThan(1e-8);
   });
 
   it('uses the same idle signal for ACP and terminal agents and recalls only the real owner of a claimed task', () => {

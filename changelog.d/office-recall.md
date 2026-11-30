@@ -1,0 +1,1 @@
+- Follow agents from the 3D Office garden back to work, with directional trails, live arrival labels, and the task title when a delivery calls them in.

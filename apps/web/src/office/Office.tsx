@@ -11,6 +11,7 @@ import { officePlaces } from './directory';
 import { PlaceSearch } from './PlaceSearch';
 import { Traffic } from './Traffic';
 import { WalkHud } from './WalkHud';
+import type { RecallCue } from './recall';
 import './office.css';
 
 type OfficeState = Pick<PanelState, 'fleet' | 'machines' | 'approvals' | 'boards' | 'messages' | 'link' | 'locations'>;
@@ -25,6 +26,7 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
   const [pane, setPane] = useState<'places' | 'traffic'>('places');
   const [routeKey, setRouteKey] = useState<string>();
   const [openedBoard, setOpenedBoard] = useState<{ id: string; trigger: HTMLElement }>();
+  const [recallCues, setRecallCues] = useState<readonly RecallCue[]>([]);
   const [picked, setPicked] = useState<OfficeSelection>();
   const [walkKey, setWalkKey] = useState<string>();
   const [walkTarget, setWalkTarget] = useState<WalkTarget>();
@@ -59,6 +61,10 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
   });
   const taskBoard = floor?.projectId ? boards.find((entry) => entry.projectId === floor.projectId) : undefined;
   const tile = fleet.find((entry) => entry.id === agent?.id);
+  const recalling = recallCues.flatMap((cue) => {
+    const place = agents.get(cue.id);
+    return place?.location.floor ? [{ ...cue, place, point: officeKey(place.location.machine, place.location.floor, cue.id) }] : [];
+  });
   const currentFloorKey = building && floor ? officeKey(building.id, floor.id) : undefined;
   const walking = !!currentFloorKey && currentFloorKey === walkKey && !route && !unavailable;
   const aimedAgent = walkTarget?.kind === 'agent' ? agents.get(walkTarget.id) : undefined;
@@ -94,7 +100,7 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
     if (!host.current || !labels.current || unavailable) return;
     let scene: OfficeScene;
     try {
-      scene = new OfficeScene(host.current, labels.current, () => setUnavailable(true), visit, setWalkTarget, leaveWalk, openSceneBoard);
+      scene = new OfficeScene(host.current, labels.current, () => setUnavailable(true), visit, setWalkTarget, leaveWalk, openSceneBoard, setRecallCues);
     } catch {
       setUnavailable(true);
       return;
@@ -159,7 +165,15 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
                   <Icon name="folder" />{visible(entry.name || t('office-workspace'))}
                 </button>
               ))}
-              {!unavailable && !walking && !route && building && floor && (agent ? [agent] : floor.agents.slice(0, DESK_LIMIT)).map((entry) => (
+              {!unavailable && !walking && !route && recalling.map((cue) => (
+                <button key={cue.id} type="button" className="office-tag office-recall-tag" data-point={cue.point} hidden
+                  onClick={() => visit(cue.place.location)}>
+                  <Icon name={cue.phase === 'board' ? 'board' : 'move'} />
+                  <span>{visible(cue.place.name)}<small>{t(`office-recall-${cue.phase}`)}</small></span>
+                </button>
+              ))}
+              {!unavailable && !walking && !route && building && floor && (agent ? [agent] : floor.agents.slice(0, DESK_LIMIT))
+                .filter((entry) => !recalling.some((cue) => cue.id === entry.id)).map((entry) => (
                 <button key={entry.id} type="button" className="office-tag office-agent-tag" data-state={building.online ? entry.state : 'unknown'}
                   data-point={officeKey(building.id, floor.id, entry.id)} hidden
                   onClick={() => agent ? onOpen(entry.id) : selectAgent(entry.id)}>
@@ -167,7 +181,7 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
                   <span>{visible(entry.name)}{agent && <small>{t(`state-${building.online ? entry.state : 'unknown'}`)}</small>}</span>
                 </button>
               ))}
-              {!unavailable && !walking && !route && building && floor && agent && spoken && <span className="office-speech-anchor" data-point={officeKey(building.id, floor.id, agent.id)} hidden aria-hidden="true">
+              {!unavailable && !walking && !route && building && floor && agent && spoken && !recalling.some((cue) => cue.id === agent.id) && <span className="office-speech-anchor" data-point={officeKey(building.id, floor.id, agent.id)} hidden aria-hidden="true">
                 <span className="office-speech">{visible(spoken).slice(0, 72)}</span>
               </span>}
             </div>
@@ -223,6 +237,26 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
               <Icon name="chat" />{t('office-activity')}{messages.length > 0 && <span className="office-numeric">{messages.length}</span>}
             </button>
           </div>
+          {!unavailable && pane === 'places' && <div aria-live="polite">
+            {recalling.length > 0 && <section className="office-section office-recalls">
+              <h3>{t('office-recalls')}</h3>
+              <ul className="office-list">
+                {recalling.map((cue) => (
+                  <li key={cue.id}>
+                    <button className="office-row" type="button" onClick={() => visit(cue.place.location)}>
+                      <Icon name={cue.phase === 'board' ? 'board' : 'move'} />
+                      <span>
+                        {visible(cue.place.name)}
+                        <small>{t(`office-recall-${cue.phase}`)}</small>
+                        {cue.task && <small className="office-recall-task" title={visible(cue.task)}>{visible(cue.task)}</small>}
+                      </span>
+                      <Icon name="chevron" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>}
+          </div>}
           {pane === 'traffic' ? <Traffic messages={messages} agents={agents} routes={unavailable ? new Map() : routes}
             selection={selection} route={route} onVisit={visit} onRoute={(next) => {
               if (next) setWalkKey(undefined);

@@ -8,7 +8,8 @@ import { includePlaces } from './directory';
 import { buildingCore, courtyard, houseStyle, officeGarden, plaza, postalStation } from './campus';
 import { WalkControls, type WalkInput } from './walk';
 import { BASE_FLOOR_Y, FLOOR_D, FLOOR_W, deskPosition, floorObstacles } from './floorPlan';
-import { gardenPosition, gardenRoutes, moveInGarden, placeInGarden, type GardenPosition, type GardenRoutes } from './garden';
+import { gardenPosition, gardenRoutes, moveInGarden, placeInGarden, placeOnBoardWalk, projectTrip, type GardenPosition, type GardenRoutes } from './garden';
+import { RECALL_LIMIT, RecallTrail, type RecallCue } from './recall';
 import { Blocks, LEVEL_H, avatar, capsule, desk, officeFloor, officePalette, paper, pet, roomInterior, tube } from './scenery';
 
 export const CAMPUS_LIMIT = 12;
@@ -32,7 +33,8 @@ interface Figure {
   trip: GardenPosition;
   seat: number;
   heading: number;
-  pendingVisit?: boolean;
+  pendingVisit?: { title?: string };
+  task?: string;
 }
 
 interface Flight {
@@ -81,6 +83,11 @@ export class OfficeScene {
   private labels = new Map<string, Vector3>();
   private agentLabels = new Map<string, Vector3>();
   private figures = new Map<string, Figure>();
+  private recallTrail = new RecallTrail();
+  private recallCues: RecallCue[] = [];
+  private nextCues: RecallCue[] = [];
+  private previousActorPosition = new Vector3();
+  private before = new Vector3();
   private flights: Flight[] = [];
   private trafficModels: Record<OfficeActivity['kind'], Group[]> = { message: [], capsule: [], task: [] };
   private cat?: ReturnType<typeof pet>;
@@ -109,6 +116,7 @@ export class OfficeScene {
     private onWalkTarget?: (target?: WalkTarget) => void,
     private onWalkExit?: () => void,
     private onBoard?: (projectId: string) => void,
+    private onRecalls?: (cues: readonly RecallCue[]) => void,
   ) {
     this.palette = officePalette(host);
     this.renderer = new WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' });
@@ -136,7 +144,7 @@ export class OfficeScene {
 
     this.sun.position.set(-7, 17, 7);
     this.fill.position.set(13, 4, -11);
-    this.scene.add(this.ambient, this.sun, this.fill, this.model);
+    this.scene.add(this.ambient, this.sun, this.fill, this.model, this.recallTrail.mesh);
 
     this.resize = new ResizeObserver(this.resizeToHost);
     this.resize.observe(host);
@@ -293,13 +301,14 @@ export class OfficeScene {
           this.model.add(figure.human);
           const labelHeight = 2.75 - (deskIndex % 3) * 0.26;
           const previous = priorFigures.get(agent.id);
-          const gardens = gardenRoutes(at, origin, base);
+          const gardens = gardenRoutes(at, origin, base, board);
           const seat = level * DESK_LIMIT + deskIndex + 1;
           const sameLot = previous?.home.equals(at) && previous.gardens.loop.points[0]?.equals(gardens.loop.points[0]!);
-          const trip = sameLot && previous ? previous.trip : gardenPosition(gardens, onBreak(agent, building.online), seat);
+          const trip = previous ? projectTrip(previous.trip, previous.gardens, gardens) : gardenPosition(gardens, onBreak(agent, building.online), seat);
           if (sameLot && previous) figure.human.position.copy(previous.human.position);
+          else placeInGarden(gardens, trip, figure.human.position);
           const actor: Figure = { ...figure, home: at, board, agent, live: building.online, labelHeight,
-            gardens, trip, seat, heading: previous?.heading ?? 0, pendingVisit: previous?.pendingVisit, visit: previous?.visit };
+            gardens, trip, seat, heading: previous?.heading ?? 0, pendingVisit: previous?.pendingVisit, visit: previous?.visit, task: previous?.task };
           this.figures.set(agent.id, actor);
           this.targets.push({ location: { machine: building.id, floor: floor.id, agent: agent.id },
             bounds: new Box3(), walker: actor });
@@ -361,7 +370,7 @@ export class OfficeScene {
     for (const event of activity.slice(-MAX_FLIGHTS)) {
       const path = this.flightPath(event);
       const to = this.figures.get(event.to);
-      if (path && to && event.kind === 'task') to.pendingVisit = true;
+      if (path && to && event.kind === 'task') to.pendingVisit = { title: event.task };
       if (!path) continue;
       if (this.flights.length === MAX_FLIGHTS) this.flights.shift()!.model.visible = false;
       const model = this.flightModel(event.kind, this.flights);
@@ -377,7 +386,8 @@ export class OfficeScene {
     const from = event.from ? this.figures.get(event.from) : undefined;
     if (!to || (event.kind === 'message' && !from)) return undefined;
     const start = (from?.home ?? to.board).clone().add(new Vector3(0, 1.37, 0));
-    const end = to.home.clone().add(new Vector3(0, 1.42, 0));
+    const recipient = event.kind === 'task' && to.trip.commute > 0 ? to.human.position : to.home;
+    const end = recipient.clone().add(new Vector3(0, 1.42, 0));
     const middle = start.clone().lerp(end, 0.5);
     middle.y += Math.max(1.4, start.distanceTo(end) * 0.21);
     if (start.distanceToSquared(end) < 0.01) middle.x += 1.5;
@@ -576,6 +586,7 @@ export class OfficeScene {
       for (const figure of this.figures.values()) {
         figure.visit = undefined;
         figure.pendingVisit = undefined;
+        figure.task = undefined;
       }
     }
     this.invalidate();
@@ -643,49 +654,24 @@ export class OfficeScene {
         floorCat ? 0.48 : 0.17, (floorCat ? 3.34 : this.hub.z + 1.53) + Math.sin(angle) * (floorCat ? 0.61 : 0.43));
       this.cat.rotation.y = Math.atan2(Math.sin(angle), -Math.cos(angle));
     }
+    this.nextCues.length = 0;
+    this.recallTrail.begin(this.palette);
+    const follow = this.atHome && !this.walker.active ? this.selection?.agent : undefined;
+    // Keep an inspected recall at the top even when other agents are called at the same time.
+    const focused = follow ? this.figures.get(follow) : undefined;
+    if (focused && follow) this.drawFigure(follow, focused, now, seconds, time, moving,
+      this.controls.target.distanceToSquared(focused.human.position) < 3.2);
     for (const [id, figure] of this.figures) {
-      const { home, human, agent, live, marker } = figure;
-      const oldX = human.position.x;
-      const oldZ = human.position.z;
-      const visiting = moving && figure.visit !== undefined ? (now - figure.visit) / 4800 : 1;
-      const resting = onBreak(agent, live) && !figure.pendingVisit && visiting >= 1;
-      if (moving && live) {
-        if (resting || figure.trip.commute > 0) moveInGarden(figure.gardens, figure.trip, resting, seconds);
-      } else {
-        figure.trip = gardenPosition(figure.gardens, resting, figure.seat);
-      }
-      human.rotation.set(0, 0, 0);
-      if (figure.trip.commute > 0) {
-        placeInGarden(figure.gardens, figure.trip, human.position);
-        const dx = human.position.x - oldX;
-        const dz = human.position.z - oldZ;
-        if (moving && Math.hypot(dx, dz) > 0.0001) {
-          figure.heading = Math.atan2(-dx, -dz);
-          human.position.y += Math.abs(Math.sin(time * (resting ? 6 : 14) + figure.seat)) * 0.062;
-        }
-        human.rotation.y = figure.heading;
-      } else {
-        human.position.copy(home);
-        if (figure.pendingVisit) {
-          figure.pendingVisit = undefined;
-          figure.visit = now;
-        }
-        if (visiting < 1) {
-          const progress = Math.max(0, Math.min(1, visiting * 3, (1 - visiting) * 3));
-          human.position.lerp(figure.board, progress);
-          human.rotation.y = Math.atan2(home.x - figure.board.x, home.z - figure.board.z) + (visiting > 0.65 ? Math.PI : 0);
-          human.position.y += Math.abs(Math.sin(time * 17)) * 0.08;
-        } else if (live && agent.state === 'idle') {
-          human.rotation.x = -0.25;
-          human.position.y -= 0.1 + Math.sin(time * 1.7) * 0.022;
-        } else if (live && agent.state === 'working') {
-          human.rotation.x = 0.13 + Math.sin(time * 8 + home.x) * 0.055;
-        } else if (live && agent.state === 'finished') {
-          human.rotation.y = 0.65;
-        }
-      }
-      marker.position.y = live && agent.state === 'needs-you' ? Math.sin(time * 3) * 0.13 : 0;
-      this.agentLabels.get(id)?.set(human.position.x, human.position.y + figure.labelHeight, human.position.z + 0.2);
+      if (id !== follow) this.drawFigure(id, figure, now, seconds, time, moving, false);
+    }
+    this.recallTrail.endFrame();
+    const previous = this.recallCues;
+    if (this.nextCues.length !== previous.length || this.nextCues.some((cue, index) => {
+      const was = previous[index];
+      return cue.id !== was?.id || cue.phase !== was.phase || cue.task !== was.task;
+    })) {
+      this.recallCues = [...this.nextCues];
+      this.onRecalls?.(this.recallCues);
     }
     for (let i = this.flights.length - 1; i >= 0; i--) {
       const flight = this.flights[i]!;
@@ -704,6 +690,77 @@ export class OfficeScene {
         flight.model.rotation.z = Math.sin(progress * Math.PI * 2) * 0.26;
       }
     }
+  }
+
+  private drawFigure(id: string, figure: Figure, now: number, seconds: number, time: number, moving: boolean, follow: boolean) {
+    const { home, human, agent, live, marker, gardens } = figure;
+    this.previousActorPosition.copy(human.position);
+    const visiting = moving && live && figure.visit !== undefined ? (now - figure.visit) / 7200 : 1;
+    const resting = onBreak(agent, live) && !figure.pendingVisit && visiting >= 1;
+    if (moving && live) {
+      if (resting || figure.trip.commute > 0) moveInGarden(gardens, figure.trip, resting, seconds);
+    } else {
+      figure.trip = gardenPosition(gardens, resting, figure.seat);
+    }
+
+    human.rotation.set(0, 0, 0);
+    if (figure.trip.commute > 0) {
+      placeInGarden(gardens, figure.trip, human.position);
+      this.turnWalker(figure, moving ? time : 0, resting ? 6 : 14);
+      if (moving && !resting) {
+        this.addRecall(id, 'returning', figure, figure.pendingVisit?.title);
+      }
+    } else {
+      human.position.copy(home);
+      if (figure.pendingVisit) {
+        figure.task = figure.pendingVisit.title;
+        figure.pendingVisit = undefined;
+        figure.visit = now;
+      }
+      if (visiting < 1) {
+        const progress = Math.max(0, Math.min(1, visiting * 2.7, (1 - visiting) * 2.7));
+        const distance = gardens.board.length * progress;
+        placeOnBoardWalk(gardens, distance, human.position);
+        this.turnWalker(figure, time, 14);
+        if (progress === 1) {
+          human.rotation.y = 0;
+          this.addRecall(id, 'board', figure, figure.task);
+        } else if (visiting < 0.5) {
+          this.addRecall(id, 'to-board', figure, figure.task, distance);
+        }
+      } else if (live && agent.state === 'idle') {
+        human.rotation.x = -0.25;
+        human.position.y -= 0.1 + Math.sin(time * 1.7) * 0.022;
+      } else if (live && agent.state === 'working') {
+        human.rotation.x = 0.13 + Math.sin(time * 8 + home.x) * 0.055;
+      } else if (live && agent.state === 'finished') {
+        human.rotation.y = 0.65;
+      }
+    }
+    marker.position.y = live && agent.state === 'needs-you' ? Math.sin(time * 3) * 0.13 : 0;
+    this.agentLabels.get(id)?.set(human.position.x, human.position.y + figure.labelHeight, human.position.z + 0.2);
+    if (follow) {
+      this.before.subVectors(human.position, this.previousActorPosition);
+      this.camera.position.add(this.before);
+      this.controls.target.add(this.before);
+    }
+  }
+
+  private turnWalker(figure: Figure, time: number, pace: number) {
+    const { human } = figure;
+    const dx = human.position.x - this.previousActorPosition.x;
+    const dz = human.position.z - this.previousActorPosition.z;
+    if (time && dx * dx + dz * dz > 0.00000001) {
+      figure.heading = Math.atan2(-dx, -dz);
+      human.position.y += Math.abs(Math.sin(time * pace + figure.seat)) * 0.062;
+    }
+    human.rotation.y = figure.heading;
+  }
+
+  private addRecall(id: string, phase: RecallCue['phase'], figure: Figure, task?: string, boardDistance?: number) {
+    if (this.nextCues.length >= RECALL_LIMIT) return;
+    this.nextCues.push({ id, phase, task });
+    if (!this.route && !this.walker.active && phase !== 'board') this.recallTrail.add(figure.gardens, figure.trip, boardDistance);
   }
 
   private placeLabels() {
@@ -728,6 +785,7 @@ export class OfficeScene {
     this.walker.dispose();
     this.clearRoute();
     this.blocks.dispose();
+    this.recallTrail.dispose();
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onUnavailable);
     this.renderer.domElement.removeEventListener('pointerdown', this.beginPick);
     this.renderer.domElement.removeEventListener('pointermove', this.movePick);

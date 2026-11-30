@@ -35,6 +35,7 @@ export interface OfficeActivity {
   fromMachine?: string;
   toMachine?: string;
   kind: 'message' | 'capsule' | 'task';
+  task?: string;
 }
 
 function indexAgents(buildings: readonly OfficeBuilding[], onlyOnline: boolean) {
@@ -142,7 +143,7 @@ export function officeActivity(buildings: readonly OfficeBuilding[], messages: r
   for (const board of boards) {
     for (const signal of taskSignals([board])) {
       const to = inProject(board.projectId, signal.to);
-      if (to) out.push({ key: signal.key, to, kind: 'task' });
+      if (to) out.push({ key: JSON.stringify([board.projectId, signal.key]), to, kind: 'task', task: signal.words });
     }
   }
   return out;

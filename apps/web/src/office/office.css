@@ -369,3 +369,15 @@
   .office-walk-pad { grid-template-columns: repeat(3, var(--tap)); }
   .office-walk-pad button { min-height: var(--tap); }
 }
+
+.office-recall-tag, .office-recalls .office-row {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface-1));
+}
+
+.office-recall-tag small { display: block; color: var(--text-muted); text-align: start; }
+.office-recall-tag > svg, .office-recalls .office-row > svg:first-child { color: var(--accent); }
+.office-recall-tag span { overflow: hidden; text-overflow: ellipsis; }
+.office-recalls .office-row { padding-block: var(--space-2); }
+.office-recalls .office-row > span { min-width: 0; }
+.office-recall-task { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
