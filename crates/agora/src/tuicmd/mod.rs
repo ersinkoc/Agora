@@ -265,8 +265,13 @@ fn device() -> Option<Device> {
 
 /// The name this terminal registers under (ADR-0061): what the person sees beside its fingerprint on their other devices.
 fn device_name(say: &Say) -> String {
+    // zsh (the macOS login shell) does not export `HOSTNAME`, so the machine's own name is the fallback: a device named
+    // "Terminal on " cannot be told apart in a trust listing.
     let host = std::env::var("HOSTNAME")
         .or_else(|_| std::env::var("COMPUTERNAME"))
+        .ok()
+        .filter(|h| !h.trim().is_empty())
+        .or_else(agora_platform::hostname)
         .unwrap_or_default();
     let name = say.text(key!("tui-device-name"), &[("host", Arg::Str(host))]);
     name.chars().filter(|c| !c.is_control()).take(64).collect()
