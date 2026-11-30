@@ -886,3 +886,105 @@ mod limited_device {
         let _ = std::fs::remove_dir_all(&m.dir);
     }
 }
+
+/// ADR-0064 decision 3: the workspace clean-up commands are signed by the owner's device, the clean over its paths and flags, so a
+/// hub can neither change what goes nor replay it; a device limited to some projects is refused, as the whole machine's.
+#[test]
+fn workspace_clean_ups_are_signed_for_their_paths_and_flags_only() {
+    let key = key();
+    let n = |i: u8| format!("{i:02x}112233445566778899aabbccddeeff");
+    let sign = |m: &[u8]| key.sign(&SystemRandom::new(), m).unwrap().as_ref().to_vec();
+    let auth = |nonce: &str, signature: Vec<u8>| v1::DirectoryAuthorization {
+        device_id: "browser".into(),
+        nonce: nonce.into(),
+        expires_at_ms: 101_000,
+        signature,
+    };
+    let list = |nonce: &str, op: &str| v1::WorkspacesList {
+        authorization: Some(auth(
+            nonce,
+            sign(&signed_message(
+                "node-a", op, "", "", "", false, false, nonce, 101_000,
+            )),
+        )),
+    };
+    let clean = |nonce: &str, paths: &[&str], build: bool, dry: bool| {
+        let paths: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
+        let m = agora_node::directory::workspaces_clean_signed_message(
+            "node-a", &paths, build, dry, nonce, 101_000,
+        );
+        v1::WorkspacesClean {
+            paths,
+            build_output_only: build,
+            dry_run: dry,
+            authorization: Some(auth(nonce, sign(&m))),
+        }
+    };
+    let g = grants(&key);
+    assert!(g
+        .workspaces_action(&Cmd::WorkspacesList(list(&n(1), "workspaces")), 100_000)
+        .is_ok());
+    // The same nonce again, and a listing signed as another operation.
+    assert!(g
+        .workspaces_action(&Cmd::WorkspacesList(list(&n(1), "workspaces")), 100_000)
+        .is_err());
+    assert!(g
+        .workspaces_action(&Cmd::WorkspacesList(list(&n(2), "list")), 100_000)
+        .is_err());
+    assert!(g
+        .workspaces_action(&Cmd::WorkspacesList(v1::WorkspacesList::default()), 100_000)
+        .is_err());
+    let signed = clean(&n(3), &["/w/a", "/w/b"], false, true);
+    // A hub that adds a path, drops one, reorders them, or turns a dry run into a removal or into build output only.
+    let mut changed = Vec::new();
+    for f in 0..5 {
+        let mut c = signed.clone();
+        match f {
+            0 => c.paths.push("/w/c".into()),
+            1 => {
+                c.paths.pop();
+            }
+            2 => c.paths.reverse(),
+            3 => c.dry_run = false,
+            _ => c.build_output_only = true,
+        }
+        changed.push(c);
+    }
+    for c in changed {
+        assert!(g
+            .workspaces_action(&Cmd::WorkspacesClean(c), 100_000)
+            .is_err());
+    }
+    assert!(g
+        .workspaces_action(&Cmd::WorkspacesClean(signed), 100_000)
+        .is_ok());
+    // Expired, and too many paths.
+    assert!(g
+        .workspaces_action(
+            &Cmd::WorkspacesClean(clean(&n(4), &[], true, false)),
+            101_000
+        )
+        .is_err());
+    let many: Vec<String> = (0..501).map(|i| format!("/w/{i}")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    assert!(g
+        .workspaces_action(
+            &Cmd::WorkspacesClean(clean(&n(5), &many, false, false)),
+            100_000
+        )
+        .is_err());
+    // A device limited to some projects never lists or cleans a machine's workspaces.
+    let limited = grants(&key).with_limits(Arc::new(agora_node::limits::DeviceLimits::new(
+        BTreeMap::from([("browser".into(), BTreeSet::from(["id:project".into()]))]),
+    )));
+    let e = limited
+        .workspaces_action(&Cmd::WorkspacesList(list(&n(6), "workspaces")), 100_000)
+        .unwrap_err();
+    assert_eq!(e.to_info().code, "auth.forbidden");
+    assert!(limited
+        .workspaces_action(
+            &Cmd::WorkspacesClean(clean(&n(7), &["/w/a"], false, false)),
+            100_000
+        )
+        .is_err());
+}

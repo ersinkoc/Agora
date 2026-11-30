@@ -361,16 +361,7 @@ pub(super) fn clean_workspaces(
                 continue;
             }
             // Said for the place the node made it at (`WorktreeCreated`), and for its canonical spelling when that differs.
-            let mut ids = vec![o.path.to_string_lossy().into_owned()];
-            if let Some(name) = o.path.file_name() {
-                let made = root.join(name).to_string_lossy().into_owned();
-                if made != ids[0] {
-                    ids.push(made);
-                }
-            }
-            for worktree_id in ids {
-                ev.record(Body::WorktreeRemoved(v1::WorktreeRemoved { worktree_id }));
-            }
+            ev.worktree_removed(&o.path, root);
         }
         next = Instant::now() + WORKSPACE_EVERY;
     }

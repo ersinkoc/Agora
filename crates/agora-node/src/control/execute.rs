@@ -299,6 +299,7 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                 )?)),
             })
         }
+        Cmd::WorkspacesList(_) | Cmd::WorkspacesClean(_) => workspaces_command(ctx, cmd),
         Cmd::AgentLaunch(a) => {
             // F1012: the folder is held from before it is checked, the start goes into the held folder, and a path that leads to
             // another folder after the check (the folder, or one above it, moved or swapped for a link) is refused.
@@ -1454,4 +1455,147 @@ pub(super) fn with_terminal<R>(
     let sup = ctx.sup();
     let h = sup.terminal(&id).ok_or_else(not_found)?;
     f(h).map_err(|_| not_found())
+}
+
+/// ADR-0064 decision 3: the listing and a person's clean-up of the worktrees the node made (docs/specs/protocol.md, "Workspace
+/// clean-up"). The signature was checked where the hub's command entered (`grants::workspaces_action`); the local socket is the owner.
+/// Who is where comes from the supervisor and the session ledger, as for the node's own pass; without the ledger every workspace counts
+/// as in use, so nothing is removed.
+fn workspaces_command(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
+    use crate::workspaces::{Action, Clean, State, Users};
+    use v1::command_ok::Result as Ok_;
+    let ws = ctx.sup().workspaces().ok_or_else(|| {
+        Error::new(ErrorCode::ProtocolCapabilityMissing).with("capability", "workspaces.v1")
+    })?;
+    let users = || {
+        let Some(ledger) = &ctx.ledger else {
+            return Users::unknown();
+        };
+        let busy = ctx.sup().busy_folders();
+        let mut u = Users::from_ledger(&ledger.entries());
+        for f in busy {
+            u.busy(&f);
+        }
+        u
+    };
+    let now = crate::grants::now_ms();
+    let reason = |s: State| match s {
+        State::LeftBehind(r) => r.code().to_string(),
+        _ => String::new(),
+    };
+    const MAX_LISTED: usize = 500;
+    const MAX_NEEDED: usize = 20;
+    match cmd {
+        Cmd::WorkspacesList(_) => {
+            let listed = ws.list(&users(), now, true);
+            let truncated = listed.len() > MAX_LISTED;
+            let workspaces = listed
+                .into_iter()
+                .take(MAX_LISTED)
+                .map(|l| v1::WorkspaceEntry {
+                    build_output_bytes: ws.build_output_bytes(&l.path),
+                    path: l.path.to_string_lossy().into_owned(),
+                    branch: l.branch,
+                    state: l.state.code().to_string(),
+                    reason: reason(l.state),
+                    free_since_ms: l.free_since_ms.unwrap_or(0),
+                    until_ms: match l.state {
+                        State::Waiting { until_ms } => until_ms,
+                        _ => 0,
+                    },
+                    size_bytes: l.size_bytes,
+                    size_truncated: l.size_truncated,
+                    needed: l.needed.into_iter().take(MAX_NEEDED).collect(),
+                })
+                .collect();
+            Ok(v1::CommandOk {
+                result: Some(Ok_::WorkspacesList(v1::WorkspacesListResult {
+                    workspaces,
+                    truncated,
+                })),
+            })
+        }
+        Cmd::WorkspacesClean(w) => {
+            let paths: Vec<PathBuf> = w.paths.iter().map(PathBuf::from).collect();
+            // Measured before, so each outcome can say what it freed (or would free).
+            let targets: Vec<PathBuf> = if paths.is_empty() {
+                ws.records().into_iter().map(|r| r.links.work).collect()
+            } else {
+                paths.clone()
+            };
+            let size = |p: &Path| crate::files::disk_usage(p).map_or(0, |u| u.bytes);
+            let before: std::collections::HashMap<PathBuf, (u64, u64)> = targets
+                .iter()
+                .map(|p| {
+                    let build = if w.build_output_only {
+                        ws.build_output_bytes(p)
+                    } else {
+                        0
+                    };
+                    (p.clone(), (size(p), build))
+                })
+                .collect();
+            let how = Clean {
+                by_node: false,
+                older_than_ms: None,
+                dry_run: w.dry_run,
+            };
+            let never = AtomicBool::new(false);
+            let outcomes = ws
+                .clean_chosen(&users, now, &paths, how, w.build_output_only, &never)
+                .map_err(|p| {
+                    Error::new(ErrorCode::WorkspaceUnknown)
+                        .with("path", p.to_string_lossy().as_ref())
+                })?;
+            let mut out = Vec::new();
+            for o in outcomes {
+                let (whole, build) = before.get(&o.path).copied().unwrap_or((0, 0));
+                let (action, state, why, removed, freed) = match o.action {
+                    Action::Removed => ("removed", String::new(), String::new(), Vec::new(), whole),
+                    Action::WouldRemove => (
+                        "would-remove",
+                        String::new(),
+                        String::new(),
+                        Vec::new(),
+                        whole,
+                    ),
+                    Action::BuildOutputRemoved(names) => {
+                        let freed = whole.saturating_sub(size(&o.path));
+                        (
+                            "build-output-removed",
+                            String::new(),
+                            String::new(),
+                            names,
+                            freed,
+                        )
+                    }
+                    Action::WouldRemoveBuildOutput(names) => {
+                        ("would-remove", String::new(), String::new(), names, build)
+                    }
+                    Action::Forgotten => ("forgotten", String::new(), String::new(), Vec::new(), 0),
+                    Action::Kept(s) => ("kept", s.code().to_string(), reason(s), Vec::new(), 0),
+                };
+                if action == "removed" {
+                    if let Some(ev) = &ctx.events {
+                        ev.worktree_removed(&o.path, &ctx.worktree_root);
+                    }
+                }
+                out.push(v1::WorkspaceCleanOutcome {
+                    path: o.path.to_string_lossy().into_owned(),
+                    action: action.to_string(),
+                    state,
+                    reason: why,
+                    removed,
+                    freed_bytes: freed,
+                    needed: o.needed.into_iter().take(MAX_NEEDED).collect(),
+                });
+            }
+            Ok(v1::CommandOk {
+                result: Some(Ok_::WorkspacesClean(v1::WorkspacesCleanResult {
+                    outcomes: out,
+                })),
+            })
+        }
+        _ => Err(invalid("command")),
+    }
 }

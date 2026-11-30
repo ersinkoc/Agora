@@ -507,8 +507,8 @@ with the capability `workspaces.v1` (the hub refuses them for any other node, `p
 workspaces.v1}`). They act only on the worktrees the node recorded making for agents (`agora workspaces` lists the same), never on
 a folder it did not make. The words in `state`, `reason` and `action` are the ones `agora workspaces` prints; clients word them.
 
-- **`WorkspacesList`** is signed over `directory-action-v1` with the operation `workspaces` and every other field empty:
-  `directory-action-v1\0node\0workspaces\0\0\0\0\0\0nonce\0expires_at_ms`.
+- **`WorkspacesList`** is signed over `directory-action-v1` with the operation `workspaces`, an empty path, kind and project, and
+  both flags `0`: `directory-action-v1\0node\0workspaces\0\0\0\00\00\0nonce\0expires_at_ms`.
 - **`WorkspacesClean`** is signed over its own domain, so a hub can neither add, drop nor reorder a path nor change a flag. `paths`
   is a length-prefixed list (`<count>` then `:<byte length>:<path>` per path, in the order sent; `[]` is `0`), and each flag is
   `1` or `0`:

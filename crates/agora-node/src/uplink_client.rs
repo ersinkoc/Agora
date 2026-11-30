@@ -37,6 +37,8 @@ pub const CAPABILITIES: &[&str] = &[
     "board.join",
     "mesh.spawn",
     "directory.list",
+    // ADR-0064 decision 3: the window lists and cleans the worktrees the node made (`WorkspacesList`, `WorkspacesClean`).
+    "workspaces.v1",
     // ADR-0058
     "agent.set_mode",
     "agent.set_model",
@@ -1959,6 +1961,22 @@ fn run_local_on(
                 .with("node_id", ""),
         );
     }
+    // ADR-0064 decision 3: nor lists or cleans its workspaces for the hub.
+    if grants.is_none()
+        && matches!(
+            req.command,
+            Some(
+                command_request::Command::WorkspacesList(_)
+                    | command_request::Command::WorkspacesClean(_)
+            )
+        )
+    {
+        return fail(
+            Error::new(ErrorCode::NodePolicyDenied)
+                .with("rule", "workspaces.authorization")
+                .with("node_id", ""),
+        );
+    }
     // ADR-0088: a node that cannot check a device's signature opens no preview for the hub.
     if grants.is_none() && matches!(req.command, Some(command_request::Command::PreviewOpen(_))) {
         return fail(
@@ -1987,6 +2005,15 @@ fn run_local_on(
                 | command_request::Command::AgentResume(_)),
             ) => {
                 if let Err(e) = g.directory_action(c, now) {
+                    return fail(e);
+                }
+            }
+            // ADR-0064 decision 3: a clean-up of the whole machine's workspaces, only at a person's signature, never a grant.
+            Some(
+                c @ (command_request::Command::WorkspacesList(_)
+                | command_request::Command::WorkspacesClean(_)),
+            ) => {
+                if let Err(e) = g.workspaces_action(c, now) {
                     return fail(e);
                 }
             }

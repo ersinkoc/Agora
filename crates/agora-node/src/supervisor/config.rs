@@ -86,6 +86,11 @@ impl Supervisor {
         self.workspaces = Some(w);
     }
 
+    /// ADR-0064: the record of the worktrees this node makes, when it keeps one.
+    pub fn workspaces(&self) -> Option<Arc<crate::workspaces::Workspaces>> {
+        self.workspaces.clone()
+    }
+
     /// ADR-0064: the folders of the agents that run or wait to be restarted, which a clean-up must leave alone.
     pub fn busy_folders(&self) -> Vec<PathBuf> {
         self.agents

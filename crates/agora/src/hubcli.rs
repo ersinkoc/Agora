@@ -34,6 +34,8 @@ const HUB_CAPABILITIES: &[&str] = &[
     "terminal.raw",
     "workspace.directory",
     "directory.list",
+    // ADR-0064 decision 3: the window lists and cleans the worktrees the node made (`WorkspacesList`, `WorkspacesClean`).
+    "workspaces.v1",
     "board.join",
     agora_protocol::handshake::TASK_HANDOFF_V1,
     agora_protocol::handshake::GITHUB_TRACKING_V1,

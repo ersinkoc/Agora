@@ -77,6 +77,14 @@ Not built:
   you" alert under the warning threshold (decision 5: a field in the node report); "Remove workspace", "Clean up workspaces on this
   machine" and "Clean build output" in the window and the terminal client (decisions 3, 4: commands with a listing and a confirmation
   that names the loss); the left-behind list in the window (decision 2).
+- **Decisions 3 and 4, the window's commands** (schema approved 2026-11-30, t-325): `WorkspacesList` and `WorkspacesClean`, capability
+  `workspaces.v1` (docs/specs/protocol.md, "Workspace clean-up"). The node answers them: the listing as `agora workspaces` sees it
+  (with the size of each workspace's build output), and a person's clean-up of the named workspaces (`Workspaces::clean_chosen`,
+  the same claims and checks as the node's own pass, no grace period), or of their build output alone, also from one that holds
+  work. A path it did not record is refused before anything is touched (`workspace.unknown`). Over the hub each is signed by the
+  owner's device, the clean-up over `workspaces-clean-v1` (shared vectors `schema/fixtures/signing/workspaces-clean-v1.json`); a
+  project-limited device is refused. Removing a workspace that holds work is not part of it. The hub's routing and the window's
+  buttons follow.
 - ~~**Needs a manifest-format change:** `[workspace] clean = [...]` (decision 4)~~: built as a node policy line instead (Amendment A).
 - Decision 1's cost hint in the start window ("needs about N MB of disk"); decision 6's clean-up runs after a refusal rather than
   before it (the start is refused at once, the pass is woken, and a retry may pass); build output of selected folders (open question:

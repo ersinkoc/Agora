@@ -465,6 +465,35 @@ pub fn signed_message(
 
 /// ADR-0059: a list as signed: its count, then each item as `:<byte length>:<bytes>` (`["a","b"]` is `2:1:a:1:b`, `["a,b"]` is
 /// `1:3:a,b`), so no two different lists sign the same bytes whatever their items contain.
+/// ADR-0064 decision 3: what a device signs for a `workspaces.clean`: its own domain, the paths as a length-prefixed list in the order
+/// sent, and the two flags (docs/specs/protocol.md, "Workspace clean-up"), so a hub can neither add, drop nor reorder a path nor turn
+/// a dry run into a removal.
+pub fn workspaces_clean_signed_message(
+    node: &str,
+    paths: &[String],
+    build_output_only: bool,
+    dry_run: bool,
+    nonce: &str,
+    expires: u64,
+) -> Vec<u8> {
+    let paths = signed_list(paths);
+    let fields = [
+        node,
+        paths.as_str(),
+        if build_output_only { "1" } else { "0" },
+        if dry_run { "1" } else { "0" },
+        nonce,
+    ];
+    let mut out = b"workspaces-clean-v1".to_vec();
+    for f in fields {
+        out.push(0);
+        out.extend_from_slice(f.as_bytes());
+    }
+    out.push(0);
+    out.extend_from_slice(expires.to_string().as_bytes());
+    out
+}
+
 pub fn signed_list(items: &[String]) -> String {
     let mut out = items.len().to_string();
     for i in items {
@@ -1188,5 +1217,37 @@ mod tests {
         assert_eq!(written["/work"], folded);
         assert_eq!(written["/self-hosted"], other_host);
         let _ = std::fs::remove_dir_all(p);
+    }
+
+    /// ADR-0064 decision 3: `workspaces-clean-v1`, against the shared vectors (written from the spec, not from this code).
+    #[test]
+    fn the_shared_workspaces_clean_signing_vectors_match() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../schema/fixtures/signing/workspaces-clean-v1.json");
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let mut seen = std::collections::HashSet::new();
+        for c in v["cases"].as_array().unwrap() {
+            let paths: Vec<String> = c["paths"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s.as_str().unwrap().to_string())
+                .collect();
+            let m = super::workspaces_clean_signed_message(
+                c["node"].as_str().unwrap(),
+                &paths,
+                c["build_output_only"].as_bool().unwrap(),
+                c["dry_run"].as_bool().unwrap(),
+                c["nonce"].as_str().unwrap(),
+                c["expires"].as_u64().unwrap(),
+            );
+            let hex: String = m.iter().map(|b| format!("{b:02x}")).collect();
+            assert_eq!(hex, c["hex"].as_str().unwrap(), "{}", c["name"]);
+            assert!(
+                seen.insert(hex),
+                "two cases sign the same bytes: {}",
+                c["name"]
+            );
+        }
     }
 }

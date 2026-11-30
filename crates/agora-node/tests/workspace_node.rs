@@ -300,3 +300,108 @@ fn the_node_records_its_worktrees_keeps_them_while_used_and_they_go_once_their_a
         "the checkout itself is never touched"
     );
 }
+
+/// ADR-0064 decision 3: the window's clean-up through the node's commands (here on its control socket, the owner's; the hub's path
+/// adds only the signature check). The listing tells each workspace; a person's clean-up removes only what it names, refuses a path
+/// the node did not make, says what a dry run would do, and can take only the build output, which also says what it freed.
+#[test]
+fn the_window_lists_and_cleans_the_nodes_workspaces_through_its_commands() {
+    if !(agora_platform::PTY_SUPPORTED && agora_platform::LOCAL_SOCKETS_SUPPORTED) {
+        return;
+    }
+    let e = Env::new("cmds");
+    let repo = e.root.join("repo");
+    // Build output that git ignores, in every worktree of the repository.
+    std::fs::write(repo.join(".git/info/exclude"), "/target/\n").unwrap();
+    let a = e.launch_in(&repo, true);
+    let b = e.launch_in(&repo, true);
+    let list = |e: &Env| match e
+        .client()
+        .call(Cmd::WorkspacesList(v1::WorkspacesList::default()))
+        .unwrap()
+        .unwrap()
+        .result
+    {
+        Some(Ok_::WorkspacesList(l)) => l,
+        other => panic!("{other:?}"),
+    };
+    let clean = |e: &Env, paths: &[&str], build_output_only: bool, dry_run: bool| {
+        e.client()
+            .call(Cmd::WorkspacesClean(v1::WorkspacesClean {
+                paths: paths.iter().map(|p| p.to_string()).collect(),
+                build_output_only,
+                dry_run,
+                authorization: None,
+            }))
+            .unwrap()
+    };
+    let l = list(&e);
+    assert_eq!(l.workspaces.len(), 2);
+    assert!(l.workspaces.iter().all(|w| w.state == "in-use"), "{l:?}");
+    let (pa, pb) = (l.workspaces[0].path.clone(), l.workspaces[1].path.clone());
+    // While in use nothing goes, whatever is named.
+    match clean(&e, &[&pa], false, false).unwrap().result {
+        Some(Ok_::WorkspacesClean(r)) => {
+            assert_eq!(r.outcomes.len(), 1);
+            assert_eq!(
+                (r.outcomes[0].action.as_str(), r.outcomes[0].state.as_str()),
+                ("kept", "in-use")
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    for id in [&a, &b] {
+        e.stop(id);
+    }
+    e.wait("both agents ended in the ledger", |e| {
+        [&a, &b]
+            .iter()
+            .all(|id| e.node().ledger.get(id).is_some_and(|x| x.ended))
+    });
+    e.node().ledger.flush().unwrap();
+    // Free now, within the node's grace period.
+    let l = list(&e);
+    assert!(
+        l.workspaces
+            .iter()
+            .all(|w| w.state == "waiting" && w.until_ms > w.free_since_ms),
+        "{l:?}"
+    );
+    // A folder the node did not make is refused, and nothing is removed.
+    let refused = clean(&e, &[&pa, repo.to_str().unwrap()], false, false).unwrap_err();
+    assert_eq!(refused.code, "workspace.unknown", "{refused:?}");
+    assert!(Path::new(&pa).is_dir());
+    match clean(&e, &[&pa], false, true).unwrap().result {
+        Some(Ok_::WorkspacesClean(r)) => {
+            assert_eq!(r.outcomes[0].action, "would-remove");
+            assert!(r.outcomes[0].freed_bytes > 0);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(Path::new(&pa).is_dir());
+    match clean(&e, &[&pa], false, false).unwrap().result {
+        Some(Ok_::WorkspacesClean(r)) => assert_eq!(r.outcomes[0].action, "removed"),
+        other => panic!("{other:?}"),
+    }
+    assert!(!Path::new(&pa).exists() && Path::new(&pb).is_dir());
+    // The other keeps its work; only its build output goes.
+    std::fs::write(Path::new(&pb).join("Cargo.toml"), "[package]\n").unwrap();
+    std::fs::create_dir_all(Path::new(&pb).join("target/debug")).unwrap();
+    std::fs::write(Path::new(&pb).join("target/debug/big"), vec![0u8; 8192]).unwrap();
+    let l = list(&e);
+    assert_eq!(l.workspaces.len(), 1);
+    assert!(l.workspaces[0].build_output_bytes >= 8192, "{l:?}");
+    match clean(&e, &[&pb], true, false).unwrap().result {
+        Some(Ok_::WorkspacesClean(r)) => {
+            assert_eq!(r.outcomes[0].action, "build-output-removed");
+            assert_eq!(r.outcomes[0].removed, vec!["target".to_string()]);
+            assert!(r.outcomes[0].freed_bytes >= 8192, "{r:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(Path::new(&pb).join("Cargo.toml").is_file() && !Path::new(&pb).join("target").exists());
+    assert!(
+        repo.join("a.txt").is_file(),
+        "the checkout itself is never touched"
+    );
+}

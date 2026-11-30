@@ -1,0 +1,52 @@
+{
+ "about": "ADR-0064 decision 3, workspaces-clean-v1: the signed bytes of a workspaces.clean (docs/specs/protocol.md, \"Workspace clean-up\"). Fields are NUL-separated with no trailing NUL: the domain, the node, the paths as `<count>` then `:<byte length>:<path>` per path in the order sent, build_output_only and dry_run as `1`/`0`, the nonce, expires_at_ms. Checked by the node (crates/agora-node/src/directory.rs); the terminal client and the web window check it when they sign one.",
+ "cases": [
+  {
+   "name": "every cleanable one",
+   "node": "laptop",
+   "paths": [],
+   "build_output_only": false,
+   "dry_run": false,
+   "nonce": "00112233445566778899aabbccddeeff",
+   "expires": 1700000120000,
+   "hex": "776f726b7370616365732d636c65616e2d7631006c6170746f700030003000300030303131323233333434353536363737383839396161626263636464656566660031373030303030313230303030"
+  },
+  {
+   "name": "two paths, a dry run",
+   "node": "laptop",
+   "paths": [
+    "/home/dev/.agora/worktrees/claude-1",
+    "/home/dev/.agora/worktrees/codex-2"
+   ],
+   "build_output_only": false,
+   "dry_run": true,
+   "nonce": "00112233445566778899aabbccddeeff",
+   "expires": 1700000120000,
+   "hex": "776f726b7370616365732d636c65616e2d7631006c6170746f7000323a33353a2f686f6d652f6465762f2e61676f72612f776f726b74726565732f636c617564652d313a33343a2f686f6d652f6465762f2e61676f72612f776f726b74726565732f636f6465782d32003000310030303131323233333434353536363737383839396161626263636464656566660031373030303030313230303030"
+  },
+  {
+   "name": "build output only, a path with a quote, a colon and a space",
+   "node": "mac",
+   "paths": [
+    "/Users/dev/it's here:x/w-1"
+   ],
+   "build_output_only": true,
+   "dry_run": false,
+   "nonce": "00112233445566778899aabbccddeeff",
+   "expires": 1700000120000,
+   "hex": "776f726b7370616365732d636c65616e2d7631006d616300313a32363a2f55736572732f6465762f6974277320686572653a782f772d31003100300030303131323233333434353536363737383839396161626263636464656566660031373030303030313230303030"
+  },
+  {
+   "name": "a path counted in bytes, not characters",
+   "node": "white",
+   "paths": [
+    "C:\\Users\\dev\\çalışma\\w-3"
+   ],
+   "build_output_only": true,
+   "dry_run": true,
+   "nonce": "00112233445566778899aabbccddeeff",
+   "expires": 1700000120000,
+   "hex": "776f726b7370616365732d636c65616e2d763100776869746500313a32373a433a5c55736572735c6465765cc3a7616cc4b1c59f6d615c772d33003100310030303131323233333434353536363737383839396161626263636464656566660031373030303030313230303030"
+  }
+ ]
+}

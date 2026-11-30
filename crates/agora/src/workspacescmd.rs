@@ -238,7 +238,8 @@ pub(crate) fn clean(say: &Say, o: &Opts) -> ExitCode {
                     ],
                 );
             }
-            Action::Kept(_) | Action::BuildOutputRemoved(_) => {}
+            Action::Kept(_) | Action::BuildOutputRemoved(_) | Action::WouldRemoveBuildOutput(_) => {
+            }
         }
     }
     say.out(

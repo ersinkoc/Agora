@@ -778,3 +778,150 @@ fn ignored_files_that_may_be_needed_keep_the_worktree() {
     assert_eq!(rig.clean(&users, T0 + 25 * H, true), vec![Action::Removed]);
     assert!(!rig.work.exists());
 }
+
+impl Rig {
+    fn chosen(
+        &self,
+        users: &Users,
+        now: u64,
+        paths: &[PathBuf],
+        build_output_only: bool,
+        dry_run: bool,
+    ) -> Result<Vec<Action>, PathBuf> {
+        let never = AtomicBool::new(false);
+        let how = Clean {
+            by_node: false,
+            older_than_ms: None,
+            dry_run,
+        };
+        self.ws
+            .clean_chosen(
+                &|| users.clone(),
+                now,
+                paths,
+                how,
+                build_output_only,
+                &never,
+            )
+            .map(|v| v.into_iter().map(|o| o.action).collect())
+    }
+}
+
+/// ADR-0064 decision 3: a person names the workspaces; a path the node did not record is refused before anything is touched.
+#[test]
+fn a_person_cleans_only_recorded_workspaces_and_an_unknown_path_touches_nothing() {
+    let rig = Rig::new("chosen");
+    let users = rig.ended(T0);
+    let stranger = rig.top.join("repo");
+    assert_eq!(
+        rig.chosen(
+            &users,
+            T0 + 1000,
+            &[rig.work.clone(), stranger.clone()],
+            false,
+            false
+        ),
+        Err(stranger)
+    );
+    assert!(rig.work.is_dir());
+    // A person does not wait for the grace period; a dry run says so and changes nothing.
+    assert_eq!(
+        rig.chosen(
+            &users,
+            T0 + 1000,
+            std::slice::from_ref(&rig.work),
+            false,
+            true
+        ),
+        Ok(vec![Action::WouldRemove])
+    );
+    assert!(rig.work.is_dir());
+    assert_eq!(
+        rig.chosen(
+            &users,
+            T0 + 1000,
+            &[rig.work.clone(), rig.work.clone()],
+            false,
+            false
+        ),
+        Ok(vec![Action::Removed])
+    );
+    assert!(!rig.work.exists());
+    assert!(rig.branch_exists());
+}
+
+/// A person's clean-up never removes a workspace in use or one that holds work, whatever was named.
+#[test]
+fn a_person_cannot_remove_a_workspace_in_use_or_one_that_holds_work() {
+    let rig = Rig::new("chosen-kept");
+    let mut busy = Users::default();
+    busy.busy(&rig.work);
+    assert_eq!(
+        rig.chosen(
+            &busy,
+            T0 + 1000,
+            std::slice::from_ref(&rig.work),
+            false,
+            false
+        ),
+        Ok(vec![Action::Kept(State::InUse)])
+    );
+    fs::write(rig.work.join("notes.txt"), "mine\n").unwrap();
+    assert_eq!(
+        rig.chosen(&rig.ended(T0), T0 + 1000, &[], false, false),
+        Ok(vec![left_behind(Reason::Changes)])
+    );
+    assert!(rig.work.join("notes.txt").is_file());
+}
+
+/// ADR-0064 decision 4 at a person's word: only the build output goes, also from a workspace that holds work, at once; the
+/// workspace and the work stay, and nothing goes from a workspace in use.
+#[test]
+fn a_person_removes_only_the_build_output_and_the_workspace_stays() {
+    let rig = Rig::new("chosen-build");
+    fs::write(rig.work.join("Cargo.toml"), "[package]\n").unwrap();
+    fs::create_dir_all(rig.work.join("target/debug")).unwrap();
+    fs::write(rig.work.join("target/debug/big"), vec![0u8; 4096]).unwrap();
+    fs::write(rig.work.join("notes.txt"), "mine\n").unwrap();
+    assert!(rig.ws.build_output_bytes(&rig.work) >= 4096);
+    let mut busy = Users::default();
+    busy.busy(&rig.work);
+    assert_eq!(
+        rig.chosen(
+            &busy,
+            T0 + 1000,
+            std::slice::from_ref(&rig.work),
+            true,
+            false
+        ),
+        Ok(vec![Action::Kept(State::InUse)])
+    );
+    let users = rig.ended(T0);
+    assert_eq!(
+        rig.chosen(
+            &users,
+            T0 + 1000,
+            std::slice::from_ref(&rig.work),
+            true,
+            true
+        ),
+        Ok(vec![Action::WouldRemoveBuildOutput(vec![
+            "target".to_string()
+        ])])
+    );
+    assert!(rig.work.join("target/debug/big").is_file());
+    assert_eq!(
+        rig.chosen(
+            &users,
+            T0 + 1000,
+            std::slice::from_ref(&rig.work),
+            true,
+            false
+        ),
+        Ok(vec![Action::BuildOutputRemoved(vec!["target".to_string()])])
+    );
+    assert!(!rig.work.join("target").exists());
+    assert!(rig.work.join("notes.txt").is_file() && rig.work.join("Cargo.toml").is_file());
+    assert_eq!(rig.ws.build_output_bytes(&rig.work), 0);
+    assert!(rig.log().contains("build-output-removed:target"));
+}

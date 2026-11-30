@@ -489,6 +489,8 @@ pub enum Action {
     WouldRemove,
     /// It stays; its build output folders (by name) were removed.
     BuildOutputRemoved(Vec<String>),
+    /// `--dry-run` of a build-output-only clean-up: it stays, and these build output folders (by name) would be removed.
+    WouldRemoveBuildOutput(Vec<String>),
     /// Its folder was gone already: only the record was dropped.
     Forgotten,
     /// It stays as it is.
@@ -512,6 +514,26 @@ pub struct Clean {
     /// Only workspaces free for at least this long.
     pub older_than_ms: Option<u64>,
     pub dry_run: bool,
+}
+
+/// The worktree ids a removal is said under (`WorktreeRemoved`): the place the node made it at (`root` and its name, as
+/// `WorktreeCreated` said it) and its canonical spelling when that differs.
+pub fn removed_ids(path: &Path, root: &Path) -> Vec<String> {
+    let mut ids = vec![path.to_string_lossy().into_owned()];
+    if let Some(name) = path.file_name() {
+        let made = root.join(name).to_string_lossy().into_owned();
+        if made != ids[0] {
+            ids.push(made);
+        }
+    }
+    ids
+}
+
+/// A real folder: not a link (or a Windows reparse point) to one.
+fn real_dir(d: &Path) -> bool {
+    std::fs::symlink_metadata(d).is_ok_and(|m| {
+        m.is_dir() && !m.file_type().is_symlink() && !agora_platform::is_reparse_point(&m)
+    })
 }
 
 /// The node's record of the worktrees it made (see the module documentation).
@@ -833,11 +855,58 @@ impl Workspaces {
         how: Clean,
         stop: &AtomicBool,
     ) -> Vec<Outcome> {
-        let settings = self.settings();
+        // Claims left by a process that ended go back first, so their workspaces are in this pass.
         self.release_stale_claims(now_ms);
+        self.clean_records(self.records(), users, now_ms, how, false, stop)
+    }
+
+    /// ADR-0064 decision 3: a person's clean-up of the workspaces at `paths` (as [`Self::list`] gave them, in that order; empty:
+    /// every one), as [`Self::clean`] does for a person (`how.by_node` false). With `build_output_only` only their build output goes
+    /// (decision 4), also from one that holds work, never from one in use; the workspaces stay. `Err` names the first path the node
+    /// did not record, before anything is touched.
+    pub fn clean_chosen(
+        &self,
+        users: &dyn Fn() -> Users,
+        now_ms: u64,
+        paths: &[PathBuf],
+        how: Clean,
+        build_output_only: bool,
+        stop: &AtomicBool,
+    ) -> Result<Vec<Outcome>, PathBuf> {
+        self.release_stale_claims(now_ms);
+        let all = self.records();
+        let chosen = if paths.is_empty() {
+            all
+        } else {
+            let mut chosen: Vec<Record> = Vec::new();
+            for p in paths {
+                if chosen.iter().any(|r| &r.links.work == p) {
+                    continue;
+                }
+                let r = all
+                    .iter()
+                    .find(|r| &r.links.work == p)
+                    .ok_or_else(|| p.clone())?;
+                chosen.push(r.clone());
+            }
+            chosen
+        };
+        Ok(self.clean_records(chosen, users, now_ms, how, build_output_only, stop))
+    }
+
+    fn clean_records(
+        &self,
+        records: Vec<Record>,
+        users: &dyn Fn() -> Users,
+        now_ms: u64,
+        how: Clean,
+        build_output_only: bool,
+        stop: &AtomicBool,
+    ) -> Vec<Outcome> {
+        let settings = self.settings();
         let first = users();
         let mut out = Vec::new();
-        for mut r in self.records() {
+        for mut r in records {
             if stop.load(Ordering::Acquire) {
                 break;
             }
@@ -848,6 +917,10 @@ impl Workspaces {
                 action,
                 needed: Vec::new(),
             };
+            if Self::missing(&r) && build_output_only {
+                out.push(outcome(Action::Kept(State::LeftBehind(Reason::Moved))));
+                continue;
+            }
             if Self::missing(&r) {
                 if !how.dry_run {
                     self.forget(&r.links.work);
@@ -892,6 +965,27 @@ impl Workspaces {
                 settings.grace_ms,
                 how.by_node,
             );
+            if build_output_only {
+                let action = if how.dry_run {
+                    match Self::build_output_names(&r.links.work, &settings.build_output) {
+                        Some(names) if !names.is_empty() => Action::WouldRemoveBuildOutput(names),
+                        _ => Action::Kept(state),
+                    }
+                } else {
+                    match self.remove_build_output(
+                        &mut r,
+                        users,
+                        &settings.build_output,
+                        now_ms,
+                        how.by_node,
+                    ) {
+                        Some(names) if !names.is_empty() => Action::BuildOutputRemoved(names),
+                        _ => Action::Kept(state),
+                    }
+                };
+                out.push(outcome(action));
+                continue;
+            }
             let action = match state {
                 State::Cleanable if how.dry_run => Action::WouldRemove,
                 State::Cleanable if how.by_node && !settings.auto_clean => Action::Kept(state),
@@ -904,7 +998,13 @@ impl Workspaces {
                         && !r.build_output_removed
                         && now_ms >= from.saturating_add(settings.grace_ms) =>
                 {
-                    match self.remove_build_output(&mut r, users, &settings.build_output, now_ms) {
+                    match self.remove_build_output(
+                        &mut r,
+                        users,
+                        &settings.build_output,
+                        now_ms,
+                        how.by_node,
+                    ) {
                         Some(names) if !names.is_empty() => Action::BuildOutputRemoved(names),
                         _ => Action::Kept(state),
                     }
@@ -977,6 +1077,51 @@ impl Workspaces {
         }
     }
 
+    /// The build output folders at the top of `work` that may go (ADR-0064 decision 4): the defaults only beside their project file,
+    /// the owner's names (`extra`, Amendment A) wherever they are at the top; each a real folder (not a link) that git ignores and
+    /// tracks nothing in. Changes nothing. `None` when the folder cannot be read.
+    fn build_output_names(work: &Path, extra: &[String]) -> Option<Vec<String>> {
+        let named = BUILD_OUTPUT
+            .iter()
+            .map(|&(marker, name)| (Some(marker), name))
+            .chain(extra.iter().map(|n| (None, n.as_str())));
+        // The names at the top as the disk spells them: on a disk that ignores case, `Vendor` would open `vendor/`, while git's
+        // "nothing tracked" check (`ls-files`) matches case exactly and would pass for tracked files there.
+        let spelled: Vec<std::ffi::OsString> = std::fs::read_dir(work)
+            .ok()?
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        let mut names: Vec<String> = Vec::new();
+        for (marker, name) in named {
+            if names.iter().any(|x| x == name) || !spelled.iter().any(|s| s.as_os_str() == name) {
+                continue;
+            }
+            if marker.is_some_and(|m| {
+                !std::fs::symlink_metadata(work.join(m)).is_ok_and(|m| m.is_file())
+            }) {
+                continue;
+            }
+            if !real_dir(&work.join(name)) || !git::ignored_untracked(work, name).unwrap_or(false) {
+                continue;
+            }
+            names.push(name.to_string());
+        }
+        Some(names)
+    }
+
+    /// How much of the workspace at `path` is build output that may go (see [`Self::build_output_names`]); 0 when it holds none or
+    /// is not one the node recorded.
+    pub fn build_output_bytes(&self, path: &Path) -> u64 {
+        let extra = self.settings().build_output;
+        Self::build_output_names(path, &extra)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|n| crate::files::disk_usage(&path.join(n)).ok())
+            .map(|u| u.bytes)
+            .sum()
+    }
+
     /// ADR-0064 decision 4: removes the default build output folders of a left-behind workspace and those the owner named
     /// (`extra`, Amendment A), under a claim, once.
     fn remove_build_output(
@@ -985,6 +1130,7 @@ impl Workspaces {
         users: &dyn Fn() -> Users,
         extra: &[String],
         now_ms: u64,
+        by_node: bool,
     ) -> Option<Vec<String>> {
         let claim = self.claim(r)?;
         if users().of(&r.links.work) == Use::Busy {
@@ -994,46 +1140,15 @@ impl Workspaces {
         // Held, so that right before each removal the worktree is checked to be the folder at its path, not a link swapped in for it.
         let held = agora_platform::HeldFolder::open(&r.links.work).ok()?;
         let mut removed: Vec<String> = Vec::new();
-        // The defaults only beside their project file; the owner's names wherever they are at the top.
-        let named = BUILD_OUTPUT
-            .iter()
-            .map(|&(marker, name)| (Some(marker), name))
-            .chain(extra.iter().map(|n| (None, n.as_str())));
-        // The names at the top as the disk spells them: on a disk that ignores case, `Vendor` would open `vendor/`, while git's
-        // "nothing tracked" check (`ls-files`) matches case exactly and would pass for tracked files there.
-        let spelled: Vec<std::ffi::OsString> = std::fs::read_dir(&r.links.work)
-            .ok()?
-            .flatten()
-            .map(|e| e.file_name())
-            .collect();
-        for (marker, name) in named {
-            let work = &r.links.work;
-            if removed.iter().any(|x| x == name) || !spelled.iter().any(|s| s.as_os_str() == name) {
-                continue;
-            }
-            if marker.is_some_and(|m| {
-                !std::fs::symlink_metadata(work.join(m)).is_ok_and(|m| m.is_file())
-            }) {
-                continue;
-            }
-            let dir = work.join(name);
-            let real_dir = |d: &Path| {
-                std::fs::symlink_metadata(d).is_ok_and(|m| {
-                    m.is_dir()
-                        && !m.file_type().is_symlink()
-                        && !agora_platform::is_reparse_point(&m)
-                })
-            };
-            if !real_dir(&dir) || !git::ignored_untracked(work, name).unwrap_or(false) {
-                continue;
-            }
+        for name in Self::build_output_names(&r.links.work, extra)? {
+            let dir = r.links.work.join(&name);
             // Asked again right before: still a real folder, and the worktree still at its place. `remove_dir_all` never follows a
             // link inside it.
             if !real_dir(&dir) || !held.in_place() || self.in_place(r).is_err() {
                 continue;
             }
             if std::fs::remove_dir_all(&dir).is_ok() {
-                removed.push(name.to_string());
+                removed.push(name);
             }
         }
         r.build_output_removed = true;
@@ -1042,7 +1157,7 @@ impl Workspaces {
                 now_ms,
                 &format!("build-output-removed:{}", removed.join(",")),
                 r,
-                true,
+                by_node,
             );
         }
         // Written through the claim's own name, then given back: the record keeps that it was done.

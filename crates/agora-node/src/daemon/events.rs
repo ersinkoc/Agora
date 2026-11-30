@@ -432,6 +432,14 @@ impl EventSink {
     }
 
     /// Logs the usage reports whose gathering window has passed. Called on every supervision tick.
+    /// ADR-0064: a worktree the node made was removed (by its own clean-up or a person's), said under each id it may be known by
+    /// (`crate::workspaces::removed_ids`).
+    pub fn worktree_removed(&self, path: &Path, root: &Path) {
+        for worktree_id in crate::workspaces::removed_ids(path, root) {
+            self.record(Body::WorktreeRemoved(v1::WorktreeRemoved { worktree_id }));
+        }
+    }
+
     pub fn flush_usage(&self) {
         let due = self
             .usage

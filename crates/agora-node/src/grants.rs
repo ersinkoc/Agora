@@ -420,6 +420,73 @@ impl Grants {
             .map_err(|NonceSpent| bad())
     }
 
+    /// ADR-0064 decision 3: checks a `WorkspacesList` or `WorkspacesClean` the hub routed here: a device this node trusts signed
+    /// exactly it (the list over `directory-action-v1` with the operation `workspaces`, the clean over `workspaces-clean-v1` with its
+    /// paths and flags), unexpired and at most 5 minutes ahead, with a new nonce. Both concern the whole machine, so a device the owner
+    /// limited to some projects is refused (`auth.forbidden`, `action: workspaces`). A grant never stands in for the signature.
+    pub fn workspaces_action(&self, c: &Cmd, now: u64) -> Result<(), Error> {
+        let bad =
+            || Error::new(ErrorCode::ApprovalSignatureInvalid).with("approval_id", "workspaces");
+        let auth = match c {
+            Cmd::WorkspacesList(l) => l.authorization.as_ref(),
+            Cmd::WorkspacesClean(w) => {
+                if w.paths.len() > 500
+                    || w.paths
+                        .iter()
+                        .any(|p| p.is_empty() || p.len() > 4096 || p.contains('\0'))
+                {
+                    return Err(bad());
+                }
+                w.authorization.as_ref()
+            }
+            _ => return Ok(()),
+        };
+        let a = auth.ok_or_else(bad)?;
+        if a.device_id.is_empty()
+            || a.device_id.len() > 4096
+            || a.device_id.contains('\0')
+            || a.nonce.len() != 32
+            || !a.nonce.bytes().all(|b| b.is_ascii_hexdigit())
+            || a.expires_at_ms <= now
+            || a.expires_at_ms > now.saturating_add(5 * 60 * 1000)
+        {
+            return Err(bad());
+        }
+        let msg = match c {
+            Cmd::WorkspacesClean(w) => crate::directory::workspaces_clean_signed_message(
+                &self.node_id,
+                &w.paths,
+                w.build_output_only,
+                w.dry_run,
+                &a.nonce,
+                a.expires_at_ms,
+            ),
+            _ => crate::directory::signed_message(
+                &self.node_id,
+                "workspaces",
+                "",
+                "",
+                "",
+                false,
+                false,
+                &a.nonce,
+                a.expires_at_ms,
+            ),
+        };
+        if !self
+            .approvals
+            .verify_device(&a.device_id, &msg, &a.signature)
+        {
+            return Err(bad());
+        }
+        // After the signature, as for a directory action: only a trusted device learns that it is limited.
+        if self.limits.is_limited(&a.device_id) {
+            return Err(Error::new(ErrorCode::AuthForbidden).with("action", "workspaces"));
+        }
+        self.spend_nonce(&a.device_id, &a.nonce, a.expires_at_ms, now)
+            .map_err(|NonceSpent| bad())
+    }
+
     /// ADR-0088: checks a `PreviewOpen` the hub routed here: a device this node trusts signed exactly this open (this node, this port,
     /// this lifetime) under `preview-action-v1`, the signature is unexpired and at most 5 minutes ahead, and its nonce is new (kept,
     /// on disk, until the signature's expiry). The signing device's id, which the forward names as its creator. A device the owner
