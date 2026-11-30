@@ -10834,10 +10834,11 @@ mod alert_tests {
 
     #[test]
     fn f343_escape_key_lone_esc_and_ss3_arrows() {
-        // 1. Lone Esc followed by 'x' after 20ms must return Esc and NOT swallow 'x'.
+        // 1. Lone Esc followed by 'x' well after escape_key's 15 ms wait must return Esc and NOT swallow 'x'. The gap is 200 ms, not
+        // 20: Windows' ~15.6 ms timer tick stretches the 15 ms wait to ~31 ms, which then took the 'x' (Windows CI on f8dea927).
         let (tx, rx) = mpsc::channel();
         let h = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(20));
+            std::thread::sleep(Duration::from_millis(200));
             let _ = tx.send(b'x');
         });
         assert_eq!(escape_key(&rx), Some(0x1b));
