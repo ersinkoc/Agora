@@ -1,0 +1,1 @@
+- An answer given in an agent's full-size view that a machine refuses (for one, a machine that does not trust this browser yet) now says why there, as Home does, instead of leaving the request as it was without a word.

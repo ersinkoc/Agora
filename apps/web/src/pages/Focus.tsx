@@ -8,6 +8,7 @@ import type { PromptSend } from '../components/chatActions';
 import type { ActionResult } from '../net/refusal';
 import type { ChatSource } from '../net/chat';
 import { Icon } from '../components/Icon';
+import { Callout } from '../components/kit/Callout';
 import { CloseAgentMenu, CloseConfirm } from '../components/CloseAgent';
 import { when } from '../net/time';
 import { StateBadge } from '../components/StateBadge';
@@ -25,11 +26,14 @@ import { type AgentTileModel } from '../model';
 const TerminalView = lazy(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
 
 // Focus: one agent, full size. The terminal arrives with the hub connection; until then a placeholder.
-export function Focus({ agent, approvals = [], onResolve, stale = false, source: live, chatSource, sendPrompt, chooseOption, onBack }: {
+export function Focus({ agent, approvals = [], onResolve, notice, stale = false, source: live, chatSource, sendPrompt, chooseOption, onBack }: {
   agent: AgentTileModel | undefined;
   // What this agent waits on, answered here as in the window (an agent shown full size must not be left waiting).
   approvals?: readonly ApprovalModel[];
   onResolve?: (approval: ApprovalModel, approved: boolean, choice?: StartChoice, always?: boolean) => AnswerResult;
+  // Why the last answer did not go through (a machine that does not trust this browser, a request gone), as Home and the phone say it:
+  // an answer given here must not fail without a word.
+  notice?: string;
   // The link is not live: its requests cannot be answered (T44: the dwell starts again when it is back).
   stale?: boolean;
   source?: TerminalSource;
@@ -43,7 +47,8 @@ export function Focus({ agent, approvals = [], onResolve, stale = false, source:
   const source = live ?? demo;
   // T44 (`useAnswerGuard`, as Home's queue): one dwell for this agent's cards, above its terminal or its composer.
   const mine = agent ? approvals.filter((x) => x.agentId === agent.id) : [];
-  const guard = useAnswerGuard(mine.map((x) => x.id), (status) => JSON.stringify([agent?.terminal !== false, mine.map((x) => [requestShown(x, agent), status(x.id)])]), stale);
+  // The notice sits above the cards and moves them, so a change there starts the dwell again too.
+  const guard = useAnswerGuard(mine.map((x) => x.id), (status) => JSON.stringify([agent?.terminal !== false, notice ?? '', mine.map((x) => [requestShown(x, agent), status(x.id)])]), stale);
   if (!agent) {
     return (
       <main className="page">
@@ -72,6 +77,7 @@ export function Focus({ agent, approvals = [], onResolve, stale = false, source:
       </header>
       <main className="flex min-h-0 min-w-0 flex-col">
         <CloseConfirm agent={agent} where="pane" />
+        {notice && <div className="border-b border-line px-3 py-2"><Callout tone="danger" icon="warn" title={notice} alert /></div>}
         {agent.terminal === false ? null : <ApprovalBanners approvals={mine} agent={agent} guard={guard} onResolve={onResolve} />}
         <AgentAddress key={agent.id} agent={agent} />
         <div className="pane min-h-0 flex-1 bg-surface-0 p-1.5" aria-label={agent.terminal === false ? t('chat-log') : t('focus-terminal')}>
