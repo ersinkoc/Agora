@@ -22,6 +22,10 @@ pub struct Entry {
     pub agent_id: String,
     pub requested_device_id: String,
     pub signer_verified: bool,
+    /// ADR-0088: the forward a `preview.enter` row is about (`""` for every other row).
+    pub forward_id: String,
+    /// ADR-0088: that forward's port, once the hub knew it (`0`: none).
+    pub port: u16,
 }
 
 #[derive(Default)]
@@ -30,6 +34,8 @@ pub(crate) struct Target<'a> {
     project_id: String,
     agent_id: String,
     requested_device_id: String,
+    forward_id: String,
+    port: u16,
 }
 
 enum Resource<'a> {
@@ -44,6 +50,16 @@ enum Resource<'a> {
 }
 
 impl<'a> Target<'a> {
+    /// ADR-0088: one forward of `node` and its port (`0` when the entry was refused before the hub knew it).
+    pub(crate) fn of_preview(node: &'a str, forward_id: &str, port: u16) -> Self {
+        Self {
+            node,
+            forward_id: bounded_id(forward_id),
+            port,
+            ..Self::default()
+        }
+    }
+
     /// ADR-0108: one agent of `node` (its own id) and its project, for a row the hub writes about that agent itself.
     pub(crate) fn of_agent(node: &'a str, agent_id: &str, project_id: &str) -> Self {
         Self {
@@ -232,10 +248,12 @@ impl<'a> Audit<'a> {
     ) -> Result<i64, StoreError> {
         let conn = self.store.lock()?;
         conn.execute(
-            "INSERT INTO audit (at_ms, who, session, action, node, outcome, project_id, agent_id, requested_device_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            "INSERT INTO audit (at_ms, who, session, action, node, outcome, project_id, agent_id, requested_device_id,
+                                forward_id, port)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![to_i64(at_ms), who, session, action, target.node, outcome,
-                    target.project_id, target.agent_id, target.requested_device_id],
+                    target.project_id, target.agent_id, target.requested_device_id,
+                    target.forward_id, target.port],
         )
         .map_err(db)?;
         Ok(conn.last_insert_rowid())
@@ -281,7 +299,7 @@ impl<'a> Audit<'a> {
         let mut st = conn
             .prepare(
                 "SELECT id, at_ms, who, session, action, node, outcome,
-                        project_id, agent_id, requested_device_id, signer_verified FROM (
+                        project_id, agent_id, requested_device_id, signer_verified, forward_id, port FROM (
                      SELECT * FROM audit WHERE at_ms >= ?1 AND (?2 IS NULL OR who = ?2) ORDER BY id DESC LIMIT ?3
                  ) ORDER BY id",
             )
@@ -306,6 +324,8 @@ impl<'a> Audit<'a> {
                         agent_id: r.get(8)?,
                         requested_device_id: r.get(9)?,
                         signer_verified: r.get(10)?,
+                        forward_id: r.get(11)?,
+                        port: u16::try_from(r.get::<_, i64>(12)?).unwrap_or(0),
                     })
                 },
             )
@@ -340,6 +360,7 @@ pub fn json_value(e: &Entry) -> serde_json::Value {
         "id": e.id, "at_ms": e.at_ms, "who": e.who, "session": e.session, "action": e.action, "node": e.node, "outcome": e.outcome,
         "project_id": e.project_id, "agent_id": e.agent_id, "requested_device_id": e.requested_device_id,
         "signer_device_id": if e.signer_verified { e.requested_device_id.as_str() } else { "" },
+        "forward_id": e.forward_id, "port": e.port,
     })
 }
 
@@ -578,5 +599,62 @@ mod tests {
         assert!(conn
             .execute("UPDATE audit SET outcome = 'x' WHERE id = 1", [])
             .is_err());
+    }
+
+    /// ADR-0088: a preview entry's row names the forward and its port (none for a refused entry), fixed like the rest; other rows
+    /// name neither.
+    #[test]
+    fn a_preview_entry_row_names_the_forward_and_its_port() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let audit = Audit::new(&store);
+        audit
+            .record_target(
+                "abc123",
+                10,
+                "eda",
+                "preview.enter",
+                "ok",
+                &Target::of_preview("n1", "fw-1", 5173),
+            )
+            .unwrap();
+        audit
+            .record_target(
+                "abc123",
+                11,
+                "eda",
+                "preview.enter",
+                "preview.unknown",
+                &Target::of_preview("n1", "fw-2", 0),
+            )
+            .unwrap();
+        audit
+            .record(12, "owner", "AgentStop", "n1", "sent")
+            .unwrap();
+        let rows: Vec<_> = audit.list(0, None, 10).unwrap();
+        let json: Vec<_> = rows.iter().map(json_value).collect();
+        assert_eq!(
+            (json[0]["forward_id"].as_str(), json[0]["port"].as_u64()),
+            (Some("fw-1"), Some(5173))
+        );
+        assert_eq!(json[0]["node"], "n1");
+        assert_eq!(
+            (json[1]["forward_id"].as_str(), json[1]["port"].as_u64()),
+            (Some("fw-2"), Some(0))
+        );
+        assert_eq!(
+            (json[2]["forward_id"].as_str(), json[2]["port"].as_u64()),
+            (Some(""), Some(0))
+        );
+        let conn = store.lock().unwrap();
+        assert!(conn
+            .execute("UPDATE audit SET port = 1 WHERE id = 3", [])
+            .is_err());
+        assert!(conn
+            .execute("UPDATE audit SET forward_id = 'x' WHERE id = 3", [])
+            .is_err());
+        // The outcome of a `sent` row still settles.
+        drop(conn);
+        audit.finish(3, "ok").unwrap();
+        assert_eq!(audit.outcome(3).as_deref(), Some("ok"));
     }
 }

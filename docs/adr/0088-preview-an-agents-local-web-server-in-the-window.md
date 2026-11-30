@@ -148,7 +148,7 @@ the head parser (bounded, rejects malformed heads, never reads bodies).
    gate, the cookie partition, tickets and tokens, the port pool, as plain data), `router.rs` (`connect_preview`: the hub's own
    `PreviewConnect` on the node's link, written only while no command waits), `preview_net.rs` (the per-forward listeners, the entry,
    the relay with the node's credit, revocation) and `POST /api/preview/enter` (`signin.rs`); `docs/specs/preview.md` "The hub's
-   part", threat model T78. Left (follow-ups): the audit row's forward and port, point 7's scope with the window (step 4), the hub
+   part", threat model T78. The audit row names the forward and its port (hub store schema 24). Left (follow-ups): point 7's scope with the window (step 4), the hub
    offering `preview.v1` to windows, and a benchmark under preview load before it is turned on in a release. Decided 2026-11-27 (the maintainer): only the person who opened a forward may
    connect to it through the hub; the per-forward origin follows the accepted open question (a separate hub port where possible,
    otherwise refuse and say why).

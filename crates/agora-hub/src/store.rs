@@ -84,7 +84,7 @@ pub trait EventStore {
     fn set_setting(&self, key: &str, value: &[u8]) -> Result<(), StoreError>;
 }
 
-const SCHEMA_VERSION: i64 = 23;
+const SCHEMA_VERSION: i64 = 24;
 
 /// A transaction that reads and then writes, begun with the write lock (`BEGIN IMMEDIATE`). Other processes write to the hub's
 /// database too (the front door and the terminal client make sign-in codes, `agora hub enroll` makes codes): a deferred transaction
@@ -579,6 +579,39 @@ impl SqliteStore {
         if version < 23 {
             // ADR-0128: an older hub drops a report's verified recipient binding when it rewrites the board.
             conn.pragma_update(None, "user_version", 23)?;
+        }
+        if version < 24 {
+            // ADR-0088: a preview entry's row names the forward and its port (`0`: none, as for every row written before), as fixed as
+            // the rest of the row.
+            let mut script = String::new();
+            for (name, kind) in [
+                ("forward_id", "TEXT NOT NULL DEFAULT ''"),
+                ("port", "INTEGER NOT NULL DEFAULT 0"),
+            ] {
+                let has: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM pragma_table_info('audit') WHERE name = ?1",
+                    [name],
+                    |r| r.get(0),
+                )?;
+                if has == 0 {
+                    script.push_str(&format!(" ALTER TABLE audit ADD COLUMN {name} {kind};"));
+                }
+            }
+            conn.execute_batch(&format!(
+                "BEGIN;{script}
+                 DROP TRIGGER audit_only_the_outcome;
+                 CREATE TRIGGER audit_only_the_outcome BEFORE UPDATE ON audit
+                 WHEN OLD.outcome != 'sent' OR NEW.id != OLD.id OR NEW.at_ms != OLD.at_ms OR NEW.who != OLD.who
+                      OR NEW.action != OLD.action OR NEW.node != OLD.node OR NEW.session != OLD.session
+                      OR NEW.project_id != OLD.project_id OR NEW.agent_id != OLD.agent_id
+                      OR NEW.requested_device_id != OLD.requested_device_id
+                      OR NEW.forward_id != OLD.forward_id OR NEW.port != OLD.port
+                      OR (NEW.signer_verified != OLD.signer_verified AND
+                          (NEW.signer_verified != 1 OR NEW.outcome != 'ok' OR OLD.requested_device_id = ''))
+                 BEGIN SELECT RAISE(ABORT, 'the audit trail is append-only'); END;
+                 PRAGMA user_version = 24;
+                 COMMIT;"
+            ))?;
         }
         Ok(Self {
             conn: Mutex::new(conn),
@@ -1606,9 +1639,11 @@ mod tests {
             "agent_id",
             "requested_device_id",
             "signer_device_id",
+            "forward_id",
         ] {
             assert_eq!(row[field], "");
         }
+        assert_eq!(row["port"], 0);
         drop(store);
         let _ = std::fs::remove_dir_all(&d);
     }

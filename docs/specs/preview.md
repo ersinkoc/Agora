@@ -78,7 +78,8 @@ it would hand the window that trust; that is why those ports are refused even fo
   a tunnel cannot reach the other ports). Refusals are `404 preview.unknown`, `403 auth.forbidden {reason: preview}`. The frame loads
   `https://<hub>:<port>/.agora-preview/enter?t=<ticket>`: a single-use, 60 s ticket for that port becomes the cookie
   `agora_preview_<port>` (`HttpOnly; Secure; SameSite=Strict; Path=/`) and a `302` to `/` with `Referrer-Policy: no-referrer`.
-  Audit: `preview.enter` (the person, the machine, the outcome).
+  Audit: `preview.enter` (the person, the machine, the forward, its port once the entry is let in, `0` for a refused one, and the
+  outcome; audit rows carry `forward_id` and `port`, empty and `0` on every other row).
 - **Each connection carries one request.** Its head (at most 16 KiB, strict HTTP/1.1, one `Content-Length` of digits at most and
   never beside a `Transfer-Encoding`) needs this port's token; every `agora_preview_*` cookie is removed, only this forward's
   `p<port>-<tag>_*` cookies go on with the prefix removed, `Host` becomes `localhost:<port>`, and the request asks for

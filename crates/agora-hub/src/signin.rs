@@ -511,16 +511,15 @@ impl crate::web::SessionApi for HubSessions {
             )
             .ok()
         };
-        // The row names the person, the machine and the outcome; the forward and its port wait for a column of their own
-        // (docs/backlog/follow-ups.md).
-        let audit = |outcome: &str| {
-            let _ = crate::audit::Audit::new(store).record_in(
+        // The row names the person, the machine, the forward, its port (once the entry is let in) and the outcome, never content.
+        let audit = |outcome: &str, port: u16| {
+            let _ = crate::audit::Audit::new(store).record_target(
                 &access.session,
                 now,
                 &access.user,
                 "preview.enter",
-                node,
                 outcome,
+                &crate::audit::Target::of_preview(node, forward, port),
             );
         };
         match self.hub.previews().enter(
@@ -532,14 +531,14 @@ impl crate::web::SessionApi for HubSessions {
             host,
         ) {
             Ok((port, ticket)) => {
-                audit("ok");
+                audit("ok", port);
                 (
                     200,
                     serde_json::json!({ "port": port, "ticket": ticket }).to_string(),
                 )
             }
             Err(r) => {
-                audit(r.code);
+                audit(r.code, 0);
                 (
                     r.status,
                     serde_json::json!({ "code": r.code, "reason": r.reason }).to_string(),
