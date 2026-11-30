@@ -302,7 +302,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   useEffect(() => () => { forgetGen.current++; }, []);
   const removeClosed = (ids: string[]) => {
     if (!onForget) { dismiss(ids); return; }
-    const gen = forgetGen.current;
+    const gen = ++forgetGen.current;
     setForgetError(undefined);
     for (const id of ids) {
       void onForget(id).then((code) => {

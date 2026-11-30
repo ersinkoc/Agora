@@ -99,7 +99,8 @@ impl<'a> Shares<'a> {
         };
         let message = signed_message(action, &w.name, &hash, &scope, w.issued_ms);
         let mut conn = self.store.lock().map_err(internal)?;
-        let key: Option<Vec<u8>> = conn
+        let tx = crate::store::write_tx(&mut conn).map_err(internal)?;
+        let key: Option<Vec<u8>> = tx
             .query_row(
                 "SELECT public_key FROM user_devices WHERE device_id = ?1 AND user_id = ?2 AND revoked_ms = 0",
                 params![w.signer_device_id, user],
@@ -113,7 +114,6 @@ impl<'a> Shares<'a> {
             return Err(Error::new(ErrorCode::ApprovalSignatureInvalid)
                 .with("approval_id", w.name.as_str()));
         }
-        let tx = crate::store::write_tx(&mut conn).map_err(internal)?;
         let newest: Option<u64> = tx
             .query_row(
                 "SELECT issued_ms FROM shared_items WHERE name = ?1",
@@ -641,5 +641,20 @@ mod tests {
         )
         .unwrap();
         assert!(s.list(false).unwrap()[0].refused.is_empty());
+    }
+
+    #[test]
+    fn f358_apply_reads_user_devices_in_write_tx() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let owner = device(&store, "owner-dev", "owner");
+        let s = Shares::new(&store);
+        let applied = s
+            .apply(
+                "owner",
+                &word(&owner, "db", Some(item("db", "uvx")), NOW),
+                NOW,
+            )
+            .unwrap();
+        assert_eq!(applied.name, "db");
     }
 }

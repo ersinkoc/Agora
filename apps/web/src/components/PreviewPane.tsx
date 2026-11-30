@@ -33,6 +33,9 @@ export function PreviewPane({ state, actions, machines, fleet }: {
   const [size, setSize] = useState<Size>('full');
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
+  const mounted = useRef(true);
+  // Set on every mount (StrictMode mounts, cleans up and mounts again in development), cleared when it goes.
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const online = machines.filter((m) => m.online);
   const [node, setNode] = useState(online[0]?.id ?? '');
   const selectedNode = online.some((m) => m.id === node) ? node : (online[0]?.id ?? '');
@@ -71,14 +74,15 @@ export function PreviewPane({ state, actions, machines, fleet }: {
     setError(undefined);
     try {
       const r = await actions.open(n, p, hours * 3600);
+      if (!mounted.current) return;
       if (!r.ok) { setError(previewErrorKey(r.code, r.reason)); return; }
       setChosen(keyOf(r.forward));
       setPort('');
       setAdding(false);
     } catch {
-      setError('preview-unavailable');
+      if (mounted.current) setError('preview-unavailable');
     } finally {
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   };
   const portNumber = Number(port);
@@ -92,6 +96,7 @@ export function PreviewPane({ state, actions, machines, fleet }: {
     if (tab) tab.opener = null;
     try {
       const r = await actions.enter(current);
+      if (!mounted.current) { tab?.close(); return; }
       if (r.ok && tab) tab.location.href = entryUrl(state.hostname, r.port, r.ticket);
       else {
         tab?.close();
@@ -99,18 +104,26 @@ export function PreviewPane({ state, actions, machines, fleet }: {
       }
     } catch {
       tab?.close();
-      setError('preview-unavailable');
+      if (mounted.current) setError('preview-unavailable');
     }
   };
+  const closingBusy = useRef(false);
   const close = async (f: Forward) => {
+    if (closingBusy.current) return;
+    closingBusy.current = true;
+    setBusy(true);
     try {
       const code = await actions.close(f);
+      if (!mounted.current) return;
       if (code) { setError(previewErrorKey(code)); return; }
       const k = keyOf(f);
       setClosing(k);
       if (src?.key === k) setSrc(undefined);
     } catch {
-      setError('preview-unavailable');
+      if (mounted.current) setError('preview-unavailable');
+    } finally {
+      closingBusy.current = false;
+      if (mounted.current) setBusy(false);
     }
   };
 
@@ -152,7 +165,7 @@ export function PreviewPane({ state, actions, machines, fleet }: {
       {others.map((f) => (
         <li key={keyOf(f)} className="preview-other">
           <span>{t('preview-forward', { machine: machineName(f.node), port: String(f.port) })} · <span className="muted">{t('preview-other-device')}</span></span>
-          <Button size="sm" variant="danger-ghost" onClick={() => void close(f)}>{t('preview-close')}</Button>
+          <Button size="sm" variant="danger-ghost" disabled={busy} onClick={() => void close(f)}>{t('preview-close')}</Button>
         </li>
       ))}
     </ul>
@@ -187,7 +200,7 @@ export function PreviewPane({ state, actions, machines, fleet }: {
           items={[{ value: 'full', label: t('preview-size-full') }, { value: 'tablet', label: t('preview-size-tablet') }, { value: 'phone', label: t('preview-size-phone') }]} />
         {current.endsMs > 0 && <span className="preview-bar__until muted">{t('preview-until', { time: clock(current.endsMs) })}</span>}
         <button type="button" className="ide-iconbtn" onClick={() => setAdding((a) => !a)} aria-pressed={adding} aria-label={t('preview-open-title')} title={t('preview-open-title')}><Icon name="plus" /></button>
-        <Button size="sm" variant="danger-ghost" onClick={() => void close(current)}>{t('preview-close')}</Button>
+        <Button size="sm" variant="danger-ghost" disabled={busy} onClick={() => void close(current)}>{t('preview-close')}</Button>
       </div>
       {error && <p role="alert" className="preview-error m-0 text-danger">{t(error)}</p>}
       <div className="preview-stage">

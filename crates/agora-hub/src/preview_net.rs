@@ -314,6 +314,7 @@ impl PreviewNet {
                 })
             })
             .ok_or(refused(409, "preview.unavailable", "no_origin"))?;
+        let newly_bound = bound.is_some();
         if let Some(listener) = bound {
             // A port newly given to this forward: its own cookie tag, its listener.
             let Some(tag) = gate::random_hex().map(|t| t[..8].to_string()) else {
@@ -348,11 +349,12 @@ impl PreviewNet {
             let task = tokio::spawn(accept(Arc::clone(self), port, listener, slot));
             g.listeners.insert(port, task.abort_handle());
         }
-        let ticket = g.gate.ticket(port, user, session, now).ok_or(refused(
-            503,
-            "preview.unavailable",
-            "random",
-        ))?;
+        let Some(ticket) = g.gate.ticket(port, user, session, now) else {
+            if newly_bound {
+                Self::drop_port_locked(&mut g, port);
+            }
+            return Err(refused(503, "preview.unavailable", "random"));
+        };
         Ok((port, ticket))
     }
 
@@ -1174,5 +1176,45 @@ mod tests {
         )
         .await;
         assert!(again.starts_with("HTTP/1.1 401"), "{again}");
+    }
+
+    #[tokio::test]
+    async fn f357_enter_ticket_limit_does_not_leak_port() {
+        let net = Arc::new(PreviewNet::new(Router::new()));
+        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let hub = probe.local_addr().unwrap();
+        drop(probe);
+        net.configure(hub, test_slot(), None);
+        let host = format!("localhost:{}", hub.port());
+        let far = now_ms() + 600_000;
+        let mut f1 = forward("ada", far);
+        f1.forward_id = "fwd-1".into();
+        let mut f2 = forward("ada", far);
+        f2.forward_id = "fwd-2".into();
+        net.changed("mac", &f1);
+        net.changed("mac", &f2);
+
+        // One person's tickets run out at their own cap (98d43503) before the hub-wide one.
+        for i in 0..crate::preview_gate::MAX_TICKETS_PER_PERSON {
+            let s = format!("s{i}");
+            assert!(net
+                .enter("ada", &s, |_| Some("ada".into()), "mac", "fwd-1", &host)
+                .is_ok());
+        }
+        let err = net
+            .enter(
+                "ada",
+                "s-over",
+                |_| Some("ada".into()),
+                "mac",
+                "fwd-2",
+                &host,
+            )
+            .unwrap_err();
+        assert_eq!(err.reason, "random");
+
+        let g = net.lock();
+        assert_eq!(g.carried.len(), 1, "leaked carried entry on ticket limit");
+        assert_eq!(g.listeners.len(), 1, "leaked listener task on ticket limit");
     }
 }

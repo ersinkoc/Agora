@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useState } from 'react';
+import { useEffect, useReducer, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { span } from '../net/fleet';
 import { Icon } from './Icon';
@@ -57,12 +57,15 @@ function PairRequestInner({ request, onAnswer, inline, wide, offline, now: clock
     const timer = setTimeout(() => act({ type: 'armed' }), MIN_THINK_MS);
     return () => clearTimeout(timer);
   }, [state.step]);
+  const mounted = useRef(true);
+  // Set on every mount (StrictMode mounts, cleans up and mounts again in development), cleared when it goes.
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const send = async (approve: boolean) => {
     // Only a send the steps allow goes out (a yes only from the question once it is armed).
     if (pairCardReducer(state, { type: 'send', approve }) === state) return;
     act({ type: 'send', approve });
     const r = await onAnswer(approve, approve && !!request.nameTaken && state.replace).catch((): PairAnswer => 'failed');
-    act({ type: 'answered', answer: r });
+    if (mounted.current) act({ type: 'answered', answer: r });
   };
   return <PairCardView request={request} state={state} inline={inline} wide={wide} offline={offline} now={clock ?? ticked}
     onApprove={() => act({ type: 'approve' })} onBack={() => act({ type: 'back' })} onSend={(a) => void send(a)} onReplace={(on) => act({ type: 'replace', on })} />;

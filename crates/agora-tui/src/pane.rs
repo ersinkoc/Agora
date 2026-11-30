@@ -159,7 +159,10 @@ impl<'a> TerminalPane<'a> {
         if !c.visible || c.row < first || c.row - first >= area.height || c.col >= area.width {
             return None;
         }
-        Some(Position::new(area.x + c.col, area.y + (c.row - first)))
+        Some(Position::new(
+            area.x.saturating_add(c.col),
+            area.y.saturating_add(c.row - first),
+        ))
     }
 }
 
@@ -833,5 +836,20 @@ mod tests {
         assert_eq!(link_at(&t, 3, 0, 2, 5), None);
         assert_eq!(link_at(&t, 3, 0, 1, 30), None);
         assert_eq!(link_at(&t, 3, 0, 9, 0), None);
+    }
+
+    #[test]
+    fn f366_cursor_position_u16_max_no_overflow() {
+        let t = term(10, 10, b"\x1b[?25hhello");
+        let pos = TerminalPane::cursor_position(
+            &t,
+            Rect {
+                x: u16::MAX - 2,
+                y: u16::MAX - 2,
+                width: 10,
+                height: 10,
+            },
+        );
+        assert!(pos.is_some());
     }
 }

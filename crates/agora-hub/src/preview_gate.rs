@@ -558,7 +558,7 @@ const MAX_TOKENS: usize = 256;
 /// Per person, below the hub's caps, so one person opening many previews cannot use them up for everyone (audit F239 follow-up). A
 /// ticket past it is refused (it lives a minute); a token past it replaces that person's own token that ends soonest (tokens live
 /// hours, and a refusal would shut the person out of previews until one ran out).
-const MAX_TICKETS_PER_PERSON: usize = 32;
+pub(crate) const MAX_TICKETS_PER_PERSON: usize = 32;
 const MAX_TOKENS_PER_PERSON: usize = 32;
 
 impl Gate {

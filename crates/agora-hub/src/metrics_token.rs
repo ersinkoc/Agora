@@ -159,8 +159,9 @@ impl<'a> MetricsTokens<'a> {
 
     /// Ends the token called `name`. `false` when no live token has that name.
     pub fn revoke(&self, name: &str, now_ms: u64) -> Result<bool, TokenError> {
-        let conn = self.store.lock()?;
-        let row: Option<(Vec<u8>, i64, i64)> = conn
+        let mut conn = self.store.lock()?;
+        let tx = crate::store::write_tx(&mut conn)?;
+        let row: Option<(Vec<u8>, i64, i64)> = tx
             .query_row(
                 "SELECT token_hash, expires_ms, revoked_ms FROM metrics_tokens WHERE name = ?1",
                 [name],
@@ -174,17 +175,19 @@ impl<'a> MetricsTokens<'a> {
             return Ok(false);
         }
         if expires != 0 && expires <= to_i64(now_ms) {
-            conn.execute(
+            tx.execute(
                 "UPDATE metrics_tokens SET token_hash = ?2 WHERE name = ?1 AND token_hash = ?3",
                 params![name, retired_hash(&token_hash), token_hash],
             )?;
+            tx.commit()?;
             return Ok(false);
         }
-        let n = conn.execute(
+        let n = tx.execute(
             "UPDATE metrics_tokens SET revoked_ms = ?2 WHERE name = ?1 AND revoked_ms = 0
              AND (expires_ms = 0 OR expires_ms > ?3)",
             params![name, to_i64(now_ms.max(1)), to_i64(now_ms)],
         )?;
+        tx.commit()?;
         drop(conn);
         if n > 0 {
             let _ = crate::audit::Audit::new(self.store).record(
@@ -222,11 +225,14 @@ impl<'a> MetricsTokens<'a> {
         if !looks_like(token) {
             return false;
         }
-        let Ok(conn) = self.store.lock() else {
+        let Ok(mut conn) = self.store.lock() else {
+            return false;
+        };
+        let Ok(tx) = crate::store::write_tx(&mut conn) else {
             return false;
         };
         let want = hash(token);
-        let row: Option<(Vec<u8>, i64, i64, i64)> = conn
+        let row: Option<(Vec<u8>, i64, i64, i64)> = tx
             .query_row(
                 "SELECT token_hash, expires_ms, revoked_ms, last_used_ms FROM metrics_tokens WHERE token_hash = ?1",
                 [&want],
@@ -246,18 +252,20 @@ impl<'a> MetricsTokens<'a> {
             return false;
         }
         if expires != 0 && to_i64(now_ms) >= expires {
-            let _ = conn.execute(
+            let _ = tx.execute(
                 "UPDATE metrics_tokens SET token_hash = ?2 WHERE token_hash = ?1",
                 params![want, retired_hash(&stored)],
             );
+            let _ = tx.commit();
             return false;
         }
         let minute = to_i64(now_ms - now_ms % USED_GRANULE_MS);
         if used < minute {
-            let _ = conn.execute(
-                "UPDATE metrics_tokens SET last_used_ms = ?2 WHERE token_hash = ?1",
+            let _ = tx.execute(
+                "UPDATE metrics_tokens SET last_used_ms = ?2 WHERE token_hash = ?1 AND revoked_ms = 0",
                 params![want, minute],
             );
+            let _ = tx.commit();
         }
         true
     }
@@ -619,5 +627,19 @@ mod tests {
         assert!(!si.check(&token, 1) && si.access(&token, 1).is_none());
         let session = si.start_session(1).unwrap();
         assert!(!MetricsTokens::new(&s).check(&session, 2));
+    }
+
+    #[test]
+    fn f359_f360_revoke_and_check_inside_write_tx() {
+        let dir = std::env::temp_dir().join(format!("agora-f359-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("hub.db");
+        let store = SqliteStore::open(&db).unwrap();
+        let tokens = MetricsTokens::new(&store);
+        let tok = tokens.create("prom", 1000, None).unwrap();
+        assert!(tokens.check(&tok, 120_000));
+        assert!(tokens.revoke("prom", 121_000).unwrap());
+        assert!(!tokens.check(&tok, 122_000));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

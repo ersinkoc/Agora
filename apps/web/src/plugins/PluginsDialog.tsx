@@ -7,7 +7,7 @@
 // nothing is installed from a window (ADR-0114 decisions 6 and 7). A development plugin's file chosen with the picker that lets this
 // page read it again is watched for this visit (reload on save, devReload.ts).
 import * as Dialog from '@radix-ui/react-dialog';
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { Button } from '../components/kit';
 import { PluginMark } from '../layout/Workspace';
@@ -50,6 +50,7 @@ export function PluginsDialog({ onClose }: { onClose: () => void }) {
   const hubTwin = (id: string) => [...replaced, ...plugins].find((p) => !p.dev && p.plugin.manifest.id === id)?.plugin.manifest.name;
   const [screen, setScreen] = useState<Screen>({ at: 'list' });
   const screenGen = useRef(0);
+  useEffect(() => () => { screenGen.current++; }, []);
   const goScreen = (next: Screen) => { screenGen.current++; setScreen(next); };
   const file = useRef<HTMLInputElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -70,7 +71,9 @@ export function PluginsDialog({ onClose }: { onClose: () => void }) {
   // The picker that lets this page read the file again where there is one (reload on save), else the file input.
   const load = async () => {
     if (!canWatchFiles()) { file.current?.click(); return; }
+    const gen = screenGen.current;
     const picked = await pickPackage(t('plugin-file-kind'));
+    if (screenGen.current !== gen) return;
     if (picked === 'failed') file.current?.click();
     else if (picked) await choose(picked.file, picked.handle);
   };

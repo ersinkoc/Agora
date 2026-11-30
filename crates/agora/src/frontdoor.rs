@@ -264,6 +264,8 @@ fn parse_list(s: &str) -> Option<Vec<String>> {
         rest = r.trim_start();
         if let Some(r) = rest.strip_prefix(',') {
             rest = r.trim_start();
+        } else if !rest.starts_with(']') {
+            return None;
         }
     }
 }
@@ -2259,5 +2261,14 @@ mod tests {
         rotate(&log);
         assert!(log.exists());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn f368_parse_list_requires_comma() {
+        assert_eq!(
+            parse_list(r#"["hub", "node"]"#),
+            Some(vec!["hub".into(), "node".into()])
+        );
+        assert_eq!(parse_list(r#"["hub" "node"]"#), None);
     }
 }

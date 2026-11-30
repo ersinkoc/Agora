@@ -20,7 +20,7 @@ use agora_tui::device::Device;
 use agora_tui::input::Parser;
 use agora_tui::pane::ColorMode;
 use agora_tui::preview::{Preview, Pumped};
-use agora_tui::render::{chat_command, plain, render, render_chat_view, session_line, ChatCommand};
+use agora_tui::render::{chat_command, plain, render, render_chat_view, ChatCommand};
 use agora_tui::split::{app_details, app_rows};
 use agora_tui::split::{
     frame, reader_frame, start_card_fit, start_card_lines_for, tree_order, View,
@@ -4086,7 +4086,11 @@ fn console(
                             let head = p
                                 .snapshot
                                 .as_ref()
-                                .and_then(|x| session_line(x, &|id, args| say.text(id, args)))
+                                .and_then(|x| {
+                                    agora_tui::chat::session_line(x, &p.options, &|id, args| {
+                                        say.text(id, args)
+                                    })
+                                })
                                 .is_some();
                             let width = usize::from(pane.width).max(12);
                             let note_rows = if p.note.is_empty() {
@@ -4698,8 +4702,9 @@ fn draw_console(
         .filter(|p| Some(p.agent.as_str()) == c.app.active_agent())
         .map(|p| conversation_lines(say, c, p, pane));
     // A notice too long for the footer, whole in a box while it is new.
-    let note: Option<Vec<String>> =
-        (c.note.open && notice.chars().count() > usize::from(area.width) * 2 / 3).then(|| {
+    let note: Option<Vec<String>> = (c.note.open
+        && agora_tui::app::text_width(&notice) > usize::from(area.width) * 2 / 3)
+        .then(|| {
             let mut lines = lines_of(&notice);
             lines.push(say.text(
                 if c.note.copy.is_some() {

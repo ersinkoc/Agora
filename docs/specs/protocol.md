@@ -1406,7 +1406,9 @@ passes it (`hubcli.rs`). To an older node without the capability the hub refuses
   shared project the hub's board, as the agent's own `task_claim` would, ADR-0039), sends the agent one prompt built from the node's
   template around the task's title and detail (`agora_mesh::dispatch::build_prompt`: a fenced block marked untrusted task data, cleaned and
   cut to the mesh message limit), not typed over a running turn as far as the node can tell, and writes `TaskDispatched`.
-  A structured agent gets it as an `AgentPrompt` would (sent now, or queued behind the turn, `agent.queue_full` past 8). A terminal agent
+  A structured agent gets it as an `AgentPrompt` would (sent now, or queued behind the turn, `agent.queue_full` past 8); one whose adapter
+  took the prompt but did not answer in time keeps the task (it is likely working on it), the dispatch is recorded as `TaskDispatched`
+  (`queued` false), and the command still answers the timeout error, so a retry is refused as already claimed. A terminal agent
   has no queue, and its prompt always arrives as one bracketed paste (`ESC[200~` … `ESC[201~`, then Enter), so a line break in it never
   submits part of it: a terminal program that has not turned on bracketed paste (DECSET 2004, as the node's terminal emulator sees it) is
   refused with `protocol.capability_missing` (`capability`: `terminal.bracketed_paste`) before anything is claimed; the prompt holds no ESC

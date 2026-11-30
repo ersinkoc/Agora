@@ -60,7 +60,7 @@ import { GALLERY_NOW as MACHINES_NOW, galleryMachineAgents, galleryMachines, gal
 import { forgetSkipCapable, markSkipCapable } from './net/skipApproval';
 import { SessionBar } from './components/SessionBar';
 import { demoSource, type TerminalSource } from './terminal/source';
-import { Suspense, lazy, useEffect, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Suspense, lazy, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { actionKey, outcomeKind, type AuditResult } from './net/audit';
 import { visible } from './net/hidden';
 
@@ -437,15 +437,32 @@ export function DevicePage({ device, onBack, onTheme, section, onAddPasskey, pas
   useEffect(() => { if (section) document.getElementById(`settings-${section}`)?.scrollIntoView?.({ block: 'start' }); }, [section]);
   const now = fixedNow ?? Date.now();
   const anchor = (id: string) => ({ id: `settings-${id}`, className: 'set-anchor' });
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const passkeyRunning = useRef(false);
+  const passkeyGen = useRef(0);
+  // Not reset when `onAddPasskey` changes: App passes a new function on every render (live updates), and a reset there dropped the
+  // ceremony in flight and let the button be pressed again. Only the unmount ends what is pending.
+  useEffect(() => () => { passkeyGen.current++; passkeyRunning.current = false; }, []);
   const addPasskey = () => {
-    if (!onAddPasskey) return;
+    if (!onAddPasskey || passkeyRunning.current) return;
+    passkeyRunning.current = true;
+    const gen = ++passkeyGen.current;
+    setPasskeyBusy(true);
     void onAddPasskey(passkeyNeedsPassword ? password : undefined).then((result) => {
+      if (passkeyGen.current !== gen) return;
+      passkeyRunning.current = false;
+      setPasskeyBusy(false);
       if (!result.ok && result.reason === 'busy') { setPasskeyNotice('password-busy'); return; }
       setPasskeyNotice(result.ok ? 'device-passkey-added' : 'device-passkey-failed');
       setPassword('');
+    }, () => {
+      if (passkeyGen.current !== gen) return;
+      passkeyRunning.current = false;
+      setPasskeyBusy(false);
+      setPasskeyNotice('device-passkey-failed');
     });
   };
-  const addButton = <Button disabled={passkeyNeedsPassword && !password} onClick={addPasskey}><Icon name="plus" className="size-3.5" />{t('device-passkey-add')}</Button>;
+  const addButton = <Button disabled={passkeyBusy || (passkeyNeedsPassword && !password)} onClick={addPasskey}><Icon name="plus" className="size-3.5" />{t('device-passkey-add')}</Button>;
   const trusted = trustedOn?.length ?? 0;
   const trustPill = !machines?.length ? undefined : trusted > 0
     ? <Pill tone="finished" icon={<Icon name="check" className="size-3" />}>{t('device-trust-on', { count: trusted })}</Pill>

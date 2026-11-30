@@ -327,11 +327,21 @@ fn prompt_result(queued: bool, queue_len: usize) -> v1::CommandOk {
 /// take the prompt out of the queue before the caller knows its tag.
 fn submit_to_adapter(
     ctx: &ControlContext,
-    mut sup: MutexGuard<'_, Supervisor>,
+    sup: MutexGuard<'_, Supervisor>,
     id: &AgentId,
     text: &str,
     on_queued: impl FnOnce(u64),
 ) -> Result<(bool, usize), Error> {
+    submit_to_adapter_inner(ctx, sup, id, text, on_queued).1
+}
+
+fn submit_to_adapter_inner(
+    ctx: &ControlContext,
+    mut sup: MutexGuard<'_, Supervisor>,
+    id: &AgentId,
+    text: &str,
+    on_queued: impl FnOnce(u64),
+) -> (bool, Result<(bool, usize), Error>) {
     let now = crate::daemon::now_ms();
     let submitted = sup
         .adapter_submit(id, text, |_| {
@@ -341,19 +351,23 @@ fn submit_to_adapter(
         })
         .map_err(sup_err);
     drop(sup);
-    match submitted? {
-        Submit::Queued { queue_len } => Ok((true, queue_len)),
+    let submitted = match submitted {
+        Ok(s) => s,
+        Err(e) => return (false, Err(e)),
+    };
+    match submitted {
+        Submit::Queued { queue_len } => (true, Ok((true, queue_len))),
         Submit::Send(call) => {
             // The user's entry is in the conversation BEFORE the agent can answer, so a fast agent's first chunk never comes ahead
             // of the prompt it answers. A prompt that did not go out is taken back.
             let generation = call.generation();
             let entry = ctx.chat.push_user(id, text.to_string(), now);
             match call.run() {
-                Ok(()) => Ok((false, 0)),
+                Ok(()) => (true, Ok((false, 0))),
                 Err(e) => {
                     // ADR-0110 decision 6: a prompt the adapter did not answer in time may be held by it: it stays, marked as not
                     // confirmed. Any other failure takes it back.
-                    if let crate::supervisor::SupervisorError::NoAnswer {
+                    let delivered = if let crate::supervisor::SupervisorError::NoAnswer {
                         kind,
                         waited_ms,
                         given: true,
@@ -362,11 +376,13 @@ fn submit_to_adapter(
                     {
                         ctx.chat
                             .unconfirmed(id, entry, kind, *waited_ms, crate::daemon::now_ms());
+                        true
                     } else {
                         ctx.chat.retract(id, entry);
-                    }
+                        false
+                    };
                     ctx.sup().adapter_send_failed(id, generation);
-                    Err(sup_err(e))
+                    (delivered, Err(sup_err(e)))
                 }
             }
         }
@@ -442,7 +458,7 @@ fn task_dispatch(ctx: &ControlContext, d: &v1::TaskDispatch) -> Result<v1::Comma
         task_id: d.task_id.clone(),
         shared: claim.shared,
     };
-    let sent = if let Some(token) = token {
+    let (delivered, sent) = if let Some(token) = token {
         // Decided now, after the claim (which may have waited for the hub), from its live screen read now (never the paced
         // detection's last result): a turn that began meanwhile, or a screen no rule names, gets the prompt held, not pasted over it.
         let fresh = ctx.sup().terminal_readiness(&id);
@@ -453,59 +469,74 @@ fn task_dispatch(ctx: &ControlContext, d: &v1::TaskDispatch) -> Result<v1::Comma
                 None
             }
         };
-        match slot {
-            // The reservation went with the agent (it stopped meanwhile).
-            None => Err(gone()),
-            Some(Slot::PasteNow) => {
-                // The program may have turned bracketed paste off since it was checked: then it is refused as before the claim.
-                let control = ctx
-                    .sup()
-                    .terminal(&id)
-                    .map(|h| (h.bracketed_paste(), h.input_handle().ok()));
-                match control {
-                    Some((true, Some(c))) => crate::task_dispatch::paste_prompt(&c, &claim.prompt)
-                        .map(|()| (false, 0))
-                        .map_err(|_| gone()),
-                    Some((false, _)) => Err(capability_missing("terminal.bracketed_paste")),
-                    _ => Err(gone()),
+        (
+            false,
+            match slot {
+                // The reservation went with the agent (it stopped meanwhile).
+                None => Err(gone()),
+                Some(Slot::PasteNow) => {
+                    // The program may have turned bracketed paste off since it was checked: then it is refused as before the claim.
+                    let control = ctx
+                        .sup()
+                        .terminal(&id)
+                        .map(|h| (h.bracketed_paste(), h.input_handle().ok()));
+                    match control {
+                        Some((true, Some(c))) => {
+                            crate::task_dispatch::paste_prompt(&c, &claim.prompt)
+                                .map(|()| (false, 0))
+                                .map_err(|_| gone())
+                        }
+                        Some((false, _)) => Err(capability_missing("terminal.bracketed_paste")),
+                        _ => Err(gone()),
+                    }
                 }
-            }
-            Some(Slot::Hold) => {
-                let held = Held {
-                    prompt: claim.prompt.clone(),
-                    given: given.clone(),
-                };
-                if dispatches.fill(token, held) {
-                    Ok((true, crate::task_dispatch::MAX_HELD))
-                } else {
-                    Err(gone())
+                Some(Slot::Hold) => {
+                    let held = Held {
+                        prompt: claim.prompt.clone(),
+                        given: given.clone(),
+                    };
+                    if dispatches.fill(token, held) {
+                        Ok((true, crate::task_dispatch::MAX_HELD))
+                    } else {
+                        Err(gone())
+                    }
                 }
-            }
-        }
+            },
+        )
     } else {
-        submit_to_adapter(ctx, ctx.sup(), &id, &claim.prompt, |tag| {
+        submit_to_adapter_inner(ctx, ctx.sup(), &id, &claim.prompt, |tag| {
             dispatches.queued(tag, given.clone());
         })
+    };
+    let prompt_sha256 = crate::task_dispatch::prompt_sha256(&claim.prompt);
+    let record = |queued: bool| {
+        if let Some(ev) = &ctx.events {
+            ev.record_bodies(vec![v1::event::Body::TaskDispatched(v1::TaskDispatched {
+                project_id: project.clone(),
+                task_id: d.task_id.clone(),
+                agent_id: d.agent_id.clone(),
+                by_user: d.by_user.clone(),
+                prompt_sha256: prompt_sha256.clone(),
+                queued,
+                agent_skips_permissions: skips,
+            })]);
+        }
     };
     let (queued, queue_len) = match sent {
         Ok(v) => v,
         Err(e) => {
-            mesh.give_back(&given);
+            // Audit F369: a prompt the adapter took before its answer timed out keeps the task with that agent (it is likely working on
+            // it; giving it back would invite a second agent to the same work, and the claim still ends with that run). It is recorded
+            // as dispatched, so the record matches the board; the error says only that no answer came in time.
+            if delivered {
+                record(false);
+            } else {
+                mesh.give_back(&given);
+            }
             return Err(e);
         }
     };
-    let prompt_sha256 = crate::task_dispatch::prompt_sha256(&claim.prompt);
-    if let Some(ev) = &ctx.events {
-        ev.record_bodies(vec![v1::event::Body::TaskDispatched(v1::TaskDispatched {
-            project_id: project.clone(),
-            task_id: d.task_id.clone(),
-            agent_id: d.agent_id.clone(),
-            by_user: d.by_user.clone(),
-            prompt_sha256: prompt_sha256.clone(),
-            queued,
-            agent_skips_permissions: skips,
-        })]);
-    }
+    record(queued);
     Ok(v1::CommandOk {
         result: Some(v1::command_ok::Result::TaskDispatch(
             v1::TaskDispatchResult {

@@ -425,17 +425,26 @@ export function App() {
   const askedKinds = useRef(new Set<string>());
   const onlineNodes = live ? machines(live).filter((m) => m.online).map((m) => m.id).join('\n') : '';
   useEffect(() => {
-    if (!api || !viewed) return;
+    if (!api || !viewed) { askedKinds.current.clear(); return; }
+    let stop = false;
+    // Asked by this run and not answered yet: a re-run (another machine came or went) drops this run's answers, so these are asked again.
+    const pending = new Set<string>();
     for (const node of onlineNodes.split('\n').filter(Boolean)) {
       if (askedKinds.current.has(node)) continue;
       askedKinds.current.add(node);
-      loadKinds(node).then((list) => setKnownKinds((prev) => {
-        const next = new Map(prev);
-        next.set(node, { atMs: Date.now(), kinds: list.map((k) => ({ kind: k.kind, name: k.name, installed: k.installed, level: k.level ?? 0, program: k.program ?? '', settings: k.settings ?? [], options: k.options ?? [], provider: k.provider ?? '' })) });
-        try { writeKnown(window.localStorage, next); } catch { /* not kept: right for this visit */ }
-        return next;
-      }), () => askedKinds.current.delete(node)); // asked again when the machine comes back
+      pending.add(node);
+      loadKinds(node).then((list) => {
+        pending.delete(node);
+        if (stop) return;
+        setKnownKinds((prev) => {
+          const next = new Map(prev);
+          next.set(node, { atMs: Date.now(), kinds: list.map((k) => ({ kind: k.kind, name: k.name, installed: k.installed, level: k.level ?? 0, program: k.program ?? '', settings: k.settings ?? [], options: k.options ?? [], provider: k.provider ?? '' })) });
+          try { writeKnown(window.localStorage, next); } catch { /* not kept: right for this visit */ }
+          return next;
+        });
+      }, () => { pending.delete(node); if (!stop) askedKinds.current.delete(node); }); // asked again when the machine comes back
     }
+    return () => { stop = true; for (const node of pending) askedKinds.current.delete(node); };
   }, [api, viewed, onlineNodes, loadKinds]);
   // ADR-0122: Settings → Shared, for the owner once the hub's first view came; this device signs each publish and removal.
   const sharedSource = useMemo(() => (api && viewed && ownsMachines(role) && device
@@ -451,15 +460,26 @@ export function App() {
   const askedForwards = useRef(new Set<string>());
   const mayPreview = !!(hub && api && viewed && ownsMachines(role));
   useEffect(() => {
-    if (!mayPreview || !api) return;
+    if (!mayPreview || !api) {
+      askedForwards.current.clear();
+      setListedForwards([]);
+      return;
+    }
+    let stop = false;
+    // As for the kinds above: what this run asked and was not answered is asked again by the next run.
+    const pending = new Set<string>();
     for (const node of onlineNodes.split('\n').filter(Boolean)) {
       if (askedForwards.current.has(node)) continue;
       askedForwards.current.add(node);
+      pending.add(node);
       api.command(node, { previewList: {} }).then((ok) => {
+        pending.delete(node);
+        if (stop) return;
         const got = (ok.previewList?.forwards ?? []).map((f) => forwardOf(node, f)).filter((f): f is Forward => !!f);
         setListedForwards((prev) => [...prev.filter((f) => f.node !== node), ...got]);
-      }, () => askedForwards.current.delete(node));
+      }, () => { pending.delete(node); if (!stop) askedForwards.current.delete(node); });
     }
+    return () => { stop = true; for (const node of pending) askedForwards.current.delete(node); };
   }, [mayPreview, api, onlineNodes]);
   // A forward that passes its end without a word from its machine leaves the pane then: one timer to the earliest end.
   const [previewTick, setPreviewTick] = useState(0);

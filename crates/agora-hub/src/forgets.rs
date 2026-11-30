@@ -88,17 +88,40 @@ impl Forgets {
             .unwrap_or_default())
     }
 
-    fn write(&self, node: &str, owed: &[Owed]) -> Result<(), StoreError> {
-        let items: Vec<serde_json::Value> = owed.iter().map(Owed::to_json).collect();
-        let bytes = serde_json::to_vec(&items).map_err(|e| StoreError(e.to_string()))?;
-        self.store.set_setting(&key(node), &bytes)
-    }
-
     fn change(&self, node: &str, f: impl FnOnce(&mut Vec<Owed>) -> bool) -> Result<(), StoreError> {
+        use rusqlite::OptionalExtension;
         let _g = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut owed = self.read(node)?;
+        let mut conn = self.store.lock()?;
+        let tx = crate::store::write_tx(&mut conn)?;
+        let k = key(node);
+        let raw: Option<Vec<u8>> = tx
+            .query_row("SELECT value FROM settings WHERE key = ?1", [&k], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(|e| StoreError(e.to_string()))?;
+        let mut owed = match raw {
+            Some(bytes) => serde_json::from_slice::<Vec<serde_json::Value>>(&bytes)
+                .ok()
+                .and_then(|items| {
+                    items
+                        .iter()
+                        .map(Owed::from_json)
+                        .collect::<Option<Vec<_>>>()
+                })
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
         if f(&mut owed) {
-            self.write(node, &owed)?;
+            let items: Vec<serde_json::Value> = owed.iter().map(Owed::to_json).collect();
+            let bytes = serde_json::to_vec(&items).map_err(|e| StoreError(e.to_string()))?;
+            tx.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                rusqlite::params![&k, &bytes],
+            )
+            .map_err(|e| StoreError(e.to_string()))?;
+            tx.commit().map_err(|e| StoreError(e.to_string()))?;
         }
         Ok(())
     }
@@ -271,5 +294,15 @@ mod tests {
         assert!(f.pending("laptop").is_empty());
         f.add("laptop", "agent-1").unwrap();
         assert_eq!(f.pending("laptop"), vec!["agent-1"]);
+    }
+
+    #[test]
+    fn f361_change_is_atomic_inside_write_tx() {
+        let f = forgets();
+        f.add("laptop", "a1").unwrap();
+        f.add("laptop", "a2").unwrap();
+        assert_eq!(f.pending("laptop"), vec!["a1", "a2"]);
+        f.answered("laptop", "a1").unwrap();
+        assert_eq!(f.pending("laptop"), vec!["a2"]);
     }
 }

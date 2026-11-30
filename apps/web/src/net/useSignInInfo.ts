@@ -20,5 +20,6 @@ export function useSignInInfo(hub: HubConnection | undefined, fetcher: typeof fe
   }, [fetcher]);
   const session = hub?.token;
   useEffect(() => { void refresh(); }, [refresh, session]);
+  useEffect(() => () => { asked.current++; }, []);
   return [info, refresh];
 }

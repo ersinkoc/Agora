@@ -1659,7 +1659,11 @@ impl App {
         if !in_pane {
             return false;
         }
-        if m.mods & CTRL != 0 && !wheel && !(m.kind == MouseKind::Up && self.selecting) {
+        if m.mods & CTRL != 0
+            && m.mods & SHIFT == 0
+            && !wheel
+            && !(m.kind == MouseKind::Up && self.selecting)
+        {
             if m.kind == MouseKind::Down && m.button == 0 {
                 self.focus = Focus::Terminal;
                 out.push(Action::OpenLink {
@@ -2394,7 +2398,9 @@ impl App {
                 .unwrap_or(u16::MAX)
                 .min(f.area().height.saturating_sub(2));
             let r = Rect {
-                x: f.area().x + (f.area().width.saturating_sub(width)) / 2,
+                x: f.area()
+                    .x
+                    .saturating_add((f.area().width.saturating_sub(width)) / 2),
                 y: f.area().y.saturating_add(1).min(f.area().bottom()),
                 width,
                 height,
@@ -2440,14 +2446,15 @@ impl App {
         } else if self.focus == Focus::Terminal {
             if let (Some(_), Some(lines)) = (self.active_agent(), s.conversation) {
                 let row = u16::try_from(lines.len().saturating_sub(1)).unwrap_or(u16::MAX);
-                let col = lines.last().map_or(0, |l| l.chars().count());
+                let col = lines.last().map_or(0, |l| text_width(l));
                 if row < a.terminal.height && a.terminal.width > 0 {
                     cursor = Some(Position {
-                        x: a.terminal.x
-                            + u16::try_from(col)
+                        x: a.terminal.x.saturating_add(
+                            u16::try_from(col)
                                 .unwrap_or(u16::MAX)
                                 .min(a.terminal.width - 1),
-                        y: a.terminal.y + row,
+                        ),
+                        y: a.terminal.y.saturating_add(row),
                     });
                 }
             } else if let (Some(_), Some(term)) = (self.active_agent(), s.terminal) {
@@ -2562,7 +2569,7 @@ fn welcome(
 ) {
     let width = area.width.min(64);
     let inner = Rect {
-        x: area.x + (area.width - width) / 2,
+        x: area.x.saturating_add((area.width - width) / 2),
         width,
         ..area
     };
@@ -2624,7 +2631,7 @@ fn welcome(
         .and_then(|n| area.height.checked_sub(n))
         .map_or(0, |free| (free / 3).min(4));
     let inner = Rect {
-        y: inner.y + top,
+        y: inner.y.saturating_add(top),
         height: inner.height.saturating_sub(top),
         ..inner
     };
@@ -2730,7 +2737,7 @@ pub fn dialog_fits(area: Rect, lines: &[String]) -> bool {
     usize::from(r.height) >= wrapped.len() + 2
 }
 
-fn text_width(s: &str) -> usize {
+pub fn text_width(s: &str) -> usize {
     Span::raw(s).width()
 }
 
@@ -2784,7 +2791,7 @@ pub fn dialog_line_at(area: Rect, lines: &[String], col: u16, row: u16) -> Optio
         return None;
     }
     let inner = usize::from(r.width.saturating_sub(4)).max(1);
-    let last = r.y + r.height.saturating_sub(1);
+    let last = r.y.saturating_add(r.height.saturating_sub(1));
     if row <= r.y || row >= last {
         return Some(None);
     }
@@ -6679,5 +6686,99 @@ mod layout_tests {
         assert_eq!(r, Rect::ZERO);
         let n = note_area(Rect::ZERO, &["notice".into()]);
         assert_eq!(n, Rect::ZERO);
+    }
+
+    #[test]
+    fn f362_dialog_line_at_u16_max_no_overflow() {
+        let res = dialog_line_at(
+            Rect {
+                x: 0,
+                y: u16::MAX - 3,
+                width: 40,
+                height: 6,
+            },
+            &["a".into(), "b".into()],
+            10,
+            u16::MAX - 1,
+        );
+        assert_eq!(res, Some(Some(0)));
+    }
+
+    #[test]
+    fn f364_f365_chat_cursor_wide_width_and_welcome_u16_max() {
+        let t: crate::render::Text<'_> = &|k, _| k.to_string();
+        let mut app = App::default();
+        app.tabs.push("n/a1".into());
+        app.focus = Focus::Terminal;
+        let conv = vec!["日本語".to_string()];
+        let screen = Screen {
+            rows: &[],
+            terminal: None,
+            details: &[],
+            notice: "",
+            no_screen: None,
+            conversation: Some(&conv),
+            dialog: None,
+            note: None,
+            tiles: &[],
+            panels: None,
+            colors: ColorMode::default(),
+            t,
+        };
+        let backend = ratatui::backend::TestBackend::new(80, 24);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal
+            .draw(|f| {
+                app.draw(f, &screen);
+            })
+            .unwrap();
+        let term_area = app.areas(Rect::new(0, 0, 80, 24)).terminal;
+        assert_eq!(
+            terminal.get_cursor_position().ok(),
+            Some(ratatui::layout::Position::new(term_area.x + 6, term_area.y))
+        );
+
+        let mut buf = ratatui::buffer::Buffer::empty(Rect::new(0, 0, 80, 24));
+        welcome(
+            &screen,
+            Rect::new(u16::MAX, u16::MAX, 80, 24),
+            &mut buf,
+            (
+                ratatui::style::Style::default(),
+                ratatui::style::Style::default(),
+                ratatui::style::Style::default(),
+            ),
+        );
+    }
+
+    #[test]
+    fn f367_shift_ctrl_click_stays_local() {
+        let t: crate::render::Text<'_> = &|_, _| String::from("ok");
+        let area = Rect::new(0, 0, 120, 40);
+        let cx = Ctx {
+            rows: &[],
+            area,
+            modes: Default::default(),
+            prog: crate::termio::ProgramModes::default(),
+            covered: false,
+            t,
+        };
+        let mut app = App::default();
+        app.tabs.push("n/a1".into());
+        let term = app.areas(area).terminal;
+        let acts = app.handle(
+            Event::Mouse(Mouse {
+                kind: MouseKind::Down,
+                col: term.x,
+                row: term.y,
+                button: 0,
+                mods: SHIFT | CTRL,
+            }),
+            &cx,
+        );
+        assert!(
+            !acts.iter().any(|a| matches!(a, Action::OpenLink { .. })),
+            "Shift+Ctrl+Click must stay local, got {acts:?}"
+        );
     }
 }
