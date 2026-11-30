@@ -271,8 +271,13 @@ fn a_question_on_screen_replaces_a_hook_working_at_once() {
     assert_eq!(said(&ev), [(AgentState::Working, true)]);
     let end = Instant::now() + Duration::from_secs(15);
     let mut seen = Vec::new();
+    // Every event, for the failure: a screen with no opinion leaves the hook's working as it is and sends nothing, so an
+    // `(Unknown, false)` before the question (seen once, 2026-11-30) can only be a node fact such as the program's exit and restart.
+    let mut all = Vec::new();
     while Instant::now() < end {
-        seen.extend(said(&sup.tick(Instant::now())));
+        let ev = sup.tick(Instant::now());
+        seen.extend(said(&ev));
+        all.extend(ev);
         if seen.contains(&(AgentState::Blocked, false)) {
             break;
         }
@@ -281,7 +286,7 @@ fn a_question_on_screen_replaces_a_hook_working_at_once() {
     assert_eq!(
         seen.first(),
         Some(&(AgentState::Blocked, false)),
-        "{seen:?}"
+        "{seen:?}; every event: {all:?}"
     );
     sup.stop(&id).unwrap();
 }

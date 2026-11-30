@@ -224,13 +224,17 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - `tests/self_report.rs:281` `a_question_on_screen_replaces_a_hook_working_at_once`: the screen said `Unknown` before `Blocked`
   (`seen` was `[(Unknown, false), (Blocked, false)]`), once in a full local `cargo test -p agora-node` run (2026-11-30, alongside
-  other cargo work); passed five times alone after. The test takes the first state the screen reports, so a tick that reads the
-  screen before the question is drawn fails it.
+  other cargo work); passed five times alone after. Not a tick that read the screen before the question was drawn: while the hook's
+  working holds, a screen with no opinion changes nothing and sends no event (`Agent::screen_over_hook`), and every run has such ticks
+  during its `sleep 1`. In this test only a node fact sends `(Unknown, false)`: the program exiting non-zero and being restarted. No
+  repro on gmktec-ubuntu (2026-11-30: 60 runs, 12 at a time; 96 runs of the file, 16 at a time beside 20 busy loops). The failure
+  now prints every event (exit, restart) as well; read that on the next sighting.
 
 - CI run 46218523033 on 2ad100e4 (a TUI-only commit), once: `agora-node` `tests/agent_spawn.rs`
   `a_helper_acts_without_asking_only_when_the_signed_decision_names_it` on Ubuntu (line 1450: `agent.not_found` where
   `agent.option_invalid` was expected, the first `agent_start` right after the parent's launch; the same family as the
-  `agent.not_found` races below).
+  `agent.not_found` races below). No repro on gmktec-ubuntu (2026-11-30): the whole of `agent_spawn.rs` 24 times, 6 at a time beside
+  12 busy loops, all green.
 
 - `apps/web/src/themes/sync.test.ts` "carries packs to another device, where nothing of them is applied until picked": failed once on
   CI (run 46215902890 on 9a7d2a33, a TUI-only commit; line 348, device a still listed the pack after b forgot it and a read again),
@@ -244,6 +248,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - `crates/agora/tests/hub_link.rs` `a_resync_keeps_a_running_agents_shared_board_work` failed once on Ubuntu CI (c88b1564: a `lease_acquire` for `alpha/agent-1` answered `agent.not_found` right after the links came up), passes locally 3/3; and `crates/agora-node/tests/agent_spawn.rs` `a_decision_handled_as_the_node_stops_starts_no_helper` failed once on Ubuntu CI (b6305592). Both look like a race between a link coming up and the hub knowing the node's agents; reproduce under load before changing either. The same answer came again in the shared scene of `board_calls_during_a_resync_never_free_a_running_agents_work` (tests/hub_link.rs:532, `lease_acquire` for `alpha/agent-2`, CI run 46215902890 on 9a7d2a33, a TUI-only commit; again, the same line, in CI run 46251759674 on df96be61, a test-only commit), 0 of Again in a full `agora` run on blackview (2026-11-30, round 9 of the shared checkout's audit), 5 of 5 alone.
 40 alone on blackview; the node records `AgentStarted` before it answers the start, so look at the resync snapshot under the 16 KiB event cap next.
+No repro on gmktec-ubuntu either (2026-11-30): the resync tests 36 times, 6 at a time, and the whole file 24 times, 6 at a time beside
+16 busy loops, all green.
 
 - `crates/agora/tests/hub_dial.rs` `a_clients_terminal_is_relayed_through_the_hub_with_input_and_close`: 1 in 1 full
   `agora-platform` + `agora-node` + `agora` run on WHITE (Windows, 2026-11-28, 19094f5d + the M2.6 Hello/watch fix, 6 jobs), then 3 of
@@ -268,7 +274,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   2026-11-30: neither preview count test failed in 48 runs of the file, 6 at a time. Not the hub re-probe after `REPROBE` (5 s): the
   test node has no hub CA source, so `is_a_hub` never connects. Unproven candidate for both: the echo listens on an ephemeral port
   that another test in the process freed, and that test's forward still dials it (one stray accept). If it is seen again, give the echo
-  a port outside the ephemeral range (as `panelcmd`'s `quiet_port`).
+  a port outside the ephemeral range (as `panelcmd`'s `quiet_port`). 2026-11-30 on gmktec-ubuntu: 40 runs of the file, 8 at a time,
+  no failure. The only dial of a freed port in the file is the `not_loopback` open of `silent` (preview.rs:331), and Linux gave a
+  just-freed port to the next `bind(0)` once in 20000 tries there, so a stray dial is unlikely. Another candidate fits both counts:
+  `settled` gives 0 when the probe's accept comes after its 5 s, and that late accept then counts as one more relayed connection.
 
 - Windows `control.rs` timing: one more test seen on 0.3.40's main runs, name not recorded (the stuck-write test's 5 s budget is
   now 20 s).
