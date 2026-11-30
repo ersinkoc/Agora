@@ -4,7 +4,8 @@ import {
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { OfficeActivity, OfficeAgent, OfficeBuilding, OfficeFloor, OfficeSelection } from './model';
 import { taskColumns } from './model';
-import { Blocks, LEVEL_H, avatar, capsule, courtyard, desk, officeFloor, officePalette, paper, pet, plaza, tube } from './scenery';
+import { buildingCore, courtyard, houseStyle, plaza, postalStation } from './campus';
+import { Blocks, LEVEL_H, avatar, capsule, desk, officeFloor, officePalette, paper, pet, tube } from './scenery';
 
 export const CAMPUS_LIMIT = 12;
 export const FLOOR_LIMIT = 4;
@@ -22,6 +23,7 @@ interface Figure {
   agent: OfficeAgent;
   live: boolean;
   visit?: number;
+  labelHeight: number;
 }
 
 interface Flight {
@@ -36,6 +38,7 @@ export class OfficeScene {
   private scene = new Scene();
   private ambient = new HemisphereLight(0xffffff, 0x9295af);
   private sun = new DirectionalLight(0xffffff);
+  private fill = new DirectionalLight();
   private camera = new PerspectiveCamera(35, 1, 0.1, 750);
   private renderer: WebGLRenderer;
   private controls: OrbitControls;
@@ -79,7 +82,7 @@ export class OfficeScene {
 
   constructor(private host: HTMLDivElement, private overlay: HTMLDivElement, private onUnavailable: () => void) {
     this.palette = officePalette(host);
-    this.renderer = new WebGLRenderer({ antialias: true, powerPreference: 'low-power' });
+    this.renderer = new WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     const canvas = this.renderer.domElement;
     canvas.className = 'office-canvas';
@@ -98,7 +101,8 @@ export class OfficeScene {
     this.controls.addEventListener('start', this.cameraMoved);
 
     this.sun.position.set(-7, 17, 7);
-    this.scene.add(this.ambient, this.sun, this.model);
+    this.fill.position.set(13, 4, -11);
+    this.scene.add(this.ambient, this.sun, this.fill, this.model);
 
     this.resize = new ResizeObserver(this.resizeToHost);
     this.resize.observe(host);
@@ -162,10 +166,10 @@ export class OfficeScene {
     const priorVisits = new Map([...this.figures].map(([id, figure]) => [id, figure.visit]));
     // Flight models own resources from the previous geometry. Preserve routes across live state changes.
     const activeFlights = this.flights;
-    this.scene.background = p.back;
-    const daylight = p.back.r * 0.2126 + p.back.g * 0.7152 + p.back.b * 0.0722 > 0.4;
-    this.ambient.intensity = daylight ? 1.32 : 2;
-    this.sun.intensity = daylight ? 1.15 : 2.25;
+    this.ambient.intensity = p.daylight ? 1.16 : 1.52;
+    this.sun.intensity = p.daylight ? 1.45 : 2.65;
+    this.fill.color.copy(p.accent);
+    this.fill.intensity = p.daylight ? 0.20 : 0.89;
     this.blocks.dispose();
     this.blocks = new Blocks();
     this.model.clear();
@@ -186,11 +190,13 @@ export class OfficeScene {
     });
     const courtZ = active ? 9.2 : (rows - 1) * 8.5 + 9.2;
     this.hub.set(0, 0.5, courtZ);
-    plaza(b, p, origins, active ? 36 : Math.max(37, columns * 18 + 1, rows * 17 + 17), new Vector3(0, 0, 2.5));
+    const width = showFloor ? 21 : active ? 29 : Math.max(29, columns * 18 + 2);
+    const depth = showFloor ? 18 : rows * 17 + 14;
+    plaza(b, p, origins, width, depth, showFloor ? 1.1 : 3.6, showFloor);
     this.post.set(0, 0.62, courtZ - 3.2);
     if (!showFloor) {
-      courtyard(b, p, this.hub);
-      this.labels.set('hub', this.hub.clone().add(new Vector3(0, 1.65, 0.2)));
+      courtyard(b, p, this.hub, this.post);
+      this.labels.set('hub', this.hub.clone().add(new Vector3(0, 2.29, 0.2)));
     }
     const runs = new Map<number, number>();
     for (const origin of origins) {
@@ -210,42 +216,45 @@ export class OfficeScene {
       const base = origins[index]!;
       const floors = floorsOf(building);
       const levels = floors.length ? floors : [undefined];
+      const style = houseStyle(p, building.id, building.online);
+      buildingCore(b, p, base, levels.length, style, building.online, showFloor);
       const port = new Vector3(base.x + 7.55, this.post.y, base.z + 4.65);
       this.buildingPorts.set(building.id, port);
       const topPort = port.clone().setY(1.33 + (levels.length - 1) * LEVEL_H);
       tube(b, p, port, topPort);
       levels.forEach((floor, level) => {
         const origin = base.clone().add(new Vector3(0, 0.42 + level * LEVEL_H, -level * 0.9));
-        officeFloor(b, p, origin, floor, building.online, showFloor);
+        const desks = floor ? desksOf(floor) : [];
+        officeFloor(b, p, origin, floor, desks.length, building.online, showFloor, style.facade);
         if (!floor) return;
         // Put floor pointers on the open front edge so every floor can be entered from the building view.
         this.labels.set(officeKey(building.id, floor.id), origin.clone().add(new Vector3(1.7, 0.35, 5.17)));
         const mail = port.clone().setY(origin.y + 0.91);
-        b.add(mail.x - 0.29, mail.y - 0.23, mail.z + 0.32, 0.68, 0.62, 0.72, p.lane);
-        b.add(mail.x - 0.35, mail.y, mail.z + 0.695, 0.32, 0.083, 0.05, p.accent, building.online);
+        postalStation(b, p, mail, origin.z + 4.65, style.facade, building.online);
         const board = origin.clone().add(new Vector3(3.4, 0, -3.55));
-        desksOf(floor).forEach((agent, deskIndex) => {
+        desks.forEach((agent, deskIndex) => {
           const at = origin.clone().add(new Vector3(-4.58 + (deskIndex % 3) * 2.14, 0, 2.98 - Math.floor(deskIndex / 3) * 2.8));
-          desk(b, p, at, agent, building.online);
+          desk(b, p, at, agent, building.online, showFloor);
           const figure = avatar(b, p, agent, deskIndex, building.online);
           figure.human.position.copy(at);
           this.model.add(figure.human);
-          this.figures.set(agent.id, { ...figure, home: at, board, agent, live: building.online, visit: priorVisits.get(agent.id) });
-          const tag = at.clone().add(new Vector3(0, 2.15, 0.2));
+          const labelHeight = 2.75 - (deskIndex % 3) * 0.26;
+          this.figures.set(agent.id, { ...figure, home: at, board, agent, live: building.online, visit: priorVisits.get(agent.id), labelHeight });
+          const tag = at.clone().add(new Vector3(0, labelHeight, 0.2));
           this.labels.set(officeKey(building.id, floor.id, agent.id), tag);
           this.agentLabels.set(agent.id, tag);
           this.agentPorts.set(agent.id, mail);
         });
         if (active && level === levels.length - 1) {
           const lizard = pet(b, p, 'iguana');
-          lizard.position.copy(origin).add(new Vector3(4.44, 0.78, 0.15));
+          lizard.position.copy(origin).add(new Vector3(4.44, showFloor ? 0.86 : 0.81, 0.15));
           lizard.rotation.y = Math.PI / 2;
           this.model.add(lizard);
         }
       });
       const top = 0.42 + (levels.length - 1) * LEVEL_H;
       tallest = Math.max(top, tallest);
-      this.labels.set(officeKey(building.id), base.clone().add(new Vector3(0, top + 2.84, -(levels.length - 1) * 0.9)));
+      this.labels.set(officeKey(building.id), base.clone().add(new Vector3(0, top + 3.34, -(levels.length - 1) * 0.9)));
     });
 
     // Helper relationships are local to the same visible floor, even if a remote helper was started elsewhere.
@@ -266,9 +275,12 @@ export class OfficeScene {
     this.frame.makeEmpty();
     for (const origin of origins) {
       this.frame.expandByPoint(new Vector3(origin.x - 7.8, 0, origin.z - 5.2 - (tallest / LEVEL_H) * 0.9));
-      this.frame.expandByPoint(new Vector3(origin.x + 8.5, tallest + 2.8, origin.z + 5.4));
+      this.frame.expandByPoint(new Vector3(origin.x + 8.5, tallest + (showFloor ? 2.8 : 3.9), origin.z + 5.4));
     }
-    if (!showFloor) this.frame.expandByPoint(new Vector3(0, 0, courtZ + 3));
+    if (!showFloor) {
+      this.frame.expandByPoint(new Vector3(-12.2, 0, courtZ + 2.7));
+      this.frame.expandByPoint(new Vector3(12.2, 0, courtZ + 2.7));
+    }
     this.frame.getCenter(this.center);
     for (const flight of activeFlights) this.flights.push({ ...flight, model: this.flightModel(flight.kind, this.flights) });
     this.drawActors(performance.now());
@@ -427,7 +439,7 @@ export class OfficeScene {
       const floorCat = !!this.selection?.floor;
       const angle = time * 0.42;
       this.cat.position.set((floorCat ? 1.5 : this.hub.x) + Math.cos(angle) * (floorCat ? 0.85 : 2.9),
-        floorCat ? 0.48 : 0.17, (floorCat ? 3.28 : this.hub.z) + Math.sin(angle) * (floorCat ? 0.7 : 1.95));
+        floorCat ? 0.48 : 0.17, (floorCat ? 3.34 : this.hub.z + 1.53) + Math.sin(angle) * (floorCat ? 0.61 : 0.43));
       this.cat.rotation.y = Math.atan2(Math.sin(angle), -Math.cos(angle));
     }
     for (const [id, figure] of this.figures) {
@@ -451,7 +463,7 @@ export class OfficeScene {
         }
       }
       marker.position.y = live && agent.state === 'needs-you' ? Math.sin(time * 3) * 0.13 : 0;
-      this.agentLabels.get(id)?.set(human.position.x, human.position.y + 2.15 + (home.x % 2) * 0.11, human.position.z + 0.2);
+      this.agentLabels.get(id)?.set(human.position.x, human.position.y + figure.labelHeight, human.position.z + 0.2);
     }
     for (let i = this.flights.length - 1; i >= 0; i--) {
       const flight = this.flights[i]!;

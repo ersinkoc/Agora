@@ -1,5 +1,6 @@
 import {
-  BoxGeometry, Color, CylinderGeometry, Group, InstancedMesh, Matrix4, MeshBasicMaterial, MeshStandardMaterial, Quaternion, Vector3,
+  BoxGeometry, BufferGeometry, Color, CylinderGeometry, DataTexture, DoubleSide, Float32BufferAttribute,
+  Group, InstancedMesh, LinearFilter, Matrix4, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, Quaternion, Vector3,
 } from 'three';
 import type { UiState } from '../model';
 import { taskColumns, type OfficeAgent, type OfficeFloor } from './model';
@@ -17,10 +18,20 @@ export function officePalette(element: HTMLElement) {
   const muted = color('text-muted');
   const accent = color('accent');
   const mint = color('agent-mint');
+  const teal = color('agent-teal');
+  const sky = color('agent-sky');
+  const violet = color('agent-violet');
+  const daylight = back.r * 0.2126 + back.g * 0.7152 + back.b * 0.0722 > 0.4;
   return {
-    back: back.clone().lerp(accent, 0.018), panel, slab, line, ink, muted, accent, mint,
+    back, panel, slab, line, ink, muted, accent, mint, daylight,
+    stone: slab.clone().lerp(muted, daylight ? 0.18 : 0.12),
+    shadow: daylight ? muted.clone().lerp(violet, 0.12) : back,
+    foliage: mint.clone().lerp(daylight ? teal : panel, daylight ? 0.34 : 0.15),
+    wood: muted.clone().lerp(color('agent-rose'), 0.22).lerp(slab, 0.45),
+    water: slab.clone().lerp(teal, daylight ? 0.55 : 0.42),
+    porcelain: panel.clone().lerp(ink, daylight ? 0 : 0.52),
+    houses: [teal, violet, sky].map((hue) => slab.clone().lerp(hue, daylight ? 0.55 : 0.23)),
     lane: slab.clone().lerp(accent, 0.15),
-    tile: [slab.clone().lerp(accent, 0.032), slab.clone().lerp(ink, 0.026)],
     suit: ['sky', 'rose', 'violet', 'teal', 'slate'].map((hue) => color(`agent-${hue}`)),
     states: {
       working: color('state-working'), 'needs-you': color('state-needs-you'),
@@ -29,10 +40,37 @@ export function officePalette(element: HTMLElement) {
   };
 }
 
-/** Per-scene geometry and two materials. Architecture is one instanced draw per material. */
+function contactTexture() {
+  const size = 32;
+  const pixels = new Uint8Array(size * size * 4).fill(255);
+  for (let i = 0; i < size * size; i++) {
+    const radius = Math.hypot((i % size + 0.5) / size - 0.5, (Math.floor(i / size) + 0.5) / size - 0.5);
+    pixels[i * 4 + 3] = 255 * Math.max(0, 1 - radius * 2) ** 2;
+  }
+  const map = new DataTexture(pixels, size, size);
+  map.minFilter = map.magFilter = LinearFilter;
+  map.needsUpdate = true;
+  return map;
+}
+
+function paperWing() {
+  // Nose, outside corner and fold; the second face closes the tapered underside.
+  return new BufferGeometry().setAttribute('position', new Float32BufferAttribute([
+    0, 0, -0.55, 0.41, 0.045, 0.265, 0.032, 0.127, 0.297,
+    0, 0, -0.55, 0.029, -0.084, 0.32, 0.032, 0.127, 0.297,
+  ], 3));
+}
+
+/** Static props share a handful of instance batches, including the baked contact shadows. */
 export class Blocks {
   private geometry = new BoxGeometry();
   private cylinder = new CylinderGeometry(0.5, 0.5, 1, 8).rotateX(Math.PI / 2);
+  private wing = paperWing();
+  private paper = new MeshBasicMaterial({ side: DoubleSide });
+  private round = new CylinderGeometry(0.5, 0.5, 1, 10);
+  private shadowGeometry = new PlaneGeometry().rotateX(-Math.PI / 2);
+  private shadowTexture = contactTexture();
+  private shadowMaterial = new MeshBasicMaterial({ map: this.shadowTexture, transparent: true, opacity: 0.72, depthWrite: false });
   private conduit = new CylinderGeometry(0.48, 0.48, 1, 8, 1, true);
   private glass = new MeshBasicMaterial({ transparent: true, opacity: 0.17, depthWrite: false });
   private solid = new MeshStandardMaterial({ roughness: 0.85 });
@@ -41,11 +79,21 @@ export class Blocks {
   private opaque: { transform: Matrix4; color: Color }[] = [];
   private glow: typeof this.opaque = [];
   private pipes: typeof this.opaque = [];
+  private rounds: typeof this.opaque = [];
+  private shadows: typeof this.opaque = [];
   private batches: InstancedMesh[] = [];
 
   add(x: number, y: number, z: number, w: number, h: number, d: number, color: Color, glow = false) {
     const transform = new Matrix4().makeScale(w, h, d).setPosition(x, y, z);
     (glow ? this.glow : this.opaque).push({ transform, color });
+  }
+
+  roundProp(x: number, y: number, z: number, w: number, h: number, d: number, color: Color) {
+    this.rounds.push({ transform: new Matrix4().makeScale(w, h, d).setPosition(x, y, z), color });
+  }
+
+  shade(x: number, y: number, z: number, w: number, d: number, color: Color) {
+    this.shadows.push({ transform: new Matrix4().makeScale(w, 1, d).setPosition(x, y, z), color });
   }
 
   addPipe(from: Vector3, to: Vector3, color: Color) {
@@ -58,7 +106,8 @@ export class Blocks {
 
   flush(group: Group) {
     for (const [parts, material, geometry] of [
-      [this.opaque, this.solid, this.geometry], [this.glow, this.light, this.geometry], [this.pipes, this.glass, this.conduit],
+      [this.opaque, this.solid, this.geometry], [this.glow, this.light, this.geometry], [this.rounds, this.solid, this.round],
+      [this.shadows, this.shadowMaterial, this.shadowGeometry], [this.pipes, this.glass, this.conduit],
     ] as const) {
       if (!parts.length) continue;
       const batch = new InstancedMesh(geometry, material, parts.length);
@@ -80,11 +129,26 @@ export class Blocks {
     return instance;
   }
 
+  foldedWing(color: Color, side: number) {
+    const wing = new InstancedMesh(this.wing, this.paper, 1);
+    // Flip in object space so the faces keep the same material on both folds.
+    wing.scale.x = side;
+    wing.setColorAt(0, color);
+    this.batches.push(wing);
+    return wing;
+  }
+
   dispose() {
     this.batches.forEach((batch) => batch.dispose());
     this.batches.length = 0;
     this.geometry.dispose();
     this.cylinder.dispose();
+    this.wing.dispose();
+    this.paper.dispose();
+    this.round.dispose();
+    this.shadowGeometry.dispose();
+    this.shadowTexture.dispose();
+    this.shadowMaterial.dispose();
     this.conduit.dispose();
     this.glass.dispose();
     this.solid.dispose();
@@ -96,124 +160,189 @@ export const FLOOR_W = 12.4;
 export const FLOOR_D = 10.1;
 export const LEVEL_H = 3.65;
 
-function plants(b: Blocks, p: Palette, x: number, y: number, z: number, scale = 1) {
-  b.add(x, y + 0.18 * scale, z, 0.68 * scale, 0.36 * scale, 0.68 * scale, p.line);
-  b.add(x, y + 0.55 * scale, z, 0.13 * scale, 0.77 * scale, 0.13 * scale, p.muted);
-  for (let i = 0; i < 3; i++) {
-    b.add(x + (i - 1) * 0.18 * scale, y + (1.07 + (i % 2) * 0.3) * scale, z, 0.55 * scale, 0.52 * scale, 0.49 * scale, p.mint.clone().lerp(p.panel, 0.22 + i * 0.13));
-  }
+export function plants(b: Blocks, p: Palette, x: number, y: number, z: number, scale = 1) {
+  const leaf = p.foliage;
+  b.shade(x + 0.15 * scale, y + 0.026, z + 0.13 * scale, 2.2 * scale, 1.8 * scale, p.shadow);
+  b.roundProp(x, y + 0.14 * scale, z, 0.61 * scale, 0.28 * scale, 0.61 * scale, p.stone);
+  b.roundProp(x, y + 0.28 * scale, z, 0.7 * scale, 0.09 * scale, 0.7 * scale, p.muted);
+  b.roundProp(x, y + 0.325 * scale, z, 0.59 * scale, 0.03 * scale, 0.59 * scale, p.line);
+  b.add(x, y + 0.58 * scale, z, 0.115 * scale, 0.65 * scale, 0.12 * scale, p.wood);
+  const crowns = [[0, 1.27, 0, 0.54], [-0.22, 1.03, 0.03, 0.53], [0.19, 1.15, 0.16, 0.51], [0.24, 0.94, -0.12, 0.43]] as const;
+  crowns.forEach(([dx, dy, dz, w], i) => {
+    b.roundProp(x + dx * scale, y + dy * scale, z + dz * scale,
+      w * scale, (0.32 + (i % 2) * 0.13) * scale, w * scale,
+      leaf.clone().lerp(i % 2 ? p.panel : p.porcelain, i % 2 ? 0.30 : 0.14));
+  });
 }
 
-function lamp(b: Blocks, p: Palette, x: number, z: number) {
-  b.add(x, 0.85, z, 0.1, 1.7, 0.1, p.muted);
-  b.add(x, 1.7, z, 0.38, 0.17, 0.38, p.ink, true);
-}
-
-export function plaza(b: Blocks, p: Palette, hubs: readonly Vector3[], size: number, center: Vector3) {
-  b.add(center.x, -0.5, center.z, size, 0.65, size, p.panel);
-  const step = size / 24;
-  for (let i = -11; i <= 11; i++) {
-    b.add(center.x + i * step, -0.165, center.z, 0.022, 0.015, size, p.line);
-    b.add(center.x, -0.16, center.z + i * step, size, 0.015, 0.022, p.line);
-  }
-  for (const hub of hubs) {
-    const z = hub.z;
-    b.add(hub.x, -0.07, z, 15.1, 0.2, 13.8, p.lane);
-    for (const x of [-7, 7]) {
-      plants(b, p, hub.x + x, 0.04, z + 4.9, 1.2);
-      lamp(b, p, hub.x + x, z + 1.8);
-    }
-    for (let i = -3; i <= 3; i++) b.add(hub.x + i * 0.66, 0.05, z + 6.35, 0.12, 0.025, 0.54, p.muted);
-  }
-}
-
-export function courtyard(b: Blocks, p: Palette, at: Vector3) {
-  const { x, z } = at;
-  b.add(x, 0.04, z, 7.6, 0.24, 5.2, p.lane);
-  b.add(x, 0.19, z, 3.8, 0.16, 2.8, p.accent);
-  b.add(x, 0.28, z, 3.56, 0.13, 2.56, p.back);
-  b.add(x, 0.74, z, 0.8, 0.8, 0.8, p.slab);
-  b.add(x, 1.24, z, 0.58, 0.23, 0.58, p.accent, true);
-  for (const side of [-1, 1]) {
-    const end = x + side * 3;
-    plants(b, p, end, 0.2, z - 1.7);
-    b.add(end, 0.43, z + 0.1, 0.95, 0.19, 1.8, p.muted);
-    b.add(end + side * 0.38, 0.73, z + 0.1, 0.19, 0.5, 1.8, p.line);
-  }
-}
-
-export function officeFloor(b: Blocks, p: Palette, origin: Vector3, floor: OfficeFloor | undefined, online: boolean, selected: boolean) {
+export function officeFloor(b: Blocks, p: Palette, origin: Vector3, floor: OfficeFloor | undefined, deskCount: number, online: boolean, selected: boolean, facade: Color) {
   const { x, y, z } = origin;
-  const main = online ? p.accent : p.states.idle;
+  const strip = online ? facade.clone().lerp(p.accent, 0.39) : p.states.idle;
   const block = (dx: number, dy: number, dz: number, w: number, h: number, d: number, color: Color, glow = false) =>
     b.add(x + dx, y + dy, z + dz, w, h, d, color, glow);
-  block(0, -0.22, 0, FLOOR_W, 0.44, FLOOR_D, p.line);
-  block(0, -0.014, 0, FLOOR_W - 0.16, 0.08, FLOOR_D - 0.16, p.slab);
-  block(0, -0.23, FLOOR_D / 2 + 0.01, FLOOR_W - 0.18, 0.09, 0.045, selected ? p.ink : main, online);
-  for (const corner of [-5.91, 5.91]) block(corner, -0.24, 5.04, 0.3, 0.46, 0.16, p.muted);
-  // Cutaway: the back and the sides keep the building silhouette while the desks remain in view.
-  block(0, 0.81, -4.95, 12.25, 1.62, 0.13, p.line);
-  block(0, 1.67, -4.95, 12.25, 0.11, 0.16, p.muted);
-  for (const side of [-1, 1]) {
-    block(side * 6.07, 0.47, 0, 0.14, 0.12, 9.84, p.muted);
-    for (const post of [-4.85, -2.35, 0.15, 2.65, 4.85]) block(side * 6.07, 0.22, post, 0.14, 0.49, 0.14, p.line);
-    block(side * 5.92, 0.7, -4.75, 0.33, 1.42, 0.35, main);
+  block(0, -0.245, 0, FLOOR_W, 0.49, FLOOR_D, p.line);
+  block(0, -0.045, 0, FLOOR_W + 0.08, 0.11, FLOOR_D + 0.07, facade);
+  block(0, 0.014, 0, FLOOR_W - 0.19, 0.045, FLOOR_D - 0.18, p.stone);
+  block(0, -0.196, 5.075, 12.35, 0.115, 0.061, p.stone);
+  block(0, -0.276, 5.099, 11.46, 0.035, 0.043, selected ? p.porcelain : strip, online);
+  for (const near of [-1, 1]) {
+    block(near * 5.95, -0.23, 5.10, 0.30, 0.53, 0.16, p.muted);
+    block(near * 6.09, 0.48, 0.25, 0.13, 0.1, 9.41, p.muted);
+    for (const post of [-4.25, -2.02, 0.34, 2.45, 4.85]) block(near * 6.09, 0.23, post, 0.115, 0.47, 0.113, facade);
+    block(near * 5.96, 1.10, -4.82, 0.35, 2.2, 0.39, facade);
   }
-  for (let i = -5; i <= 5; i++) {
-    block(i + 0.5, 1.16, -4.869, 0.81, 0.46, 0.04, p.lane);
-    block(i + 0.5, 0.96, -4.84, 0.72, 0.035, 0.04, main, online);
+
+  // The cutaway keeps a real facade at the back and low railings on the open sides.
+  block(0, 0.35, -4.94, 12.26, 0.70, 0.13, facade);
+  block(0, 1.37, -4.935, 12.25, 1.53, 0.14, p.back.clone().lerp(facade, 0.55));
+  block(0, 2.19, -4.895, 12.34, 0.12, 0.24, facade);
+  block(0, 2.113, -4.734, 11.78, 0.042, 0.028, p.porcelain, online);
+  for (let bay = -5; bay <= 5; bay++) {
+    const bx = bay * 1.07;
+    block(bx, 1.43, -4.852, 0.91, 1.19, 0.052, facade.clone().lerp(p.lane, 0.54));
+    block(bx, 1.05, -4.814, 0.86, 0.075, 0.042, strip, online);
+    block(bx + 0.477, 1.42, -4.786, 0.073, 1.47, 0.112, facade);
+    if (selected) block(bx, 1.65, -4.817, 0.84, 0.026, 0.028, p.stone);
   }
-  for (let i = -4; i <= 4; i++) {
-    for (let j = -4; j <= 4; j++) block(i * 1.29, 0.035, j * 1.04, 1.26, 0.025, 1.01, p.tile[(i + j + 10) % 2]!);
+
+  const timber = p.wood.clone().lerp(p.stone, 0.59);
+  const boards = [timber, timber.clone().lerp(p.slab, 0.22), timber.clone().lerp(p.wood, 0.16)];
+  for (let plank = 0; plank < 17; plank++) {
+    block(0, 0.052, (plank - 8) * 0.567, 12.02, 0.035, 0.543, boards[plank % boards.length]!);
+    if (!selected) continue;
+    for (const joint of [-3.24, 0.03, 3.27]) {
+      block(joint + (plank % 3 - 1) * 0.51, 0.070, (plank - 8) * 0.567, 0.027, 0.008, 0.54, timber.clone().lerp(p.line, 0.64));
+    }
   }
+  block(1.0, 0.075, 0.07, 0.90, 0.021, 8.29, facade.clone().lerp(p.slab, 0.72));
+  for (const edge of [0.58, 1.43]) block(edge, 0.091, 0.07, 0.026, 0.011, 8.18, p.porcelain.clone().lerp(p.stone, 0.66));
+  block(3.96, 0.085, 0.46, 3.75, 0.038, 3.53, facade);
+  block(3.96, 0.105, 0.46, 3.48, 0.02, 3.27, facade.clone().lerp(p.stone, 0.47));
+
+  // Kanban cards retain their real status and counts at every zoom.
   const taskColors = [p.muted, p.states.working, p.accent, p.states.finished];
-  block(3.42, 0.87, -4.61, 4.37, 1.65, 0.15, p.muted);
-  block(3.42, 0.96, -4.52, 4.24, 1.44, 0.055, p.panel);
+  block(3.42, 0.94, -4.51, 4.46, 1.7, 0.21, p.stone);
+  block(3.42, 0.99, -4.374, 4.29, 1.49, 0.07, p.panel);
+  block(3.42, 0.24, -4.313, 4.33, 0.10, 0.22, facade);
   taskColumns.forEach((status, i) => {
     const column = 1.86 + i * 1.03;
     const color = taskColors[i]!;
-    block(column, 1.52, -4.48, 0.88, 0.085, 0.032, color, true);
+    block(column, 1.62, -4.32, 0.88, 0.076, 0.031, color, true);
+    if (i > 0) block(column - 0.515, 0.88, -4.33, 0.034, 1.31, 0.031, p.line);
     const count = floor?.tasks.filter((task) => task.status === status).length ?? 0;
     for (let j = 0; j < Math.min(4, count); j++) {
-      block(column, 1.3 - j * 0.26, -4.475, 0.73, 0.17, 0.041, color);
-      block(column - 0.08, 1.32 - j * 0.26, -4.45, 0.44, 0.026, 0.013, p.panel);
+      const row = 1.37 - j * 0.245;
+      block(column, row, -4.317, 0.73, 0.175, 0.042, color);
+      block(column - 0.065, row + 0.033, -4.285, 0.43, 0.018, 0.018, p.panel);
+      if (selected) block(column - 0.18, row - 0.031, -4.283, 0.21, 0.017, 0.023, p.panel);
     }
   });
 
-  // A meeting table, a low bookcase, a plant and a sofa form the common area by the board.
-  block(3.95, 0.66, 0.4, 2.76, 0.13, 1.48, p.muted);
-  block(3.95, 0.35, 0.4, 0.24, 0.69, 0.24, p.line);
-  block(3.95, 0.75, 0.4, 0.48, 0.035, 0.28, p.accent);
+  // Furnish the lounge, meeting area and kitchenette even when the room has no agent.
+  b.shade(x + 4.06, y + 0.12, z + 0.58, 4.19, 3.45, p.shadow);
+  for (const dx of [3.2, 4.71]) block(dx, 0.39, 0.4, 0.21, 0.64, 0.95, p.line);
+  block(3.95, 0.715, 0.4, 2.73, 0.15, 1.52, p.wood);
+  block(3.95, 0.793, 0.4, 2.63, 0.027, 1.42, p.wood.clone().lerp(p.porcelain, 0.18));
   for (const side of [-1, 1]) {
     for (const chair of [3.3, 4.6]) {
-      block(chair, 0.43, 0.4 + side * 1.22, 0.59, 0.13, 0.6, p.lane);
-      block(chair, 0.68, 0.4 + side * 1.47, 0.59, 0.53, 0.11, p.lane);
-      block(chair, 0.22, 0.4 + side * 1.22, 0.16, 0.43, 0.16, p.line);
+      const cz = 0.4 + side * 1.22;
+      block(chair, 0.42, cz, 0.59, 0.18, 0.59, facade);
+      block(chair, 0.67, cz + side * 0.23, 0.57, 0.43, 0.13, facade);
+      block(chair, 0.21, cz, 0.15, 0.32, 0.15, p.muted);
+      block(chair, 0.115, cz, 0.52, 0.065, 0.11, p.line);
     }
   }
-  block(4.4, 0.25, 3.94, 2.58, 0.48, 0.97, p.lane);
-  block(4.4, 0.61, 4.32, 2.58, 0.57, 0.23, p.lane);
-  for (const dx of [3.26, 5.54]) block(dx, 0.49, 3.94, 0.27, 0.58, 0.97, p.lane);
-  block(-4.52, 0.57, -4.58, 2.07, 1.12, 0.45, p.line);
-  for (let i = 0; i < 7; i++) block(-5.4 + i * 0.25, 0.92, -4.31, 0.13, 0.42 - (i % 3) * 0.06, 0.28, p.suit[i % p.suit.length]!);
-  plants(b, p, x + 5.58, y + 0.05, z + 2.85, 0.8);
-  plants(b, p, x - 5.44, y + 0.05, z + 4.31, 0.63);
+  block(4.37, 0.227, 3.90, 2.67, 0.32, 0.95, facade);
+  block(4.37, 0.633, 4.24, 2.67, 0.57, 0.25, facade);
+  for (const dx of [3.14, 5.60]) block(dx, 0.474, 3.86, 0.24, 0.58, 0.99, facade);
+  for (const dx of [3.62, 4.37, 5.12]) block(dx, 0.438, 3.845, 0.7, 0.18, 0.76, facade.clone().lerp(p.porcelain, 0.24));
+  b.roundProp(x + 4.32, y + 0.35, z + 2.68, 0.95, 0.10, 0.75, p.wood);
+  b.roundProp(x + 4.32, y + 0.187, z + 2.68, 0.16, 0.23, 0.16, p.muted);
+
+  block(-3.66, 0.48, -4.36, 4.48, 0.88, 0.85, facade);
+  block(-3.66, 0.949, -4.35, 4.59, 0.11, 0.93, p.wood);
+  for (let i = 0; i < 5; i++) {
+    block(-5.43 + i * 0.89, 0.48, -3.917, 0.81, 0.73, 0.035, facade.clone().lerp(p.stone, 0.42));
+    block(-5.41 + i * 0.89, 0.72, -3.881, 0.25, 0.048, 0.04, p.porcelain);
+  }
+  block(-4.76, 1.23, -4.36, 0.56, 0.49, 0.47, p.back);
+  block(-4.76, 1.34, -4.113, 0.4, 0.14, 0.032, p.muted);
+  block(-2.51, 1.03, -4.24, 0.64, 0.068, 0.42, p.muted);
+  block(-2.52, 1.15, -4.45, 0.078, 0.23, 0.077, p.porcelain);
+  if (deskCount <= 6) {
+    // When the back row is unused, the alcove is furnished as a studio for planning.
+    block(-3.48, 0.079, -2.225, 4.41, 0.023, 1.54, facade.clone().lerp(p.slab, 0.52));
+    for (const dx of [-4.81, -2.18]) {
+      block(dx, 0.40, -2.45, 0.14, 0.64, 0.58, p.muted);
+      block(dx, 0.082, -2.45, 0.52, 0.081, 0.52, p.line);
+    }
+    block(-3.48, 0.758, -2.45, 3.04, 0.16, 0.86, p.wood);
+    block(-3.48, 0.846, -2.42, 1.42, 0.026, 0.58, p.porcelain);
+    for (const note of [-0.42, -0.14, 0.26, 0.49]) block(-3.48 + note, 0.869, -2.43 + (note % 0.21), 0.134, 0.025, 0.17, facade);
+    for (const dx of [-4.23, -2.73]) {
+      b.roundProp(x + dx, y + 0.469, z - 1.71, 0.54, 0.11, 0.54, facade);
+      b.roundProp(x + dx, y + 0.263, z - 1.71, 0.14, 0.38, 0.14, p.muted);
+    }
+  }
+  if (deskCount <= 3) {
+    // The vacant middle row becomes a place to read without changing anyone's desk location.
+    block(-3.9, 0.081, 0.23, 3.63, 0.021, 1.68, facade.clone().lerp(p.slab, 0.62));
+    for (const dx of [-5.0, -2.88]) {
+      block(dx, 0.343, 0.19, 0.78, 0.36, 0.81, facade);
+      block(dx, 0.615, -0.12, 0.83, 0.51, 0.22, facade);
+      block(dx, 0.555, 0.14, 0.56, 0.12, 0.57, facade.clone().lerp(p.porcelain, 0.25));
+    }
+    b.roundProp(x - 3.94, y + 0.35, z + 0.38, 0.65, 0.09, 0.65, p.wood);
+    b.roundProp(x - 3.94, y + 0.205, z + 0.38, 0.15, 0.29, 0.15, p.muted);
+    block(-3.93, 0.408, 0.39, 0.28, 0.045, 0.23, p.porcelain);
+  }
+  if (selected) {
+    for (const dx of [-5.37, -4.31, -3.94]) b.roundProp(x + dx, y + 1.10, z - 4.1, 0.17, 0.19, 0.17, p.porcelain);
+    block(-3.67, 1.577, -4.647, 2.31, 0.115, 0.47, p.wood);
+    for (let i = 0; i < 6; i++) block(-4.51 + i * 0.27, 1.78, -4.62, 0.16, 0.29, 0.19, p.houses[i % p.houses.length]!);
+    // A small habitat on the table gives the iguana a place to perch.
+    block(4.44, 0.826, 0.15, 1.04, 0.05, 0.76, p.foliage.clone().lerp(p.stone, 0.47));
+    block(4.65, 0.887, 0.27, 0.30, 0.09, 0.29, p.stone);
+  }
+  plants(b, p, x + 5.57, y + 0.09, z + 2.91, 0.83);
+  plants(b, p, x - 5.53, y + 0.08, z + 4.32, 0.72);
 }
 
-export function desk(b: Blocks, p: Palette, at: Vector3, agent: OfficeAgent, online: boolean) {
+export function desk(b: Blocks, p: Palette, at: Vector3, agent: OfficeAgent, online: boolean, detail: boolean) {
   const { x, y, z } = at;
   const status = online ? p.states[agent.state] : p.states.idle;
-  b.add(x, y + 0.69, z - 0.7, 1.72, 0.15, 0.87, p.muted);
-  for (const leg of [-0.71, 0.71]) b.add(x + leg, y + 0.34, z - 0.7, 0.11, 0.68, 0.73, p.line);
-  b.add(x - 0.14, y + 1.1, z - 0.97, 0.77, 0.49, 0.095, p.line);
-  b.add(x - 0.14, y + 1.11, z - 0.915, 0.69, 0.41, 0.03, p.back);
-  for (let i = 0; i < 3; i++) b.add(x - 0.23 + i * 0.07, y + 1.23 - i * 0.09, z - 0.894, 0.32 - i * 0.07, 0.025, 0.025, status, online);
-  b.add(x - 0.12, y + 0.78, z - 0.47, 0.57, 0.056, 0.22, p.line);
-  b.add(x + 0.61, y + 0.85, z - 0.62, 0.16, 0.18, 0.16, p.lane);
-  b.add(x, y + 0.42, z + 0.17, 0.59, 0.12, 0.6, p.lane);
-  b.add(x, y + 0.72, z + 0.41, 0.62, 0.56, 0.12, p.lane);
-  b.add(x, y + 0.21, z + 0.16, 0.18, 0.41, 0.18, p.line);
-  b.add(x, y + 0.055, z + 0.03, 1.64, 0.021, 0.93, status.clone().lerp(p.slab, 0.82));
+  b.shade(x + 0.13, y + 0.086, z - 0.06, 2.92, 3.59, p.shadow);
+  b.add(x, y + 0.075, z + 0.07, 1.72, 0.026, 1.43, status.clone().lerp(p.slab, 0.88));
+  b.add(x, y + 0.69, z - 0.72, 1.77, 0.14, 0.96, p.wood);
+  b.add(x, y + 0.767, z - 0.72, 1.71, 0.03, 0.90, p.wood.clone().lerp(p.porcelain, 0.19));
+  b.add(x + 0.61, y + 0.367, z - 0.71, 0.42, 0.67, 0.70, p.lane);
+  b.add(x + 0.61, y + 0.50, z - 0.333, 0.35, 0.04, 0.045, p.muted);
+  b.add(x - 0.70, y + 0.34, z - 0.72, 0.09, 0.68, 0.73, p.line);
+  b.add(x - 0.12, y + 0.81, z - 0.93, 0.36, 0.08, 0.27, p.line);
+  b.add(x - 0.12, y + 0.943, z - 0.99, 0.09, 0.243, 0.10, p.muted);
+  b.add(x - 0.12, y + 1.18, z - 1.045, 0.86, 0.54, 0.11, p.muted);
+  b.add(x - 0.12, y + 1.196, z - 0.978, 0.78, 0.446, 0.029, p.back);
+  for (let i = 0; i < 4; i++) {
+    b.add(x - 0.28 + i * 0.051, y + 1.332 - i * 0.083, z - 0.956, 0.31 + (i % 3) * 0.061, 0.022, 0.015,
+      i % 2 === 0 ? status : p.muted, online);
+  }
+  b.add(x - 0.12, y + 0.805, z - 0.50, 0.58, 0.047, 0.199, p.line);
+  b.add(x + 0.33, y + 0.815, z - 0.49, 0.12, 0.058, 0.16, p.porcelain);
+  b.roundProp(x + 0.64, y + 0.895, z - 0.63, 0.14, 0.19, 0.14, p.porcelain);
+  b.roundProp(x + 0.64, y + 0.995, z - 0.63, 0.12, 0.022, 0.12, p.wood);
+  b.add(x, y + 0.43, z + 0.16, 0.65, 0.15, 0.61, p.lane);
+  b.add(x, y + 0.70, z + 0.437, 0.67, 0.52, 0.135, p.lane);
+  b.add(x, y + 0.237, z + 0.16, 0.15, 0.39, 0.15, p.muted);
+  b.add(x, y + 0.086, z + 0.16, 0.58, 0.076, 0.13, p.line);
+  b.add(x, y + 0.088, z + 0.16, 0.13, 0.075, 0.59, p.line);
+  if (detail) {
+    for (let i = 0; i < 7; i++) {
+      b.add(x - 0.34 + i * 0.072, y + 0.834, z - 0.53, 0.046, 0.016, 0.045, p.muted);
+      b.add(x - 0.34 + i * 0.072, y + 0.834, z - 0.467, 0.046, 0.016, 0.045, p.muted);
+    }
+    b.add(x - 0.67, y + 0.842, z - 0.91, 0.19, 0.08, 0.26, p.houses[1]!);
+    b.add(x - 0.68, y + 0.897, z - 0.90, 0.17, 0.037, 0.23, p.porcelain);
+  }
 }
 
 export function avatar(b: Blocks, p: Palette, agent: OfficeAgent, index: number, online: boolean) {
@@ -231,6 +360,9 @@ export function avatar(b: Blocks, p: Palette, agent: OfficeAgent, index: number,
     [-0.13, 0.14, -0.047, 0.21, 0.11, 0.26, p.muted],
     [0.13, 0.14, -0.047, 0.21, 0.11, 0.26, p.muted],
     [0, 1.02, -0.226, 0.32, 0.12, 0.027, p.back],
+    [-0.078, 1.038, -0.246, 0.059, 0.043, 0.028, p.porcelain],
+    [0.078, 1.038, -0.246, 0.059, 0.043, 0.028, p.porcelain],
+    [0, 0.665, 0.166, 0.22, 0.23, 0.046, suit.clone().lerp(p.ink, 0.22)],
   ]));
   const icon = agent.state === 'needs-you' && online
     ? [[0, 1.76, 0, 0.085, 0.23, 0.085, status], [0, 1.56, 0, 0.084, 0.075, 0.084, status]] as const
@@ -259,14 +391,7 @@ export function pet(b: Blocks, p: Palette, type: 'cat' | 'iguana') {
 export function paper(b: Blocks, p: Palette, kind: 'message' | 'task'): Group {
   const plane = new Group();
   if (kind === 'message') {
-    // Two folded wings and a raised spine. The two sides shade differently as the plane banks.
-    for (const sign of [-1, 1]) {
-      const wing = b.figure([[sign * 0.15, 0, 0, 0.32, 0.036, 0.59, sign < 0 ? p.ink : p.accent]], true);
-      wing.rotation.y = sign * -0.32;
-      wing.rotation.z = sign * 0.45;
-      plane.add(wing);
-    }
-    plane.add(b.figure([[0, -0.035, 0.02, 0.087, 0.07, 0.7, p.ink]], true));
+    plane.add(b.foldedWing(p.porcelain, 1), b.foldedWing(p.porcelain.clone().lerp(p.accent, 0.38), -1));
   } else {
     plane.add(b.figure([[0, 0, 0, 0.53, 0.13, 0.71, p.accent], [0, 0.078, 0, 0.43, 0.042, 0.59, p.panel], [0, 0.104, 0, 0.28, 0.028, 0.046, p.ink]], true));
   }
@@ -282,8 +407,9 @@ export function tube(b: Blocks, p: Palette, from: Vector3, to: Vector3) {
   const dz = Math.abs(to.z - from.z);
   const length = dx + dy + dz;
   if (length < 0.03) return;
-  const rail = p.accent.clone().lerp(p.slab, 0.55);
+  const rail = p.accent.clone().lerp(p.porcelain, 0.33);
   b.addPipe(from, to, p.accent);
+  if (!dy) b.shade(x, y - 0.58, z, dx + 1.7, dz + 1.7, p.shadow);
   // Braces support the transparent conduit and leave the capsule visible along the run.
   for (const side of [-1, 1]) {
     const ox = dx ? 0 : side * 0.34;
@@ -291,7 +417,7 @@ export function tube(b: Blocks, p: Palette, from: Vector3, to: Vector3) {
     const oz = dx ? side * 0.34 : dy ? -0.27 : 0;
     b.add(x + ox, y + oy, z + oz, dx + 0.078, dy + 0.078, dz + 0.078, rail, true);
   }
-  const rings = Math.max(1, Math.ceil(length / 1.65));
+  const rings = Math.max(1, Math.ceil(length / 1.23));
   for (let i = 0; i <= rings; i++) {
     const t = i / rings;
     const at = new Vector3().lerpVectors(from, to, t);

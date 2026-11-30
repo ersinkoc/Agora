@@ -25,6 +25,9 @@
 }
 
 .office-canvas { display: block; outline-offset: -3px; }
+.office-viewport {
+  background: radial-gradient(ellipse at 48% 59%, color-mix(in srgb, var(--accent) 12%, var(--surface-1)), var(--surface-0) 78%);
+}
 .office-labels { z-index: 1; pointer-events: none; overflow: hidden; }
 
 .office-tag {

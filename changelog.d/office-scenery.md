@@ -1,0 +1,1 @@
+- Give the 3D Office distinct cutaway buildings, landscaped courtyards, detailed rooms and a central pneumatic sorting pavilion.

@@ -67,6 +67,9 @@ to the board. The approval marker comes from the same state as **Needs you**. Th
 are scenery. Offline machines stay in the directory. In dense scenes, use the directory to visit
 buildings, floors and desks beyond the ones displayed at first.
 
+The campus has cutaway buildings around a sorting pavilion and gardens. A building's roofline and
+materials help tell it apart from the others. Zoom into a floor to see its desk and room details.
+
 Motion can be paused and follows the system's reduced-motion preference. The directory, boards
 and recent messages also work with WebGL 2 unavailable.
 

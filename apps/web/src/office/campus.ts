@@ -1,0 +1,175 @@
+import type { Color, Vector3 } from 'three';
+import { FLOOR_D, FLOOR_W, LEVEL_H, plants, type Blocks, type Palette } from './scenery';
+
+export function houseStyle(p: Palette, identity: string, online: boolean) {
+  let index = 0;
+  for (const glyph of identity) index = (index * 31 + glyph.codePointAt(0)!) >>> 0;
+  const profile = index % p.houses.length;
+  return { profile, facade: online ? p.houses[profile]! : p.stone };
+}
+
+function lantern(b: Blocks, p: Palette, x: number, y: number, z: number, height = 1.65) {
+  b.roundProp(x, y + 0.09, z, 0.45, 0.18, 0.45, p.stone);
+  b.add(x, y + height / 2, z, 0.09, height, 0.09, p.muted);
+  b.add(x + 0.18, y + height, z, 0.45, 0.16, 0.32, p.stone);
+  b.add(x + 0.27, y + height - 0.085, z, 0.24, 0.045, 0.21, p.porcelain, true);
+}
+
+function bench(b: Blocks, p: Palette, x: number, y: number, z: number) {
+  for (const end of [-0.64, 0.64]) b.add(x + end, y + 0.17, z, 0.15, 0.34, 0.48, p.muted);
+  for (let i = 0; i < 3; i++) b.add(x, y + 0.34, z - 0.21 + 0.17 * i, 1.72, 0.085, 0.14, p.wood);
+  for (let i = 0; i < 2; i++) b.add(x, y + 0.53 + 0.15 * i, z - 0.24, 1.72, 0.11, 0.08, p.wood);
+  b.shade(x + 0.15, y + 0.015, z + 0.12, 3.1, 1.5, p.shadow);
+}
+
+export function plaza(b: Blocks, p: Palette, lots: readonly Vector3[], width: number, depth: number, centerZ: number, close: boolean) {
+  const trim = p.stone.clone().lerp(p.muted, 0.15);
+  b.add(0, -0.79, centerZ, width - 0.65, 0.36, depth - 0.65, p.line);
+  b.add(0, -0.54, centerZ, width, 0.27, depth, trim);
+  b.add(0, -0.30, centerZ, width - 0.27, 0.23, depth - 0.27, p.stone);
+  const stride = 2.1;
+  for (let x = stride / 2; x < width / 2 - 0.18; x += stride) {
+    for (const side of [-1, 1]) b.add(side * x, -0.181, centerZ, 0.037, 0.019, depth - 0.49, p.line);
+  }
+  for (let z = stride / 2; z < depth / 2 - 0.18; z += stride) {
+    for (const side of [-1, 1]) b.add(0, -0.181, centerZ + side * z, width - 0.49, 0.019, 0.037, p.line);
+  }
+  for (const lot of lots) {
+    const { x, z } = lot;
+    b.add(x, -0.104, z, 15.08, 0.18, 13.42, p.line);
+    b.add(x, -0.004, z, 14.89, 0.025, 13.21, p.stone.clone().lerp(p.lane, 0.62));
+    b.shade(x + 0.54, 0.014, z + 0.46, 16.3, 14, p.shadow);
+    b.add(x, 0.016, z + 5.84, 11.84, 0.023, 1.42, p.slab);
+    for (let i = -4; i <= 4; i++) b.add(x + i * 0.8, 0.035, z + 6.43, 0.47, 0.022, 0.095, p.porcelain);
+    for (const side of [-1, 1]) {
+      plants(b, p, x + side * 6.76, 0.032, z + 5.85, 1.45);
+      lantern(b, p, x + side * 6.76, 0.033, z + 2.45);
+      if (!close) {
+        b.add(x + side * 6.79, 0.06, z - 2.45, 0.92, 0.16, 3.2, p.stone);
+        for (let i = 0; i < 3; i++) plants(b, p, x + side * 6.79, 0.16, z - 3.47 + i * 0.96, 0.75);
+      }
+    }
+  }
+
+  if (width > 44 && !close) {
+    const front = Math.max(0, ...lots.map((lot) => lot.z));
+    for (const x of [-width * 0.34, width * 0.34]) {
+      if (lots.some((lot) => Math.abs(lot.x - x) < 11.1 && Math.abs(lot.z - front) < 8.6)) continue;
+      garden(b, p, x, front - 0.34);
+      // The reflecting pool stays inside its garden terrace.
+      b.roundProp(x, 0.19, front - 1.01, 2.75, 0.15, 1.81, p.stone);
+      b.roundProp(x, 0.273, front - 1.01, 2.44, 0.035, 1.51, p.water);
+      for (const gleam of [-0.38, 0.42]) b.add(x + gleam, 0.293, front - 1.18, 0.56, 0.012, 0.021, p.porcelain);
+    }
+  }
+}
+
+function garden(b: Blocks, p: Palette, x: number, z: number) {
+  const grass = p.foliage.clone().lerp(p.slab, 0.68);
+  b.add(x, -0.06, z, 6.3, 0.24, 4.65, p.line);
+  b.add(x, 0.088, z, 6.05, 0.089, 4.39, grass);
+  b.add(x, 0.145, z + 0.85, 5.8, 0.047, 1.04, p.stone);
+  for (const side of [-1, 1]) {
+    plants(b, p, x + side * 2.01, 0.14, z - 1.08, 1.62);
+    lantern(b, p, x + side * 2.62, 0.14, z + 1.35, 1.13);
+  }
+  bench(b, p, x, 0.17, z + 0.86);
+}
+
+export function courtyard(b: Blocks, p: Palette, hub: Vector3, post: Vector3) {
+  const { x, z } = hub;
+  for (const side of [-1, 1]) garden(b, p, x + side * 10.1, z - 0.92);
+  b.add(x, -0.048, z + 0.19, 9.2, 0.25, 5.8, p.line);
+  b.add(x, 0.095, z + 0.19, 8.86, 0.11, 5.46, p.stone);
+  for (const side of [-1, 1]) {
+    plants(b, p, x + side * 3.46, 0.16, z - 1.75, 1.25);
+    lantern(b, p, x + side * 3.8, 0.15, z + 1.31, 1.20);
+    bench(b, p, x + side * 2.29, 0.15, z + 1.77);
+  }
+  // The faceted roof and window bays make the central sorting pavilion legible across the campus.
+  b.roundProp(x, 0.245, z - 0.18, 4.35, 0.21, 3.1, p.stone);
+  b.roundProp(x, 0.95, z - 0.18, 3.16, 1.37, 2.21, p.houses[1]!);
+  for (const side of [-1, 1]) {
+    b.add(x + side * 1.54, 0.94, z - 0.12, 0.09, 1.1, 1.7, p.back);
+    for (let i = 0; i < 3; i++) b.add(x + side * 1.595, 0.65 + 0.24 * i, z - 0.16, 0.036, 0.035, 1.31, p.accent, true);
+  }
+  b.add(x, 0.951, z + 0.951, 2.52, 1.05, 0.071, p.back);
+  for (let bay = -1; bay <= 1; bay++) {
+    b.add(x + bay * 0.77, 0.95, z + 1.01, 0.64, 0.26, 0.045, p.accent, true);
+    b.add(x + bay * 0.77, 0.59, z + 1.01, 0.59, 0.08, 0.07, p.muted);
+  }
+  b.roundProp(x, 1.68, z - 0.18, 3.73, 0.28, 2.74, p.stone);
+  b.roundProp(x, 1.88, z - 0.18, 2.81, 0.19, 2.07, p.lane);
+  b.roundProp(x, 2.045, z - 0.18, 0.88, 0.17, 0.88, p.accent);
+  b.roundProp(x, 2.191, z - 0.18, 0.51, 0.22, 0.51, p.porcelain);
+  for (const side of [-1, 1]) {
+    b.add(x + side * 1.53, 0.88, z + 0.78, 0.17, 1.61, 0.17, p.stone);
+    b.add(x + side * 1.41, 1.671, z + 0.78, 0.28, 0.045, 0.45, p.porcelain, true);
+    b.add(x + side * 0.31, 2.008, z + 0.57, 0.11, 0.04, 0.54, p.houses[0]!);
+  }
+  b.add(x, 0.18, (post.z + z) / 2 - 0.15, 1.28, 0.15, z - post.z - 0.14, p.stone);
+  b.add(x, 0.365, z - 1.49, 1.07, 0.32, 0.75, p.lane);
+}
+
+export function buildingCore(b: Blocks, p: Palette, base: Vector3, levels: number, style: ReturnType<typeof houseStyle>, online: boolean, close: boolean) {
+  const { x, z } = base;
+  const { facade, profile } = style;
+  const top = 0.42 + (levels - 1) * LEVEL_H;
+  const rear = z - FLOOR_D / 2 - (levels - 1) * 0.9;
+  const liftX = x - FLOOR_W / 2 - 0.41;
+  const shell = facade.clone().lerp(p.stone, 0.36);
+  // A rear lift spine gives the open floor plates a visible load-bearing structure.
+  b.add(liftX, (top + 2.45) / 2, rear + 0.66, 1.19, top + 2.45, 1.59, shell);
+  b.add(liftX + 0.61, top / 2 + 1.1, rear + 0.67, 0.075, top + 1.8, 1.12, p.back);
+  b.add(liftX + 0.67, top / 2 + 1.1, rear + 0.67, 0.04, top + 1.54, 0.092, online ? p.accent : p.muted, online);
+  b.add(liftX, top + 2.48, rear + 0.66, 1.43, 0.22, 1.9, p.muted);
+  for (const dx of [4.70, 5.57]) {
+    b.add(x + dx, (top + 2.2) / 2, rear + 0.45, 0.29, top + 2.2, 0.32, shell);
+    b.add(x + dx, top + 2.21, rear + 0.45, 0.47, 0.112, 0.49, p.stone);
+  }
+  for (let level = 0; level < levels; level++) {
+    const y = 0.42 + level * LEVEL_H;
+    const floorRear = z - FLOOR_D / 2 - level * 0.9;
+    b.add(liftX, y - 0.21, (floorRear + rear) / 2 + 0.89, 1.18, 0.24, Math.max(1.0, floorRear - rear + 1.15), shell);
+    b.add(liftX + 0.42, y + 0.72, rear + 0.67, 0.46, 1.41, 0.86, p.muted);
+    b.add(liftX + 0.66, y + 1.51, rear + 0.67, 0.078, 0.08, 0.31, online ? p.accent : p.muted, online);
+    b.add(x + 5.14, y - 0.24, (floorRear + rear) / 2 + 0.49, 1.19, 0.28, floorRear - rear + 0.93, shell);
+  }
+  if (!close) {
+    b.add(x - 1.71, top + 2.48, rear + 0.23, 8.12, 0.32, 1.76, shell);
+    b.add(x - 1.71, top + 2.68, rear + 0.23, 8.43, 0.15, 1.98, p.stone);
+    if (profile === 0) {
+      // A planted roof terrace steps up behind the cutaway.
+      b.add(x - 2.34, top + 2.87, rear + 0.33, 5.10, 0.26, 1.43, p.stone);
+      for (const bx of [-4.29, -3.32, -2.33, -1.32, -0.36]) plants(b, p, x + bx, top + 2.98, rear + 0.32, 0.61);
+    } else if (profile === 1) {
+      // A compact utility roof uses staggered ventilators.
+      for (const xOffset of [-4.62, -3.42, -1.99]) {
+        b.add(x + xOffset, top + 2.95, rear + 0.23, 0.91, 0.39, 0.75, p.stone);
+        for (let i = 0; i < 3; i++) b.add(x + xOffset, top + 3.16, rear + 0.02 + i * 0.19, 0.69, 0.038, 0.056, p.muted);
+      }
+    } else {
+      // Two aerials give the smallest tower a recognisable roofline.
+      for (const bx of [-3.91, -2.42]) {
+        b.roundProp(x + bx, top + 2.89, rear + 0.30, 0.63, 0.23, 0.59, facade);
+        b.add(x + bx, top + 3.40, rear + 0.30, 0.13, 0.92, 0.13, p.muted);
+        b.add(x + bx, top + 3.72, rear + 0.30, 0.89, 0.094, 0.12, p.stone);
+        b.add(x + bx, top + 3.86, rear + 0.30, 0.13, 0.091, 0.13, p.porcelain, online);
+      }
+    }
+  }
+}
+
+export function postalStation(b: Blocks, p: Palette, mail: Vector3, floorZ: number, facade: Color, online: boolean) {
+  const x = mail.x;
+  const y = mail.y;
+  const z = mail.z;
+  const deckZ = (floorZ + z) / 2;
+  b.add(x - 0.78, y - 0.99, deckZ, 2.12, 0.22, z - floorZ + 0.95, facade);
+  b.add(x - 1.5, y - 0.85, deckZ, 0.07, 0.048, z - floorZ + 0.93, p.porcelain);
+  b.add(x - 0.31, y - 0.31, z + 0.19, 0.93, 1.01, 0.79, p.stone);
+  b.add(x - 0.31, y - 0.05, z + 0.595, 0.61, 0.15, 0.065, p.back);
+  b.add(x - 0.31, y - 0.056, z + 0.635, 0.48, 0.042, 0.035, online ? p.accent : p.muted, online);
+  b.roundProp(x, y, z, 0.98, 0.21, 0.98, facade);
+  b.roundProp(x, y, z, 0.69, 0.225, 0.69, p.back);
+}
