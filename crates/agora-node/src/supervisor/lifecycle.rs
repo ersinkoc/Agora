@@ -413,8 +413,17 @@ impl Supervisor {
                 });
                 entry.inside = inside;
                 entry.next_check = now;
+                // What the program's rules said ends with it, and the screen speaks again. Not as a fact of the node's own: no screen
+                // reading replaces one, so the next program run by hand in this terminal was never read (M8.7 on Linux).
                 if ended && !entry.state_reported {
-                    set_state(entry, AgentState::Unknown, Origin::Node, events);
+                    entry.gate.clear();
+                    if entry.agent.screen_starts_again() {
+                        events.push(SupervisorEvent::StateChanged {
+                            agent: entry.agent.id.clone(),
+                            state: AgentState::Unknown,
+                            reported: false,
+                        });
+                    }
                 }
             }
         }

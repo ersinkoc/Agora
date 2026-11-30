@@ -179,6 +179,13 @@ impl Agent {
     /// A new process now backs this agent (restart or resume): forget the old process's state and let
     /// screen detection speak again. The session id is kept. Returns true if the state changed.
     pub fn process_restarted(&mut self) -> bool {
+        self.screen_starts_again()
+    }
+
+    /// What was read so far no longer holds (a new process, or ADR-0094: the program run by hand in a Shell ended, and its rules
+    /// with it): the state is unknown and the screen speaks again, even after a state the node or the agent reported. Returns true
+    /// if the state changed.
+    pub fn screen_starts_again(&mut self) -> bool {
         let changed = self.state != AgentState::Unknown;
         self.state = AgentState::Unknown;
         self.state_source = StateSource::Screen;
@@ -250,6 +257,18 @@ mod tests {
         assert_eq!(a.state(), AgentState::Unknown);
         assert!(a.observe(AgentState::Working, StateSource::Screen));
         assert!(!a.process_restarted() || a.state() == AgentState::Unknown);
+    }
+
+    /// M8.7 on Linux: a node fact of `Unknown` (the old way a hand-run program's mark ended) shut the screen out for good; starting the
+    /// screen again lets the next program's rules be read, from an unchanged `Unknown` as well.
+    #[test]
+    fn the_screen_starting_again_is_read_even_after_a_reported_unknown() {
+        let mut a = agent();
+        a.observe(AgentState::Unknown, StateSource::Reported);
+        assert!(!a.observe(AgentState::Idle, StateSource::Screen));
+        assert!(!a.screen_starts_again(), "already unknown");
+        assert!(a.observe(AgentState::Idle, StateSource::Screen));
+        assert_eq!(a.state_source(), StateSource::Screen);
     }
 
     #[test]

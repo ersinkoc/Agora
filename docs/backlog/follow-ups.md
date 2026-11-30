@@ -87,6 +87,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `opencode-acp`'s ACP program, so the Shell is marked `opencode-acp`, but that kind has no screen rules, so its state stays unknown
   while it runs. Either give such kinds screen rules for their own TUI (opencode's) or say in agent-manifest.md that a kind matched
   only by its ACP program marks the Shell without a state (docs/reviews/2026-11-30-shell-detection-macos.md).
+- **WrongStack's provider screen reads as nothing** (M8.7 on Linux, 2026-11-30): a WrongStack 1.7.31 whose saved model is gone opens
+  "Select a provider" (`↑↓ scroll · Enter select · Esc clear · Ctrl+C quit`) and waits for a choice; no `wrongstack` rule matches it,
+  so the agent shows no state where "needs you" is right. Add a blocked rule for it, with a captured screen as a fixture
+  (docs/reviews/2026-11-30-shell-detection-linux.md).
 
 - **WrongStack agents have no mesh** (external, WrongStack 1.7.22, 2026-11-27): `wstack --mcp-config <file>` starts Agora's
   `agora mesh stdio` and completes `initialize` and `tools/list`, but WrongStack never adds the server's tools to its catalog

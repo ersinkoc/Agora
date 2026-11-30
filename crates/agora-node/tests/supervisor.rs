@@ -777,6 +777,15 @@ fn a_program_started_by_hand_in_a_plain_terminal_is_read_with_its_kinds_rules() 
             if *agent == id && kind.is_none())),
         "{after:?}"
     );
+    // The next program run by hand is read too (M8.7 on Linux: the mark's end left the state the node's own, which no screen reading
+    // replaced, so a second claude or codex in the same Shell never showed a state).
+    std::thread::sleep(Duration::from_millis(700));
+    type_line(&sup, &named);
+    let again = run_until(&mut sup, Duration::from_secs(20), |ev| {
+        states(ev).contains(&AgentState::Blocked)
+    });
+    assert_eq!(sup.runs_inside(&id).as_deref(), Some("fake"), "{again:?}");
+    assert!(states(&again).contains(&AgentState::Blocked), "{again:?}");
     sup.stop(&id).unwrap();
     let _ = std::fs::remove_dir_all(&e.dir);
 }
