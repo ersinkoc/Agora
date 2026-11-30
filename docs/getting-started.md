@@ -23,7 +23,7 @@ Three steps on one machine (Linux, macOS or Windows). The details are in ADR-006
    not add the hub's certificate authority to the device's trusted certificates, which would let it vouch for every site; `agora
    remote tailscale --serve` gives a certificate browsers trust, with no warning); over SSH, on Linux without a display, in CI or with `AGORA_NO_BROWSER`
    set it prints the address to open instead. On a machine that joined a hub elsewhere, `agora web` is `agora panel`: it opens the hub's
-   window through this machine's node and runs until Ctrl+C. `agora --ui web|tui|none` opens that once; add `--save` to make it what plain `agora` opens from now on.
+   window through this machine's node and runs until Ctrl+C; plain `agora` does the same there when its interface is the browser. `agora --ui web|tui|none` opens that once; add `--save` to make it what plain `agora` opens from now on.
 
 ## Open it from your phone, or run it on a server
 

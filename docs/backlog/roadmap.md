@@ -307,8 +307,8 @@ Items already in M2 and M3 are not repeated here.
   (**schema**)
 - [x] **M7.6 Prices and the panel** (ADR-0021, ADR-0056): periodic price-catalog fetch (off until `agora hub prices auto on`), owner
   overrides (`agora hub prices set|unset|show`), manifest `model_map`, `agora panel` and `agora web` opening the browser, an exclusive
-  bind of the panel port. Left: the desktop app's stored port, plain `agora` opening the panel on a node-only machine, ADR-0033's
-  declared-provider lookup
+  bind of the panel port. Left: the desktop app's stored port, ADR-0033's declared-provider lookup (plain `agora` opens the panel on a node-only machine:
+  done 2026-11-30)
 - [ ] **M7.7 ACP authenticate** (ADR-0092 steps 2 and 3, **human** to verify): the states in the window; the registry update job
 - [ ] **M7.8 Live update** (ADR-0019, ADR-0075; G4): the hub hands out signed node binaries after approval; stable and preview channels
   (M2.7 is the handoff)

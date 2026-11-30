@@ -9,7 +9,8 @@
 //! A browser is opened only on a machine with a screen, outside CI and unless `AGORA_NO_BROWSER` is set ([`may_open_browser`]);
 //! otherwise the address is printed. `agora web` needs no terminal for it (a desktop launcher or shortcut runs it with none); `agora
 //! panel`, which runs until Ctrl+C, does. On a machine that only joined a hub elsewhere, `agora web` runs the hub's panel (`agora panel`, ADR-0056 Amendment A),
-//! which holds the terminal while it runs and fails when the hub does not answer.
+//! and so does plain `agora` when its interface is the browser (M7.6); it holds the terminal while it runs and fails when the hub does
+//! not answer.
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
@@ -654,7 +655,19 @@ pub fn front_door(say: &Say, o: &Opts) -> ExitCode {
             say.out(key!("frontdoor-autostart-later"), &[]);
         }
     }
-    open(say, &h, &m, ui.unwrap_or(m.ui))
+    let ui = ui.unwrap_or(m.ui);
+    // M7.6: a machine that joined a hub elsewhere opens the hub's panel through its node, as `agora web` does there (ADR-0056
+    // Amendment A); it runs while the panel does.
+    if opens_hubs_panel(&m, ui) {
+        return crate::panelcmd::panel(say);
+    }
+    open(say, &h, &m, ui)
+}
+
+/// Whether the front door's window on this machine is the hub's panel: the browser is the interface and the machine runs a node and
+/// no hub (it joined one elsewhere, ADR-0065). The terminal client and `--ui none` say that Agora runs, as before.
+fn opens_hubs_panel(m: &Machine, ui: Ui) -> bool {
+    ui == Ui::Web && !m.has("hub") && m.has("node")
 }
 
 /// ADR-0062 item 4: "Bring agents back by themselves after a restart? [Y/n]". Enter or yes is yes (the default the maintainer chose),
@@ -2200,6 +2213,15 @@ mod tests {
 
         // A joined machine runs a node and no hub, and its settings read back.
         let joined = Machine::joined(&home);
+        // M7.6: with the browser as its interface, plain `agora` opens the hub's panel there; the terminal client or no interface
+        // does not, and a machine with a hub opens its own window.
+        assert!(opens_hubs_panel(&joined, Ui::Web));
+        assert!(!opens_hubs_panel(&joined, Ui::Tui) && !opens_hubs_panel(&joined, Ui::None));
+        let hub_here = Machine {
+            roles: vec!["hub".into(), "node".into()],
+            ..joined.clone()
+        };
+        assert!(!opens_hubs_panel(&hub_here, Ui::Web));
         assert_eq!(joined.roles, ["node"]);
         assert_eq!(Machine::parse(&joined.to_toml()), Some(joined));
 
