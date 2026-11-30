@@ -1,0 +1,13 @@
+{
+  "path": "x",
+  "action": "x",
+  "state": "x",
+  "reason": "x",
+  "removed": [
+    "x"
+  ],
+  "freedBytes": "1",
+  "needed": [
+    "x"
+  ]
+}

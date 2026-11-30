@@ -158,6 +158,10 @@ message CommandRequest {
     PersonalNoticesPage personal_notices_page = 140; // ADR-0130 Amendment B.
     ProjectGitHubGet project_github_get = 151; // ADR-0141, hub only.
     GitHubPollNow github_poll_now = 152; // ADR-0141, only the hub sends this.
+    // ADR-0064 decision 3 (the clean-up buttons, approved 2026-11-30): sent only to a node with the capability `workspaces.v1` (a hub
+    // refuses them for any other node). Both are signed by the person's device (docs/specs/protocol.md, "Workspace clean-up").
+    WorkspacesList workspaces_list = 141;
+    WorkspacesClean workspaces_clean = 142;
   }
 }
 
@@ -237,6 +241,9 @@ message CommandOk {
     TaskPickupSettings task_pickup_settings = 49; // ADR-0131.
     PersonalNoticesPageResult personal_notices_page = 50; // ADR-0130 Amendment B.
     ProjectGitHubResult project_github = 61; // ADR-0141.
+    // ADR-0064 decision 3.
+    WorkspacesListResult workspaces_list = 51;
+    WorkspacesCleanResult workspaces_clean = 52;
   }
 }
 
@@ -1318,4 +1325,61 @@ message TaskPickupEligibleSet {
   string project_id = 1;
   string task_id = 2;
   bool eligible = 3;
+}
+
+// ADR-0064 decision 3: the worktrees the node made for agents (its own record, never a folder it did not make), and what would
+// happen to each. Signed over `directory-action-v1` with the operation `workspaces` (docs/specs/protocol.md).
+message WorkspacesList {
+  DirectoryAuthorization authorization = 1;
+}
+message WorkspaceEntry {
+  string path = 1;
+  string branch = 2;
+  // `in-use`, `left-behind`, `waiting` or `cleanable` (the words `agora workspaces` prints).
+  string state = 3;
+  // For `left-behind`: `changes`, `submodules`, `unmerged`, `links-moved`, `moved`, `git-failed` or `ignored`.
+  string reason = 4;
+  // When the node first saw it free (0: in use or not known), and for `waiting` when its grace period ends.
+  uint64 free_since_ms = 5;
+  uint64 until_ms = 6;
+  uint64 size_bytes = 7;
+  // The size is a lower bound: counting stopped early.
+  bool size_truncated = 8;
+  // Its build output (the folders the node removes alone, ADR-0064 decision 4 and Amendment A), a part of `size_bytes`.
+  uint64 build_output_bytes = 9;
+  // For `ignored`: files git ignores that would be lost, at most 20.
+  repeated string needed = 10;
+}
+message WorkspacesListResult {
+  repeated WorkspaceEntry workspaces = 1;
+  // More workspaces exist than the node answers with (at most 500).
+  bool truncated = 2;
+}
+
+// ADR-0064 decisions 3 and 4: a person's clean-up. The node never forces and never removes what holds work (it is `kept`, with its
+// state and reason); it removes only workspaces it recorded. Signed over `workspaces-clean-v1` (docs/specs/protocol.md).
+message WorkspacesClean {
+  // Paths as `WorkspacesListResult` gave them; empty means every workspace that is `cleanable` now.
+  repeated string paths = 1;
+  // Only the build output goes; the workspaces stay.
+  bool build_output_only = 2;
+  // Nothing is removed; the outcomes say what would be.
+  bool dry_run = 3;
+  DirectoryAuthorization authorization = 4;
+}
+message WorkspaceCleanOutcome {
+  string path = 1;
+  // `removed`, `would-remove`, `build-output-removed`, `forgotten` (its folder was gone, only the record went) or `kept`.
+  string action = 2;
+  // For `kept`: its state and reason, as in `WorkspaceEntry`.
+  string state = 3;
+  string reason = 4;
+  // For `build-output-removed`: the names of the folders removed.
+  repeated string removed = 5;
+  uint64 freed_bytes = 6;
+  // For `kept` with the reason `ignored`: as in `WorkspaceEntry`.
+  repeated string needed = 7;
+}
+message WorkspacesCleanResult {
+  repeated WorkspaceCleanOutcome outcomes = 1;
 }

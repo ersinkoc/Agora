@@ -1,0 +1,14 @@
+{
+  "path": "x",
+  "branch": "x",
+  "state": "x",
+  "reason": "x",
+  "freeSinceMs": "1",
+  "untilMs": "1",
+  "sizeBytes": "1",
+  "sizeTruncated": true,
+  "buildOutputBytes": "1",
+  "needed": [
+    "x"
+  ]
+}
