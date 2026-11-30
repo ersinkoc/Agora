@@ -1055,7 +1055,8 @@ mod tests {
             Some("denied")
         );
         // The node's own ports stay refused even when the owner names one as privileged.
-        let dir = std::env::temp_dir().join(format!("agora-preview-own-{}", std::process::id()));
+        // Its own folder: the_nodes_own_ports_… runs beside it and removes its folder at the end.
+        let dir = std::env::temp_dir().join(format!("agora-preview-policy-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("panel-port"), "80").unwrap();
         let own = Previews::new(vec![PortSource::Port(dir.join("panel-port"))]);

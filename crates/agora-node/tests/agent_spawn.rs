@@ -1345,6 +1345,8 @@ fn a_helper_starts_with_the_settings_the_user_was_shown_and_signed() {
             "approval.signature_invalid"
         );
     }
+    // The parent writes its report on its own time; wait for it so a slow start is not counted as "nothing runs".
+    wait_until("parent report", || !probe_args(&e.root).is_empty());
     assert_eq!(probe_args(&e.root).len(), 1, "only the parent runs");
     // The decision over exactly what was shown starts the helper with exactly those arguments.
     e.resolve(&p, true, 0, false, v2(&signed, &p.detail))
@@ -1526,6 +1528,8 @@ fn a_helper_acts_without_asking_only_when_the_signed_decision_names_it() {
             "approval.signature_invalid"
         );
     }
+    // The parent writes its report on its own time; wait for it so a slow start is not counted as "nothing runs".
+    wait_until("parent report", || !probe_args(&e.root).is_empty());
     assert_eq!(probe_args(&e.root).len(), 1, "only the parent runs");
     // The decision over exactly what was shown starts the helper with the option; a grant signed with it is ignored.
     let sig = e.sign(&agora_node::approvals::start_signed_message_v3(
