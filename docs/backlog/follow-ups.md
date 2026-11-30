@@ -186,11 +186,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - `crates/agora-node/tests/skip_approval.rs:1265` `a_queued_prompt_waits_for_a_mode_reported_just_after_the_turn_ends` failed once on
   macOS CI (run 46304996382 on 2dcb1269, a docs-only commit); 27 others in the file passed. Not looked into yet.
 
-- Two in 1 full local `cargo test -p agora` run on blackview (2026-11-29, load average about 7; right after `npm run build` in
-  `apps/web`), each passing alone after: `tests/self_report.rs:103` (both hook-report tests: agent-1 did not reach the wanted state
-  within the 40 s wait) and `tests/plugin_kit.rs:167` `new_makes_a_plugin_that_packs_and_passes_and_never_overwrites` (a scaffold file
-  differed from `apps/web/plugins/starter`; the web build runs `tsc -p plugins` over that folder, so check whether it rewrites a starter
-  file the binary embeds).
+- `tests/self_report.rs:103` (both hook-report tests: agent-1 did not reach the wanted state within the 40 s wait), once in a full
+  local `cargo test -p agora` run on blackview (2026-11-29, load average about 7, right after `npm run build` in `apps/web`), passing
+  alone after. (The same run's `plugin_kit.rs` scaffold mismatch is not the web build: `tsc -p plugins` has `noEmit` and Vite does not
+  touch `plugins/`, so a starter file was edited in the shared checkout between the build and the test; never seen elsewhere.)
 
 - CI run 46218523033 on 2ad100e4 (a TUI-only commit), once: `agora-node` `tests/agent_spawn.rs`
   `a_helper_acts_without_asking_only_when_the_signed_decision_names_it` on Ubuntu (line 1450: `agent.not_found` where
