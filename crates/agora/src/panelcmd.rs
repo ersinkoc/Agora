@@ -414,14 +414,25 @@ mod tests {
         let ca = Ca::generate("hub CA").unwrap();
         let (hub, _) = fake_hub(&ca).await;
         let dir = enrolment("again", hub, &ca);
-        let p = start(&dir, 0).await.unwrap();
+        // A port no `:0` bind is given (below every system's ephemeral range), so another test cannot take it once it is freed.
+        let p = start(&dir, quiet_port()).await.unwrap();
         let port = p.port;
+        assert!(port < 32_768, "{port}");
         drop(p);
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
         let p = start(&dir, 0).await.unwrap();
         assert_eq!(p.port, port);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A free loopback port between 20000 and 30000: outside the ephemeral ranges of Linux (32768+), macOS and Windows (49152+).
+    fn quiet_port() -> u16 {
+        let start = 20_000 + (std::process::id() % 10_000) as u16;
+        (0..10_000u16)
+            .map(|i| 20_000 + (start - 20_000 + i) % 10_000)
+            .find(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok())
+            .expect("a free port between 20000 and 30000")
     }
 
     #[tokio::test]
