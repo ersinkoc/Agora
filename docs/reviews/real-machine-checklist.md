@@ -405,7 +405,7 @@ not built: nothing to check.
   continue its own session. Start it again instead." and, with `--again`, starts it again in its folder. (A plain `rm-acp` is also
   offered `resume`: any ACP agent that reported a session is; without `--load-session` it comes back without its conversation, as
   in RM-20.)
-- **Evidence so far:** [macOS 2026-11-30](2026-11-30-real-machine-macos.md): pass.
+- **Evidence so far:** [macOS 2026-11-30](2026-11-30-real-machine-macos.md): pass. [Linux 2026-11-30](2026-11-30-real-machine-linux.md): pass.
 
 ### RM-21 An agent starts helpers, with the user's signed approval
 - **OS:** Linux, macOS, Windows.
@@ -466,7 +466,7 @@ not built: nothing to check.
   agent replies `selected:allow_always`, and its row shows "Asks less" (`[asks less]` in the terminal client) until it ends or starts
   again. The fake agent asks again on every prompt, by design. With an agent that remembers the answer (needs a person), a later
   matching request goes ahead without a card.
-- **Evidence so far:** [macOS 2026-11-30](2026-11-30-real-machine-macos.md): pass (the fake-agent part).
+- **Evidence so far:** [macOS 2026-11-30](2026-11-30-real-machine-macos.md): pass (the fake-agent part). [Linux 2026-11-30](2026-11-30-real-machine-linux.md): pass (the fake-agent part).
 
 ### RM-25 Trusting your devices in one step
 - **OS:** Linux, macOS, Windows.
@@ -522,7 +522,7 @@ not built: nothing to check.
 - **See:** before the reload, Team chat shows `RM-63 hello` from the first Shell to `#rm` (on one machine the node delivers it
   without the `[#rm] ` prefix a shared project's copies get); after the reload, in the new tab and in the first tab once it has
   reconnected, the message is there at once, with no new message sent (a window gets at most the newest 50 messages and 256 KiB across every project it can see).
-- **Evidence so far:** [macOS 2026-11-30](2026-11-30-real-machine-macos.md): pass.
+- **Evidence so far:** [macOS 2026-11-30](2026-11-30-real-machine-macos.md): pass. [Linux 2026-11-30](2026-11-30-real-machine-linux.md): pass.
 
 ### RM-29 Shared project board (tasks, leases)
 - **OS:** Linux, macOS, Windows.
@@ -755,7 +755,7 @@ not built (the window says how many files are not shown): nothing to check.
   77 …`), so clicks reach the program, and in the window the cursor is a bar (the terminal client draws its own cursor and
   ignores the program's shape, `docs/ux/terminal-fidelity.md` item 4). 3: the wheel shows arrow keys (`^[[A` / `^[[B`, three a notch in
   the terminal client), not history recall and not mouse reports.
-- **Evidence so far:** [macOS 2026-11-30](2026-11-30-real-machine-macos.md): pass (the cursor shape in the window; the terminal client draws its own).
+- **Evidence so far:** [macOS 2026-11-30](2026-11-30-real-machine-macos.md): pass (the cursor shape in the window; the terminal client draws its own). [Linux 2026-11-30](2026-11-30-real-machine-linux.md): pass (the cursor shape in the window; the terminal client draws its own).
 
 ### RM-53 A shared terminal takes the smallest window's size
 - **OS:** Linux, macOS, Windows.
@@ -822,7 +822,7 @@ not built (the window says how many files are not shown): nothing to check.
 - **See:** in every theme amber appears only for "Needs you" (the card, its count) and the quota warning sign; the `rm-probe` agent
   carries a red lightning bolt named "Runs without asking" (its tooltip); the failed agent and Close agent's button are red;
   change counts, offline machines and versions are neutral tags; all text stays readable.
-- **Evidence so far:** [macOS 2026-11-30](2026-11-30-real-machine-macos.md): pass.
+- **Evidence so far:** [macOS 2026-11-30](2026-11-30-real-machine-macos.md): pass. [Linux 2026-11-30](2026-11-30-real-machine-linux.md): pass.
 
 ### RM-59 Terminal client (TUI)
 - **OS:** Linux, macOS, Windows (Windows Terminal).
