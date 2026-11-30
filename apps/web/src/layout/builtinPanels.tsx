@@ -61,7 +61,7 @@ const details = (tab: DetailsTab): PanelRender => ({ state, sources, actions }) 
 function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
   const { fleet, approvals, now, forgetError, resumeError, resuming } = ctx.state;
   const { loadDiff, loadHistory, filesOf, chatOf, helperGrants } = ctx.sources;
-  const { answers: banners, resolve: onResolve, openTool, openAgent: onOpen, history, review, browse, showChanges, dismiss, forget, resume, start: onStart, sendPrompt, chooseOption, revokeGrant } = ctx.actions;
+  const { answers: banners, resolve: onResolve, openTool, openAgent: onOpen, history, review, browse, showChanges, dismiss, forget, resume, start: onStart, sendPrompt, chooseOption, revokeGrant, removeWorkspaceOf } = ctx.actions;
   const { terminal } = ctx;
 
   // What a chat agent waits on, pinned above its composer (a terminal agent's requests are a bar under its header).
@@ -117,6 +117,7 @@ function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
         onReview={loadDiff ? () => review(a.id) : undefined} onHistory={loadHistory && a.git !== false ? () => history(a.id) : undefined} onFiles={filesOf ? () => browse(a.id) : undefined}
         onStart={onStart ? () => onStart() : undefined} onDismiss={() => dismiss([a.id])}
         onForget={forget ? () => forget([a.id]) : undefined} forgetError={forgetError}
+        onRemoveWorkspace={removeWorkspaceOf?.(a)}
         onResume={resume && a.interrupted ? (action) => resume(a, action) : undefined} resuming={resuming === a.id}
         resumeError={resumeError?.id === a.id ? resumeError.code : undefined} /> : <>
         {a.terminal !== false && <LiveSummary agent={a} now={now} onChanges={() => showChanges()} />}

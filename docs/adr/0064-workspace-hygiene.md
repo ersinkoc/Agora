@@ -86,7 +86,7 @@ Not built:
   project-limited device is refused. Removing a workspace that holds work is not part of it. The hub sends them only to a node
   that offers `workspaces.v1` and publishes it to windows. The web window has **Clean up workspaces** in a machine's More menu
   (docs/ux/main-window.md): what can go, what stays and why, the space freed, **Clean build output**, and a removal of exactly the
-  paths ticked. Not yet: "Remove workspace" on a closed agent, and the terminal client.
+  paths ticked; a closed agent's **Remove workspace…** opens it for that agent's workspace alone. Not yet: the terminal client.
 - ~~**Needs a manifest-format change:** `[workspace] clean = [...]` (decision 4)~~: built as a node policy line instead (Amendment A).
 - Decision 1's cost hint in the start window ("needs about N MB of disk"); decision 6's clean-up runs after a refusal rather than
   before it (the start is refused at once, the pass is woken, and a retry may pass); build output of selected folders (open question:

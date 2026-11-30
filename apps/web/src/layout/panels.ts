@@ -147,6 +147,8 @@ export interface PanelActions {
   readonly showChanges: () => void;
   readonly dismiss: (agentIds: string[]) => void;
   readonly forget?: (agentIds: string[]) => void;
+  /** ADR-0064 decision 3: for a closed agent whose workspace the machine may remove, what opens Remove workspace; undefined otherwise. */
+  readonly removeWorkspaceOf?: (agent: AgentTileModel) => (() => void) | undefined;
   readonly resume?: (agent: AgentTileModel, action: ResumeAction) => void;
   readonly start?: (machine?: string) => void;
   readonly newTerminal?: () => void;

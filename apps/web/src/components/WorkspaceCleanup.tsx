@@ -2,7 +2,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { bytesLabel } from '../net/view';
-import { buildOutputOnly, keptKey, removable, workspacesErrorKey, type Workspace, type WorkspaceOutcome } from '../net/workspaces';
+import { agentWorkspace, buildOutputOnly, keptKey, removable, workspacesErrorKey, type AgentWorkspace, type Workspace, type WorkspaceOutcome } from '../net/workspaces';
 import { Icon } from './Icon';
 import { Button } from './kit';
 import { isolated } from './pairChoice';
@@ -20,12 +20,15 @@ const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?
 // would be lost) and what stays and why; the person picks among the first, and the window sends exactly those paths. Build output can
 // go on its own, from any workspace not in use. A destructive dialog (ADR-0102): the safe answer first and focused, the removal in red,
 // named with how much it frees.
-export function WorkspaceCleanup({ machine, actions, onClose, initial }: {
+export function WorkspaceCleanup({ machine, actions, onClose, initial, only }: {
   machine: { id: string; name: string };
   actions: WorkspaceActions;
   onClose: () => void;
   /** The gallery: a listing to show at once, without asking a machine. */
   initial?: Workspace[];
+  /** A closed agent's Remove workspace: only that agent's own workspace (its branch and folder; the machine's listing decides whether
+   * it made one). */
+  only?: AgentWorkspace;
 }) {
   const [list, setList] = useState<Workspace[] | undefined>(initial);
   const [chosen, setChosen] = useState<Set<string>>(() => new Set((initial ?? []).filter(removable).map((w) => w.path)));
@@ -36,12 +39,13 @@ export function WorkspaceCleanup({ machine, actions, onClose, initial }: {
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
     if (initial) return;
-    actions.list(machine.id).then((l) => {
+    actions.list(machine.id).then((all) => {
       if (!mounted.current) return;
+      const l = only === undefined ? all : agentWorkspace(all, only);
       setList(l);
       setChosen(new Set(l.filter(removable).map((w) => w.path)));
     }, (e: { code?: string }) => { if (mounted.current) setFailure(workspacesErrorKey(e?.code)); });
-  }, [actions, machine.id, initial]);
+  }, [actions, machine.id, initial, only?.branch, only?.folder]);
   const goes = (list ?? []).filter(removable);
   const stays = (list ?? []).filter((w) => !removable(w));
   const picked = goes.filter((w) => chosen.has(w.path));
@@ -100,7 +104,7 @@ export function WorkspaceCleanup({ machine, actions, onClose, initial }: {
           ) : !list ? (
             !failure && <p className="muted m-0 text-sm">{t('workspaces-loading', { name: isolated(machine.name) })}</p>
           ) : list.length === 0 ? (
-            <p className="m-0 text-sm">{t('workspaces-none', { name: isolated(machine.name) })}</p>
+            <p className="m-0 text-sm">{only === undefined ? t('workspaces-none', { name: isolated(machine.name) }) : t('workspaces-not-made')}</p>
           ) : (
             <>
               {goes.length > 0 && <section className="grid gap-2" aria-label={t('workspaces-can-go', { count: goes.length })}>

@@ -61,6 +61,21 @@ export function outcomesOf(r: agora.v1.IWorkspacesCleanResult | null | undefined
   }));
 }
 
+/** What identifies a closed agent's own workspace in its machine's listing: the folder and branch as the machine reported them. */
+export interface AgentWorkspace { branch: string; folder: string }
+
+/**
+ * A closed agent's own workspace among a machine's listing: the one whose path is exactly its folder and whose branch is exactly its
+ * branch, as the machine reported them (no display form, no folder-name guess: two repositories may each have a worktree with the same
+ * branch and folder name, and the agent's own may be gone). Anything but exactly one match is none, so the dialog offers nothing rather
+ * than another agent's workspace. The machine's listing alone says whether the path is one it may remove.
+ */
+export function agentWorkspace(list: readonly Workspace[], agent: AgentWorkspace): Workspace[] {
+  if (!agent.branch || !agent.folder) return [];
+  const exact = list.filter((w) => w.path === agent.folder && w.branch === agent.branch);
+  return exact.length === 1 ? exact : [];
+}
+
 /** Can go at the person's word: nothing would be lost (the grace period is the machine's own pass, not a person's). */
 export const removable = (w: Workspace): boolean => w.state === 'cleanable' || w.state === 'waiting';
 /** Holds build output that may go on its own, and is not in use. */

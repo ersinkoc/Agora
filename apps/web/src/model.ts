@@ -49,6 +49,9 @@ export interface AgentTileModel {
   git?: boolean;
   project?: string; // the project's folder name, to group agents by project
   workspaceRef?: { node: string; id: string; directory?: boolean }; // where to ask the node about this workspace (`git.diff`)
+  // ADR-0064 decision 3: the folder and branch exactly as the machine reported them (never a display form), to find this agent's own
+  // workspace in the machine's clean-up listing by exact match.
+  worktree?: { path: string; branch: string };
   filesChanged?: number; // files with uncommitted changes in the agent's workspace
   closed?: boolean; // its process is gone; the list keeps it until the user clears it
   exitCode?: number;

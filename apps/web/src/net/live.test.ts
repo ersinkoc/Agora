@@ -60,6 +60,16 @@ describe('view', () => {
     expect(t.find((x) => x.id === 'n/b')?.workspace).toBe('shop (login-fix)');
   });
 
+  it('keeps the worktree\'s folder and branch exactly as the machine said them, beside the display name (ADR-0064 decision 3)', () => {
+    const v = emptyView();
+    applyEvent(v, 1, ev('n', 1, { checkoutDiscovered: { checkoutId: 'c', nodeId: 'n', projectId: 'p', path: '/home/me/shop' } }));
+    applyEvent(v, 2, ev('n', 2, { worktreeCreated: { worktreeId: 'w', checkoutId: 'c', path: '/home/me/.agora/worktrees/shell-1a2', branch: 'agent/shell-1a2' } }));
+    applyEvent(v, 3, ev('n', 3, { agentStarted: { agentId: 'a', nodeId: 'n', worktreeId: 'w', kind: 'shell' } }));
+    const a = tiles(v).find((x) => x.id === 'n/a');
+    expect(a?.workspace).toBe('shop');
+    expect(a?.worktree).toEqual({ path: '/home/me/.agora/worktrees/shell-1a2', branch: 'agent/shell-1a2' });
+  });
+
   it('lists recent messages, newest first, and marks the ones that cross machines', () => {
     const v = emptyView();
     applyEvent(v, 1, ev('a', 1, { agentStarted: { agentId: 'x', nodeId: 'a', worktreeId: 'w', kind: 'claude' } }));

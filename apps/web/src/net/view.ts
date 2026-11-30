@@ -828,6 +828,7 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       since: a.sinceMs || undefined,
       tokens: a.tokens,
       reportedBy: a.reported ? 'agent' : 'screen',
+      ...((selected?.path || wt?.path) ? { worktree: { path: selected?.path || wt?.path || '', branch } } : {}),
       workspaceRef: selected && workspaceId ? { node: a.nodeId, id: workspaceId.slice(workspaceId.indexOf('/') + 1), directory: true } : wt ? { node: a.nodeId, id: a.worktreeId.slice(a.worktreeId.indexOf('/') + 1) } : undefined,
       project: project ? visible(project) : undefined,
       terminal: v.withTerminal.has(id),

@@ -224,7 +224,7 @@ checkpoint and retention decision.
   - [x] free space and sizes in the node report, "Needs you" when low (ADR-0136, with CPU and memory; Linux reader first)
   - [x] more build output named by the owner (`workspaces.build_output` in the node policy, ADR-0064 Amendment A)
   - [ ] the clean-up buttons in the windows (**schema**, approved 2026-11-30): the commands, node and hub done; the web window's
-    **Clean up workspaces** done (t-325); left: "Remove workspace" on a closed agent and the terminal client
+    **Clean up workspaces** and a closed agent's **Remove workspace…** done (t-325); left: the terminal client
 - [ ] **M3.8 Direct client ↔ node terminal path** (ADR-0023): measured against the relay first; built only if the budget needs it
 - [ ] **M3.9 Any machine can be the hub** (ADR-0086, staged)
   - [ ] export and import; the signed hub record (**schema**); manual takeover with partition tests; continuous replication with a drill; automatic takeover (3+ machines)

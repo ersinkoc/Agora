@@ -1,4 +1,6 @@
 import type { ActionResult } from '../net/refusal';
+import { canCleanWorkspaces } from '../net/workspaces';
+import { WorkspaceCleanup, type WorkspaceActions } from './WorkspaceCleanup';
 import { asksUnderHeader } from '../net/chatView';
 import { Arrangement, requestShown, useAnswerGuard, type AnswerResult } from './useAnswerGuard';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
@@ -67,7 +69,7 @@ const isNarrow = () => typeof window !== 'undefined' && !!window.matchMedia?.(NA
 
 // The one window, laid out like an editor: the agents on the left as a tree, the terminals you are watching as tabs in the
 // middle (or side by side), details on the right, and a status bar. Everything is derived from props.
-export function Console({ agents, machines, usage, projects = [], approvals, messages, boards = [], locations, terminalFor, chatOf, sendPrompt, chooseOption, loadDiff, loadHistory, filesOf, onOpen, onStart, onNewTerminal, onCommand, onForget, onResume, start, onResolve, helperGrants, revokeGrant, notice, link, onLock, onRetry, pairing, guest, watching, previews }: {
+export function Console({ agents, machines, usage, projects = [], approvals, messages, boards = [], locations, terminalFor, chatOf, sendPrompt, chooseOption, loadDiff, loadHistory, filesOf, onOpen, onStart, onNewTerminal, onCommand, onForget, onResume, start, onResolve, helperGrants, revokeGrant, notice, link, onLock, onRetry, pairing, guest, watching, previews, workspaces }: {
   agents: readonly AgentTileModel[];
   machines: readonly MachineModel[];
   usage?: UsageSummary;
@@ -112,6 +114,8 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   watching?: boolean;
   // ADR-0088: the previews this window may show, and its paths to open, close and enter one.
   previews?: { state: PreviewState; actions: PreviewActions };
+  /** ADR-0064 decision 3: the owner's workspace clean-up, for Remove workspace on a closed agent. */
+  workspaces?: WorkspaceActions;
 }) {
   const cleared = useSyncExternalStore(subscribeDismissed, dismissedIds, dismissedIds);
   // What was cleared stays hidden only while the agent is closed: one that runs again (a new run under the same id) is back in the list.
@@ -350,14 +354,20 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   };
   // What the panes' panels may see and do (ADR-0068 rung 3, layout/panels.ts): read-only slices of this window's state, the reads the
   // window can make, and its own paths for every command (those the app installs as context included). The panels get nothing else.
+  const [removing, setRemoving] = useState<AgentTileModel>();
   const panelState: PanelState = Object.freeze({ fleet, machines, approvals, attention, changed, messages, boards, locations, usage, projects, now, link, notice, guest, watching, forgetError, resumeError, resuming, previews: previews?.state });
   const panelSources: PanelSources = Object.freeze({ chatOf, filesOf, loadDiff, loadHistory, helperGrants });
+  // A closed agent's Remove workspace: offered for a worktree Agora made (its `agent/` branch) on a machine that answers the clean-up.
+  const removeWorkspaceOf = workspaces ? (a: AgentTileModel) => {
+    const m = machines.find((x) => x.id === a.machineId);
+    return a.closed && a.worktree?.branch.startsWith('agent/') && m && canCleanWorkspaces(m) ? () => setRemoving(a) : undefined;
+  } : undefined;
   const panelActions: HostActions = Object.freeze({
     openAgent: onOpen, openFromHome: openFromFleet, openTool, review: setReviewing, history: setHistory, browse: setBrowsing,
     showNeeds: () => { setRailTab('needs'); setShowDetails(true); }, showChanges: () => { setRailTab('changes'); setShowDetails(true); },
     dismiss, forget: onForget ? removeClosed : undefined, resume, start: onStart, newTerminal: onNewTerminal ? () => onNewTerminal() : undefined, retry: onRetry,
     resolve: onResolve, sendPrompt, chooseOption, revokeGrant, answers: banners, pairing, closeAgent, chat: chatActions, give,
-    previews: previews?.actions,
+    previews: previews?.actions, removeWorkspaceOf,
   });
   const welcome = homeView(panelState, panelActions);
   // The panels: the built-ins, then the panels of the plugins this browser loaded and the person granted (ADR-0114; none in safe mode).
@@ -410,6 +420,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
       {start}
       {history && loadHistory && find(history) && <HistoryDialog agent={find(history) as AgentTileModel} load={loadHistory} onClose={() => setHistory(undefined)} />}
       {browsing && filesOf && find(browsing) && filesOf(find(browsing) as AgentTileModel) && <FilesDialog agent={find(browsing) as AgentTileModel} files={filesOf(find(browsing) as AgentTileModel) as WorkspaceFiles} load={loadDiff} onClose={() => setBrowsing(undefined)} />}
+      {removing && workspaces && <WorkspaceCleanup machine={{ id: removing.machineId ?? '', name: removing.machine }} actions={workspaces} only={{ branch: removing.worktree?.branch ?? '', folder: removing.worktree?.path ?? '' }} onClose={() => setRemoving(undefined)} />}
       {reviewing && loadDiff && find(reviewing) && <DiffDialog agent={find(reviewing) as AgentTileModel} load={loadDiff} read={filesOf?.(find(reviewing) as AgentTileModel)?.read} onClose={() => setReviewing(undefined)} />}
     </div>
     </Arrangement.Provider>

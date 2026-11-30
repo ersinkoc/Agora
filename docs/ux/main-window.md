@@ -112,7 +112,12 @@ agent works there, uncommitted changes, commits that exist nowhere else, files G
 destructive dialog (ADR-0102): **Keep them** first and focused, **Clean build output · frees n** for the build output of those that
 stay and are not in use, and **Remove n workspaces · frees n** in red, which sends exactly the paths ticked, signed. The machine
 removes nothing that holds work and nothing in use, whatever it is sent; the dialog then says how much was freed and lists what
-stayed. `agora workspaces clean` does the same on the machine itself.
+stayed. A closed agent whose folder is a worktree Agora made (its `agent/` branch) on such a machine has **Remove workspace…**, which
+opens the same dialog for that workspace alone (or says the machine did not make it). `agora workspaces clean` does the same on the
+machine itself.
+
+![Remove workspace on a closed agent](screens/closed-remove-workspace-dark.png)
+![Remove workspace on a closed agent, light](screens/closed-remove-workspace-light.png)
 
 ![Cleaning up a machine's workspaces](screens/machines-workspace-cleanup-dark.png)
 ![Cleaning up a machine's workspaces, light](screens/machines-workspace-cleanup-light.png)

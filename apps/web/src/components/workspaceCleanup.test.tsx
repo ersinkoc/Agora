@@ -5,8 +5,10 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
-import type { Workspace, WorkspaceOutcome } from '../net/workspaces';
+import { agentWorkspace, type Workspace, type WorkspaceOutcome } from '../net/workspaces';
 import { WorkspaceCleanup, type WorkspaceActions } from './WorkspaceCleanup';
+import { ClosedSummary } from './ClosedSummary';
+import type { AgentTileModel } from '../model';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -83,5 +85,66 @@ describe('the workspace clean-up', () => {
     expect(buttons[0]).toBe('Keep them');
     act(() => button(/^Keep them$/)!.click());
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('for a closed agent shows only its own workspace, or says the machine did not make one', async () => {
+    const clean = vi.fn(async (_n: string, paths: string[]): Promise<WorkspaceOutcome[]> =>
+      paths.map((path) => ({ path, action: 'removed', state: '', reason: '', removed: [], freedBytes: 1 })));
+    act(() => root.render(<WorkspaceCleanup machine={{ id: 'node-a', name: 'laptop' }} actions={{ list: async () => LISTING, clean }} only={{ branch: 'agent/claude-1', folder: '/w/claude-1' }} onClose={() => {}} />));
+    await settle();
+    expect(text()).toContain('Can go (1)');
+    expect(text()).not.toContain('codex-2');
+    act(() => button(/^Remove 1 workspace/)!.click());
+    await settle();
+    expect(clean).toHaveBeenCalledWith('node-a', ['/w/claude-1'], false);
+    act(() => root.render(<></>));
+    act(() => root.render(<WorkspaceCleanup machine={{ id: 'node-a', name: 'laptop' }} actions={{ list: async () => LISTING, clean }} only={{ branch: 'main', folder: '/w/elsewhere' }} onClose={() => {}} />));
+    await settle();
+    expect(text()).toContain('did not make this agent');
+    expect(button(/^Remove/)).toBeUndefined();
+  });
+
+  it('offers Remove workspace on a closed agent only when the window can do it', () => {
+    const agent = { id: 'a1', name: 'claude · teal', kind: 'claude', accent: 'var(--agent-teal)', machine: 'laptop', machineId: 'node-a', workspace: '/w/claude-1', state: 'finished', preview: '', closed: true, branch: 'agent/claude-1' } as unknown as AgentTileModel;
+    act(() => root.render(<ClosedSummary agent={agent} now={2} onDismiss={() => {}} />));
+    expect(button(/^Remove workspace/)).toBeUndefined();
+    const open = vi.fn();
+    act(() => root.render(<ClosedSummary agent={agent} now={2} onDismiss={() => {}} onRemoveWorkspace={open} />));
+    act(() => button(/^Remove workspace/)!.click());
+    expect(open).toHaveBeenCalled();
+  });
+
+  it('finds a closed agent\'s workspace only by its exact folder and branch (two repositories, one branch name)', () => {
+    const twoRepos: Workspace[] = [
+      ws('/home/dev/.agora/worktrees/claude-1a2', 'cleanable', { branch: 'agent/claude-1a2' }),
+      ws('/home/dev/other/.agora/worktrees/claude-1a2', 'cleanable', { branch: 'agent/claude-1a2' }),
+    ];
+    // The exact folder decides between the two.
+    expect(agentWorkspace(twoRepos, { branch: 'agent/claude-1a2', folder: '/home/dev/other/.agora/worktrees/claude-1a2' }).map((w) => w.path))
+      .toEqual(['/home/dev/other/.agora/worktrees/claude-1a2']);
+    // Not exactly its folder: nothing, even when only one path with that folder name and branch exists (the agent's own may be gone,
+    // and another repository's worktree has the same branch and name).
+    expect(agentWorkspace(twoRepos, { branch: 'agent/claude-1a2', folder: '/private/home/dev/.agora/worktrees/claude-1a2' })).toEqual([]);
+    const unrelated = [ws('/home/dev/other/.agora/worktrees/codex-2', 'cleanable', { branch: 'agent/codex-2' })];
+    expect(agentWorkspace(unrelated, { branch: 'agent/codex-2', folder: '/home/dev/.agora/worktrees/codex-2' })).toEqual([]);
+    // The right folder on another branch, a missing branch or folder: none.
+    expect(agentWorkspace(unrelated, { branch: 'agent/other', folder: '/home/dev/other/.agora/worktrees/codex-2' })).toEqual([]);
+    expect(agentWorkspace(unrelated, { branch: '', folder: '/home/dev/other/.agora/worktrees/codex-2' })).toEqual([]);
+    expect(agentWorkspace(unrelated, { branch: 'agent/codex-2', folder: '' })).toEqual([]);
+  });
+
+  it('in the dialog, the other repository\'s workspace on the same branch is never shown or sent', async () => {
+    const twoRepos: Workspace[] = [
+      ws('/r1/wt/claude-9', 'cleanable', { branch: 'agent/claude-9' }),
+      ws('/r2/wt/claude-9', 'cleanable', { branch: 'agent/claude-9' }),
+    ];
+    const clean = vi.fn(async (_n: string, paths: string[]): Promise<WorkspaceOutcome[]> =>
+      paths.map((path) => ({ path, action: 'removed', state: '', reason: '', removed: [], freedBytes: 1 })));
+    act(() => root.render(<WorkspaceCleanup machine={{ id: 'node-a', name: 'laptop' }} actions={{ list: async () => twoRepos, clean }} only={{ branch: 'agent/claude-9', folder: '/r2/wt/claude-9' }} onClose={() => {}} />));
+    await settle();
+    expect(text()).toContain('Can go (1)');
+    act(() => button(/^Remove 1 workspace/)!.click());
+    await settle();
+    expect(clean).toHaveBeenCalledWith('node-a', ['/r2/wt/claude-9'], false);
   });
 });

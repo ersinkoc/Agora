@@ -27,7 +27,7 @@ function useGaveUp(source: ChatSource | undefined): ChatLine | undefined {
   return line;
 }
 
-export function ClosedSummary({ agent, now, source, onReview, onHistory, onFiles, onDismiss, onForget, forgetError, onStart, onResume, resuming, resumeError }: {
+export function ClosedSummary({ agent, now, source, onReview, onHistory, onFiles, onDismiss, onForget, forgetError, onStart, onResume, resuming, resumeError, onRemoveWorkspace }: {
   agent: AgentTileModel;
   now: number;
   /** A chat agent's conversation: said once closed when the node gave up restarting it (#902). */
@@ -37,6 +37,8 @@ export function ClosedSummary({ agent, now, source, onReview, onHistory, onFiles
   onFiles?: () => void;
   onDismiss: () => void;
   onForget?: () => void;
+  /** ADR-0064 decision 3: the worktree the machine made for it can be removed (it opens the clean-up for that workspace alone). */
+  onRemoveWorkspace?: () => void;
   // Why the hub did not forget it (an error code), shown instead of hiding the agent.
   forgetError?: string;
   onStart?: () => void;
@@ -89,6 +91,7 @@ export function ClosedSummary({ agent, now, source, onReview, onHistory, onFiles
           <span className="flex-1" />
           <button type="button" className="button" onClick={onDismiss}>{t('closed-dismiss')}</button>
           {onForget && <button type="button" className="button" onClick={onForget}>{t('closed-forget')}</button>}
+          {onRemoveWorkspace && <button type="button" className="button" onClick={onRemoveWorkspace}><Icon name="trash" className="size-4" />{t('closed-remove-workspace')}</button>}
         </div>
         {forgetError && <p role="alert" className="m-0 text-danger">{t('closed-forget-failed', { reason: t(forgetReasonKey(forgetError)) })}</p>}
       </div>
