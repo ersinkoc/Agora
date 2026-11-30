@@ -152,7 +152,7 @@ ADR-0100 (Phase 3 item 1 below: the repaint carries the modes, and the history c
 
 Done in `crates/agora-tui/src/termio.rs` (pure, unit-tested), `app.rs` (the pane's pointer and focus), `input.rs` (the host terminal's
 mouse reports, now with button, Shift/Alt/Ctrl and motion), `preview.rs` (reads the modes), `pane.rs` (`link_at`) and
-`crates/agora/src/tuicmd.rs` (sends, opens, shows). No protocol or schema change.
+`crates/agora/src/tuicmd/` (sends, opens, shows). No protocol or schema change.
 
 - **Mouse modes** 9, 1000, 1002, 1003 with the encodings default (X10), UTF-8 (1005), SGR (1006) and urxvt (1015). The modes come from
   the program's own output: `ModeScanner` reads `CSI ? Pm h/l` (also `ESC c`, `CSI ! p`) across chunk boundaries, in the same
@@ -202,7 +202,7 @@ the two-click rule, title escape, cap and width, the waiting count's priority, t
 made a test fail every time.
 **Not** checked: a real vim, tmux or htop in a real terminal emulator, any host terminal's own handling of Shift+drag, Windows or macOS
 consoles, a real `xdg-open` or `rundll32` from the TUI (the Windows opener compiles for Windows, `cargo check --target x86_64-pc-windows-gnu`,
-but only Windows CI can run it); the glue in `tuicmd.rs` (sending the focus bytes, passing the pure rules the events, the box over the
+but only Windows CI can run it); the glue in `tuicmd/` (sending the focus bytes, passing the pure rules the events, the box over the
 pane, polling for a stop request, switching 1003 on and off) has no automated test.
 
 ## Phase 3: what the web client cannot fix
@@ -260,7 +260,7 @@ Items 1, 3 and 6 change the protocol or a recorded decision, so each needs an AD
    watches again; it holds the history with the screen until the size that follows, feeds both to its emulator once (the wheel reads
    that scrollback), and keeps only the screen as the one it feeds again when the screen's own size follows it (a later size only
    resizes the emulator, #977), clearing its screen first without moving it into the history (`crates/agora-tui/src/preview.rs`, `PaneFeed`). This is the agent's terminal panel; the full-screen terminal opened
-   from it (`crates/agora/src/tuicmd.rs`) still asks for none. Tested by D4 in `scripts/e2e-terminal-repaint.mjs` (after a reload the
+   from it (`crates/agora/src/tuicmd/`) still asks for none. Tested by D4 in `scripts/e2e-terminal-repaint.mjs` (after a reload the
    first line of a 300-line output is in the window's history; Chromium), `crates/agora-tui/tests/history_replay.rs` (a probe on a
    real pseudo-terminal: the pane's scrollback is the node's, stays the node's through a taller and a shorter terminal, and a repaint
    fed again at its own size never copies the screen into it) and web unit tests. Still not replayed: the main screen's history while

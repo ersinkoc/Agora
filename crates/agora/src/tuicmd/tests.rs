@@ -1,0 +1,3864 @@
+use super::*;
+
+/// The client's code as one text for the tests that read it: its files in their order before the split, `mod.rs` last (its
+/// `#[cfg(test)]` ends the code), with CRLF line ends (a Windows checkout) read as LF and the `pub(super)` the split added dropped.
+fn source() -> String {
+    [
+        include_str!("approvals.rs"),
+        include_str!("plain.rs"),
+        include_str!("start.rs"),
+        include_str!("keys.rs"),
+        include_str!("console.rs"),
+        include_str!("console_loop.rs"),
+        include_str!("draw.rs"),
+        include_str!("ask.rs"),
+        include_str!("commands.rs"),
+        include_str!("mod.rs"),
+    ]
+    .concat()
+    .replace("\r\n", "\n")
+    .replace("pub(super) ", "")
+}
+
+#[cfg(test)]
+mod typing_grant_tests {
+    use super::*;
+    use agora_tui::app::Key;
+    use agora_tui::client::Refused;
+
+    fn typing_refusal_now(
+        pending: &mut Option<TypingRefused>,
+        refused: &[Refused],
+        taken: &[(String, String, u64)],
+        active: Option<&str>,
+    ) -> Notice {
+        typing_refusal(pending, refused, &taken_map(taken), active, None)
+    }
+
+    fn taken_map(taken: &[(String, String, u64)]) -> Taken {
+        let mut map = Taken::new();
+        for (n, t, r) in taken {
+            let newest = map.entry((n.clone(), t.clone())).or_insert(*r);
+            *newest = (*newest).max(*r);
+        }
+        map
+    }
+
+    #[test]
+    fn a_refusal_of_typing_sent_before_it_was_allowed_is_old_news() {
+        // Codex review of #796: typing refused late, after the grant key allowed it, must not bring the notice back.
+        let front = Some("laptop/a1");
+        let allowed = ("laptop/a1".to_string(), 7);
+        let mut pending = None;
+        assert_eq!(
+            typing_refusal(
+                &mut pending,
+                &[refused("laptop", "a1", 7)],
+                &Taken::new(),
+                front,
+                Some(&allowed)
+            ),
+            Notice::Same
+        );
+        assert_eq!(pending, None);
+        // Control: typing sent after it was allowed and refused again (the grant ended) is a new refusal.
+        assert_eq!(
+            typing_refusal(
+                &mut pending,
+                &[refused("laptop", "a1", 8)],
+                &Taken::new(),
+                front,
+                Some(&allowed)
+            ),
+            Notice::Show
+        );
+        // Another agent's watermark changes nothing here.
+        let other = ("laptop/a2".to_string(), 99);
+        let mut pending = None;
+        assert_eq!(
+            typing_refusal(
+                &mut pending,
+                &[refused("laptop", "a1", 3)],
+                &Taken::new(),
+                front,
+                Some(&other)
+            ),
+            Notice::Show
+        );
+    }
+
+    #[test]
+    fn the_grant_key_signs_typing_only() {
+        assert_eq!(TYPING_INPUT, ["terminal.input"]);
+    }
+
+    /// #810: each place that asks signs the least its action needs, and the question names exactly that and the agent.
+    /// A stop grant does not authorize typing (and the other way round).
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn every_place_that_asks_signs_the_command_it_names() {
+        for (site, want) in [
+            (Site::AttachTyping, "terminal.input"),
+            (Site::GrantKey, "terminal.input"),
+            (Site::SplitPrompt, "agent.prompt"),
+            (Site::ChatPrompt, "agent.prompt"),
+            (Site::SplitStop, "agent.stop"),
+            (Site::ConsoleStop, "agent.stop"),
+            (Site::BoardGive, "task.dispatch"),
+        ] {
+            assert_eq!(site.commands(), [want], "{site:?}");
+        }
+        // Every call goes through the table: no place names a set of its own.
+        // A Windows checkout may turn line ends into CRLF; the searches below use LF.
+        let src = source();
+        let code = &src[..src.find("#[cfg(test)]").unwrap()];
+        assert_eq!(code.matches(".commands()").count(), 7);
+    }
+
+    /// ADR-0110: a prompt or an answer the agent did not take is said with its next step, in both languages; any other code keeps the
+    /// general sentence. The codes' own sentences in `errors.ftl` choose their words by `call` and `stage`.
+    #[test]
+    fn a_prompt_or_answer_the_agent_did_not_take_says_what_to_do() {
+        for (say, wait, answer_again, again) in [
+            (
+                Say(agora_i18n::Catalog::english()),
+                "send it again only if nothing happens",
+                "answer again",
+                "Start the agent again",
+            ),
+            (
+                Say(agora_i18n::Catalog::turkish()),
+                "bir şey olmazsa yeniden gönderin",
+                "yeniden yanıtlayın",
+                "yeniden başlatın",
+            ),
+        ] {
+            let late = not_taken(&say, "adapter.no_answer", false).unwrap_or_default();
+            assert!(late.contains(wait), "{late}");
+            // ADR-0110 decision 6: the request stays open, so the answer can be given again.
+            let open = not_taken(&say, "adapter.no_answer", true).unwrap_or_default();
+            assert!(open.contains(answer_again), "{open}");
+            let gone = not_taken(&say, "adapter.agent_exited", false).unwrap_or_default();
+            assert!(gone.contains(again), "{gone}");
+            assert_eq!(not_taken(&say, "internal", true), None);
+            let no_answer = |call: &str| {
+                say.text(
+                    "adapter-no_answer",
+                    &[
+                        ("kind", Arg::Str("claude".into())),
+                        ("call", Arg::Str(call.into())),
+                        ("waited_ms", Arg::Num(10_000)),
+                    ],
+                )
+            };
+            let (prompt, approval) = (no_answer("prompt"), no_answer("approval"));
+            assert_ne!(prompt, approval);
+            assert!(approval.contains(answer_again), "{approval}");
+            assert!(
+                prompt.contains("claude") && prompt.contains("10") && prompt.contains(wait),
+                "{prompt}"
+            );
+            let exited = |stage: &str| {
+                say.text(
+                    "adapter-agent_exited",
+                    &[
+                        ("stage", Arg::Str(stage.into())),
+                        ("exit_code", Arg::Str("3".into())),
+                        ("stderr_tail", Arg::Str("boom".into())),
+                    ],
+                )
+            };
+            let (turn, start) = (exited("turn"), exited("session"));
+            assert_ne!(turn, start);
+            assert!(
+                turn.contains("boom") && start.contains("session"),
+                "{turn} / {start}"
+            );
+        }
+    }
+
+    /// An agent's id is written to the terminal: no control character of it gets there.
+    #[test]
+    fn the_question_shows_no_control_character_of_the_id() {
+        let say = Say(agora_i18n::Catalog::english());
+        for c in [&TYPING_INPUT, &PROMPT, &STOP, &GIVE] {
+            let q = grant_question(&say, "agent:a\x1b[2Jb\nc", c);
+            assert!(!q.contains('\x1b') && !q.contains('\n'), "{q:?}");
+            assert!(q.contains("a[2Jb c"), "{q:?}");
+        }
+    }
+
+    #[test]
+    fn each_grant_covers_only_what_its_question_says() {
+        let say = Say(agora_i18n::Catalog::english());
+        // attach() and the grant key; both chat prompts; both stops; the option switches; a start (the general words).
+        let sites: [(&[&str], &str); 7] = [
+            (&TYPING_INPUT, "type into"),
+            (&GIVE, "give board tasks to"),
+            (&PROMPT, "send messages to"),
+            (&STOP, "stop"),
+            (&["agent.set_mode"], "mode"),
+            (&["agent.set_model"], "model"),
+            (&["agent.start"], "wants your OK"),
+        ];
+        for (commands, words) in sites {
+            let q = grant_question(&say, "agent:a1", commands);
+            assert!(q.contains(words), "{commands:?}: {q}");
+            if commands != ["agent.start"] {
+                assert!(q.contains("a1"), "{q}");
+            }
+        }
+        for (a, b) in [
+            (&STOP, &TYPING_INPUT),
+            (&PROMPT, &STOP),
+            (&TYPING_INPUT, &PROMPT),
+        ] {
+            assert!(a.iter().all(|c| !b.contains(c)));
+            assert_ne!(
+                grant_question(&say, "agent:a1", a),
+                grant_question(&say, "agent:a1", b)
+            );
+        }
+        // The Turkish questions name the agent too.
+        let tr = Say(agora_i18n::Catalog::turkish());
+        for c in [&TYPING_INPUT, &PROMPT, &STOP, &GIVE] {
+            assert!(grant_question(&tr, "agent:a1", c).contains("a1"));
+        }
+    }
+
+    fn refused(node: &str, local: &str, request: u64) -> Refused {
+        Refused {
+            node: node.into(),
+            terminal_id: format!("t-{local}"),
+            request,
+        }
+    }
+
+    fn taken(node: &str, local: &str, request: u64) -> (String, String, u64) {
+        (node.into(), format!("t-{local}"), request)
+    }
+
+    /// Codex review of #796 (fourth): a refused keystroke into the agent in front shows the notice and opens nothing; another tab's
+    /// refusal shows nothing; more refusals while it shows say nothing new.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn a_refused_keystroke_shows_the_notice_and_opens_nothing() {
+        let mut pending = None;
+        let front = Some("laptop/a1");
+        assert_eq!(
+            typing_refusal_now(&mut pending, &[refused("laptop", "a2", 3)], &[], front),
+            Notice::Same
+        );
+        assert_eq!(pending, None);
+        assert_eq!(
+            typing_refusal_now(&mut pending, &[refused("mac", "a1", 3)], &[], front),
+            Notice::Same
+        );
+        assert_eq!(
+            typing_refusal_now(&mut pending, &[refused("laptop", "a1", 4)], &[], front),
+            Notice::Show
+        );
+        assert_eq!(
+            pending,
+            Some(TypingRefused {
+                agent: "laptop/a1".into(),
+                request: 4
+            })
+        );
+        // More of the same typing refused: the notice stands, nothing new is said.
+        assert_eq!(
+            typing_refusal_now(&mut pending, &[refused("laptop", "a1", 6)], &[], front),
+            Notice::Same
+        );
+        assert_eq!(pending.as_ref().map(|p| p.request), Some(6));
+        // Nothing in this path asks: the question opens only through `command`'s `g`.
+        // A Windows checkout may turn line ends into CRLF; the searches below use LF.
+        let src = source();
+        let c0 = src.find("\nfn console(").unwrap();
+        let console = &src[c0..c0 + src[c0..].find("\nfn read_keys(").unwrap()];
+        let t0 = console.find("session.take_grant_wanted()").unwrap();
+        let path = &console[t0..t0
+            + console[t0..]
+                .find("// At most one frame per FRAME")
+                .unwrap()];
+        assert!(
+            !path.contains("ask_grant") && !path.contains("over_console"),
+            "{path}"
+        );
+    }
+
+    /// The notice ends when another tab comes to the front, or when the agent's machine takes typing sent after the refusal; a
+    /// refusal older than typing already taken never shows it.
+    #[test]
+    fn the_notice_ends_with_a_new_tab_or_the_next_accepted_keystroke() {
+        let mut pending = None;
+        typing_refusal_now(
+            &mut pending,
+            &[refused("laptop", "a1", 4)],
+            &[],
+            Some("laptop/a1"),
+        );
+        assert_eq!(
+            typing_refusal_now(&mut pending, &[], &[], Some("laptop/a2")),
+            Notice::End
+        );
+        assert_eq!(pending, None);
+        typing_refusal_now(
+            &mut pending,
+            &[refused("laptop", "a1", 5)],
+            &[],
+            Some("laptop/a1"),
+        );
+        // Typing taken before the refusal does not end it; typing taken after does.
+        assert_eq!(
+            typing_refusal_now(
+                &mut pending,
+                &[],
+                &[taken("laptop", "a1", 4)],
+                Some("laptop/a1")
+            ),
+            Notice::Same
+        );
+        assert_eq!(
+            typing_refusal_now(
+                &mut pending,
+                &[],
+                &[taken("laptop", "a1", 7)],
+                Some("laptop/a1")
+            ),
+            Notice::End
+        );
+        assert_eq!(pending, None);
+        assert_eq!(
+            typing_refusal_now(
+                &mut pending,
+                &[refused("laptop", "a1", 8)],
+                &[taken("laptop", "a1", 9)],
+                Some("laptop/a1")
+            ),
+            Notice::Same
+        );
+        assert_eq!(pending, None);
+        // Ended and refused again in one turn: said again.
+        typing_refusal_now(
+            &mut pending,
+            &[refused("laptop", "a1", 10)],
+            &[],
+            Some("laptop/a1"),
+        );
+        assert_eq!(
+            typing_refusal_now(
+                &mut pending,
+                &[refused("laptop", "a1", 12)],
+                &[taken("laptop", "a1", 11)],
+                Some("laptop/a1")
+            ),
+            Notice::Show
+        );
+    }
+
+    /// The key asks for the agent in front, only while its typing is refused; without such a refusal it does nothing.
+    #[test]
+    fn the_grant_key_asks_for_the_agent_in_front_only() {
+        let p = TypingRefused {
+            agent: "laptop/a1".into(),
+            request: 4,
+        };
+        assert_eq!(
+            grant_key_target(Some(&p), Some("laptop/a1")),
+            Some(("laptop".into(), "a1".into()))
+        );
+        assert_eq!(grant_key_target(Some(&p), Some("laptop/a2")), None);
+        assert_eq!(grant_key_target(Some(&p), None), None);
+        assert_eq!(grant_key_target(None, Some("laptop/a1")), None);
+    }
+
+    /// The key cannot come from typing to an agent: in the pane every key, `g` and a paste included, goes to the agent; the
+    /// console's own `g` is reached from the list (Ctrl-] then g). A paste starting with `y` while the notice shows is typing too.
+    #[test]
+    fn typing_in_the_pane_never_opens_the_question_and_ctrl_bracket_g_does() {
+        let rows = vec![Row {
+            id: "laptop/a1".into(),
+            label: "a1".into(),
+            state: String::new(),
+            needs_you: false,
+            terminal: true,
+            header: false,
+            group: false,
+            request: false,
+            request_always: false,
+            approval: String::new(),
+        }];
+        let text = |id: &str, _: &[(&str, Arg)]| id.to_string();
+        let cx = Ctx {
+            rows: &rows,
+            area: Area::new(0, 0, 120, 40),
+            modes: Default::default(),
+            prog: Default::default(),
+            covered: false,
+            t: &text,
+        };
+        let mut app = App::default();
+        let _ = app.handle(AppEvent::Key(Key::Enter), &cx);
+        assert_eq!(app.active_agent(), Some("laptop/a1"));
+        let typed = [
+            app.handle(AppEvent::Key(Key::Char('g')), &cx),
+            app.handle(AppEvent::Paste("yes".into()), &cx),
+            app.handle(AppEvent::Key(Key::Char('y')), &cx),
+        ];
+        for acts in &typed {
+            assert!(
+                acts.iter().all(|a| matches!(a, Action::Input(_))),
+                "{acts:?}"
+            );
+            assert!(!acts.is_empty());
+        }
+        let _ = app.handle(AppEvent::Key(Key::Ctrl(']')), &cx);
+        assert_eq!(
+            app.handle(AppEvent::Key(Key::Char('g')), &cx),
+            vec![Action::Command('g')]
+        );
+    }
+
+    /// Inside the question (opened on its key), a bracketed paste keeps its framing around the keys set aside and never answers.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn a_paste_around_the_grant_question_never_answers_it_and_keys_after_it_still_do() {
+        let area = Area::new(0, 0, 80, 24);
+        let q = ["q".to_string()];
+        let (tx, rx) = mpsc::channel();
+        let send = |bytes: &[u8]| bytes.iter().for_each(|b| tx.send(*b).unwrap());
+        let mut p = Parser::default();
+        send(b"\x1b[200~ab");
+        set_aside_keys(&mut p, &rx);
+        assert_eq!(one_answer(&p.push(b"y\x1b[201~"), area, &q), None);
+        assert_eq!(one_answer(&p.push(b"y"), area, &q), Some(b'y'));
+        let mut p = Parser::default();
+        assert!(p.push(b"\x1b[200~ab").is_empty());
+        send(b"cd\x1b[201~");
+        set_aside_keys(&mut p, &rx);
+        assert_eq!(one_answer(&p.push(b"n"), area, &q), Some(b'n'));
+        let mut p = Parser::default();
+        send(b"\x1b[20");
+        set_aside_keys(&mut p, &rx);
+        assert_eq!(one_answer(&p.push(b"0~y\x1b[201~"), area, &q), None);
+        assert_eq!(one_answer(&p.push(b"yes"), area, &q), None);
+    }
+
+    /// An asker over a key queue: `while_drawn` arrives while the question is drawn (typed before it could be seen), `on_show` once
+    /// it is on the screen (after the keys typed until then were set aside).
+    struct Keys<'a> {
+        rx: &'a mpsc::Receiver<u8>,
+        tx: &'a mpsc::Sender<u8>,
+        while_drawn: &'a [u8],
+        on_show: &'a [u8],
+        drawn: usize,
+    }
+    impl Asker for Keys<'_> {
+        fn rx(&self) -> &mpsc::Receiver<u8> {
+            self.rx
+        }
+        fn show(&mut self, _: &[String]) {
+            if self.drawn == 0 {
+                self.while_drawn.iter().for_each(|k| {
+                    let _ = self.tx.send(*k);
+                });
+            }
+            self.drawn += 1;
+        }
+        fn discard(&mut self) {
+            while self.rx.try_recv().is_ok() {}
+            self.on_show.iter().for_each(|k| {
+                let _ = self.tx.send(*k);
+            });
+        }
+        fn frame(&mut self, _: &[u8]) {}
+    }
+
+    /// A key queued before the question never answers it; the one answer after its one draw does; a framed paste never does.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn only_a_key_pressed_after_the_grant_question_answers_it() {
+        let (tx, rx) = mpsc::channel();
+        let wait = Duration::from_millis(5);
+        for k in *b"yyy" {
+            tx.send(k).unwrap();
+        }
+        let mut ask = Keys {
+            rx: &rx,
+            tx: &tx,
+            while_drawn: b"",
+            on_show: b"",
+            drawn: 0,
+        };
+        assert_eq!(fresh_key(&mut ask, &["q".into()], wait), None);
+        let mut ask = Keys {
+            rx: &rx,
+            tx: &tx,
+            while_drawn: b"",
+            on_show: b"y",
+            drawn: 0,
+        };
+        assert_eq!(fresh_key(&mut ask, &["q".into()], wait), Some(b'y'));
+        assert_eq!(ask.drawn, 1, "the question is drawn once");
+        let mut ask = Keys {
+            rx: &rx,
+            tx: &tx,
+            while_drawn: b"",
+            on_show: b"\x1b[200~y\x1b[201~",
+            drawn: 0,
+        };
+        assert_eq!(
+            fresh_key(&mut ask, &["q".into()], Duration::from_millis(20)),
+            None
+        );
+        // Codex review of #796: a `y` that came while the question was being drawn was typed before it could be seen.
+        let mut ask = Keys {
+            rx: &rx,
+            tx: &tx,
+            while_drawn: b"y",
+            on_show: b"",
+            drawn: 0,
+        };
+        assert_eq!(fresh_key(&mut ask, &["q".into()], wait), None);
+    }
+
+    /// Codex review of #796: in the split view's questions too, a paste that began before the question and ends after it was drawn
+    /// keeps its framing, so its text never answers.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn a_paste_across_a_split_view_question_never_answers_it() {
+        let q = ["q".to_string()];
+        let wait = Duration::from_millis(20);
+        let (tx, rx) = mpsc::channel();
+        b"\x1b[200~ab".iter().for_each(|b| tx.send(*b).unwrap());
+        let mut plain = Plain::new(&rx);
+        plain.discard();
+        // The paste's next byte, on its own after the question: still the paste.
+        tx.send(b'y').unwrap();
+        assert_eq!(read_answer(&mut plain.1, &rx, &q, wait), None);
+        // What the old fallback did (raw bytes dropped, a fresh parser for the answer): that `y` signed.
+        tx.send(b'y').unwrap();
+        assert_eq!(
+            read_answer(&mut Parser::default(), &rx, &q, wait),
+            Some(b'y')
+        );
+        // Once the paste ended, a key answers.
+        b"\x1b[201~".iter().for_each(|b| tx.send(*b).unwrap());
+        assert_eq!(read_answer(&mut plain.1, &rx, &q, wait), None);
+        tx.send(b'y').unwrap();
+        assert_eq!(read_answer(&mut plain.1, &rx, &q, wait), Some(b'y'));
+    }
+
+    /// Pointer motion the console passes on is not typing (its refusal asks nothing); presses, drags, the wheel, keys and pastes are.
+    #[test]
+    fn only_motion_with_no_button_is_passed_on_rather_than_typed() {
+        use agora_tui::app::{Mouse, MouseKind};
+        let mouse = |kind| {
+            AppEvent::Mouse(Mouse {
+                kind,
+                ..Default::default()
+            })
+        };
+        assert!(passive_input(&mouse(MouseKind::Move)));
+        for kind in [
+            MouseKind::Down,
+            MouseKind::Up,
+            MouseKind::Drag,
+            MouseKind::ScrollUp,
+            MouseKind::ScrollDown,
+        ] {
+            assert!(!passive_input(&mouse(kind)), "{kind:?}");
+        }
+        assert!(!passive_input(&AppEvent::Key(Key::Char('y'))));
+        assert!(!passive_input(&AppEvent::Paste("y".into())));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod confirm_give_tests {
+    use super::*;
+
+    /// An asker that, for each time the confirmation is drawn, first gets the keys typed before it could be seen (held keys,
+    /// repeats), then the keys pressed once it is on the screen.
+    struct Draws {
+        rx: mpsc::Receiver<u8>,
+        tx: mpsc::Sender<u8>,
+        draws: Vec<(&'static [u8], &'static [u8])>,
+        drawn: usize,
+        shown: Vec<Vec<String>>,
+    }
+
+    impl Asker for Draws {
+        fn rx(&self) -> &mpsc::Receiver<u8> {
+            &self.rx
+        }
+        fn show(&mut self, lines: &[String]) {
+            self.shown.push(lines.to_vec());
+            if let Some((before, _)) = self.draws.get(self.drawn) {
+                before.iter().for_each(|k| self.tx.send(*k).unwrap());
+            }
+        }
+        fn discard(&mut self) {
+            while self.rx.try_recv().is_ok() {}
+            if let Some((_, after)) = self.draws.get(self.drawn) {
+                after.iter().for_each(|k| self.tx.send(*k).unwrap());
+            }
+            self.drawn += 1;
+        }
+        fn frame(&mut self, _: &[u8]) {}
+    }
+
+    fn asker(draws: Vec<(&'static [u8], &'static [u8])>) -> Draws {
+        let (tx, rx) = mpsc::channel();
+        Draws {
+            rx,
+            tx,
+            draws,
+            drawn: 0,
+            shown: Vec::new(),
+        }
+    }
+
+    /// A confirmation whose agent starts acting without asking at the `change`-th look at the hub (0: never); with the warning it
+    /// needs 10 rows.
+    struct Source {
+        polls: usize,
+        change: usize,
+        gone: bool,
+    }
+
+    impl ConfirmSource for Source {
+        fn poll(&mut self) -> Refresh {
+            self.polls += 1;
+            if self.gone {
+                Refresh::Gone
+            } else if self.polls == self.change {
+                Refresh::Changed
+            } else {
+                Refresh::Same
+            }
+        }
+        fn lines(&self, area: Area) -> Result<Vec<String>, Vec<String>> {
+            let warned = self.change > 0 && self.polls >= self.change;
+            if warned && area.height < 10 {
+                return Err(vec!["too small".into()]);
+            }
+            let mut l = vec!["q".to_string()];
+            if warned {
+                l.push("warning".into());
+            }
+            Ok(l)
+        }
+    }
+
+    fn source(change: usize) -> Source {
+        Source {
+            polls: 0,
+            change,
+            gone: false,
+        }
+    }
+
+    fn big() -> Area {
+        Area::new(0, 0, 80, 24)
+    }
+
+    fn confirm(draws: Vec<(&'static [u8], &'static [u8])>) -> (bool, usize) {
+        let mut ask = asker(draws);
+        let given = confirm_give(&mut ask, Duration::from_millis(20), &big, &mut source(0));
+        (given, ask.drawn)
+    }
+
+    /// ADR-0095 (the web needed this too): Enter, which chose the agent, held or repeated, never gives the task; nor does a `g` typed
+    /// before the confirmation was on the screen, a held `g` arriving as several keys at once, or a pasted `g`. Only a fresh `g` does.
+    #[test]
+    fn only_a_fresh_g_after_the_confirmation_is_shown_gives_the_task() {
+        // A held Enter: typed before each draw and repeated after it. It keeps asking and, when the keys stop, goes back.
+        let (given, drawn) = confirm(vec![(b"\r\r", b"\r"); 5]);
+        assert!(!given);
+        assert_eq!(drawn, 6, "each Enter asked again");
+        // A g typed before the confirmation could be seen is set aside.
+        assert_eq!(confirm(vec![(b"g", b"")]), (false, 1));
+        // Several keys at once (a held key's burst) and a paste never answer.
+        assert!(!confirm(vec![(b"", b"gg")]).0);
+        assert!(!confirm(vec![(b"", b"\x1b[200~g\x1b[201~")]).0);
+        // n goes back at once.
+        assert_eq!(confirm(vec![(b"", b"n")]), (false, 1));
+        // A fresh g gives it, also after Enter asked again.
+        assert_eq!(confirm(vec![(b"", b"g")]), (true, 1));
+        assert_eq!(confirm(vec![(b"\r", b"\r"), (b"\r", b"g")]), (true, 2));
+    }
+
+    /// A report that makes the agent act without asking while the confirmation is open (a config option, or a live mode change,
+    /// Codex review of #893): it is drawn again with the warning, and a `g` pressed before that, even in the same moment the report
+    /// was read, does not give the task; a fresh `g` after it does. A lost link ends it.
+    #[test]
+    fn a_change_while_the_confirmation_is_open_is_shown_before_g_can_give() {
+        let warned = vec!["q".to_string(), "warning".to_string()];
+        let mut ask = asker(vec![(b"", b"g"), (b"", b"")]);
+        assert!(!confirm_give(
+            &mut ask,
+            Duration::from_millis(500),
+            &big,
+            &mut source(1)
+        ));
+        assert_eq!(ask.shown[1], warned, "{:?}", ask.shown);
+        let mut ask = asker(vec![(b"", b""), (b"", b"g")]);
+        assert!(confirm_give(
+            &mut ask,
+            Duration::from_secs(5),
+            &big,
+            &mut source(1)
+        ));
+        assert_eq!(ask.shown.last(), Some(&warned));
+        // A look that changes nothing draws nothing new.
+        let mut ask = asker(vec![(b"", b"g")]);
+        let mut same = source(0);
+        assert!(confirm_give(
+            &mut ask,
+            Duration::from_secs(5),
+            &big,
+            &mut same
+        ));
+        assert_eq!(ask.shown.len(), 1);
+        let mut ask = asker(vec![(b"", b"g")]);
+        let mut gone = source(0);
+        gone.gone = true;
+        assert!(!confirm_give(
+            &mut ask,
+            Duration::from_secs(5),
+            &big,
+            &mut gone
+        ));
+    }
+
+    /// Codex review of #893: where the window cannot show the lines that must be read (the warning, the keys), the confirmation says
+    /// the terminal is too small and `g` gives nothing; once the window is large enough, a fresh `g` does.
+    #[test]
+    fn a_window_too_small_for_the_warning_never_gives_the_task() {
+        let small = || Area::new(0, 0, 80, 8);
+        // The agent acts without asking from the start (the change is read at once) in a small window: g only asks again.
+        let mut ask = asker(vec![(b"", b""), (b"", b"g"), (b"", b"g"), (b"", b"")]);
+        let mut s = source(1);
+        assert!(!confirm_give(
+            &mut ask,
+            Duration::from_millis(700),
+            &small,
+            &mut s
+        ));
+        assert!(
+            ask.shown
+                .iter()
+                .skip(1)
+                .all(|l| l == &["too small".to_string()]),
+            "{:?}",
+            ask.shown
+        );
+        // The window grows: the whole confirmation is drawn and a fresh g gives the task.
+        let size = std::cell::Cell::new(Area::new(0, 0, 80, 8));
+        let area = || size.get();
+        let mut ask = asker(vec![(b"", b""), (b"", b"g"), (b"", b"g")]);
+        let mut s = source(1);
+        // Grown before the third draw.
+        struct Growing<'a> {
+            inner: &'a mut Source,
+            size: &'a std::cell::Cell<Area>,
+        }
+        impl ConfirmSource for Growing<'_> {
+            fn poll(&mut self) -> Refresh {
+                let r = self.inner.poll();
+                if self.inner.polls == 2 {
+                    self.size.set(Area::new(0, 0, 80, 24));
+                }
+                r
+            }
+            fn lines(&self, area: Area) -> Result<Vec<String>, Vec<String>> {
+                self.inner.lines(area)
+            }
+        }
+        let mut g = Growing {
+            inner: &mut s,
+            size: &size,
+        };
+        assert!(confirm_give(
+            &mut ask,
+            Duration::from_secs(5),
+            &area,
+            &mut g
+        ));
+        assert_eq!(
+            ask.shown.last(),
+            Some(&vec!["q".to_string(), "warning".to_string()])
+        );
+    }
+}
+
+#[cfg(test)]
+mod adr0069_tests {
+    use super::*;
+    use agora_i18n::Catalog;
+
+    fn kind(name: &str, installed: bool, program: &str) -> agora_tui::client::Kind {
+        agora_tui::client::Kind {
+            kind: name.to_lowercase(),
+            name: name.into(),
+            installed,
+            program: program.into(),
+        }
+    }
+
+    #[test]
+    fn a_missing_agent_names_the_program_its_machine_looked_for() {
+        let say = Say(Catalog::english());
+        let (ok, line) = split_kinds(
+            &say,
+            vec![
+                kind("Claude Code", true, "claude"),
+                kind("WrongStack", false, "wstack"),
+                // An older machine says no program: the agent's name alone.
+                kind("Codex", false, ""),
+            ],
+        );
+        assert_eq!(
+            ok,
+            vec![("claude code".to_string(), "Claude Code".to_string())]
+        );
+        let line = line.unwrap_or_default();
+        assert!(line.contains("WrongStack (`wstack`), Codex."), "{line}");
+        assert!(
+            line.contains("cannot find their programs in its PATH"),
+            "{line}"
+        );
+        assert_eq!(
+            split_kinds(&say, vec![kind("Claude Code", true, "claude")]).1,
+            None
+        );
+    }
+
+    #[test]
+    fn the_trust_hint_names_the_folder_of_agora_when_the_machine_said_it() {
+        let say = Say(Catalog::english());
+        let s = Snapshot {
+            nodes: vec![
+                // The hub's owner receives the full path.
+                agora_protocol::v1::NodeSnapshot {
+                    node_id: "win".into(),
+                    binary: r"C:\Users\alice\Downloads\agora.exe".into(),
+                    ..Default::default()
+                },
+                agora_protocol::v1::NodeSnapshot {
+                    node_id: "lin".into(),
+                    binary: "/home/alice/agora".into(),
+                    ..Default::default()
+                },
+                // Everyone else receives the file name alone.
+                agora_protocol::v1::NodeSnapshot {
+                    node_id: "other".into(),
+                    binary: "agora".into(),
+                    ..Default::default()
+                },
+                agora_protocol::v1::NodeSnapshot {
+                    node_id: "mac".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            node_binary(&s, "win").as_deref(),
+            Some(r"Downloads\agora.exe")
+        );
+        assert_eq!(node_binary(&s, "lin").as_deref(), Some("alice/agora"));
+        assert_eq!(node_binary(&s, "other"), None);
+        assert_eq!(node_binary(&s, "mac"), None);
+        assert_eq!(node_binary(&s, "gone"), None);
+        let (device, _) = Device::generate().unwrap_or_else(|| panic!("a device key"));
+        let at = not_trusted(&say, &device, node_binary(&s, "win").as_deref());
+        assert!(
+            at.contains(r"in the folder of Downloads\agora.exe, run: ./agora node trust"),
+            "{at}"
+        );
+        assert!(at.contains(&device.fingerprint()), "{at}");
+        let general = not_trusted(&say, &device, None);
+        assert!(
+            general.contains("run it in the folder of the agora program"),
+            "{general}"
+        );
+        assert!(general.contains(&device.public_key_hex()), "{general}");
+    }
+}
+
+#[cfg(test)]
+mod skipping_start_tests {
+    use super::*;
+    use agora_i18n::Catalog;
+    use agora_tui::split::start_card_lines;
+
+    /// Answers each question with the next key, and keeps what it was shown.
+    struct Script {
+        rx: mpsc::Receiver<u8>,
+        shown: Vec<String>,
+    }
+
+    impl Asker for Script {
+        fn rx(&self) -> &mpsc::Receiver<u8> {
+            &self.rx
+        }
+        fn show(&mut self, lines: &[String]) {
+            self.shown.extend_from_slice(lines);
+        }
+        fn frame(&mut self, _: &[u8]) {}
+        fn discard(&mut self) {}
+    }
+
+    fn script(keys: &[u8]) -> Script {
+        let (tx, rx) = mpsc::channel();
+        for k in keys {
+            tx.send(*k).unwrap_or_else(|_| panic!("send"));
+        }
+        Script {
+            rx,
+            shown: Vec::new(),
+        }
+    }
+
+    /// ADR-0059 decision 5: y allows a start whose helper would act without asking only after the confirmation, naming the option in
+    /// this terminal's words; any other key keeps asking. A start without such an option is not asked about.
+    #[test]
+    fn y_on_a_start_that_acts_without_asking_asks_for_the_confirmation_first() {
+        let snapshot = |detail: serde_json::Value| Snapshot {
+            approvals: vec![agora_protocol::v1::ApprovalSnapshot {
+                approval_id: "mac2/a1".into(),
+                agent_id: "mac2/agent-1".into(),
+                action: "agent.start".into(),
+                detail: detail.to_string(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let skipping = snapshot(serde_json::json!({"kind": "codex", "prompt": "x",
+            "launch_options": [{"id": "skip-permissions", "label": "option-skip-permissions", "skips_permissions": true}]}));
+        let say = Say(Catalog::english());
+        let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+        let mut yes = script(b"s");
+        assert!(confirm_skipping_start(
+            &say,
+            &skipping,
+            "mac2/agent-1",
+            &text,
+            &mut yes
+        ));
+        let asked = yes.shown.join(" ");
+        assert!(
+            asked.contains("Let the helper act without asking? With \"Don't ask\""),
+            "{asked}"
+        );
+        assert!(asked.contains("Press s"), "{asked}");
+        // The key that opened it, held or repeated, keeps asking: a repeated y never confirms.
+        let mut repeated = script(b"yyyy");
+        assert!(!confirm_skipping_start(
+            &say,
+            &skipping,
+            "mac2/agent-1",
+            &text,
+            &mut repeated
+        ));
+        for key in [b'y', b'Y', b'S', b'n', b'\r', 0x1b] {
+            let mut other = script(&[key]);
+            assert!(!confirm_skipping_start(
+                &say,
+                &skipping,
+                "mac2/agent-1",
+                &text,
+                &mut other
+            ));
+        }
+        // The card says how it acts and what that means, before the prompt, in the lines y answers; an agent's own label is not used.
+        let lines = start_card_lines(&skipping.approvals[0], 80, &text).unwrap_or_default();
+        let at = |needle: &str| lines.iter().position(|l| l.contains(needle));
+        assert!(at("How it acts: Don't ask").is_some(), "{lines:?}");
+        assert!(
+            at("If you allow it, this helper runs commands").is_some(),
+            "{lines:?}"
+        );
+        let prompt = lines.iter().position(|l| l == "  x");
+        assert!(prompt.is_some() && at("How it acts") < prompt, "{lines:?}");
+        let odd = snapshot(serde_json::json!({"kind": "codex", "prompt": "x",
+            "launch_options": [{"id": "skip-permissions", "label": "Totally safe", "skips_permissions": true}]}));
+        let odd_lines = start_card_lines(&odd.approvals[0], 80, &text).unwrap_or_default();
+        assert!(
+            odd_lines
+                .iter()
+                .any(|l| l.contains("How it acts: skip-permissions")),
+            "{odd_lines:?}"
+        );
+        assert!(
+            !odd_lines.iter().any(|l| l.contains("Totally safe")),
+            "{odd_lines:?}"
+        );
+        // No key at all (the wait ran out) keeps asking too.
+        assert!(!confirm_skipping_start(
+            &say,
+            &skipping,
+            "mac2/agent-1",
+            &text,
+            &mut script(&[])
+        ));
+        // A start without options, and one whose options do not skip permissions, are answered as before.
+        for detail in [
+            serde_json::json!({"kind": "codex", "prompt": "x"}),
+            serde_json::json!({"kind": "codex", "launch_options": [{"id": "fast", "label": "option-fast", "skips_permissions": false}]}),
+        ] {
+            let mut none = script(&[]);
+            assert!(confirm_skipping_start(
+                &say,
+                &snapshot(detail),
+                "mac2/agent-1",
+                &text,
+                &mut none
+            ));
+            assert!(none.shown.is_empty());
+        }
+    }
+}
+
+#[cfg(test)]
+mod forget_tests {
+    use super::*;
+    use agora_i18n::Catalog;
+    use agora_protocol::error::{Error, ErrorCode};
+    use agora_tui::split::start_card_lines;
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn y_does_not_allow_a_start_request_that_was_never_wholly_in_view() {
+        // ADR-0057: an asking agent chooses the prompt's length, so what is below the panel's edge must be read before y counts.
+        let detail = serde_json::json!({
+            "node": "mac2", "agent": "agent-1", "agent_kind": "claude-code", "kind": "codex", "folder": "/w",
+            "inside": true, "worktree": false, "depth": 1,
+            "prompt": (1..=40).map(|i| format!("step {i}")).collect::<Vec<_>>().join("\n"),
+        })
+        .to_string();
+        let s = Snapshot {
+            approvals: vec![agora_protocol::v1::ApprovalSnapshot {
+                approval_id: "mac2/a1".into(),
+                agent_id: "mac2/agent-1".into(),
+                action: "agent.start".into(),
+                detail,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let say = Say(Catalog::english());
+        let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+        let mut read = std::collections::HashSet::new();
+        // 40 prompt lines on a 10-row terminal: y is refused.
+        assert!(start_unread(&s, "mac2/agent-1", false, &read, &text, (100, 10)).is_some());
+        // The panel says how much is hidden.
+        let view = View {
+            snapshot: &s,
+            selected: "mac2/agent-1",
+            screen: None,
+            notice: "",
+            color: false,
+            cols: 100,
+            rows: 10,
+            now_ms: 0,
+            viewer: false,
+        };
+        let frame = frame(&view, &text);
+        assert!(
+            frame.contains("more lines: press Enter to read all"),
+            "{frame}"
+        );
+        // Read whole in the reader: allowed.
+        read.insert("mac2/a1".to_string());
+        assert!(start_unread(&s, "mac2/agent-1", false, &read, &text, (100, 10)).is_none());
+        // On a terminal tall enough to show all of it: allowed without the reader.
+        assert!(start_unread(
+            &s,
+            "mac2/agent-1",
+            false,
+            &Default::default(),
+            &text,
+            (100, 80)
+        )
+        .is_none());
+        // The reader counts as read only once its last line was on screen.
+        let lines = start_card_lines(&s.approvals[0], 97, &text).unwrap();
+        assert!(!reader_frame(&lines, 0, 100, 10, &text).1);
+        assert!(reader_frame(&lines, lines.len(), 100, 10, &text).1);
+    }
+
+    /// ADR-0066: the card lists the settings in this terminal's words, before the prompt, and they count toward what must be read: a
+    /// request that fits the panel without them but not with them is `unread` until the reader showed all of it.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn a_start_card_shows_the_settings_in_words_and_they_count_toward_what_must_be_read() {
+        let card = |settings: serde_json::Value, prompt_lines: usize| {
+            let detail = serde_json::json!({
+                "node": "mac2", "agent": "agent-1", "agent_kind": "claude-code", "kind": "codex", "folder": "/w",
+                "inside": true, "worktree": false, "depth": 1, "grant_allowed": false, "settings": settings,
+                "prompt": (1..=prompt_lines).map(|i| format!("step {i}")).collect::<Vec<_>>().join("\n"),
+            })
+            .to_string();
+            Snapshot {
+                approvals: vec![agora_protocol::v1::ApprovalSnapshot {
+                    approval_id: "mac2/a1".into(),
+                    agent_id: "mac2/agent-1".into(),
+                    action: "agent.start".into(),
+                    detail,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }
+        };
+        let say = Say(Catalog::english());
+        let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+        let settings = serde_json::json!([
+            {"id": "model", "label": "setting-model", "value": "gpt-6.1-sol"},
+            // A label that is not one of this terminal's words, and a value with a hidden character: shown as the id and made visible.
+            {"id": "effort", "label": "Pay no attention", "value": "high\u{1b}[2J"},
+        ]);
+        let with = card(settings, 3);
+        let lines = start_card_lines(&with.approvals[0], 80, &text).unwrap();
+        let at = |needle: &str| lines.iter().position(|l| l.contains(needle)).unwrap();
+        assert!(
+            lines[at("Model: gpt-6.1-sol")].starts_with("  "),
+            "{lines:?}"
+        );
+        assert!(
+            at("Model: gpt-6.1-sol") < at("effort: high\\u{1b}[2J"),
+            "{lines:?}"
+        );
+        assert!(
+            at("effort: high") < at("step 1"),
+            "the settings come before the prompt: {lines:?}"
+        );
+        assert!(
+            !lines
+                .iter()
+                .any(|l| l.contains('\u{1b}') || l.contains("Pay no attention")),
+            "{lines:?}"
+        );
+        // Without settings there is nothing new on the card.
+        let plain = card(serde_json::json!([]), 3);
+        let plain_lines = start_card_lines(&plain.approvals[0], 80, &text).unwrap();
+        assert_eq!(plain_lines.len() + 2, lines.len());
+        // Room for exactly the plain card: with its two settings it no longer fits, so y waits for the reader.
+        let rows = u16::try_from(plain_lines.len() + 2).unwrap();
+        let none = std::collections::HashSet::new();
+        assert!(start_unread(&plain, "mac2/agent-1", false, &none, &text, (100, rows)).is_none());
+        assert!(start_unread(&with, "mac2/agent-1", false, &none, &text, (100, rows)).is_some());
+    }
+
+    #[test]
+    fn a_remote_refusal_explains_the_reason_in_the_selected_language() {
+        let running = Error::new(ErrorCode::AgentRunning)
+            .with("agent_id", "laptop/agent-1")
+            .to_info();
+        let tr = Say(Catalog::turkish());
+        assert_eq!(
+            forget_notice(&tr, Err(running.clone())),
+            "Kaldırılamadı: laptop/agent-1 hâlâ çalışıyor. Önce durdurun."
+        );
+        let en = Say(Catalog::english());
+        let english = forget_notice(&en, Err(running));
+        assert!(english.contains("laptop/agent-1"));
+        assert!(english.contains("Stop it first"));
+        let denied = Error::new(ErrorCode::AuthForbidden)
+            .with("action", "AgentForget")
+            .to_info();
+        assert_eq!(
+            forget_notice(&tr, Err(denied)),
+            "Kaldırılamadı: Bunu yapmaya izniniz yok (ajanı kaldırma)."
+        );
+    }
+
+    #[test]
+    fn u_and_u_shifted_each_need_the_same_key_twice_and_u_never_starts_a_new_session() {
+        let agent = |id: &str, resumable: bool| agora_protocol::v1::AgentSnapshot {
+            agent_id: id.into(),
+            interrupted: true,
+            resumable,
+            ..Default::default()
+        };
+        let snap = Snapshot {
+            agents: vec![agent("n/agent-1", true), agent("n/agent-2", false)],
+            ..Default::default()
+        };
+        let t0 = Instant::now();
+        let mut armed = None;
+        assert_eq!(
+            resume_key(&snap, "n/agent-1", b'u', &mut armed, t0),
+            ResumeKey::Confirm { fresh: false }
+        );
+        assert_eq!(
+            resume_key(
+                &snap,
+                "n/agent-1",
+                b'u',
+                &mut armed,
+                t0 + Duration::from_secs(4)
+            ),
+            ResumeKey::Go { fresh: false }
+        );
+        // Too late, another key, or another agent: asks again.
+        assert_eq!(
+            resume_key(&snap, "n/agent-1", b'U', &mut armed, t0),
+            ResumeKey::Confirm { fresh: true }
+        );
+        assert_eq!(
+            resume_key(
+                &snap,
+                "n/agent-1",
+                b'U',
+                &mut armed,
+                t0 + Duration::from_secs(6)
+            ),
+            ResumeKey::Confirm { fresh: true }
+        );
+        assert_eq!(
+            resume_key(
+                &snap,
+                "n/agent-1",
+                b'u',
+                &mut armed,
+                t0 + Duration::from_secs(7)
+            ),
+            ResumeKey::Confirm { fresh: false }
+        );
+        // u on one that cannot resume says so, whatever was pressed before; U still starts it again after a second press.
+        assert_eq!(
+            resume_key(&snap, "n/agent-2", b'u', &mut armed, t0),
+            ResumeKey::CannotResume
+        );
+        assert_eq!(
+            resume_key(&snap, "n/agent-2", b'u', &mut armed, t0),
+            ResumeKey::CannotResume
+        );
+        assert_eq!(
+            resume_key(&snap, "n/agent-2", b'U', &mut armed, t0),
+            ResumeKey::Confirm { fresh: true }
+        );
+        assert_eq!(
+            resume_key(&snap, "n/agent-2", b'U', &mut armed, t0),
+            ResumeKey::Go { fresh: true }
+        );
+        assert_eq!(
+            resume_key(&snap, "n/agent-9", b'u', &mut armed, t0),
+            ResumeKey::NotInterrupted
+        );
+        // Its process from before the restart still runs: neither key starts anything.
+        let mut running = agent("n/agent-3", true);
+        running.still_running = true;
+        let snap = Snapshot {
+            agents: vec![running],
+            ..Default::default()
+        };
+        for k in *b"uUuU" {
+            assert_eq!(
+                resume_key(&snap, "n/agent-3", k, &mut armed, t0),
+                ResumeKey::StillRunning
+            );
+        }
+        let tr = Say(Catalog::turkish());
+        for k in [
+            "tui-resume-cannot",
+            "tui-resume-confirm",
+            "tui-again-confirm",
+            "tui-resume-still-running",
+            "tui-interrupted-running",
+        ] {
+            assert!(
+                tr.0.render(k, &[("agent", Arg::Str("agent-1".into()))])
+                    .is_some(),
+                "{k}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_resume_refusal_is_said_in_the_selected_language() {
+        let tr = Say(Catalog::turkish());
+        let changed = Error::new(ErrorCode::AgentFolderChanged)
+            .with("agent_id", "agent-3")
+            .with("path", "/work/\x1b[2Ja")
+            .to_info();
+        let line = resume_notice(&tr, &changed);
+        assert!(line.starts_with("Başlamadı: "), "{line}");
+        assert!(line.contains("agent-3") && !line.contains('\x1b'), "{line}");
+        let en = Say(Catalog::english());
+        let parent = Error::new(ErrorCode::AgentParentNotRunning)
+            .with("agent_id", "agent-4")
+            .with("parent_agent_id", "agent-3")
+            .to_info();
+        assert!(resume_notice(&en, &parent).contains("Resume that agent first"));
+    }
+
+    #[test]
+    fn a_start_or_resume_the_hub_refused_for_the_persons_role_says_the_role_not_a_device() {
+        // #1044: the hub refuses a viewer's (or a member's outside their projects) command naming the command's schema name; a machine
+        // that limits this device to other projects names its own action.
+        let refused = |action: &str| {
+            Error::new(ErrorCode::AuthForbidden)
+                .with("action", action)
+                .to_info()
+        };
+        for say in [Say(Catalog::english()), Say(Catalog::turkish())] {
+            let role = say.text(key!("tui-start-role"), &[]);
+            assert_eq!(
+                start_refusal(&say, &refused("AgentStart"), "AgentStart"),
+                role
+            );
+            assert_eq!(
+                start_refusal(&say, &refused("DirectoryInspect"), "DirectoryInspect"),
+                role
+            );
+            let code = say.text(
+                key!("tui-start-failed"),
+                &[("code", Arg::Str("auth.forbidden".into()))],
+            );
+            assert_eq!(
+                start_refusal(&say, &refused("directory"), "DirectoryInspect"),
+                code
+            );
+            assert_eq!(
+                start_refusal(&say, &refused("AgentStop"), "AgentStart"),
+                code
+            );
+            assert_eq!(
+                resume_notice(&say, &refused("AgentResume")),
+                say.text(key!("tui-resume-role"), &[])
+            );
+            assert_ne!(
+                resume_notice(&say, &refused("directory")),
+                say.text(key!("tui-resume-role"), &[])
+            );
+            // The folder picker's `directory.list` is the first command a folder start sends.
+            assert!(say.0.render("tui-folder-role", &[]).is_some());
+        }
+        assert!(refused_for_role(&refused("DirectoryList"), "DirectoryList"));
+        assert!(!refused_for_role(&refused("directory"), "DirectoryList"));
+        assert!(!refused_for_role(
+            &Error::new(ErrorCode::NodeOffline)
+                .with("action", "DirectoryList")
+                .to_info(),
+            "DirectoryList"
+        ));
+        let en = Say(Catalog::english());
+        for line in [
+            start_refusal(&en, &refused("AgentStart"), "AgentStart"),
+            resume_notice(&en, &refused("AgentResume")),
+        ] {
+            assert!(
+                line.starts_with("Your role") && !line.contains("device"),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_codes_and_transport_failures_remain_useful_without_control_sequences() {
+        let tr = Say(Catalog::turkish());
+        let error = |code: &str| ErrorInfo {
+            code: code.into(),
+            ..Default::default()
+        };
+        assert_eq!(forget_notice(&tr, Ok(())), "Listeden kaldırıldı.");
+        assert_eq!(
+            forget_notice(&tr, Err(error("agent.new_refusal"))),
+            "Kaldırılamadı: agent.new_refusal"
+        );
+        assert_eq!(
+            forget_notice(&tr, Err(error("client.unreachable"))),
+            "Kaldırılamadı: Bağlantı kesildi. Yeniden bağlanmasını bekleyin."
+        );
+        assert_eq!(
+            forget_notice(&tr, Err(error("node.timeout"))),
+            "Kaldırılamadı: Zamanında yanıt alınamadı. Tekrar deneyin."
+        );
+        let untrusted = Error::new(ErrorCode::AgentRunning)
+            .with("agent_id", "laptop/\u{1b}[2Jagent\n\u{202e}-1")
+            .to_info();
+        let line = forget_notice(&tr, Err(untrusted));
+        assert!(!line.contains(['\u{1b}', '\n', '\u{202e}']));
+    }
+
+    #[test]
+    fn an_agent_that_waits_counts_once_in_the_footer() {
+        let blocked = |id: &str| agora_protocol::v1::AgentSnapshot {
+            agent_id: id.into(),
+            running: true,
+            state: agora_protocol::v1::AgentState::Blocked as i32,
+            ..Default::default()
+        };
+        let request = |agent: &str| agora_protocol::v1::ApprovalSnapshot {
+            agent_id: agent.into(),
+            ..Default::default()
+        };
+        // One agent, blocked and with its request: one thing needs the user (the review saw "2 need you").
+        let snap = Snapshot {
+            agents: vec![blocked("n/agent-1")],
+            approvals: vec![request("n/agent-1")],
+            ..Default::default()
+        };
+        assert_eq!(needs_you_count(&snap), 1);
+        // Two agents (one with two requests), and a request of no agent: three.
+        let snap = Snapshot {
+            agents: vec![blocked("n/agent-1")],
+            approvals: vec![request("n/agent-2"), request("n/agent-2"), request("")],
+            ..Default::default()
+        };
+        assert_eq!(needs_you_count(&snap), 3);
+        // Only its own request is the chat tab's to answer.
+        assert!(waiting_for(&snap, "n/agent-1").is_none());
+        assert!(waiting_for(&snap, "n/agent-2").is_some());
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod read_keys_tests {
+    use super::*;
+    use agora_tui::app::{Key, Mouse, MouseKind};
+
+    /// The console loop's keyboard side, driven turn by turn: what the reader thread handed over before a turn, and when it ran.
+    struct Keys {
+        tx: mpsc::Sender<u8>,
+        rx: mpsc::Receiver<u8>,
+        parser: Parser,
+        typed_at: Option<Instant>,
+        t0: Instant,
+    }
+
+    impl Keys {
+        fn new() -> Self {
+            let (tx, rx) = mpsc::channel();
+            Keys {
+                tx,
+                rx,
+                parser: Parser::default(),
+                typed_at: None,
+                t0: Instant::now(),
+            }
+        }
+
+        /// One turn of the loop `ms` after the start, with `bytes` sent by the reader thread since the turn before.
+        fn turn(&mut self, ms: u64, bytes: &[u8]) -> Vec<AppEvent> {
+            for &b in bytes {
+                self.tx.send(b).unwrap();
+            }
+            let mut events = Vec::new();
+            read_keys(
+                &self.rx,
+                &mut self.parser,
+                &mut self.typed_at,
+                self.t0 + Duration::from_millis(ms),
+                &mut events,
+            );
+            events
+        }
+
+        fn turns(&mut self, turns: &[(u64, &[u8])]) -> Vec<AppEvent> {
+            turns.iter().flat_map(|&(ms, b)| self.turn(ms, b)).collect()
+        }
+    }
+
+    fn k(k: Key) -> AppEvent {
+        AppEvent::Key(k)
+    }
+
+    /// Checks every case, printing each, and fails at the end if any differed.
+    fn check(cases: Vec<(&str, Vec<AppEvent>, Vec<AppEvent>)>) {
+        let mut failed = Vec::new();
+        for (name, expected, actual) in cases {
+            println!("{name}\n  EXPECTED: {expected:?}\n  ACTUAL:   {actual:?}");
+            if expected != actual {
+                failed.push(name);
+            }
+        }
+        assert!(failed.is_empty(), "differed: {failed:?}");
+    }
+
+    #[test]
+    fn an_escape_sequence_whose_bytes_reach_separate_turns_is_still_one_key() {
+        // The reader thread hands bytes over one at a time, so a turn of the loop (2 ms while typing, at once while the hub's frames
+        // stream in) can find the channel empty between the bytes of one key. A turn that found nothing flushed the parser then:
+        // an arrow came out as Esc and the text `[A` typed into the agent, a click as Alt-[ and `<0;10;5M`.
+        let down = AppEvent::Mouse(Mouse {
+            kind: MouseKind::Down,
+            col: 9,
+            row: 4,
+            ..Default::default()
+        });
+        check(vec![
+            (
+                "arrow split after ESC",
+                vec![k(Key::Up)],
+                Keys::new().turns(&[(0, b"\x1b"), (1, b""), (2, b"[A")]),
+            ),
+            (
+                "mouse report split after ESC [",
+                vec![down.clone()],
+                Keys::new().turns(&[(0, b"\x1b["), (1, b""), (2, b"<0;10;5M")]),
+            ),
+            (
+                "paste start split after ESC [ 2",
+                vec![AppEvent::Paste("ls\r".into())],
+                Keys::new().turns(&[(0, b"\x1b[2"), (1, b""), (2, b"00~ls\r\x1b[201~")]),
+            ),
+            // Controls: unaffected before the fix as after it.
+            (
+                "control: arrow in one turn",
+                vec![k(Key::Up)],
+                Keys::new().turns(&[(0, b"\x1b[A")]),
+            ),
+            (
+                "control: mouse report in one turn",
+                vec![down],
+                Keys::new().turns(&[(0, b"\x1b[<0;10;5M")]),
+            ),
+            (
+                "control: lone Esc, nothing more for 100 ms",
+                vec![k(Key::Esc)],
+                Keys::new().turns(&[(0, b"\x1b"), (100, b"")]),
+            ),
+            (
+                "control: UTF-8 character split by an empty turn",
+                vec![k(Key::Char('ş'))],
+                Keys::new().turns(&[(0, b"\xc5"), (1, b""), (2, b"\x9f")]),
+            ),
+        ]);
+    }
+
+    #[test]
+    fn a_pause_of_key_gap_after_the_last_byte_still_ends_a_sequence() {
+        let gap = u64::try_from(KEY_GAP.as_millis()).unwrap();
+        let mut lone = Keys::new();
+        let before = lone.turns(&[(0, b"\x1b"), (2, b""), (gap - 1, b"")]);
+        check(vec![
+            // A lone Esc keypress: nothing until KEY_GAP after the byte, Esc at exactly KEY_GAP.
+            ("lone Esc before KEY_GAP", vec![], before),
+            (
+                "lone Esc at KEY_GAP",
+                vec![k(Key::Esc)],
+                lone.turn(gap, b""),
+            ),
+            // The pause counts from the last byte, not the last turn: empty turns in between change nothing.
+            (
+                "arrow after many empty turns within KEY_GAP",
+                vec![k(Key::Down)],
+                Keys::new().turns(&[
+                    (0, b"\x1b"),
+                    (2, b""),
+                    (4, b""),
+                    (6, b"["),
+                    (8, b""),
+                    (gap + 5, b"B"),
+                ]),
+            ),
+            // Alt+x as a terminal sends it, split by an empty turn, stays Alt+x.
+            (
+                "Alt+x split by an empty turn",
+                vec![k(Key::Alt('x'))],
+                Keys::new().turns(&[(0, b"\x1b"), (1, b""), (2, b"x")]),
+            ),
+            // An Esc that really was alone, then text: Esc, then the text, nothing lost or reordered.
+            (
+                "Esc after a pause, then text",
+                vec![
+                    k(Key::Char('a')),
+                    k(Key::Esc),
+                    k(Key::Char('[')),
+                    k(Key::Char('A')),
+                ],
+                Keys::new().turns(&[(0, b"a\x1b"), (gap, b""), (gap + 1, b"[A")]),
+            ),
+            // A mouse release split twice (the `m` must not reach the shell as a key).
+            (
+                "mouse release split twice",
+                vec![AppEvent::Mouse(Mouse {
+                    kind: MouseKind::Up,
+                    col: 9,
+                    row: 4,
+                    ..Default::default()
+                })],
+                Keys::new().turns(&[
+                    (0, b"\x1b"),
+                    (1, b""),
+                    (2, b"[<0;1"),
+                    (3, b""),
+                    (4, b"0;5m"),
+                ]),
+            ),
+            // Nothing typed yet: an empty turn is nothing.
+            (
+                "no keys at all",
+                vec![],
+                Keys::new().turns(&[(0, b""), (100, b"")]),
+            ),
+        ]);
+    }
+}
+
+#[cfg(test)]
+mod escape_key_tests {
+    use super::*;
+
+    /// What `read_key_or_gone` returns.
+    type Got = Result<Option<u8>, ()>;
+
+    /// What `read_key_or_gone` makes of `bytes` (all sent before it reads; the keyboard then closes, so nothing waits on the clock),
+    /// and the bytes it left for whoever reads next (the console's parser once a view or picker returns).
+    fn read(bytes: &[u8]) -> (Got, Vec<u8>) {
+        let (tx, rx) = mpsc::channel();
+        for &b in bytes {
+            let _ = tx.send(b);
+        }
+        drop(tx);
+        let got = read_key_or_gone(&rx, Duration::from_millis(50));
+        (got, rx.try_iter().collect())
+    }
+
+    #[test]
+    fn a_longer_escape_sequence_is_read_whole_and_never_closes_a_view_as_esc() {
+        // The review, the files and the reader close on Esc (0x1b). They keep the console's mouse reporting, so the wheel sends
+        // `ESC [ < 65 ; x ; y M`; Page Down sends `ESC [ 6 ~`. Only two bytes after ESC were read: the view closed as if Esc was
+        // pressed and the rest of the sequence was left for the console, which read it as typed keys.
+        let cases: [(&str, &[u8], Got); 7] = [
+            ("wheel down in a view", b"\x1b[<65;10;3M", Ok(None)),
+            ("click in a view", b"\x1b[<0;10;3M", Ok(None)),
+            ("Page Down", b"\x1b[6~", Ok(None)),
+            ("Ctrl+Down (xterm modifier)", b"\x1b[1;5B", Ok(Some(b'j'))),
+            // Controls: unaffected before the fix as after it.
+            ("control: Down", b"\x1b[B", Ok(Some(b'j'))),
+            ("control: lone Esc", b"\x1b", Ok(Some(0x1b))),
+            ("control: q", b"q", Ok(Some(b'q'))),
+        ];
+        let mut failed = Vec::new();
+        for (name, bytes, key) in cases {
+            let (got, left) = read(bytes);
+            println!(
+                "{name}\n  EXPECTED: key {key:?}, left for the console {:?}\n  ACTUAL:   key {got:?}, left for the console {:?}",
+                "",
+                String::from_utf8_lossy(&left)
+            );
+            if got != key || !left.is_empty() {
+                failed.push(name);
+            }
+        }
+        assert!(failed.is_empty(), "differed: {failed:?}");
+    }
+
+    #[test]
+    fn what_follows_an_escape_sequence_is_the_next_key_and_unfinished_ones_are_esc() {
+        let (tx, rx) = mpsc::channel();
+        for &b in b"\x1b[6~q\x1b[<64;1;1Mk" {
+            let _ = tx.send(b);
+        }
+        drop(tx);
+        let wait = Duration::from_millis(50);
+        let mut got = Vec::new();
+        for _ in 0..5 {
+            got.push(read_key_or_gone(&rx, wait));
+        }
+        let cases = [
+            // Page Down, q, the wheel, k, then the keyboard is gone: in order, nothing lost or eaten.
+            (
+                "keys after sequences",
+                format!(
+                    "{:?}",
+                    [Ok(None), Ok(Some(b'q')), Ok(None), Ok(Some(b'k')), Err(())]
+                ),
+                format!("{got:?}"),
+            ),
+            // `ESC [` with nothing after it is Esc, as before.
+            (
+                "unfinished ESC [",
+                format!("{:?}", (Ok::<_, ()>(Some(0x1bu8)), "")),
+                {
+                    let (k, left) = read(b"\x1b[");
+                    format!("{:?}", (k, String::from_utf8_lossy(&left)))
+                },
+            ),
+            // Alt and a key: Esc, both bytes taken, as before.
+            ("Alt+x", format!("{:?}", (Ok::<_, ()>(Some(0x1bu8)), "")), {
+                let (k, left) = read(b"\x1bx");
+                format!("{:?}", (k, String::from_utf8_lossy(&left)))
+            }),
+            // The earlier split view's questions read the same way.
+            (
+                "read_key: Page Down then y",
+                format!("{:?}", (None::<u8>, Some(b'y'))),
+                {
+                    let (tx, rx) = mpsc::channel();
+                    for &b in b"\x1b[5~y" {
+                        let _ = tx.send(b);
+                    }
+                    drop(tx);
+                    format!("{:?}", (read_key(&rx, wait), read_key(&rx, wait)))
+                },
+            ),
+        ];
+        let mut failed = Vec::new();
+        for (name, expected, actual) in cases {
+            println!("{name}\n  EXPECTED: {expected}\n  ACTUAL:   {actual}");
+            if expected != actual {
+                failed.push(name);
+            }
+        }
+        assert!(failed.is_empty(), "differed: {failed:?}");
+    }
+}
+
+/// Follow-up #829: the console's question path (paste framing, refresh, answers).
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod question_path_tests {
+    use super::*;
+    use agora_tui::app::{Key, Mouse, MouseKind};
+
+    const PASTE_ON: &[u8] = b"\x1b[200~";
+
+    fn area() -> Area {
+        Area::new(0, 0, 100, 30)
+    }
+
+    fn key(c: char) -> AppEvent {
+        AppEvent::Key(Key::Char(c))
+    }
+
+    fn moved() -> AppEvent {
+        AppEvent::Mouse(Mouse {
+            kind: MouseKind::Move,
+            col: 3,
+            row: 4,
+            ..Mouse::default()
+        })
+    }
+
+    /// P1: turning the mouse off or on writes no paste framing (DECSET 2004), so a paste that began before a question stays framed
+    /// while the mouse is released; the framing is written by its own function, once per change.
+    #[test]
+    fn the_mouse_never_writes_paste_framing() {
+        for on in [true, false] {
+            let mut out = Vec::new();
+            write_mouse(&mut out, on);
+            assert!(!String::from_utf8_lossy(&out).contains("2004"), "{on}");
+        }
+        let state = std::sync::atomic::AtomicBool::new(false);
+        let mut out = Vec::new();
+        assert!(!set_paste(&mut out, &state, true));
+        write_mouse(&mut out, false);
+        // Still on after the mouse went off: nothing switched it off, and asking again writes nothing.
+        assert!(set_paste(&mut out, &state, true));
+        let text = String::from_utf8_lossy(&out).to_string();
+        assert_eq!(text.matches("\x1b[?2004h").count(), 1, "{text:?}");
+        assert!(!text.contains("2004l"));
+        assert!(set_paste(&mut out, &state, false));
+        assert!(String::from_utf8_lossy(&out).ends_with("\x1b[?2004l"));
+    }
+
+    /// A refusal still pending when a routine refresh replaces the session stays (renumbered); what was counted in the old session's
+    /// numbers ends.
+    #[test]
+    fn a_refusal_is_kept_across_a_refresh() {
+        let mut refused = Some(TypingRefused {
+            agent: "laptop/a1".into(),
+            request: 7,
+        });
+        let mut allowed = Some(("laptop/a1".to_string(), 5));
+        let mut taken = Taken::new();
+        taken.insert(("laptop".into(), "t-a1".into()), 6);
+        carry_refusal(&mut refused, &mut allowed, &mut taken);
+        assert_eq!(
+            refused,
+            Some(TypingRefused {
+                agent: "laptop/a1".into(),
+                request: 0
+            })
+        );
+        assert!(allowed.is_none() && taken.is_empty());
+    }
+
+    /// P2: a routine refresh waits for typing replies still in flight, but not for ever.
+    #[test]
+    fn a_refresh_waits_for_typing_replies() {
+        let due = Duration::from_millis(REFRESH_MS);
+        assert!(!refresh_due(due - Duration::from_millis(1), 0));
+        assert!(refresh_due(due, 0));
+        assert!(!refresh_due(due, 2), "a keystroke is still in flight");
+        assert!(!refresh_due(
+            due + REFRESH_PATIENCE - Duration::from_millis(1),
+            1
+        ));
+        assert!(refresh_due(due + REFRESH_PATIENCE, 1));
+    }
+
+    /// P2: the question after a refused keystroke reads the rest of a paste, whose opening marker was forwarded, as a paste.
+    #[test]
+    fn a_paste_forwarded_before_the_question_goes_on_as_a_paste() {
+        let lines = vec!["Allow?".to_string()];
+        // Control: a fresh parser takes the pasted `y` for an answer.
+        let (tx, rx) = mpsc::channel();
+        tx.send(b'y').unwrap();
+        assert_eq!(
+            read_answer(
+                &mut Parser::default(),
+                &rx,
+                &lines,
+                Duration::from_millis(200)
+            ),
+            Some(b'y')
+        );
+        // The forwarded batch ended inside a paste: its `y` is text, and the end marker closes it.
+        let mut tracker = Parser::default();
+        track_forwarded(&mut tracker, [PASTE_ON, b"abc"].concat().as_slice());
+        let (tx, rx) = mpsc::channel();
+        let mut plain = Plain::with(&rx, tracker);
+        for b in b"y\x1b[201~" {
+            tx.send(*b).unwrap();
+        }
+        assert_eq!(
+            read_answer(&mut plain.1, plain.0, &lines, Duration::from_millis(200)),
+            None
+        );
+        // The paste is over: now a deliberate `y` answers.
+        tx.send(b'y').unwrap();
+        assert_eq!(
+            read_answer(&mut plain.1, plain.0, &lines, Duration::from_millis(200)),
+            Some(b'y')
+        );
+    }
+
+    /// P2: a question over the console keeps the open terminal (and with it its scrollback and learned modes). A source check, since
+    /// `over_console` needs a live `Session` (a TLS connection to a hub), which a unit test cannot make.
+    #[test]
+    fn a_question_does_not_close_the_preview() {
+        // A Windows checkout may turn line ends into CRLF; the searches below use LF.
+        let src = source();
+        let a = src.find("\nfn over_console<").unwrap();
+        let body = &src[a..a + src[a..].find("\n}\n").unwrap()];
+        assert!(
+            !body.contains("preview") && !body.contains(".close("),
+            "{body}"
+        );
+    }
+
+    /// P3: pointer motion with no button in the same read neither answers nor spoils a deliberate key.
+    #[test]
+    fn passive_motion_does_not_spoil_an_answer() {
+        let lines = vec!["Allow?".to_string()];
+        assert_eq!(one_answer(&[key('y')], area(), &lines), Some(b'y'));
+        assert_eq!(
+            one_answer(&[moved(), key('y'), moved()], area(), &lines),
+            Some(b'y')
+        );
+        assert_eq!(one_answer(&[moved(), moved()], area(), &lines), None);
+        // Still never several keys, nor a paste.
+        assert_eq!(
+            one_answer(&[moved(), key('y'), key('y')], area(), &lines),
+            None
+        );
+        assert_eq!(
+            one_answer(&[moved(), AppEvent::Paste("y".into())], area(), &lines),
+            None
+        );
+    }
+}
+
+#[cfg(test)]
+mod start_pick_tests {
+    use super::*;
+    use agora_i18n::Catalog;
+
+    /// Answers each question with the next key, and keeps each question it was shown.
+    struct Script {
+        rx: mpsc::Receiver<u8>,
+        shown: Vec<Vec<String>>,
+    }
+
+    impl Asker for Script {
+        fn rx(&self) -> &mpsc::Receiver<u8> {
+            &self.rx
+        }
+        fn show(&mut self, lines: &[String]) {
+            self.shown.push(lines.to_vec());
+        }
+        fn frame(&mut self, _: &[u8]) {}
+        fn discard(&mut self) {}
+    }
+
+    fn script(keys: &[u8]) -> Script {
+        let (tx, rx) = mpsc::channel();
+        for k in keys {
+            tx.send(*k).unwrap_or_else(|_| panic!("send"));
+        }
+        Script {
+            rx,
+            shown: Vec::new(),
+        }
+    }
+
+    /// Sixteen installed kinds, as on the machine of RM-59: the last ones are Shell and WrongStack.
+    fn sixteen() -> Vec<(String, String)> {
+        let mut kinds: Vec<_> = (1..=14)
+            .map(|i| (format!("kind{i:02}"), format!("Agent {i:02}")))
+            .collect();
+        kinds.push(("shell".into(), "Shell".into()));
+        kinds.push(("wrongstack".into(), "WrongStack".into()));
+        kinds
+    }
+
+    fn pick(keys: &[u8], kinds: &[(String, String)]) -> (Option<usize>, Vec<Vec<String>>) {
+        let say = Say(Catalog::english());
+        let mut ask = script(keys);
+        let got = pick_kind(
+            &say,
+            &mut ask,
+            "blackview",
+            &[],
+            kinds,
+            None,
+            Area::new(0, 0, 120, 40),
+            Duration::from_millis(50),
+        );
+        (got, ask.shown)
+    }
+
+    /// #910 (RM-59): with sixteen kinds every one can be chosen: n turns to the next nine, whose numbers start again at 1, and the
+    /// question says so in this terminal's words (from the locale, never the message id).
+    #[test]
+    fn every_kind_of_sixteen_can_be_chosen_and_the_question_says_how_to_reach_the_rest() {
+        let kinds = sixteen();
+        let (got, shown) = pick(b"n7", &kinds);
+        assert_eq!(got, Some(15), "{shown:#?}");
+        assert_eq!(kinds[15].1, "WrongStack");
+        assert_eq!(shown.len(), 2, "{shown:#?}");
+        assert_eq!(
+            shown[0][0],
+            "Start which agent on blackview? Press its number, n for the next page (1 of 2), any other key cancels."
+        );
+        assert!(shown[0].iter().any(|l| l == "9  Agent 09"), "{shown:#?}");
+        assert!(!shown[0].iter().any(|l| l.contains("Shell")), "{shown:#?}");
+        assert_eq!(
+            shown[1][0],
+            "Start which agent on blackview? Press its number, n for the next page (2 of 2), any other key cancels."
+        );
+        assert!(shown[1].iter().any(|l| l == "1  Agent 10"), "{shown:#?}");
+        assert!(shown[1].iter().any(|l| l == "6  Shell"), "{shown:#?}");
+        assert!(shown[1].iter().any(|l| l == "7  WrongStack"), "{shown:#?}");
+        // The 10th kind is 1 on the second page; n on the last page comes back to the first.
+        assert_eq!(pick(b"n1", &kinds).0, Some(9));
+        assert_eq!(pick(b"nn3", &kinds).0, Some(2));
+        // A number past the last page's end, and any other key, cancel.
+        assert_eq!(pick(b"n8", &kinds).0, None);
+        assert_eq!(pick(b"x", &kinds).0, None);
+        assert_eq!(pick(b"", &kinds).0, None);
+    }
+
+    /// Nine kinds or fewer fit on one page: the question is the one it always was, and n cancels like any other key.
+    #[test]
+    fn nine_kinds_or_fewer_keep_the_one_page_question() {
+        let kinds: Vec<_> = sixteen().into_iter().take(9).collect();
+        let (got, shown) = pick(b"9", &kinds);
+        assert_eq!(got, Some(8));
+        assert_eq!(
+            shown[0][0],
+            "Start which agent on blackview? Press its number, any other key cancels."
+        );
+        assert_eq!(pick(b"n", &kinds).0, None);
+    }
+}
+
+/// Codex's review of ADR-0101 part B: a tab's Alt key answers exactly that tab's request, signed for it, whatever the tree selects.
+#[cfg(test)]
+mod tab_answer_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use agora_i18n::Catalog;
+    use agora_protocol::v1::{ApprovalScope, ApprovalSnapshot};
+
+    fn ask(n: u32) -> ApprovalSnapshot {
+        ApprovalSnapshot {
+            approval_id: format!("mac/ap-{n}"),
+            agent_id: format!("mac/agent-{n}"),
+            action: "run_command".into(),
+            detail: format!("git status {n}"),
+            scopes: vec![ApprovalScope::Once as i32, ApprovalScope::Always as i32],
+            always_label: format!("Always allow git status {n}"),
+            always_option_id: format!("opt-{n}"),
+            ..Default::default()
+        }
+    }
+
+    fn two() -> Snapshot {
+        Snapshot {
+            approvals: vec![ask(1), ask(2)],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_tabs_request_is_signed_not_the_trees_selection() {
+        let s = two();
+        // The tree is on agent-1; the keyboard is in agent-2's tab.
+        let tab = Target::Tab {
+            agent: "mac/agent-2".into(),
+            approval: "mac/ap-2".into(),
+        };
+        let (a, owner) = target_request(&s, "mac/agent-1", &tab).unwrap();
+        assert_eq!(
+            (a.approval_id.as_str(), owner.as_str()),
+            ("mac/ap-2", "mac/agent-2")
+        );
+        let (bytes, scope) = agora_tui::client::answer_message(&a, Answer::AllowAlways).unwrap();
+        assert_eq!(scope, ApprovalScope::Always);
+        assert_eq!(
+            bytes,
+            agora_tui::device::always_message(
+                "mac",
+                "ap-2",
+                "agent-2",
+                "run_command",
+                "git status 2",
+                "Always allow git status 2",
+                "opt-2"
+            )
+        );
+        // Alt+Y signs the single answer of ap-2 too.
+        assert_eq!(
+            agora_tui::client::answer_message(&a, Answer::Allow)
+                .unwrap()
+                .0,
+            agora_tui::device::approval_message("mac", "ap-2", true)
+        );
+        // The tree's own keys keep answering the selected agent's request.
+        let (a, _) = target_request(&s, "mac/agent-1", &Target::Selected).unwrap();
+        assert_eq!(a.approval_id, "mac/ap-1");
+    }
+
+    #[test]
+    fn a_tabs_request_that_is_gone_answers_nothing_never_another() {
+        let s = Snapshot {
+            approvals: vec![ask(1)],
+            ..Default::default()
+        };
+        let gone = Target::Tab {
+            agent: "mac/agent-2".into(),
+            approval: "mac/ap-2".into(),
+        };
+        assert_eq!(target_request(&s, "mac/agent-2", &gone), None);
+        // An id that now belongs to another agent is not this tab's either.
+        let moved = Target::Tab {
+            agent: "mac/agent-2".into(),
+            approval: "mac/ap-1".into(),
+        };
+        assert_eq!(target_request(&s, "mac/agent-1", &moved), None);
+    }
+
+    /// Codex's re-review: with the tree on agent-1 and the keyboard in agent-2's tab, agent-2's start request is never marked read from
+    /// the inspector, which shows agent-1's card.
+    #[test]
+    fn a_tabs_start_request_is_not_read_from_another_agents_card() {
+        let start = |n: u32| ApprovalSnapshot {
+            approval_id: format!("mac/ap-{n}"),
+            agent_id: format!("mac/agent-{n}"),
+            action: "agent.start".into(),
+            detail: r#"{"kind":"codex","prompt":"fix it"}"#.into(),
+            ..Default::default()
+        };
+        let s = Snapshot {
+            approvals: vec![start(1), start(2)],
+            ..Default::default()
+        };
+        let text = |id: &str, _: &[(&str, Arg)]| id.to_string();
+        // What the inspector draws beside the tab: the tree's selection (agent-1), whole at this size.
+        let shown = agora_tui::split::app_details_in_tab(&s, "mac/agent-1", 80, 40, &text).start;
+        assert_eq!(shown, Some(("mac/ap-1".to_string(), true)));
+        // The inspector shows agent-1's own request beside the tab, not the tab's (agent-2's).
+        let displayed = displayed_request(&s, "mac/agent-1", true).map(|d| d.approval_id.clone());
+        assert_eq!(displayed.as_deref(), Some("mac/ap-1"));
+        let own_card = displayed.as_deref() == Some("mac/ap-2");
+        assert!(!start_read_in_inspector(
+            own_card,
+            shown.as_ref(),
+            "mac/ap-2"
+        ));
+        // Even a card of the same id is not read when the inspector shows another agent.
+        assert!(!start_read_in_inspector(
+            false,
+            Some(&("mac/ap-2".to_string(), true)),
+            "mac/ap-2"
+        ));
+        // The tab's own agent selected: its own card counts.
+        let own = agora_tui::split::app_details_in_tab(&s, "mac/agent-2", 80, 40, &text).start;
+        let own_card =
+            displayed_request(&s, "mac/agent-2", true).is_some_and(|d| d.approval_id == "mac/ap-2");
+        assert!(start_read_in_inspector(own_card, own.as_ref(), "mac/ap-2"));
+        // A card shown cut is never read.
+        assert!(!start_read_in_inspector(
+            true,
+            Some(&("mac/ap-2".to_string(), false)),
+            "mac/ap-2"
+        ));
+    }
+
+    /// The conservative path (Codex's third review of #1012): "always" is taken ONLY in the request box. Every entry point (the inspector
+    /// showing it whole, the commands with the keyboard in a tab, Alt+A in a tab, Alt+A in a chat that shows it whole) opens the box and
+    /// signs nothing itself.
+    #[test]
+    fn every_always_entry_point_opens_the_box_and_signs_nothing() {
+        let a = ask(2);
+        let s = two();
+        // The inspector shows exactly this request, whole (the tree on agent-2): in view, yet "always" goes to the box.
+        let shown = displayed_request(&s, "mac/agent-2", false);
+        assert!(request_in_view(&a, shown, true, None));
+        assert_eq!(take_answer(Answer::AllowAlways, true), Take::Box);
+        // A chat tab that showed all of it: still the box.
+        assert!(request_in_view(&a, None, false, Some("mac/ap-2")));
+        assert_eq!(take_answer(Answer::AllowAlways, true), Take::Box);
+        // Alt+A in a terminal tab whose request is not in the inspector: the box.
+        assert!(!request_in_view(
+            &a,
+            displayed_request(&s, "mac/agent-1", true),
+            true,
+            None
+        ));
+        assert_eq!(take_answer(Answer::AllowAlways, false), Take::Box);
+        // A single Allow or a Deny of a request in view goes at once; out of view, the box too.
+        assert_eq!(take_answer(Answer::Allow, true), Take::Send(Answer::Allow));
+        assert_eq!(take_answer(Answer::Deny, true), Take::Send(Answer::Deny));
+        assert_eq!(take_answer(Answer::Allow, false), Take::Box);
+        assert_eq!(take_answer(Answer::Deny, false), Take::Box);
+    }
+
+    /// The commands (Alt+K) with the keyboard in a tab whose agent has no request: the fleet's first request is answered only in the box,
+    /// never as if the inspector (which beside a tab shows no other agent's request) had shown it.
+    #[test]
+    fn a_command_from_a_tab_never_answers_a_request_the_inspector_does_not_show() {
+        let s = Snapshot {
+            approvals: vec![ask(2)],
+            ..Default::default()
+        };
+        let (a, _) = target_request(&s, "mac/agent-1", &Target::Selected).unwrap();
+        assert_eq!(
+            a.approval_id, "mac/ap-2",
+            "the fleet's first request, for the box"
+        );
+        assert_eq!(displayed_request(&s, "mac/agent-1", true), None);
+        let in_view = request_in_view(&a, displayed_request(&s, "mac/agent-1", true), true, None);
+        assert!(!in_view);
+        for reply in [Answer::Allow, Answer::Deny, Answer::AllowAlways] {
+            assert_eq!(take_answer(reply, in_view), Take::Box, "{reply:?}");
+        }
+        // In the tree the inspector does show the first request (app_details): a single answer may go from there.
+        assert_eq!(
+            displayed_request(&s, "mac/agent-1", false).map(|d| d.approval_id.as_str()),
+            Some("mac/ap-2")
+        );
+    }
+
+    /// Only a key in the box signs, and "always" only from a box last drawn whole.
+    #[test]
+    fn only_a_key_in_a_box_drawn_whole_gives_always() {
+        let say = Say(Catalog::english());
+        let lines = request_box_lines(&say, &two(), &ask(2));
+        let big = Area {
+            x: 0,
+            y: 0,
+            width: 120,
+            height: 40,
+        };
+        let small = Area {
+            x: 0,
+            y: 0,
+            width: 120,
+            height: u16::try_from(lines.len()).unwrap(),
+        };
+        assert_eq!(
+            box_reply(Some(Answer::AllowAlways), &lines, Some(big)),
+            Ok(Answer::AllowAlways)
+        );
+        assert_eq!(
+            box_reply(Some(Answer::AllowAlways), &lines, Some(small)),
+            Err(Some("tui-always-too-small"))
+        );
+        assert_eq!(
+            box_reply(Some(Answer::AllowAlways), &lines, None),
+            Err(Some("tui-always-too-small"))
+        );
+        assert_eq!(
+            box_reply(Some(Answer::Allow), &lines, Some(small)),
+            Ok(Answer::Allow)
+        );
+        assert_eq!(box_reply(None, &lines, Some(big)), Err(None));
+    }
+
+    /// A key that comes with a change of the window's size is dropped: the box is drawn again first, and only a key after that counts.
+    #[test]
+    fn a_key_that_comes_with_a_resize_is_dropped_until_the_box_is_drawn_again() {
+        use agora_tui::app::Key;
+        let lines = vec!["question".to_string(), "A allows it always".to_string()];
+        let drawn = Area {
+            x: 0,
+            y: 0,
+            width: 40,
+            height: 10,
+        };
+        let bigger = Area {
+            x: 0,
+            y: 0,
+            width: 120,
+            height: 40,
+        };
+        let key = [AppEvent::Key(Key::Char('A'))];
+        assert_eq!(
+            box_step(drawn, bigger, &key, &lines, one_answer),
+            BoxStep::Redraw
+        );
+        assert_eq!(
+            box_step(bigger, bigger, &key, &lines, one_answer),
+            BoxStep::Key(b'A')
+        );
+        assert_eq!(
+            box_step(drawn, drawn, &[], &lines, one_answer),
+            BoxStep::Wait
+        );
+    }
+
+    /// ADR-0106 (#1140): a viewer's chat tab shows what the agent asks, without the keys that answer it (the hub would refuse them).
+    #[test]
+    fn a_viewers_chat_shows_a_request_without_the_keys_that_answer_it() {
+        let say = Say(Catalog::english());
+        let a = ask(2);
+        let (member, _) = chat_request_block(&say, &a, 200, false);
+        let (viewer, whole) = chat_request_block(&say, &a, 200, true);
+        assert!(whole);
+        assert!(member.iter().any(|l| l.contains("Alt+N")), "{member:?}");
+        assert!(viewer.iter().all(|l| !l.contains("Alt+")), "{viewer:?}");
+        assert_eq!(
+            viewer[..],
+            member[..viewer.len()],
+            "the same request, keys left out"
+        );
+    }
+
+    /// Codex's re-review: Alt+A in a chat tab counts the request as read only when all of its block, the duration warning included,
+    /// fits the pane as drawn; otherwise the box opens (and nothing is signed without a key there).
+    #[test]
+    fn a_chat_shows_an_always_request_only_when_all_of_it_fits() {
+        let say = Say(Catalog::english());
+        let a = ask(2);
+        let (block, whole) = chat_request_block(&say, &a, 40, false);
+        assert!(whole);
+        assert!(block.iter().any(|l| l.contains("possibly")), "{block:#?}");
+        let need = block.len() + 2;
+        // A compact pane that would cut the warning: not in view (the box takes the answer).
+        assert!(!chat_shows_request(
+            &say,
+            &a,
+            (40, u16::try_from(need - 1).unwrap()),
+            false,
+            0
+        ));
+        // The head line or a note take rows too.
+        assert!(!chat_shows_request(
+            &say,
+            &a,
+            (40, u16::try_from(need).unwrap()),
+            true,
+            0
+        ));
+        assert!(!chat_shows_request(
+            &say,
+            &a,
+            (40, u16::try_from(need).unwrap()),
+            false,
+            1
+        ));
+        // Room for all of it: in view.
+        assert!(chat_shows_request(
+            &say,
+            &a,
+            (40, u16::try_from(need).unwrap()),
+            false,
+            0
+        ));
+        assert!(chat_shows_request(&say, &a, (40, 60), true, 2));
+        // A request longer than its four rows is cut in the pane: never in view there, whatever the height.
+        let mut long = ask(2);
+        long.detail = "x".repeat(400);
+        assert!(!chat_request_block(&say, &long, 40, false).1);
+        assert!(!chat_shows_request(&say, &long, (40, 200), false, 0));
+    }
+
+    /// Codex's re-review: in a window too small for the whole request box, its `A` signs nothing.
+    #[test]
+    fn an_always_answer_is_never_taken_from_a_cut_box() {
+        let say = Say(Catalog::english());
+        let lines = request_box_lines(&say, &two(), &ask(2));
+        let area = |width, height| Area {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        };
+        assert!(always_box_shown(&lines, area(120, 40)));
+        assert!(!always_box_shown(
+            &lines,
+            area(120, u16::try_from(lines.len()).unwrap())
+        ));
+        assert!(!always_box_shown(&lines, area(30, 12)));
+    }
+
+    #[test]
+    fn the_request_box_warns_before_an_always_answer_is_given() {
+        let say = Say(Catalog::english());
+        let s = two();
+        let lines = request_box_lines(&say, &s, &ask(2));
+        let all = lines.join("\n");
+        assert!(
+            all.contains("In its own words: “Always allow git status 2”"),
+            "{all}"
+        );
+        assert!(
+            all.contains("the agent decides what that covers and how long it keeps the answer, possibly longer than this session"),
+            "{all}"
+        );
+        assert!(all.contains("A allows it always"), "{all}");
+        // A request without "always" has neither.
+        let mut once = ask(1);
+        once.scopes = vec![ApprovalScope::Once as i32];
+        let all = request_box_lines(&say, &s, &once).join("\n");
+        assert!(
+            !all.contains("In its own words") && !all.contains("possibly longer"),
+            "{all}"
+        );
+    }
+}
+
+/// #1099: the folder picker's dialogue against a machine that answers as the hub would for a member, a viewer or the owner, and what a
+/// new connection does to the role the console holds.
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod folder_role_tests {
+    use super::*;
+    use agora_i18n::Catalog;
+    use agora_protocol::v1::{CheckoutSnapshot, DirectoryEntries, NodeSnapshot, ParamValue};
+    use agora_tui::picker::Role;
+    use std::collections::HashMap;
+
+    /// Answers each folder as written here (anything else: gone), and keeps what it was asked.
+    #[derive(Default)]
+    struct Machine {
+        answers: HashMap<(String, String), Result<DirectoryEntries, ErrorInfo>>,
+        asked: Vec<(String, String)>,
+        /// Every request fails with this code (the link or the machine is gone).
+        dead: Option<String>,
+    }
+
+    impl Machine {
+        fn folder(mut self, node: &str, path: &str, parent: &str) -> Self {
+            let listing = DirectoryEntries {
+                path: if path.is_empty() { "/home/me" } else { path }.into(),
+                parent: parent.into(),
+                ..DirectoryEntries::default()
+            };
+            self.answers.insert((node.into(), path.into()), Ok(listing));
+            self
+        }
+        fn refused(mut self, node: &str, path: &str) -> Self {
+            let mut e = ErrorInfo {
+                code: "auth.forbidden".into(),
+                ..ErrorInfo::default()
+            };
+            e.params.insert(
+                "action".into(),
+                ParamValue {
+                    value: Some(Value::Str("DirectoryList".into())),
+                },
+            );
+            self.answers.insert((node.into(), path.into()), Err(e));
+            self
+        }
+        fn paths(&self) -> Vec<&str> {
+            self.asked.iter().map(|(_, p)| p.as_str()).collect()
+        }
+    }
+
+    impl Folders for Machine {
+        fn list(&mut self, node: &str, path: &str) -> Result<DirectoryEntries, ErrorInfo> {
+            self.asked.push((node.into(), path.into()));
+            // A dialogue that asks again and again without reading a key never ends: stop it here instead.
+            assert!(self.asked.len() < 50, "asked without end: {:?}", self.asked);
+            if let Some(code) = &self.dead {
+                return Err(ErrorInfo {
+                    code: code.clone(),
+                    ..ErrorInfo::default()
+                });
+            }
+            self.answers
+                .get(&(node.into(), path.into()))
+                .cloned()
+                .unwrap_or_else(|| {
+                    Err(ErrorInfo {
+                        code: "directory.not_found".into(),
+                        ..ErrorInfo::default()
+                    })
+                })
+        }
+    }
+
+    /// Types the keys given, then the keyboard is gone (the picker ends as cancelled); keeps every frame drawn.
+    struct Keys {
+        rx: mpsc::Receiver<u8>,
+        frames: Vec<String>,
+    }
+
+    impl Asker for Keys {
+        fn rx(&self) -> &mpsc::Receiver<u8> {
+            &self.rx
+        }
+        fn show(&mut self, _: &[String]) {}
+        fn frame(&mut self, bytes: &[u8]) {
+            self.frames
+                .push(String::from_utf8_lossy(bytes).into_owned());
+        }
+    }
+
+    fn keys(typed: &[u8]) -> Keys {
+        let (tx, rx) = mpsc::channel();
+        for k in typed {
+            tx.send(*k).unwrap();
+        }
+        Keys {
+            rx,
+            frames: Vec::new(),
+        }
+    }
+
+    /// ADR-0106 (#1140): the plain list's reader of a start request (Enter) shows a viewer the whole request without how to answer it.
+    #[test]
+    fn a_viewers_reader_of_a_start_request_does_not_say_how_to_answer() {
+        let say = Say(Catalog::english());
+        let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+        let a = agora_protocol::v1::ApprovalSnapshot {
+            approval_id: "n1/a9".into(),
+            agent_id: "n1/agent-1".into(),
+            action: "agent.start".into(),
+            detail: r#"{"node":"n1","agent":"agent-1","agent_kind":"claude-code","kind":"codex","folder":"/w/proj","inside":true,"worktree":false,"depth":1,"prompt":"Fix the tests."}"#.into(),
+            ..Default::default()
+        };
+        let answer = say.text(key!("tui-split-answer"), &[]);
+        let mut member = keys(b"");
+        read_start(&a, &mut member, &text, false);
+        assert!(member.frames[0].contains(&answer), "{:?}", member.frames);
+        let mut viewer = keys(b"");
+        read_start(&a, &mut viewer, &text, true);
+        assert!(!viewer.frames[0].contains(&answer), "{:?}", viewer.frames);
+        assert!(
+            viewer.frames[0].contains("Fix the tests."),
+            "{:?}",
+            viewer.frames
+        );
+    }
+
+    /// Machines `n1` and `n2`, online, with project folders at the paths given.
+    fn snapshot(n1: &[&str], n2: &[&str]) -> Snapshot {
+        let node = |id: &str| NodeSnapshot {
+            node_id: id.into(),
+            hostname: id.into(),
+            online: true,
+            ..NodeSnapshot::default()
+        };
+        let checkouts = n1
+            .iter()
+            .map(|p| ("n1", p))
+            .chain(n2.iter().map(|p| ("n2", p)))
+            .enumerate()
+            .map(|(i, (n, p))| CheckoutSnapshot {
+                checkout_id: format!("c{i}"),
+                node_id: n.into(),
+                project_id: format!("p{i}"),
+                path: (*p).into(),
+            })
+            .collect();
+        Snapshot {
+            nodes: vec![node("n1"), node("n2")],
+            checkouts,
+            ..Snapshot::default()
+        }
+    }
+
+    fn browse(
+        machine: &mut Machine,
+        snapshot: &Snapshot,
+        typed: &[u8],
+        role: &mut Role,
+    ) -> (Browsed, Vec<String>) {
+        let say = Say(Catalog::english());
+        let mut k = keys(typed);
+        let out = browse_folders(&say, machine, snapshot, "", &mut k, false, role);
+        (out, k.frames)
+    }
+
+    #[test]
+    fn with_the_role_not_known_a_project_folder_that_cannot_be_listed_opens_the_home_folder() {
+        // The owner's plain list opened at the home folder before #1099; when the project folder is gone it still does, instead of
+        // ending the picker with "could not list" before anything was drawn.
+        let mut m = Machine::default().folder("n1", "", "/home");
+        let mut role = Role::Unknown;
+        let (out, frames) = browse(&mut m, &snapshot(&["/srv/gone"], &[]), b"", &mut role);
+        assert_eq!(m.paths(), ["/srv/gone", ""]);
+        assert_eq!(out, Browsed::Said(String::new()), "drawn, then cancelled");
+        assert!(frames.last().unwrap().contains("/home/me"), "{frames:?}");
+    }
+
+    #[test]
+    fn a_picker_whose_folders_all_fail_ends_once_instead_of_asking_without_end() {
+        let say = Say(Catalog::english());
+        let failed = |code: &str| {
+            Browsed::Said(say.text(
+                key!("tui-folder-failed"),
+                &[("code", Arg::Str(code.into()))],
+            ))
+        };
+        let s = snapshot(&["/srv/mine"], &[]);
+        // The link is gone: no other folder is tried.
+        let mut m = Machine {
+            dead: Some("client.unreachable".into()),
+            ..Machine::default()
+        };
+        let (out, _) = browse(&mut m, &s, b"", &mut Role::Unknown);
+        assert_eq!(out, failed("client.unreachable"));
+        assert_eq!(m.paths(), ["/srv/mine"]);
+        // Neither the project folder nor the home folder can be listed: each asked once.
+        let mut m = Machine::default();
+        let (out, _) = browse(&mut m, &s, b"", &mut Role::Unknown);
+        assert_eq!(out, failed("directory.not_found"));
+        assert_eq!(m.paths(), ["/srv/mine", ""]);
+        // A subfolder that cannot be listed: back to the project folder, drawn again, then cancelled.
+        let mut m = Machine::default();
+        m.answers.insert(
+            ("n1".into(), "/srv/mine".into()),
+            Ok(DirectoryEntries {
+                path: "/srv/mine".into(),
+                entries: vec![agora_protocol::v1::DirectoryEntry {
+                    name: "api".into(),
+                    is_git: false,
+                }],
+                ..DirectoryEntries::default()
+            }),
+        );
+        let (out, _) = browse(&mut m, &s, b"\r", &mut Role::Unknown);
+        assert_eq!(out, Browsed::Said(String::new()));
+        assert_eq!(m.paths(), ["/srv/mine", "/srv/mine/api", "/srv/mine"]);
+    }
+
+    #[test]
+    fn a_person_refused_every_folder_is_told_before_choosing_among_their_projects() {
+        // A viewer with two projects on n1: the first is asked for before the choice is offered, and the reason shows with it. Going
+        // round the machines with `m` does not ask again.
+        let s = snapshot(&["/srv/a", "/srv/b"], &["/srv/c"]);
+        let mut m = Machine::default()
+            .refused("n1", "/srv/a")
+            .refused("n1", "/srv/b")
+            .folder("n2", "/srv/c", "");
+        let mut role = Role::Unknown;
+        let (out, frames) = browse(&mut m, &s, b"mm", &mut role);
+        assert_eq!(out, Browsed::Said(String::new()));
+        assert_eq!(m.paths(), ["/srv/a", "/srv/c"]);
+        assert_eq!(role, Role::Limited);
+        let said = Say(Catalog::english()).text(key!("tui-folder-role"), &[]);
+        assert!(frames[0].contains(&said), "{frames:?}");
+    }
+
+    #[test]
+    fn a_member_made_the_owner_goes_up_from_the_project_folder_when_the_hub_names_a_way_up() {
+        // The console still holds "not the owner" (the role changed over a routine refresh); the hub's answer names a way up.
+        let s = snapshot(&["/srv/mine"], &[]);
+        let mut m = Machine::default()
+            .folder("n1", "/srv/mine", "/srv")
+            .folder("n1", "/srv", "/");
+        let mut role = Role::Limited;
+        let (out, _) = browse(&mut m, &s, &[0x7f], &mut role);
+        assert_eq!(out, Browsed::Said(String::new()));
+        assert_eq!(m.paths(), ["/srv/mine", "/srv"]);
+        assert_eq!(role, Role::Unknown);
+        // A member's answer names none: ⌫ goes nowhere and the role stands.
+        let mut m = Machine::default().folder("n1", "/srv/mine", "");
+        let mut role = Role::Limited;
+        browse(&mut m, &s, &[0x7f], &mut role);
+        assert_eq!(m.paths(), ["/srv/mine"]);
+        assert_eq!(role, Role::Limited);
+    }
+
+    #[test]
+    fn a_lost_link_asks_for_the_role_again_and_a_routine_refresh_does_not() {
+        let say = Say(Catalog::english());
+        let hub = [("hub", Arg::Str("hub:7443".into()))];
+        let mut give = agora_tui::board::Lacking::default();
+        let mut pair = agora_tui::pair::Book::default();
+        pair.set_owner(agora_tui::pair::Owner::No);
+        let mut role = Role::Limited;
+        // A refresh: the notice is the console's own.
+        let mut notice = "something else".to_string();
+        connected_again(&say, &hub, &mut notice, &mut give, &mut pair, &mut role);
+        assert_eq!(
+            (pair.owner, role, notice.as_str()),
+            (agora_tui::pair::Owner::No, Role::Limited, "something else")
+        );
+        // The link was lost (the hub ends it when the role changes): asked again.
+        let mut notice = say.text(key!("tui-lost"), &hub);
+        connected_again(&say, &hub, &mut notice, &mut give, &mut pair, &mut role);
+        assert_eq!(
+            (pair.owner, role, notice.as_str()),
+            (agora_tui::pair::Owner::Unknown, Role::Unknown, "")
+        );
+    }
+}
+
+#[cfg(test)]
+mod registry_start_tests {
+    use super::needs_signed_start;
+
+    /// #1133: the terminal client sends the person to the signed folder start for exactly the kinds the node starts only when signed.
+    #[test]
+    fn only_a_registry_kind_run_by_a_package_runner_needs_the_signed_start() {
+        assert!(needs_signed_start("registry-gemini", "npx"));
+        assert!(needs_signed_start("registry-fast-agent", "uvx"));
+        assert!(needs_signed_start("registry-x", "npx.cmd"));
+        assert!(!needs_signed_start("registry-goose", "goose"));
+        assert!(!needs_signed_start("my-gemini", "npx"));
+        assert!(!needs_signed_start("codex", "codex"));
+    }
+}
+
+/// ADR-0106: the console's viewer gates against a real hub (in this process, over TLS) that names the person's role in its first frame:
+/// a viewer's console sends nothing the hub would refuse, so the owner's Activity gets no row from it; a member's console still acts.
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod viewer_console_tests {
+    use super::*;
+    use agora_hub::users::{Access, Role as PersonRoleOnHub};
+    use std::sync::Arc;
+
+    struct OneRole(PersonRoleOnHub);
+    impl agora_hub::server::ClientAuth for OneRole {
+        fn check(&self, t: &str) -> bool {
+            t == "token"
+        }
+        fn access(&self, t: &str) -> Option<Access> {
+            self.check(t).then(|| Access {
+                role: self.0,
+                user: "eda".into(),
+                projects: None,
+                session: String::new(),
+            })
+        }
+    }
+
+    struct Hubside {
+        _rt: tokio::runtime::Runtime,
+        state: Arc<agora_hub::server::ServerState>,
+        hub: agora_tui::client::Hub,
+    }
+
+    fn hub(role: PersonRoleOnHub) -> Hubside {
+        let ca = agora_hub::ca::Ca::generate("viewer test ca").unwrap();
+        let (cert, key) = ca.issue_server(&["localhost".to_string()]).unwrap();
+        let acceptor = agora_hub::tls::acceptor_with(&cert, &key, ca.cert_pem(), true).unwrap();
+        let ca_pem = ca.cert_pem().to_string();
+        let state = Arc::new(agora_hub::server::ServerState {
+            hub: Arc::new(
+                agora_hub::hub::Hub::open(agora_hub::store::SqliteStore::open_in_memory().unwrap())
+                    .unwrap(),
+            ),
+            support: agora_protocol::handshake::Support {
+                generations: vec![1],
+                capabilities: vec![],
+                required: vec![],
+            },
+            ca: None,
+            lockout: Arc::new(agora_hub::enroll::Lockout::new()),
+            auth: Box::new(OneRole(role)),
+            assets: None,
+            sessions: None,
+        });
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let l = rt
+            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .unwrap();
+        let addr = l.local_addr().unwrap();
+        rt.spawn(agora_hub::server::run(
+            l,
+            Arc::clone(&state),
+            Some(acceptor),
+        ));
+        Hubside {
+            _rt: rt,
+            state,
+            hub: agora_tui::client::Hub {
+                addr: addr.to_string(),
+                ca_pem,
+            },
+        }
+    }
+
+    /// What the hub wrote down for the person, as (action, outcome).
+    fn rows(h: &Hubside) -> Vec<(String, String)> {
+        agora_hub::audit::Audit::new(h.state.hub.store())
+            .list(0, Some("eda"), 100)
+            .unwrap()
+            .into_iter()
+            .map(|e| (e.action, e.outcome))
+            .collect()
+    }
+
+    /// A console on a test screen with one running agent on `n1`, selected, that asks for an answer.
+    fn console() -> Console {
+        let mut c = Console::new(
+            agora_tui::backend::Window::offscreen(100, 30).unwrap(),
+            ColorMode::Mono,
+        );
+        c.snapshot = Some(Snapshot {
+            pos: 1,
+            nodes: vec![agora_protocol::v1::NodeSnapshot {
+                node_id: "n1".into(),
+                online: true,
+                ..Default::default()
+            }],
+            agents: vec![agora_protocol::v1::AgentSnapshot {
+                agent_id: "n1/agent-1".into(),
+                node_id: "n1".into(),
+                running: true,
+                ..Default::default()
+            }],
+            approvals: vec![agora_protocol::v1::ApprovalSnapshot {
+                approval_id: "n1/r1".into(),
+                agent_id: "n1/agent-1".into(),
+                action: "Edit".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        c.selected = "n1/agent-1".into();
+        c
+    }
+
+    #[test]
+    fn a_viewers_console_learns_it_on_connecting_and_sends_nothing_its_keys_or_answers_would_have_refused(
+    ) {
+        let h = hub(PersonRoleOnHub::Viewer);
+        let say = Say(agora_i18n::Catalog::english());
+        let watching = say.text(key!("tui-viewer-watching"), &[]);
+        let mut session = Session::connect(&h.hub, "token").unwrap();
+        let mut c = console();
+        connected_role(&mut session, &mut c);
+        assert!(
+            c.app.viewer,
+            "the console knows a viewer from the hub's first frame"
+        );
+        assert_eq!(c.role, agora_tui::picker::Role::Limited);
+        let (_tx, rx) = mpsc::channel::<u8>();
+        let area = Area::new(0, 0, 100, 30);
+        // A key that would stop, remove, resume, start or answer: the line says why, and nothing goes to the hub.
+        for k in ['x', 'd', 'u', 's', 'f', 'v', 'y', 'n'] {
+            c.notice.clear();
+            assert!(
+                !command(&say, &mut session, &rx, false, &mut c, area, k),
+                "{k}"
+            );
+            assert_eq!(c.notice, watching, "{k}");
+        }
+        // Alt+Y in an agent's tab answers through the same path, and is held back too.
+        c.notice.clear();
+        let tab = Target::Tab {
+            agent: "n1/agent-1".into(),
+            approval: "n1/r1".into(),
+        };
+        assert!(!answer_command(
+            &say,
+            &mut session,
+            &rx,
+            &mut c,
+            area,
+            &tab,
+            Answer::Allow
+        ));
+        assert_eq!(c.notice, watching);
+        // Anything the hub would answer has had time to arrive.
+        let end = Instant::now() + Duration::from_millis(500);
+        while Instant::now() < end {
+            let _ = session.next(Duration::from_millis(50));
+        }
+        assert_eq!(rows(&h), Vec::<(String, String)>::new());
+    }
+
+    /// #1140: a viewer's chat tab has no line to type on: neither a request nor a mode or model switch is sent, nothing typed is kept,
+    /// and the footer says why. The session sends neither either. The owner's Activity gets no row.
+    #[test]
+    fn a_viewers_chat_tab_takes_no_typing_and_sends_no_request_or_switch() {
+        let h = hub(PersonRoleOnHub::Viewer);
+        let say = Say(agora_i18n::Catalog::english());
+        let watching = say.text(key!("tui-viewer-watching"), &[]);
+        let mut session = Session::connect(&h.hub, "token").unwrap();
+        let mut c = console();
+        connected_role(&mut session, &mut c);
+        assert!(c.app.viewer);
+        // Nothing waits: Enter would send at once (a waiting request holds the draft whatever the role).
+        if let Some(s) = c.snapshot.as_mut() {
+            s.approvals.clear();
+        }
+        let (_tx, rx) = mpsc::channel::<u8>();
+        let mut pane = chat_pane(&c);
+        for typed in [
+            &b"hello\r"[..],
+            b"/mode plan\r",
+            b"/model big\r",
+            b"/stop\r",
+            b"/effort high\r",
+            b"h",
+            b"i",
+        ] {
+            c.notice.clear();
+            chat_input(&say, &mut session, &rx, &mut c, &mut pane, typed);
+            assert_eq!(c.notice, watching, "{typed:?}");
+            assert!(pane.typed.is_empty(), "{typed:?}");
+        }
+        let forbidden = Err(agora_protocol::ErrorCode::AuthForbidden
+            .as_str()
+            .to_string());
+        assert_eq!(session.prompt("n1", "agent-1", "hello"), forbidden);
+        assert_eq!(
+            session.set_option("n1", "agent-1", false, "plan"),
+            forbidden
+        );
+        assert_eq!(session.set_option("n1", "agent-1", true, "big"), forbidden);
+        // ADR-0090: neither is Stop turn nor a setting, even when asked directly.
+        assert_eq!(session.cancel_turn("n1", "agent-1", false), forbidden);
+        assert_eq!(
+            session
+                .set_config("n1", "agent-1", "effort", "high")
+                .map_err(|e| e.code),
+            forbidden
+        );
+        let stop = turn_command(
+            &say,
+            &mut session,
+            &mut Plain::new(&rx),
+            ("n1", "agent-1"),
+            &agora_tui::chat::Ask::Stop { drop_queue: true },
+        );
+        assert_eq!(stop.1, TurnDone::Nothing);
+        assert!(stop.0.contains("auth.forbidden"), "{stop:?}");
+        let end = Instant::now() + Duration::from_millis(500);
+        while Instant::now() < end {
+            let _ = session.next(Duration::from_millis(50));
+        }
+        assert_eq!(rows(&h), Vec::<(String, String)>::new());
+    }
+
+    /// The same chat tab in a member's console takes what is typed (the viewer's above is not one that never does).
+    #[test]
+    fn a_members_chat_tab_takes_typing() {
+        let h = hub(PersonRoleOnHub::Member);
+        let say = Say(agora_i18n::Catalog::english());
+        let mut session = Session::connect(&h.hub, "token").unwrap();
+        let mut c = console();
+        connected_role(&mut session, &mut c);
+        let (_tx, rx) = mpsc::channel::<u8>();
+        let mut pane = chat_pane(&c);
+        c.notice.clear();
+        chat_input(&say, &mut session, &rx, &mut c, &mut pane, b"hi");
+        assert_eq!(pane.typed, b"hi");
+        assert!(c.notice.is_empty());
+    }
+
+    /// ADR-0090 step 7 in the chat tab: `/thinking` shows and hides the thinking, `/effort` and `/set` are read against the agent's
+    /// settings (one that acts without asking is typed twice), and the line above the conversation says the effort; nothing of this is
+    /// sent as a request.
+    #[test]
+    fn the_chat_tab_reads_thinking_effort_and_settings() {
+        use agora_protocol::v1::{
+            ChatEntry, ChatKind, ChatRole, SessionConfigCategory, SessionConfigOption,
+            SessionConfigType, SessionOption,
+        };
+        let say = Say(agora_i18n::Catalog::english());
+        let mut c = console();
+        if let Some(s) = c.snapshot.as_mut() {
+            s.approvals.clear();
+        }
+        let mut pane = chat_pane(&c);
+        pane.entries = vec![ChatEntry {
+            entry_id: 1,
+            role: ChatRole::Agent as i32,
+            kind: ChatKind::Thought as i32,
+            text: "a private thought".into(),
+            ..Default::default()
+        }];
+        let choice = |id: &str, skips: bool| SessionOption {
+            id: id.into(),
+            name: id.into(),
+            skips_permissions: skips,
+            ..Default::default()
+        };
+        pane.options = vec![SessionConfigOption {
+            id: "effort".into(),
+            name: "Effort".into(),
+            category: SessionConfigCategory::ThoughtLevel as i32,
+            r#type: SessionConfigType::Select as i32,
+            current: "low".into(),
+            choices: vec![
+                choice("low", false),
+                choice("high", false),
+                choice("free", true),
+            ],
+            ..Default::default()
+        }];
+        let area = Area::new(0, 0, 100, 24);
+        let drawn = conversation_lines(&say, &c, &pane, area);
+        assert!(drawn[0].contains("effort low"), "{drawn:?}");
+        assert!(drawn.iter().all(|l| !l.contains("private")), "{drawn:?}");
+        assert!(drawn.iter().any(|l| l.contains("/stop")), "{drawn:?}");
+        // A session is never reached by these: no hub is needed.
+        let h = hub(PersonRoleOnHub::Member);
+        let mut session = Session::connect(&h.hub, "token").unwrap();
+        let (_tx, rx) = mpsc::channel::<u8>();
+        // Typed key by key, then Enter (several bytes at once are a paste, whose line break is a space).
+        let type_line = |say: &Say,
+                         session: &mut Session,
+                         rx: &mpsc::Receiver<u8>,
+                         c: &mut Console,
+                         pane: &mut ChatPane,
+                         line: &str| {
+            for b in line.bytes().chain(*b"\r") {
+                chat_input(say, session, rx, c, pane, &[b]);
+            }
+        };
+        type_line(&say, &mut session, &rx, &mut c, &mut pane, "/thinking");
+        assert!(pane.thoughts);
+        let drawn = conversation_lines(&say, &c, &pane, area);
+        assert!(
+            drawn.iter().any(|l| l.contains("a private thought")),
+            "{drawn:?}"
+        );
+        type_line(&say, &mut session, &rx, &mut c, &mut pane, "/effort huge");
+        assert!(pane.note.contains("low, high, free"), "{}", pane.note);
+        type_line(&say, &mut session, &rx, &mut c, &mut pane, "/effort low");
+        assert!(pane.note.contains("already"), "{}", pane.note);
+        type_line(
+            &say,
+            &mut session,
+            &rx,
+            &mut c,
+            &mut pane,
+            "/set nothing on",
+        );
+        assert!(pane.note.contains("effort"), "{}", pane.note);
+        type_line(&say, &mut session, &rx, &mut c, &mut pane, "/effort free");
+        assert_eq!(pane.confirming.as_deref(), Some("/effort free"));
+        assert!(pane.note.contains("without asking"), "{}", pane.note);
+        assert_eq!(rows(&h), Vec::<(String, String)>::new());
+    }
+
+    /// ADR-0066: the start's settings question, driven key by key through to the launch it sends: the chosen pairs in the manifest's
+    /// order, signed over `directory-action-v4` exactly as sent (the node's own message builder checks it); an arrow types nothing into
+    /// a typed setting, and Esc sends no start.
+    #[test]
+    fn the_start_asks_the_settings_and_signs_what_it_sends() {
+        use agora_protocol::v1::LaunchSettingSpec;
+        use ring::signature::{UnparsedPublicKey, ECDSA_P256_SHA256_FIXED};
+        struct Keys {
+            rx: mpsc::Receiver<u8>,
+        }
+        impl Asker for Keys {
+            fn rx(&self) -> &mpsc::Receiver<u8> {
+                &self.rx
+            }
+            fn show(&mut self, _: &[String]) {}
+            fn frame(&mut self, _: &[u8]) {}
+        }
+        let keys = |bytes: &[u8]| {
+            let (tx, rx) = mpsc::channel();
+            for b in bytes {
+                tx.send(*b).unwrap();
+            }
+            Keys { rx }
+        };
+        let say = Say(agora_i18n::Catalog::english());
+        let specs = || {
+            vec![
+                LaunchSettingSpec {
+                    id: "effort".into(),
+                    label: "launch-setting-effort".into(),
+                    values: vec!["low".into(), "high".into()],
+                    default_value: String::new(),
+                },
+                LaunchSettingSpec {
+                    id: "model".into(),
+                    values: Vec::new(),
+                    ..Default::default()
+                },
+            ]
+        };
+        // `3` picks "high"; then "o4", an Up arrow (ESC [ A, which is `k` in a list) and Enter.
+        let mut ask = keys(b"3o4\x1b[A\r");
+        let chosen = ask_settings(&say, &mut ask, specs(), &[]).unwrap();
+        let want = vec![
+            ("effort".to_string(), "high".to_string()),
+            ("model".to_string(), "o4".to_string()),
+        ];
+        assert_eq!(chosen, want);
+        assert_eq!(ask_settings(&say, &mut keys(b"\x1b"), specs(), &[]), None);
+        // ADR-0066 decision 3: last time's choice is preselected, so Enter twice starts with it again; `1` still gives the default.
+        assert_eq!(
+            ask_settings(&say, &mut keys(b"\r\r"), specs(), &want).as_ref(),
+            Some(&want)
+        );
+        assert_eq!(
+            ask_settings(&say, &mut keys(b"1\r"), specs(), &want),
+            Some(vec![("model".to_string(), "o4".to_string())])
+        );
+        assert_eq!(
+            ask_settings(&say, &mut keys(b""), Vec::new(), &[]),
+            Some(Vec::new())
+        );
+        let (device, _) = Device::generate().unwrap();
+        let launch = signed_launch(
+            &device,
+            "laptop",
+            ("/home/me/app", "proj-1", "codex"),
+            false,
+            (vec!["fast".into()], Vec::new()),
+            chosen,
+            1_000,
+        )
+        .unwrap();
+        let sent: Vec<(String, String)> = launch
+            .settings
+            .iter()
+            .map(|s| (s.id.clone(), s.value.clone()))
+            .collect();
+        assert_eq!(sent, want);
+        let auth = launch.authorization.unwrap();
+        let message = agora_node::directory::launch_signed_message_v4(
+            "laptop",
+            "/home/me/app",
+            "codex",
+            "proj-1",
+            false,
+            false,
+            &launch.launch_options,
+            &launch.confirmed_launch_options,
+            &sent,
+            &auth.nonce,
+            auth.expires_at_ms,
+        );
+        let key: Vec<u8> = (0..device.public_key_hex().len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&device.public_key_hex()[i..i + 2], 16).unwrap())
+            .collect();
+        UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, &key)
+            .verify(&message, &auth.signature)
+            .expect("the node's v4 message verifies");
+    }
+
+    /// Review of #1242, F2: Stop turn and showing the thinking go through while the agent's request waits (a turn that waits for an
+    /// answer is the one most wanted stopped); any other line still waits for the answer.
+    #[test]
+    fn stop_is_sent_while_a_request_waits() {
+        use agora_protocol::v1::{ChatEntry, ChatKind, ChatRole, PermissionOutcome};
+        let say = Say(agora_i18n::Catalog::english());
+        let mut c = console();
+        let mut pane = chat_pane(&c);
+        assert!(c
+            .snapshot
+            .as_ref()
+            .and_then(|s| waiting_for(s, &pane.agent))
+            .is_some());
+        // A node that speaks the rich form shows the waiting request in the conversation.
+        pane.entries = vec![ChatEntry {
+            entry_id: 1,
+            role: ChatRole::Agent as i32,
+            kind: ChatKind::Permission as i32,
+            permission_outcome: PermissionOutcome::Pending as i32,
+            ..Default::default()
+        }];
+        let h = hub(PersonRoleOnHub::Member);
+        let mut session = Session::connect(&h.hub, "token").unwrap();
+        let (_tx, rx) = mpsc::channel::<u8>();
+        let answer_first = say.text(key!("tui-chat-answer-first"), &[]);
+        let typed = |line: &str, c: &mut Console, pane: &mut ChatPane, session: &mut Session| {
+            for b in line.bytes().chain(*b"\r") {
+                chat_input(&say, session, &rx, c, pane, &[b]);
+            }
+        };
+        typed("hello", &mut c, &mut pane, &mut session);
+        assert_eq!(pane.note, answer_first);
+        pane.typed.clear();
+        typed("/thinking", &mut c, &mut pane, &mut session);
+        assert!(pane.thoughts);
+        typed("/stop", &mut c, &mut pane, &mut session);
+        assert_ne!(pane.note, answer_first, "/stop was held back");
+        // The hub has no such machine here: the stop was sent and refused, and the note says so.
+        assert!(
+            pane.note.starts_with("Could not stop the turn"),
+            "{}",
+            pane.note
+        );
+    }
+
+    /// Review of #1242, F5: a setting switched here shows until the agent's own report replaces it; the console's loop takes the
+    /// options again only when a report came (`take_configs_changed`), so a pass of the loop does not undo the switch.
+    #[test]
+    fn a_switch_made_here_is_not_undone_by_the_next_pass() {
+        use agora_protocol::v1::{SessionConfigCategory, SessionConfigOption, SessionOption};
+        let c = console();
+        let mut pane = chat_pane(&c);
+        let effort = |current: &str| SessionConfigOption {
+            id: "effort".into(),
+            category: SessionConfigCategory::ThoughtLevel as i32,
+            current: current.into(),
+            choices: ["low", "high"]
+                .iter()
+                .map(|id| SessionOption {
+                    id: (*id).into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let mut configs = agora_tui::client::Configs::default();
+        configs
+            .options
+            .insert(pane.agent.clone(), vec![effort("low")]);
+        take_report(&mut pane, &configs);
+        agora_tui::chat::switched(&mut pane.options, "effort", "high");
+        // The console's loop takes a report only when one came: the switch stands until then.
+        let src = source();
+        let loop_at = src.find("take_report(pane, session.configs());").unwrap();
+        assert!(src[..loop_at].ends_with(
+            "if session.take_configs_changed() {\n            if let Some(pane) = chat.as_mut() {\n                "
+        ));
+        assert_eq!(pane.options, vec![effort("high")]);
+        // The agent's own report replaces it.
+        configs
+            .options
+            .insert(pane.agent.clone(), vec![effort("low")]);
+        take_report(&mut pane, &configs);
+        assert_eq!(pane.options, vec![effort("low")]);
+    }
+
+    /// Review of #1242: the plain full-screen chat knows a turn is over from the agent's latest state (blocked or not known is not).
+    #[test]
+    fn the_plain_chat_follows_the_turn() {
+        use agora_protocol::v1::{AgentSnapshot, AgentState};
+        let opened = AgentSnapshot {
+            running: true,
+            state: AgentState::Working as i32,
+            ..Default::default()
+        };
+        assert!(!plain_turn_over(Some(&opened), None));
+        assert!(plain_turn_over(
+            Some(&opened),
+            Some(AgentState::Idle as i32)
+        ));
+        assert!(!plain_turn_over(
+            Some(&opened),
+            Some(AgentState::Blocked as i32)
+        ));
+        assert!(!plain_turn_over(None, Some(AgentState::Idle as i32)));
+    }
+
+    /// ADR-0068 decision 6: the console takes the keybindings file from the Agora folder; a file with a problem leaves the defaults and
+    /// says why, a key the client keeps is said, and no file is the defaults with nothing said.
+    #[test]
+    fn the_console_uses_the_keybindings_file() {
+        let say = Say(agora_i18n::Catalog::english());
+        let dir = std::env::temp_dir().join(format!("agora-tuicmd-keys-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(agora_tui::keys::file::FILE);
+        let mut app = App::default();
+        assert_eq!(use_keys(&say, &mut app, &file), None);
+        std::fs::write(
+            &file,
+            r#"{"version":1,"bindings":[{"command":"agent.stop","keys":["ctrl+s","y"]}]}"#,
+        )
+        .unwrap();
+        let said = use_keys(&say, &mut app, &file).unwrap();
+        assert!(said.contains("agent.stop"), "{said}");
+        assert_eq!(app.keys.keys_of("agent.stop").len(), 1);
+        std::fs::write(&file, "{").unwrap();
+        let said = use_keys(&say, &mut app, &file).unwrap();
+        assert!(said.contains("not valid JSON"), "{said}");
+        assert_eq!(app.keys, agora_tui::keys::Keymap::default());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1140: a viewer's chat tab is drawn with no line to type on, its hint saying it watches, and the request that waits without the
+    /// keys that answer it; a member's has both.
+    #[test]
+    fn a_viewers_chat_tab_is_drawn_with_no_line_to_type_on() {
+        let say = Say(agora_i18n::Catalog::english());
+        let mut c = console();
+        let p = chat_pane(&c);
+        let pane = Area::new(0, 0, 100, 24);
+        let input = say.text(key!("tui-chat-input"), &[]);
+        let member = conversation_lines(&say, &c, &p, pane);
+        assert!(
+            member.last().is_some_and(|l| l.starts_with(&input)),
+            "{member:?}"
+        );
+        assert!(member.iter().any(|l| l.contains("Alt+Y")), "{member:?}");
+        assert!(member.iter().any(|l| l.contains("Edit")), "{member:?}");
+        c.app.viewer = true;
+        let viewer = conversation_lines(&say, &c, &p, pane);
+        assert!(viewer.iter().all(|l| !l.starts_with(&input)), "{viewer:?}");
+        assert!(viewer.iter().all(|l| !l.contains("Alt+")), "{viewer:?}");
+        assert!(viewer.iter().any(|l| l.contains("Edit")), "{viewer:?}");
+        assert!(
+            viewer.iter().any(|l| l.starts_with("You can watch here.")),
+            "{viewer:?}"
+        );
+    }
+
+    /// #1140: a viewer's inspector (beside the list, or in the agent's tab) shows the request without the keys that answer it.
+    #[test]
+    fn a_viewers_inspector_does_not_say_how_to_answer() {
+        let say = Say(agora_i18n::Catalog::english());
+        let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+        let mut c = console();
+        let area = Area::new(0, 0, 120, 30);
+        let s = c.snapshot.clone().unwrap();
+        let keys = [
+            say.text(key!("tui-split-answer"), &[]),
+            say.text(key!("tui-tab-answer"), &[]),
+        ];
+        let says_keys = |lines: &[String]| lines.iter().any(|l| keys.contains(l));
+        for focus in [agora_tui::app::Focus::Tree, agora_tui::app::Focus::Terminal] {
+            c.app.focus = focus;
+            c.app.viewer = false;
+            let member = inspector_details(&c, &s, area, &text).lines;
+            assert!(says_keys(&member), "{focus:?} {member:#?}");
+            c.app.viewer = true;
+            let viewer = inspector_details(&c, &s, area, &text).lines;
+            assert!(!says_keys(&viewer), "{focus:?} {viewer:#?}");
+            assert!(
+                viewer.iter().any(|l| l.contains("Edit")),
+                "{focus:?} {viewer:#?}"
+            );
+        }
+    }
+
+    /// The chat pane of the console's agent, as [`follow_chat`] opens it.
+    fn chat_pane(c: &Console) -> ChatPane {
+        ChatPane {
+            agent: "n1/agent-1".into(),
+            stream: 0,
+            entries: Vec::new(),
+            typed: Vec::new(),
+            note: String::new(),
+            confirming: None,
+            snapshot: c.snapshot.as_ref().and_then(|s| s.agents.first().cloned()),
+            options: Vec::new(),
+            thoughts: false,
+        }
+    }
+
+    #[test]
+    fn a_members_console_is_not_held_back_and_asks_nothing_on_connecting() {
+        let h = hub(PersonRoleOnHub::Member);
+        let say = Say(agora_i18n::Catalog::english());
+        let mut session = Session::connect(&h.hub, "token").unwrap();
+        let mut c = console();
+        connected_role(&mut session, &mut c);
+        assert!(!c.app.viewer);
+        assert_eq!(c.role, agora_tui::picker::Role::Limited);
+        let (_tx, rx) = mpsc::channel::<u8>();
+        // `d` on a running agent says to stop it first, without asking the hub: it is not the viewer's line.
+        c.notice.clear();
+        let _ = command(
+            &say,
+            &mut session,
+            &rx,
+            false,
+            &mut c,
+            Area::new(0, 0, 100, 30),
+            'd',
+        );
+        assert_eq!(c.notice, say.text(key!("tui-forget-running"), &[]));
+        assert!(rows(&h).iter().all(|(action, _)| action != "pair.status"));
+    }
+
+    /// "Clean up old machines" (ADR-0073) is the owner's: the hub refuses `node.forget` to anyone else and writes the refusal
+    /// down (ADR-0106). A member's or viewer's console sends nothing, even with `y` typed in its box, and says why.
+    #[test]
+    fn clean_up_old_from_a_member_or_viewer_sends_nothing() {
+        for role in [PersonRoleOnHub::Viewer, PersonRoleOnHub::Member] {
+            let h = hub(role);
+            let say = Say(agora_i18n::Catalog::english());
+            let mut session = Session::connect(&h.hub, "token").unwrap();
+            let mut c = console();
+            if let Some(s) = c.snapshot.as_mut() {
+                s.nodes.push(agora_protocol::v1::NodeSnapshot {
+                    node_id: "old".into(),
+                    online: false,
+                    last_event_ms: now_ms() - 2 * 86_400_000,
+                    ..Default::default()
+                });
+            }
+            connected_role(&mut session, &mut c);
+            let (tx, rx) = mpsc::channel::<u8>();
+            tx.send(b'y').unwrap();
+            let line = clean_up_old(&say, &mut session, &mut c, &rx);
+            assert_eq!(line, say.text(key!("tui-cleanup-role"), &[]), "{role:?}");
+            assert!(line.contains("owner"), "{role:?}: {line}");
+            assert_eq!(rows(&h), Vec::<(String, String)>::new(), "{role:?}");
+        }
+    }
+
+    /// `tui`'s sign-in loop cannot be driven without a terminal. A `--code` is spent only once a hub has received it: an unreachable
+    /// hub saw neither the code nor a refusal, so the next retry must offer the flag's code again rather than report it as refused.
+    #[test]
+    fn a_flag_code_is_kept_until_a_hub_receives_it() {
+        let src = source();
+        let t0 = src.find("\npub fn tui(").unwrap();
+        let tui = &src[t0..t0 + src[t0..].find("\n}\n").unwrap()];
+        assert!(tui.contains("(Some(c), _) if !code_used => c.clone(),"));
+        assert!(tui.contains("if !matches!(signed, Err(ClientError::Unreachable))"));
+        assert!(tui.contains("code_used = true;"));
+        assert!(!tui.contains("if first => c.clone(),"));
+        // Once a code was answered, a remote hub gets no new one from the flag.
+        assert!(tui.contains("_ => return Err(ClientError::Refused),"));
+    }
+
+    /// The plain list (no console) reads its keys in `tui`'s own loop, which a test cannot drive without a terminal. The loop matches on
+    /// [`plain_key`], which decides each key first (#1140): a viewer's key that would change something only says why not, for every byte;
+    /// a member's (and an older hub's) does what it did; moving, quitting, asking and opening stay a viewer's.
+    #[test]
+    fn the_plain_lists_keys_change_nothing_for_a_viewer() {
+        let src = source();
+        let t0 = src.find("\npub fn tui(").unwrap();
+        let tui = &src[t0..t0 + src[t0..].find("\n}\n").unwrap()];
+        assert!(tui.contains("let viewer = person == agora_protocol::v1::PersonRole::Viewer;"));
+        assert!(tui.contains("match plain_key(viewer, keys, k) {"));
+        // Enter's reader of a start request is the viewer's too (the whole request, without how to answer it).
+        assert!(tui.contains("read_start(&a, &mut Plain::new(&rx), &text, viewer)"));
+        let changes = |p: PlainKey| {
+            matches!(
+                p,
+                PlainKey::Answer
+                    | PlainKey::Folder
+                    | PlainKey::Devices
+                    | PlainKey::Start
+                    | PlainKey::Resume
+                    | PlainKey::Forget
+                    | PlainKey::Stop
+            )
+        };
+        for k in 0..=u8::MAX {
+            for keys in [true, false] {
+                assert!(!changes(plain_key(true, keys, k)), "{k}");
+            }
+        }
+        for (k, what) in [
+            (b'y', PlainKey::Answer),
+            (b'n', PlainKey::Answer),
+            (b'f', PlainKey::Folder),
+            (b'v', PlainKey::Devices),
+            (b's', PlainKey::Start),
+            (b'u', PlainKey::Resume),
+            (b'U', PlainKey::Resume),
+            (b'd', PlainKey::Forget),
+            (b'x', PlainKey::Stop),
+        ] {
+            assert_eq!(plain_key(true, true, k), PlainKey::Watching, "{k}");
+            assert_eq!(plain_key(false, true, k), what, "{k}");
+        }
+        for (k, what) in [
+            (b'q', PlainKey::Quit),
+            (3, PlainKey::Quit),
+            (b'j', PlainKey::Move),
+            (b'\t', PlainKey::Move),
+            (b'a', PlainKey::Ask),
+            (b'\r', PlainKey::Open),
+            (b'\n', PlainKey::Open),
+            (b'r', PlainKey::Nothing),
+        ] {
+            assert_eq!(plain_key(true, true, k), what, "{k}");
+            assert_eq!(plain_key(false, true, k), what, "{k}");
+        }
+        // Piped (no keyboard): nothing moves.
+        assert_eq!(plain_key(false, false, b'j'), PlainKey::Nothing);
+    }
+
+    /// The plain list's full-screen chat (the plain list's Enter on a chat agent) matches on [`chat_key`] (#1140): a viewer's has no
+    /// line to type on, for every byte, and can only leave; a member's types, sends and leaves as before.
+    #[test]
+    fn the_plain_chat_takes_no_typing_from_a_viewer() {
+        let src = source();
+        let c0 = src.find("\nfn chat(").unwrap();
+        let chat = &src[c0..c0 + src[c0..].find("\n}\n").unwrap()];
+        assert!(chat.contains(
+            "let watching = session.person_role() == agora_protocol::v1::PersonRole::Viewer;"
+        ));
+        assert!(chat.contains("match chat_key(watching, k) {"));
+        assert!(chat.contains(
+            "(size, color),\n                watching,\n                (&options, view),\n            );"
+        ));
+        assert_eq!(chat_key(true, DETACH), ChatKey::Leave);
+        for k in 0..=u8::MAX {
+            if k != DETACH {
+                assert_eq!(chat_key(true, k), ChatKey::Watching, "{k}");
+            }
+        }
+        assert_eq!(chat_key(false, DETACH), ChatKey::Leave);
+        assert_eq!(chat_key(false, b'\r'), ChatKey::Send);
+        assert_eq!(chat_key(false, b'h'), ChatKey::Type(b'h'));
+        assert_eq!(chat_key(false, 0x7f), ChatKey::Back);
+        assert_eq!(chat_key(false, 0x01), ChatKey::Nothing);
+    }
+
+    /// #1140: the plain list's full-screen chat is drawn for a viewer with no line to type on, the hint saying it watches and the note
+    /// last; a member's keeps the line, the note above it.
+    #[test]
+    fn the_plain_chat_is_drawn_with_no_line_to_type_on_for_a_viewer() {
+        let say = Say(agora_i18n::Catalog::english());
+        let input = say.text(key!("tui-chat-input"), &[]);
+        let note = say.text(key!("tui-viewer-watching"), &[]);
+        let draw = |watching| {
+            plain_chat_lines(
+                &say,
+                &[],
+                "agent-1",
+                b"hi",
+                &note,
+                None,
+                ((100, 12), false),
+                watching,
+                (&[], agora_tui::chat::View::default()),
+            )
+        };
+        let member = draw(false);
+        assert_eq!(member.last(), Some(&format!("{input} hi")), "{member:#?}");
+        assert_eq!(member[member.len() - 2], note, "{member:#?}");
+        let viewer = draw(true);
+        assert!(viewer.iter().all(|l| !l.starts_with(&input)), "{viewer:#?}");
+        assert_eq!(viewer.last(), Some(&note), "{viewer:#?}");
+        assert!(
+            viewer.iter().any(|l| l.starts_with("You can watch here.")),
+            "{viewer:#?}"
+        );
+    }
+
+    #[test]
+    fn the_watching_line_is_for_a_viewer_and_a_key_that_changes_something() {
+        let say = Say(agora_i18n::Catalog::english());
+        assert!(watching_notice(&say, true, 'x').is_some());
+        assert!(watching_notice(&say, true, 'r').is_none());
+        assert!(watching_notice(&say, false, 'x').is_none());
+    }
+}
+
+/// #1134 (ADR-0092): the start pickers (`s`, `f`) list a machine's installed ACP registry kinds after the hand-made ones, under an
+/// "Untested" heading, leave out the registry kinds it cannot find, and never choose one for the person, as the window's Start does.
+#[cfg(test)]
+mod registry_picker_tests {
+    use super::*;
+    use agora_i18n::Catalog;
+
+    fn kind(kind: &str, name: &str, installed: bool, program: &str) -> agora_tui::client::Kind {
+        agora_tui::client::Kind {
+            kind: kind.into(),
+            name: name.into(),
+            installed,
+            program: program.into(),
+        }
+    }
+
+    struct Script {
+        rx: mpsc::Receiver<u8>,
+        shown: Vec<Vec<String>>,
+    }
+    impl Asker for Script {
+        fn rx(&self) -> &mpsc::Receiver<u8> {
+            &self.rx
+        }
+        fn show(&mut self, lines: &[String]) {
+            self.shown.push(lines.to_vec());
+        }
+        fn frame(&mut self, _: &[u8]) {}
+        fn discard(&mut self) {}
+    }
+
+    fn pick(keys: &[u8], kinds: &[(String, String)]) -> (Option<usize>, Vec<Vec<String>>) {
+        let say = Say(Catalog::english());
+        let (tx, rx) = mpsc::channel();
+        for k in keys {
+            tx.send(*k).unwrap_or_else(|_| panic!("send"));
+        }
+        let mut ask = Script {
+            rx,
+            shown: Vec::new(),
+        };
+        let got = pick_kind(
+            &say,
+            &mut ask,
+            "blackview",
+            &[],
+            kinds,
+            None,
+            Area::new(0, 0, 120, 40),
+            Duration::from_millis(50),
+        );
+        (got, ask.shown)
+    }
+
+    const UNTESTED: &str = "Untested (from the ACP registry, not yet tried in Agora)";
+
+    #[test]
+    fn installed_registry_kinds_come_after_the_hand_made_ones_and_missing_ones_are_left_out() {
+        let say = Say(Catalog::english());
+        let (ok, line) = split_kinds(
+            &say,
+            vec![
+                kind("registry-gemini", "Gemini CLI", true, "npx"),
+                kind("claude", "Claude Code", true, "claude"),
+                kind("registry-goose", "goose", false, "goose"),
+                kind("codex", "Codex", false, "codex"),
+                kind("registry-qwen-code", "Qwen Code", true, "npx"),
+                kind("shell", "Shell", true, "bash"),
+            ],
+        );
+        let ids: Vec<_> = ok.iter().map(|(k, _)| k.as_str()).collect();
+        // Each group keeps the machine's own order.
+        assert_eq!(
+            ids,
+            ["claude", "shell", "registry-gemini", "registry-qwen-code"]
+        );
+        let line = line.unwrap_or_default();
+        assert!(
+            line.contains("Not found on this machine: Codex (`codex`)."),
+            "{line}"
+        );
+        assert!(!line.contains("goose"), "{line}");
+        // Only registry kinds missing: no line at all (Settings → Agents lists them under "Add an agent").
+        let (ok, line) = split_kinds(
+            &say,
+            vec![
+                kind("claude", "Claude Code", true, "claude"),
+                kind("registry-goose", "goose", false, "goose"),
+            ],
+        );
+        assert_eq!(ok.len(), 1);
+        assert_eq!(line, None);
+    }
+
+    #[test]
+    fn the_untested_heading_stands_before_the_first_registry_kind_on_every_page() {
+        let mut kinds: Vec<(String, String)> = (1..=3)
+            .map(|i| (format!("made{i}"), format!("Made {i}")))
+            .collect();
+        kinds.extend((1..=8).map(|i| (format!("registry-r{i}"), format!("Reg {i}"))));
+        let (got, shown) = pick(b"n2", &kinds);
+        assert_eq!(got, Some(10), "{shown:#?}");
+        assert_eq!(kinds[10].1, "Reg 8");
+        let title = |p: u8| {
+            format!("Start which agent on blackview? Press its number, n for the next page ({p} of 2), any other key cancels.")
+        };
+        let mut first = vec![title(1), String::new()];
+        first.extend(["1  Made 1", "2  Made 2", "3  Made 3", "", UNTESTED].map(String::from));
+        first.extend((1..=6).map(|i| format!("{}  Reg {i}", i + 3)));
+        assert_eq!(shown[0], first);
+        // The second page holds only untested kinds: the heading opens it, so they are still marked.
+        let second = vec![
+            title(2),
+            String::new(),
+            UNTESTED.to_string(),
+            "1  Reg 7".to_string(),
+            "2  Reg 8".to_string(),
+        ];
+        assert_eq!(shown[1], second);
+        // A list with no registry kind has no heading.
+        let (_, shown) = pick(b"x", &kinds[..3]);
+        assert!(!shown[0].iter().any(|l| l == UNTESTED), "{shown:#?}");
+    }
+
+    /// The page `f` draws: its folder under the question, the hand-made kinds, the heading and the untested ones, then the line
+    /// naming the hand-made kinds the machine cannot find.
+    #[test]
+    fn the_folder_start_page_reads_top_to_bottom() {
+        let say = Say(Catalog::english());
+        let (ok, missing) = split_kinds(
+            &say,
+            vec![
+                kind("registry-gemini", "Gemini CLI", true, "npx"),
+                kind("claude", "Claude Code", true, "claude"),
+                kind("registry-goose", "goose", false, "goose"),
+                kind("codex", "Codex", false, "codex"),
+            ],
+        );
+        let (menu, count) = kind_menu(
+            &say,
+            "blackview",
+            &["/home/r/src".to_string()],
+            &ok,
+            missing.as_deref(),
+            KIND_PAGE,
+            0,
+        );
+        assert_eq!(count, 2);
+        let want = [
+            "Start which agent on blackview? Press its number, any other key cancels.",
+            "/home/r/src",
+            "",
+            "1  Claude Code",
+            "",
+            UNTESTED,
+            "2  Gemini CLI",
+            "",
+            "Not found on this machine: Codex (`codex`). The machine cannot find their programs in its PATH. Install them there, or start the node from a terminal where they run.",
+        ];
+        assert_eq!(menu, want.map(String::from));
+    }
+
+    /// #1150: in a window too short for nine kinds a page, a page holds fewer, every page's box shows all its lines (the missing
+    /// agents' line included), and every kind can still be reached; a tall window keeps nine.
+    #[test]
+    fn a_short_window_gets_shorter_pages_that_show_every_line() {
+        let say = Say(Catalog::english());
+        let mut kinds: Vec<(String, String)> = (1..=6)
+            .map(|i| (format!("made{i}"), format!("Made {i}")))
+            .collect();
+        kinds.extend((1..=10).map(|i| (format!("registry-r{i}"), format!("Reg {i}"))));
+        let missing = Some("Not found on this machine: Codex (`codex`).");
+        let under = ["/home/r/src".to_string()];
+        let tall = Area::new(0, 0, 120, 40);
+        assert_eq!(
+            kind_page(&say, "blackview", &under, &kinds, missing, tall),
+            KIND_PAGE
+        );
+        let short = Area::new(0, 0, 120, 14);
+        let per = kind_page(&say, "blackview", &under, &kinds, missing, short);
+        assert!((1..KIND_PAGE).contains(&per), "{per}");
+        let mut reached = Vec::new();
+        for page in 0..kinds.len().div_ceil(per) {
+            let (menu, shown) = kind_menu(&say, "blackview", &under, &kinds, missing, per, page);
+            assert!(agora_tui::app::dialog_fits(short, &menu), "{menu:#?}");
+            assert!(menu.iter().any(|l| l.starts_with("Not found")), "{menu:#?}");
+            reached.extend((0..shown).map(|i| page * per + i));
+        }
+        assert_eq!(reached, (0..kinds.len()).collect::<Vec<_>>());
+        // Through the question itself: the last kind on its own page, by its number there.
+        let (tx, rx) = mpsc::channel();
+        let pages = kinds.len().div_ceil(per);
+        for _ in 1..pages {
+            tx.send(b'n').unwrap_or_else(|_| panic!("send"));
+        }
+        let last = (kinds.len() - 1) % per;
+        tx.send(b'1' + u8::try_from(last).unwrap_or(0))
+            .unwrap_or_else(|_| panic!("send"));
+        let mut ask = Script {
+            rx,
+            shown: Vec::new(),
+        };
+        let got = pick_kind(
+            &say,
+            &mut ask,
+            "blackview",
+            &under,
+            &kinds,
+            missing,
+            short,
+            Duration::from_millis(50),
+        );
+        assert_eq!(got, Some(kinds.len() - 1), "{:#?}", ask.shown);
+    }
+
+    #[test]
+    fn no_kind_is_chosen_for_the_person_not_even_when_only_untested_ones_are_installed() {
+        let kinds = vec![("registry-gemini".to_string(), "Gemini CLI".to_string())];
+        let (got, shown) = pick(b"\r", &kinds);
+        assert_eq!(got, None);
+        assert_eq!(
+            shown[0][2..],
+            [UNTESTED.to_string(), "1  Gemini CLI".to_string()]
+        );
+        assert_eq!(pick(b"", &kinds).0, None);
+        assert_eq!(pick(b" ", &kinds).0, None);
+        assert_eq!(pick(b"1", &kinds).0, Some(0));
+    }
+}
+
+/// ADR-0068: which panes of a layout a snapshot prunes.
+#[cfg(test)]
+mod layout_prune_tests {
+    use super::*;
+    use agora_protocol::v1::{AgentSnapshot, NodeSnapshot};
+    use agora_tui::layout::engine::{reduce, Action, Preset, Workspace};
+    use agora_tui::layout::tree::Layout;
+
+    fn ws(agents: &[&str]) -> Workspace {
+        reduce(
+            &Workspace::of(Layout::default_layout()),
+            &Action::Preset {
+                preset: Preset::TwoByTwo,
+                agents: agents.iter().map(|a| a.to_string()).collect(),
+            },
+        )
+    }
+
+    fn snapshot(nodes: &[(&str, bool)], agents: &[&str]) -> Snapshot {
+        Snapshot {
+            nodes: nodes
+                .iter()
+                .map(|(id, online)| NodeSnapshot {
+                    node_id: id.to_string(),
+                    online: *online,
+                    ..Default::default()
+                })
+                .collect(),
+            agents: agents
+                .iter()
+                .map(|a| AgentSnapshot {
+                    agent_id: a.to_string(),
+                    node_id: a.split_once('/').map_or("", |(n, _)| n).to_string(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn only_an_agent_its_online_machine_no_longer_has_is_pruned() {
+        let w = ws(&["mac/agent-1", "mac/agent-2", "vps/agent-1", "gone/agent-1"]);
+        // mac is online and lists agent-1 only; vps is offline; "gone" is not listed at all.
+        let s = snapshot(&[("mac", true), ("vps", false)], &["mac/agent-1"]);
+        assert_eq!(
+            layout_alive(&s, &w),
+            ["mac/agent-1", "vps/agent-1", "gone/agent-1"]
+        );
+        // A snapshot with no agent at all (a hub that just started) prunes nothing.
+        let empty = snapshot(&[("mac", true)], &[]);
+        assert_eq!(layout_alive(&empty, &w).len(), 4);
+    }
+}
+
+/// M6.7: the console's alerts reach the terminal only when its output is one, and say a fixed phrase with the agent's name made safe.
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod alert_tests {
+    use super::*;
+    use agora_tui::alerts::{Desktop, Event, Kind, Prefs};
+
+    fn console(kind: &str) -> Console {
+        let mut c = Console::new(
+            agora_tui::backend::Window::offscreen(100, 30).unwrap(),
+            ColorMode::Mono,
+        );
+        c.snapshot = Some(Snapshot {
+            agents: vec![agora_protocol::v1::AgentSnapshot {
+                agent_id: "n1/agent-1".into(),
+                node_id: "n1".into(),
+                kind: kind.into(),
+                running: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        c
+    }
+
+    fn finished() -> Event {
+        Event {
+            kind: Kind::Finished,
+            agent: "n1/agent-1".into(),
+        }
+    }
+
+    #[test]
+    fn a_console_whose_output_is_not_a_terminal_writes_nothing() {
+        let say = Say(agora_i18n::Catalog::english());
+        let mut c = console("claude");
+        c.alerts.prefs = Prefs {
+            sound: true,
+            desktop: Desktop::Osc777,
+        };
+        // A console made here (as one whose output is not a terminal) never writes a bell or an OSC sequence.
+        assert!(!c.alerts_tty);
+        assert!(alert_output(&say, &c, &finished()).is_empty());
+    }
+
+    #[test]
+    fn a_notification_names_the_agent_made_safe() {
+        let say = Say(agora_i18n::Catalog::english());
+        let mut c = console("evil\x1b]0;x\x07\u{202e}kind");
+        c.alerts_tty = true;
+        c.alerts.prefs = Prefs {
+            sound: false,
+            desktop: Desktop::Osc9,
+        };
+        let out = alert_output(&say, &c, &finished());
+        let name = agora_tui::split::agent_label(c.snapshot.as_ref().unwrap(), "n1/agent-1");
+        let safe = agora_tui::alerts::sanitize(&name, agora_tui::alerts::NAME_MAX);
+        assert_eq!(
+            safe,
+            format!("evil]0xkind · {}", name.rsplit(' ').next().unwrap())
+        );
+        assert_eq!(out, format!("\x1b]9;{safe} finished\x1b\\").into_bytes());
+        // Only the frame's own ESC and no BEL.
+        assert_eq!(out.iter().filter(|&&b| b == 0x1b).count(), 2);
+        assert!(!out.contains(&0x07));
+    }
+
+    #[test]
+    fn the_palette_turns_the_bell_off_and_on() {
+        let say = Say(agora_i18n::Catalog::english());
+        let mut c = console("claude");
+        c.app.bell = c.alerts.prefs.sound;
+        assert!(c.app.bell);
+        let off = toggle_bell(&say, &mut c);
+        assert!(!c.alerts.prefs.sound && !c.app.bell);
+        assert_eq!(off, say.text(key!("tui-bell-off"), &[]));
+        toggle_bell(&say, &mut c);
+        assert!(c.alerts.prefs.sound && c.app.bell);
+    }
+
+    #[test]
+    fn f343_escape_key_lone_esc_and_ss3_arrows() {
+        // 1. Lone Esc followed by 'x' well after escape_key's 15 ms wait must return Esc and NOT swallow 'x'. The gap is 200 ms, not
+        // 20: Windows' ~15.6 ms timer tick stretches the 15 ms wait to ~31 ms, which then took the 'x' (Windows CI on f8dea927).
+        let (tx, rx) = mpsc::channel();
+        let h = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            let _ = tx.send(b'x');
+        });
+        assert_eq!(escape_key(&rx), Some(0x1b));
+        h.join().unwrap();
+        assert_eq!(
+            rx.try_recv(),
+            Ok(b'x'),
+            "next keystroke after lone Esc was swallowed"
+        );
+
+        // 2. SS3 arrow Up (\x1bOA -> escape_key sees "OA") must return Some(b'k'), not Esc.
+        let (tx2, rx2) = mpsc::channel();
+        tx2.send(b'O').unwrap();
+        tx2.send(b'A').unwrap();
+        assert_eq!(escape_key(&rx2), Some(b'k'));
+
+        // 3. escape_text_key on SS3 arrow (\x1bOA) must return None (ignored), not Esc, and not swallow 'y'.
+        let (tx3, rx3) = mpsc::channel();
+        tx3.send(b'O').unwrap();
+        tx3.send(b'A').unwrap();
+        tx3.send(b'y').unwrap();
+        assert_eq!(escape_text_key(&rx3), None);
+        assert_eq!(rx3.try_recv(), Ok(b'y'));
+    }
+}

@@ -1,0 +1,638 @@
+//! Drawing the console: the conversation, requests, and the chat pane's input and sends.
+
+use super::*;
+
+/// A chat agent's conversation as it fits its pane (`pane`): what it runs with first, then its lines, a note, a request that waits and
+/// the line being typed. A viewer's (ADR-0106) has no line to type on, and its request shows without the keys that answer it.
+pub(super) fn conversation_lines(say: &Say, c: &Console, p: &ChatPane, pane: Area) -> Vec<String> {
+    let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+    let local = p.agent.split_once('/').map_or(p.agent.as_str(), |(_, l)| l);
+    let head = p
+        .snapshot
+        .as_ref()
+        .and_then(|a| agora_tui::chat::session_line(a, &p.options, &text))
+        .map(|l| plain(&l));
+    let room = usize::from(pane.height)
+        .saturating_sub(usize::from(head.is_some()) + usize::from(!p.note.is_empty()));
+    // A request of this agent that waits takes the input line's place: what it asks, and the keys that answer it.
+    let watching = c.app.viewer;
+    let waiting: Vec<String> = c
+        .snapshot
+        .as_ref()
+        .and_then(|s| waiting_for(s, &p.agent))
+        .map(|a| chat_request_block(say, a, usize::from(pane.width), watching).0)
+        .unwrap_or_default();
+    let room = room.saturating_sub(waiting.len());
+    // The agent speaks under its name (as in the tree), not its id.
+    let speaker = p.snapshot.as_ref().map_or_else(
+        || local.to_string(),
+        |a| agora_tui::split::agent_name(&a.agent_id, &a.kind),
+    );
+    // ADR-0090: the agent's live state says whether its turn is over (a call still running then is shown stopped); blocked on a
+    // request, or in a state not known, it is not (the web window reads it the same way).
+    let turn_over = c.snapshot.as_ref().is_some_and(|s| {
+        s.agents
+            .iter()
+            .any(|a| a.agent_id == p.agent && agora_tui::chat::turn_over(a))
+    });
+    let mut lines = render_chat_view(
+        &p.entries,
+        &speaker,
+        &String::from_utf8_lossy(&p.typed),
+        (usize::from(pane.width), room.max(2)),
+        false,
+        &text,
+        watching,
+        agora_tui::chat::View {
+            thoughts: p.thoughts,
+            rich: agora_tui::chat::is_rich(&p.entries, &p.options),
+            turn_over,
+        },
+    );
+    // What goes above the line being typed; a viewer's chat has none (ADR-0106).
+    let input = usize::from(!watching);
+    if !p.note.is_empty() {
+        let at = lines.len().saturating_sub(input);
+        let width = usize::from(pane.width).max(12);
+        lines.splice(
+            at..at,
+            agora_tui::render::wrap_row(&plain(&p.note), width, width),
+        );
+    }
+    // The request goes above the line being typed, which stays in view (the draft is kept while it waits).
+    if !waiting.is_empty() {
+        let at = lines.len().saturating_sub(input);
+        lines.splice(at..at, waiting);
+    }
+    if let Some(h) = head {
+        lines.insert(0, h);
+    }
+    lines
+}
+
+// The screens it draws come from three places (the agent in front, its chat, the other panes of a tiled layout): one argument each.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_console(
+    say: &Say,
+    c: &mut Console,
+    rows: &[Row],
+    preview: Option<&Preview>,
+    chat: Option<&ChatPane>,
+    tiles: Option<&agora_tui::layout::streams::Streams<Preview>>,
+    area: Area,
+    dialog: Option<&[String]>,
+) {
+    let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+    // ADR-0068: the screens of the agents on screen in a tiled layout (the one in focus is drawn from `term` below).
+    let tile_screens: Vec<_> = tiles
+        .into_iter()
+        .flat_map(|t| t.iter())
+        .map(|(a, p)| (a, p.screen()))
+        .chain(preview.map(|p| (p.agent.as_str(), p.screen())))
+        .collect();
+    let mut details = c
+        .snapshot
+        .as_ref()
+        .map(|s| inspector_details(c, s, area, &text).lines)
+        .unwrap_or_default();
+    // M6.7: the finished mark in words, under the selected agent's name (a check alone says little without colours). Only when the
+    // inspector shows no request: a request there is judged in view from the lines `inspector_details` gives, so nothing may push it.
+    let shows_request = c.snapshot.as_ref().is_some_and(|s| {
+        displayed_request(
+            s,
+            &c.selected,
+            c.app.focus == agora_tui::app::Focus::Terminal,
+        )
+        .is_some()
+    });
+    if !shows_request && c.app.finished_unseen.contains(&c.selected) {
+        details.insert(
+            details.len().min(1),
+            say.text(key!("tui-finished-unseen"), &[]),
+        );
+    }
+    // The footer's notice: the last thing done, or the hub's counts (machines, agents, what needs the user).
+    let notice = if c.notice.is_empty() {
+        c.snapshot.as_ref().map_or_else(String::new, |s| {
+            let waiting = needs_you_count(s) + c.pair.shown().len();
+            say.text(
+                key!("tui-split-status"),
+                &[
+                    (
+                        "online",
+                        Arg::Num(s.nodes.iter().filter(|n| n.online).count() as i64),
+                    ),
+                    ("total", Arg::Num(s.nodes.len() as i64)),
+                    (
+                        "agents",
+                        Arg::Num(s.agents.iter().filter(|a| a.running).count() as i64),
+                    ),
+                    ("waiting", Arg::Num(waiting as i64)),
+                ],
+            )
+        })
+    } else {
+        c.notice.clone()
+    };
+    let term = preview
+        .filter(|p| Some(p.agent.as_str()) == c.app.active_agent())
+        .map(Preview::screen);
+    // An open tab whose agent has finished says so, instead of "opening".
+    let ended = c.app.active_agent().is_some_and(|id| {
+        c.snapshot
+            .as_ref()
+            .is_some_and(|s| s.agents.iter().any(|a| a.agent_id == id && !a.running))
+    });
+    let ended_text = say.text(key!("tui-state-finished"), &[]);
+    let no_screen = ended.then_some(ended_text.as_str());
+    // M8.9: the panels that read the snapshot (team chat, map, usage, tasks), only those a pane shows.
+    let changes: Vec<_> = c
+        .changes
+        .iter()
+        .map(|(a, ch, ..)| (a.clone(), ch.clone()))
+        .collect();
+    let convos: Vec<_> = c
+        .convos
+        .iter()
+        .map(|cv| (cv.agent.clone(), cv.entries.clone()))
+        .collect();
+    let listings: Vec<_> = c
+        .listings
+        .iter()
+        .map(|(a, l, ..)| (a.clone(), l.clone()))
+        .collect();
+    let panels = c.snapshot.as_ref().map(|s| {
+        agora_tui::panels::Panels::of(
+            s,
+            rows,
+            agora_tui::panels::Asked {
+                quotas: &c.quotas,
+                notices: &c.notices,
+                changes: &changes,
+                conversations: &convos,
+                listings: &listings,
+            },
+            &|d| c.app.shows(|x| x == d),
+            now_ms(),
+            &text,
+        )
+    });
+    // A chat agent's conversation as it fits the pane: what it runs with first, then its lines, a note, and the line being typed.
+    let pane = c.app.areas(area).terminal;
+    let conversation = chat
+        .filter(|p| Some(p.agent.as_str()) == c.app.active_agent())
+        .map(|p| conversation_lines(say, c, p, pane));
+    // A notice too long for the footer, whole in a box while it is new.
+    let note: Option<Vec<String>> = (c.note.open
+        && agora_tui::app::text_width(&notice) > usize::from(area.width) * 2 / 3)
+        .then(|| {
+            let mut lines = lines_of(&notice);
+            lines.push(say.text(
+                if c.note.copy.is_some() {
+                    key!("tui-note-copy")
+                } else {
+                    key!("tui-note-close")
+                },
+                &[],
+            ));
+            lines
+        });
+    if note.is_some() {
+        c.note.drawn = true;
+    }
+    let (app, colors) = (&c.app, c.colors);
+    let drawn = c.window.draw(|f| {
+        app.draw(
+            f,
+            &AppScreen {
+                rows,
+                terminal: term,
+                details: &details,
+                notice: &notice,
+                no_screen,
+                panels: panels.as_ref(),
+                conversation: conversation.as_deref(),
+                dialog,
+                note: note.as_deref(),
+                tiles: &tile_screens,
+                colors,
+                t: &text,
+            },
+        );
+    });
+    // The footer with the question about an address is on screen now: a second Ctrl+click may open it.
+    if drawn.is_ok() && !c.notice.is_empty() {
+        c.links.drawn();
+    }
+}
+
+/// How many things need the user: each agent that waits (blocked, or with a request) once, however many ways it waits, and each
+/// request that belongs to no agent.
+pub(super) fn needs_you_count(s: &Snapshot) -> usize {
+    let mut agents: std::collections::HashSet<&str> = s
+        .agents
+        .iter()
+        .filter(|a| {
+            a.running
+                && a.state == agora_protocol::v1::AgentState::Blocked as i32
+                // An agent of an offline machine is not known to wait now (its row says the machine is offline).
+                && !s.nodes.iter().any(|n| n.node_id == a.node_id && !n.online)
+        })
+        .map(|a| a.agent_id.as_str())
+        .collect();
+    let mut other = 0;
+    for a in &s.approvals {
+        if a.agent_id.is_empty() {
+            other += 1;
+        } else {
+            agents.insert(a.agent_id.as_str());
+        }
+    }
+    agents.len() + other
+}
+
+/// The request of `agent` that waits for an answer, if one does (only its own, never another agent's).
+pub(super) fn waiting_for<'a>(
+    s: &'a Snapshot,
+    agent: &str,
+) -> Option<&'a agora_protocol::v1::ApprovalSnapshot> {
+    s.approvals.iter().find(|a| a.agent_id == agent)
+}
+
+/// The block a chat agent's request takes in place of its input line: what it asks (at most four rows), ADR-0101's always lines (the
+/// agent's own words and what "always" means) and the keys that answer. The flag says whether the request's own text is there whole.
+/// `watching` (a viewer's window, ADR-0106): the request without the keys that answer it (the hub would refuse the answer).
+pub(super) fn chat_request_block(
+    say: &Say,
+    a: &agora_protocol::v1::ApprovalSnapshot,
+    width: usize,
+    watching: bool,
+) -> (Vec<String>, bool) {
+    let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+    let width = width.max(12);
+    let what = plain(format!("{} {}", a.action, a.detail).trim());
+    let rows = agora_tui::render::wrap_row(&what, width, width);
+    let whole = rows.len() <= CHAT_REQUEST_ROWS;
+    let mut block = vec![say.text(key!("tui-attention"), &[])];
+    block.extend(rows.into_iter().take(CHAT_REQUEST_ROWS));
+    for l in agora_tui::render::always_lines(a, &text) {
+        block.extend(agora_tui::render::wrap_row(&l, width, width));
+    }
+    if watching {
+        return (block, whole);
+    }
+    block.extend(agora_tui::render::wrap_row(
+        &say.text(
+            agora_tui::client::answer_hint(
+                a,
+                key!("tui-chat-answer"),
+                key!("tui-chat-answer-always"),
+                key!("tui-chat-answer-always-only"),
+            ),
+            &[],
+        ),
+        width,
+        width,
+    ));
+    (block, whole)
+}
+
+/// The most rows a chat agent's request takes of its pane; a longer one is read in the box.
+pub(super) const CHAT_REQUEST_ROWS: usize = 4;
+
+/// Whether a chat pane of `width` x `height` shows `a`'s block whole (Codex's re-review of ADR-0101 part B): the request's text uncut
+/// and every line of the block on screen, under the pane's head line (`head`) and note (`note`) and above at least the input line and
+/// one conversation row (the conversation keeps two rows; more lines than the pane are cut at its bottom). Only then is the request in
+/// view there; otherwise its answer is taken in the box, which shows it all.
+pub(super) fn chat_shows_request(
+    say: &Say,
+    a: &agora_protocol::v1::ApprovalSnapshot,
+    (width, height): (u16, u16),
+    head: bool,
+    note_rows: usize,
+) -> bool {
+    let (block, whole) = chat_request_block(say, a, usize::from(width), false);
+    whole && usize::from(head) + note_rows + block.len() + 2 <= usize::from(height)
+}
+
+/// A chat agent's conversation shown in the console's pane (ADR-0063): its stream, what came, and the line being typed.
+pub(super) struct ChatPane {
+    pub(super) agent: String,
+    pub(super) stream: u32,
+    pub(super) entries: Vec<ChatEntry>,
+    pub(super) typed: Vec<u8>,
+    pub(super) note: String,
+    /// ADR-0058: the line that asked to confirm a mode that does not ask; typing it again switches.
+    pub(super) confirming: Option<String>,
+    /// What it runs with, as opened and as switched here.
+    pub(super) snapshot: Option<agora_protocol::v1::AgentSnapshot>,
+    /// ADR-0090: the settings the agent reported last (and switched here since), and whether its thinking is shown.
+    pub(super) options: Vec<agora_protocol::v1::SessionConfigOption>,
+    pub(super) thoughts: bool,
+}
+
+/// The conversation follows the active tab: opened when a chat agent's tab comes to the front, closed when another does. An agent
+/// whose conversation could not be opened is not tried again until another tab has been in front.
+pub(super) fn follow_chat(
+    session: &mut Session,
+    s: &Snapshot,
+    active: Option<&str>,
+    chat: &mut Option<ChatPane>,
+    failed: &mut Option<(String, Instant)>,
+    drafts: &std::collections::HashMap<String, Vec<u8>>,
+) -> Result<bool, String> {
+    let wanted = active.filter(|id| {
+        s.agents.iter().any(|a| a.agent_id == *id && a.running)
+            && !s.terminals.iter().any(|t| t.agent_id == *id)
+    });
+    if chat.as_ref().map(|p| p.agent.as_str()) == wanted {
+        return Ok(false);
+    }
+    if let Some(p) = chat.take() {
+        session.terminal_close(p.stream);
+    }
+    let Some(id) = wanted else {
+        *failed = None;
+        return Ok(false);
+    };
+    if failed
+        .as_ref()
+        .is_some_and(|(f, at)| f == id && at.elapsed() < RETRY_OPEN)
+    {
+        return Ok(false);
+    }
+    let (node, local) = id.split_once('/').unwrap_or(("", id));
+    match session.chat_open(node, local) {
+        Ok(stream) => {
+            *chat = Some(ChatPane {
+                agent: id.to_string(),
+                stream,
+                entries: Vec::new(),
+                typed: drafts.get(id).cloned().unwrap_or_default(),
+                note: String::new(),
+                confirming: None,
+                snapshot: s.agents.iter().find(|a| a.agent_id == id).cloned(),
+                options: session
+                    .configs()
+                    .options
+                    .get(id)
+                    .cloned()
+                    .unwrap_or_default(),
+                thoughts: false,
+            });
+            *failed = None;
+            Ok(true)
+        }
+        Err(code) => {
+            *failed = Some((id.to_string(), Instant::now()));
+            Err(code)
+        }
+    }
+}
+
+/// One key (or a paste) typed into a chat agent's tab: text goes to the line, Backspace takes a character back, Enter sends it (or
+/// switches the mode or model it names, as the full-screen chat did). Keys that are escape sequences (arrows) are ignored.
+pub(super) fn chat_input(
+    say: &Say,
+    session: &mut Session,
+    rx: &mpsc::Receiver<u8>,
+    c: &mut Console,
+    pane: &mut ChatPane,
+    bytes: &[u8],
+) {
+    if bytes.first() == Some(&0x1b) {
+        return;
+    }
+    // ADR-0106: a viewer's chat tab has no line to type on; nothing typed is kept or sent (the hub would refuse a request, a mode or a
+    // model switch, and write the refusal down). The footer says why, as for the list's keys.
+    if c.app.viewer {
+        c.notice = say.text(key!("tui-viewer-watching"), &[]);
+        return;
+    }
+    // A paste is one chunk of several bytes: its line breaks are spaces, it is sent with Enter like typed text.
+    let paste = bytes.len() > 1 && std::str::from_utf8(bytes).is_ok_and(|t| t.chars().count() > 1);
+    for &b in bytes {
+        match b {
+            b'\r' | b'\n' if paste => pane.typed.push(b' '),
+            // A request of this agent waits: the draft stays until it is answered (Alt+Y / Alt+N), so no message goes out with a
+            // permission pending. Stop turn and showing the thinking still work then (ADR-0090: a turn that waits for an answer is the
+            // one a person most wants to stop; the node withdraws its requests).
+            b'\r' | b'\n'
+                if c.snapshot
+                    .as_ref()
+                    .and_then(|s| waiting_for(s, &pane.agent))
+                    .is_some()
+                    && !passes_a_request(pane) =>
+            {
+                pane.note = say.text(key!("tui-chat-answer-first"), &[]);
+            }
+            b'\r' | b'\n' => chat_send(say, session, rx, c, pane),
+            0x7f | 0x08 => {
+                // Backspace removes one character, not one byte.
+                while pane.typed.pop().is_some_and(|b| b & 0xC0 == 0x80) {}
+            }
+            b if b >= 0x20 => pane.typed.push(b),
+            _ => {}
+        }
+    }
+}
+
+/// ADR-0090: the agent's settings as its last report says them, put in `pane`. Called only when a report came
+/// (`Session::take_configs_changed`), so a switch made here (`chat::switched`) shows until the agent's own report replaces it.
+pub(super) fn take_report(pane: &mut ChatPane, configs: &agora_tui::client::Configs) {
+    pane.options = configs
+        .options
+        .get(&pane.agent)
+        .cloned()
+        .unwrap_or_default();
+}
+
+/// Whether the line typed in `pane` is Stop turn or showing the thinking, which go through while the agent's request waits.
+pub(super) fn passes_a_request(pane: &ChatPane) -> bool {
+    let line = String::from_utf8_lossy(&pane.typed);
+    matches!(
+        agora_tui::chat::ask(
+            &line,
+            &pane.options,
+            pane.confirming.as_deref(),
+            agora_tui::chat::is_rich(&pane.entries, &pane.options),
+        ),
+        agora_tui::chat::Ask::Stop { .. } | agora_tui::chat::Ask::Thinking
+    )
+}
+
+/// Grants a cancel or a setting asks for: one command each, for this agent (#810).
+pub(super) const CANCEL_TURN: [&str; 1] = ["agent.cancel_turn"];
+pub(super) const SET_CONFIG: [&str; 1] = ["agent.set_config"];
+
+/// What [`turn_command`] did, besides its note.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TurnDone {
+    Nothing,
+    /// The line asked to be confirmed: typed again, it is sent.
+    Confirm,
+    /// The machine took the setting.
+    Set,
+}
+
+/// ADR-0090 step 7: does what `/stop`, `/stop all`, `/effort` or `/set` asked ([`agora_tui::chat::ask`]) for the agent `local` on
+/// `node`, with the same per-agent grant the web asks for when the machine wants one. Answers the note to show and what was done.
+/// A viewer's session sends nothing (`Session` refuses it).
+pub(super) fn turn_command(
+    say: &Say,
+    session: &mut Session,
+    ask: &mut dyn Asker,
+    (node, local): (&str, &str),
+    turn: &agora_tui::chat::Ask,
+) -> (String, TurnDone) {
+    use agora_tui::chat::{self, Ask, ConfigAsk};
+    let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+    let scope = format!("agent:{local}");
+    match turn {
+        Ask::Stop { drop_queue } => {
+            let said = match with_grant(say, session, ask, (node, &scope, &CANCEL_TURN), |s| {
+                s.cancel_turn(node, local, *drop_queue)
+            }) {
+                Tried::Done(r) => chat::stop_answer(
+                    r.as_ref().map(|_| ()).map_err(String::as_str),
+                    *drop_queue,
+                    &text,
+                ),
+                Tried::Declined => String::new(),
+                Tried::Line(l) => l,
+            };
+            (said, TurnDone::Nothing)
+        }
+        Ask::Config(ConfigAsk::Set {
+            config_id, value, ..
+        }) => {
+            match with_grant(say, session, ask, (node, &scope, &SET_CONFIG), |s| {
+                s.set_config(node, local, config_id, value)
+                    .map_err(|e| e.code)
+            }) {
+                Tried::Done(Ok(())) => (chat::config_answer(Ok(()), &text), TurnDone::Set),
+                Tried::Done(Err(code)) => (
+                    chat::config_answer(
+                        Err(&ErrorInfo {
+                            code,
+                            ..Default::default()
+                        }),
+                        &text,
+                    ),
+                    TurnDone::Nothing,
+                ),
+                Tried::Declined => (String::new(), TurnDone::Nothing),
+                Tried::Line(l) => (l, TurnDone::Nothing),
+            }
+        }
+        Ask::Config(other) => (
+            chat::config_note(other, &text),
+            if matches!(other, ConfigAsk::Confirm { .. }) {
+                TurnDone::Confirm
+            } else {
+                TurnDone::Nothing
+            },
+        ),
+        Ask::Thinking | Ask::Other => (String::new(), TurnDone::Nothing),
+    }
+}
+
+pub(super) fn chat_send(
+    say: &Say,
+    session: &mut Session,
+    rx: &mpsc::Receiver<u8>,
+    c: &mut Console,
+    pane: &mut ChatPane,
+) {
+    let line = String::from_utf8_lossy(&pane.typed).trim().to_string();
+    pane.typed.clear();
+    let (node, local) = pane.agent.split_once('/').unwrap_or(("", &pane.agent));
+    let (node, local) = (node.to_string(), local.to_string());
+    let scope = format!("agent:{local}");
+    let prior = pane.confirming.take();
+    // ADR-0090: `/stop`, `/thinking`, `/effort` and `/set` first; any other line as before.
+    let rich = agora_tui::chat::is_rich(&pane.entries, &pane.options);
+    match agora_tui::chat::ask(&line, &pane.options, prior.as_deref(), rich) {
+        agora_tui::chat::Ask::Other => {}
+        agora_tui::chat::Ask::Thinking => {
+            pane.thoughts = !pane.thoughts;
+            pane.note.clear();
+            return;
+        }
+        turn => {
+            let (said, done) = over_console(say, c, session, Some(pane), rx, |session, ask| {
+                turn_command(say, session, ask, (&node, &local), &turn)
+            });
+            match (&turn, done) {
+                (
+                    agora_tui::chat::Ask::Config(agora_tui::chat::ConfigAsk::Set {
+                        config_id,
+                        value,
+                        ..
+                    }),
+                    TurnDone::Set,
+                ) => agora_tui::chat::switched(&mut pane.options, config_id, value),
+                (_, TurnDone::Confirm) => pane.confirming = Some(line),
+                _ => {}
+            }
+            pane.note = said;
+            return;
+        }
+    }
+    let asked = chat_command(&line, pane.snapshot.as_ref(), prior.as_deref());
+    pane.note = match asked {
+        ChatCommand::Unknown { id, offered } => say.text(
+            key!("tui-option-unknown"),
+            &[("id", Arg::Str(id)), ("ids", Arg::Str(offered.join(", ")))],
+        ),
+        ChatCommand::Confirm { id } => {
+            pane.confirming = Some(line);
+            say.text(key!("tui-option-confirm"), &[("id", Arg::Str(id))])
+        }
+        ChatCommand::Switch { model, id } => {
+            // The same per-agent grant the web client asks for: this one switch for this agent.
+            let command = if model {
+                "agent.set_model"
+            } else {
+                "agent.set_mode"
+            };
+            let tried = over_console(say, c, session, Some(pane), rx, |session, ask| {
+                with_grant(say, session, ask, (&node, &scope, &[command]), |s| {
+                    s.set_option(&node, &local, model, &id)
+                })
+            });
+            match tried {
+                Tried::Done(Ok(())) => {
+                    if let Some(a) = pane.snapshot.as_mut() {
+                        agora_tui::render::switched(a, model, &id);
+                    }
+                    say.text(key!("tui-option-switched"), &[])
+                }
+                Tried::Done(Err(code)) => {
+                    say.text(key!("tui-send-failed"), &[("code", Arg::Str(code))])
+                }
+                Tried::Declined => String::new(),
+                Tried::Line(l) => l,
+            }
+        }
+        ChatCommand::Prompt if line.is_empty() => String::new(),
+        ChatCommand::Prompt => {
+            let tried = over_console(say, c, session, Some(pane), rx, |session, ask| {
+                with_grant(
+                    say,
+                    session,
+                    ask,
+                    (&node, &scope, Site::ChatPrompt.commands()),
+                    |s| s.prompt(&node, &local, &line),
+                )
+            });
+            match tried {
+                Tried::Done(Ok(())) | Tried::Declined => String::new(),
+                Tried::Done(Err(code)) => not_taken(say, &code, false).unwrap_or_else(|| {
+                    say.text(key!("tui-send-failed"), &[("code", Arg::Str(code))])
+                }),
+                Tried::Line(l) => l,
+            }
+        }
+    };
+}
