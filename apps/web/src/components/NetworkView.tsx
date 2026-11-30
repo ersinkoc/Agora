@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { canCleanWorkspaces } from '../net/workspaces';
+import { WorkspaceCleanup, type WorkspaceActions } from './WorkspaceCleanup';
 import { t } from '../i18n';
 import { Menu } from '../layout/Menu';
 import { endedWithError, machineKey, type AgentTileModel } from '../model';
@@ -20,7 +22,7 @@ import { isolated } from './pairChoice';
 // everywhere. Nothing here moves on its own: the old diagram's animated links are gone (visual-language.md, "nothing decorative loops").
 // ADR-0073: machines not seen for a day are listed apart, as old, folded; an offline machine can be forgotten, and the old ones cleaned
 // up in one go (`onForget` absent: no such actions, as in the demo). `now` fixes the clock (the gallery); by default it ticks every 5 s.
-export function NetworkView({ machines: all, agents, hubName, onForget, focus, now: clock, pairing, onStart, onNewTerminal, heldGrants, revokeHeld }: {
+export function NetworkView({ machines: all, agents, hubName, onForget, focus, now: clock, pairing, onStart, onNewTerminal, heldGrants, revokeHeld, workspaces }: {
   /** ADR-0119: the standing grants a machine keeps for other machines' agents, and ending one there. */
   heldGrants?: (machine: string) => Promise<HelperGrant[]>;
   revokeHeld?: (machine: string, grant: HelperGrant) => Promise<void>;
@@ -34,8 +36,11 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
   pairing?: PairingUi;
   onStart?: (node: string) => void;
   onNewTerminal?: (node: string) => void;
+  /** ADR-0064 decision 3: the owner's clean-up of a machine's workspaces (signed by this device). Absent: not offered. */
+  workspaces?: WorkspaceActions;
 }) {
   const [ticked, setTicked] = useState(() => Date.now());
+  const [cleaning, setCleaning] = useState<MachineModel>();
   const now = clock ?? ticked;
   // Arriving from the command palette: the machine asked for is brought into view and focused.
   useEffect(() => { if (focus) { const el = document.getElementById(`machine-${focus}`); el?.scrollIntoView?.({ block: 'center' }); el?.focus({ preventScroll: true }); } }, [focus, all.length]);
@@ -89,6 +94,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
       {machines.map((m) => <li key={m.id}>
         <MachineCard m={m} now={now} focused={focus === m.id} agents={agents.filter((a) => machineKey(a) === m.id)} share={totalMem > 0 && m.memoryBytes ? m.memoryBytes / totalMem : undefined}
           onForget={onForget ? () => setForgetting({ list: [m], cleanup: false }) : undefined} onStart={onStart} onNewTerminal={onNewTerminal}
+          onCleanUp={workspaces && canCleanWorkspaces(m) ? () => setCleaning(m) : undefined}
           held={heldGrants && revokeHeld ? { list: () => heldGrants(m.id), revoke: (g) => revokeHeld(m.id, g) } : undefined} />
       </li>)}
       <li>
@@ -112,6 +118,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
       </ul>
       {onForget && <div className="flex justify-end"><Button onClick={() => setForgetting({ list: old, cleanup: true })}>{t('old-machines-cleanup')}</Button></div>}
     </details>}
+    {cleaning && workspaces && <WorkspaceCleanup machine={cleaning} actions={workspaces} onClose={() => setCleaning(undefined)} />}
     {forgetting && onForget && <ForgetMachines machines={forgetting.list} now={now} cleanup={forgetting.cleanup} onForget={onForget} onClose={() => setForgetting(undefined)} />}
   </div>;
 }
@@ -121,9 +128,9 @@ function Stat({ value, label, needs }: { value: ReactNode; label: string; needs?
   return <div className="hub-stat"><dt className={needs ? 'text-needs-you' : undefined}>{label}</dt><dd>{value}</dd></div>;
 }
 
-function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewTerminal, held }: {
+function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewTerminal, held, onCleanUp }: {
   m: MachineModel; now: number; focused: boolean; agents: readonly AgentTileModel[]; share?: number;
-  onForget?: () => void; onStart?: (node: string) => void; onNewTerminal?: (node: string) => void;
+  onForget?: () => void; onStart?: (node: string) => void; onNewTerminal?: (node: string) => void; onCleanUp?: () => void;
   held?: { list: () => Promise<HelperGrant[]>; revoke: (g: HelperGrant) => Promise<void> };
 }) {
   const nameId = `machine-${m.id}-name`;
@@ -162,6 +169,7 @@ function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewT
         <Menu label={t('machine-more', { name: visible(m.name) })} items={[
           { label: t('machine-copy-id'), run: () => { void navigator.clipboard?.writeText(m.id).catch(() => {}); } },
           { label: t('machine-agent-settings'), run: () => { window.location.hash = '#/device/agents'; } },
+          ...(onCleanUp ? [{ label: t('machine-clean-up'), run: onCleanUp }] : []),
         ]}><Icon name="more" /></Menu>
       </div>
     </> : <>

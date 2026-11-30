@@ -83,8 +83,10 @@ Not built:
   the same claims and checks as the node's own pass, no grace period), or of their build output alone, also from one that holds
   work. A path it did not record is refused before anything is touched (`workspace.unknown`). Over the hub each is signed by the
   owner's device, the clean-up over `workspaces-clean-v1` (shared vectors `schema/fixtures/signing/workspaces-clean-v1.json`); a
-  project-limited device is refused. Removing a workspace that holds work is not part of it. The hub's routing and the window's
-  buttons follow.
+  project-limited device is refused. Removing a workspace that holds work is not part of it. The hub sends them only to a node
+  that offers `workspaces.v1` and publishes it to windows. The web window has **Clean up workspaces** in a machine's More menu
+  (docs/ux/main-window.md): what can go, what stays and why, the space freed, **Clean build output**, and a removal of exactly the
+  paths ticked. Not yet: "Remove workspace" on a closed agent, and the terminal client.
 - ~~**Needs a manifest-format change:** `[workspace] clean = [...]` (decision 4)~~: built as a node policy line instead (Amendment A).
 - Decision 1's cost hint in the start window ("needs about N MB of disk"); decision 6's clean-up runs after a refusal rather than
   before it (the start is refused at once, the pass is woken, and a retry may pass); build output of selected folders (open question:

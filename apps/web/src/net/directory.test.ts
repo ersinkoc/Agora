@@ -111,3 +111,23 @@ it('signs chosen launch settings in the order sent (ADR-0066, directory-action-v
   expect(await verify(launchMessageV4('node', '/selected', 'codex', 'id:p', false, false, [], [], [['model', 'gpt-6.1-terra']], a.nonce, a.expiresAtMs))).toBe(false);
   expect(await verify(directoryMessage('node', 'launch', '/selected', 'codex', 'id:p', false, false, a.nonce, a.expiresAtMs))).toBe(false);
 });
+
+it('signs a workspace clean-up over its exact paths and flags (ADR-0064 decision 3, workspaces-clean-v1)', async () => {
+  const { workspacesCleanMessage, signWorkspacesClean } = await import('./directory');
+  const { readFileSync } = await import('node:fs');
+  const vectors = JSON.parse(readFileSync('../../schema/fixtures/signing/workspaces-clean-v1.json', 'utf8')) as { cases: { name: string; node: string; paths: string[]; build_output_only: boolean; dry_run: boolean; nonce: string; expires: number; hex: string }[] };
+  const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  for (const c of vectors.cases) expect(hex(workspacesCleanMessage(c.node, c.paths, c.build_output_only, c.dry_run, c.nonce, c.expires)), c.name).toBe(c.hex);
+  const device = await thisDevice({ load: async () => undefined, save: async () => {} });
+  const a = await signWorkspacesClean(device, 'node', ['/w/a', '/w/b'], false, false);
+  const verify = (m: Uint8Array) => crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, device.keys.publicKey, a.signature as BufferSource, m as BufferSource);
+  expect(await verify(workspacesCleanMessage('node', ['/w/a', '/w/b'], false, false, a.nonce, a.expiresAtMs))).toBe(true);
+  // Not valid for another order, a path more, build output only, or a dry run.
+  expect(await verify(workspacesCleanMessage('node', ['/w/b', '/w/a'], false, false, a.nonce, a.expiresAtMs))).toBe(false);
+  expect(await verify(workspacesCleanMessage('node', ['/w/a', '/w/b', '/w/c'], false, false, a.nonce, a.expiresAtMs))).toBe(false);
+  expect(await verify(workspacesCleanMessage('node', ['/w/a', '/w/b'], true, false, a.nonce, a.expiresAtMs))).toBe(false);
+  expect(await verify(workspacesCleanMessage('node', ['/w/a', '/w/b'], false, true, a.nonce, a.expiresAtMs))).toBe(false);
+  // The listing is signed as the directory operation `workspaces`.
+  const l = await signDirectory(device, 'node', 'workspaces', '');
+  expect(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, device.keys.publicKey, l.signature as BufferSource, directoryMessage('node', 'workspaces', '', '', '', false, false, l.nonce, l.expiresAtMs) as BufferSource)).toBe(true);
+});

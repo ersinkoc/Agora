@@ -104,6 +104,18 @@ back with the agents it still runs. A refusal is shown on the machine's row in r
 machine.
 
 ![Forgetting a machine](screens/machines-redesign-forget-light.png)
+
+**Clean up workspaces** (ADR-0064 decision 3): in a machine's **More** menu, for the owner, when the machine is online and answers
+it (`workspaces.v1`). The dialog asks the machine, signed by this device, for the folders it made for agents that ended. **Can go**
+lists those where nothing would be lost, ticked, each with its folder name, branch and size; **Stay** lists the rest with why (an
+agent works there, uncommitted changes, commits that exist nowhere else, files Git ignores that would be lost, ...). It is a
+destructive dialog (ADR-0102): **Keep them** first and focused, **Clean build output · frees n** for the build output of those that
+stay and are not in use, and **Remove n workspaces · frees n** in red, which sends exactly the paths ticked, signed. The machine
+removes nothing that holds work and nothing in use, whatever it is sent; the dialog then says how much was freed and lists what
+stayed. `agora workspaces clean` does the same on the machine itself.
+
+![Cleaning up a machine's workspaces](screens/machines-workspace-cleanup-dark.png)
+![Cleaning up a machine's workspaces, light](screens/machines-workspace-cleanup-light.png)
 ![My machines on a phone](screens/machines-redesign-list-phone-dark.png)
 
 ## Layout (editor-style, 2026-11-12)

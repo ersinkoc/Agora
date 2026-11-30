@@ -1765,6 +1765,45 @@ machine-away-agents = { $count ->
 }
 machine-away-explain = They keep going on { $name }. What they did appears here when it connects again.
 machine-not-back = Not coming back?
+machine-clean-up = Clean up workspaces
+workspaces-title = Clean up workspaces on { $name }
+workspaces-explain = The folders this machine made for agents that ended. Only those where nothing would be lost can go; the others stay and say why.
+workspaces-loading = Asking { $name }…
+workspaces-none = { $name } keeps no workspaces of ended agents.
+workspaces-can-go = { $count ->
+    [one] Can go (1)
+   *[other] Can go ({ $count })
+}
+workspaces-stays = { $count ->
+    [one] Stays (1)
+   *[other] Stay ({ $count })
+}
+workspaces-branch = branch { $branch }
+workspaces-size-at-least = at least { $size }
+workspaces-build-output = build output { $size }
+workspaces-keep = Keep them
+workspaces-remove = { $count ->
+    [one] Remove 1 workspace · frees { $size }
+   *[other] Remove { $count } workspaces · frees { $size }
+}
+workspaces-clean-build = Clean build output · frees { $size }
+workspaces-done = Done. { $size } freed.
+workspaces-close = Close
+workspaces-kept-in-use = An agent works there
+workspaces-kept-changes = Has changes that are not committed
+workspaces-kept-submodules = Has a submodule checked out
+workspaces-kept-unmerged = Has commits that exist nowhere else
+workspaces-kept-links-moved = Its Git links changed, so it is left alone
+workspaces-kept-moved = It is no longer where it was made
+workspaces-kept-git-failed = Git could not answer
+workspaces-kept-ignored = Holds files Git ignores that would be lost
+workspaces-kept-other = Stays
+workspaces-failed = The machine did not clean up. Try again.
+workspaces-failed-unsupported = This machine runs an older Agora that cannot clean up from here. Use `agora workspaces clean` on it.
+workspaces-failed-forbidden = Only the owner can clean up a machine's workspaces.
+workspaces-failed-device = This device is not trusted by that machine yet.
+workspaces-failed-unknown = A workspace is no longer one the machine made. Open the list again.
+workspaces-failed-offline = The machine is not reachable now.
 forget-machine-explain = It and its finished agents leave every window. Its history and usage stay. If it connects again, it comes back.
 forget-machine-refuse = Also refuse it if it connects again
 forget-machine-refuse-hint = It would need a new join code.

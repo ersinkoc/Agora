@@ -50,7 +50,11 @@ pub struct NodeView {
 
 /// ADR-0132: the capabilities the hub publishes to windows, of those a node's link negotiated. A capability is added here when a client
 /// uses it.
-pub const PUBLISHED_CAPABILITIES: &[&str] = &["task.dispatch"];
+pub const PUBLISHED_CAPABILITIES: &[&str] = &[
+    "task.dispatch",
+    // ADR-0064 decision 3: the window offers a machine's workspace clean-up only where the machine answers it.
+    "workspaces.v1",
+];
 
 /// The published subset of `names`: allow-listed, sorted, once each.
 pub fn published_capabilities(names: &[String]) -> Vec<String> {
@@ -2215,6 +2219,18 @@ mod tests {
 
     /// ADR-0132: the published capabilities of a node's current link only: written after its `NodeLink { up }`, filtered to the
     /// published list, unknown again when that link ends or a newer one opens, and never from an older link's word.
+    #[test]
+    fn the_window_learns_which_machines_answer_a_workspace_clean_up() {
+        let names: Vec<String> = ["directory.list", "workspaces.v1", "task.dispatch"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            published_capabilities(&names),
+            ["task.dispatch", "workspaces.v1"]
+        );
+    }
+
     #[test]
     fn a_nodes_published_capabilities_are_its_current_links_only() {
         use agora_protocol::v1::{NodeCapabilities, NodeCapabilitiesChanged};

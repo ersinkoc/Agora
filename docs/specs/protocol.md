@@ -529,7 +529,7 @@ a folder it did not make. The words in `state`, `reason` and `action` are the on
   ```
 
   At most 500 paths, each at most 4096 bytes, or the signature is refused. Shared vectors checked by the node, the terminal client and
-  the web window: `schema/fixtures/signing/workspaces-clean-v1.json` (with the node's verifier).
+  the web window: `schema/fixtures/signing/workspaces-clean-v1.json`.
 - **Both are the whole machine's**: a device the node limits to some projects (`device.<id>.projects`) is refused (`auth.forbidden`,
   `action: workspaces`), and in team mode the hub refuses them to a member or viewer (`auth.forbidden`), as `NodePolicyGet`. Nonces,
   expiry and replay are as for the directory actions above. On the node's own control socket (the owner) no signature is needed.

@@ -19,7 +19,7 @@ export function launchMessage(node: string, path: string, kind: string, project:
 export function launchMessageV4(node: string, path: string, kind: string, project: string, separate: boolean, identityChange: boolean, launchOptions: readonly string[], confirmed: readonly string[], settings: readonly (readonly [string, string])[], nonce: string, expires: number): Uint8Array {
   return new TextEncoder().encode(['directory-action-v4', node, 'launch', path, kind, project, separate ? '1' : '0', identityChange ? '1' : '0', signedList(launchOptions), signedList(confirmed), signedPairs(settings), nonce, String(expires)].join('\0'));
 }
-export async function signDirectory(device: Device, node: string, operation: 'inspect' | 'launch' | 'list' | 'resume', path: string, kind = '', project = '', option = false, identityChange = false, launchOptions: readonly string[] = [], confirmed: readonly string[] = [], settings: readonly (readonly [string, string])[] = []) {
+export async function signDirectory(device: Device, node: string, operation: 'inspect' | 'launch' | 'list' | 'resume' | 'workspaces', path: string, kind = '', project = '', option = false, identityChange = false, launchOptions: readonly string[] = [], confirmed: readonly string[] = [], settings: readonly (readonly [string, string])[] = []) {
   const nonce = toHex(crypto.getRandomValues(new Uint8Array(16)));
   const expiresAtMs = Date.now() + 120_000;
   const message = operation === 'launch' && settings.length > 0
@@ -27,6 +27,19 @@ export async function signDirectory(device: Device, node: string, operation: 'in
     : operation === 'launch' && (launchOptions.length > 0 || confirmed.length > 0)
     ? launchMessage(node, path, kind, project, option, identityChange, launchOptions, confirmed, nonce, expiresAtMs)
     : directoryMessage(node, operation, path, kind, project, option, identityChange, nonce, expiresAtMs);
+  const signature = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, device.keys.privateKey, message as BufferSource));
+  return { deviceId: device.id, nonce, expiresAtMs, signature };
+}
+
+/** ADR-0064 decision 3: a clean-up of a machine's workspaces signs the exact paths, in the order sent, and both flags
+ * (`workspaces-clean-v1`; vectors in schema/fixtures/signing/workspaces-clean-v1.json, shared with the node). */
+export function workspacesCleanMessage(node: string, paths: readonly string[], buildOutputOnly: boolean, dryRun: boolean, nonce: string, expires: number): Uint8Array {
+  return new TextEncoder().encode(['workspaces-clean-v1', node, signedList(paths), buildOutputOnly ? '1' : '0', dryRun ? '1' : '0', nonce, String(expires)].join('\0'));
+}
+export async function signWorkspacesClean(device: Device, node: string, paths: readonly string[], buildOutputOnly: boolean, dryRun: boolean) {
+  const nonce = toHex(crypto.getRandomValues(new Uint8Array(16)));
+  const expiresAtMs = Date.now() + 120_000;
+  const message = workspacesCleanMessage(node, paths, buildOutputOnly, dryRun, nonce, expiresAtMs);
   const signature = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, device.keys.privateKey, message as BufferSource));
   return { deviceId: device.id, nonce, expiresAtMs, signature };
 }

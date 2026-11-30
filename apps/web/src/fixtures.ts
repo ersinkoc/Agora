@@ -1,4 +1,5 @@
 import type { PairingUi } from './components/Pairing';
+import type { Workspace } from './net/workspaces';
 import type { AgentTileModel } from './model';
 import type { MachineModel } from './net/view';
 import type { QuotaObs } from './net/quota';
@@ -97,7 +98,7 @@ export const demoQuota: QuotaObs[] = [
 export const GALLERY_NOW = 1_700_000_000_000;
 const MB = 1024 * 1024;
 export const galleryMachines: MachineModel[] = [
-  { id: 'blackview', name: 'blackview', os: 'linux', online: true, agentsRunning: 4, lastSeenMs: GALLERY_NOW - 4_000, memoryBytes: 17 * MB, build: '0.3.35', terminalsOpen: 6,
+  { id: 'blackview', name: 'blackview', os: 'linux', online: true, agentsRunning: 4, lastSeenMs: GALLERY_NOW - 4_000, memoryBytes: 17 * MB, build: '0.3.35', terminalsOpen: 6, capabilities: ['workspaces.v1'],
     machine: { cpuCount: 16, cpuBusy: 372, memTotal: 32 * 1024 ** 3, memAvailable: 19 * 1024 ** 3, workspaces: 12 * 1024 ** 3, atMs: GALLERY_NOW - 20_000,
       disks: [{ mount: '/', total: 512 * 1024 ** 3, free: 31 * 1024 ** 3, data: true, workspaces: true }] } },
   { id: 'mac', name: 'mac', os: 'macos', online: true, agentsRunning: 2, lastSeenMs: GALLERY_NOW - 9_000, memoryBytes: 5.6 * MB, build: '0.3.35', terminalsOpen: 2 },
@@ -105,6 +106,13 @@ export const galleryMachines: MachineModel[] = [
     machine: { cpuCount: 8, cpuBusy: 120, memTotal: 16 * 1024 ** 3, memAvailable: 9 * 1024 ** 3, workspaces: 0, atMs: GALLERY_NOW - 2 * 3_600_000,
       disks: [{ mount: 'C:\\', total: 256 * 1024 ** 3, free: 2.1 * 1024 ** 3, data: true, workspaces: true }] } },
   { id: 'linux-test', name: 'linux', os: 'linux', online: false, agentsRunning: 0, lastSeenMs: GALLERY_NOW - 9 * 86_400_000, build: '0.3.2' },
+];
+/** ADR-0064 decision 3: what blackview's workspace clean-up lists in the gallery (nothing is sent from the gallery). */
+export const galleryWorkspaces: Workspace[] = [
+  { path: '/home/dev/.agora/worktrees/claude-1a2', branch: 'agent/claude-1a2', state: 'cleanable', reason: '', freeSinceMs: GALLERY_NOW - 3 * 86_400_000, untilMs: 0, sizeBytes: 4.2 * 1024 ** 3, sizeTruncated: false, buildOutputBytes: 3.9 * 1024 ** 3, needed: [] },
+  { path: '/home/dev/.agora/worktrees/codex-7f0', branch: 'agent/codex-7f0', state: 'waiting', reason: '', freeSinceMs: GALLERY_NOW - 3_600_000, untilMs: GALLERY_NOW + 20 * 3_600_000, sizeBytes: 812 * MB, sizeTruncated: false, buildOutputBytes: 0, needed: [] },
+  { path: '/home/dev/.agora/worktrees/claude-9c4', branch: 'agent/claude-9c4', state: 'left-behind', reason: 'unmerged', freeSinceMs: GALLERY_NOW - 2 * 86_400_000, untilMs: 0, sizeBytes: 6.8 * 1024 ** 3, sizeTruncated: false, buildOutputBytes: 6.1 * 1024 ** 3, needed: [] },
+  { path: '/home/dev/.agora/worktrees/opencode-21b', branch: 'agent/opencode-21b', state: 'in-use', reason: '', freeSinceMs: 0, untilMs: 0, sizeBytes: 1.3 * 1024 ** 3, sizeTruncated: false, buildOutputBytes: 0, needed: [] },
 ];
 const onMachine = (id: string, machineId: string, name: string, kind: string, accent: string, rest: Partial<AgentTileModel>): AgentTileModel =>
   ({ id, name, kind, accent: `var(--agent-${accent})`, machine: machineId, machineId, workspace: 'login-fix', state: 'working', preview: '', ...rest });
