@@ -1,1 +1,0 @@
-- The node policy line `workspaces.build_output = dist, .venv` names more build output folders the node removes from a left-behind worktree it made, after the grace period, under the same guards as `target/` and `node_modules/` (a real top-level folder git ignores, holding nothing tracked).

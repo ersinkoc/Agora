@@ -1,1 +1,0 @@
-- After a node restart, an agent the holder kept gets its shared MCP servers that need a secret back through the same launcher, once the node has read the hub's list again; before, the agent had to restart.

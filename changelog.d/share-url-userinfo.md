@@ -1,1 +1,0 @@
-- A shared remote MCP server URL with a username or password in the address is refused when published; credentials stay as `{secret:NAME}` references.

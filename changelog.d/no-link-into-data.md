@@ -1,1 +1,0 @@
-- On Linux, a confined agent is refused when one of the folders or files it is given leads into the node's own folders through a link (its keys, its data), except its installed agents and worktrees, also when the link is swapped in while the agent starts.

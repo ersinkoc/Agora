@@ -1,1 +1,0 @@
-- The shared items page says why a machine refuses a server at an address that needs a secret (the address is not in its share.secret_urls, or it keeps agents off the network) instead of a bare "refused".

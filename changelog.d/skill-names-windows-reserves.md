@@ -1,1 +1,0 @@
-- A shared skill whose name or file name Windows reserves (`con`, `nul`, `com1`, `aux.md`, …) or that ends in a dot is refused when it is published, instead of failing later on every Windows machine.

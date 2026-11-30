@@ -1,1 +1,0 @@
-- In a very narrow window, a choice whose words do not fit (such as "Until its run ends" when another machine asks to start an agent) ends in an ellipsis instead of being cut at both ends, and the page no longer scrolls sideways.

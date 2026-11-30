@@ -1,1 +1,0 @@
-- The hub's audit trail names the forward and its port for each preview entry (`forward_id`, `port`).

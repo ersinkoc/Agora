@@ -1,1 +1,0 @@
-- On Linux, a confined agent is refused when a folder it may write lies inside the node's data folder (an owner's `sandbox.write` entry there, or a node started with `--worktrees` inside its data folder), since it could rewrite what the node keeps there for other agents.

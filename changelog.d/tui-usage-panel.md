@@ -1,1 +1,0 @@
-- The terminal client draws the Usage panel of a layout: tokens and context per machine, project and agent, and the plan limits the tools reported, as the web window shows them.

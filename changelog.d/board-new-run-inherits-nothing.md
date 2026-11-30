@@ -1,1 +1,0 @@
-- On a shared board, an agent that ends and starts again as a new process no longer keeps the old process's claimed tasks and file leases, also when nothing used the board in between.

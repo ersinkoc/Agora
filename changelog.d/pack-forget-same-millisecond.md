@@ -1,1 +1,0 @@
-- A theme pack forgotten in the same moment it was added now stays forgotten on the person's other devices.

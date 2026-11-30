@@ -1,1 +1,0 @@
-- In the narrowest agent list, a helper's row keeps at least eight characters of its name (its "started by" and machine move to the row's tooltip there), the row's ⋯ menu no longer takes room until it shows, and Tab onto a row the list scrolls into view keeps the bolt's tooltip open.

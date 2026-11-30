@@ -1,1 +1,0 @@
-- The terminal client draws the Files and File manager panels of a layout: the pane's agent's top folder, the entries holding changed files marked, and in the file manager each file's size and the folder's counts.

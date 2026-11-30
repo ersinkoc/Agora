@@ -1,1 +1,0 @@
-- On Linux, an agent's own memory scope that systemd kept "running" after the agent ended (an agent that ended the moment it started) is now cleaned up by the node, every ten minutes; a scope with anything running in it is never touched.

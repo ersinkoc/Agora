@@ -1,1 +1,0 @@
-- On macOS, a confined agent can read the shared skills and MCP servers it is given; before, confinement kept it out of them.

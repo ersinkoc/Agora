@@ -1,1 +1,0 @@
-- On Windows, a character typed with AltGr in a text field (such as `@` on a Turkish keyboard) stays text even when the browser does not report AltGr, instead of running a Ctrl+Alt shortcut.

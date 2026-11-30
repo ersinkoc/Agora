@@ -6,6 +6,69 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.46
+
+- A node can confine only some agents: `sandbox.kind.<kind> = worktree` or `sandbox.project.<project id> = worktree` in its policy raise the level for that kind or project (they never lower `sandbox`), and a helper is never started less confined than the agent asking for it.
+- The shared items page says why a machine refuses a server at an address that needs a secret (the address is not in its share.secret_urls, or it keeps agents off the network) instead of a bare "refused".
+- On a Mac, a disk running low shows once (as `/`), not twice: the system and data volumes share one disk.
+- The hub's audit trail names the forward and its port for each preview entry (`forward_id`, `port`).
+- A machine's owner can allow previews of named ports below 1024 (`preview.privileged_ports = 80, 443`) and refuse previews of ports or ranges (`preview.denied_ports = 5432, 9000-9100`) in the node's policy file; the window says when the owner does not allow a port.
+- The node keeps a record of every start of a shared server that needs a secret (`<data>/shared-items/launch.log`: when, which item, which agent, the outcome; never the secret).
+- The phone's Home leads with a disk running low on any online machine, as the desktop's Home does.
+- An agent kept running through a node restart without a record of what it was started with no longer gets shared servers or skills removed since then back when it crashes and restarts.
+- On Linux and macOS, a confined agent whose kind reports its state through hooks now gets its hooks file too, read only, instead of keeping to what its screen shows.
+- A shared skill whose name or file name Windows reserves (`con`, `nul`, `com1`, `aux.md`, …) or that ends in a dot is refused when it is published, instead of failing later on every Windows machine.
+- On Linux, a confined agent is refused when one of the folders or files it is given leads into the node's own folders through a link (its keys, its data), except its installed agents and worktrees, also when the link is swapped in while the agent starts.
+- On Linux, a confined agent is refused when a folder it may write lies inside the node's data folder (an owner's `sandbox.write` entry there, or a node started with `--worktrees` inside its data folder), since it could rewrite what the node keeps there for other agents.
+- On macOS, a confined agent can read the shared skills and MCP servers it is given; before, confinement kept it out of them.
+- In the narrowest agent list, a helper's row keeps at least eight characters of its name (its "started by" and machine move to the row's tooltip there), the row's ⋯ menu no longer takes room until it shows, and Tab onto a row the list scrolls into view keeps the bolt's tooltip open.
+- In a very narrow window, a choice whose words do not fit (such as "Until its run ends" when another machine asks to start an agent) ends in an ellipsis instead of being cut at both ends, and the page no longer scrolls sideways.
+- On Windows, a character typed with AltGr in a text field (such as `@` on a Turkish keyboard) stays text even when the browser does not report AltGr, instead of running a Ctrl+Alt shortcut.
+- An agent restarted after a crash no longer keeps shared skills and servers the owner removed or replaced since it was launched.
+- The chat composer's Send is a round button with an arrow up; while the agent works and nothing is typed it turns into a square that
+  stops the turn, as in other coding tools. Typing turns it back into Send, which queues the message.
+- A chat agent's tool calls have a new look: each group is a card whose header counts the steps, shows a red "1 failed" pill when
+  calls failed and a thin strip with one segment per step; the steps stand on a timeline with round icons coloured by what they do
+  (read blue, search violet, edit amber, run green, a failed call red), finished reads in a row fold into one "Read 3 files" row, a
+  file shows as a dim folder and a bold file name, and what a failed command printed is shown open under its row (ADR-0138).
+- An agent the holder kept running through a node restart still shows the shared skills and servers it was started with, instead of an empty list.
+- A shared board the hub restores after it restarted no longer leaves an agent's old leases and claims with a new run that took the agent's id before the board was first used.
+- Skills shared with agents reach Claude Code as the plugin `shared-with-agents` (`shared-with-agents:<name>`), not `shared`, which a person's own plugin could already be called.
+- A held agent's terminal no longer stalls when the holder is slow to answer whether the agent ended: the node asks on a thread of its own and the terminal waits at most 50 ms for the answer.
+- The node policy line `workspaces.build_output = dist, .venv` names more build output folders the node removes from a left-behind worktree it made, after the grace period, under the same guards as `target/` and `node_modules/` (a real top-level folder git ignores, holding nothing tracked).
+- `agora hub` and the guides no longer tell you to trust the hub's own certificate authority to silence the browser's warning: accept the warning for the hub's address after checking `agora hub fingerprint`, and use `agora remote tailscale --serve` for a certificate browsers trust; a CA added to a device's trusted certificates would vouch for every site.
+- An agent's `ask` to a `<node>/<agent>` address that is not on its own machine is refused at once with `mesh.recipient_remote` (questions are answered only on the asker's machine; send a message instead), instead of `mesh.recipient_unknown` for an id `agents_list` shows.
+- A member now sees a shared-board handoff or message written by the hub when both agents are in a project they can see.
+- Shared MCP server URLs now refuse malformed bracketed hosts instead of signing an unusable HTTPS address (ADR-0122).
+- A shared remote MCP server URL with a missing, non-numeric or out-of-range port is refused when published.
+- A shared remote MCP server URL with a username or password in the address is refused when published; credentials stay as `{secret:NAME}` references.
+- On a shared board, an agent that ends and starts again as a new process no longer keeps the old process's claimed tasks and file leases, also when nothing used the board in between.
+- A task an agent holds stays its own when its machine's node restarts while the agent keeps running, so no other agent can take it in between.
+- A shared MCP server whose newer version the hub lists is no longer started at its old version, also before the newer one is fetched.
+- An agent kept running through a node restart and later restarted (for example after its process ended) stays on the mesh: it is started again with its mesh configuration, as at its first launch.
+- After a node restart, an agent the holder kept gets its shared MCP servers that need a secret back through the same launcher, once the node has read the hub's list again; before, the agent had to restart.
+- In a text field AltGr types its character on Windows instead of running a Ctrl+Alt binding, and a key chord started elsewhere no longer takes a key meant for a terminal. A theme file that grows after its size was checked is no longer read whole.
+- The terminal client draws the Files and File manager panels of a layout: the pane's agent's top folder, the entries holding changed files marked, and in the file manager each file's size and the folder's counts.
+- The terminal client draws the Conversation panel of a layout, and a chat agent's pane that has not the keyboard shows its conversation instead of a hint.
+- A theme pack forgotten in the same moment it was added now stays forgotten on the person's other devices.
+- The terminal client's board has the owner's settings: `S` sets where accepted tasks are posted, whether whoever gave a task hears it was accepted, and whether idle agents take marked tasks; `m` offers a Backlog task to idle agents.
+- The terminal client draws the Changes panel of a layout: the files the pane's agent changed, with their lines added and removed.
+- The terminal client's team chat shows accepted-task notices among the messages: the owner's channel notices and the tasks you gave.
+- In the terminal client, `e` on an agent lists what it may start without asking (its machine's helper grants and the standing grants other machines keep for it) and takes one back.
+- The terminal client's board shows each task's handoff deliveries, and `u` acknowledges an unconfirmed one.
+- The terminal client's board has the Review column: read an agent's report and, as the owner, accept it into Done or return it to Backlog; cards show parent tasks and accepted subtasks, and the board lists the files its agents hold.
+- The terminal client draws the Shared tasks panel of a layout: every project's board with its Backlog, Doing and Done, read-only.
+- The terminal client draws the Usage panel of a layout: tokens and context per machine, project and agent, and the plan limits the tools reported, as the web window shows them.
+- The terminal client draws the Team chat and the Map panels of a layout: what agents wrote to each other, newest first, and the hub, its machines and their agents and helpers as a tree with how many recent messages each agent sent or got.
+- A shared MCP server at a URL behind the node's bridge can now send messages of its own to the agent (its event stream), and the bridge ends the server's session when it stops (ADR-0133).
+- Whoever gives a task to an agent on a shared board with Review can now hear when it is accepted: the owner turns it on per project on the board card ("Tell whoever gave a task to an agent when it is accepted"), and the person's own windows show "A task you gave · task accepted" in Team chat. Only the person who gave it is told, and only while they can still read the project (ADR-0130 Amendment B).
+- A plugin you allow can add its own commands to the command palette, under Plugins and named in its own words beside the Plugin marker, and you can give them keys in Settings > Keyboard (`commands.add`). A plugin command never takes the palette's key, Needs you's key or the safe-mode key. It acts only while the plugin's pane is shown, and removing the plugin removes its keys (ADR-0114 Amendment B).
+- On Linux, an agent's own memory scope that systemd kept "running" after the agent ended (an agent that ended the moment it started) is now cleaned up by the node, every ten minutes; a scope with anything running in it is never touched.
+- Under a policy that allows only agents that ask before they act, a prompt waiting behind a turn no longer reaches a chat agent that reported, just after that turn ended, a switch to a mode that acts without asking: the prompt waits a moment for that report to be judged (P2-16).
+- On Windows, `agora down`, a service stop and the restart after an update now stop the node, its supervisor and the agent holder
+  cleanly, as on Linux and macOS: the node logs the usage it was still counting for a kept agent's last turn, and the holder ends its
+  agents and tidies up when asked to stop them (ADR-0104).
+
 ## 0.3.45
 
 - A plugin you allow can write a message into a chat agent's box for you to read and send (`prompt.prepare`). It goes only into an empty box, marked with the plugin's name and a Clear button. Send waits until you put the keyboard in the box yourself. For an agent that acts without asking, the first Send asks once more. A plugin can never send a message itself, prepare a command (a leading `/`, `!` or `#`), or hide characters in the text. A text longer than the box must be scrolled to its end before it can go (ADR-0114 Amendment B).

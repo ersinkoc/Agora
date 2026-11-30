@@ -1,1 +1,0 @@
-- The terminal client's board shows each task's handoff deliveries, and `u` acknowledges an unconfirmed one.

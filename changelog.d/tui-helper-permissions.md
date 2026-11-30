@@ -1,1 +1,0 @@
-- In the terminal client, `e` on an agent lists what it may start without asking (its machine's helper grants and the standing grants other machines keep for it) and takes one back.

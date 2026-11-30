@@ -1,1 +1,0 @@
-- An agent restarted after a crash no longer keeps shared skills and servers the owner removed or replaced since it was launched.

@@ -1,1 +1,0 @@
-- The terminal client draws the Team chat and the Map panels of a layout: what agents wrote to each other, newest first, and the hub, its machines and their agents and helpers as a tree with how many recent messages each agent sent or got.

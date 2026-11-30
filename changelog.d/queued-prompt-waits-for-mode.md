@@ -1,1 +1,0 @@
-- Under a policy that allows only agents that ask before they act, a prompt waiting behind a turn no longer reaches a chat agent that reported, just after that turn ended, a switch to a mode that acts without asking: the prompt waits a moment for that report to be judged (P2-16).

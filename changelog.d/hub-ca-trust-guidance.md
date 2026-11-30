@@ -1,1 +1,0 @@
-- `agora hub` and the guides no longer tell you to trust the hub's own certificate authority to silence the browser's warning: accept the warning for the hub's address after checking `agora hub fingerprint`, and use `agora remote tailscale --serve` for a certificate browsers trust; a CA added to a device's trusted certificates would vouch for every site.

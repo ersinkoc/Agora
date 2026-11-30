@@ -1,1 +1,0 @@
-- On a Mac, a disk running low shows once (as `/`), not twice: the system and data volumes share one disk.

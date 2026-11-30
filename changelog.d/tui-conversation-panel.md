@@ -1,1 +1,0 @@
-- The terminal client draws the Conversation panel of a layout, and a chat agent's pane that has not the keyboard shows its conversation instead of a hint.

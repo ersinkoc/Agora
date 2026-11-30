@@ -1,1 +1,0 @@
-- A machine's owner can allow previews of named ports below 1024 (`preview.privileged_ports = 80, 443`) and refuse previews of ports or ranges (`preview.denied_ports = 5432, 9000-9100`) in the node's policy file; the window says when the owner does not allow a port.
