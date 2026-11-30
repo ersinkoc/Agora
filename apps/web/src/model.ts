@@ -104,7 +104,7 @@ export function uiState(s: number | undefined): UiState {
   }
 }
 
-// What the node reports as an agent's exit code (crates/agora-node/src/daemon.rs, `AgentExited`):
+// What the node reports as an agent's exit code (crates/agora-node/src/daemon/mod.rs, `AgentExited`):
 //   0 or more     the program's own exit status;
 //   -N            the program died of signal N (the node sends SIGTERM, SIGKILL and SIGHUP itself when it stops or restarts agents);
 //   -1            it ended and neither a status nor a signal was known;

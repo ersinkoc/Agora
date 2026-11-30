@@ -1,0 +1,462 @@
+//! The node's policy file: what this machine allows, read and checked.
+
+use super::*;
+
+/// Name of the node's policy file in its data directory (written by the machine's owner; the hub cannot change it).
+pub const POLICY_FILE: &str = "policy";
+
+/// What the owner allows on this node. A missing file allows the defaults.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Policy {
+    /// Messages may cross to and from agents on other nodes (`mesh.remote`, default true; ADR-0031).
+    pub mesh_remote: bool,
+    /// Agents on other machines may ask this node to start helpers (`mesh.remote_helpers`, default true; ADR-0119), only while
+    /// `mesh.remote` is on too. Each start still needs a person's signed decision here, or a standing grant one created.
+    pub remote_helpers: bool,
+    /// Agents may see every machine and agent of the hub (`mesh.fleet`, default true; ADR-0112): the node offers `machines_list` and
+    /// `agents_list {scope: "hub"}` and asks the hub for its view only when this allows it.
+    pub mesh_fleet: bool,
+    /// An idle agent here may ask the hub for the next task the owner marked (`mesh.take_next`, default false; ADR-0131). Only the word
+    /// `true` turns it on; the hub's settings decide too.
+    pub take_next: bool,
+    /// Routed commands that need a user-signed grant (`signed_commands = a, b*`; ADR-0041). Empty: none do.
+    pub signed_commands: crate::grants::SignedCommands,
+    /// ADR-0122: whether this node gives its agents the owner's shared skills and MCP servers (`share.items = off` gives none), and
+    /// the only programs a shared MCP server may run here (`share.mcp_commands = npx, uvx`; unset: any).
+    pub share: crate::shared_items::SharePolicy,
+    /// How agents are confined (`sandbox`, `sandbox.read`, `sandbox.write`; ADR-0047), and the lines per project and per kind
+    /// (`sandbox.project.<id>`, `sandbox.kind.<kind>`; decision 1) that only raise it. Default: not at all.
+    pub sandbox: crate::sandbox::Sandboxes,
+    /// What each trusted device may sign (`device.<id>.projects = a, b`; ADR-0049). A device not named is not limited.
+    pub device_projects: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+    /// Whether an agent may start with a launch option that skips permissions (`skip_permissions = forbid | allow | confined_only`;
+    /// ADR-0059). Default: allow.
+    pub skip_permissions: crate::launch_options::SkipPermissions,
+    /// Lines of an existing policy file the node did not understand (`unreadable` when the file could not be read). Any of them sets
+    /// `skip_permissions` to `forbid`: a typo (`skip_permission = forbid`) must never leave the default `allow` in place.
+    pub problems: Vec<String>,
+    /// What happens to interrupted agents after the node starts (`resume`, `resume.kinds`, `resume.folders`; ADR-0060).
+    pub resume: ResumePolicy,
+    /// Whether the file browser and the review screen show secret files (`files.show_secret = true`; ADR-0080). Default: no. Only the
+    /// word `true` turns it on.
+    pub show_secret: bool,
+    /// ADR-0084: which stored secrets (or environment variables) of the node an agent of a kind receives
+    /// (`credentials.<kind> = NAME, ...`). Only the owner's policy file sets it; a line that is malformed lists nothing.
+    pub credentials: std::collections::BTreeMap<String, Vec<String>>,
+    /// ADR-0084: the kinds whose `credentials.<kind>` line was malformed (and so passes nothing), for `agora doctor`.
+    pub credentials_malformed: Vec<String>,
+    /// ADR-0092 (#1133): whether the ACP registry's kinds are offered here (`agents.registry = on | off`, default on) and which of
+    /// them are not (`agents.registry.deny = registry-a, registry-b`). A value other than `on` or `off` switches them off: a typo never
+    /// widens. An unreadable policy file switches them off too.
+    pub registry: crate::manifests::RegistryPolicy,
+    /// ADR-0118: whether a terminal agent with hooks may report its own state (`agents.self_report = on | off`, default on). A value
+    /// other than `on` or `off` switches it off, and so does an unreadable policy file.
+    pub self_report: bool,
+    /// ADR-0089 decision 2: how much of each structured agent's chat history the node keeps on its disk (`chat.history_max_bytes`,
+    /// at most the default 32 MiB, 0 for none) and for how long after it was last written (`chat.history_days`, at most the default 30).
+    pub history: crate::transcript::Limits,
+    /// ADR-0064: the workspace clean-up (`workspaces.clean = auto | off`, `workspaces.grace_hours`, `workspaces.max_gb`,
+    /// `workspaces.min_free_gb`, `workspaces.build_output`).
+    pub workspaces: crate::workspaces::Settings,
+    /// ADR-0088 decision 3: the preview ports below 1024 the owner allows and the ones never forwarded (`preview.privileged_ports`,
+    /// `preview.denied_ports`).
+    pub preview_ports: crate::preview::PortPolicy,
+}
+
+/// ADR-0060: `resume = ask | auto`. `ask` (the default, and any other value) offers Resume in the window and does nothing by itself;
+/// `auto` resumes, as the node starts, the interrupted agents that can continue their own session, of a kind in `resume.kinds`, in a
+/// folder at or below one in `resume.folders`. Both lists must name something: `auto` with an empty list resumes nothing.
+/// ADR-0062 item 4: a `resume` line always wins over `agora node run --resume auto`: `ask` (or any word but `auto`) stops it, and
+/// `auto` keeps it to the kinds and folders listed. Only a policy without a `resume` line leaves the choice to the flag.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ResumePolicy {
+    /// The policy file has a `resume` line.
+    pub set: bool,
+    pub auto: bool,
+    pub kinds: Vec<String>,
+    pub folders: Vec<PathBuf>,
+    /// ADR-0060 Amendment A: `resume.continue = off` (or any word but `on`) keeps the node from giving a working agent its one "carry
+    /// on" message after an automatic resume. On by default, wherever automatic resume is on. Only the owner's policy file sets it.
+    pub no_carry_on: bool,
+}
+
+impl ResumePolicy {
+    /// Whether `auto` covers an agent of `kind` in `folder`.
+    pub fn covers(&self, kind: &str, folder: &Path) -> bool {
+        let folder =
+            agora_platform::canonicalize_plain(folder).unwrap_or_else(|_| folder.to_path_buf());
+        self.auto
+            && self.kinds.iter().any(|k| k == kind)
+            && self.folders.iter().any(|f| {
+                let listed = agora_platform::canonicalize_plain(f).unwrap_or_else(|_| f.clone());
+                folder.starts_with(&listed)
+            })
+    }
+}
+
+impl Policy {
+    /// The routed commands this node gates behind a device-signed grant (ADR-0041), as the node applies them when it starts: the
+    /// `signed_commands` line, or, without one, the team default when some device is limited to projects (ADR-0049), since limited
+    /// devices only mean something if the commands they could sign are the ones that need a signature. Empty: none is gated.
+    pub fn effective_signed_commands(&self) -> crate::grants::SignedCommands {
+        if self.signed_commands.0.is_empty() && !self.device_projects.is_empty() {
+            crate::grants::SignedCommands::team_default()
+        } else {
+            self.signed_commands.clone()
+        }
+    }
+}
+
+impl Default for Policy {
+    fn default() -> Self {
+        Self {
+            mesh_remote: true,
+            remote_helpers: true,
+            mesh_fleet: true,
+            take_next: false,
+            signed_commands: crate::grants::SignedCommands::default(),
+            share: crate::shared_items::SharePolicy::default(),
+            sandbox: crate::sandbox::Sandboxes::default(),
+            device_projects: std::collections::BTreeMap::new(),
+            resume: ResumePolicy::default(),
+            skip_permissions: crate::launch_options::SkipPermissions::default(),
+            show_secret: false,
+            credentials: std::collections::BTreeMap::new(),
+            credentials_malformed: Vec::new(),
+            problems: Vec::new(),
+            registry: crate::manifests::RegistryPolicy::default(),
+            self_report: true,
+            history: crate::transcript::Limits::default(),
+            workspaces: crate::workspaces::Settings::default(),
+            preview_ports: crate::preview::PortPolicy::default(),
+        }
+    }
+}
+
+/// The `sandbox.read` / `sandbox.write` entries exactly as written, each with its key, so `agora doctor` can say which ones the node
+/// drops (relative, `..`, a `~` with no home folder) or cannot use yet (missing). Same line rules as [`read_policy`].
+pub fn policy_sandbox_entries(path: &std::path::Path) -> Vec<(&'static str, String)> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for line in text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let key = match k.trim() {
+            "sandbox.read" => "sandbox.read",
+            "sandbox.write" => "sandbox.write",
+            "sandbox.sockets" => "sandbox.sockets",
+            _ => continue,
+        };
+        out.extend(
+            v.split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| (key, s.to_string())),
+        );
+    }
+    out
+}
+
+/// Reads `key = value` lines (blank lines and `#` comments skipped). A known key with a value that is not `true` or `false`
+/// counts as `false`: a typo must never widen what the node allows. Unknown keys are ignored.
+/// Makes one of the node's own folders (its data, its agents' mesh sockets) exist and closes it to every other user (issue #877): the
+/// event buffer, the session ledger, `hub-link` and the sockets inside are created under the umask, so on a Mac (every account in
+/// group `staff`) or a volume whose default ACL lets other users in (Windows `D:\`) others could read the buffered events and the
+/// ledger. An existing folder is closed too, so what an older version left is closed at the next start. On Unix taking the group and
+/// other bits off the folder closes everything below it; on Windows the owner-only ACL is passed on to what inherits. Nothing is
+/// given to the owner, and a folder reached through a link (a `--data` or `--socket` pointed elsewhere, perhaps at a shared folder),
+/// one shared on purpose (sticky or other-writable) or one that cannot be changed (another user's) is written to the node's log and
+/// used as it is: the node keeps running its agents (nodes are autonomous).
+pub(super) fn private_node_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    if let Err(e) = agora_platform::close_to_others(dir) {
+        crate::log_line!("{}: not closed to other users: {e}", dir.display());
+    }
+    Ok(())
+}
+
+/// A policy value without the quotes an owner may put around it (`"off"`, `'off'`), and without spaces around it.
+pub(super) fn unquote(v: &str) -> &str {
+    let v = v.trim();
+    v.strip_prefix('"')
+        .and_then(|x| x.strip_suffix('"'))
+        .or_else(|| v.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')))
+        .unwrap_or(v)
+        .trim()
+}
+
+pub fn read_policy(path: &std::path::Path) -> Policy {
+    let mut p = Policy::default();
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        // No file: the defaults, `skip_permissions = allow` included (the maintainer's decision, ADR-0059).
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return p,
+        Err(_) => {
+            p.problems.push("unreadable".into());
+            p.skip_permissions = crate::launch_options::SkipPermissions::Forbid;
+            // The stricter reading here too: a policy the owner wrote and the node cannot read may say `resume.continue = off`, so no
+            // "carry on" message is typed into an agent (ADR-0060 Amendment A).
+            p.resume.no_carry_on = true;
+            // ...and may switch the registry's kinds off (#1133), and the agents' own state reports (ADR-0118).
+            p.registry.off = true;
+            p.self_report = false;
+            // ...and may deny preview ports (ADR-0088 decision 3).
+            p.preview_ports.deny_all = true;
+            return p;
+        }
+    };
+    for line in text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
+        let Some((k, v)) = line.split_once('=') else {
+            p.problems.push(line.chars().take(80).collect());
+            continue;
+        };
+        {
+            match k.trim() {
+                "mesh.remote" => p.mesh_remote = v.trim() == "true",
+                "mesh.remote_helpers" => p.remote_helpers = v.trim() == "true",
+                "mesh.fleet" => p.mesh_fleet = v.trim() == "true",
+                "mesh.take_next" => p.take_next = v.trim() == "true",
+                // ADR-0118: anything but `on` or `off` keeps it off (a typo never widens) and is a line not understood.
+                "agents.self_report" => match unquote(v) {
+                    "on" | "true" => p.self_report = true,
+                    "off" | "false" => p.self_report = false,
+                    _ => {
+                        p.self_report = false;
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                },
+                // ADR-0122: anything but `on` or `off` keeps it off (a typo never widens) and is a line not understood.
+                "share.items" => match v.trim() {
+                    "on" | "true" => p.share.on = true,
+                    "off" | "false" => p.share.on = false,
+                    _ => {
+                        p.share.on = false;
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                },
+                // ADR-0122: only `allow` allows; anything else forbids (a typo never widens) and anything but `forbid` is a line not
+                // understood.
+                "share.mcp_urls" => {
+                    p.share.mcp_urls = v.trim() == "allow";
+                    if !matches!(v.trim(), "allow" | "forbid") {
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                }
+                // ADR-0133 decision 4: the HTTPS origins a shared server at a URL may get secret headers for (none unless listed);
+                // a value that is not an `https://` origin is a line not understood and adds nothing.
+                "share.secret_urls" => {
+                    for u in v.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                        match crate::shared_items::https_origin(unquote(u)) {
+                            Some(o) => {
+                                p.share.secret_urls.insert(o);
+                            }
+                            None => p.problems.push(line.chars().take(80).collect()),
+                        }
+                    }
+                }
+                // ADR-0122 Amendment A: the secrets a shared server may receive here (none unless listed).
+                "share.secrets" => {
+                    p.share.secrets = v
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .collect();
+                }
+                "share.mcp_commands" => {
+                    p.share.mcp_commands = Some(
+                        v.split(',')
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                            .collect(),
+                    );
+                }
+                "files.show_secret" => p.show_secret = v.trim() == "true",
+                // ADR-0088 decision 3: an entry not understood adds nothing (a typo never opens a privileged port) and is a line not
+                // understood.
+                "preview.privileged_ports" | "preview.denied_ports" => {
+                    if !p.preview_ports.take(k.trim(), unquote(v)) {
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                }
+                // ADR-0064: a value it does not understand keeps the default (and `workspaces.clean` off) and is a line not understood.
+                key if key.starts_with("workspaces.") => {
+                    if p.workspaces.take(key, v) != Some(true) {
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                }
+                // ADR-0089: a value that is not a number keeps the default and is a line the node did not understand.
+                "chat.history_max_bytes" => match crate::transcript::Limits::parse_max_bytes(v) {
+                    Some(b) => p.history.max_bytes = b,
+                    None => p.problems.push(line.chars().take(80).collect()),
+                },
+                "chat.history_days" => match crate::transcript::Limits::parse_days(v) {
+                    Some(d) => p.history.days = d,
+                    None => p.problems.push(line.chars().take(80).collect()),
+                },
+                "signed_commands" => {
+                    p.signed_commands = crate::grants::SignedCommands(
+                        v.split(',')
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                            .collect(),
+                    );
+                }
+                key if key
+                    .strip_prefix("device.")
+                    .and_then(|s| s.strip_suffix(".projects"))
+                    .is_some() =>
+                {
+                    // A named device with a value that names nothing is a device limited to nothing: a typo never widens.
+                    if let Some(id) = key
+                        .strip_prefix("device.")
+                        .and_then(|s| s.strip_suffix(".projects"))
+                        .filter(|id| !id.is_empty())
+                    {
+                        p.device_projects.insert(
+                            id.to_string(),
+                            v.split(',')
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_string)
+                                .collect(),
+                        );
+                    }
+                }
+                "resume" => {
+                    p.resume.set = true;
+                    p.resume.auto = v.trim() == "auto";
+                }
+                "resume.kinds" => {
+                    p.resume.kinds = v
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .collect();
+                }
+                "resume.folders" => p.resume.folders = paths(v),
+                "resume.continue" => p.resume.no_carry_on = v.trim() != "on",
+                "sandbox" => p.sandbox.settings_mut().level = crate::sandbox::Level::parse(v),
+                "skip_permissions" => {
+                    // `"forbid"` as the ADR writes it means the same as `forbid`.
+                    let v = v.trim();
+                    let v = v
+                        .strip_prefix('"')
+                        .and_then(|x| x.strip_suffix('"'))
+                        .unwrap_or(v);
+                    p.skip_permissions = crate::launch_options::SkipPermissions::parse(v);
+                }
+                "sandbox.read" => p.sandbox.settings_mut().read = paths(v),
+                "sandbox.write" => p.sandbox.settings_mut().write = paths(v),
+                "sandbox.sockets" => p.sandbox.settings_mut().sockets = paths(v),
+                "sandbox.pass_env" => {
+                    p.sandbox.settings_mut().pass_env = crate::sandbox::parse_pass_env(v)
+                }
+                // ADR-0047 decision 1: a level for one project or one agent kind, which only raises the default for it. A line that
+                // names neither well (no id, a kind name with other characters) is a policy problem whose level then holds for every
+                // agent: a typo never widens.
+                key if key.starts_with("sandbox.project.") || key.starts_with("sandbox.kind.") => {
+                    let level = crate::sandbox::Level::parse(unquote(v));
+                    let project = key
+                        .strip_prefix("sandbox.project.")
+                        .filter(|id| !id.is_empty());
+                    let kind = key.strip_prefix("sandbox.kind.").filter(|k| {
+                        !k.is_empty()
+                            && k.chars()
+                                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+                    });
+                    match (project, kind) {
+                        (Some(id), _) => p.sandbox.set_project(id, level),
+                        (_, Some(kind)) => p.sandbox.set_kind(kind, level),
+                        _ => {
+                            p.problems.push(key.chars().take(80).collect());
+                            let all = p.sandbox.settings_mut();
+                            all.level = all.level.strictest(level);
+                        }
+                    }
+                }
+                key if key.starts_with("credentials.") => {
+                    // ADR-0084: a kind with a malformed line is a kind with nothing listed; a typo never widens.
+                    let kind = &key["credentials.".len()..];
+                    let kind_ok = !kind.is_empty()
+                        && kind
+                            .chars()
+                            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+                    match crate::credentials::parse_listed(v) {
+                        Some(names) if kind_ok => {
+                            p.credentials.insert(kind.to_string(), names);
+                            p.credentials_malformed.retain(|k| k != kind);
+                        }
+                        _ => {
+                            p.credentials.remove(kind);
+                            if kind_ok {
+                                p.credentials_malformed.push(kind.to_string());
+                            } else {
+                                p.problems.push(key.chars().take(80).collect());
+                            }
+                        }
+                    }
+                }
+                "agents.registry" => match unquote(v) {
+                    "on" => p.registry.off = false,
+                    "off" => p.registry.off = true,
+                    _ => {
+                        p.registry.off = true;
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                },
+                // Every deny line adds to the list (a second line never undoes the first), each name quoted or not. A name that is
+                // not one of this program's registry kinds is a policy problem: it may be a typo of one the owner meant to switch off.
+                "agents.registry.deny" => {
+                    for name in v.split(',').map(unquote).filter(|s| !s.is_empty()) {
+                        if !crate::manifests::is_registry_kind_name(name) {
+                            p.problems.push(
+                                format!("agents.registry.deny {name}")
+                                    .chars()
+                                    .take(80)
+                                    .collect(),
+                            );
+                        }
+                        p.registry.deny.insert(name.to_string());
+                    }
+                }
+                "sandbox.trust_manifest" => {
+                    p.sandbox.settings_mut().trusted_kinds = v
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .collect();
+                }
+                other => p.problems.push(other.chars().take(80).collect()),
+            }
+        }
+    }
+    if !p.problems.is_empty() {
+        p.skip_permissions = crate::launch_options::SkipPermissions::Forbid;
+    }
+    p
+}
+
+/// `sandbox.read` / `sandbox.write`: absolute paths or `~/` below the home folder; a relative or `..` path is dropped, never guessed at.
+pub(super) fn paths(v: &str) -> Vec<PathBuf> {
+    v.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .filter_map(crate::sandbox::expand)
+        .collect()
+}

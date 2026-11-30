@@ -1,0 +1,711 @@
+//! The node daemon: supervisor + control socket + event buffer, running without any hub.
+//!
+//! Events go to the durable buffer (`event_buffer`) as protocol `Event`s; with no hub connected they are
+//! simply retained (size-capped) until one acknowledges them. Agents never depend on any of this succeeding.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use agora_adapters::host::AdapterEvent;
+use agora_core::{AgentId, AgentState, NodeId};
+use agora_protocol::v1::{self, event::Body};
+use prost::Message;
+
+use crate::control::{ControlContext, ControlServer, ProjectEntry};
+use crate::event_buffer::DiskEventLog;
+use crate::git;
+use crate::supervisor::{
+    AgentView, NodeLimits, RestartPolicy, Supervisor, SupervisorConfig, SupervisorEvent,
+};
+use crate::terminal::TerminalOptions;
+
+mod events;
+mod node;
+mod policy;
+mod workers;
+
+use policy::*;
+pub use policy::{policy_sandbox_entries, read_policy, Policy, ResumePolicy, POLICY_FILE};
+use workers::*;
+pub use workers::{load_manifests, DRAIN_WAIT, LOCK_RETRY_UNTIL, LOCK_WAIT, LOOP_WAIT};
+
+const TICK: Duration = Duration::from_millis(100);
+/// How often each agent's workspace is checked for uncommitted changes.
+const GIT_POLL: Duration = Duration::from_secs(5);
+/// In the event buffer's folder: the producer (node id) whose events the log holds.
+const PRODUCER_FILE: &str = "producer";
+/// Default size cap of the on-disk event buffer.
+pub const EVENT_BUFFER_BYTES: u64 = 64 * 1024 * 1024;
+
+/// How an announcement begins (ADR-0055).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Announce {
+    /// With `NodeOnline`: the hub will never see this process's start, so everything it knew of the node before is reset and only
+    /// what runs now is said again (ADR-0054 section 3).
+    Restart,
+    /// Without `NodeOnline`: every agent of this process is stated once, running or ended, with the approvals that wait and those
+    /// resolved recently (ADR-0055 section 2).
+    Present,
+}
+
+/// What a node says about itself again when the hub's record of it cannot be continued (see [`EventSink::announce`] and
+/// [`EventSink::resync`]). The announcer records `NodeOnline` too, for [`Announce::Restart`] only.
+type Announcer = Box<dyn Fn(&EventSink, Announce) + Send>;
+
+/// The node's announcer (see [`EventSink::announce`]): who it is (only when the hub lost this process's start), its checkouts, and
+/// its present. The supervisor's and the ledger's locks are each taken alone, to copy what they hold, and released before anything
+/// is recorded. The waiting approvals are not copied: they are recorded under the approval queue's lock
+/// ([`NodeApprovals::announce_waiting`](crate::approvals::NodeApprovals::announce_waiting)), so a request decided while the
+/// announcement runs is never stated again after its `ApprovalResolved` (#1150, review of #1216, N3). `before_record` runs once the
+/// copies are taken and before the first record (a test's pause; nothing in the node).
+fn node_announcer(
+    node: String,
+    sup: Arc<Mutex<Supervisor>>,
+    approvals: Arc<crate::approvals::NodeApprovals>,
+    ledger: Arc<crate::ledger::Ledger>,
+    known_checkouts: Vec<(String, PathBuf)>,
+    before_record: Box<dyn Fn() + Send>,
+) -> Announcer {
+    Box::new(move |ev, how| {
+        let views = sup.lock().unwrap_or_else(|e| e.into_inner()).list();
+        // ADR-0060: the agents still offered to resume, said again after the others.
+        let interrupted: Vec<(crate::ledger::Entry, bool)> = {
+            let found = ledger.interrupted();
+            let s = sup.lock().unwrap_or_else(|e| e.into_inner());
+            found
+                .into_iter()
+                .map(|e| {
+                    let resumable = s.offers_resume(&e);
+                    (e, resumable)
+                })
+                .collect()
+        };
+        before_record();
+        if how == Announce::Restart {
+            ev.node_online_with_runs(&node, views.iter());
+        }
+        for (id, root) in &known_checkouts {
+            ev.checkout_discovered(&node, id, root);
+        }
+        ev.announce_present(&views, &[], how);
+        approvals.announce_waiting(|p| ev.approval_requested(p));
+        for (e, resumable) in &interrupted {
+            ev.agent_interrupted(e, *resumable);
+        }
+    })
+}
+
+/// How many resolved approvals a [`Announce::Present`] announcement says again (ADR-0055).
+pub const RESOLVED_KEPT: usize = 256;
+
+/// Facts the node reported that its supervisor does not keep, remembered from the events themselves so a resync announcement
+/// (ADR-0054, ADR-0055) can say them again: the folders it registered, which agent works in which, each agent's session, terminal
+/// and last exit code, and the last [`RESOLVED_KEPT`] resolved approvals.
+#[derive(Default, Clone)]
+struct Reported {
+    workspaces: std::collections::BTreeMap<String, v1::WorkspaceRegistered>,
+    bound: std::collections::BTreeMap<String, String>,
+    sessions: std::collections::BTreeMap<String, String>,
+    exits: std::collections::BTreeMap<String, i32>,
+    terminals: std::collections::BTreeSet<String>,
+    resolved: std::collections::VecDeque<v1::ApprovalResolved>,
+}
+
+impl Reported {
+    fn keeps(body: &Body) -> bool {
+        matches!(
+            body,
+            Body::WorkspaceRegistered(_)
+                | Body::WorkspaceStatusChanged(_)
+                | Body::WorktreeRemoved(_)
+                | Body::AgentStarted(_)
+                | Body::AgentWorkspaceBound(_)
+                | Body::AgentSessionReported(_)
+                | Body::AgentExited(_)
+                | Body::TerminalOpened(_)
+                | Body::ApprovalResolved(_)
+        )
+    }
+
+    fn note(&mut self, body: &Body) {
+        match body {
+            Body::WorkspaceRegistered(w) => {
+                self.workspaces.insert(w.workspace_id.clone(), w.clone());
+            }
+            Body::WorkspaceStatusChanged(c) => {
+                if let Some(w) = self.workspaces.get_mut(&c.workspace_id) {
+                    w.files_changed = c.files_changed;
+                }
+            }
+            // A removal names the folder by its path; its workspace is registered as `directory:<path>` (spawn.rs, control.rs).
+            Body::WorktreeRemoved(r) => {
+                let id = format!("directory:{}", r.worktree_id);
+                self.workspaces.remove(&id);
+                self.workspaces.remove(&r.worktree_id);
+                self.bound.retain(|_, v| v != &id && v != &r.worktree_id);
+            }
+            Body::AgentStarted(a) => {
+                self.sessions.remove(&a.agent_id);
+                self.exits.remove(&a.agent_id);
+                self.terminals.remove(&a.agent_id);
+            }
+            Body::AgentWorkspaceBound(b) => {
+                self.bound
+                    .insert(b.agent_id.clone(), b.workspace_id.clone());
+            }
+            Body::AgentSessionReported(r) => {
+                self.sessions
+                    .insert(r.agent_id.clone(), r.session_id.clone());
+            }
+            Body::AgentExited(x) => {
+                self.exits.insert(x.agent_id.clone(), x.exit_code);
+            }
+            Body::TerminalOpened(t) if !t.agent_id.is_empty() => {
+                self.terminals.insert(t.agent_id.clone());
+            }
+            // Said again by an announcement, it is already here: the ring keeps its order and never holds one twice.
+            Body::ApprovalResolved(r)
+                if !self.resolved.iter().any(|k| k.approval_id == r.approval_id) =>
+            {
+                if self.resolved.len() == RESOLVED_KEPT {
+                    self.resolved.pop_front();
+                }
+                self.resolved.push_back(r.clone());
+            }
+            _ => {}
+        }
+    }
+}
+
+/// ADR-0119 decision 10: a helper's parent on another machine (the hub-written origin and that machine's agent), and the standing grant
+/// it started under (empty when it was asked).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RemoteParent {
+    pub node: String,
+    pub agent: String,
+    pub grant_id: String,
+}
+
+/// Writes protocol events to the durable buffer.
+pub struct EventSink {
+    producer: String,
+    log: Mutex<DiskEventLog>,
+    /// Says again what the hub must know about this node, see [`EventSink::announce`].
+    announcer: Mutex<Option<Announcer>>,
+    /// See [`Reported`]. Never held together with `log`.
+    reported: Mutex<Reported>,
+    /// The `seq` of the last `NodeOnline` recorded, 0 for none (ADR-0055: a resync says `NodeOnline` only when the hub lost it).
+    last_online: AtomicU64,
+    /// See [`EventSink::set_aside`].
+    set_aside: Option<SetAside>,
+    /// ADR-0060: learns from every event recorded (see [`crate::ledger::Ledger::observe`]). Never held with another lock.
+    ledger: std::sync::OnceLock<Arc<crate::ledger::Ledger>>,
+    /// ADR-0122: the shared items each agent was given at its launch (`AgentStarted.shared_items`). Set once.
+    shared: std::sync::OnceLock<Arc<crate::shared_items::SharedItems>>,
+    /// ADR-0118 step 4: the folder of the agents' hooks files, each removed when its agent ends.
+    hooks_dir: std::sync::OnceLock<PathBuf>,
+    /// Usage reports gathered before they are logged ([`crate::usage_merge`]). Never held with `log`.
+    usage: Mutex<crate::usage_merge::UsageMerge>,
+    /// #1147 (audit of #1157): the node's secret values, replaced in the agent's own words an event carries (see `redact_body`).
+    secrets: std::sync::OnceLock<Arc<crate::transcript::Store>>,
+    /// F2041: the devices this node last said it trusts, said again by every announcement. Held while that is recorded, so an
+    /// announcement never records an older set after a newer one; `log` is taken under it, never the other way round.
+    trusted: Mutex<Option<v1::NodeTrustedDevices>>,
+}
+
+impl Drop for EventSink {
+    /// When the sink is dropped in-process, the usage still being gathered is logged. A node that stops cleanly logs it before
+    /// (`Node::drop`, which `agora node` runs on `SIGTERM`, ADR-0104 O2); one ended outright (a crash, `SIGKILL`, `TerminateProcess`)
+    /// does not unwind, so up to [`crate::usage_merge::WINDOW_MS`] of each agent's usage is lost then (#522 review).
+    fn drop(&mut self) {
+        self.flush_all_usage();
+    }
+}
+
+/// An event log found at start whose unacknowledged events name another producer (for example `local`, from runs before the node
+/// was enrolled). It was renamed, never deleted, and is not sent to the hub.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetAside {
+    /// The producer its events name.
+    pub old_id: String,
+    /// Where the old log is now.
+    pub path: PathBuf,
+}
+
+/// ADR-0058: an adapter's currency as an upper-case three-letter code, or `None` for anything else.
+fn currency_code(c: &str) -> Option<String> {
+    (c.len() == 3 && c.bytes().all(|b| b.is_ascii_alphabetic())).then(|| c.to_ascii_uppercase())
+}
+
+/// ADR-0069: this node's executable, only when the folder it is in is not on its PATH (so a client can say to run `agora` from there);
+/// empty otherwise, or when it cannot be told.
+fn binary_off_path() -> String {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| {
+            off_path(
+                &exe,
+                std::env::var_os("PATH").as_deref(),
+                std::env::current_dir().ok().as_deref(),
+            )
+        })
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// `exe` when its folder is none of the folders in `path_var`, compared as the file system resolves them (links, `.`, case on
+/// Windows); `None` when it is on PATH or has no folder. An empty entry is the current folder `cwd`, as a shell reads it
+/// (`PATH=:/usr/bin`).
+fn off_path(exe: &Path, path_var: Option<&std::ffi::OsStr>, cwd: Option<&Path>) -> Option<PathBuf> {
+    let dir = exe.parent()?;
+    let resolve =
+        |p: &Path| agora_platform::canonicalize_plain(p).unwrap_or_else(|_| p.to_path_buf());
+    let dir = resolve(dir);
+    let on_path = path_var.is_some_and(|v| {
+        std::env::split_paths(v).any(|d| {
+            let d = if d.as_os_str().is_empty() {
+                match cwd {
+                    Some(c) => c.to_path_buf(),
+                    None => return false,
+                }
+            } else {
+                d
+            };
+            resolve(&d) == dir
+        })
+    });
+    (!on_path).then(|| exe.to_path_buf())
+}
+
+pub(crate) fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// Stable id of a checkout on this node: a hash of its path (the same path always gives the same id).
+pub fn checkout_id(root: &Path) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in root.to_string_lossy().bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("co-{h:016x}")
+}
+
+/// The kind of a chat agent's item in the fixed words other agents see (`agora_mesh::awareness`); `None` for an item that says
+/// nothing about what it is doing (a notice).
+fn activity_word(item: &agora_adapters::host::ChatItem) -> Option<&'static str> {
+    use agora_adapters::host::ChatItem;
+    match item {
+        ChatItem::Text(_) => Some("writing a reply"),
+        ChatItem::ToolCall { tool, .. } => Some(agora_mesh::awareness::tool_word(tool)),
+        ChatItem::Plan(_) => Some("planning"),
+        ChatItem::Diff { .. } => Some("editing files"),
+        ChatItem::Notice { .. } => None,
+        // ADR-0090: thinking is never routed to the mesh, not even as a word; a tool call with an id says what kind of tool it is.
+        ChatItem::Thought(_) => None,
+        ChatItem::Tool(t) => t.tool.as_deref().map(agora_mesh::awareness::tool_word),
+        ChatItem::PlanSteps(_) => Some("planning"),
+    }
+}
+
+/// ADR-0090: a config option as the protocol carries it. The category word is the agent's: one this build does not know is
+/// `UNSPECIFIED` (a name starting with `_` is the agent's own, `CUSTOM`).
+fn config_option(o: &agora_adapters::host::ConfigOption) -> v1::SessionConfigOption {
+    use v1::SessionConfigCategory as C;
+    v1::SessionConfigOption {
+        id: o.id.clone(),
+        name: o.name.clone(),
+        description: o.description.clone(),
+        category: match o.category.as_str() {
+            "mode" => C::Mode,
+            "model" => C::Model,
+            "model_config" => C::ModelConfig,
+            "thought_level" => C::ThoughtLevel,
+            c if c.starts_with('_') => C::Custom,
+            _ => C::Unspecified,
+        } as i32,
+        r#type: if o.boolean {
+            v1::SessionConfigType::Boolean
+        } else {
+            v1::SessionConfigType::Select
+        } as i32,
+        current: o.current.clone(),
+        choices: o
+            .choices
+            .iter()
+            .map(|c| v1::SessionOption {
+                id: c.id.clone(),
+                name: c.name.clone(),
+                description: c.description.clone(),
+                skips_permissions: c.skips_permissions,
+            })
+            .collect(),
+        skips_permissions: o.skips_permissions,
+    }
+}
+
+/// How a process's end is reported (`AgentExited.exit_code`): its exit code, or on Unix the signal that ended it as a negative number;
+/// -1 when neither is known.
+fn exit_code(status: &agora_platform::ExitStatus) -> i32 {
+    status
+        .code
+        .or_else(|| status.signal.map(|s| -s))
+        .unwrap_or(-1)
+}
+
+/// A chat agent (an adapter's or an ACP agent's, ADR-0038), not one in a terminal. By its level: `AgentView::terminal` says only whether
+/// a terminal is open now, which is false for a terminal agent that just ended too.
+fn is_chat(views: &[AgentView], agent: &AgentId) -> bool {
+    views.iter().any(|v| {
+        v.id == *agent
+            && matches!(
+                v.level,
+                agora_core::IntegrationLevel::L2Acp | agora_core::IntegrationLevel::L3Adapter
+            )
+    })
+}
+
+/// #902 (RM-13): a chat agent whose adapter ended on its own: its conversation says that the node starts it again (`adapter.restarting`,
+/// `attempt`), or that it gave up on it (`adapter.gave_up`, with `restarts`, and `exit_code` only when the node knows how the last
+/// process ended). Nothing for a terminal agent (its screen says it) or for any other event.
+fn restart_notice(
+    chat: &crate::chat::ChatBoard,
+    e: &SupervisorEvent,
+    views: &[AgentView],
+    now: u64,
+) {
+    match e {
+        SupervisorEvent::Restarting { agent, attempt, .. } if is_chat(views, agent) => {
+            chat.restart_notice(
+                agent,
+                "adapter.restarting",
+                &[("attempt", attempt.to_string())],
+                now,
+            );
+        }
+        SupervisorEvent::GaveUp { agent, exit_code } if is_chat(views, agent) => {
+            let restarts = views
+                .iter()
+                .find(|v| v.id == *agent)
+                .map_or(0, |v| v.restarts);
+            let mut params = vec![("restarts", restarts.to_string())];
+            params.extend(exit_code.map(|c| ("exit_code", c.to_string())));
+            chat.restart_notice(agent, "adapter.gave_up", &params, now);
+        }
+        _ => {}
+    }
+}
+
+fn state_word(s: AgentState) -> &'static str {
+    match s {
+        AgentState::Working => "working",
+        AgentState::Blocked => "blocked",
+        AgentState::Idle => "idle",
+        AgentState::Done => "done",
+        AgentState::Unknown => "unknown",
+    }
+}
+
+fn proto_state(s: AgentState) -> v1::AgentState {
+    match s {
+        AgentState::Working => v1::AgentState::Working,
+        AgentState::Blocked => v1::AgentState::Blocked,
+        AgentState::Idle => v1::AgentState::Idle,
+        AgentState::Done => v1::AgentState::Done,
+        AgentState::Unknown => v1::AgentState::Unspecified,
+    }
+}
+
+/// ADR-0123: `(id, value)` launch settings as `AgentStarted` carries them.
+fn settings_of(settings: &[(String, String)]) -> Vec<v1::LaunchSetting> {
+    settings
+        .iter()
+        .map(|(id, value)| v1::LaunchSetting {
+            id: id.clone(),
+            value: value.clone(),
+        })
+        .collect()
+}
+
+/// ADR-0122 decision 7: `(name, item hash)` shared items as `AgentStarted` carries them.
+fn shared_refs(items: &[(String, String)]) -> Vec<v1::SharedItemRef> {
+    items
+        .iter()
+        .map(|(name, item_hash)| v1::SharedItemRef {
+            name: name.clone(),
+            item_hash: item_hash.clone(),
+        })
+        .collect()
+}
+
+/// Where a node keeps things and what it serves.
+#[derive(Debug, Clone)]
+pub struct NodeConfig {
+    pub node_id: String,
+    pub socket: PathBuf,
+    /// Event buffer and other node state.
+    pub data_dir: PathBuf,
+    /// Parent directory of agent worktrees.
+    pub worktree_root: PathBuf,
+    /// Directory of `*.toml` agent manifests.
+    pub manifests_dir: PathBuf,
+    /// Git checkouts to register as projects.
+    pub projects: Vec<PathBuf>,
+    pub limits: NodeLimits,
+    /// ADR-0062 item 4: at start, bring back every interrupted agent that can continue its own session, whatever its kind and folder
+    /// (`agora node run --resume auto`, which `agora` passes unless the owner said no). The policy file's `resume = auto` with its
+    /// kinds and folders works as before.
+    pub resume_all: bool,
+}
+
+/// What no confined agent may read, write or connect to, whatever its profile opens (#475, and the security reviews of #477).
+/// When the node has a home of its own (data beside its worktrees or beside its control socket, as `agora node` lays it out, also
+/// with `--worktrees` elsewhere) that is the **whole home**: data (trusted devices, policy, ledger), identity, hub, logs, locks,
+/// manifests, adapters, publishers, the registry's keys, the control socket and the agents' mesh sockets, and anything added there
+/// later. The profile opens the agent's own worktree and mesh socket again (an allow-list, not a list of what to close that has to
+/// grow). Otherwise what is known to be the node's: its data, its control socket and the mesh sockets' folder, and its manifests.
+/// Relative paths are made absolute first (a relative home would otherwise resolve to nothing and close nothing).
+pub fn node_private_paths(cfg: &NodeConfig) -> Vec<PathBuf> {
+    let abs = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    let (data, worktrees, socket, manifests) = (
+        abs(&cfg.data_dir),
+        abs(&cfg.worktree_root),
+        abs(&cfg.socket),
+        abs(&cfg.manifests_dir),
+    );
+    // Only a folder that is the node's own: never the user's home or a folder above it (`--data ~/x --socket ~/y` would close all
+    // of `~` and drop every owner write entry), never a root, never one holding a project the node serves.
+    let user_home = crate::usage_files::home_dir().map(|h| abs(&h));
+    let home = data.parent().filter(|h| {
+        (Some(*h) == worktrees.parent() || Some(*h) == socket.parent())
+            && h.parent().is_some()
+            && !user_home.as_ref().is_some_and(|u| u.starts_with(h))
+            && !cfg.projects.iter().any(|p| abs(p).starts_with(h))
+    });
+    if let Some(h) = home {
+        let mut out = vec![h.to_path_buf()];
+        for p in [
+            Some(socket.clone()),
+            socket.parent().map(|d| d.join("m")),
+            Some(manifests.clone()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !p.starts_with(h) {
+                out.push(p);
+            }
+        }
+        return out;
+    }
+    let mut out = vec![data, socket.clone(), manifests];
+    if let Some(dir) = socket.parent() {
+        out.push(dir.join("m"));
+    }
+    out
+}
+
+/// ADR-0062 item 4: the most agents a node brings back by itself at a time; the others wait for the next round.
+pub const AUTO_RESUME_MAX: usize = 8;
+/// ADR-0062 item 4: the most agents a node brings back by itself at one start; any more stay offered (Resume in the window).
+pub const AUTO_RESUME_TOTAL: usize = 16;
+/// ADR-0062 item 4: an agent the node brought back by itself less than this long ago is not brought back by itself again (a crash
+/// loop restarts the node at most 5 times in 10 minutes).
+pub const AUTO_RESUME_COOLDOWN_MS: u64 = 10 * 60 * 1000;
+/// ADR-0062 item 4: the time between two rounds of agents brought back by themselves.
+pub const AUTO_RESUME_GAP: Duration = Duration::from_secs(5);
+
+/// ADR-0118 step 4: removes every `<agent>.json` in `dir` but those of `keep`.
+fn sweep_hooks_files(dir: &Path, keep: &[&str]) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let path = e.path();
+        let agent = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        if path.extension().is_some_and(|x| x == "json") && !keep.contains(&agent) {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+/// ADR-0118: the agents' own state reports, judged by the supervisor and told as its other state changes are.
+struct HookReports {
+    supervisor: Arc<Mutex<Supervisor>>,
+    events: Arc<EventSink>,
+}
+
+impl crate::mesh_server::StateReports for HookReports {
+    fn report(
+        &self,
+        agent: &AgentId,
+        token: &str,
+        state: &str,
+        seq: u64,
+        session: Option<&str>,
+    ) -> Result<(), &'static str> {
+        let report = crate::supervisor::HookReport {
+            token,
+            state,
+            seq,
+            session,
+        };
+        let (events, views) = {
+            let mut sup = self.supervisor.lock().unwrap_or_else(|e| e.into_inner());
+            let events = sup.report_hook(agent, &report, Instant::now())?;
+            let views = if events.is_empty() {
+                Vec::new()
+            } else {
+                sup.list()
+            };
+            (events, views)
+        };
+        if !events.is_empty() {
+            self.events.supervisor_events(&events, &views);
+        }
+        Ok(())
+    }
+}
+
+/// ADR-0131: the supervisor says which run an agent is now, and whether its mode acts without asking.
+struct RunGate {
+    supervisor: Arc<Mutex<Supervisor>>,
+}
+
+impl crate::mesh_server::TakeNextGate for RunGate {
+    fn run(&self, agent: &AgentId) -> Result<[u8; 16], &'static str> {
+        let sup = self.supervisor.lock().unwrap_or_else(|e| e.into_inner());
+        let run = sup
+            .list()
+            .into_iter()
+            .find(|v| v.id == *agent && v.running)
+            .and_then(|v| v.run_id)
+            .ok_or("unknown_run")?;
+        if sup.skips_permissions_now(agent) {
+            return Err("skips_permissions");
+        }
+        Ok(run)
+    }
+}
+
+#[derive(Debug)]
+pub enum NodeError {
+    Io(io::Error),
+    /// A project path is not inside a git checkout.
+    Project(PathBuf),
+}
+
+impl std::fmt::Display for NodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(e) => write!(f, "{e}"),
+            Self::Project(p) => write!(f, "not a git checkout: {}", p.display()),
+        }
+    }
+}
+
+impl std::error::Error for NodeError {}
+
+impl From<io::Error> for NodeError {
+    fn from(e: io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+/// A running node. Dropping it stops the control socket and the supervision loop (agents are killed).
+pub struct Node {
+    // Field order matters for drop: stop serving before the supervisor goes away.
+    server: Option<ControlServer>,
+    stop: Arc<AtomicBool>,
+    ticker: Option<JoinHandle<()>>,
+    /// ADR-0062 item 4: brings back, a round at a time, the agents still waiting after the first round.
+    resume_wait: Option<JoinHandle<()>>,
+    git_watch: Option<JoinHandle<()>>,
+    /// ADR-0064: the workspace clean-up.
+    workspace_clean: Option<JoinHandle<()>>,
+    pub supervisor: Arc<Mutex<Supervisor>>,
+    pub events: Arc<EventSink>,
+    /// Per-agent mesh endpoints (messages, tasks, leases between the agents on this node).
+    pub mesh: Arc<crate::mesh_server::MeshServer>,
+    /// Sensitive actions waiting for a user's signed decision (ADR-0020).
+    pub approvals: Arc<crate::approvals::NodeApprovals>,
+    /// User-signed grants for commands the hub routes here (ADR-0041).
+    pub grants: Arc<crate::grants::Grants>,
+    /// Agents that start agents (ADR-0057).
+    pub spawner: Arc<crate::spawn::Spawner>,
+    /// ADR-0122: the owner's shared skills and MCP servers this node verified and gives its agents.
+    pub shared: Arc<crate::shared_items::SharedItems>,
+    /// The conversations of the agents without a terminal (ADR-0038, ADR-0090).
+    pub chat: Arc<crate::chat::ChatBoard>,
+    /// The devices this machine trusts and the endorsements and revocations the hub carries (ADR-0061).
+    pub devices: Arc<crate::device_trust::DeviceTrust>,
+    devices_watch: Option<JoinHandle<()>>,
+    /// ADR-0088: the preview forwards (the binary adds the places its own ports are written, [`crate::preview::Previews::add_sources`]).
+    pub previews: Arc<crate::preview::Previews>,
+    /// ADR-0088: ends each forward at its expiry and says so.
+    preview_watch: Option<JoinHandle<()>>,
+    /// ADR-0089: writes the chat history of structured agents (`crate::transcript`).
+    transcript_writer: Option<JoinHandle<()>>,
+    node_id: String,
+    /// Manifests that could not be loaded, as `(path, reason)` for the log.
+    pub manifest_problems: Vec<(PathBuf, String)>,
+    /// Policy file lines the node did not understand (see [`Policy::problems`]), for the log: they forbid launch options that skip
+    /// permissions until they are fixed.
+    pub policy_problems: Vec<String>,
+    /// The event log found at start that named another node and was set aside instead of being sent to the hub, for the log.
+    pub events_set_aside: Option<SetAside>,
+    /// ADR-0060: the session ledger.
+    pub ledger: Arc<crate::ledger::Ledger>,
+    /// See [`Node::crash`].
+    crashed: bool,
+    /// See [`Node::stop_keeping_agents`].
+    keep_agents: bool,
+    /// The control commands' context, for the stop to wait for the commands it lets finish (ADR-0104 O2).
+    commands: Arc<ControlContext>,
+    /// F2040: the lock on [`HOME_LOCK_FILE`] that makes the data folder this node's; last, so it is let go after everything else.
+    _home_lock: fs::File,
+}
+
+/// In the node's data folder: the file a running node holds locked (F2040), so a second node on the same folder fails before it acts.
+/// Not the front door's `run/node.lock`, which names the node's supervisor and is not taken by `agora node run` itself.
+const HOME_LOCK_FILE: &str = "data.lock";
+
+/// F2040: how long a start waits for [`HOME_LOCK_FILE`]. A process forked from one whose node held it keeps that lock until it runs its
+/// own program (a moment), so a node started right after another stopped may find it still held; a running node holds it for good.
+const HOME_LOCK_WAIT: Duration = Duration::from_secs(1);
+
+/// F2040: locks [`HOME_LOCK_FILE`] in `data_dir` for this node; `AddrInUse` while another node holds it (as a second bind of the control
+/// socket fails).
+fn own_data_dir(data_dir: &Path) -> io::Result<fs::File> {
+    let file = agora_platform::open_lock_private(&data_dir.join(HOME_LOCK_FILE))?;
+    let until = Instant::now() + HOME_LOCK_WAIT;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(fs::TryLockError::WouldBlock) if Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            // Operational text, not UI text.
+            Err(fs::TryLockError::WouldBlock) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::AddrInUse,
+                    "the node's data folder is in use by another node",
+                ))
+            }
+            Err(fs::TryLockError::Error(e)) => return Err(e),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

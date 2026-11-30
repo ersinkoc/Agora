@@ -1,0 +1,1164 @@
+//! The event sink: what the node reports to the hub and buffers while the hub is away (agents, chat, approvals, usage, git).
+
+use super::*;
+
+impl EventSink {
+    pub fn open(dir: &Path, producer: &str) -> io::Result<Self> {
+        Self::open_with_cap(dir, producer, EVENT_BUFFER_BYTES)
+    }
+
+    /// Like [`open`](Self::open) with an explicit size cap for the buffer, in bytes.
+    ///
+    /// One log holds the events of one producer. When events not yet acknowledged name another producer (the node ran as
+    /// `local` before it was enrolled, or under another name), they must never be replayed: the hub refuses events that name
+    /// another node than the certificate. The old log is set aside (renamed, never deleted, see [`DiskEventLog::set_aside`]) and
+    /// a fresh one starts; [`set_aside`](Self::set_aside) says so.
+    pub fn open_with_cap(dir: &Path, producer: &str, max_bytes: u64) -> io::Result<Self> {
+        let secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        // Shutdown safety: a log that cannot be read is set aside, so the node still starts (operational log, not UI text).
+        let (mut log, unreadable) = DiskEventLog::open_or_set_aside(dir, max_bytes, secs)?;
+        if let Some(path) = unreadable {
+            crate::log_line!(
+                "events: the event log could not be read; set aside as {} and started again",
+                path.display()
+            );
+        }
+        // Whose log this is: the `producer` file says so (its events may all be acknowledged and compacted away, but the numbering
+        // still belongs to that name); a log from before the file existed is judged by any event it still holds.
+        let recorded = fs::read_to_string(dir.join(PRODUCER_FILE))
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && s != producer);
+        let foreign = match recorded {
+            Some(old) => Some(old),
+            None => log
+                .find_retained(|p| v1::Event::decode(p).is_ok_and(|e| e.producer_id != producer))?
+                .and_then(|p| v1::Event::decode(p.as_slice()).ok())
+                .map(|e| e.producer_id),
+        };
+        let mut set_aside = None;
+        if let Some(old_id) = foreign.filter(|_| !log.is_pristine()) {
+            let path = log.set_aside(&old_id, secs)?;
+            log = DiskEventLog::open(dir, max_bytes)?;
+            set_aside = Some(SetAside { old_id, path });
+        }
+        // Replaced whole and synced: a power loss never leaves it empty.
+        agora_platform::write_private(&dir.join(PRODUCER_FILE), producer.as_bytes())?;
+        Ok(Self {
+            producer: producer.to_string(),
+            log: Mutex::new(log),
+            announcer: Mutex::new(None),
+            reported: Mutex::new(Reported::default()),
+            last_online: AtomicU64::new(0),
+            set_aside,
+            ledger: std::sync::OnceLock::new(),
+            shared: std::sync::OnceLock::new(),
+            hooks_dir: std::sync::OnceLock::new(),
+            usage: Mutex::new(crate::usage_merge::UsageMerge::default()),
+            secrets: std::sync::OnceLock::new(),
+            trusted: Mutex::new(None),
+        })
+    }
+
+    /// Shutdown safety: makes the events recorded so far last through a power loss (each append only reaches the system). The node calls
+    /// it when it stops, as an OS shutdown or reboot may follow.
+    pub fn sync(&self) -> io::Result<()> {
+        self.log.lock().unwrap_or_else(|e| e.into_inner()).sync()
+    }
+
+    /// #1147 (audit of #1157): the store whose secret values are replaced in the agent's words an event carries. Set once.
+    pub fn set_secrets(&self, store: Arc<crate::transcript::Store>) {
+        let _ = self.secrets.set(store);
+    }
+
+    /// #1147 (audit of #1157): the text an agent chose in `body`, with the node's secret values replaced (whole, and pieces of 4 bytes
+    /// or more at the text's ends), so the hub never records them: a mesh message's body, a task's title, a handoff's summary, and the
+    /// names, descriptions and hints of the agent's modes, options and commands. Ids are kept (they are answered back). An approval's
+    /// action and detail are replaced before the request is queued (the always signature binds what the card shows), not here.
+    pub(super) fn redact_body(&self, body: Body) -> Body {
+        let Some(store) = self.secrets.get() else {
+            return body;
+        };
+        let sec = store.current();
+        if sec.is_empty() {
+            return body;
+        }
+        let r = |s: &mut String| *s = crate::transcript::redact_text(s, &sec);
+        let mut body = body;
+        match &mut body {
+            Body::MessagePosted(m) => r(&mut m.body),
+            Body::TaskChanged(t) => r(&mut t.title),
+            Body::HandoffCreated(h) => {
+                r(&mut h.summary);
+                h.refs.iter_mut().for_each(r);
+            }
+            Body::AgentSessionOptions(o) => {
+                for x in o.modes.iter_mut().chain(o.models.iter_mut()) {
+                    r(&mut x.name);
+                    r(&mut x.description);
+                }
+            }
+            Body::AgentSessionConfig(c) => {
+                for o in &mut c.options {
+                    r(&mut o.name);
+                    r(&mut o.description);
+                    for x in &mut o.choices {
+                        r(&mut x.name);
+                        r(&mut x.description);
+                    }
+                }
+            }
+            Body::AgentCommands(c) => {
+                for x in &mut c.commands {
+                    r(&mut x.description);
+                    r(&mut x.input_hint);
+                }
+            }
+            _ => {}
+        }
+        body
+    }
+
+    /// ADR-0060: the session ledger that learns from what this sink records. Set once; a second call is ignored.
+    pub fn set_ledger(&self, ledger: Arc<crate::ledger::Ledger>) {
+        let _ = self.ledger.set(ledger);
+    }
+
+    /// ADR-0122: where an agent's `AgentStarted.shared_items` come from. Set once; a second call is ignored.
+    /// ADR-0118 step 4: where the agents' hooks files are (the supervisor's `set_hooks_root`).
+    pub fn set_hooks_dir(&self, dir: PathBuf) {
+        let _ = self.hooks_dir.set(dir);
+    }
+
+    pub fn set_shared(&self, shared: Arc<crate::shared_items::SharedItems>) {
+        let _ = self.shared.set(shared);
+    }
+
+    /// The shared items `agent` was given at its launch.
+    pub(super) fn shared_given(&self, agent: &str) -> Vec<v1::SharedItemRef> {
+        self.shared
+            .get()
+            .map(|s| s.given(agent))
+            .unwrap_or_default()
+    }
+
+    /// The log this sink found at open and set aside because its events name another producer, if it did.
+    pub fn set_aside(&self) -> Option<&SetAside> {
+        self.set_aside.as_ref()
+    }
+
+    /// What this node says about itself when the hub's record of it cannot be continued (see [`announce`](Self::announce)).
+    pub fn set_announcer(&self, f: Announcer) {
+        *self.announcer.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
+    }
+
+    /// Says again, at the tail of the buffer, what the hub must know about this node now, led by `NodeOnline`: who it is, its
+    /// checkouts and folders, the agents running with their state, session and terminal, and the approvals waiting (ADR-0054
+    /// section 3, [`Announce::Restart`]). Used when the hub cannot have what was recorded before: an empty data directory under a
+    /// known name, or (see [`resync`](Self::resync)) a start of this process the hub lost. Without an announcer (a bare sink in
+    /// tests) it says nothing.
+    ///
+    /// Lock order: the announcer runs under the `announcer` lock and takes the supervisor's lock alone to read it, then `reported`
+    /// and `log` one at a time to write. The waiting approvals are recorded under the approval queue's lock (announcer, queue, then
+    /// the sink's own locks: the order is spawner, routes, queue, event sink, and nothing in this sink takes an approvals lock), so
+    /// a request decided meanwhile is never restated after its `ApprovalResolved`. Nothing that holds the supervisor's or an
+    /// approvals lock ever waits for the `announcer` lock, and `log` is never held while taking another lock.
+    pub fn announce(&self) {
+        self.announce_as(Announce::Restart);
+    }
+
+    pub(super) fn announce_as(&self, how: Announce) {
+        let announcer = self.announcer.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(f) = &*announcer {
+            f(self, how);
+        }
+    }
+
+    /// The hub cannot have `from_seq..oldest_retained` (ADR-0054): say what is true now at the tail (ADR-0055). The announcement
+    /// begins with `NodeOnline` only when this process's start is in that lost range; otherwise it states facts and leaves what the
+    /// hub knows of running agents (and their work on a shared board) in place. If the announcement itself pushes the start out of
+    /// the buffer under the size cap, a full one led by `NodeOnline` follows.
+    pub fn resync(&self, from_seq: u64, oldest_retained: u64) {
+        let lost = |oldest: u64| {
+            let start = self.last_online.load(Ordering::Acquire);
+            start != 0 && start >= from_seq && start < oldest
+        };
+        if lost(oldest_retained) {
+            self.announce_as(Announce::Restart);
+            return;
+        }
+        self.announce_as(Announce::Present);
+        if lost(self.oldest_retained()) {
+            self.announce_as(Announce::Restart);
+        }
+    }
+
+    /// The `seq` of the last `NodeOnline` this sink recorded, 0 for none.
+    pub fn last_online(&self) -> u64 {
+        self.last_online.load(Ordering::Acquire)
+    }
+
+    /// The hub has acknowledged numbers this buffer never produced (this machine came back under a known name with an empty data
+    /// directory): skip our numbering forward to `next` and say again who we are, since what we recorded before the skip is gone.
+    pub fn catch_up_with_hub(&self, next: u64) -> io::Result<()> {
+        self.log
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .advance_to(next)?;
+        self.announce();
+        Ok(())
+    }
+
+    /// The present part of an announcement (see [`announce`](Self::announce) and [`resync`](Self::resync)): the folders this node
+    /// registered, the devices it last said it trusts (F2041), then every agent in `views` that is running, in the order a launch
+    /// reports it, then `waiting` approvals. For [`Announce::Present`] also every agent in `views` that ended (`AgentExited` with the last exit code recorded for it, or the
+    /// stop convention `i32::MIN`, and `TerminalClosed` if it had a terminal) and the last [`RESOLVED_KEPT`] resolved approvals.
+    /// The callers' locks are already released: `views` and `waiting` are copies. The node passes no `waiting` and records its
+    /// waiting approvals after this, under the queue's lock (see `node_announcer`): a copy can hold a request decided since.
+    pub fn announce_present(
+        &self,
+        views: &[AgentView],
+        waiting: &[crate::approvals::Pending],
+        how: Announce,
+    ) {
+        let known = self
+            .reported
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        for w in known.workspaces.values() {
+            self.restate(Body::WorkspaceRegistered(w.clone()));
+        }
+        // F2041: the devices this machine trusts. The hub keeps the last set it got (a `NodeOnline` does not clear it), and the node says
+        // it again only when it changes: one lost with the rest would stay wrong in every window until then.
+        {
+            let last = self.trusted.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(t) = &*last {
+                self.restate(Body::NodeTrustedDevices(t.clone()));
+            }
+        }
+        for v in views {
+            let id = v.id.as_str();
+            if !v.running {
+                if how == Announce::Present {
+                    self.restate(Body::AgentExited(v1::AgentExited {
+                        agent_id: id.to_string(),
+                        exit_code: known.exits.get(id).copied().unwrap_or(i32::MIN),
+                    }));
+                    if known.terminals.contains(id) {
+                        self.restate(Body::TerminalClosed(v1::TerminalClosed {
+                            terminal_id: crate::control::terminal_id_of(&v.id),
+                        }));
+                    }
+                }
+                continue;
+            }
+            if v.directory {
+                if let Some(ws) = known.bound.get(id) {
+                    self.restate(Body::AgentWorkspaceBound(v1::AgentWorkspaceBound {
+                        agent_id: id.to_string(),
+                        workspace_id: ws.clone(),
+                    }));
+                }
+            }
+            // ADR-0104: this node announced the process that runs now under this id before (its start, a resume or a take-up), so the
+            // hub keeps the counters it summed for it.
+            self.agent_up(v, known.sessions.get(id), false, true);
+            // `AgentStarted` leaves the hub with no session options: what an adapter agent last reported of its session follows it
+            // (#932: a kept agent's adapter does not report it again by itself).
+            if let Some(ledger) = self.ledger.get() {
+                for b in ledger.kept_session(id).bodies() {
+                    self.restate(b);
+                }
+            }
+        }
+        if how == Announce::Present {
+            for r in known.resolved {
+                self.restate(Body::ApprovalResolved(r));
+            }
+        }
+        for p in waiting {
+            self.approval_requested(p);
+        }
+    }
+
+    /// ADR-0079/0093: an agent the holder kept running, taken up by this node at its start. The node's `NodeOnline` told the hub that
+    /// everything it ran before is gone, so the agent is said up again after it (started, its state, its session if known, its terminal
+    /// if it has one), as an announcement says it. Re-stated: the ledger already holds the agent and took it back (`Ledger::reclaim`).
+    /// What an adapter agent last reported of its session follows from the supervisor (`Supervisor::session_events`, #932).
+    /// ADR-0104: its `AgentStarted` says `same_process`, so the hub keeps the counters it summed for it before the node restarted.
+    pub fn agent_taken_up(&self, view: &AgentView, session: Option<&String>) {
+        self.agent_up(view, session, false, true);
+    }
+
+    /// An agent in `view` is up: started, its state, its session if known, and its terminal if it has one. `learn` false: an
+    /// announcement re-stating it from a copy of the supervisor's list (see [`restate`](Self::restate)). `same_process` (ADR-0104):
+    /// this re-states a process this node announced before under this id (a take-up or an announcement); never for a new start, a
+    /// resume or a restart after a crash, whose counters start again from 0.
+    pub(super) fn agent_up(
+        &self,
+        view: &AgentView,
+        session: Option<&String>,
+        learn: bool,
+        same_process: bool,
+    ) {
+        let agent = view.id.as_str();
+        let record = |body| self.record_as(body, learn);
+        // ADR-0119 decision 10: a helper another machine asked for keeps naming it through a restart, a resume or a take-up (the
+        // ledger kept it from its first start). The ledger's lock is taken alone.
+        let kept = self.ledger.get().and_then(|l| l.get(agent));
+        let (parent_node_id, parent_node_agent_id) = kept
+            .as_ref()
+            .map(|e| (e.parent_node_id.clone(), e.parent_node_agent_id.clone()))
+            .unwrap_or_default();
+        // ADR-0122 decision 7: a run the holder kept is taken up before this node's shared items are open; it was given what its
+        // start said, which the ledger kept.
+        let shared_items = match (self.shared.get(), kept) {
+            (None, Some(e)) if same_process => shared_refs(&e.shared_items),
+            _ => self.shared_given(agent),
+        };
+        record(Body::AgentStarted(v1::AgentStarted {
+            shared_items,
+            launch_settings: settings_of(&view.launch_settings),
+            run_id: view.run_id.map(Vec::from).unwrap_or_default(),
+            agent_id: agent.into(),
+            project_id: view.project.clone(),
+            node_id: self.producer.clone(),
+            kind: view.kind.clone(),
+            worktree_id: if view.directory {
+                String::new()
+            } else {
+                view.worktree.to_string_lossy().into_owned()
+            },
+            level: match view.level {
+                agora_core::IntegrationLevel::L0Generic => v1::IntegrationLevel::L0Generic,
+                agora_core::IntegrationLevel::L1Manifest => v1::IntegrationLevel::L1Manifest,
+                agora_core::IntegrationLevel::L2Acp => v1::IntegrationLevel::L2Acp,
+                agora_core::IntegrationLevel::L3Adapter => v1::IntegrationLevel::L3Adapter,
+            } as i32,
+            parent_agent_id: view
+                .parent
+                .as_ref()
+                .map(|p| p.as_str().to_string())
+                .unwrap_or_default(),
+            same_process,
+            launch_options: view.launch_options.clone(),
+            skips_permissions: view.skips_permissions,
+            grant_id: String::new(),
+            parent_node_id,
+            parent_node_agent_id,
+        }));
+        record(Body::AgentStateChanged(v1::AgentStateChanged {
+            agent_id: agent.into(),
+            state: proto_state(view.state) as i32,
+            reported: view.reported,
+        }));
+        if let Some(session) = session {
+            record(Body::AgentSessionReported(v1::AgentSessionReported {
+                agent_id: agent.into(),
+                session_id: session.clone(),
+            }));
+        }
+        // ADR-0094: the hub cleared what runs inside a plain terminal on the `AgentStarted` above; said again while it runs.
+        if let Some(kind) = &view.runs_inside {
+            record(Body::AgentRunsInside(v1::AgentRunsInside {
+                agent_id: agent.into(),
+                kind: kind.clone(),
+            }));
+        }
+        if view.terminal {
+            record(Body::TerminalOpened(v1::TerminalOpened {
+                terminal_id: crate::control::terminal_id_of(&view.id),
+                node_id: self.producer.clone(),
+                purpose: v1::TerminalPurpose::Agent as i32,
+                agent_id: agent.into(),
+            }));
+        }
+    }
+
+    pub(super) fn record(&self, body: Body) {
+        self.record_as(body, true);
+    }
+
+    /// F870: an announcement re-states what this node recorded before, from a copy of the supervisor's list taken before it records
+    /// (the supervision tick records meanwhile). It goes to the log for the hub, but the session ledger, which learned every fact it
+    /// re-states when it happened, does not learn from it: a stale copy would end a restarted agent there, or bring back a finished one.
+    pub(super) fn restate(&self, body: Body) {
+        self.record_as(body, false);
+    }
+
+    pub(super) fn record_as(&self, body: Body, learn: bool) {
+        let body = self.redact_body(body);
+        let ended = match &body {
+            // Gathered for a few seconds and logged as one (see `crate::usage_merge`).
+            Body::AgentUsageReported(u) => {
+                let back = self
+                    .usage
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .add(now_ms(), u.clone());
+                if let Some(u) = back {
+                    self.write(Body::AgentUsageReported(u));
+                }
+                return;
+            }
+            Body::AgentExited(e) => Some(e.agent_id.clone()),
+            Body::AgentInterrupted(e) => Some(e.agent_id.clone()),
+            _ => None,
+        };
+        // An agent that ended: what it used is logged before its end.
+        if let Some(agent) = ended {
+            let gathered = self
+                .usage
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take_agent(&agent);
+            for u in gathered {
+                self.write(Body::AgentUsageReported(u));
+            }
+        }
+        self.write_as(body, learn);
+    }
+
+    /// Logs the usage reports whose gathering window has passed. Called on every supervision tick.
+    pub fn flush_usage(&self) {
+        let due = self
+            .usage
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .due(now_ms());
+        for u in due {
+            self.write(Body::AgentUsageReported(u));
+        }
+    }
+
+    /// Logs all the usage still being gathered, due or not (a node that stops, ADR-0104 O2).
+    pub fn flush_all_usage(&self) {
+        let rest = self
+            .usage
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take_all();
+        for u in rest {
+            self.write(Body::AgentUsageReported(u));
+        }
+    }
+
+    pub(super) fn write(&self, body: Body) {
+        self.write_as(body, true);
+    }
+
+    pub(super) fn write_as(&self, body: Body, learn: bool) {
+        if let Some(ledger) = self.ledger.get().filter(|_| learn) {
+            ledger.observe(&body, now_ms());
+        }
+        // Only the few kinds a resync announcement repeats take this lock; every other event goes straight to the log.
+        if Reported::keeps(&body) {
+            self.reported
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .note(&body);
+        }
+        let online = matches!(body, Body::NodeOnline(_));
+        let mut log = self.log.lock().unwrap_or_else(|e| e.into_inner());
+        let ev = v1::Event {
+            producer_id: self.producer.clone(),
+            seq: log.next_seq(),
+            at_ms: now_ms(),
+            body: Some(body),
+        };
+        // A full disk must never stop agents: losing an event is better than losing the node.
+        if let (Ok(appended), true) = (log.append(&ev.encode_to_vec()), online) {
+            self.last_online.store(appended.seq, Ordering::Release);
+        }
+    }
+
+    pub fn agent_started(
+        &self,
+        agent: &AgentId,
+        project: &str,
+        node: &str,
+        worktree: &str,
+        kind: &str,
+    ) {
+        self.agent_started_by(agent, project, node, worktree, kind, "");
+    }
+
+    /// [`Self::agent_started`] for a helper another agent started (ADR-0057); `parent` is empty when the user started it.
+    pub fn agent_started_by(
+        &self,
+        agent: &AgentId,
+        project: &str,
+        node: &str,
+        worktree: &str,
+        kind: &str,
+        parent: &str,
+    ) {
+        let none = crate::launch_options::LaunchChoice::default();
+        self.agent_started_with(
+            agent, project, node, worktree, kind, parent, &none, None, None,
+        );
+    }
+
+    /// [`Self::agent_started_by`] with the launch options the agent was started with (ADR-0059).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn agent_started_with(
+        &self,
+        agent: &AgentId,
+        project: &str,
+        node: &str,
+        worktree: &str,
+        kind: &str,
+        parent: &str,
+        launch: &crate::launch_options::LaunchChoice,
+        run_id: Option<[u8; 16]>,
+        remote: Option<&RemoteParent>,
+    ) {
+        self.record(Body::AgentStarted(v1::AgentStarted {
+            shared_items: self.shared_given(agent.as_str()),
+            launch_settings: settings_of(&launch.settings),
+            run_id: run_id.map(Vec::from).unwrap_or_default(),
+            agent_id: agent.as_str().to_string(),
+            project_id: project.to_string(),
+            node_id: node.to_string(),
+            worktree_id: worktree.to_string(),
+            kind: kind.to_string(),
+            level: v1::IntegrationLevel::L1Manifest as i32,
+            parent_agent_id: parent.to_string(),
+            same_process: false,
+            launch_options: launch.ids.clone(),
+            skips_permissions: launch.skips_permissions,
+            grant_id: remote.map(|r| r.grant_id.clone()).unwrap_or_default(),
+            parent_node_id: remote.map(|r| r.node.clone()).unwrap_or_default(),
+            parent_node_agent_id: remote.map(|r| r.agent.clone()).unwrap_or_default(),
+        }));
+    }
+
+    /// Publish lifecycle and reported events using the supervisor's current process/session facts.
+    pub fn supervisor_events(&self, events: &[SupervisorEvent], views: &[AgentView]) {
+        for e in events {
+            // ADR-0122: an agent that ended, gave up or was stopped (by any path: the tick, a stop command) loses its file of shared
+            // servers, which may hold secrets, and its skills. One that exits to be restarted keeps them: the restart is launched with
+            // the same arguments, which name them.
+            if let SupervisorEvent::Exited { agent, .. }
+            | SupervisorEvent::GaveUp { agent, .. }
+            | SupervisorEvent::Stopped { agent, .. } = e
+            {
+                let restarts = matches!(e, SupervisorEvent::Exited { .. })
+                    && events.iter().any(
+                        |x| matches!(x, SupervisorEvent::Restarting { agent: a, .. } if a == agent),
+                    );
+                if let (Some(shared), false) = (self.shared.get(), restarts) {
+                    shared.agent_ended(agent.as_str());
+                }
+                if let (Some(dir), false) = (self.hooks_dir.get(), restarts) {
+                    let _ = std::fs::remove_file(dir.join(format!("{}.json", agent.as_str())));
+                }
+            }
+            match e {
+                SupervisorEvent::Started { agent } | SupervisorEvent::Resumed { agent, .. } => {
+                    if let Some(view) = views.iter().find(|v| v.id == *agent) {
+                        self.agent_up(view, None, true, false);
+                    }
+                }
+                SupervisorEvent::SessionReported { agent, session } => {
+                    self.record(Body::AgentSessionReported(v1::AgentSessionReported {
+                        agent_id: agent.as_str().into(),
+                        session_id: session.clone(),
+                    }));
+                }
+                // ADR-0094: the kind of the program a person runs by hand in a plain terminal, or that it ended.
+                SupervisorEvent::RunsInside { agent, kind } => {
+                    self.record(Body::AgentRunsInside(v1::AgentRunsInside {
+                        agent_id: agent.as_str().into(),
+                        kind: kind.clone().unwrap_or_default(),
+                    }));
+                }
+                SupervisorEvent::StateChanged {
+                    agent,
+                    state,
+                    reported,
+                } => {
+                    self.record(Body::AgentStateChanged(v1::AgentStateChanged {
+                        agent_id: agent.as_str().to_string(),
+                        state: proto_state(*state) as i32,
+                        reported: *reported,
+                    }));
+                }
+                SupervisorEvent::Exited { agent, status } => {
+                    self.record(Body::AgentExited(v1::AgentExited {
+                        agent_id: agent.as_str().to_string(),
+                        exit_code: exit_code(status),
+                    }));
+                    // #902: a chat agent the node gave up on never had a terminal.
+                    if !is_chat(views, agent) {
+                        self.record(Body::TerminalClosed(v1::TerminalClosed {
+                            terminal_id: crate::control::terminal_id_of(agent),
+                        }));
+                    }
+                }
+                SupervisorEvent::Adapter { agent, event } => match event {
+                    AdapterEvent::Usage {
+                        model,
+                        input_tokens,
+                        output_tokens,
+                        cost_micros,
+                        currency,
+                        context_tokens,
+                        context_window,
+                        ..
+                    } => self.record(Body::AgentUsageReported(v1::AgentUsageReported {
+                        agent_id: agent.as_str().to_string(),
+                        model: model.clone(),
+                        input_tokens: *input_tokens,
+                        output_tokens: *output_tokens,
+                        // ADR-0058: the agent's own cost, only with a currency the hub can tell apart (three letters).
+                        cost_micros: cost_micros.filter(|_| currency_code(currency).is_some()),
+                        currency: currency_code(currency).unwrap_or_default(),
+                        context_tokens: *context_tokens,
+                        context_window: *context_window,
+                    })),
+                    // ADR-0058: the supervisor passes these on checked and bounded, and only when they changed.
+                    AdapterEvent::Options { options, .. } => {
+                        let list = |l: &[agora_adapters::host::SessionOption]| {
+                            l.iter()
+                                .map(|o| v1::SessionOption {
+                                    id: o.id.clone(),
+                                    name: o.name.clone(),
+                                    description: o.description.clone(),
+                                    skips_permissions: o.skips_permissions,
+                                })
+                                .collect()
+                        };
+                        self.record(Body::AgentSessionOptions(v1::AgentSessionOptions {
+                            agent_id: agent.as_str().to_string(),
+                            modes: list(&options.modes),
+                            models: list(&options.models),
+                            current_mode: options.current_mode.clone(),
+                            current_model: options.current_model.clone(),
+                        }));
+                    }
+                    // ADR-0090: the config options and the commands, checked and bounded by the supervisor, only when they changed.
+                    AdapterEvent::Config { options, .. } => {
+                        self.record(Body::AgentSessionConfig(v1::AgentSessionConfig {
+                            agent_id: agent.as_str().to_string(),
+                            options: options.iter().map(config_option).collect(),
+                        }));
+                    }
+                    AdapterEvent::Commands { commands, .. } => {
+                        self.record(Body::AgentCommands(v1::AgentCommands {
+                            agent_id: agent.as_str().to_string(),
+                            commands: commands
+                                .iter()
+                                .map(|c| v1::AgentCommand {
+                                    name: c.name.clone(),
+                                    description: c.description.clone(),
+                                    input_hint: c.input_hint.clone(),
+                                })
+                                .collect(),
+                        }));
+                    }
+                    AdapterEvent::SessionReported {
+                        native_session_id, ..
+                    } => self.record(Body::AgentSessionReported(v1::AgentSessionReported {
+                        agent_id: agent.as_str().to_string(),
+                        session_id: native_session_id.clone(),
+                    })),
+                    // Approval requests go through the node's approvals queue (see `Node`), chat and log lines
+                    // are not part of the event log.
+                    _ => {}
+                },
+                SupervisorEvent::Stopped {
+                    agent,
+                    already_ended: false,
+                } => {
+                    // Stopped on request: the exit code is not known (same convention as the terminal exit frame). One whose process
+                    // had ended already (a restart was pending) said its exit and its terminal's close then: nothing is said twice.
+                    self.record(Body::AgentExited(v1::AgentExited {
+                        agent_id: agent.as_str().to_string(),
+                        exit_code: crate::ledger::STOPPED_ON_REQUEST,
+                    }));
+                    self.record(Body::TerminalClosed(v1::TerminalClosed {
+                        terminal_id: crate::control::terminal_id_of(agent),
+                    }));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub fn approval_requested(&self, p: &crate::approvals::Pending) {
+        self.record(Body::ApprovalRequested(v1::ApprovalRequested {
+            approval_id: p.id.clone(),
+            agent_id: p.agent_id.clone(),
+            action: p.action.clone(),
+            detail: p.detail.clone(),
+            expires_at_ms: p.expires_ms,
+            scopes: p.offer.scopes(),
+            always_label: p
+                .offer
+                .always
+                .as_ref()
+                .map(|a| a.label.clone())
+                .unwrap_or_default(),
+            always_option_id: p
+                .offer
+                .always
+                .as_ref()
+                .map(|a| a.option_id.clone())
+                .unwrap_or_default(),
+        }));
+    }
+
+    pub fn approval_resolved(&self, approval_id: &str, approved: bool, signer_device_id: &str) {
+        self.start_resolved(approval_id, approved, signer_device_id, 0, false);
+    }
+
+    /// ADR-0101: a person's decision on an adapter's request was delivered "always": the audit record says so, and, when `holder` is
+    /// the agent whose current process was given it, the agent's `AgentAlwaysAllowed` follows (the hub derives the "Asks less" chip
+    /// from it; the session ledger keeps it for a kept agent). `None`: the process it was delivered to was replaced meanwhile (Codex
+    /// review of PR #1007), so nothing is said about the agent's current process.
+    pub fn approval_resolved_always(
+        &self,
+        holder: Option<&AgentId>,
+        approval_id: &str,
+        action: &str,
+        signer_device_id: &str,
+    ) {
+        self.record(Body::ApprovalResolved(v1::ApprovalResolved {
+            approval_id: approval_id.to_string(),
+            approved: true,
+            signer_device_id: signer_device_id.to_string(),
+            scope: v1::ApprovalScope::Always as i32,
+            ..Default::default()
+        }));
+        let Some(agent) = holder else {
+            return;
+        };
+        self.record(Body::AgentAlwaysAllowed(v1::AgentAlwaysAllowed {
+            agent_id: agent.as_str().to_string(),
+            approval_id: approval_id.to_string(),
+            action: crate::approvals::card_text(action, crate::approvals::MAX_ALWAYS_LABEL_CHARS),
+            signer_device_id: signer_device_id.to_string(),
+            at_ms: now_ms(),
+        }));
+    }
+
+    /// The decision on an `agent.start` request (ADR-0057), with the grant that was signed.
+    pub fn start_resolved(
+        &self,
+        approval_id: &str,
+        approved: bool,
+        signer_device_id: &str,
+        helper_grant: u32,
+        helpers_may_start: bool,
+    ) {
+        self.record(Body::ApprovalResolved(v1::ApprovalResolved {
+            approval_id: approval_id.to_string(),
+            approved,
+            signer_device_id: signer_device_id.to_string(),
+            helper_grant,
+            helpers_may_start,
+            // ADR-0101: a person's decision is a single answer here; a request nobody decided has no scope.
+            scope: if signer_device_id.is_empty() {
+                v1::ApprovalScope::Unspecified as i32
+            } else {
+                v1::ApprovalScope::Once as i32
+            },
+        }));
+    }
+
+    /// The agent's own session id (ADR-0060: chosen by the node at its first launch, or read from its session file).
+    pub fn session_reported(&self, agent: &AgentId, session: &str) {
+        self.record(Body::AgentSessionReported(v1::AgentSessionReported {
+            agent_id: agent.as_str().to_string(),
+            session_id: session.to_string(),
+        }));
+    }
+
+    /// ADR-0060: an agent the ledger holds as interrupted (it ran when the node last stopped). `resumable`: the node has its own session
+    /// id and its kind can continue one.
+    pub fn agent_interrupted(&self, e: &crate::ledger::Entry, resumable: bool) {
+        self.record(Body::AgentInterrupted(e.interrupted_event(resumable)));
+    }
+
+    /// The node refused an agent's `agent_start` before asking anyone (ADR-0057).
+    pub fn agent_start_refused(&self, agent: &AgentId, kind: &str, folder: &str, code: &str) {
+        self.record(Body::AgentStartRefused(v1::AgentStartRefused {
+            agent_id: agent.as_str().to_string(),
+            kind: kind.to_string(),
+            folder: folder.to_string(),
+            code: code.to_string(),
+        }));
+    }
+
+    /// Appends already-built events (mesh activity for the audit log).
+    pub fn record_bodies(&self, bodies: Vec<Body>) {
+        for b in bodies {
+            self.record(b);
+        }
+    }
+
+    /// The node announces itself; the hub marks it online.
+    pub fn node_online(&self, node: &str) {
+        self.node_online_with_runs(node, std::iter::empty());
+    }
+
+    pub(super) fn node_online_with_runs<'a>(
+        &self,
+        node: &str,
+        views: impl Iterator<Item = &'a AgentView>,
+    ) {
+        let retained_agent_runs = views
+            .filter(|v| {
+                v.running && v.id.as_str().len() <= agora_protocol::MAX_RETAINED_AGENT_ID_BYTES
+            })
+            .filter_map(|v| {
+                Some(v1::RetainedAgentRun {
+                    agent_id: v.id.as_str().to_string(),
+                    run_id: v.run_id?.to_vec(),
+                })
+            })
+            .take(agora_protocol::MAX_RETAINED_AGENT_RUNS)
+            .collect();
+        let host = std::env::var("HOSTNAME")
+            .or_else(|_| std::env::var("COMPUTERNAME"))
+            .unwrap_or_else(|_| node.to_string());
+        self.record(Body::NodeOnline(v1::NodeOnline {
+            node_id: node.to_string(),
+            hostname: host,
+            os: std::env::consts::OS.to_string(),
+            build: env!("CARGO_PKG_VERSION").to_string(),
+            binary: binary_off_path(),
+            retained_agent_runs,
+        }));
+    }
+
+    /// ADR-0061: the devices this node trusts now (ids only, sorted).
+    pub fn node_trusted_devices(&self, device_ids: Vec<String>) {
+        let mut last = self.trusted.lock().unwrap_or_else(|e| e.into_inner());
+        let said = v1::NodeTrustedDevices { device_ids };
+        *last = Some(said.clone());
+        self.record(Body::NodeTrustedDevices(said));
+    }
+
+    /// ADR-0088: an agent says its app listens on `port` (a card with Open for the person; never an open, no authority).
+    pub fn preview_suggested(&self, agent_id: &str, port: u32, note: &str) {
+        self.record(Body::PreviewSuggested(v1::PreviewSuggested {
+            agent_id: agent_id.to_string(),
+            port,
+            note: note.to_string(),
+        }));
+    }
+
+    /// ADR-0088: a preview forward opened or ended (the port and who opened it, never what went through it).
+    pub fn preview_changed(&self, forward: v1::PreviewForward) {
+        self.record(Body::PreviewChanged(v1::PreviewChanged {
+            forward: Some(forward),
+        }));
+    }
+
+    /// Recorded on a clean shutdown. A crash records nothing; the hub notices the dropped connection instead.
+    pub fn node_offline(&self, node: &str) {
+        self.record(Body::NodeOffline(v1::NodeOffline {
+            node_id: node.to_string(),
+        }));
+    }
+
+    pub fn node_resources(
+        &self,
+        node: &str,
+        agents_running: u32,
+        terminals_open: u32,
+        memory_used_bytes: u64,
+    ) {
+        self.node_resources_with(
+            node,
+            agents_running,
+            terminals_open,
+            memory_used_bytes,
+            &crate::machine::Figures::default(),
+        );
+    }
+
+    /// ADR-0136: the report with the machine's figures (zero where not read).
+    pub fn node_resources_with(
+        &self,
+        node: &str,
+        agents_running: u32,
+        terminals_open: u32,
+        memory_used_bytes: u64,
+        machine: &crate::machine::Figures,
+    ) {
+        self.record(Body::NodeResources(v1::NodeResources {
+            node_id: node.to_string(),
+            agents_running,
+            terminals_open,
+            memory_used_bytes,
+            cpu_count: machine.cpu_count,
+            cpu_busy_permille: machine.cpu_busy_permille,
+            memory_total_bytes: machine.memory_total_bytes,
+            memory_available_bytes: machine.memory_available_bytes,
+            disks: machine.disks.clone(),
+            workspaces_bytes: machine.workspaces_bytes,
+        }));
+    }
+
+    pub fn git_status_changed(&self, worktree_id: &str, st: &git::GitStatus) {
+        self.record(Body::GitStatusChanged(v1::GitStatusChanged {
+            worktree_id: worktree_id.to_string(),
+            files_changed: st.files_changed,
+            insertions: st.insertions,
+            deletions: st.deletions,
+            head_commit: st.head_commit.clone(),
+        }));
+    }
+
+    pub fn checkout_discovered(&self, node: &str, project: &str, root: &Path) {
+        self.record(Body::CheckoutDiscovered(v1::CheckoutDiscovered {
+            checkout_id: checkout_id(root),
+            node_id: node.to_string(),
+            project_id: project.to_string(),
+            path: root.to_string_lossy().into_owned(),
+        }));
+    }
+
+    /// An agent is up: its workspace, the agent, and its terminal, in that order so a reader that builds a
+    /// view from the events always sees the workspace before the agent that uses it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn agent_launched(
+        &self,
+        agent: &AgentId,
+        project: &str,
+        node: &str,
+        checkout: &Path,
+        worktree: &Path,
+        branch: &str,
+        kind: &str,
+        has_terminal: bool,
+    ) {
+        let none = crate::launch_options::LaunchChoice::default();
+        self.agent_launched_with(
+            agent,
+            project,
+            node,
+            checkout,
+            worktree,
+            branch,
+            kind,
+            has_terminal,
+            &none,
+            None,
+        );
+    }
+
+    /// [`Self::agent_launched`] with the launch options the agent was started with (ADR-0059).
+    #[allow(clippy::too_many_arguments)]
+    pub fn agent_launched_with(
+        &self,
+        agent: &AgentId,
+        project: &str,
+        node: &str,
+        checkout: &Path,
+        worktree: &Path,
+        branch: &str,
+        kind: &str,
+        has_terminal: bool,
+        launch: &crate::launch_options::LaunchChoice,
+        run_id: Option<[u8; 16]>,
+    ) {
+        let worktree_id = worktree.to_string_lossy().into_owned();
+        self.record(Body::WorktreeCreated(v1::WorktreeCreated {
+            worktree_id: worktree_id.clone(),
+            checkout_id: checkout_id(checkout),
+            path: worktree_id.clone(),
+            branch: branch.to_string(),
+        }));
+        self.agent_started_with(
+            agent,
+            project,
+            node,
+            &worktree_id,
+            kind,
+            "",
+            launch,
+            run_id,
+            None,
+        );
+        if !has_terminal {
+            return; // an adapter agent has no terminal
+        }
+        self.record(Body::TerminalOpened(v1::TerminalOpened {
+            terminal_id: crate::control::terminal_id_of(agent),
+            node_id: node.to_string(),
+            purpose: v1::TerminalPurpose::Agent as i32,
+            agent_id: agent.as_str().to_string(),
+        }));
+    }
+
+    pub fn directory_agent_launched(
+        &self,
+        agent: &AgentId,
+        workspace: &v1::WorkspaceRegistered,
+        kind: &str,
+        terminal: bool,
+    ) {
+        let none = crate::launch_options::LaunchChoice::default();
+        self.helper_launched(agent, workspace, kind, terminal, "", &none, None);
+    }
+
+    /// [`Self::directory_agent_launched`] with the launch options the agent was started with (ADR-0059).
+    pub fn directory_agent_launched_with(
+        &self,
+        agent: &AgentId,
+        workspace: &v1::WorkspaceRegistered,
+        kind: &str,
+        terminal: bool,
+        launch: &crate::launch_options::LaunchChoice,
+        run_id: Option<[u8; 16]>,
+    ) {
+        self.workspace_agent_launched(agent, workspace, kind, terminal, "", launch, run_id, None);
+    }
+
+    /// [`Self::directory_agent_launched`] for a helper `parent` started (ADR-0057); `parent` empty means the user.
+    #[allow(clippy::too_many_arguments)]
+    pub fn helper_launched(
+        &self,
+        agent: &AgentId,
+        workspace: &v1::WorkspaceRegistered,
+        kind: &str,
+        terminal: bool,
+        parent: &str,
+        launch: &crate::launch_options::LaunchChoice,
+        run_id: Option<[u8; 16]>,
+    ) {
+        // ADR-0059 decision 5: a helper has launch options only when the user's signed decision named them (never inherited); the
+        // event carries them, so every client shows the "does not ask" badge on it.
+        self.workspace_agent_launched(
+            agent, workspace, kind, terminal, parent, launch, run_id, None,
+        );
+    }
+
+    /// ADR-0119: a helper another machine asked for: as [`Self::helper_launched`], with its parent on that machine and the grant it
+    /// started under (if any) on its `AgentStarted`, and no local parent.
+    #[allow(clippy::too_many_arguments)]
+    pub fn remote_helper_launched(
+        &self,
+        agent: &AgentId,
+        workspace: &v1::WorkspaceRegistered,
+        kind: &str,
+        terminal: bool,
+        remote: &RemoteParent,
+        launch: &crate::launch_options::LaunchChoice,
+        run_id: Option<[u8; 16]>,
+    ) {
+        self.workspace_agent_launched(
+            agent,
+            workspace,
+            kind,
+            terminal,
+            "",
+            launch,
+            run_id,
+            Some(remote),
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn workspace_agent_launched(
+        &self,
+        agent: &AgentId,
+        workspace: &v1::WorkspaceRegistered,
+        kind: &str,
+        terminal: bool,
+        parent: &str,
+        launch: &crate::launch_options::LaunchChoice,
+        run_id: Option<[u8; 16]>,
+        remote: Option<&RemoteParent>,
+    ) {
+        self.record(Body::WorkspaceRegistered(workspace.clone()));
+        self.record(Body::AgentWorkspaceBound(v1::AgentWorkspaceBound {
+            agent_id: agent.as_str().into(),
+            workspace_id: workspace.workspace_id.clone(),
+        }));
+        self.agent_started_with(
+            agent,
+            &workspace.project_id,
+            &workspace.node_id,
+            "",
+            kind,
+            parent,
+            launch,
+            run_id,
+            remote,
+        );
+        if terminal {
+            self.record(Body::TerminalOpened(v1::TerminalOpened {
+                terminal_id: crate::control::terminal_id_of(agent),
+                node_id: workspace.node_id.clone(),
+                purpose: v1::TerminalPurpose::Agent as i32,
+                agent_id: agent.as_str().into(),
+            }));
+        }
+    }
+
+    /// Highest sequence number the hub has acknowledged (durable).
+    pub fn acked(&self) -> u64 {
+        self.log.lock().unwrap_or_else(|e| e.into_inner()).acked()
+    }
+
+    /// The hub acknowledged everything up to `seq`: the buffer may drop it.
+    pub fn ack(&self, seq: u64) -> io::Result<()> {
+        self.log.lock().unwrap_or_else(|e| e.into_inner()).ack(seq)
+    }
+
+    /// Lowest sequence number still retained.
+    pub fn oldest_retained(&self) -> u64 {
+        self.log
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .oldest_retained()
+    }
+
+    /// Encoded events after `after`, oldest first, for the uplink.
+    pub fn payloads_after(
+        &self,
+        after: u64,
+    ) -> Result<Vec<Vec<u8>>, crate::event_buffer::ReplayError> {
+        self.log
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .replay_after(after)
+    }
+
+    /// Like [`payloads_after`](Self::payloads_after), at most `max` of them: one uplink batch.
+    pub fn payloads_after_max(
+        &self,
+        after: u64,
+        max: usize,
+    ) -> Result<Vec<Vec<u8>>, crate::event_buffer::ReplayError> {
+        self.log
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .replay_after_max(after, max)
+    }
+
+    /// Decoded events after `after` (exclusive), oldest first; what the uplink sends and tests inspect.
+    pub fn events_after(&self, after: u64) -> Vec<v1::Event> {
+        let log = self.log.lock().unwrap_or_else(|e| e.into_inner());
+        log.replay_after(after)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|b| v1::Event::decode(b.as_slice()).ok())
+            .collect()
+    }
+
+    pub fn next_seq(&self) -> u64 {
+        self.log
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .next_seq()
+    }
+}

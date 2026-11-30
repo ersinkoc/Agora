@@ -1,0 +1,869 @@
+//! The node's background work: memory, git watching, resume rounds, workspace cleaning, chat events, and taking up held agents.
+
+use super::*;
+
+/// How often the memory of running agents is measured between changes in their number.
+pub(super) const MEMORY_CHECK: Duration = Duration::from_secs(30);
+
+/// Resident memory of every process at or below `roots` (each running agent's own process tree), counted once each. A process that
+/// cannot be read (gone, or not ours to read) counts as nothing.
+pub(super) fn agents_memory(roots: &[u32]) -> u64 {
+    let mut seen = std::collections::HashSet::new();
+    let mut total = 0u64;
+    for root in roots {
+        let Ok(tree) = agora_platform::process_tree(*root) else {
+            continue;
+        };
+        for p in tree {
+            if seen.insert(p.pid) {
+                total += agora_platform::process_stats(p.pid).map_or(0, |s| s.rss_bytes);
+            }
+        }
+    }
+    total
+}
+
+/// Whether memory moved enough since the last report to send another: by more than a quarter, or by more than 256 MiB.
+pub(super) fn memory_moved(reported: u64, now: u64) -> bool {
+    let moved = reported.abs_diff(now);
+    moved > reported / 4 || moved > 256 << 20
+}
+
+/// Reports each agent workspace's uncommitted changes whenever they change (`GitStatusChanged`), checked every
+/// [`GIT_POLL`] on its own thread so slow git calls never delay the supervisor's ticks. The first check of a
+/// workspace is reported too, so a client that connects later sees the current state from the event log.
+/// `wake` (set when an agent starts) ends the wait between rounds early, so a new folder's changes are counted at once.
+/// It also makes every folder's count be said again: a start registers its folder with no count, even one already counted.
+pub(super) fn watch_git(
+    sup: &Mutex<Supervisor>,
+    ev: &EventSink,
+    mesh: &crate::mesh_server::MeshServer,
+    stop: &AtomicBool,
+    wake: &AtomicBool,
+) {
+    let mut last: std::collections::HashMap<(PathBuf, bool), (u32, u32, u32, String)> =
+        std::collections::HashMap::new();
+    while !stop.load(Ordering::Acquire) {
+        let views = sup.lock().unwrap_or_else(|e| e.into_inner()).list();
+        last.retain(|(path, _), _| views.iter().any(|v| &v.worktree == path));
+        // Shared sessions have one Git status call per directory. A legacy and a new binding each need their event.
+        let mut paths = std::collections::BTreeMap::<&Path, (bool, bool)>::new();
+        for v in views.iter().filter(|v| v.running) {
+            let modes = paths.entry(&v.worktree).or_default();
+            if v.directory {
+                modes.0 = true;
+            } else {
+                modes.1 = true;
+            }
+        }
+        for (path, (directory, legacy)) in paths {
+            if stop.load(Ordering::Acquire) {
+                return;
+            }
+            let Ok(st) = git::status(path) else {
+                continue;
+            };
+            // Agents see how many files are changed in each other's workspace (`workspace_status`).
+            mesh.set_files_changed(path, st.files_changed);
+            let now = (
+                st.files_changed,
+                st.insertions,
+                st.deletions,
+                st.head_commit.clone(),
+            );
+            for (enabled, is_directory) in [(directory, true), (legacy, false)] {
+                if !enabled {
+                    continue;
+                }
+                let key = (path.to_path_buf(), is_directory);
+                if last.get(&key) == Some(&now) {
+                    continue;
+                }
+                last.insert(key, now.clone());
+                if is_directory {
+                    ev.record(Body::WorkspaceStatusChanged(v1::WorkspaceStatusChanged {
+                        workspace_id: format!("directory:{}", path.to_string_lossy()),
+                        files_changed: st.files_changed,
+                        insertions: st.insertions,
+                        deletions: st.deletions,
+                        head_commit: st.head_commit.clone(),
+                    }));
+                } else {
+                    ev.git_status_changed(&path.to_string_lossy(), &st);
+                }
+            }
+        }
+        let until = Instant::now() + GIT_POLL;
+        while Instant::now() < until && !stop.load(Ordering::Acquire) {
+            if wake.swap(false, Ordering::AcqRel) {
+                // A start registers its folder again with no count (#1017), also a folder another agent shares, whose changes are
+                // the same: every folder's count is said again, so it follows that registration for the hub and every window.
+                last.clear();
+                break;
+            }
+            std::thread::sleep(TICK);
+        }
+    }
+}
+
+/// ADR-0062 item 4: resumes waiting agents, in order, until AUTO_RESUME_MAX came back or none wait. A refusal (the agent was resumed or
+/// started again by hand meanwhile, or its folder is gone) skips it and leaves it offered.
+pub(super) fn resume_round(
+    ctx: &ControlContext,
+    ledger: &crate::ledger::Ledger,
+    waiting: &mut std::collections::VecDeque<String>,
+    carry_on: bool,
+) {
+    let mut brought = 0;
+    while brought < AUTO_RESUME_MAX {
+        let Some(id) = waiting.pop_front() else {
+            return;
+        };
+        // ADR-0060 Amendment A: an agent that was working gets its kind's one "carry on" message with its resume, if the owner's policy
+        // allows it and it has not had one for this interruption; the message itself comes from the kind's manifest.
+        let carry = carry_on && ledger.wants_continue(&id);
+        // #1119 item 3: as a command is, counted while it runs and not begun once the node is stopping (the agent stays offered).
+        let Some(_running) = ctx.admit() else {
+            return;
+        };
+        if crate::control::resume_agent(ctx, &id, false, carry).is_ok() {
+            ledger.mark_auto_resumed(&id, now_ms());
+            brought += 1;
+        }
+    }
+}
+
+impl Drop for Node {
+    /// A clean stop (ADR-0104 O2). Control commands are refused from the first step on. Every adapter the holder runs is let go first
+    /// (a call still waiting on one, in the supervision loop or a command, returns at once and counts as given), then the supervision
+    /// loop is waited for, and what the node had read from those adapters and not recorded yet is recorded as the loop would (states,
+    /// options, usage and conversation; a request for the person is asked again by the next node from the holder's replay, ADR-0093).
+    /// Then the conversation's last batch, the usage still being gathered and the ledger's kept files are written. Waiting for the
+    /// supervisor's lock is bounded by [`LOCK_WAIT`], for the readers by [`DRAIN_WAIT`] and for the loop by [`LOOP_WAIT`]; the rest is
+    /// local work. Agents the holder runs keep running. With [`Node::stop_keeping_agents`] (what `agora node` does on `SIGTERM`) that
+    /// is all, and no other thread is waited for; otherwise the node's other threads are joined and its own agents end with it.
+    ///
+    /// #1119 item 2: a start or a resume launches its adapter under the supervisor's lock (its `initialize` may take 30 s). When the
+    /// lock cannot be had within [`LOCK_WAIT`], what does not need it is written at once (the conversation, the usage, the ledger as it
+    /// stands), and the lock is tried again until [`LOCK_RETRY_UNTIL`] after the stop began. Still busy then: `agora node`'s stop lets
+    /// nothing go (its held adapters see the link close, as at a kill, and what their readers had not handed over is the holder's to
+    /// keep); a node dropped in-process waits for the lock, as its agents must end.
+    fn drop(&mut self) {
+        // Before the control server ends (it can take up to its poll time): a command that comes meanwhile is refused, not run.
+        self.stop.store(true, Ordering::Release);
+        // Shutdown safety: an agent's end seen from here on is the stop's doing, never an end in the ledger.
+        self.ledger.stopping();
+        drop(self.server.take());
+        if self.crashed {
+            self.join_threads();
+            // Nothing is said, recorded or stopped: the supervisor, which owns the agents' processes, is never dropped.
+            std::mem::forget(Arc::clone(&self.supervisor));
+            return;
+        }
+        // ADR-0088: forwards never outlive the node; said before the event log is written below.
+        for f in self.previews.stop_all() {
+            self.events.preview_changed(f);
+        }
+        // ADR-0039: the lease renewals as they are now, before agents leave the mesh below (the holder keeps them running).
+        self.mesh.freeze_lease_renewals();
+        let began = Instant::now();
+        // Shutdown safety: `agora node`'s stop may be an OS shutdown's, which may not wait for the whole deadline: the usage, the ledger and
+        // the event log are written first, and again below with what the drain adds. The conversation keeps its one last batch after
+        // the drain (its held-back words are taken whole only then), as before.
+        if self.keep_agents {
+            self.events.flush_all_usage();
+            let _ = self.ledger.flush_all();
+            let _ = self.events.sync();
+        }
+        let supervisor = Arc::clone(&self.supervisor);
+        let mut sup = lock_by(&supervisor, began + LOCK_WAIT);
+        let missed = sup.is_none();
+        if missed {
+            self.write_held();
+            sup = lock_by(&supervisor, began + LOCK_RETRY_UNTIL);
+        }
+        // In-process, the agents must end: the lock is waited for, and the stop has no deadline.
+        let waited = sup.is_none() && !self.keep_agents;
+        if waited {
+            sup = Some(supervisor.lock().unwrap_or_else(|e| e.into_inner()));
+        }
+        // ADR-0104 O2: what the held adapters said that the supervision loop had not taken (it never ticks once the stop is set). The
+        // readers get DRAIN_WAIT from when the lock was had, within LOCK_WAIT + DRAIN_WAIT of the stop's start unless it was waited for.
+        let drain = sup.map(|mut s| {
+            let mut until = Instant::now() + DRAIN_WAIT;
+            if !waited {
+                until = until.min(began + LOCK_WAIT + DRAIN_WAIT);
+            }
+            let drained = s.let_go_held(until);
+            (drained, s.list())
+        });
+        // The loop's own last round and the commands already running go first: their events are older than the drained ones, and a
+        // call they waited on a held adapter for has just come back as given. Either may wait on an adapter the node runs itself (a
+        // call of up to 10 s), so the stop waits for them only so long; not at all when the lock was never had (they wait for it).
+        if drain.is_some() {
+            let until = Instant::now() + LOOP_WAIT;
+            while Instant::now() < until
+                && (self.commands.commands_running() > 0
+                    || self.ticker.as_ref().is_some_and(|t| !t.is_finished()))
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        if let Some(t) = self.ticker.take() {
+            if t.is_finished() || !self.keep_agents {
+                let _ = t.join();
+            }
+        }
+        if let Some((drained, views)) = &drain {
+            if !drained.is_empty() {
+                self.events.supervisor_events(drained, views);
+                let now = now_ms();
+                for e in drained {
+                    chat_event(&self.chat, &self.mesh, e, now);
+                }
+            }
+            // Before anything that could take long, as a stop has a deadline (written once already when the lock was busy: again, with
+            // what came since).
+            self.write_held();
+        }
+        if self.keep_agents {
+            // The process ends right after: the other threads (a Git or device watcher may wait on a slow command) are not waited for,
+            // and as with `crash` the supervisor, which owns the agents' processes, is never dropped, so none is ended.
+            std::mem::forget(supervisor);
+            return;
+        }
+        self.join_threads();
+        self.events.node_offline(&self.node_id);
+        // The agents end with the node, now (other parts of the node may still hold the supervisor, so its own drop is not relied on).
+        // Its hooks go too: they hold the mesh, which (through the helpers) holds the supervisor, so in a process that goes on the
+        // agents' mesh endpoints would stay locked and a next node there could not serve them.
+        {
+            let mut sup = self.supervisor.lock().unwrap_or_else(|e| e.into_inner());
+            sup.shutdown();
+            sup.clear_hooks();
+        }
+        // The agents' last states. They ended without an end in the ledger: at the next start they are interrupted (ADR-0060). And
+        // what the kept agents last reported of their session (#932).
+        let _ = self.ledger.flush_all();
+    }
+}
+
+impl Node {
+    /// ADR-0104 O2: the conversation's last batch (its writer ends first, so the two never write at once), then the usage still being
+    /// gathered, then the ledger and the kept session files, then the event log synced to disk: none needs the supervisor's
+    /// lock, and each is quick local work. Can be called again (with what came since).
+    pub(super) fn write_held(&mut self) {
+        if let Some(t) = self.transcript_writer.take() {
+            if let Some(w) = self.chat.wake() {
+                w.notify();
+            }
+            let _ = t.join();
+        }
+        crate::transcript::flush(&self.chat);
+        self.events.flush_all_usage();
+        let _ = self.ledger.flush_all();
+        let _ = self.events.sync();
+    }
+
+    /// Joins the node's threads (each ends on the stop flag); the transcript writer is woken first.
+    pub(super) fn join_threads(&mut self) {
+        for t in [
+            self.ticker.take(),
+            self.resume_wait.take(),
+            self.git_watch.take(),
+            self.workspace_clean.take(),
+            self.devices_watch.take(),
+            self.preview_watch.take(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let _ = t.join();
+        }
+        if let Some(t) = self.transcript_writer.take() {
+            if let Some(w) = self.chat.wake() {
+                w.notify();
+            }
+            let _ = t.join();
+        }
+    }
+}
+
+/// `m` locked, waiting until `until` at most (`None` when it is still held then). A lock poisoned by a panic is taken as it is, as
+/// everywhere in the node.
+pub(super) fn lock_by<T>(m: &Mutex<T>, until: Instant) -> Option<std::sync::MutexGuard<'_, T>> {
+    loop {
+        match m.try_lock() {
+            Ok(g) => return Some(g),
+            Err(std::sync::TryLockError::Poisoned(e)) => return Some(e.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) if Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Err(std::sync::TryLockError::WouldBlock) => return None,
+        }
+    }
+}
+
+/// ADR-0064: the first pass a minute after the node started, then every hour, or at once when a start was refused for the cap.
+pub(super) const WORKSPACE_FIRST: Duration = Duration::from_secs(60);
+pub(super) const WORKSPACE_EVERY: Duration = Duration::from_secs(60 * 60);
+/// How soon after the node starts, and then how often, empty agent scopes are collected.
+pub(super) const SCOPES_FIRST: Duration = Duration::from_secs(60);
+pub(super) const SCOPES_EVERY: Duration = Duration::from_secs(10 * 60);
+
+/// ADR-0064: the node's own workspace clean-up (`crate::workspaces`). Who is where comes from the supervisor (agents that run or wait
+/// to be restarted) and the session ledger (agents interrupted and still offered count as in use; ended ones with when they ended),
+/// asked again for each workspace once it is claimed. Each removal is said to the hub as `WorktreeRemoved`.
+pub(super) fn clean_workspaces(
+    sup: &Mutex<Supervisor>,
+    ev: &EventSink,
+    ledger: &crate::ledger::Ledger,
+    workspaces: &crate::workspaces::Workspaces,
+    root: &Path,
+    stop: &AtomicBool,
+) {
+    let users = || {
+        // Not waited for once the node stops: then every workspace counts as in use (nothing is removed).
+        let Some(s) = lock_unless(sup, stop) else {
+            return crate::workspaces::Users::unknown();
+        };
+        let busy = s.busy_folders();
+        drop(s);
+        let mut u = crate::workspaces::Users::from_ledger(&ledger.entries());
+        for f in busy {
+            u.busy(&f);
+        }
+        u
+    };
+    let mut next = Instant::now() + WORKSPACE_FIRST;
+    // Agents' own scopes the system keeps although nothing runs in them (`agora_platform::collect_empty_scopes`), on the same thread.
+    let mut scopes_next = Instant::now() + SCOPES_FIRST;
+    while !stop.load(Ordering::Acquire) {
+        if Instant::now() >= scopes_next {
+            agora_platform::collect_empty_scopes();
+            scopes_next = Instant::now() + SCOPES_EVERY;
+        }
+        if Instant::now() < next && !workspaces.take_wake() {
+            std::thread::sleep(TICK);
+            continue;
+        }
+        let how = crate::workspaces::Clean {
+            by_node: true,
+            older_than_ms: None,
+            dry_run: false,
+        };
+        for o in workspaces.clean(&users, now_ms(), how, stop) {
+            if o.action != crate::workspaces::Action::Removed {
+                continue;
+            }
+            // Said for the place the node made it at (`WorktreeCreated`), and for its canonical spelling when that differs.
+            let mut ids = vec![o.path.to_string_lossy().into_owned()];
+            if let Some(name) = o.path.file_name() {
+                let made = root.join(name).to_string_lossy().into_owned();
+                if made != ids[0] {
+                    ids.push(made);
+                }
+            }
+            for worktree_id in ids {
+                ev.record(Body::WorktreeRemoved(v1::WorktreeRemoved { worktree_id }));
+            }
+        }
+        next = Instant::now() + WORKSPACE_EVERY;
+    }
+}
+
+/// `m` locked, waiting for it as long as `stop` is not set (`None` once it is and the lock is still held).
+pub(super) fn lock_unless<'a, T>(
+    m: &'a Mutex<T>,
+    stop: &AtomicBool,
+) -> Option<std::sync::MutexGuard<'a, T>> {
+    loop {
+        match m.try_lock() {
+            Ok(g) => return Some(g),
+            Err(std::sync::TryLockError::Poisoned(e)) => return Some(e.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) if !stop.load(Ordering::Acquire) => {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Err(std::sync::TryLockError::WouldBlock) => return None,
+        }
+    }
+}
+
+/// #1119 item 2: how long a node that stops waits at first for the supervisor's lock, which a start or a resume holds while it launches
+/// an adapter (up to 30 s). Past it, what does not need the lock is written at once.
+pub const LOCK_WAIT: Duration = Duration::from_secs(1);
+
+/// #1119 item 2: until when, from the start of a stop, the supervisor's lock is tried again after [`LOCK_WAIT`] (and what does not need
+/// it was written). The readers then still get at least `LOCK_WAIT + DRAIN_WAIT - LOCK_RETRY_UNTIL` (1 s), and the loop [`LOOP_WAIT`]:
+/// 4 s in all at most, under `agora node`'s 5 s stop deadline.
+pub const LOCK_RETRY_UNTIL: Duration = Duration::from_secs(2);
+
+/// ADR-0104 O2: how long a node that stops waits at most for its supervision loop's last round, after it let the held adapters go.
+pub const LOOP_WAIT: Duration = Duration::from_secs(1);
+
+/// ADR-0104 O2: how long a node that stops waits at most for the readers of the adapters the holder runs to hand over what they read.
+/// A read of a holder that does not answer waits up to the link's frame time (5 s); the stop does not. Lines the holder hands such a
+/// reader after the wait count as given there and are lost, as with a kill. Under `agora node`'s whole stop deadline
+/// (`crates/agora/src/main.rs`).
+pub const DRAIN_WAIT: Duration = Duration::from_secs(2);
+
+/// What an adapter's event changes in its conversation (and the mesh's view of it), as the supervision loop and a clean stop's drain
+/// (ADR-0104 O2) both record it. Approval requests, ends and restarts are the loop's own.
+pub(super) fn chat_event(
+    chat: &crate::chat::ChatBoard,
+    mesh: &crate::mesh_server::MeshServer,
+    e: &SupervisorEvent,
+    now: u64,
+) {
+    match e {
+        // What a chat agent says goes to its transcript (ADR-0038).
+        SupervisorEvent::Adapter {
+            agent,
+            event: AdapterEvent::Chat { item, cuts, .. },
+        } => {
+            // Other agents see the kind of this item in fixed words (`workspace_status`), never its text.
+            if let Some(word) = activity_word(item) {
+                mesh.set_activity(agent, word);
+            }
+            // ADR-0111: the supervisor kept the places only from an adapter that declared `chat.cuts`.
+            chat.push_item_cut(agent, item, cuts, now);
+        }
+        // #908: a queued prompt became the turn: its entry takes the time it went (the wall clock now, not the tick's, which is older
+        // than what this tick already said).
+        SupervisorEvent::PromptSending { agent, tag } => {
+            chat.sending(agent, *tag, crate::daemon::now_ms());
+        }
+        // ADR-0090: a queued prompt went out (or could not), or was lost with its adapter.
+        SupervisorEvent::PromptDequeued { agent, tag, sent } => {
+            if *sent {
+                chat.unqueue(agent, *tag, now);
+            } else {
+                chat.drop_queued(agent, &[*tag], now);
+            }
+            // ADR-0095: a dispatch prompt that could not be sent gives its task back.
+            if let Some(g) = mesh.dispatches().dequeued(agent, *tag, *sent) {
+                mesh.give_back(&g);
+            }
+        }
+        // ADR-0110 decision 6: a queued prompt whose adapter did not answer in time stays, marked as not confirmed. A dispatch prompt
+        // gives its task back as for one that was not sent (today's handling).
+        SupervisorEvent::PromptUnconfirmed {
+            agent,
+            tag,
+            kind,
+            waited_ms,
+        } => {
+            chat.unconfirmed(agent, *tag, kind, *waited_ms, now);
+            if let Some(g) = mesh.dispatches().dequeued(agent, *tag, false) {
+                mesh.give_back(&g);
+            }
+        }
+        SupervisorEvent::PromptsDropped { agent, tags } => {
+            chat.drop_queued(agent, tags, now);
+            for g in mesh.dispatches().dropped(agent, tags) {
+                mesh.give_back(&g);
+            }
+        }
+        SupervisorEvent::OutputDropped { agent, bytes } => {
+            chat.output_dropped(agent, *bytes, now);
+        }
+        // Review of #1103 (B1): a resumed session's replay of its conversation is shown only when this node holds none of it (its file
+        // was purged, never written, or the agent never spoke here).
+        SupervisorEvent::ReplayedChat { agent, items } => {
+            chat.replayed(agent, items, now);
+        }
+        // Review of #1103, round 3: the transcript writer holds the agent's newest words back only while it is in a turn; leaving one
+        // (or ending) closes them.
+        SupervisorEvent::StateChanged { agent, state, .. } => {
+            chat.set_working(agent, *state == agora_core::AgentState::Working);
+        }
+        SupervisorEvent::Exited { agent, .. } => {
+            chat.set_working(agent, false);
+        }
+        _ => {}
+    }
+}
+
+/// ADR-0095: pastes a held dispatch prompt into its terminal agent on a thread of its own (the paste pauses); false when it cannot start
+/// (no terminal, or the program turned bracketed paste off since the prompt was held, which is logged). A paste that fails on its
+/// thread gives the task back there.
+pub(super) fn deliver_held(
+    sup: &Mutex<Supervisor>,
+    mesh: &Arc<crate::mesh_server::MeshServer>,
+    h: &crate::task_dispatch::Held,
+) -> bool {
+    let control = {
+        let s = sup.lock().unwrap_or_else(|e| e.into_inner());
+        s.terminal(&h.given.agent)
+            .map(|t| (t.bracketed_paste(), t.input_handle().ok()))
+    };
+    let c = match control {
+        Some((true, Some(c))) => c,
+        Some((false, _)) => {
+            // Operational log, not UI text.
+            crate::log_line!(
+                "task dispatch: {} turned bracketed paste off; the held prompt for task {} is dropped and the task given back",
+                h.given.agent.as_str(),
+                h.given.task_id
+            );
+            return false;
+        }
+        _ => return false,
+    };
+    let (mesh, h) = (Arc::clone(mesh), h.clone());
+    std::thread::Builder::new()
+        .name("agora-dispatch-paste".into())
+        .spawn(move || {
+            if crate::task_dispatch::paste_prompt(&c, &h.prompt).is_err() {
+                mesh.give_back(&h.given);
+            }
+        })
+        .is_ok()
+}
+
+/// The node's agent kinds: the built-in manifests, then every `*.toml` in `dir` (a file there replaces the built-in kind of the same
+/// name or adds one; see `crate::manifests`), and each file that could not be read or parsed with the reason.
+/// The node reads them at start and again before it lists or starts agents, so a manifest added later is seen without a restart.
+pub fn load_manifests(dir: &Path) -> (Vec<crate::manifests::Loaded>, Vec<(PathBuf, String)>) {
+    let (loaded, problems) = crate::manifests::load(dir);
+    for (kind, file) in crate::manifests::shadowing(&loaded) {
+        crate::log_line!(
+            "manifests: {} replaces the built-in kind {kind}; newer built-in features of it (such as plan limits) are not used",
+            file.display()
+        );
+    }
+    (loaded, problems)
+}
+
+/// The state a ledger entry last knew (its `last_state` word), or `None` for one that is not a state worth showing again.
+pub(super) fn ledger_state(word: &str) -> Option<agora_core::AgentState> {
+    match word {
+        "working" => Some(agora_core::AgentState::Working),
+        "blocked" => Some(agora_core::AgentState::Blocked),
+        "idle" => Some(agora_core::AgentState::Idle),
+        "done" => Some(agora_core::AgentState::Done),
+        _ => None,
+    }
+}
+
+/// ADR-0079 decisions 4 and 9: attaches to the node's holder if one runs, and puts back every agent it kept running that the ledger
+/// says it holds (the same holder, by pid and start time). Whatever is not put back is **ended through the holder**, never left
+/// attached and unread: the attach made the holder stop reading each terminal and forget its buffer, and the node drops what it does
+/// not take, so a running agent left like that would block on a full terminal for good. That is an agent that ended while no node was
+/// there (released; its entry stays interrupted, offered for resume), one the ledger does not know or names another holder, one whose
+/// folder or project is gone, and one that could not be taken up. When one cannot be ended the holder is not used for new agents.
+/// An agent in a worktree the node made is taken up in the project the ledger recorded for it (T8b).
+/// Returns the agents taken up, each with the session id the ledger knew, for the events that say them up again.
+pub(super) fn take_up_held(
+    hub: &crate::holder::HolderHub,
+    sup: &mut Supervisor,
+    ledger: &crate::ledger::Ledger,
+    cfg: &NodeConfig,
+) -> Vec<(AgentId, Option<String>)> {
+    use crate::holder_link::AgentState as Held;
+    let Some((session, held, pipes)) = hub.attach_existing() else {
+        return Vec::new();
+    };
+    let mut taken_up = Vec::new();
+    let mut ended = Vec::new();
+    for h in held {
+        let id = h.info.info.agent.clone();
+        let running = matches!(h.info.info.state, Held::Running);
+        let entry = ledger.get(&id);
+        let theirs = entry
+            .as_ref()
+            .is_some_and(|e| (e.holder_pid, e.holder_started) == (session.pid, session.start));
+        let adoptable = entry.filter(|e| running && theirs && e.interrupted());
+        let Some(entry) = adoptable else {
+            ended.push(h);
+            continue;
+        };
+        let folder = PathBuf::from(&entry.folder);
+        let project = if entry.directory {
+            crate::directory::inspect(&entry.folder, &cfg.node_id, false)
+                .ok()
+                .map(|(_, p)| p)
+        } else {
+            // T8b: in a worktree the node made, the project the node recorded before the agent ran, never one computed again from a
+            // HEAD the agent (or another agent of the repository) can move; a running agent is not ended over a branch that moved.
+            entry
+                .recorded_project()
+                .filter(|_| folder.is_dir())
+                .or_else(|| git::discover_checkout(&folder).ok().map(|c| c.project))
+        };
+        let Some(project) = project else {
+            ended.push(h);
+            continue;
+        };
+        let restore = crate::supervisor::Restore {
+            id: AgentId::new(id.clone()),
+            kind: entry.kind.clone(),
+            project,
+            folder,
+            directory: entry.directory,
+            branch: entry.branch.clone(),
+            session: (!entry.session_id.is_empty()).then(|| entry.session_id.clone()),
+            carry_on: false,
+            private_config: (entry.directory && !entry.managed_worktree).then(|| {
+                cfg.worktree_root
+                    .join(".sessions")
+                    .join(format!("resume-{id}"))
+            }),
+        };
+        // A failed take-up consumes the terminal: the agent is ended by name below, like the others.
+        if sup
+            .adopt_held(
+                restore,
+                h,
+                &session,
+                held_since(entry.process_since_ms),
+                Instant::now(),
+            )
+            .is_err()
+        {
+            ended.push(crate::holder_link::Held {
+                info: crate::holder_link::TerminalInfo {
+                    info: crate::holder_link::AgentInfo {
+                        agent: id,
+                        pid: 0,
+                        state: Held::Running,
+                    },
+                    buffer_dropped: false,
+                    buffer: Vec::new(),
+                },
+                terminal: None,
+            });
+            continue;
+        }
+        sup.seed_reattached_state(&AgentId::new(id.clone()), ledger_state(&entry.last_state));
+        sup.set_kept_launch(
+            &AgentId::new(id.clone()),
+            &entry.launch_options,
+            entry.skips_permissions,
+            &entry.launch_settings,
+        );
+        if !entry.parent_agent_id.is_empty() {
+            sup.set_parent(
+                &AgentId::new(id.clone()),
+                &AgentId::new(entry.parent_agent_id.clone()),
+            );
+        }
+        ledger.reclaim(&id, (session.pid, session.start), now_ms());
+        let known = (!entry.session_id.is_empty()).then(|| entry.session_id.clone());
+        taken_up.push((AgentId::new(id), known));
+    }
+    let mut ended_pipes = Vec::new();
+    for p in pipes {
+        let id = p.info.agent.clone();
+        let running = matches!(p.info.state, Held::Running);
+        let entry = ledger.get(&id);
+        let theirs = entry
+            .as_ref()
+            .is_some_and(|e| (e.holder_pid, e.holder_started) == (session.pid, session.start));
+        let adoptable = entry.filter(|e| running && theirs && e.interrupted());
+        // A pipe agent this node does not take up is ended through the holder, like a terminal: an agent nobody reads is one nobody
+        // answers.
+        let gone = |id: &str| crate::holder_link::HeldPipe {
+            info: crate::holder_link::AgentInfo {
+                agent: id.to_string(),
+                pid: 0,
+                state: Held::Running,
+            },
+            dropped: 0,
+            eof: false,
+            seen: Vec::new(),
+            fresh: Vec::new(),
+        };
+        let Some(entry) = adoptable else {
+            ended_pipes.push(p);
+            continue;
+        };
+        let folder = PathBuf::from(&entry.folder);
+        let project = if entry.directory {
+            crate::directory::inspect(&entry.folder, &cfg.node_id, false)
+                .ok()
+                .map(|(_, p)| p)
+        } else {
+            // T8b: in a worktree the node made, the project the node recorded before the agent ran, never one computed again from a
+            // HEAD the agent (or another agent of the repository) can move; a running agent is not ended over a branch that moved.
+            entry
+                .recorded_project()
+                .filter(|_| folder.is_dir())
+                .or_else(|| git::discover_checkout(&folder).ok().map(|c| c.project))
+        };
+        let Some(project) = project else {
+            ended_pipes.push(p);
+            continue;
+        };
+        let restore = crate::supervisor::Restore {
+            id: AgentId::new(id.clone()),
+            kind: entry.kind.clone(),
+            project,
+            folder,
+            directory: entry.directory,
+            branch: entry.branch.clone(),
+            session: (!entry.session_id.is_empty()).then(|| entry.session_id.clone()),
+            carry_on: false,
+            private_config: None,
+        };
+        let kept = ledger.kept_session(&id);
+        let (options, config, commands) = kept_session_parts(&kept);
+        let reattach = crate::supervisor::Reattach {
+            session_id: entry.adapter_session.clone(),
+            capabilities: entry.adapter_capabilities.clone(),
+            state: ledger_state(&entry.last_state),
+            options,
+            config,
+            commands,
+        };
+        if sup
+            .adopt_held_pipe(restore, reattach, p, &session, Instant::now())
+            .is_err()
+        {
+            ended_pipes.push(gone(&id));
+            continue;
+        }
+        sup.set_kept_launch(
+            &AgentId::new(id.clone()),
+            &entry.launch_options,
+            entry.skips_permissions,
+            &entry.launch_settings,
+        );
+        if !entry.parent_agent_id.is_empty() {
+            sup.set_parent(
+                &AgentId::new(id.clone()),
+                &AgentId::new(entry.parent_agent_id.clone()),
+            );
+        }
+        ledger.reclaim(&id, (session.pid, session.start), now_ms());
+        let known = (!entry.session_id.is_empty()).then(|| entry.session_id.clone());
+        taken_up.push((AgentId::new(id), known));
+    }
+    if !crate::holder::HolderHub::end_unadopted_all(&session, ended, ended_pipes) {
+        hub.retire_session();
+    }
+    taken_up
+}
+
+/// #932: a kept session as the supervisor holds it (the reverse of what the node records for an adapter's reports). A config option's
+/// category the protocol names only as custom comes back as `_custom`, which is judged the same way.
+pub(super) fn kept_session_parts(
+    kept: &crate::ledger::KeptSession,
+) -> (
+    agora_adapters::host::SessionOptions,
+    Vec<agora_adapters::host::ConfigOption>,
+    Vec<agora_adapters::host::AdapterCommand>,
+) {
+    use agora_adapters::host::{AdapterCommand, ConfigOption, SessionOption, SessionOptions};
+    use v1::SessionConfigCategory as C;
+    let list = |l: &[v1::SessionOption]| -> Vec<SessionOption> {
+        l.iter()
+            .map(|o| SessionOption {
+                id: o.id.clone(),
+                name: o.name.clone(),
+                description: o.description.clone(),
+                skips_permissions: o.skips_permissions,
+            })
+            .collect()
+    };
+    let options = kept
+        .options
+        .as_ref()
+        .map(|o| SessionOptions {
+            modes: list(&o.modes),
+            models: list(&o.models),
+            current_mode: o.current_mode.clone(),
+            current_model: o.current_model.clone(),
+        })
+        .unwrap_or_default();
+    let config = kept
+        .config
+        .as_ref()
+        .map(|c| {
+            c.options
+                .iter()
+                .map(|o| ConfigOption {
+                    id: o.id.clone(),
+                    name: o.name.clone(),
+                    description: o.description.clone(),
+                    category: match C::try_from(o.category).unwrap_or(C::Unspecified) {
+                        C::Mode => "mode",
+                        C::Model => "model",
+                        C::ModelConfig => "model_config",
+                        C::ThoughtLevel => "thought_level",
+                        C::Custom => "_custom",
+                        C::Unspecified => "",
+                    }
+                    .to_string(),
+                    boolean: o.r#type == v1::SessionConfigType::Boolean as i32,
+                    current: o.current.clone(),
+                    choices: list(&o.choices),
+                    skips_permissions: o.skips_permissions,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let commands = kept
+        .commands
+        .as_ref()
+        .map(|c| {
+            c.commands
+                .iter()
+                .map(|c| AdapterCommand {
+                    name: c.name.clone(),
+                    description: c.description.clone(),
+                    input_hint: c.input_hint.clone(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    (options, config, commands)
+}
+
+/// #925: a time before an agent taken up from the holder started, as the earlier node recorded it (`Entry::process_since_ms`, 0: unknown).
+pub(super) fn held_since(ms: u64) -> Option<SystemTime> {
+    (ms != 0).then(|| UNIX_EPOCH + Duration::from_millis(ms))
+}
+
+/// `t` in ms since the epoch, rounded up: never earlier than `t`, so a bound stays a bound.
+pub(super) fn ms_after(t: SystemTime) -> u64 {
+    let d = t.duration_since(UNIX_EPOCH).unwrap_or_default();
+    u64::try_from(d.as_nanos().div_ceil(1_000_000)).unwrap_or(u64::MAX)
+}
+
+/// ADR-0060: writes the process of every agent whose pid is new to `recorded` into the ledger, and remembers it only once the ledger
+/// has taken it. Two things make a write not happen yet, and both are tried again on the next tick: the process cannot be read (it
+/// is just starting), and the ledger has no entry for the agent (the supervisor starts the process and releases its lock before the
+/// node records `AgentStarted`, which makes the entry: a tick between the two used to remember the pid as written, so the ledger
+/// never got it and a survivor of a crashed node was not recognised; seen on slow macOS runners).
+/// #925: `starts` holds, per agent, a time before its process was spawned (ms, rounded up): written with the process in one write, so a
+/// node that takes the agent up from the holder never finds a later time recorded as its start. An agent not in it is recorded with
+/// none (0).
+pub(super) fn record_new_processes(
+    ledger: &crate::ledger::Ledger,
+    recorded: &mut std::collections::HashMap<AgentId, u32>,
+    pids: &[(AgentId, u32)],
+    starts: &std::collections::HashMap<AgentId, u64>,
+    identity: impl Fn(u32) -> io::Result<agora_platform::ProcessIdentity>,
+    now_ms: u64,
+) {
+    for (agent, pid) in pids {
+        if recorded.get(agent) != Some(pid) {
+            // Still the scope's helper (it becomes the agent's program in place a moment later): read again on the next tick, never
+            // recorded under the helper's name, which would make the agent look gone after a node restart.
+            if let Ok(identity) = identity(*pid).map_err(|_| ()).and_then(|i| {
+                if agora_platform::is_scope_helper(&i.name) {
+                    Err(())
+                } else {
+                    Ok(i)
+                }
+            }) {
+                let since = starts.get(agent).copied().unwrap_or(0);
+                if ledger.set_process(agent.as_str(), Some(identity), since, now_ms) {
+                    recorded.insert(agent.clone(), *pid);
+                }
+            }
+        }
+    }
+    recorded.retain(|a, _| pids.iter().any(|(p, _)| p == a));
+}

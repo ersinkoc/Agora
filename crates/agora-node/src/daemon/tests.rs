@@ -1,0 +1,1549 @@
+use super::*;
+
+#[cfg(test)]
+#[allow(clippy::expect_used)] // expect is allowed in tests
+mod memory_tests {
+    use super::{agents_memory, memory_moved};
+
+    #[test]
+    fn memory_is_reported_again_only_when_it_moved_a_lot() {
+        assert!(!memory_moved(0, 0));
+        assert!(
+            memory_moved(0, 1 << 20),
+            "the first measurement after nothing"
+        );
+        let gib = 1u64 << 30;
+        assert!(!memory_moved(gib, gib + (gib / 5)), "20% up");
+        assert!(memory_moved(gib, gib + (gib / 3)), "33% up");
+        assert!(memory_moved(gib, gib / 2), "half down");
+        let big = 8 * gib;
+        assert!(memory_moved(big, big + (300 << 20)), "300 MiB on 8 GiB");
+        assert!(!memory_moved(big, big + (200 << 20)), "200 MiB on 8 GiB");
+    }
+
+    #[test]
+    fn an_agents_memory_counts_its_whole_process_tree() {
+        // A shell with a child below it, as an agent with the tools it started. On Windows a native one: Git for Windows' `sh`
+        // starts `sleep` through a helper that exits, so `sleep`'s parent is gone and no tree leads to it.
+        let mut shell = if std::env::consts::OS == "windows" {
+            std::process::Command::new("cmd")
+                .args(["/c", "ping -n 30 127.0.0.1 >nul"])
+                .spawn()
+        } else {
+            std::process::Command::new("sh")
+                .args(["-c", "sleep 30 & wait"])
+                .spawn()
+        }
+        .expect("spawn");
+        let pid = shell.id();
+        // The child shows up once the shell has started it, which takes a while on a busy machine (windows' fix).
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let tree = loop {
+            let tree = agora_platform::process_tree(pid).expect("tree");
+            if tree.len() >= 2 || std::time::Instant::now() > deadline {
+                break tree;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        };
+        let measured = agents_memory(&[pid]);
+        // Counted once, however often it is named. Measured again after it, since the child may still be growing (its `exec` of
+        // `sleep` lands between two samples on a busy machine: CI run 46261157676 saw 10 MB against 5 MB with no double count).
+        let again = agents_memory(&[pid, pid]);
+        let after = agents_memory(&[pid]).max(measured);
+        let own = agora_platform::process_stats(pid)
+            .map(|s| s.rss_bytes)
+            .expect("stats");
+        let _ = shell.kill();
+        let _ = shell.wait();
+        assert!(tree.len() >= 2, "the shell and its child: {tree:?}");
+        assert!(
+            measured > own,
+            "the child is counted too: {measured} vs {own}"
+        );
+        assert!(
+            again < after + after / 2,
+            "{again} vs {measured} and {after}"
+        );
+        assert_eq!(
+            agents_memory(&[u32::MAX - 1]),
+            0,
+            "a process that does not exist"
+        );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod announce_tests {
+    use super::*;
+
+    fn sink(name: &str) -> EventSink {
+        let dir =
+            std::env::temp_dir().join(format!("agora-announce-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        EventSink::open(&dir, "n1").unwrap()
+    }
+
+    /// ADR-0122: an agent that exits to be restarted keeps its shared servers' file and skills (the restart's arguments name them);
+    /// one that ends, gives up or is stopped loses them.
+    #[test]
+    fn an_agent_restarted_after_a_crash_keeps_what_it_was_given() {
+        let s = sink("shared-restart");
+        let dir = std::env::temp_dir().join(format!("agora-shared-restart-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let shared = Arc::new(crate::shared_items::SharedItems::open_with(
+            &dir,
+            "n1",
+            Box::new(|_, _, _, _| false),
+            crate::shared_items::SharePolicy::default(),
+        ));
+        s.set_shared(Arc::clone(&shared));
+        let skills = shared.skills_dir("a");
+        std::fs::create_dir_all(&skills).unwrap();
+        let exited = SupervisorEvent::Exited {
+            agent: AgentId::new("a"),
+            status: agora_platform::ExitStatus {
+                code: Some(1),
+                signal: None,
+            },
+        };
+        let restarting = SupervisorEvent::Restarting {
+            agent: AgentId::new("a"),
+            attempt: 1,
+            after: std::time::Duration::from_secs(1),
+        };
+        s.supervisor_events(&[exited.clone(), restarting], &[]);
+        assert!(skills.exists(), "kept for the restart");
+        s.supervisor_events(&[exited], &[]);
+        assert!(!skills.exists(), "gone when it ends");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0122 decision 7: a run the holder kept through a node restart is said up again with the shared items its start said (the
+    /// ledger kept them), although it is taken up before this node's shared items are open; once they are, they take the list back,
+    /// so a later announcement says it too. A new start says only what its own launch was given.
+    #[test]
+    fn a_taken_up_run_says_the_shared_items_it_was_started_with() {
+        let s = sink("shared-takeup");
+        let ledger = Arc::new(crate::ledger::Ledger::in_memory());
+        let item = |name: &str, hash: &str| v1::SharedItemRef {
+            name: name.into(),
+            item_hash: hash.into(),
+        };
+        ledger.observe(
+            &Body::AgentStarted(v1::AgentStarted {
+                agent_id: "held".into(),
+                kind: "probe".into(),
+                worktree_id: "/wt/held".into(),
+                shared_items: vec![
+                    item("docs", "h1"),
+                    item("bad name", "h2"),
+                    item("lint", "h3"),
+                ],
+                ..Default::default()
+            }),
+            1,
+        );
+        s.set_ledger(Arc::clone(&ledger));
+        let given = |b: &Body, id: &str| match b {
+            Body::AgentStarted(a) if a.agent_id == id => Some(
+                a.shared_items
+                    .iter()
+                    .map(|i| (i.name.clone(), i.item_hash.clone()))
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        };
+        let kept = vec![
+            ("docs".to_string(), "h1".to_string()),
+            ("lint".to_string(), "h3".to_string()),
+        ];
+        let mark = s.next_seq() - 1;
+        s.agent_taken_up(&view("held", true, true), None);
+        let said_now = said(&s, mark);
+        assert_eq!(
+            said_now.iter().find_map(|b| given(b, "held")),
+            Some(kept.clone())
+        );
+        assert_eq!(
+            ledger.get("held").unwrap().shared_items,
+            kept,
+            "the re-statement keeps it"
+        );
+
+        let dir = std::env::temp_dir().join(format!("agora-shared-takeup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let shared = Arc::new(crate::shared_items::SharedItems::open_with(
+            &dir,
+            "n1",
+            Box::new(|_, _, _, _| false),
+            crate::shared_items::SharePolicy::default(),
+        ));
+        shared.restore_given(
+            "held",
+            shared_refs(&ledger.get("held").unwrap().shared_items),
+        );
+        shared.restore_given("held", vec![item("other", "h9")]);
+        s.set_shared(Arc::clone(&shared));
+        let mark = s.next_seq() - 1;
+        s.announce_present(&[view("held", true, true)], &[], Announce::Present);
+        assert_eq!(
+            said(&s, mark).iter().find_map(|b| given(b, "held")),
+            Some(kept)
+        );
+
+        // A new start of an agent the ledger knows (a restart after a crash) says what its own launch was given: nothing here.
+        ledger.observe(
+            &Body::AgentStarted(v1::AgentStarted {
+                agent_id: "fresh".into(),
+                kind: "probe".into(),
+                worktree_id: "/wt/fresh".into(),
+                shared_items: vec![item("docs", "h1")],
+                ..Default::default()
+            }),
+            2,
+        );
+        let mark = s.next_seq() - 1;
+        launched(&s, "fresh", true);
+        assert_eq!(
+            said(&s, mark).iter().find_map(|b| given(b, "fresh")),
+            Some(Vec::new())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn view(id: &str, running: bool, terminal: bool) -> AgentView {
+        AgentView {
+            launch_settings: Vec::new(),
+            directory: false,
+            terminal: terminal && running,
+            level: agora_core::IntegrationLevel::L1Manifest,
+            id: AgentId::new(id),
+            kind: "probe".into(),
+            state: AgentState::Idle,
+            reported: false,
+            worktree: PathBuf::from(format!("/wt/{id}")),
+            branch: format!("agent/{id}"),
+            project: "p".into(),
+            running,
+            restarts: 0,
+            run_id: None,
+            parent: None,
+            launch_options: Vec::new(),
+            skips_permissions: false,
+            runs_inside: None,
+        }
+    }
+
+    fn said(s: &EventSink, mark: u64) -> Vec<Body> {
+        s.events_after(mark)
+            .into_iter()
+            .filter_map(|e| e.body)
+            .collect()
+    }
+
+    fn launched(s: &EventSink, id: &str, terminal: bool) {
+        s.agent_launched(
+            &AgentId::new(id),
+            "p",
+            "n1",
+            Path::new("/work/p"),
+            Path::new(&format!("/wt/{id}")),
+            &format!("agent/{id}"),
+            "probe",
+            terminal,
+        );
+    }
+
+    /// #1150 (review of #1216, N3): a request decided while an announcement runs (after it read what to say, before it records) is
+    /// never stated again after its `ApprovalResolved`, whatever kind it is; a request still waiting is stated. The announcer is the
+    /// one the node installs, paused where it has read the supervisor and the ledger.
+    #[test]
+    fn a_request_decided_during_an_announcement_is_not_restated_after_its_decision() {
+        use std::sync::mpsc;
+        let dir = std::env::temp_dir().join(format!("agora-announce-{}-race", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sink = Arc::new(EventSink::open(&dir.join("events"), "n1").unwrap());
+        let sup = Arc::new(Mutex::new(Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n1"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: crate::supervisor::NodeLimits::default(),
+        })));
+        let approvals = Arc::new(crate::approvals::NodeApprovals::new(
+            "n1",
+            Box::new(crate::approvals::DenyAll),
+        ));
+        let ledger = Arc::new(crate::ledger::Ledger::open(&dir, 1).unwrap());
+        let agent = AgentId::new("agent-1");
+        let decided = approvals
+            .request(&agent, "a-1", "shell.exec", "rm -rf build", now_ms())
+            .unwrap();
+        let waits = approvals
+            .request(&agent, "a-2", "file.write", "notes.md", now_ms())
+            .unwrap();
+        sink.approval_requested(&decided);
+        sink.approval_requested(&waits);
+        let (reached_tx, reached_rx) = mpsc::channel();
+        let (go_tx, go_rx) = mpsc::channel::<()>();
+        let go_rx = Mutex::new(go_rx);
+        sink.set_announcer(node_announcer(
+            "n1".into(),
+            sup,
+            Arc::clone(&approvals),
+            ledger,
+            Vec::new(),
+            Box::new(move || {
+                let _ = reached_tx.send(());
+                let _ = go_rx.lock().unwrap().recv();
+            }),
+        ));
+        let mark = sink.next_seq() - 1;
+        let announcing = {
+            let sink = Arc::clone(&sink);
+            std::thread::spawn(move || sink.announce())
+        };
+        reached_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the announcement reached its pause");
+        // A decision while the announcement is paused: its request leaves the queue, then its resolution is recorded.
+        assert!(approvals.take_pending(&decided.id));
+        sink.approval_resolved(&decided.id, true, "dev-1");
+        go_tx.send(()).unwrap();
+        announcing.join().unwrap();
+        let said = said(&sink, mark);
+        let resolved_at = said
+            .iter()
+            .position(|b| matches!(b, Body::ApprovalResolved(r) if r.approval_id == decided.id))
+            .expect("the decision is recorded");
+        let restated: Vec<usize> = said
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| matches!(b, Body::ApprovalRequested(r) if r.approval_id == decided.id))
+            .map(|(i, _)| i)
+            .collect();
+        assert!(
+            restated.iter().all(|i| *i < resolved_at),
+            "the decided request was stated again after its decision: {said:?}"
+        );
+        assert!(
+            said.iter()
+                .any(|b| matches!(b, Body::ApprovalRequested(r) if r.approval_id == waits.id)),
+            "the request still waiting is stated: {said:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An agent taken up from the holder, or said again by an announcement, is stated with where its state came from.
+    #[test]
+    fn a_restated_agent_says_where_its_state_came_from() {
+        let s = sink("reported");
+        let mut own = view("own", true, false);
+        own.reported = true;
+        let mut seen = view("seen", true, true);
+        seen.state = AgentState::Working;
+        let mark = s.next_seq() - 1;
+        s.agent_taken_up(&own, None);
+        s.announce_present(&[seen], &[], Announce::Present);
+        let states: Vec<(String, bool)> = said(&s, mark)
+            .into_iter()
+            .filter_map(|b| match b {
+                Body::AgentStateChanged(c) => Some((c.agent_id, c.reported)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(states, [("own".into(), true), ("seen".into(), false)]);
+    }
+
+    /// A stop that cancels a pending restart (the agent's process exited, and its exit and terminal's close were recorded) records
+    /// no second `AgentExited` or `TerminalClosed`; a stop of a running agent records both.
+    #[test]
+    fn a_stop_during_a_pending_restart_says_no_second_exit() {
+        let s = sink("stop-pending");
+        launched(&s, "crashed", true);
+        launched(&s, "running", true);
+        let views = [view("crashed", false, true), view("running", false, true)];
+        let mark = s.next_seq() - 1;
+        s.supervisor_events(
+            &[
+                SupervisorEvent::Exited {
+                    agent: AgentId::new("crashed"),
+                    status: agora_platform::ExitStatus {
+                        code: Some(1),
+                        signal: None,
+                    },
+                },
+                SupervisorEvent::Stopped {
+                    agent: AgentId::new("crashed"),
+                    already_ended: true,
+                },
+                SupervisorEvent::Stopped {
+                    agent: AgentId::new("running"),
+                    already_ended: false,
+                },
+            ],
+            &views,
+        );
+        let ends: Vec<String> = said(&s, mark)
+            .into_iter()
+            .filter_map(|b| match b {
+                Body::AgentExited(x) => Some(format!("exited {} {}", x.agent_id, x.exit_code)),
+                Body::TerminalClosed(t) => Some(format!("closed {}", t.terminal_id)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            ends,
+            [
+                "exited crashed 1".to_string(),
+                format!(
+                    "closed {}",
+                    crate::control::terminal_id_of(&AgentId::new("crashed"))
+                ),
+                format!("exited running {}", crate::ledger::STOPPED_ON_REQUEST),
+                format!(
+                    "closed {}",
+                    crate::control::terminal_id_of(&AgentId::new("running"))
+                ),
+            ]
+        );
+    }
+
+    /// ADR-0055 section 2: without `NodeOnline` every agent of this process is stated once. An ended one gets `AgentExited` with
+    /// the last exit code recorded for it (the stop convention `i32::MIN` when none was) and `TerminalClosed` if it had a terminal;
+    /// a running one is announced as before. With `NodeOnline` (ADR-0054) ended agents are not mentioned.
+    #[test]
+    fn ended_agents_are_stated_with_their_recorded_exit_and_terminal() {
+        let s = sink("ended");
+        launched(&s, "crashed", true);
+        launched(&s, "stopped", true);
+        launched(&s, "chat", false);
+        launched(&s, "kept", true);
+        let views = [
+            view("crashed", false, true),
+            view("stopped", false, true),
+            view("chat", false, false),
+            view("never", false, false),
+            view("kept", true, true),
+        ];
+        s.supervisor_events(
+            &[
+                SupervisorEvent::Exited {
+                    agent: AgentId::new("crashed"),
+                    status: agora_platform::ExitStatus {
+                        code: Some(3),
+                        signal: None,
+                    },
+                },
+                SupervisorEvent::Exited {
+                    agent: AgentId::new("chat"),
+                    status: agora_platform::ExitStatus {
+                        code: None,
+                        signal: Some(9),
+                    },
+                },
+                SupervisorEvent::Stopped {
+                    agent: AgentId::new("stopped"),
+                    already_ended: false,
+                },
+            ],
+            &views,
+        );
+        let mark = s.next_seq() - 1;
+        s.announce_present(&views, &[], Announce::Present);
+        let present = said(&s, mark);
+        let exits: Vec<(&str, i32)> = present
+            .iter()
+            .filter_map(|b| match b {
+                Body::AgentExited(x) => Some((x.agent_id.as_str(), x.exit_code)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            exits,
+            [
+                ("crashed", 3),
+                ("stopped", i32::MIN),
+                ("chat", -9),
+                ("never", i32::MIN)
+            ]
+        );
+        let closed: Vec<&str> = present
+            .iter()
+            .filter_map(|b| match b {
+                Body::TerminalClosed(t) => Some(t.terminal_id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            closed,
+            ["t-crashed", "t-stopped"],
+            "only those with a terminal"
+        );
+        let started: Vec<&str> = present
+            .iter()
+            .filter_map(|b| match b {
+                Body::AgentStarted(a) => Some(a.agent_id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(started, ["kept"]);
+        assert!(!present.iter().any(|b| matches!(b, Body::NodeOnline(_))));
+
+        let mark = s.next_seq() - 1;
+        s.announce_present(&views, &[], Announce::Restart);
+        assert!(!said(&s, mark)
+            .iter()
+            .any(|b| matches!(b, Body::AgentExited(_) | Body::TerminalClosed(_))));
+    }
+
+    /// ADR-0104 decision 2 (#930): `AgentStarted.same_process` is set where the node re-states a process it announced before under the
+    /// id (a take-up from the holder, an announcement of either kind) and never for a new start or a resume, whose counters start
+    /// again.
+    #[test]
+    fn only_a_restatement_of_the_same_process_says_so() {
+        let s = sink("same-process");
+        let starts = |mark: u64| -> Vec<(String, bool)> {
+            said(&s, mark)
+                .into_iter()
+                .filter_map(|b| match b {
+                    Body::AgentStarted(a) => Some((a.agent_id, a.same_process)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let views = [view("a", true, false), view("b", true, false)];
+        let mark = s.next_seq() - 1;
+        launched(&s, "a", false);
+        s.agent_started(&AgentId::new("b"), "p", "n1", "/wt/b", "probe");
+        s.supervisor_events(
+            &[
+                SupervisorEvent::Started {
+                    agent: AgentId::new("a"),
+                },
+                SupervisorEvent::Resumed {
+                    agent: AgentId::new("b"),
+                    native: true,
+                },
+            ],
+            &views,
+        );
+        assert!(
+            starts(mark).iter().all(|(_, same)| !same),
+            "{:?}",
+            starts(mark)
+        );
+
+        let mark = s.next_seq() - 1;
+        s.agent_taken_up(&views[0], None);
+        assert_eq!(starts(mark), [("a".to_string(), true)]);
+        for how in [Announce::Present, Announce::Restart] {
+            let mark = s.next_seq() - 1;
+            s.announce_present(&views, &[], how);
+            assert_eq!(
+                starts(mark),
+                [("a".to_string(), true), ("b".to_string(), true)]
+            );
+        }
+    }
+
+    /// #902: an adapter's agent the node gave up on is reported as exited without a `TerminalClosed` (it never had a terminal); a terminal
+    /// agent that just ended (its view no longer has a terminal open) still gets one.
+    #[test]
+    fn a_chat_agent_given_up_on_closes_no_terminal() {
+        let s = sink("gave-up-terminal");
+        let mut chat = view("chat", false, false);
+        chat.level = agora_core::IntegrationLevel::L3Adapter;
+        let views = [chat, view("term", false, true)];
+        let mark = s.next_seq() - 1;
+        let status = agora_platform::ExitStatus {
+            code: Some(137),
+            signal: None,
+        };
+        s.supervisor_events(
+            &[
+                SupervisorEvent::Exited {
+                    agent: AgentId::new("chat"),
+                    status,
+                },
+                SupervisorEvent::Exited {
+                    agent: AgentId::new("term"),
+                    status,
+                },
+            ],
+            &views,
+        );
+        let got: Vec<String> = said(&s, mark)
+            .iter()
+            .filter_map(|b| match b {
+                Body::AgentExited(x) => Some(format!("exited {} {}", x.agent_id, x.exit_code)),
+                Body::TerminalClosed(t) => Some(format!("closed {}", t.terminal_id)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(got, ["exited chat 137", "exited term 137", "closed t-term"]);
+    }
+
+    /// #902 (RM-13): the node's notices in a chat agent's conversation: a restart with its attempt, the give-up with the restarts and
+    /// the exit code only when it is known; nothing for a terminal agent or for another event.
+    #[test]
+    fn a_chat_agent_hears_of_its_restarts_and_of_the_give_up() {
+        let board = crate::chat::ChatBoard::new();
+        let mut chat = view("chat", false, false);
+        chat.level = agora_core::IntegrationLevel::L3Adapter;
+        chat.restarts = 5;
+        let mut acp = view("acp", false, false);
+        acp.level = agora_core::IntegrationLevel::L2Acp;
+        let views = [chat, acp, view("term", false, true)];
+        let id = |a: &str| AgentId::new(a);
+        for e in [
+            SupervisorEvent::Restarting {
+                agent: id("chat"),
+                attempt: 2,
+                after: std::time::Duration::from_secs(1),
+            },
+            SupervisorEvent::GaveUp {
+                agent: id("chat"),
+                exit_code: Some(3),
+            },
+            SupervisorEvent::GaveUp {
+                agent: id("acp"),
+                exit_code: None,
+            },
+            SupervisorEvent::Restarting {
+                agent: id("term"),
+                attempt: 1,
+                after: std::time::Duration::from_secs(1),
+            },
+            SupervisorEvent::GaveUp {
+                agent: id("term"),
+                exit_code: Some(1),
+            },
+            SupervisorEvent::Stopped {
+                agent: id("chat"),
+                already_ended: false,
+            },
+        ] {
+            restart_notice(&board, &e, &views, 7);
+        }
+        let notices = |a: &str| -> Vec<(String, Vec<(String, String)>)> {
+            board
+                .snapshot(&id(a))
+                .into_iter()
+                .map(|e| {
+                    let mut p: Vec<_> = e.params.into_iter().collect();
+                    p.sort();
+                    (e.code, p)
+                })
+                .collect()
+        };
+        let kv = |k: &str, v: &str| (k.to_string(), v.to_string());
+        assert_eq!(
+            notices("chat"),
+            [
+                ("adapter.restarting".to_string(), vec![kv("attempt", "2")]),
+                (
+                    "adapter.gave_up".to_string(),
+                    vec![kv("exit_code", "3"), kv("restarts", "5")]
+                ),
+            ]
+        );
+        assert_eq!(
+            notices("acp"),
+            [("adapter.gave_up".to_string(), vec![kv("restarts", "0")])]
+        );
+        assert!(notices("term").is_empty());
+    }
+
+    /// ADR-0055 section 2: the last 256 resolved approvals are said again, oldest first, so one answered inside the lost window
+    /// does not stay listed as waiting. Saying them again does not change what is kept.
+    #[test]
+    fn the_last_resolved_approvals_are_said_again_and_the_ring_is_bounded() {
+        let s = sink("resolved");
+        for i in 0..300 {
+            s.approval_resolved(&format!("ap-{i}"), i % 2 == 0, "dev");
+        }
+        let restated = |how| {
+            let mark = s.next_seq() - 1;
+            s.announce_present(&[], &[], how);
+            said(&s, mark)
+                .into_iter()
+                .filter_map(|b| match b {
+                    Body::ApprovalResolved(r) => Some(r),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let first = restated(Announce::Present);
+        assert_eq!(first.len(), RESOLVED_KEPT);
+        let ids: Vec<String> = first.iter().map(|r| r.approval_id.clone()).collect();
+        assert_eq!(
+            ids,
+            (44..300).map(|i| format!("ap-{i}")).collect::<Vec<_>>()
+        );
+        assert!(first.iter().all(|r| r.signer_device_id == "dev"
+            && r.approved == r.approval_id[3..].parse::<u32>().unwrap().is_multiple_of(2)));
+        assert_eq!(restated(Announce::Present), first, "the ring did not move");
+        assert!(restated(Announce::Restart).is_empty());
+    }
+
+    #[test]
+    fn the_nodes_own_binary_is_named_only_when_its_folder_is_not_on_path() {
+        // ADR-0069.
+        let dir = std::env::temp_dir().join(format!("agora-binpath-{}", std::process::id()));
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let exe = bin.join("agora");
+        std::fs::write(&exe, b"").unwrap();
+        let other = dir.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        let path = |dirs: &[&Path]| std::env::join_paths(dirs).unwrap();
+        let off = |p: Option<&std::ffi::OsStr>, cwd: Option<&Path>| super::off_path(&exe, p, cwd);
+        assert_eq!(off(Some(&path(&[&other])), None), Some(exe.clone()));
+        assert_eq!(off(None, None), Some(exe.clone()));
+        assert_eq!(off(Some(&path(&[&other, &bin])), None), None);
+        // The same folder spelled another way (`bin/.`) is still on PATH.
+        assert_eq!(off(Some(&path(&[&bin.join(".")])), None), None);
+        // An empty entry is the current folder (`PATH=:/usr/bin`, the node started from its own folder; review of #598).
+        let empty_first = std::env::join_paths([Path::new(""), other.as_path()]).unwrap();
+        assert_eq!(off(Some(&empty_first), Some(&bin)), None);
+        assert_eq!(off(Some(&empty_first), Some(&other)), Some(exe.clone()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_nodes_private_paths_are_its_whole_home_or_what_is_known_to_be_its() {
+        let cfg = |data: &str, worktrees: &str| NodeConfig {
+            resume_all: false,
+            node_id: "n".into(),
+            socket: PathBuf::from("/h/node.sock"),
+            data_dir: PathBuf::from(data),
+            worktree_root: PathBuf::from(worktrees),
+            manifests_dir: PathBuf::from("/h/manifests"),
+            projects: vec![],
+            limits: NodeLimits::default(),
+        };
+        // Made absolute as the node makes them (on Windows `/h` is `D:\h`).
+        let a = |p: &str| std::path::absolute(p).unwrap();
+        // The usual layout: the whole home (its worktrees are opened again per agent by the profile).
+        let p = node_private_paths(&cfg("/h/data", "/h/worktrees"));
+        assert_eq!(p, [a("/h")]);
+        // Worktrees elsewhere, data beside the control socket (second review of #477, 3): still the whole home.
+        let p = node_private_paths(&cfg("/h/data", "/w"));
+        assert_eq!(p, [a("/h")]);
+        // The user's home is never taken for the node's (third review of #477): `--data ~/x --socket ~/y`.
+        if let Some(u) = crate::usage_files::home_dir() {
+            let mut c = cfg("/x", "/w");
+            c.data_dir = u.join("x");
+            c.socket = u.join("y");
+            let p = node_private_paths(&c);
+            assert!(!p.contains(&u), "{p:?}");
+            assert!(p.contains(&u.join("x")), "{p:?}");
+        }
+        // Nor one that holds a project the node serves.
+        let mut c = cfg("/h/data", "/h/worktrees");
+        c.projects = vec!["/h/repo".into()];
+        assert!(!node_private_paths(&c).contains(&a("/h")));
+        // A relative home is made absolute (second review of #477, 4), not dropped.
+        let rel = node_private_paths(&cfg("h/data", "h/worktrees"));
+        assert_eq!(
+            rel[0],
+            std::env::current_dir().unwrap().join("h"),
+            "{rel:?}"
+        );
+        // Data and worktrees elsewhere: only what is known to be the node's.
+        let odd = node_private_paths(&cfg("/srv/agora-data", "/w"));
+        for want in ["/srv/agora-data", "/h/node.sock", "/h/m", "/h/manifests"] {
+            assert!(odd.contains(&a(want)), "{want}: {odd:?}");
+        }
+        assert!(!odd.iter().any(|x| x.starts_with(a("/w"))), "{odd:?}");
+    }
+
+    #[test]
+    fn a_policy_file_that_is_not_understood_forbids_skipping_permissions() {
+        use crate::launch_options::SkipPermissions as S;
+        let dir = std::env::temp_dir().join(format!("policy-skip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("policy");
+        let read = |text: &str| {
+            std::fs::write(&file, text).unwrap();
+            let p = read_policy(&file);
+            (p.skip_permissions, p.problems)
+        };
+        // No file: the maintainer's default.
+        assert_eq!(read_policy(&dir.join("absent")).skip_permissions, S::Allow);
+        // #1133: the registry line; anything but `on` or `off` switches the registry's kinds off and is a problem.
+        let reg = |text: &str| {
+            let f = dir.join("registry-policy");
+            std::fs::write(&f, text).unwrap();
+            read_policy(&f)
+        };
+        assert!(!read_policy(&dir.join("absent")).registry.off);
+        // ADR-0112: `mesh.fleet` is on unless the line says exactly `true`; a typo turns it off, like `mesh.remote`.
+        assert!(read_policy(&dir.join("absent")).mesh_fleet);
+        assert!(reg("mesh.fleet = true\n").mesh_fleet);
+        assert!(!reg("mesh.fleet = false\n").mesh_fleet);
+        // ADR-0131: `mesh.take_next` is off unless the line says exactly `true`.
+        assert!(!read_policy(&dir.join("absent")).take_next);
+        assert!(reg("mesh.take_next = true\n").take_next);
+        assert!(!reg("mesh.take_next = ture\n").take_next);
+        let fleet_typo = reg("mesh.fleet = flase\n");
+        assert!(!fleet_typo.mesh_fleet && fleet_typo.problems.is_empty());
+        assert!(reg("agents.registry = off\n").registry.off);
+        // ADR-0118 step 4: a hooks file of an agent not taken up is swept; another file is left alone.
+        let hooks = dir.join("hooks-sweep");
+        std::fs::create_dir_all(&hooks).unwrap();
+        for f in ["agent-1.json", "agent-2.json", "notes.txt"] {
+            std::fs::write(hooks.join(f), "{}").unwrap();
+        }
+        sweep_hooks_files(&hooks, &["agent-2"]);
+        assert!(!hooks.join("agent-1.json").exists());
+        assert!(hooks.join("agent-2.json").exists() && hooks.join("notes.txt").exists());
+        // ADR-0133 decision 4: only https origins, normalised; anything else adds nothing and is a problem.
+        let urls = reg("share.secret_urls = https://MCP.example.com/mcp, \"https://b.example:8443\", http://c.example\n");
+        assert_eq!(
+            urls.share
+                .secret_urls
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["https://b.example:8443", "https://mcp.example.com"]
+        );
+        assert_eq!(urls.problems.len(), 1);
+        assert!(read_policy(&dir.join("absent"))
+            .share
+            .secret_urls
+            .is_empty());
+        // ADR-0118: on by default; `off` and a typo switch it off.
+        assert!(read_policy(&dir.join("absent")).self_report);
+        assert!(!reg("agents.self_report = off\n").self_report);
+        assert!(!reg("agents.self_report = of\n").self_report);
+        assert!(reg("agents.self_report = on\n").self_report);
+        assert!(!reg("agents.registry = on\n").registry.off);
+        let typo = reg("agents.registry = of\n");
+        assert!(typo.registry.off && !typo.problems.is_empty());
+        let deny = reg("agents.registry.deny = registry-gemini, registry-goose\n").registry;
+        assert!(!deny.off);
+        assert_eq!(deny.deny.len(), 2);
+        // #1133 review F4: quotes are taken off, a second line adds to the first, and a name that is no registry kind is a problem.
+        let quoted = reg("agents.registry.deny = \"registry-gemini\"\nagents.registry.deny = 'registry-goose'\nagents.registry = \"off\"\n");
+        assert!(quoted.problems.is_empty(), "{:?}", quoted.problems);
+        assert!(quoted.registry.off);
+        assert_eq!(
+            quoted
+                .registry
+                .deny
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["registry-gemini", "registry-goose"]
+        );
+        let unknown = reg("agents.registry.deny = registry-gemni\n");
+        assert_eq!(unknown.problems.len(), 1, "{:?}", unknown.problems);
+        assert!(unknown.registry.deny.contains("registry-gemni"));
+        assert_eq!(read("mesh.remote = true\n"), (S::Allow, vec![]));
+        assert_eq!(read("skip_permissions = \"forbid\"\n").0, S::Forbid);
+        assert_eq!(
+            read("skip_permissions = \"confined_only\"\n").0,
+            S::ConfinedOnly
+        );
+        assert_eq!(read("skip_permissions = \"allow\"\n").0, S::Allow);
+        // A typo'd key, a line without `=`: forbid, and said.
+        assert_eq!(
+            read("skip_permission = forbid\n"),
+            (S::Forbid, vec!["skip_permission".to_string()])
+        );
+        assert_eq!(read("skip_permissions allow\n").0, S::Forbid);
+        assert_eq!(
+            read("skip_permissions = allow\nsandbx = worktree\n").0,
+            S::Forbid
+        );
+        // An existing file that cannot be read (here: a folder): forbid.
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir_all(&file).unwrap();
+        let p = read_policy(&file);
+        assert_eq!(
+            (p.skip_permissions, p.problems),
+            (S::Forbid, vec!["unreadable".to_string()])
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0089 decision 7: the transcripts folder is among the paths the node protects for every confined agent (a confined agent
+    /// that tries to read one is in `tests/sandboxed_agent.rs`).
+    #[test]
+    fn the_transcripts_folder_is_among_the_paths_confinement_protects() {
+        // Built from the (absolute) temporary folder, so the same on every OS: a data folder in the node's own home, and one elsewhere.
+        let tmp = std::env::temp_dir().join(format!("agora-test-private-{}", std::process::id()));
+        let home = tmp.join("agora-home");
+        for data in [home.join("data"), tmp.join("elsewhere").join("data")] {
+            let cfg = NodeConfig {
+                resume_all: false,
+                node_id: "n".into(),
+                socket: home.join("run").join("n.sock"),
+                data_dir: data.clone(),
+                worktree_root: home.join("worktrees"),
+                manifests_dir: home.join("manifests"),
+                projects: vec![],
+                limits: crate::supervisor::NodeLimits::default(),
+            };
+            // `node_private_paths` makes every path absolute, so compare the same way.
+            let transcripts =
+                std::path::absolute(data.join(crate::transcript::TRANSCRIPTS_DIR)).unwrap();
+            assert!(
+                node_private_paths(&cfg)
+                    .iter()
+                    .any(|p| transcripts.starts_with(p)),
+                "{}",
+                data.display()
+            );
+        }
+    }
+
+    /// ADR-0089 decision 2: the history bounds come from the policy, never past their caps; a value that is not a number keeps the
+    /// default and is a line the node did not understand.
+    #[test]
+    fn read_policy_bounds_the_chat_history() {
+        let dir =
+            std::env::temp_dir().join(format!("agora-test-history-policy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("policy");
+        assert_eq!(
+            read_policy(&file).history,
+            crate::transcript::Limits::default()
+        );
+        std::fs::write(
+            &file,
+            "chat.history_max_bytes = 1048576
+chat.history_days = 7
+",
+        )
+        .unwrap();
+        let p = read_policy(&file);
+        assert_eq!((p.history.max_bytes, p.history.days), (1 << 20, 7));
+        assert!(p.problems.is_empty());
+        std::fs::write(
+            &file,
+            "chat.history_max_bytes = 99999999999
+chat.history_days = 365
+",
+        )
+        .unwrap();
+        let p = read_policy(&file);
+        assert_eq!(
+            (p.history.max_bytes, p.history.days),
+            (
+                crate::transcript::DEFAULT_MAX_BYTES,
+                crate::transcript::DEFAULT_DAYS
+            )
+        );
+        std::fs::write(
+            &file,
+            "chat.history_days = a week
+",
+        )
+        .unwrap();
+        let p = read_policy(&file);
+        assert_eq!(p.history.days, crate::transcript::DEFAULT_DAYS);
+        assert_eq!(p.problems.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0088 decision 3: the owner names privileged preview ports and ports never forwarded; an entry not understood adds nothing
+    /// and is a line not understood.
+    #[test]
+    fn read_policy_reads_the_preview_ports() {
+        let dir =
+            std::env::temp_dir().join(format!("agora-test-preview-policy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("policy");
+        assert_eq!(read_policy(&file).preview_ports, Default::default());
+        std::fs::write(
+            &file,
+            "preview.privileged_ports = 80, 443\npreview.denied_ports = \"5432, 9000-9100\"\n",
+        )
+        .unwrap();
+        let p = read_policy(&file);
+        assert_eq!(
+            p.preview_ports
+                .privileged
+                .iter()
+                .copied()
+                .collect::<Vec<_>>(),
+            [80, 443]
+        );
+        assert_eq!(p.preview_ports.denied, [(5432, 5432), (9000, 9100)]);
+        assert!(p.problems.is_empty(), "{:?}", p.problems);
+        // 8080 is not privileged, 0 is no port, a range must run upwards, and words are no ports: each adds nothing.
+        std::fs::write(
+            &file,
+            "preview.privileged_ports = 8080, 0, http, '443'\npreview.denied_ports = 9100-9000, 70000, 22\n",
+        )
+        .unwrap();
+        let p = read_policy(&file);
+        // What is not understood adds nothing to the privileged ports (the rest still count) and denies every port.
+        assert_eq!(
+            p.preview_ports
+                .privileged
+                .iter()
+                .copied()
+                .collect::<Vec<_>>(),
+            [443]
+        );
+        assert_eq!(p.preview_ports.denied, [(22, 22)]);
+        assert!(p.preview_ports.deny_all);
+        assert_eq!(p.problems.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_policy_handles_overlapping_device_projects_key_without_panicking() {
+        let dir =
+            std::env::temp_dir().join(format!("agora-test-device-projects-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("policy");
+        std::fs::write(
+            &file,
+            "device.projects = p1\ndevice..projects = p2\ndevice.dev1.projects = p1, p2\n",
+        )
+        .unwrap();
+        let p = read_policy(&file);
+        assert_eq!(p.problems, vec!["device.projects".to_string()]);
+        assert_eq!(
+            p.skip_permissions,
+            crate::launch_options::SkipPermissions::Forbid
+        );
+        assert!(!p.device_projects.contains_key(""));
+        assert!(p
+            .device_projects
+            .get("dev1")
+            .is_some_and(|s| s.contains("p1") && s.contains("p2") && s.len() == 2));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0047 decision 1: `sandbox.project.<id>` and `sandbox.kind.<kind>` set a level for one project or kind (quoted or not, an
+    /// unknown value the strictest), which only raises the default; a line that names neither well is a problem whose level then
+    /// holds for every agent.
+    #[test]
+    fn sandbox_lines_per_project_and_kind_only_raise_and_a_bad_one_holds_for_all() {
+        use crate::sandbox::Level;
+        let dir =
+            std::env::temp_dir().join(format!("agora-test-sandbox-lines-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("policy");
+        std::fs::write(
+            &file,
+            "sandbox.kind.claude-code = worktree\nsandbox.project.github.com/Acme/App#0123456789abcdef0123456789abcdef01234567 = \"worktree-offline\"\nsandbox.kind.codex = off\n",
+        )
+        .unwrap();
+        let p = read_policy(&file);
+        assert!(p.problems.is_empty(), "{:?}", p.problems);
+        assert_eq!(p.sandbox.level_for("other", "claude-code"), Level::Worktree);
+        assert_eq!(p.sandbox.level_for("other", "codex"), Level::Off);
+        assert_eq!(
+            p.sandbox.level_for(
+                "github.com/acme/app#0123456789abcdef0123456789abcdef01234567",
+                "codex"
+            ),
+            Level::WorktreeOffline
+        );
+        assert!(p.sandbox.any_confined());
+        // Over `sandbox = worktree`, an `off` line lowers nothing; a typo in a value is the strictest.
+        std::fs::write(
+            &file,
+            "sandbox = worktree\nsandbox.kind.codex = off\nsandbox.kind.gemini = of\n",
+        )
+        .unwrap();
+        let p = read_policy(&file);
+        assert_eq!(p.sandbox.level_for("x", "codex"), Level::Worktree);
+        assert_eq!(p.sandbox.level_for("x", "gemini"), Level::WorktreeOffline);
+        // A line that names no project or a kind name with other characters: a problem, and its level holds for every agent.
+        for bad in [
+            "sandbox.project. = worktree",
+            "sandbox.kind.Claude Code = worktree",
+        ] {
+            std::fs::write(&file, format!("{bad}\n")).unwrap();
+            let p = read_policy(&file);
+            assert_eq!(p.problems.len(), 1, "{bad}");
+            assert_eq!(p.sandbox.level_for("x", "codex"), Level::Worktree, "{bad}");
+            assert_eq!(
+                p.skip_permissions,
+                crate::launch_options::SkipPermissions::Forbid
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod process_record_tests {
+    use super::record_new_processes;
+    use agora_core::AgentId;
+    use agora_protocol::v1::{self, event::Body};
+    use std::collections::HashMap;
+
+    fn identity(pid: u32) -> std::io::Result<agora_platform::ProcessIdentity> {
+        Ok(agora_platform::ProcessIdentity {
+            pid,
+            group: pid,
+            started: 1_700_000_000_000_000,
+            boot: String::new(),
+            name: "fake".into(),
+        })
+    }
+
+    /// An agent in a scope of its own is, for a moment, still the scope's helper (`systemd-run`, which then runs the agent's program in
+    /// place). Its identity is not recorded under the helper's name (the agent would look gone after a node restart): the next tick
+    /// records the program's.
+    #[test]
+    fn the_scope_helper_is_never_recorded_as_the_agents_process() {
+        if !agora_platform::is_scope_helper("systemd-run") {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-procrec-scope-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ledger = crate::ledger::Ledger::open(&dir, 1).unwrap();
+        ledger.observe(
+            &Body::AgentStarted(v1::AgentStarted {
+                agent_id: "agent-1".into(),
+                kind: "fake".into(),
+                ..Default::default()
+            }),
+            1,
+        );
+        let agent = AgentId::new("agent-1");
+        let pids = vec![(agent.clone(), 4242)];
+        let mut recorded = HashMap::new();
+        let helper = |pid| {
+            identity(pid).map(|mut i| {
+                i.name = "systemd-run".into();
+                i
+            })
+        };
+        record_new_processes(&ledger, &mut recorded, &pids, &HashMap::new(), helper, 2);
+        assert!(recorded.is_empty() && ledger.get("agent-1").unwrap().process().is_none());
+        record_new_processes(&ledger, &mut recorded, &pids, &HashMap::new(), identity, 3);
+        assert_eq!(
+            ledger.get("agent-1").unwrap().process().unwrap().name,
+            "fake"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The supervisor starts a process before the node records `AgentStarted` (which makes the ledger entry). A tick in between must
+    /// not remember the pid as written: the next tick has to write it once the entry exists.
+    #[test]
+    fn a_tick_before_the_agent_is_in_the_ledger_is_tried_again() {
+        let dir = std::env::temp_dir().join(format!("agora-procrec-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ledger = crate::ledger::Ledger::open(&dir, 1).unwrap();
+        let agent = AgentId::new("agent-1");
+        let pids = vec![(agent.clone(), 4242)];
+        let mut recorded = HashMap::new();
+
+        record_new_processes(&ledger, &mut recorded, &pids, &HashMap::new(), identity, 2);
+        assert!(ledger.get("agent-1").is_none());
+        assert!(
+            recorded.is_empty(),
+            "a pid the ledger did not take was remembered"
+        );
+
+        ledger.observe(
+            &Body::AgentStarted(v1::AgentStarted {
+                agent_id: "agent-1".into(),
+                project_id: "p".into(),
+                node_id: "n".into(),
+                worktree_id: "w".into(),
+                kind: "fake".into(),
+                level: 2,
+                ..Default::default()
+            }),
+            3,
+        );
+        record_new_processes(&ledger, &mut recorded, &pids, &HashMap::new(), identity, 4);
+        assert_eq!(ledger.get("agent-1").unwrap().process().unwrap().pid, 4242);
+        assert_eq!(recorded.get(&agent), Some(&4242));
+
+        // Written once: a later tick with the same pid reads nothing again.
+        record_new_processes(
+            &ledger,
+            &mut recorded,
+            &pids,
+            &HashMap::new(),
+            |_| panic!("read again"),
+            5,
+        );
+        // An agent that is gone is forgotten, so a new process of it is written.
+        record_new_processes(&ledger, &mut recorded, &[], &HashMap::new(), identity, 6);
+        assert!(recorded.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #925: the time before a process was spawned is written with the process, in one ledger write, so a node that ends right after it
+    /// leaves the bound for the node that takes the agent up from the holder, never a later time. A process whose start the node does
+    /// not know is recorded with none, not with the time it was seen; the next node's take-up does not change it.
+    #[test]
+    fn a_processs_start_bound_is_written_with_the_process_and_outlives_the_node() {
+        use super::{held_since, ms_after};
+        use std::time::{Duration, UNIX_EPOCH};
+        let dir = std::env::temp_dir().join(format!("agora-procsince-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let started = UNIX_EPOCH + Duration::from_nanos(1_700_000_000_123_400_001);
+        assert_eq!(ms_after(started), 1_700_000_000_124);
+        assert!(held_since(ms_after(started)).unwrap() >= started);
+        assert_eq!(held_since(0), None);
+        let (known, unknown) = (AgentId::new("agent-1"), AgentId::new("agent-2"));
+        let pids = vec![(known.clone(), 4242), (unknown.clone(), 4343)];
+        let starts: HashMap<AgentId, u64> = [(known.clone(), ms_after(started))].into();
+        {
+            let ledger = crate::ledger::Ledger::open(&dir, 1).unwrap();
+            for id in ["agent-1", "agent-2"] {
+                ledger.observe(
+                    &Body::AgentStarted(v1::AgentStarted {
+                        agent_id: id.into(),
+                        kind: "fake".into(),
+                        level: 2,
+                        ..Default::default()
+                    }),
+                    3,
+                );
+            }
+            let mut recorded = HashMap::new();
+            record_new_processes(
+                &ledger,
+                &mut recorded,
+                &pids,
+                &starts,
+                identity,
+                1_700_000_000_500,
+            );
+            // The node ends here, right after the one write.
+        }
+        let ledger = crate::ledger::Ledger::open(&dir, 1).unwrap();
+        let since = |id: &str| ledger.get(id).unwrap().process_since_ms;
+        assert_eq!(since("agent-1"), 1_700_000_000_124);
+        assert_eq!(
+            since("agent-2"),
+            0,
+            "a time the process was only seen at was kept as its start"
+        );
+        // The next node takes the same processes up: what was recorded stays.
+        let mut recorded = HashMap::new();
+        record_new_processes(
+            &ledger,
+            &mut recorded,
+            &pids,
+            &HashMap::new(),
+            identity,
+            1_700_000_009_000,
+        );
+        assert_eq!((since("agent-1"), since("agent-2")), (1_700_000_000_124, 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A process that cannot be read yet (it is just starting) is tried again too.
+    #[test]
+    fn a_process_that_cannot_be_read_yet_is_tried_again() {
+        let dir = std::env::temp_dir().join(format!("agora-procrec2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ledger = crate::ledger::Ledger::open(&dir, 1).unwrap();
+        let pids = vec![(AgentId::new("agent-1"), 7)];
+        let mut recorded = HashMap::new();
+        record_new_processes(
+            &ledger,
+            &mut recorded,
+            &pids,
+            &HashMap::new(),
+            |_| Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
+            2,
+        );
+        assert!(recorded.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// F870: an announcement re-states agents from a copy of the supervisor's list taken before the tick recorded their end or their
+    /// restart. That stale copy must not change the ledger: a finished agent is not brought back (offered, and by policy resumed with a
+    /// "carry on" message, after the node restarts), and a restarted one is not ended (its survivor recognised after a crash).
+    #[test]
+    fn a_stale_announcement_does_not_change_the_ledger() {
+        use super::{Announce, EventSink};
+        use crate::supervisor::{AgentView, SupervisorEvent};
+        use agora_core::AgentState;
+        let view = |running: bool, state: AgentState| AgentView {
+            launch_settings: Vec::new(),
+            directory: false,
+            terminal: true,
+            level: agora_core::IntegrationLevel::L1Manifest,
+            id: AgentId::new("agent-1"),
+            kind: "fake".into(),
+            state,
+            reported: false,
+            worktree: std::path::PathBuf::from("/wt/agent-1"),
+            branch: "main".into(),
+            project: "p".into(),
+            running,
+            restarts: 0,
+            run_id: None,
+            parent: None,
+            launch_options: Vec::new(),
+            skips_permissions: false,
+            runs_inside: None,
+        };
+        let exited = |code| SupervisorEvent::Exited {
+            agent: AgentId::new("agent-1"),
+            status: agora_platform::ExitStatus {
+                code: Some(code),
+                signal: None,
+            },
+        };
+        let started = SupervisorEvent::Started {
+            agent: AgentId::new("agent-1"),
+        };
+        for restarted in [false, true] {
+            let dir = std::env::temp_dir().join(format!(
+                "agora-procrec-stale-{restarted}-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let ledger = std::sync::Arc::new(crate::ledger::Ledger::open(&dir, 1).unwrap());
+            let sink = EventSink::open(&dir.join("events"), "n1").unwrap();
+            sink.set_ledger(std::sync::Arc::clone(&ledger));
+            let up = [view(true, AgentState::Working)];
+            sink.supervisor_events(std::slice::from_ref(&started), &up);
+            // The tick writes each new process the way it does in the node (#696).
+            let mut recorded = HashMap::new();
+            let pid = |p: u32| [(AgentId::new("agent-1"), p)];
+            record_new_processes(
+                &ledger,
+                &mut recorded,
+                &pid(4242),
+                &HashMap::new(),
+                identity,
+                2,
+            );
+            let copy = if restarted {
+                // Crashed, restart pending: copied now; the tick then restarts it with a new process.
+                let down = [view(false, AgentState::Unknown)];
+                sink.supervisor_events(&[exited(1)], &down);
+                record_new_processes(
+                    &ledger,
+                    &mut recorded,
+                    &pid(5151),
+                    &HashMap::new(),
+                    identity,
+                    3,
+                );
+                sink.supervisor_events(std::slice::from_ref(&started), &up);
+                down.to_vec()
+            } else {
+                // Copied while it runs; the tick then records that it finished.
+                let done = SupervisorEvent::StateChanged {
+                    agent: AgentId::new("agent-1"),
+                    state: AgentState::Done,
+                    reported: false,
+                };
+                sink.supervisor_events(&[exited(0), done], &[view(false, AgentState::Done)]);
+                up.to_vec()
+            };
+            sink.announce_present(&copy, &[], Announce::Present);
+            ledger.flush().unwrap();
+            drop((sink, ledger));
+            let e = crate::ledger::Ledger::open(&dir, 10)
+                .unwrap()
+                .get("agent-1")
+                .unwrap();
+            if restarted {
+                assert_eq!(e.process().map(|p| p.pid), Some(5151));
+                assert!(
+                    e.interrupted(),
+                    "a restarted agent was ended by a stale copy"
+                );
+            } else {
+                assert!(
+                    !e.interrupted(),
+                    "a finished agent was brought back by a stale copy"
+                );
+                assert_eq!(e.last_state, "done");
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+/// #1147 (audit of #1157): the agent's own words an event carries reach the hub with the node's secret values replaced.
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod event_redaction_tests {
+    use super::EventSink;
+    use agora_protocol::v1::{self, event::Body};
+    use std::sync::Arc;
+
+    #[test]
+    fn the_agents_words_in_an_event_hold_no_piece_of_a_secret() {
+        let value = "SK-EVENT-0123456789-ABCDEFGHIJ";
+        let dir = std::env::temp_dir().join(format!("agora-ev-redact-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::credentials::SecretStore::in_data(&dir)
+            .set("T", &crate::credentials::Secret::new(value).unwrap())
+            .unwrap();
+        let store = Arc::new(crate::transcript::Store::new(
+            &dir,
+            crate::transcript::Limits::default(),
+            Some(crate::credentials::SecretStore::in_data(&dir)),
+        ));
+        let sink = EventSink::open(&dir.join("events"), "n1").unwrap();
+        sink.set_secrets(store);
+        let opt = |s: &str| v1::SessionOption {
+            id: "plan".into(),
+            name: format!("name {s}"),
+            description: format!("{s} more"),
+            skips_permissions: false,
+        };
+        // Whole, and cut at a text's end (the first 12 bytes of the value only).
+        for s in [value, &value[..12]] {
+            sink.record_bodies(vec![
+                Body::MessagePosted(v1::MessagePosted {
+                    message_id: "m1".into(),
+                    from_agent_id: "a".into(),
+                    to: "b".into(),
+                    body: format!("use {s}"),
+                }),
+                Body::TaskChanged(v1::TaskChanged {
+                    task_id: "t1".into(),
+                    title: format!("{s} title"),
+                    ..Default::default()
+                }),
+                Body::HandoffCreated(v1::HandoffCreated {
+                    summary: format!("x {s}"),
+                    refs: vec![format!("src/{s}")],
+                    ..Default::default()
+                }),
+                Body::AgentSessionOptions(v1::AgentSessionOptions {
+                    agent_id: "a".into(),
+                    modes: vec![opt(s)],
+                    models: vec![opt(s)],
+                    current_mode: "plan".into(),
+                    current_model: "plan".into(),
+                }),
+                Body::AgentSessionConfig(v1::AgentSessionConfig {
+                    agent_id: "a".into(),
+                    options: vec![v1::SessionConfigOption {
+                        id: "o".into(),
+                        name: format!("name {s}"),
+                        description: format!("{s} d"),
+                        choices: vec![opt(s)],
+                        ..Default::default()
+                    }],
+                }),
+                Body::AgentCommands(v1::AgentCommands {
+                    agent_id: "a".into(),
+                    commands: vec![v1::AgentCommand {
+                        name: "c".into(),
+                        description: format!("does {s}"),
+                        input_hint: format!("{s} hint"),
+                    }],
+                }),
+            ]);
+        }
+        let events = sink.events_after(0);
+        assert!(events.len() >= 12);
+        // Only the bodies carry the agent's words: the envelope's time and sequence are digits that can hold a piece of the
+        // value by chance (`at_ms` ending in 2345 failed this test once).
+        let bodies: Vec<_> = events.iter().map(|e| &e.body).collect();
+        let text = format!("{bodies:?}");
+        for i in 0..=value.len() - 4 {
+            assert!(
+                !text.contains(&value[i..i + 4]),
+                "{:?} in {text}",
+                &value[i..i + 4]
+            );
+        }
+        // Ids are answered back: kept as they are.
+        assert!(text.contains("\"plan\""));
+        drop(sink);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn f341_reported_clears_session_on_agent_started() {
+        let mut r = super::Reported::default();
+        r.note(&Body::AgentSessionReported(v1::AgentSessionReported {
+            agent_id: "a1".into(),
+            session_id: "sess-old".into(),
+        }));
+        r.note(&Body::AgentExited(v1::AgentExited {
+            agent_id: "a1".into(),
+            exit_code: 0,
+        }));
+        r.note(&Body::TerminalOpened(v1::TerminalOpened {
+            terminal_id: "t1".into(),
+            agent_id: "a1".into(),
+            ..Default::default()
+        }));
+        assert_eq!(r.sessions.get("a1").map(String::as_str), Some("sess-old"));
+        assert!(super::Reported::keeps(&Body::AgentStarted(
+            v1::AgentStarted {
+                agent_id: "a1".into(),
+                ..Default::default()
+            }
+        )));
+        r.note(&Body::AgentStarted(v1::AgentStarted {
+            agent_id: "a1".into(),
+            ..Default::default()
+        }));
+        assert!(
+            !r.sessions.contains_key("a1"),
+            "stale session kept after AgentStarted"
+        );
+        assert!(
+            !r.exits.contains_key("a1"),
+            "stale exit kept after AgentStarted"
+        );
+        assert!(
+            !r.terminals.contains("a1"),
+            "stale terminal kept after AgentStarted"
+        );
+    }
+
+    #[test]
+    fn f342_reported_clears_workspace_on_worktree_removed() {
+        let mut r = super::Reported::default();
+        r.note(&Body::WorkspaceRegistered(v1::WorkspaceRegistered {
+            workspace_id: "directory:/tmp/p1".into(),
+            node_id: "n1".into(),
+            path: "/tmp/p1".into(),
+            project_id: "p1".into(),
+            ..Default::default()
+        }));
+        r.note(&Body::AgentWorkspaceBound(v1::AgentWorkspaceBound {
+            agent_id: "a1".into(),
+            workspace_id: "directory:/tmp/p1".into(),
+        }));
+        // As the clean-up says it: the folder's path, not the workspace id.
+        assert!(super::Reported::keeps(&Body::WorktreeRemoved(
+            v1::WorktreeRemoved {
+                worktree_id: "/tmp/p1".into(),
+            }
+        )));
+        r.note(&Body::WorktreeRemoved(v1::WorktreeRemoved {
+            worktree_id: "/tmp/p1".into(),
+        }));
+        assert!(
+            !r.workspaces.contains_key("directory:/tmp/p1"),
+            "removed workspace still in Reported::workspaces"
+        );
+        assert!(
+            !r.bound.contains_key("a1"),
+            "removed workspace still in Reported::bound"
+        );
+    }
+}

@@ -1,0 +1,1278 @@
+//! Running the node: start, the control loop, commands from clients, and shutdown.
+
+use super::*;
+
+impl Node {
+    pub fn start(cfg: &NodeConfig) -> Result<Self, NodeError> {
+        Self::start_with_event_cap(cfg, EVENT_BUFFER_BYTES)
+    }
+
+    /// Like [`start`](Self::start) with an explicit size cap for the event buffer, in bytes (tests use a small one to lose events
+    /// the way a long offline burst does).
+    pub fn start_with_event_cap(cfg: &NodeConfig, max_bytes: u64) -> Result<Self, NodeError> {
+        Self::start_inner(cfg, max_bytes, None)
+    }
+
+    /// [`start`](Self::start) with a terminal holder (ADR-0079): agents are started through it, and the ones it kept running while no
+    /// node was there are taken up again. `None` is [`start`](Self::start) (and what a node on a system without the holder does).
+    pub fn start_with_holder(
+        cfg: &NodeConfig,
+        holder: Option<crate::holder::HolderSetup>,
+    ) -> Result<Self, NodeError> {
+        Self::start_inner(cfg, EVENT_BUFFER_BYTES, holder)
+    }
+
+    /// Audit F347: an approval's answer to an adapter (a refusal) runs on a thread of its own, so the supervisor's ticker never waits
+    /// on an adapter. Refusals are rare, so one thread each. Off the ticker, the answer may reach the adapter after a later call to the
+    /// same agent: adapter calls are not ordered per agent here.
+    pub(super) fn spawn_approval_resolution(
+        thread_name: &'static str,
+        context: &'static str,
+        agent: agora_core::AgentId,
+        call: Result<crate::supervisor::AdapterCall, crate::supervisor::SupervisorError>,
+    ) {
+        match call {
+            Ok(c) => {
+                if let Err(e) =
+                    std::thread::Builder::new()
+                        .name(thread_name.into())
+                        .spawn(move || {
+                            if let Err(e) = c.run() {
+                                crate::supervisor::log_call_failure(context, &agent, &e);
+                            }
+                        })
+                {
+                    crate::log_line!("daemon: {thread_name}: spawn failed: {e}");
+                }
+            }
+            Err(e) => crate::supervisor::log_call_failure(context, &agent, &e),
+        }
+    }
+
+    pub(super) fn start_inner(
+        cfg: &NodeConfig,
+        max_bytes: u64,
+        holder: Option<crate::holder::HolderSetup>,
+    ) -> Result<Self, NodeError> {
+        private_node_dir(&cfg.data_dir)?;
+        // F2040: this node owns its data folder before it reads or writes anything in it (the ledger, the event log, the mesh's files)
+        // or brings an agent back: a second node on the same home fails here, never after it acted for the running one.
+        let home_lock = own_data_dir(&cfg.data_dir)?;
+        std::fs::create_dir_all(&cfg.worktree_root)?;
+        let events = Arc::new(EventSink::open_with_cap(
+            &cfg.data_dir.join("events"),
+            &cfg.node_id,
+            max_bytes,
+        )?);
+        // ADR-0060: what this node knows of its agents across its own restarts; learns from every event recorded from here on.
+        let ledger = Arc::new(crate::ledger::Ledger::open(&cfg.data_dir, now_ms())?);
+        // Shutdown safety: an agent's end seen once a stop request reached this process (an OS shutdown signals the agents too) is not an end.
+        // Only a process that catches stop requests (`agora node`) ever has one.
+        ledger.stops_when(agora_platform::stop_requested);
+        events.set_ledger(Arc::clone(&ledger));
+        // ADR-0089, #1147: the store of chat transcripts, and the node's secret values it reads, which every event that carries the
+        // agent's own words has replaced (from the first event recorded, the agents taken up included).
+        let policy = read_policy(&cfg.data_dir.join(POLICY_FILE));
+        let transcripts = Arc::new(
+            crate::transcript::Store::new(
+                &cfg.data_dir,
+                policy.history,
+                Some(crate::credentials::SecretStore::in_data(&cfg.data_dir)),
+            )
+            .with_env_secrets(policy.credentials.values().flatten().map(String::as_str)),
+        );
+        events.set_secrets(Arc::clone(&transcripts));
+
+        // Short path on purpose: Unix socket paths are limited to about 100 bytes.
+        let mesh_dir = cfg
+            .socket
+            .parent()
+            .map_or_else(|| PathBuf::from("m"), |p| p.join("m"));
+        private_node_dir(&mesh_dir)?;
+        let mesh = Arc::new(crate::mesh_server::MeshServer::new(
+            &mesh_dir,
+            agora_mesh::broker::Limits::default(),
+        )?);
+        mesh.set_remote_allowed(policy.mesh_remote);
+        mesh.set_fleet_allowed(policy.mesh_fleet);
+        mesh.set_take_next_allowed(policy.take_next);
+        // ADR-0109: the durable inbox opens first, so the reservation below starts above every restored record's number.
+        if let Err(e) = mesh.open_handoffs(&cfg.data_dir) {
+            crate::log_line!("mesh: durable handoffs unavailable: {e}");
+        }
+        if let Err(error) = mesh.open_acceptance_notices(&cfg.data_dir) {
+            crate::log_line!("mesh: durable task acceptance notices unavailable: {error}");
+        }
+        // ADR-0039: before agents are taken up, so each gets back the shared-board leases the last run renewed for it.
+        if let Err(e) = mesh.open_lease_renewals(&cfg.data_dir) {
+            crate::log_line!("mesh: lease renewals are not kept across a restart: {e}");
+        }
+        // #965: ids never start over below what an agent kept across this restart still holds (its `inbox` cursor). A failed
+        // reservation does not stop the node: its agents run on, and messages are refused until the mesh's ticker reserves.
+        mesh.reserve_ids(&cfg.data_dir);
+
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new(cfg.node_id.clone()),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: cfg.limits,
+        });
+        let mut sandbox = read_policy(&cfg.data_dir.join(POLICY_FILE)).sandbox;
+        let any_confined = sandbox.any_confined();
+        let settings = sandbox.settings_mut();
+        settings.protect = node_private_paths(cfg);
+        settings.data_dir = Some(cfg.data_dir.clone());
+        // #1146: what a user may link to in the node's home (its installed agents, its worktrees); the rest is refused through a link.
+        settings.link_ok = vec![
+            agora_adapters::agent_install::agents_dir(&agora_adapters::package::agora_home()),
+            std::path::absolute(&cfg.worktree_root).unwrap_or_else(|_| cfg.worktree_root.clone()),
+        ];
+        // ADR-0082: where a confined agent could otherwise connect to the control socket (Linux), the socket needs a token the agent's
+        // profile must not reach. Made here, written when the socket is bound: whenever any agent may be confined (by default, or by
+        // a project's or kind's line, ADR-0047 decision 1), since one confined agent beside unconfined ones still must not reach it.
+        let control_token = if agora_platform::CONTROL_TOKEN_REQUIRED && any_confined {
+            let file = std::path::absolute(crate::control_token::token_path(&cfg.socket))
+                .unwrap_or_else(|_| crate::control_token::token_path(&cfg.socket));
+            settings.control_token = Some(file.clone());
+            Some((crate::control_token::ControlToken::generate()?, file))
+        } else {
+            None
+        };
+        sup.set_sandbox(sandbox);
+        // #1150: registry kinds that start through a package runner (`npx`, `uvx`) start it in an empty folder of their own here, not
+        // in the project, whose package-manager configuration it would otherwise read.
+        sup.set_runner_root(cfg.data_dir.join(crate::runner_folders::ROOT_NAME));
+        sup.set_hooks_root(cfg.data_dir.join("hooks"));
+        events.set_hooks_dir(cfg.data_dir.join("hooks"));
+        // ADR-0064: the worktrees this node makes are recorded, capped and cleaned up after their agents.
+        let workspaces = Arc::new(crate::workspaces::Workspaces::open(
+            &cfg.data_dir,
+            &cfg.worktree_root,
+        )?);
+        workspaces.set_settings(read_policy(&cfg.data_dir.join(POLICY_FILE)).workspaces);
+        sup.set_workspaces(Arc::clone(&workspaces));
+        // ADR-0084: the secrets this node holds, and which kind may receive which (the node's own policy; the hub cannot set it).
+        sup.set_credentials(crate::credentials::Credentials::new(
+            crate::credentials::SecretStore::in_data(&cfg.data_dir),
+            read_policy(&cfg.data_dir.join(POLICY_FILE)).credentials,
+        ));
+        sup.reserve_ids(ledger.next_id());
+        let owner = read_policy(&cfg.data_dir.join(POLICY_FILE));
+        sup.set_skip_permissions(owner.skip_permissions);
+        sup.set_self_report(owner.self_report);
+        sup.set_registry_policy(read_policy(&cfg.data_dir.join(POLICY_FILE)).registry);
+        let (found, manifest_problems) = load_manifests(&cfg.manifests_dir);
+        for l in found {
+            sup.register_loaded(l);
+        }
+
+        let mut projects = Vec::new();
+        for p in &cfg.projects {
+            let info = git::discover_checkout(p).map_err(|_| NodeError::Project(p.clone()))?;
+            let name = info.root.file_name().map_or_else(
+                || "project".to_string(),
+                |n| n.to_string_lossy().into_owned(),
+            );
+            projects.push(ProjectEntry {
+                id: info.project.to_string(),
+                name,
+                root: info.root,
+            });
+        }
+
+        // Every agent that launches joins the mesh and, if its manifest has `[mcp]`, is handed its own endpoint. Set before the holder's
+        // agents are taken up: each joins the mesh again at the same path through this hook, so its running bridge reconnects (#906).
+        // ADR-0133: the shared items are made further down; each run an agent starts as binds its launches from then on.
+        let shared_runs: Arc<std::sync::OnceLock<Arc<crate::shared_items::SharedItems>>> =
+            Arc::new(std::sync::OnceLock::new());
+        {
+            let for_abort = Arc::clone(&mesh);
+            let for_runs = Arc::clone(&mesh);
+            let mesh = Arc::clone(&mesh);
+            let shared_runs = Arc::clone(&shared_runs);
+            sup.set_run_hook(Box::new(move |id, project, run| {
+                // Called under the supervisor's lock; binding a run takes only the shared items' own lock.
+                if let (Some(shared), Some(run)) = (shared_runs.get(), run) {
+                    shared.bind_run(id.as_str(), run);
+                }
+                for_runs.bind_handoff_run(id, project, run)
+            }));
+            sup.set_launch_hook(Box::new(move |l| {
+                let socket = mesh
+                    .register_confined(
+                        agora_mesh::broker::AgentInfo {
+                            id: l.id.clone(),
+                            kind: l.kind.clone(),
+                            node: l.node.clone(),
+                            project: l.project.clone(),
+                            label: l.id.as_str().to_string(),
+                            worktree: l.worktree.to_string_lossy().into_owned(),
+                            state: "idle".into(),
+                        },
+                        l.identity.as_deref(),
+                    )
+                    // #1093: the agent still starts, outside the mesh; the node's log says so (operational log, not UI text).
+                    .inspect_err(|e| {
+                        crate::log_line!(
+                            "mesh: {} could not get its endpoint and runs outside the mesh: {e}",
+                            l.id.as_str()
+                        );
+                    })
+                    .ok()?;
+                let command = std::env::current_exe()
+                    .inspect_err(|e| {
+                        crate::log_line!(
+                            "mesh: {} gets no endpoint (this program's path is unknown): {e}",
+                            l.id.as_str()
+                        );
+                    })
+                    .ok()?;
+                Some(agora_adapters::inject::Endpoint { command, socket })
+            }));
+            sup.set_abort_hook(Box::new(move |id| for_abort.unregister(id)));
+        }
+
+        // ADR-0079: agents the holder kept running while no node was there are this node's again, before anything is called
+        // interrupted. A holder that cannot be had changes nothing: every agent runs in the node.
+        let mut taken_up = Vec::new();
+        if let Some(setup) = holder {
+            let hub = Arc::new(crate::holder::HolderHub::new(setup));
+            taken_up = take_up_held(&hub, &mut sup, &ledger, cfg);
+            sup.set_holder(hub);
+        }
+        // #932: only an agent just taken up has a session to show again; every other kept session is an earlier process's (also when
+        // there is no holder to attach to).
+        {
+            let keep: Vec<&str> = taken_up.iter().map(|(id, _)| id.as_str()).collect();
+            ledger.forget_kept_except(&keep);
+            // ADR-0118 step 4: a hooks file left by a node that ended without its agents' ends (a crash, a kill) goes now; the agents
+            // taken up keep theirs (they were started naming it).
+            sweep_hooks_files(&cfg.data_dir.join("hooks"), &keep);
+        }
+        // ADR-0039: every agent the holder kept has joined the mesh again and got its renewed leases back; the rest are not taken up.
+        mesh.forget_unadopted_lease_renewals();
+        let views = sup.list();
+        let kept: Vec<_> = taken_up
+            .iter()
+            .filter_map(|(id, session)| {
+                views
+                    .iter()
+                    .find(|v| v.id == *id && v.running)
+                    .map(|v| (id, session, v))
+            })
+            .collect();
+        events.node_online_with_runs(&cfg.node_id, kept.iter().map(|(_, _, v)| *v));
+        for p in &projects {
+            events.checkout_discovered(&cfg.node_id, &p.id, &p.root);
+        }
+        // `NodeOnline` tells the hub that whatever this node ran before is gone; the agents taken up from the holder are not, so each is
+        // said up again after it, as an announcement does (#907).
+        for (id, session, v) in kept {
+            events.agent_taken_up(v, session.as_ref());
+            // #932: its modes, settings and commands as the supervisor holds them, judged again as a report is, so what the
+            // window shows matches `skips_permissions_now`.
+            events.supervisor_events(&sup.session_events(id), &views);
+            // ADR-0101: the kept process still holds its always answers; the hub cleared them on the `AgentStarted` above.
+            for a in ledger.kept_session(id.as_str()).always {
+                events.restate(Body::AgentAlwaysAllowed(a));
+            }
+        }
+        // ADR-0060: what was running when the node last stopped, offered again (Resume, or Start again in the same folder).
+        for e in ledger.interrupted() {
+            events.agent_interrupted(&e, sup.offers_resume(&e));
+        }
+        let known_checkouts: Vec<(String, PathBuf)> = projects
+            .iter()
+            .map(|p| (p.id.clone(), p.root.clone()))
+            .collect();
+
+        // Only devices the owner listed in `<data>/trusted-devices` (`agora node trust`) can answer an approval; with
+        // none listed every request waits and expires as denied.
+        let (verifier, _skipped) = crate::approvals::P256Verifier::load(
+            &cfg.data_dir.join(crate::approvals::TRUSTED_DEVICES_FILE),
+        );
+        let approvals = Arc::new(crate::approvals::NodeApprovals::new(
+            &cfg.node_id,
+            Box::new(verifier),
+        ));
+        approvals.follow_trust_file(&cfg.data_dir.join(crate::approvals::TRUSTED_DEVICES_FILE));
+        let devices = Arc::new(crate::device_trust::DeviceTrust::new(
+            &cfg.node_id,
+            &cfg.data_dir.join(crate::approvals::TRUSTED_DEVICES_FILE),
+        ));
+        approvals.set_device_trust(Arc::clone(&devices));
+        let policy_now = read_policy(&cfg.data_dir.join(POLICY_FILE));
+        let signed = policy_now.effective_signed_commands();
+        devices.set_policy_limits(policy_now.device_projects.clone());
+        let limits = Arc::new(crate::limits::DeviceLimits::new(policy_now.device_projects));
+        // ADR-0061: a device endorsed by a limited device is limited the same way (kept in the trusted-devices file).
+        limits.follow_trust_file(&cfg.data_dir.join(crate::approvals::TRUSTED_DEVICES_FILE));
+        approvals.set_limits(Arc::clone(&limits));
+        let grants = Arc::new(
+            crate::grants::Grants::new(&cfg.node_id, Arc::clone(&approvals), signed)
+                .with_limits(Arc::clone(&limits))
+                .with_directory_nonce_file(cfg.data_dir.join("directory-nonces.json")),
+        );
+
+        let supervisor = Arc::new(Mutex::new(sup));
+        {
+            // #1133: a registry kind started through a package runner is started from the hub only by a signed launch.
+            let sup = Arc::clone(&supervisor);
+            grants.set_signed_start_check(Box::new(move |kind| {
+                sup.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .start_needs_signature(kind)
+            }));
+        }
+        {
+            let sup = Arc::clone(&supervisor);
+            let sup2 = Arc::clone(&sup);
+            grants.set_project_resolver(Box::new(move |agent| {
+                let s = sup.lock().unwrap_or_else(|e| e.into_inner());
+                s.list()
+                    .into_iter()
+                    .find(|v| v.id.as_str() == agent)
+                    .map(|v| v.project)
+            }));
+            limits.set_project_resolver(Box::new(move |agent| {
+                let s = sup2.lock().unwrap_or_else(|e| e.into_inner());
+                s.list()
+                    .into_iter()
+                    .find(|v| v.id.as_str() == agent)
+                    .map(|v| v.project)
+            }));
+        }
+        {
+            // ADR-0049/0053: where a directory action of a device limited to some projects lands, by the node's own records only: the
+            // folders launches confirmed (the same file the launch writes), the registered checkouts, and the ledger for a resume.
+            let bindings = cfg.worktree_root.join(crate::directory::BINDINGS_FILE);
+            let known: Vec<(String, String, PathBuf)> = projects
+                .iter()
+                .map(|p| (p.id.clone(), p.name.clone(), p.root.clone()))
+                .collect();
+            let ledger = Arc::clone(&ledger);
+            grants.set_place_resolver(Box::new(move |place| match place {
+                crate::grants::Place::Folder(path) => {
+                    crate::directory::known_project(&bindings, &known, path)
+                }
+                crate::grants::Place::Agent(agent) => ledger.get(agent).map(|e| e.project_id),
+            }));
+        }
+        // What this node says when the hub's record of it cannot be continued (ADR-0054, ADR-0055): see `node_announcer`.
+        events.set_announcer(node_announcer(
+            cfg.node_id.clone(),
+            Arc::clone(&supervisor),
+            Arc::clone(&approvals),
+            Arc::clone(&ledger),
+            known_checkouts,
+            Box::new(|| {}),
+        ));
+        // ADR-0089, ADR-0104 C1: the chat history of structured agents on this node's disk; the agents taken up from the holder get
+        // theirs back before anything they wrote meanwhile is read (that happens in the supervision tick, which starts below).
+        let chat = Arc::new(crate::chat::ChatBoard::saving(transcripts));
+        for (id, _) in &taken_up {
+            chat.seed_from_disk(id, now_ms());
+        }
+        let git_wake = Arc::new(AtomicBool::new(false));
+        // The node's stop flag: its threads end on it, and its control commands and helper starts are refused once it is set (ADR-0104
+        // O2).
+        let stop = Arc::new(AtomicBool::new(false));
+        // ADR-0057: agents may ask to start helpers; every start needs a decision a trusted device signed.
+        let spawner = Arc::new(
+            crate::spawn::Spawner::new(
+                &cfg.node_id,
+                &cfg.worktree_root,
+                Arc::clone(&supervisor),
+                Arc::clone(&approvals),
+                Some(Arc::clone(&events)),
+                Arc::clone(&chat),
+            )
+            .with_git_wake(Arc::clone(&git_wake))
+            .with_stopping(Arc::clone(&stop)),
+        );
+        // ADR-0119: starts other machines ask for, as the owner's policy allows.
+        spawner.set_remote_helpers(policy.remote_helpers && policy.mesh_remote);
+        // ADR-0122: shared items, verified here with this node's own trust before any is used.
+        let shared = Arc::new(crate::shared_items::SharedItems::open(
+            &cfg.data_dir,
+            &cfg.node_id,
+            Arc::clone(&approvals),
+            policy.share.clone(),
+        ));
+        {
+            // ADR-0133 decision 2: the holder's agents were taken up above; a binding kept on disk comes back only for the same run
+            // (the supervisor's list is read and let go before the shared items' lock is taken).
+            let running: Vec<(String, [u8; 16], String, String)> = supervisor
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .list()
+                .into_iter()
+                .filter(|v| v.running)
+                .filter_map(|v| Some((v.id.as_str().to_string(), v.run_id?, v.project, v.kind)))
+                .collect();
+            shared.recover(&running);
+            // ADR-0122 decision 7: a run the holder kept was given what its start said (the ledger kept it), so the announcements
+            // from now on say it too.
+            for (id, ..) in &running {
+                if taken_up.iter().any(|(t, _)| t.as_str() == id) {
+                    if let Some(e) = ledger.get(id) {
+                        shared.restore_given(id, shared_refs(&e.shared_items));
+                    }
+                }
+            }
+            let _ = shared_runs.set(Arc::clone(&shared));
+        }
+        {
+            // ADR-0122 step 3b: each launch gets the shared MCP servers in its scope, judged again and with this node's own secrets.
+            let for_hook = Arc::clone(&shared);
+            // Weak: the supervisor keeps this hook, and a strong mesh here would keep the mesh (and every agent's socket) alive
+            // after the node is dropped.
+            let mesh_for_hook = Arc::downgrade(&mesh);
+            supervisor
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                // Called under the supervisor's lock; it takes the approvals' trust lock under it (re-judging), and nothing in
+                // approvals ever calls back into the supervisor, so the order holds.
+                .set_shared_hook(Box::new(move |id, project, kind, servers, skills| {
+                    let agent = id.as_str();
+                    // What an earlier launch was given never stays: this launch says its own.
+                    for_hook.forget_given(agent);
+                    let servers = if servers {
+                        let socket = mesh_for_hook.upgrade()?.socket_path(id);
+                        for_hook.servers_for(agent, project, kind, &socket)
+                    } else {
+                        Vec::new()
+                    };
+                    let skills = match skills {
+                        Some(layout) => for_hook.skills_for(agent, project, kind, layout),
+                        None => Vec::new(),
+                    };
+                    Some(crate::supervisor::SharedGiven {
+                        servers_file: for_hook.agent_file(agent),
+                        servers,
+                        skills_dir: for_hook.skills_dir(agent),
+                        skills,
+                    })
+                }));
+            // ADR-0133 decision 2: a restart of an agent taken up from the holder is pointed at the servers' file and skills kept for
+            // it, whose launch ids `recover` brought back, instead of being given new ones.
+            let for_kept = Arc::clone(&shared);
+            supervisor
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .set_kept_shared_hook(Box::new(move |id| {
+                    (
+                        for_kept.kept_servers_file(id.as_str()),
+                        for_kept.skills_dir(id.as_str()),
+                    )
+                }));
+            // ADR-0122: a restart after a crash reuses the first launch's arguments; what was revoked since is taken out first.
+            let for_restart = Arc::clone(&shared);
+            supervisor
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .set_restart_shared_hook(Box::new(move |id, project, kind| {
+                    for_restart.prune_for_restart(id.as_str(), project, kind);
+                }));
+            events.set_shared(Arc::clone(&shared));
+            // ADR-0133 decision 4: the bridge reaches the network from the agent's own process, so not for an agent kept off it.
+            shared.set_sandboxes(policy.sandbox.clone());
+            // A start that fails after the launch hook ran also drops what it was given: its servers' file, its skills, its launch ids.
+            let for_abort = Arc::clone(&mesh);
+            let shared_abort = Arc::clone(&shared);
+            supervisor
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .set_abort_hook(Box::new(move |id| {
+                    for_abort.unregister(id);
+                    shared_abort.agent_ended(id.as_str());
+                }));
+            // ADR-0088: an agent's `preview_suggest` becomes `PreviewSuggested`, bounded per agent.
+            let say = Arc::clone(&events);
+            mesh.set_preview_suggest(Arc::new(crate::preview::Suggestions::new(Box::new(
+                move |agent, port, note| {
+                    say.preview_suggested(agent, port, note);
+                },
+            ))));
+            // ADR-0122 Amendment A: a shared server that names a secret gets it from this node's store, through its launcher.
+            let store = crate::credentials::SecretStore::in_data(&cfg.data_dir);
+            shared.set_secrets(Box::new(move |name| {
+                store.get(name).map(|s| s.expose().to_string())
+            }));
+            mesh.set_shared_launch(Arc::clone(&shared) as Arc<dyn crate::mesh_server::SharedLaunch>);
+        }
+        mesh.set_helpers(Arc::clone(&spawner) as Arc<dyn crate::mesh_server::Helpers>);
+        mesh.set_take_next_gate(Arc::new(RunGate {
+            supervisor: Arc::clone(&supervisor),
+        }));
+        // ADR-0118: a terminal agent's hooks report its state over its own socket; the supervisor judges each report.
+        mesh.set_state_reports(Arc::new(HookReports {
+            supervisor: Arc::clone(&supervisor),
+            events: Arc::clone(&events),
+        }));
+        // ADR-0088: the node's own ports, where a home laid out the default way writes them (`<home>/hub/listen`, `<home>/link/url`,
+        // `<home>/link/panel-port`, home being the data folder's parent).
+        let previews = Arc::new(crate::preview::Previews::new(
+            cfg.data_dir
+                .parent()
+                .map(crate::preview::default_sources)
+                .unwrap_or_default(),
+        ));
+        previews.set_port_policy(policy.preview_ports.clone());
+        let mut ctx = ControlContext::new(
+            Arc::clone(&supervisor),
+            projects,
+            cfg.worktree_root.clone(),
+            cfg.node_id.clone(),
+            Some(Arc::clone(&events)),
+            Some(Arc::clone(&mesh)),
+            Some(Arc::clone(&approvals)),
+            Arc::clone(&chat),
+        )
+        .with_manifests_dir(cfg.manifests_dir.clone())
+        .with_git_wake(Arc::clone(&git_wake))
+        .with_spawner(Arc::clone(&spawner))
+        .with_ledger(Arc::clone(&ledger))
+        .with_show_secret(read_policy(&cfg.data_dir.join(POLICY_FILE)).show_secret)
+        .with_previews(Arc::clone(&previews))
+        .with_stopping(Arc::clone(&stop));
+        if let Some((token, file)) = control_token {
+            ctx = ctx.with_control_token(token, file);
+        }
+        let ctx = Arc::new(ctx);
+        // ADR-0060: `resume = auto` brings back, without anyone asking, the interrupted agents of the kinds and folders the owner listed
+        // that can continue their own session. In id order, so a helper comes after its parent (a helper whose parent did not come
+        // back stays offered). A refusal leaves the agent offered as before.
+        // ADR-0062 item 4: `agora node run --resume auto` brings back every such agent, whatever its kind and folder, unless the
+        // policy file has a `resume` line, which always wins (the stricter one). At most AUTO_RESUME_TOTAL at a start, none brought
+        // back by itself in the last AUTO_RESUME_COOLDOWN_MS, and AUTO_RESUME_MAX at a time so a machine coming back does not start
+        // everything at once: the first round here, before the socket answers, the others every AUTO_RESUME_GAP after (each still
+        // offered until then; one resumed or started again by hand meanwhile is refused and skipped).
+        let resume = read_policy(&cfg.data_dir.join(POLICY_FILE)).resume;
+        let carry_on = !resume.no_carry_on;
+        let started_ms = now_ms();
+        let mut waiting: std::collections::VecDeque<String> = ledger
+            .interrupted()
+            .into_iter()
+            .filter(|e| {
+                let wanted = if resume.set {
+                    resume.covers(&e.kind, Path::new(&e.folder))
+                } else {
+                    cfg.resume_all
+                };
+                wanted
+                    && !e.session_id.is_empty()
+                    && started_ms.saturating_sub(e.auto_resumed_at_ms) >= AUTO_RESUME_COOLDOWN_MS
+            })
+            .map(|e| e.agent_id)
+            .take(AUTO_RESUME_TOTAL)
+            .collect();
+        resume_round(&ctx, &ledger, &mut waiting, carry_on);
+        let resume_ctx = Arc::clone(&ctx);
+        let commands = Arc::clone(&ctx);
+        let server = ControlServer::start(&cfg.socket, ctx)?;
+
+        let ticker = {
+            let (sup, ev, stop, node_id, mesh, approvals, chat, spawner) = (
+                Arc::clone(&supervisor),
+                Arc::clone(&events),
+                Arc::clone(&stop),
+                cfg.node_id.clone(),
+                Arc::clone(&mesh),
+                Arc::clone(&approvals),
+                Arc::clone(&chat),
+                Arc::clone(&spawner),
+            );
+            let shared_tick = Arc::clone(&shared);
+            let ledger_tick = Arc::clone(&ledger);
+            // ADR-0136: what the machine's figures need: the node's data folder and worktree folder (to mark their disks), and the
+            // workspaces' size.
+            let workspaces_tick = Arc::clone(&workspaces);
+            let data_dir_tick = cfg.data_dir.clone();
+            std::thread::Builder::new()
+                .name("agora-supervise".into())
+                .spawn(move || {
+                    let mut reported = (u32::MAX, u32::MAX);
+                    let mut reported_memory = 0u64;
+                    let mut memory_checked = Instant::now();
+                    let mut machine = crate::machine::MachineGate::default();
+                    let mut usage = crate::usage_files::UsageWatcher::default();
+                    // ADR-0091: the plan windows a tool reports in the same files, sent when they change.
+                    let mut quota = crate::usage_quota::QuotaGate::new(node_id.as_str());
+                    let mut sessions = crate::session_files::SessionWatcher::default();
+                    // ADR-0060: the process each agent runs as, as last written to the ledger.
+                    let mut processes: std::collections::HashMap<AgentId, u32> = Default::default();
+                    while !stop.load(Ordering::Acquire) {
+                        // ADR-0095: when the list below is taken (under the lock, after the tick): a dispatch made after this is not
+                        // dropped by a list that predates it.
+                        let views_at = Instant::now();
+                        let Some((
+                            events,
+                            views,
+                            usage_targets,
+                            ended,
+                            session_targets,
+                            pids,
+                            held,
+                            adapter_states,
+                        )) = ({
+                            let mut s = sup.lock().unwrap_or_else(|e| e.into_inner());
+                            // ADR-0104 O2: once the node is stopping, what the adapters said is the stop's to take (`Node::drop`), all
+                            // of it and in one place, never half by a last tick.
+                            if stop.load(Ordering::Acquire) {
+                                None
+                            } else {
+                                let events = s.tick(Instant::now());
+                                Some((
+                                    events,
+                                    s.list(),
+                                    s.usage_targets(),
+                                    s.take_ended_usage_targets(),
+                                    s.session_file_targets(),
+                                    s.agent_pids(),
+                                    s.held_agents(),
+                                    s.held_adapter_states(),
+                                ))
+                            }
+                        })
+                        else {
+                            break;
+                        };
+                        // ADR-0079 decision 9: which holder each running agent is in, so the next node attaches instead of calling
+                        // it interrupted. An agent the node runs itself records none (also after a fallback).
+                        for v in views.iter().filter(|v| v.running) {
+                            let holder = held.1.filter(|_| held.0.contains(&v.id));
+                            ledger_tick.set_holder(v.id.as_str(), holder, now_ms());
+                        }
+                        // ADR-0093: what a later node needs to take up an adapter agent the holder runs (it cannot ask the adapter again).
+                        for (agent, session, capabilities) in &adapter_states {
+                            ledger_tick.set_adapter_state(
+                                agent.as_str(),
+                                session,
+                                capabilities,
+                                now_ms(),
+                            );
+                        }
+                        // ADR-0060: a new process (a start, a restart, a resume) is written to the ledger with its start time, so one
+                        // that outlives a crashed node is recognised at the next start. Read only when the pid changed.
+                        // #925: with when each process discovery waits for was spawned, so a node that takes it up from the holder later
+                        // reads its files from the same start.
+                        let starts: std::collections::HashMap<AgentId, u64> = session_targets
+                            .iter()
+                            .filter_map(|t| Some((t.agent.clone(), ms_after(t.started?))))
+                            .collect();
+                        record_new_processes(
+                            &ledger_tick,
+                            &mut processes,
+                            &pids,
+                            &starts,
+                            agora_platform::process_identity,
+                            now_ms(),
+                        );
+                        // ADR-0060: the session ids terminal agents write to their own files (`[session.file]`), read outside the lock.
+                        // Polled with no targets too, so what was kept for a process that ended is let go at once (#925).
+                        let known = if session_targets.is_empty() {
+                            Default::default()
+                        } else {
+                            sup.lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .known_sessions()
+                        };
+                        for (agent, id) in sessions.poll(Instant::now(), &session_targets, &known) {
+                            // #925: set only for the process it was found for (the lock was let go meanwhile; a restart or a resume
+                            // may have replaced it).
+                            let Some(launch) = session_targets
+                                .iter()
+                                .find(|t| t.agent == agent)
+                                .map(|t| t.launch)
+                            else {
+                                continue;
+                            };
+                            let set = sup
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .report_found_session(&agent, launch, &id);
+                            if matches!(set, Ok(true)) {
+                                ev.session_reported(&agent, &id);
+                            }
+                        }
+                        // Usage that terminal agents wrote to their own files (ADR-0042); the files are read outside the lock.
+                        let mut used = usage.finish(Instant::now(), &ended);
+                        used.extend(usage.poll(Instant::now(), &usage_targets));
+                        if !used.is_empty() {
+                            ev.record_bodies(
+                                used.into_iter()
+                                    .map(|(agent, s)| {
+                                        Body::AgentUsageReported(v1::AgentUsageReported {
+                                            agent_id: agent.as_str().to_string(),
+                                            model: s.model,
+                                            input_tokens: s.input,
+                                            output_tokens: s.output,
+                                            ..Default::default()
+                                        })
+                                    })
+                                    .collect(),
+                            );
+                        }
+                        let (at, at_ms) = (Instant::now(), now_ms());
+                        let mut limits: Vec<_> = usage
+                            .take_quota()
+                            .iter()
+                            .filter_map(|(tool, raw)| quota.offer(at, at_ms, tool, raw))
+                            .collect();
+                        limits.extend(quota.due(at));
+                        if !limits.is_empty() {
+                            ev.record_bodies(
+                                limits.into_iter().map(Body::AgentQuotaObserved).collect(),
+                            );
+                        }
+                        if !events.is_empty() {
+                            ev.supervisor_events(&events, &views);
+                        }
+                        // Agents that ended on their own leave the mesh; the others keep their state current.
+                        // An agent that will be restarted keeps its endpoint (the config it was launched with still
+                        // points at it); one that finished or was given up on leaves the mesh.
+                        for e in &events {
+                            match e {
+                                SupervisorEvent::Exited { agent, status } if status.success() => {
+                                    mesh.unregister_because(agent, "finished");
+                                }
+                                SupervisorEvent::GaveUp { agent, .. } => {
+                                    mesh.unregister_because(agent, "crashed");
+                                }
+                                _ => {}
+                            }
+                            // ADR-0057: an agent's helper grants and waiting start end when it exits or is stopped.
+                            if let SupervisorEvent::Exited { agent, .. }
+                            | SupervisorEvent::GaveUp { agent, .. }
+                            | SupervisorEvent::Stopped { agent, .. } = e
+                            {
+                                spawner.agent_ended(agent);
+                            }
+                            // ADR-0090 Amendment A: a card to switch an agent to a mode that skips permission questions names this agent's
+                            // session; when it ends, crashes or is stopped (P2-16: also for what it had in use), no decision may apply it
+                            // later.
+                            if let SupervisorEvent::Exited { agent, .. }
+                            | SupervisorEvent::GaveUp { agent, .. }
+                            | SupervisorEvent::Stopped { agent, .. }
+                            | SupervisorEvent::SkipRefused { agent, .. }
+                            | SupervisorEvent::AdapterCrashed { agent } = e
+                            {
+                                for id in approvals.withdraw_skips(agent, None) {
+                                    ev.approval_resolved(&id, false, "");
+                                }
+                            }
+                        }
+                        // ADR-0095: every dispatch of an agent no longer running (stopped by a person or its parent, ended, crashed)
+                        // is dropped and its task on this node's broker given back; a held prompt of a terminal agent between turns
+                        // is pasted on a thread of its own (the paste pauses). A paste that cannot start, or that fails, gives the task
+                        // back too (the shared board has no release).
+                        if !mesh.dispatches().is_empty() {
+                            let seen: Vec<crate::task_dispatch::Seen> = views
+                                .iter()
+                                .map(|v| crate::task_dispatch::Seen {
+                                    id: v.id.clone(),
+                                    running: v.running,
+                                    terminal: v.terminal,
+                                })
+                                .collect();
+                            let back = mesh.dispatches().tick(
+                                &seen,
+                                views_at,
+                                Instant::now(),
+                                // ADR-0095: the live screen of an agent with a held prompt, read now, and paced like the agent's own
+                                // detection, so a held prompt adds no screen reads beyond it.
+                                |a| {
+                                    let s = sup.lock().unwrap_or_else(|e| e.into_inner());
+                                    let ready =
+                                        s.terminal_readiness(a).is_some_and(|(state, detects)| {
+                                            crate::task_dispatch::between_turns(state, detects)
+                                        });
+                                    (ready, s.detection_interval(a).unwrap_or(Duration::ZERO))
+                                },
+                                |h| deliver_held(&sup, &mesh, h),
+                            );
+                            for g in &back {
+                                mesh.give_back(g);
+                            }
+                        }
+                        spawner.tick();
+                        // ADR-0122: the hub's shared items, asked for and verified; what this node refused is said.
+                        shared_tick.tick(Instant::now());
+                        ev.record_bodies(shared_tick.take_events());
+                        // ADR-0090: versions of chat entries held back to keep to one per 150 ms go out once they are due.
+                        chat.flush_due(now_ms());
+                        for v in views.iter().filter(|v| v.running) {
+                            mesh.observe(&v.id, state_word(v.state), v.parent.as_ref());
+                        }
+                        ev.record_bodies(mesh.take_events());
+                        // Adapter approval requests enter the queue and are announced; stopped or dead agents leave
+                        // nothing waiting; requests that ran out of time are answered as denied.
+                        let now = now_ms();
+                        for e in &events {
+                            match e {
+                                SupervisorEvent::Adapter {
+                                    agent,
+                                    event:
+                                        AdapterEvent::ApprovalRequest {
+                                            approval_id,
+                                            action,
+                                            detail,
+                                            scopes,
+                                            always_label,
+                                            always_option_id,
+                                            ..
+                                        },
+                                } => {
+                                    mesh.set_activity(agent, "asking the user");
+                                    // ADR-0101: which answers the card offers, after the policy (read under the supervisor's lock,
+                                    // let go before the queue's is taken).
+                                    let terms = sup
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .approval_raise_terms(agent);
+                                    let (strict, permitted) = terms.unwrap_or((false, false));
+                                    // #1147 (audit of #1157): the agent's name for its "always" option, as the card (and the always
+                                    // signature over it) shows it, with the node's secret values replaced; its id is kept.
+                                    let raise = crate::approvals::raise_for(
+                                        strict,
+                                        scopes,
+                                        &chat.redact_text(always_label),
+                                        always_option_id,
+                                        permitted,
+                                    );
+                                    let offer = match raise {
+                                        crate::approvals::Raise::Card(offer) => Some(offer),
+                                        refused => {
+                                            // No card a person could allow: the request is said and withdrawn at once (as one the
+                                            // agent stopped waiting for), the adapter is answered denied, and the person is told why.
+                                            if let Some(p) = approvals.request(
+                                                agent,
+                                                approval_id,
+                                                &chat.redact_text(action),
+                                                &chat.redact_text(detail),
+                                                now,
+                                            ) {
+                                                ev.approval_requested(&p);
+                                                approvals.withdraw(&p.id);
+                                                ev.approval_resolved(&p.id, false, "");
+                                            }
+                                            let call = sup
+                                                .lock()
+                                                .unwrap_or_else(|e| e.into_inner())
+                                                .prepare_resolve_approval(
+                                                    agent,
+                                                    approval_id,
+                                                    false,
+                                                );
+                                            Node::spawn_approval_resolution(
+                                                "agora-approval-refusal",
+                                                "approval refusal",
+                                                agent.clone(),
+                                                call,
+                                            );
+                                            let code = if refused
+                                                == crate::approvals::Raise::AlwaysOnlyForbidden
+                                            {
+                                                "approval.always_only_forbidden"
+                                            } else {
+                                                "adapter.permission_unanswerable"
+                                            };
+                                            chat.refused_request(agent, code, action, now);
+                                            None
+                                        }
+                                    };
+                                    let Some(offer) = offer else {
+                                        continue;
+                                    };
+                                    // #1147 (audit of #1157): the card (the queue, its event, the window) shows the agent's action and
+                                    // detail with the node's secret values replaced; the always signature binds those words.
+                                    if let Some(p) = approvals.request_offered(
+                                        agent,
+                                        approval_id,
+                                        &chat.redact_text(action),
+                                        &chat.redact_text(detail),
+                                        now,
+                                        offer,
+                                    ) {
+                                        // ADR-0090: the request also appears in the conversation. The entry points at the id the node
+                                        // minted (`p.id`), never at the adapter's own.
+                                        chat.push_permission(agent, &p.id, action, now);
+                                        ev.approval_requested(&p);
+                                    } else {
+                                        // No safe id: refuse rather than let the action through.
+                                        // The adapter's answer is waited for after the lock is let go.
+                                        let call = sup
+                                            .lock()
+                                            .unwrap_or_else(|e| e.into_inner())
+                                            .prepare_resolve_approval(agent, approval_id, false);
+                                        Node::spawn_approval_resolution(
+                                            "agora-approval-refusal",
+                                            "approval refusal",
+                                            agent.clone(),
+                                            call,
+                                        );
+                                    }
+                                }
+                                SupervisorEvent::Restarting { .. }
+                                | SupervisorEvent::GaveUp { .. } => {
+                                    if let SupervisorEvent::GaveUp { agent, .. } = e {
+                                        chat.set_working(agent, false);
+                                    }
+                                    restart_notice(&chat, e, &views, now);
+                                }
+                                // P2-16: the node stopped an agent whose mode or config option in use skips permissions under a
+                                // policy that refuses it. As a stop asked for (`AgentStop`): it leaves the mesh and what its adapter
+                                // asked is withdrawn (the `Stopped` that follows does the rest); its conversation says why.
+                                SupervisorEvent::SkipRefused {
+                                    agent,
+                                    policy,
+                                    setting,
+                                } => {
+                                    mesh.unregister_because(agent, "stopped");
+                                    for approval in approvals.cancel_adapter_requests(agent) {
+                                        chat.set_permission(
+                                            agent,
+                                            &approval,
+                                            v1::PermissionOutcome::Cancelled,
+                                            now,
+                                        );
+                                        ev.approval_resolved(&approval, false, "");
+                                    }
+                                    chat.skip_refused(agent, policy, setting, now);
+                                }
+                                SupervisorEvent::Stopped { agent, .. }
+                                | SupervisorEvent::AdapterCrashed { agent } => {
+                                    chat.set_working(agent, false);
+                                    // The spawner first: a start the agent waited for is withdrawn and its slot released, before
+                                    // the queue drops the request.
+                                    spawner.agent_ended(agent);
+                                    // ADR-0090: what was still waiting for a decision is shown as cancelled, from the queue's own state.
+                                    for id in approvals.cancel_agent(agent) {
+                                        chat.set_permission(
+                                            agent,
+                                            &id,
+                                            v1::PermissionOutcome::Cancelled,
+                                            now,
+                                        );
+                                    }
+                                }
+                                other => chat_event(&chat, &mesh, other, now),
+                            }
+                        }
+                        // Review of #1103, round 3: the state each agent is in, as a backstop for a change no event carried (the
+                        // transcript writer holds an agent's newest words only while it works).
+                        for v in &views {
+                            chat.set_working_if_known(
+                                &v.id,
+                                v.running && v.state == agora_core::AgentState::Working,
+                            );
+                        }
+                        for (node_approval, agent, adapter_id) in approvals.expire(now) {
+                            // ADR-0090 Amendment A: nobody decided a switch in time: nothing is applied, and no adapter asked.
+                            if approvals.forget_skip(&node_approval) {
+                                ev.approval_resolved(&node_approval, false, "");
+                                continue;
+                            }
+                            if spawner.expired(&node_approval) {
+                                continue;
+                            }
+                            // ADR-0119: a card for another machine's start; its asker hears `approval.expired`.
+                            if spawner.remote_expired(&node_approval) {
+                                continue;
+                            }
+                            let call = sup
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .prepare_resolve_approval(&agent, &adapter_id, false);
+                            // Security review of PR #1190, N3: the agent is told on a thread of its own, so an adapter that does not
+                            // answer never holds the tick (and every other agent's events) for its wait.
+                            if let Ok(call) = call {
+                                let refused = agent.clone();
+                                let told = std::thread::Builder::new()
+                                    .name("agora-approval-expired".into())
+                                    .spawn(move || {
+                                        if let Err(e) = call.run() {
+                                            crate::supervisor::log_call_failure(
+                                                "approval refusal",
+                                                &refused,
+                                                &e,
+                                            );
+                                        }
+                                    });
+                                if let Err(e) = told {
+                                    crate::log_line!(
+                                        "approval refusal not sent: {}: {e}",
+                                        agent.as_str()
+                                    );
+                                }
+                            }
+                            // ADR-0090: nobody decided in time. ADR-0110 (S2): unless an answer call of it still runs; that call
+                            // records it (with the answer, if it reached the agent).
+                            if approvals.flight_ended(&node_approval) {
+                                chat.set_permission(
+                                    &agent,
+                                    &node_approval,
+                                    v1::PermissionOutcome::Cancelled,
+                                    now,
+                                );
+                                ev.approval_resolved(&node_approval, false, "");
+                            }
+                        }
+                        // Resources are reported when they change, not on a timer, so an idle node is silent: when the number of
+                        // running agents changes, and when their memory moved a lot since the last report (checked every
+                        // `MEMORY_CHECK`, only while agents run).
+                        // ADR-0136: the machine's CPU, memory and disks, read every 30 s; said when they moved past a step (at most once
+                        // a minute), and with every other report.
+                        let now_i = Instant::now();
+                        let mut machine_due = false;
+                        if machine.due(now_i) {
+                            let root = workspaces_tick.worktree_root();
+                            let marks: [&Path; 2] = [data_dir_tick.as_path(), root];
+                            let disks = agora_platform::disks(&marks).unwrap_or_default();
+                            machine.read(
+                                now_i,
+                                agora_platform::machine_stats().ok(),
+                                &disks,
+                                0,
+                                1,
+                                workspaces_tick.used_bytes(),
+                            );
+                            machine_due = machine.should_say(now_i);
+                        }
+                        let running = u32::try_from(views.iter().filter(|v| v.running).count())
+                            .unwrap_or(u32::MAX);
+                        let count_changed = (running, running) != reported;
+                        let mut say = machine_due;
+                        if count_changed
+                            || (running > 0 && memory_checked.elapsed() >= MEMORY_CHECK)
+                        {
+                            memory_checked = Instant::now();
+                            let pids = sup.lock().unwrap_or_else(|e| e.into_inner()).running_pids();
+                            let memory = agents_memory(&pids);
+                            if count_changed || memory_moved(reported_memory, memory) {
+                                reported = (running, running);
+                                reported_memory = memory;
+                                say = true;
+                            }
+                        }
+                        if say {
+                            if !machine_due {
+                                machine.said_with_other(now_i);
+                            }
+                            ev.node_resources_with(
+                                &node_id,
+                                running,
+                                running,
+                                reported_memory,
+                                &machine.latest,
+                            );
+                        }
+                        ev.flush_usage();
+                        std::thread::sleep(TICK);
+                    }
+                })?
+        };
+        let workspace_clean = {
+            let (sup, ev, stop, ledger, workspaces) = (
+                Arc::clone(&supervisor),
+                Arc::clone(&events),
+                Arc::clone(&stop),
+                Arc::clone(&ledger),
+                Arc::clone(&workspaces),
+            );
+            let root = cfg.worktree_root.clone();
+            std::thread::Builder::new()
+                .name("agora-workspaces".into())
+                .spawn(move || clean_workspaces(&sup, &ev, &ledger, &workspaces, &root, &stop))?
+        };
+        let git_watch = {
+            let (sup, ev, stop, mesh) = (
+                Arc::clone(&supervisor),
+                Arc::clone(&events),
+                Arc::clone(&stop),
+                Arc::clone(&mesh),
+            );
+            std::thread::Builder::new()
+                .name("agora-git".into())
+                .spawn(move || watch_git(&sup, &ev, &mesh, &stop, &git_wake))?
+        };
+        // ADR-0061: what this machine trusts, said at start and whenever it changes (the owner's CLI, an endorsement, a revocation, an
+        // expiry), so a window can tell whether this machine trusts its device. The file is small and read every 2 s off every hot path.
+        let devices_watch = {
+            let (ev, stop, devices) =
+                (Arc::clone(&events), Arc::clone(&stop), Arc::clone(&devices));
+            std::thread::Builder::new()
+                .name("agora-devices".into())
+                .spawn(move || {
+                    let mut said: Option<Vec<String>> = None;
+                    while !stop.load(Ordering::Acquire) {
+                        let now = devices.trusted_ids(crate::grants::now_ms());
+                        if said.as_ref() != Some(&now) {
+                            ev.node_trusted_devices(now.clone());
+                            said = Some(now);
+                        }
+                        for _ in 0..20 {
+                            if stop.load(Ordering::Acquire) {
+                                return;
+                            }
+                            std::thread::sleep(Duration::from_millis(100));
+                        }
+                    }
+                })?
+        };
+        // ADR-0088: a forward ends at its expiry even when nobody asks about it; the window's indicator learns it from the event.
+        let preview_watch = {
+            let (ev, stop, previews) = (
+                Arc::clone(&events),
+                Arc::clone(&stop),
+                Arc::clone(&previews),
+            );
+            std::thread::Builder::new()
+                .name("agora-preview".into())
+                .spawn(move || {
+                    while !stop.load(Ordering::Acquire) {
+                        for f in previews.sweep(now_ms()) {
+                            ev.preview_changed(f);
+                        }
+                        for _ in 0..10 {
+                            if stop.load(Ordering::Acquire) {
+                                return;
+                            }
+                            std::thread::sleep(Duration::from_millis(100));
+                        }
+                    }
+                })?
+        };
+        // ADR-0089: the transcript writer. A node that cannot start it runs its agents all the same; their history is then not saved.
+        let transcript_writer = {
+            let (sup, ledger, stopping) = (
+                Arc::clone(&supervisor),
+                Arc::clone(&ledger),
+                Arc::clone(&stop),
+            );
+            crate::transcript::spawn_writer(
+                Arc::clone(&chat),
+                // ADR-0089 decision 2 (review of #1103, N6): a running agent's file and one offered for Resume are kept; an ended one
+                // ages from when it ended (the ledger's last write for it), one the ledger no longer knows from its file.
+                Box::new(move |names: &[String]| {
+                    use crate::transcript::Kept;
+                    // #1119 item 2: a launch holds the supervisor for up to 30 s, and the stop joins this writer: once the node is
+                    // stopping the lock is not waited for, and every file is kept (this sweep removes nothing).
+                    let Some(sup) = lock_unless(&sup, &stopping) else {
+                        return names.iter().map(|n| (n.clone(), Kept::Keep)).collect();
+                    };
+                    let running: std::collections::HashSet<String> = sup
+                        .list()
+                        .into_iter()
+                        .filter(|v| v.running)
+                        .map(|v| v.id.as_str().to_string())
+                        .collect();
+                    drop(sup);
+                    names
+                        .iter()
+                        .filter_map(|n| {
+                            if running.contains(n) {
+                                return Some((n.clone(), Kept::Keep));
+                            }
+                            let e = ledger.get(n)?;
+                            let kept = if e.ended {
+                                Kept::EndedAt(e.updated_at_ms)
+                            } else {
+                                // Interrupted (offered for Resume), or still running as far as the ledger knows.
+                                Kept::Keep
+                            };
+                            Some((n.clone(), kept))
+                        })
+                        .collect()
+                }),
+                Arc::clone(&stop),
+            )
+            .unwrap_or_else(|e| {
+                // Operational log, not UI text.
+                crate::log_line!("transcripts: the writer did not start: {e}");
+                None
+            })
+        };
+        // Started last, after every step that can fail: a node that did not start leaves nothing resuming behind it.
+        let resume_wait = if waiting.is_empty() {
+            None
+        } else {
+            let (ledger, stop) = (Arc::clone(&ledger), Arc::clone(&stop));
+            Some(
+                std::thread::Builder::new()
+                    .name("agora-resume".into())
+                    .spawn(move || {
+                        while !waiting.is_empty() {
+                            let until = Instant::now() + AUTO_RESUME_GAP;
+                            while Instant::now() < until {
+                                if stop.load(Ordering::Acquire) {
+                                    return;
+                                }
+                                std::thread::sleep(TICK);
+                            }
+                            resume_round(&resume_ctx, &ledger, &mut waiting, carry_on);
+                        }
+                    })?,
+            )
+        };
+        let events_set_aside = events.set_aside().cloned();
+        Ok(Self {
+            server: Some(server),
+            stop,
+            ticker: Some(ticker),
+            resume_wait,
+            git_watch: Some(git_watch),
+            workspace_clean: Some(workspace_clean),
+            supervisor,
+            events,
+            mesh,
+            approvals,
+            grants,
+            spawner,
+            shared,
+            chat: Arc::clone(&chat),
+            devices,
+            devices_watch: Some(devices_watch),
+            previews,
+            preview_watch: Some(preview_watch),
+            transcript_writer,
+            node_id: cfg.node_id.clone(),
+            manifest_problems,
+            policy_problems: read_policy(&cfg.data_dir.join(POLICY_FILE)).problems,
+            events_set_aside,
+            ledger,
+            crashed: false,
+            keep_agents: false,
+            commands,
+            _home_lock: home_lock,
+        })
+    }
+
+    /// What a node killed without warning (`kill -9`) leaves behind, for tests (ADR-0060): it stops serving and supervising and
+    /// records nothing more, and its agents' processes are not stopped (on Unix a terminal agent leads its own process group and
+    /// outlives the node that way). They are left running for good.
+    pub fn crash(mut self) {
+        self.crashed = true;
+    }
+
+    /// ADR-0104 O2: the stop of `agora node` on a stop request. As dropping the node (what the held adapters said is recorded, the
+    /// conversation, the usage and the ledger are written, the held adapters are let go), but no agent is ended and nothing more is
+    /// said: the agents the node runs itself are left as a node ended from outside leaves them (ADR-0060: a terminal agent in its own
+    /// session runs on and is found still running at the next start; an adapter sees its input end), and the hub learns that the
+    /// node went from its connection, as before. Only the drop of a node in-process (tests, an embedding) ends its own agents.
+    pub fn stop_keeping_agents(mut self) {
+        self.keep_agents = true;
+    }
+
+    /// Tells the node's threads that it is stopping, as dropping it does first: the supervision loop takes nothing more from the
+    /// agents, and the stop that follows ([`Drop`]) records what they said since (ADR-0104 O2). For a test that holds the supervisor
+    /// while it stops the node, so the loop cannot take what is waiting before the stop does.
+    pub fn begin_stop(&self) {
+        self.stop.store(true, Ordering::Release);
+    }
+
+    pub fn socket(&self) -> Option<&Path> {
+        self.server.as_ref().map(ControlServer::path)
+    }
+}

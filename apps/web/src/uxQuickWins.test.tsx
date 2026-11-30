@@ -21,7 +21,7 @@ const read = (p: string) => readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
 const closed = (over: Partial<AgentTileModel>): AgentTileModel => ({ id: 'x', name: 'claude · olive', accent: '#fff', machine: 'm', workspace: 'w', state: 'finished', preview: '', closed: true, ...over });
 
 describe('quick win: a failed agent is never drawn as success', () => {
-  // The values the node really reports (crates/agora-node/src/daemon.rs): the program's status, -signal, -1, and i32::MIN for a stop or
+  // The values the node really reports (crates/agora-node/src/daemon/mod.rs): the program's status, -signal, -1, and i32::MIN for a stop or
   // an unknown status.
   it('is a failure only for a genuine non-zero exit status or a crash', () => {
     for (const code of [1, 2, 127, 137, 143]) expect(endedWithError(closed({ exitCode: code })), String(code)).toBe(true);
