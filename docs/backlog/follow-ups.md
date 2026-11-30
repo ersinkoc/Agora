@@ -29,6 +29,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   Windows: no hooks file until decision 9's check of how the tool runs a command hook.
 - **ADR-0118 step 4/5 (**human**): Claude Code's and Codex's hooks.** The writer, `flag` and the end-to-end path are built and tested with the fake agent; the shipped Claude Code manifest gets `[hooks]` only after a check on a real version (decision 9: events, stdin shape, `permission_prompt` matcher, and how it runs a hook command on Windows, whose quoting is POSIX today; no hooks file is written on Windows until then,
 `agora_platform::HOOK_COMMANDS_POSIX`). Codex waits on its own check.
+  Checked on macOS with 2.1.332 (2026-11-30, [the note](../reviews/2026-11-30-claude-code-hooks-macos.md)): the events, the stdin
+  shape and the matcher hold; `blocked` through `Notification` comes 6 s after `PermissionRequest` (for the maintainer); no `Stop`
+  after an interrupted turn, as decision 4 assumed. Left: Windows.
 - **Merged boards and the stored position** (review of the restored board's first sync, 2026-11-29): a board merged from an older hub's
   per-spelling boards (ADR-0115) is checked from the earliest part's stored position (never the unsafe way), so a lease from a part
   stored at a later position, held by a run that began between the two, is taken for a new run and given back (a false positive;
