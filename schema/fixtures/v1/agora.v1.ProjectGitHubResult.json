@@ -1,0 +1,31 @@
+{
+  "summary": {
+    "projectId": "x",
+    "repositoryId": "1",
+    "repository": "x",
+    "checkedAtMs": "1",
+    "state": "GIT_HUB_POLL_STATE_WAITING",
+    "pullRequests": [
+      {
+        "number": 1,
+        "title": "x",
+        "draft": true,
+        "checks": "GIT_HUB_CHECKS_PASSING"
+      }
+    ],
+    "issues": [
+      {
+        "number": 1,
+        "title": "x",
+        "draft": true,
+        "checks": "GIT_HUB_CHECKS_PASSING"
+      }
+    ],
+    "pullsPartial": true,
+    "issuesPartial": true
+  },
+  "nodeId": "x",
+  "online": true,
+  "conflictingBindings": true,
+  "canRefresh": true
+}
