@@ -8,14 +8,14 @@ export type RailTab = 'needs' | 'changes' | 'board' | 'messages' | 'usage';
 
 export interface RailItem { id: RailTab; icon: IconName; labelKey: string; badge?: number; alert?: boolean }
 
-export interface RailCounts { needs: number; changed: number; messages: number; hasBoard: boolean; hasUsage: boolean }
+export interface RailCounts { needs: number; changed: number; messages: number; hasUsage: boolean }
 
-// The rail's items, in a fixed order so a key always means the same place. Board and Usage appear only when there is something.
+// The rail's items, in a fixed order so a key always means the same place. Usage appears only when there is something.
 export function railItems(c: RailCounts): RailItem[] {
   return [
     { id: 'needs', icon: 'bell', labelKey: 'attention-title', badge: c.needs, alert: true },
     { id: 'changes', icon: 'diff', labelKey: 'ide-tab-changes', badge: c.changed },
-    ...(c.hasBoard ? [{ id: 'board' as const, icon: 'board' as const, labelKey: 'board-title' }] : []),
+    { id: 'board', icon: 'folder', labelKey: 'board-title' },
     { id: 'messages', icon: 'chat', labelKey: 'ide-tab-messages', badge: c.messages },
     ...(c.hasUsage ? [{ id: 'usage' as const, icon: 'gauge' as const, labelKey: 'ide-tab-usage' }] : []),
   ];
@@ -24,7 +24,7 @@ export function railItems(c: RailCounts): RailItem[] {
 // A badge reads as a number up to 99, then "99+": a long count never widens the rail.
 export const badgeText = (n: number): string => (n > 99 ? '99+' : String(n));
 
-// The remembered subject is only used while the rail still offers it (a board that went away falls back to Needs you).
+// The remembered subject is only used while the rail still offers it (a subject that went away falls back to Needs you).
 export function resolveTab(wanted: RailTab | undefined, items: readonly RailItem[]): RailTab {
   return wanted && items.some((x) => x.id === wanted) ? wanted : 'needs';
 }

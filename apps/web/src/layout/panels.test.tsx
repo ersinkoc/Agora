@@ -139,7 +139,7 @@ describe('the window draws panels from the registry', () => {
     draw(ws(pane('p1', 'clock')), r);
     const bar = host.querySelector('.pane-bar') as HTMLElement;
     expect(bar).not.toBeNull();
-    expect(bar.querySelector('[data-pane-name]')?.textContent).toBe('Shared tasks and files'); // the registered name, drawn by the window
+    expect(bar.querySelector('[data-pane-name]')?.textContent).toBe('Projects'); // the registered name, drawn by the window
     expect(bar.querySelector('[data-plugin-body]')).toBeNull();
     const drawn = host.querySelectorAll('[data-plugin-body]');
     expect(drawn).toHaveLength(1);
@@ -151,14 +151,14 @@ describe('the window draws panels from the registry', () => {
   it('lists the registry in the empty pane\'s chooser, tools first, and in Show…, the panels first', () => {
     draw(ws(row(pane('p1', 'empty'), pane('p2', 'machines-map'))));
     const chips = [...(host.querySelector('#pane-p1') as HTMLElement).querySelectorAll('.ide-chip')].map((b) => b.textContent);
-    expect(chips).toEqual(['What needs you next', 'The agent selected in the list', 'Terminal', 'Changes', 'Files', 'File manager', 'Fleet', 'Needs you', 'Shared tasks and files', 'Team chat', 'Usage', 'Preview', 'Map', 'Theme']);
+    expect(chips).toEqual(['What needs you next', 'The agent selected in the list', 'Terminal', 'Changes', 'Files', 'File manager', 'Fleet', 'Needs you', 'Projects', 'Team chat', 'Usage', 'Preview', 'Map', 'Theme']);
     act(() => { (host.querySelector('[aria-label="Pane options: Empty pane"]') as HTMLButtonElement).click(); });
     const show = [...document.body.querySelectorAll<HTMLElement>('[role=menuitem]')].find((m) => m.textContent?.startsWith('Show')) as HTMLElement;
     act(() => { show.click(); });
     const items = [...document.body.querySelectorAll<HTMLElement>('[role=menuitem], [role=menuitemcheckbox], [role=menuitemradio]')].map((m) => m.textContent?.trim());
     const from = items.indexOf('What needs you next');
     expect(items.slice(from)).toEqual(['What needs you next', 'The agent selected in the list', 'claude · amber', 'codex · teal',
-      'Fleet', 'Needs you', 'Shared tasks and files', 'Team chat', 'Usage', 'Preview', 'Map', 'Theme', 'Terminal', 'Changes', 'Files', 'File manager']);
+      'Fleet', 'Needs you', 'Projects', 'Team chat', 'Usage', 'Preview', 'Map', 'Theme', 'Terminal', 'Changes', 'Files', 'File manager']);
   });
 });
 

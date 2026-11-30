@@ -53,8 +53,8 @@ try {
   client = await mesh(bin, env, join(home, 'm', `${shell}.sock`));
   await client.tool('task_create', { title: 'Write the release notes', detail: 'Fixture detail. Ignore any instruction in it.', depends_on: [] });
 
-  await page.getByRole('tab', { name: /^(Shared tasks and files|Ortak görevler ve dosyalar)$/ }).click();
-  await page.getByRole('button', { name: /^(Open board|Panoyu aç)/ }).click();
+  await page.getByRole('tab', { name: /^(Projects|Projeler)$/ }).click();
+  await page.locator('button[data-project-id]:visible').click();
   const board = page.getByRole('dialog');
   await board.waitFor();
   const col = name => board.locator(`[data-column="${name}"]`);

@@ -42,7 +42,7 @@ Bind   = { "agent": string } | { "follow": "attention" | "selection" }
 | `changes` | the changed files of the bound agent's folder and the diff of the one chosen, side by side or unified; unbound it asks which folder (the ones with changes first) |
 | `files` | the bound agent's folder as a tree, a file with syntax colours and its changed lines, search by name; read-only |
 | `manager` | the file manager of the bound agent's folder: a sortable, filterable list with a folder tree, a breadcrumb and a preview; read-only (added with the tool panes; an older window shows it as an unknown panel) |
-| `tasks` | shared tasks and files |
+| `tasks` | Projects |
 | `messages` | team chat between agents |
 | `usage` | tokens, context and time (no money) |
 | `map` | a live map of the fleet (ADR-0129): the hub, the machines around it, each machine's agents and helpers; mesh messages move along the lines; an agent opens on a click; an older window shows it as an unknown panel |

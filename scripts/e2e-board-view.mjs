@@ -42,11 +42,11 @@ let stack;
 const clients = [];
 try {
   stack = await startStack({ binary: process.env.AGORA_TEST_BINARY, ...(process.env.AGORA_TEST_EMBEDDED_WEB ? { web: '' } : {}) });
-  const { page, run, bin, env, home, errors } = stack;
+  const { page, run, bin, env, home, proj, errors } = stack;
   page.setDefaultTimeout(12000);
   const ids = [];
   for (let i = 0; i < 2; i++) {
-    const out = run(['agent', 'start', 'shell']);
+    const out = run(['agent', 'start', 'shell', '--cwd', proj]);
     const id = out.match(/agent-\d+/)?.[0];
     assert.ok(id, out);
     ids.push(id);
@@ -65,8 +65,8 @@ try {
   await a.tool('task_claim', { task_id: done });
   await a.tool('task_complete', { task_id: done, summary: 'fixed' });
 
-  await page.getByRole('tab', { name: /^(Shared tasks and files|Ortak görevler ve dosyalar)$/ }).click();
-  await page.getByRole('button', { name: /^(Open board|Panoyu aç)/ }).click();
+  await page.getByRole('tab', { name: /^(Projects|Projeler)$/ }).click();
+  await page.locator('button[data-project-id]:visible').click();
   const dialog = page.getByRole('dialog');
   await dialog.waitFor();
   const col = id => dialog.locator(`[data-column="${id}"]`);

@@ -69,7 +69,8 @@ export function viewOf(i: ViewInputs): PluginView {
       const active = activeMs(x, i.now);
       return Object.freeze({ id: x.id, name: x.name, tokens: x.tokens ?? 0, ...(pct !== undefined ? { contextPercent: pct } : {}), ...(active !== undefined ? { activeMs: active } : {}) });
     })),
-    boards: Object.freeze(i.boards.map((b) => Object.freeze({
+    // The Projects panel also knows empty projects. The tasks capability sees only shared board activity.
+    boards: Object.freeze(i.boards.filter((b) => b.tasks.length > 0 || b.leases.length > 0).map((b) => Object.freeze({
       project: b.project,
       tasks: Object.freeze(b.tasks.filter(() => tasks++ < MAX_TASKS).map((t): TaskFacts => Object.freeze({ id: t.id, title: cut(t.title, 500) as string, status: t.status === 'review' ? 'claimed' : t.status, owner: t.owner }))),
     }))),

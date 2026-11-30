@@ -103,10 +103,10 @@ try {
   await giver.tool('task_claim', { task_id: task.task_id });
   assert.ok((await recipient.tool('task_list')).some(row => row.title === title));
   const openCard = async () => {
-    const tab = page.getByRole('tab', { name: 'Shared tasks and files', exact: true });
+    const tab = page.getByRole('tab', { name: 'Projects', exact: true });
     if (await tab.getAttribute('aria-selected') !== 'true') await tab.click();
     const dialog = page.getByRole('dialog');
-    await page.getByRole('button', { name: /^Open board/ }).first().click();
+    await page.locator('button[data-project-id]:visible').first().click();
     const card = dialog.locator('[data-task-id]').filter({ hasText: title });
     await card.waitFor();
     return card;

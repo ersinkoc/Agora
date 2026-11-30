@@ -56,7 +56,7 @@ export function Inspector({ fleet = [], now = Date.now(), attention, approvals, 
   pairing?: PairingUi;
 }) {
   const needs = attention.length + approvals.filter((x) => !attention.some((a) => a.id === x.agentId)).length + (pairing?.cards.length ?? 0);
-  const items = railItems({ needs, changed: changed.length, messages: messages.length, hasBoard: boards.length > 0, hasUsage: hasUsage(fleet) });
+  const items = railItems({ needs, changed: changed.length, messages: messages.length, hasUsage: hasUsage(fleet) });
   const active = resolveTab(tab, items);
   const label = t(items.find((x) => x.id === active)?.labelKey ?? 'attention-title');
   // Closing returns focus to the rail icon (the drawer is where focus went when it opened); opening by the person puts focus in the panel.
@@ -64,7 +64,7 @@ export function Inspector({ fleet = [], now = Date.now(), attention, approvals, 
   const focusPanel = useRef(false);
   const close = () => { onOpenChange(false); document.getElementById(`rail-${active}`)?.focus(); };
   const press = (id: RailTab) => { if (open && id === active) close(); else { focusPanel.current = true; onTab(id); onOpenChange(true); } };
-  useEffect(() => { if (open && focusPanel.current) panel.current?.focus(); focusPanel.current = false; }, [open]);
+  useEffect(() => { if (open && focusPanel.current) panel.current?.focus(); focusPanel.current = false; }, [open, active]);
   // Something new that needs the user wins over a subject that is quietly open; one that goes away does not pull the user back.
   const seen = useRef(needs);
   useEffect(() => { if (needs > seen.current) onTab('needs', false); seen.current = needs; }, [needs]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -87,7 +87,7 @@ export function Inspector({ fleet = [], now = Date.now(), attention, approvals, 
 
   return <aside className="inspector" aria-label={t('console-activity')} data-open={open}>
     {open && <section ref={panel} tabIndex={-1} className="inspector__panel" id="inspector-panel" role="tabpanel" aria-labelledby={`rail-${active}`}
-      onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } }}>
+      onKeyDown={(e) => { if (e.key === 'Escape' && e.currentTarget.contains(e.target as Node)) { e.stopPropagation(); close(); } }}>
       <div className="flex h-9 flex-none items-center justify-between gap-2 border-b border-line ps-3 pe-1">
         <h2 className="panel-title">{label}</h2>
         <button type="button" className="ide-iconbtn" onClick={close} aria-label={t('ide-hide-panel')} title={t('ide-hide-panel')}><Icon name="close" /></button>
@@ -175,7 +175,7 @@ export function Details({ tab, fleet = [], now = Date.now(), attention, approval
     {tab === 'board' && boards.length > 0 && <SharedBoards boards={boards} />}
     {tab === 'messages' && (messages.length === 0 && notices.length === 0 ? <EmptyState icon="chat" title={t('empty-messages-title')} hint={t('empty-messages-hint')} /> : <TeamChat messages={messages} notices={notices} fleet={fleet} now={now} />)}
     {tab === 'usage' && <UsagePanel fleet={fleet} now={now} />}
-    {tab === 'board' && boards.length === 0 && <EmptyState icon="board" title={t('empty-board-title')} hint={t('empty-board-hint')} />}
+    {tab === 'board' && boards.length === 0 && <EmptyState icon="folder" title={t('empty-board-title')} hint={t('empty-board-hint')} />}
   </>;
 }
 

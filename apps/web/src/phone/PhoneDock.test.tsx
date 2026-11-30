@@ -263,7 +263,7 @@ describe('the board, Team chat and Usage on a phone', () => {
     expect(more.getAttribute('aria-haspopup')).toBe('menu');
     act(() => { more.click(); });
     const items = [...document.querySelectorAll('[role=menu] [role=menuitem]')];
-    expect(items.map((x) => x.textContent)).toEqual(['Shared tasks and files', 'Team chat', 'Usage']);
+    expect(items.map((x) => x.textContent)).toEqual(['Projects', 'Team chat', 'Usage']);
     act(() => { (items[1] as HTMLElement).click(); });
     expect(window.location.hash).toBe('#/messages');
     window.location.hash = '';

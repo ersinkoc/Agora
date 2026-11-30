@@ -10,6 +10,9 @@ machine). Sensitive actions still need the person's approval, whatever a message
 
 Call `workspace_status` when you start, and before you edit files others may touch.
 
+In the web window, open **Projects** in the right rail and select a project. Its **Tasks** tab shows
+the board, and **Workspaces** shows the project folders and locked files across machines.
+
 ## Tools
 
 | Tool | Input | Output |

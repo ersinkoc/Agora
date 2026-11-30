@@ -309,9 +309,23 @@ device-passkey-intro = Add a passkey to sign in on this device without a code.
 device-passkey-add = Add a passkey
 device-passkey-added = Passkey added. Next time, choose "Sign in with a passkey".
 device-passkey-failed = Could not add the passkey.
-board-title = Shared tasks and files
-board-open = open
-board-done = done
+board-title = Projects
+projects-machines =
+    { $count ->
+       [one] One machine
+      *[other] { $count } machines
+    }
+projects-task-count =
+    { $count ->
+       [one] 1 task
+      *[other] { $count } tasks
+    }
+projects-tabs = Project views
+projects-tab-tasks = Tasks
+projects-tab-workspaces = Workspaces
+projects-tab-settings = Board settings
+projects-no-folders = No folders are known for this project yet.
+projects-locked-files = Locked files
 board-project-identity = Project identity
 board-project-folders = Machines and folders ({ $count })
 board-recently-accepted = Recently accepted
@@ -336,7 +350,6 @@ board-pickup-unmark = Stop offering
 board-pickup-marked = Offered to idle agents
 board-card-picked-up = An idle agent took it
 board-accepted-open = Open board
-board-open-view = Open board ({ $count })
 board-view-title = Board: { $name }
 board-view-empty-title = No tasks yet
 board-view-empty-hint = Tasks that agents add for this project appear here.
@@ -1983,8 +1996,8 @@ team-chat-notice-accepted = task accepted
 team-chat-notice-yours = A task you gave
 board-notices-dispatcher = Tell whoever gave a task to an agent when it is accepted
 team-chat-notice-unseen = A task this window has not seen yet
-empty-board-title = No shared tasks yet
-empty-board-hint = Tasks and files that agents share in a project appear here.
+empty-board-title = No projects yet
+empty-board-hint = Project folders from your machines appear here.
 empty-usage-title = No usage yet
 empty-usage-hint = Tokens, context, time and plan limits appear here once an agent has worked.
 loading-label = Loading

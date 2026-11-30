@@ -37,11 +37,13 @@ More sizes and themes: `screens/panels-redesign-*` (desktop and narrow, dark and
   no clickable links), without control or bidirectional characters, in the rows and in the reading view. A window that opens, reloads
   or reconnects shows the recent messages from the hub (ADR-0103: up to 50); a person given a project sees its recent messages from
   before the grant too, as they see its board and agents, and only the messages an agent of a project they were given sent.
-- **Empty lists** (Changes, Team chat, Shared tasks and files, Usage, and the layout's panels that show them) all use the kit's empty
+- **Empty lists** (Changes, Team chat, Projects, Usage, and the layout's panels that show them) all use the kit's empty
   state: an icon in a tinted chip, a short title, one line on what will appear. Usage's own empty state names the plan limits, so no
   second note sits under it; plan limits a tool did report still show.
-- **Shared tasks and files:** a long project identity stays on one line and ends in an ellipsis (the whole id in its tooltip and when
-  copied); a long task title is cut to two lines (the board shows it whole).
+- **Projects** lists known projects with task and machine counts. Projects that share a name also show their project identity.
+  Select a project to open its task board. The **Workspaces** tab shows its folders across machines, locked files and project identity.
+  Owners can use **Board settings** on projects with task review enabled to configure accepted-task notices and idle-agent pickup.
+  Closing the dialog returns focus to the project row.
 
 ## Closed agents
 

@@ -58,8 +58,8 @@ try {
   const doing = await mk('Already being done');
   await client.tool('task_claim', { task_id: doing });
 
-  await page.getByRole('tab', { name: /^(Shared tasks and files|Ortak görevler ve dosyalar)$/ }).click();
-  await page.getByRole('button', { name: /^(Open board|Panoyu aç)/ }).click();
+  await page.getByRole('tab', { name: /^(Projects|Projeler)$/ }).click();
+  await page.locator('button[data-project-id]:visible').click();
   const board = page.getByRole('dialog');
   await board.waitFor();
   const col = name => board.locator(`[data-column="${name}"]`);

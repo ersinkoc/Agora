@@ -1084,7 +1084,7 @@ export interface BoardLeaseModel { path: string; holder: string; expiresAtMs: nu
 export interface BoardFolderModel { nodeId: string; machine: string; path: string }
 export interface BoardModel { projectId: string; project: string; reviewEnabled?: boolean; folders: BoardFolderModel[]; tasks: BoardTaskModel[]; leases: BoardLeaseModel[] }
 
-// The shared boards, one per project, with agent names instead of ids. A board only exists once something happened on it.
+// A project has a board even before its first task or file lock. Agent names replace ids in its rows.
 export function boards(v: View): BoardModel[] {
   const agents = new Map(tiles(v).map((t) => [t.id, t]));
   const label = (id: string) => agents.get(id)?.name ?? id;
@@ -1096,8 +1096,21 @@ export function boards(v: View): BoardModel[] {
     if (!context) contexts.set(project, (context = { project: lastSegment(path) || project, folders: new Map() }));
     context.folders.set(`${nodeId}\u0000${path}`, { nodeId, machine: v.nodes.get(nodeId)?.hostname || nodeId, path });
   };
+  const projects = new Set<string>();
+  const workspaceFolders = new Set<string>();
   for (const c of v.checkouts.values()) addFolder(c.projectId, c.nodeId, c.path);
-  for (const w of v.workspaces.values()) if (!w.managed) addFolder(w.projectId, w.nodeId, w.gitRoot || w.path);
+  for (const w of v.workspaces.values()) {
+    const path = w.gitRoot || w.path;
+    if (w.managed || !w.projectId || !w.nodeId || !path) continue;
+    addFolder(w.projectId, w.nodeId, path);
+    workspaceFolders.add(`${w.nodeId}\u0000${path}`);
+    projects.add(w.projectId);
+  }
+  // An inspected workspace can carry a portable id while discovery of the same folder reported a git id.
+  // Prefer the workspace for empty projects, and keep both contexts available for existing boards.
+  for (const c of v.checkouts.values()) {
+    if (c.projectId && c.nodeId && c.path && !workspaceFolders.has(`${c.nodeId}\u0000${c.path}`)) projects.add(c.projectId);
+  }
   const by = new Map<string, BoardModel>();
   const board = (id: string) => {
     let b = by.get(id);
@@ -1108,6 +1121,7 @@ export function boards(v: View): BoardModel[] {
     }
     return b;
   };
+  for (const id of projects) board(id);
   const heldBy = new Map<string, string[]>();
   for (const l of v.leases.values()) { const list = heldBy.get(l.agentId); if (list) list.push(l.path); else heldBy.set(l.agentId, [l.path]); }
   const handoffsByTask = new Map<string, HandoffDeliveryModel[]>();

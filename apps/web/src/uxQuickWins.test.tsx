@@ -10,7 +10,7 @@ import { byFolder, firstVisible, parseDiff, type DiffFile } from './net/diff';
 import { ClosedSummary } from './components/ClosedSummary';
 import { StartApproval } from './components/StartApproval';
 import { StateBadge } from './components/StateBadge';
-import { ProjectBoard } from './components/ProjectBoard';
+import { ProjectWorkspaces } from './components/ProjectBoard';
 import { NoAskBadge } from './components/NoAskBadge';
 import { demoStartApproval } from './fixtures';
 import { PRESETS, reduce, workspaceOf } from './layout/engine';
@@ -280,9 +280,9 @@ describe('quick win: a machine shows its id only when its name is shared', () =>
   it('the project board follows the same rule', () => {
     setLanguage('en');
     const two = [m('n1', 'Laptop'), m('n2', 'Laptop')];
-    expect(renderToStaticMarkup(<ProjectBoard onOpen={() => {}} board={board(two)} machines={two} />)).toContain('Laptop · n1');
+    expect(renderToStaticMarkup(<ProjectWorkspaces board={board(two)} machines={two} />)).toContain('Laptop · n1');
     const distinct = [m('n1', 'Laptop'), m('n2', 'Server')];
-    const html = renderToStaticMarkup(<ProjectBoard onOpen={() => {}} board={board(distinct)} machines={distinct} />);
+    const html = renderToStaticMarkup(<ProjectWorkspaces board={board(distinct)} machines={distinct} />);
     expect(html).toContain('>Laptop<');
     expect(html).not.toContain('Laptop · n1');
   });

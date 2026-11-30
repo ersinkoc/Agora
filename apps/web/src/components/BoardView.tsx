@@ -1,5 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useRef, useState } from 'react';
 import { t } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { COLUMN_PAGE, HELD_SHOWN, OWNER_MAX, TITLE_MAX, columnsOf, plain, type ColumnId } from './boardColumns';
@@ -11,7 +11,10 @@ import { EmptyState, StatusPill, Tag, type Tone } from './kit';
 import { NoAskBadge } from './NoAskBadge';
 import { BoardHandoffs } from './BoardHandoffs';
 import { BoardReview } from './BoardReview';
-import { PickupMark } from './BoardPickup';
+import { BoardPickup, BoardPickupContext, PickupMark } from './BoardPickup';
+import { BoardNotices, BoardNoticesContext } from './BoardNotices';
+import { ProjectWorkspaces } from './ProjectBoard';
+import { visible } from '../net/hidden';
 
 // Each column's mark and hue (the kit's tones): Backlog is a neutral fact, Doing is working blue, Done is finished green. The word and the
 // count say the same, so the colour is never the only sign.
@@ -77,17 +80,33 @@ export function BoardColumns({ board }: { board: BoardModel }) {
   );
 }
 
-// ADR-0095 step 1: a project's tasks in three columns, a deep view opened on demand. Step 2: a Backlog card offers "Give to an agent"
-// (the dialog, net/give.ts and GiveTask.tsx, sends it); nothing else here changes a task.
-export function BoardView({ board, onClose, returnFocus }: { board: BoardModel; onClose: () => void; returnFocus?: HTMLElement }) {
+const PROJECT_TABS = { tasks: 'projects-tab-tasks', workspaces: 'projects-tab-workspaces', settings: 'projects-tab-settings' } as const;
+type ProjectTab = keyof typeof PROJECT_TABS;
+
+export function BoardView({ board, machines = board.folders.map(f => ({ id: f.nodeId, name: f.machine })), onClose, returnFocus }: {
+  board: BoardModel;
+  machines?: readonly { id: string; name: string }[];
+  onClose: () => void;
+  returnFocus?: HTMLElement;
+}) {
   const content = useRef<HTMLDivElement>(null);
+  const id = useId();
+  const notices = useContext(BoardNoticesContext);
+  const pickup = useContext(BoardPickupContext);
+  const tabs: ProjectTab[] = ['tasks', 'workspaces'];
+  if (board.reviewEnabled && (notices || pickup)) tabs.push('settings');
+  const [selected, setSelected] = useState<ProjectTab>('tasks');
+  const active = tabs.includes(selected) ? selected : 'tasks';
   return (
     <Dialog.Root open onOpenChange={(o) => { if (!o) onClose(); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
         <Dialog.Content aria-describedby={undefined}
           // A dialog opened over the board (Give to an agent) takes Escape; the board never closes under it (dialogStack.ts).
-          ref={content} onEscapeKeyDown={(e) => { if (belowAnotherDialog(content.current)) e.preventDefault(); }}
+          ref={content} onOpenAutoFocus={(e) => {
+            const tab = content.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+            if (tab) { e.preventDefault(); tab.focus(); }
+          }} onEscapeKeyDown={(e) => { if (belowAnotherDialog(content.current)) e.preventDefault(); }}
           onCloseAutoFocus={(e) => {
             if (returnFocus?.isConnected) {
               e.preventDefault();
@@ -98,11 +117,40 @@ export function BoardView({ board, onClose, returnFocus }: { board: BoardModel; 
           className="fixed inset-2 z-50 flex flex-col overflow-hidden rounded-l border border-line bg-surface-raised shadow-pop md:inset-x-[3vw] md:inset-y-[4vh]">
           {/* The kit's dialog header: an icon chip, the title, and the icon close used by every other dialog. */}
           <header className="flex flex-none items-center gap-3 border-b border-line px-4 py-3">
-            <span aria-hidden className="kit-chip kit-tone-accent"><Icon name="board" className="size-4" /></span>
-            <Dialog.Title className="m-0 min-w-0 flex-1 truncate text-base font-semibold tracking-normal text-ink normal-case">{t('board-view-title', { name: plain(board.project, OWNER_MAX) })}</Dialog.Title>
+            <span aria-hidden className="kit-chip kit-tone-accent"><Icon name="folder" className="size-4" /></span>
+            <Dialog.Title dir="auto" className="m-0 min-w-0 flex-1 truncate text-base font-semibold tracking-normal text-ink normal-case">{visible(board.project)}</Dialog.Title>
             <Dialog.Close className="ide-iconbtn" aria-label={t('diff-close')} title={t('diff-close')}><Icon name="close" /></Dialog.Close>
           </header>
-          <BoardColumns board={board} />
+          <div role="tablist" aria-label={t('projects-tabs')} className="flex shrink-0 overflow-x-auto border-b border-line bg-surface-1" onKeyDown={(e) => {
+            const at = tabs.indexOf(active);
+            let next: ProjectTab | undefined;
+            const rtl = getComputedStyle(e.currentTarget).direction === 'rtl';
+            switch (e.key) {
+              case 'ArrowLeft': next = tabs[(at + (rtl ? 1 : tabs.length - 1)) % tabs.length]; break;
+              case 'ArrowRight': next = tabs[(at + (rtl ? tabs.length - 1 : 1)) % tabs.length]; break;
+              case 'Home': next = tabs[0]; break;
+              case 'End': next = tabs.at(-1); break;
+            }
+            if (!next) return;
+            e.preventDefault();
+            e.stopPropagation();
+            setSelected(next);
+            content.current?.querySelector<HTMLElement>(`[data-project-tab="${next}"]`)?.focus();
+          }}>
+            {tabs.map(tab => <button key={tab} type="button" role="tab" id={`${id}-${tab}-tab`} data-project-tab={tab} aria-selected={tab === active}
+              aria-controls={`${id}-${tab}-panel`} tabIndex={tab === active ? 0 : -1} className="ide-tab min-w-max! shrink-0" onClick={() => setSelected(tab)}>
+              {t(PROJECT_TABS[tab])}
+            </button>)}
+          </div>
+          {tabs.map(tab => <div key={tab} role="tabpanel" id={`${id}-${tab}-panel`} aria-labelledby={`${id}-${tab}-tab`} tabIndex={0} hidden={tab !== active}
+            className={tab === active ? 'flex min-h-0 flex-1 flex-col overflow-y-auto' : 'hidden'}>
+            {tab === 'tasks' && <BoardColumns board={board} />}
+            {tab === 'workspaces' && tab === active && <ProjectWorkspaces board={board} machines={machines} />}
+            {tab === 'settings' && tab === active && <div className="mx-auto grid w-full max-w-3xl content-start gap-4 p-4">
+              <BoardNotices projectId={board.projectId} />
+              <BoardPickup projectId={board.projectId} />
+            </div>}
+          </div>)}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

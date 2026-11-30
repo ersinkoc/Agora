@@ -25,7 +25,7 @@ describe('usage (no money)', () => {
   it('shows the rail subject only when there is something to measure, and still reads the old saved name', () => {
     expect(hasUsage([agent({})])).toBe(false);
     expect(hasUsage(fleet)).toBe(true);
-    expect(railItems({ needs: 0, changed: 0, messages: 0, hasBoard: false, hasUsage: true }).some((x) => x.id === 'usage')).toBe(true);
+    expect(railItems({ needs: 0, changed: 0, messages: 0, hasUsage: true }).some((x) => x.id === 'usage')).toBe(true);
     expect(loadRailTab({ getItem: () => 'cost' })).toBe('usage');
   });
   it('never draws a currency amount, even when an agent reported a cost', () => {

@@ -13,7 +13,7 @@ import { UsagePanel } from './UsagePanel';
 import { BoardNoticesContext, type BoardNoticesApi } from './BoardNotices';
 import { BoardPickupContext, type BoardPickupApi } from './BoardPickup';
 import { BoardColumns } from './BoardView';
-import { ProjectBoard } from './ProjectBoard';
+import { SharedBoards } from './SharedBoards';
 import { TeamChat } from './TeamChat';
 import type { NoticeRowModel } from '../net/notices';
 import type { MessageModel } from '../net/view';
@@ -123,7 +123,7 @@ export function PolishGallery() {
         <GiveContext.Provider value={give}><BoardColumns board={board} /></GiveContext.Provider>
       </div>
       <div data-polish-notices className="grid max-w-3xl grid-cols-1 gap-4 md:grid-cols-2">
-        <BoardNoticesContext.Provider value={noticesApi}><BoardPickupContext.Provider value={pickupApi}><ProjectBoard board={noticeBoard} onOpen={() => {}} /></BoardPickupContext.Provider></BoardNoticesContext.Provider>
+        <BoardNoticesContext.Provider value={noticesApi}><BoardPickupContext.Provider value={pickupApi}><SharedBoards boards={[noticeBoard]} /></BoardPickupContext.Provider></BoardNoticesContext.Provider>
         <div className="rounded-l border border-line bg-surface-1 p-2"><TeamChat messages={chatMessages} notices={chatNotices} now={AT} /></div>
       </div>
       <div data-polish-pickup className="flex h-[26rem] max-w-4xl flex-col overflow-hidden rounded-l border border-line">

@@ -150,3 +150,21 @@ describe('a closed agent is finished', () => {
     expect(tiles(view)[0]?.state).toBe('finished');
   });
 });
+
+it('lists a registered project before its first task or file lock', () => {
+  const view = fromSnapshot({ checkouts: [{ checkoutId: 'c', projectId: 'p', nodeId: 'machine', path: '/work/repo' }] });
+  expect(boards(view)).toEqual([{
+    projectId: 'p', project: 'repo', folders: [{ nodeId: 'machine', machine: 'machine', path: '/work/repo' }], tasks: [], leases: [],
+  }]);
+});
+
+
+it('prefers the inspected workspace identity without hiding tasks recorded under the checkout identity', () => {
+  const checkout = { checkoutId: 'c', projectId: 'git-id', nodeId: 'm', path: '/work/repo' };
+  const workspace = { workspaceId: 'w', projectId: 'portable-id', nodeId: 'm', gitRoot: '/work/repo', path: '/work/repo/subdir' };
+  const snapshot = { checkouts: [checkout], workspaces: [workspace] };
+  expect(boards(fromSnapshot(snapshot)).map(board => board.projectId)).toEqual(['portable-id']);
+  const withLegacyTask = fromSnapshot({ ...snapshot, tasks: [{ projectId: 'git-id', taskId: '1', title: 'Existing task' }] });
+  const existingBoard = boards(withLegacyTask).find(board => board.projectId === 'git-id');
+  expect(existingBoard).toMatchObject({ folders: [{ path: '/work/repo' }], tasks: [{ title: 'Existing task' }] });
+});

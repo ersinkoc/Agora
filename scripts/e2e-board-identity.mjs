@@ -71,32 +71,48 @@ try {
     await clients[i].tool('task_create', { title: `Project ${i ? 'B' : 'A'} task`, depends_on: [] });
     await clients[i].tool('lease_acquire', { paths: [`src/${i ? 'b' : 'a'}.txt`], ttl_s: 120, reason: 'fixture' });
   }
-  // Boards are a tab of the details panel, shown once there is a board.
-  const openBoards = () => page.getByRole('tab', { name: /^(Shared tasks and files|Ortak görevler ve dosyalar)$/ }).click();
-  await openBoards();
-  await page.getByText('Project A task', { exact: true }).waitFor();
-  await page.getByText('Project B task', { exact: true }).waitFor();
-  const cards = ids.map(id => page.locator(`[data-project-id="id:${id}"]`));
-  await cards[0].waitFor();
+  const openProjects = async () => {
+    const tab = page.getByRole('tab', { name: /^(Projects|Projeler)$/ });
+    if (await tab.getAttribute('aria-selected') !== 'true') await tab.click();
+  };
+  await openProjects();
+  const cards = ids.map(id => page.locator(`button[data-project-id="id:${id}"]`));
+  const dialog = page.getByRole('dialog');
+  for (const card of cards) await card.waitFor();
+  assert.equal(await page.locator('button[data-project-id]').filter({ hasText: 'shared' }).count(), 2);
   for (let i = 0; i < cards.length; i++) {
-    assert.equal(await cards[i].locator('strong').innerText(), 'shared');
-    assert.ok((await cards[i].innerText()).includes(`id:${ids[i]}`));
-    await cards[i].locator('summary').click();
-    assert.ok((await cards[i].innerText()).includes(paths[i]));
-    assert.ok((await cards[i].innerText()).includes(paths[i + 2]));
-    assert.ok((await cards[i].innerText()).includes('src/' + (i ? 'b' : 'a') + '.txt'));
-    assert.equal(await cards[i].getByText(`Project ${i ? 'A' : 'B'} task`, { exact: true }).count(), 0);
+    const ownTask = `Project ${i ? 'B' : 'A'} task`;
+    await cards[i].waitFor();
+    const summary = await cards[i].innerText();
+    assert.ok(summary.includes('shared') && summary.includes(`id:${ids[i]}`));
+    assert.ok(!summary.includes(ownTask) && !summary.includes(paths[i]));
+    await cards[i].click();
+    await dialog.getByText(ownTask, { exact: true }).waitFor();
+    assert.equal(await dialog.getByText(`Project ${i ? 'A' : 'B'} task`, { exact: true }).count(), 0);
+    // The first tab starts with focus. ArrowRight opens Workspaces and puts focus on its tab.
+    await page.keyboard.press('ArrowRight');
+    const workspaces = dialog.getByRole('tab', { name: 'Workspaces' });
+    assert.equal(await workspaces.getAttribute('aria-selected'), 'true');
+    assert.ok(await workspaces.evaluate(el => el === document.activeElement));
+    const detail = await dialog.getByRole('tabpanel', { name: 'Workspaces' }).innerText();
+    assert.ok(detail.includes(paths[i]) && detail.includes(paths[i + 2]));
+    assert.ok(detail.includes('src/' + (i ? 'b' : 'a') + '.txt'));
+    if (i === 1) {
+      await clients[i].tool('task_create', { title: 'Second B task', depends_on: [] });
+      assert.equal(await workspaces.getAttribute('aria-selected'), 'true');
+      await page.keyboard.press('ArrowLeft');
+      await dialog.getByText('Second B task', { exact: true }).waitFor();
+    }
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    await page.waitForFunction(id => document.activeElement?.getAttribute('data-project-id') === id, `id:${ids[i]}`);
   }
-  await cards[1].locator('summary').click();
-  await clients[1].tool('task_create', { title: 'Second B task', depends_on: [] });
-  await cards[1].getByText('Second B task', { exact: true }).waitFor();
-  assert.equal(await cards[0].locator('details').getAttribute('open'), '');
-  assert.equal(await cards[1].locator('details').getAttribute('open'), null);
   await page.reload();
-  await openBoards();
-  await cards[0].getByText('Project A task', { exact: true }).waitFor();
-  await cards[1].getByText('Second B task', { exact: true }).waitFor();
-  assert.ok((await cards[0].innerText()).includes('src/a.txt'));
+  await openProjects();
+  await cards[1].click();
+  await dialog.getByText('Second B task', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
   const screenshots = process.env.AGORA_SCREENSHOTS;
   if (screenshots) {
     mkdirSync(screenshots, { recursive: true });
@@ -106,14 +122,21 @@ try {
       for (const theme of ['dark', 'light']) {
         await page.emulateMedia({ colorScheme: theme });
         await page.reload();
-        await openBoards();
+        await page.waitForFunction(t => document.documentElement.dataset.theme === t, theme);
+        await openProjects();
         await cards[0].waitFor();
-        for (const card of cards) await card.locator('summary').click();
-        await page.screenshot({ path: join(screenshots, `boards-${lang}-${theme}.png`), fullPage: true, animations: 'disabled' });
+        await page.screenshot({ path: join(screenshots, `projects-${lang}-${theme}.png`), fullPage: true, animations: 'disabled' });
+        await cards[0].click();
+        await dialog.getByRole('tab', { name: /^(Workspaces|Çalışma alanları)$/ }).click();
+        await page.screenshot({ path: join(screenshots, `project-workspaces-${lang}-${theme}.png`), fullPage: true, animations: 'disabled' });
+        await page.keyboard.press('Escape');
+        await dialog.waitFor({ state: 'detached' });
       }
     }
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.screenshot({ path: join(screenshots, 'boards-tr-phone-light.png'), fullPage: true, animations: 'disabled' });
+    await page.goto(new URL('#/board', page.url()).href);
+    await cards[0].click();
+    await page.screenshot({ path: join(screenshots, 'projects-tr-phone-light.png'), fullPage: true, animations: 'disabled' });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   }
   assert.deepEqual(errors, []);

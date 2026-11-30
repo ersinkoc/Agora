@@ -361,7 +361,7 @@ async function livePart() {
     await each('board', async (width) => {
       await panes(pane('p1', 'fleet'), pane('p2', 'tasks'));
       await page.goto(`${origin}/#/${width === 'phone' ? 'board' : ''}`); await page.reload();
-      await page.getByRole('button', { name: /^Open board/ }).locator('visible=true').first().click();
+      await page.locator('button[data-project-id]:visible').first().click();
       await page.getByRole('dialog').getByText('Port the parser to the new token API').waitFor();
     });
     await each('team-chat', async (width) => {

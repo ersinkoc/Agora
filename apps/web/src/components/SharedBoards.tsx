@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useMemo, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { getLanguage, t } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { BoardView } from './BoardView';
@@ -36,7 +36,6 @@ export function acceptedTaskNotices(boards: readonly BoardModel[]): AcceptedTask
 
 export function SharedBoards({ boards }: { boards: readonly BoardModel[] }) {
   const owner = useContext(ShowAcceptedTasks);
-  const titleId = useId();
   const notices = useMemo(() => owner ? acceptedTaskNotices(boards) : [], [boards, owner]);
   const [opened, setOpened] = useState<{ projectId: string; trigger: HTMLButtonElement }>();
   const active = opened && boards.find(board => board.projectId === opened.projectId);
@@ -45,10 +44,12 @@ export function SharedBoards({ boards }: { boards: readonly BoardModel[] }) {
   const dateFormat = notices.length > 0 ? new Intl.DateTimeFormat(getLanguage(), { dateStyle: 'medium', timeStyle: 'short' }) : undefined;
 
   // A machine's ID is needed only when more than one machine shares its name.
-  const machines = [...new Map(boards.flatMap(b => b.folders).map(f => [f.nodeId, { id: f.nodeId, name: f.machine }] as const)).values()];
+  const machines = active ? [...new Map(boards.flatMap(b => b.folders).map(f => [f.nodeId, { id: f.nodeId, name: f.machine }] as const)).values()] : [];
+  const nameCounts = new Map<string, number>();
+  for (const board of boards) nameCounts.set(board.project, (nameCounts.get(board.project) ?? 0) + 1);
   return <div className="grid gap-2">
-    {dateFormat && <section aria-labelledby={titleId} className="min-w-0 rounded-m border border-line bg-surface-0">
-      <h3 id={titleId} className="m-0 px-3 py-2 text-xs font-semibold normal-case tracking-normal text-ink">{t('board-recently-accepted')}</h3>
+    {dateFormat && <details className="min-w-0 rounded-m border border-line bg-surface-0">
+      <summary className="cursor-pointer px-3 py-2 text-xs font-semibold text-ink">{t('board-recently-accepted')}</summary>
       <ul className="m-0 max-h-64 list-none overflow-auto px-1 pb-1">
         {notices.map(({ board, task, revision, decidedAtMs }) => {
           const date = new Date(decidedAtMs);
@@ -69,8 +70,8 @@ export function SharedBoards({ boards }: { boards: readonly BoardModel[] }) {
           </li>;
         })}
       </ul>
-    </section>}
-    {boards.map(board => <ProjectBoard key={board.projectId} board={board} machines={machines} onOpen={trigger => open(board.projectId, trigger)} />)}
-    {active && <BoardView key={active.projectId} board={active} onClose={() => setOpened(undefined)} returnFocus={opened?.trigger} />}
+    </details>}
+    {boards.map(board => <ProjectBoard key={board.projectId} board={board} showIdentity={(nameCounts.get(board.project) ?? 0) > 1} onOpen={trigger => open(board.projectId, trigger)} />)}
+    {active && <BoardView key={active.projectId} board={active} machines={machines} onClose={() => setOpened(undefined)} returnFocus={opened?.trigger} />}
   </div>;
 }

@@ -46,7 +46,7 @@ terminals get the key bar when the screen is a touch screen.
    While the link is down Allow and Deny are disabled everywhere on the phone and say why. The state of the link has a row of its own
    under the title bar (it no longer pushes the buttons off a 390 px screen); that row is the one banner for the link, and the bar adds only the reason next to its disabled buttons.
 3. The bar at the bottom of the list: **Search** (the command palette: agents, language, pages), **Start**, **Machines**, **This
-   device** and **More**, a menu of the side panel's deep subjects (rows a finger can press): **Shared tasks and files** (the board,
+   device** and **More**, a menu of the side panel's deep subjects (rows a finger can press): **Projects** (project summaries and boards,
    `#/board`), **Team chat** (`#/messages`) and **Usage** (`#/usage`), each a screen of its own with Back that draws what the side
    panel draws (visual pass 2026-11, finding 15). The other pages (machines, this device, activity) keep their own frame with Back. **Edit theme** (palette or This
    device) opens the theme editor ([themes.md](themes.md)) as a screen of its own (`#/theme`) with Back.

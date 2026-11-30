@@ -35,6 +35,14 @@ function walk(v: unknown, path = '$', out: string[] = []): string[] {
 describe('the plugin view and its answers', () => {
   const view = viewOf({ pane: 'p1', kind: 'tool', agent: fleet[0], fleet, boards, now: 10_000, chatOf: () => ({ connect: () => ({ close() {} }) }), loadDiff: async () => '' });
 
+  it('keeps task access scoped to projects with board activity', () => {
+    const [existing] = boards;
+    const empty = { ...existing!, project: 'Registered only', tasks: [], leases: [] };
+    const locked = { ...existing!, project: 'Lease only', tasks: [] };
+    const projected = viewOf({ pane: 'p1', kind: 'global', fleet, boards: [empty, locked], now: 0 });
+    expect(project('tasks.read', projected, theme)).toEqual({ boards: [{ project: 'Lease only', tasks: [] }] });
+  });
+
   it('answers each capability with plain data: no approvals, no terminal data, no actions', () => {
     for (const cap of READ_CAPABILITIES) {
       const data = project(cap, view, theme);

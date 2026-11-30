@@ -466,7 +466,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
 
 // The side panel's deep subjects, reached from More in the bottom bar: the board, Team chat and Usage.
 const DETAILS_LABEL: Record<PhoneDetailsTab, string> = { board: 'board-title', messages: 'ide-tab-messages', usage: 'ide-tab-usage' };
-const DETAILS_ICON: Record<PhoneDetailsTab, IconName> = { board: 'board', messages: 'chat', usage: 'gauge' };
+const DETAILS_ICON: Record<PhoneDetailsTab, IconName> = { board: 'folder', messages: 'chat', usage: 'gauge' };
 const moreItems = (): MenuItem[] => (Object.keys(PHONE_DETAILS) as PhoneDetailsTab[]).map((tab) => ({
   label: t(DETAILS_LABEL[tab]), lead: <Icon name={DETAILS_ICON[tab]} className="size-4 text-muted" />, run: () => { window.location.hash = PHONE_DETAILS[tab]; },
 }));
