@@ -1,6 +1,7 @@
 # 0141. Track GitHub work and approve actions from a project
-Status: Proposed
+Status: Accepted
 Date: 2026-11-30
+Accepted: 2026-11-30
 
 ## Context
 

@@ -156,5 +156,5 @@ Date: YYYY-MM-DD
 | 0138 | Tool steps in a chat log are coloured by their kind | Accepted |
 | 0139 | A window's terminal output is paced by what it has read | Accepted |
 | 0140 | Agent names are kept the same on a person's devices | Accepted |
-| 0141 | Track GitHub work and approve actions from a project | Proposed |
+| 0141 | Track GitHub work and approve actions from a project | Accepted |
 | 0142 | Installing an agent from the window: the protocol (ADR-0087 rung 4) | Proposed |
