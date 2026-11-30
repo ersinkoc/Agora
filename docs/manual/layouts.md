@@ -70,6 +70,12 @@ buildings, floors and desks beyond the ones displayed at first.
 The campus has cutaway buildings around a sorting pavilion and gardens. A building's roofline and
 materials help tell it apart from the others. Zoom into a floor to see its desk and room details.
 
+Idle agents with no active claim walk in their machine's garden. An assignment, delivered
+handoff, or change to a working state brings them back to their floor. Agents waiting
+for your OK stay where you can find them. The **Idle** filter locates agents eligible for a
+break in the directory. The gardens use the same reported state for terminal and
+structured agents.
+
 Use **Places** to search across the campus. Press Enter to visit the first result, or use
 **Needs you** to find agents waiting for you. Click a floor or desk in the scene to inspect
 it. The location bar returns to the floor, building, or campus. **Top view** looks straight

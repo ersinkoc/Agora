@@ -7,6 +7,7 @@ export interface OfficeAgent {
   name: string;
   parentId?: string;
   state: UiState;
+  assigned?: boolean;
 }
 
 export interface OfficeFloor {
@@ -34,6 +35,24 @@ export interface OfficeActivity {
   fromMachine?: string;
   toMachine?: string;
   kind: 'message' | 'capsule' | 'task';
+}
+
+function indexAgents(buildings: readonly OfficeBuilding[], onlyOnline: boolean) {
+  const agents = new Map<string, { agent: OfficeAgent; machine: string; project?: string }>();
+  const local = new Map<string, string | undefined>();
+  for (const building of buildings) {
+    if (onlyOnline && !building.online) continue;
+    for (const floor of building.floors) {
+      for (const agent of floor.agents) {
+        agents.set(agent.id, { agent, machine: building.id, project: floor.projectId });
+        const key = JSON.stringify([floor.projectId, agent.id.split('/').at(-1)]);
+        local.set(key, local.has(key) ? undefined : agent.id);
+      }
+    }
+  }
+  const inProject = (project: string, id: string) =>
+    agents.get(id)?.project === project ? id : local.get(JSON.stringify([project, id]));
+  return { agents, inProject };
 }
 
 const byName = (a: { name: string; id: string }, b: { name: string; id: string }) =>
@@ -85,7 +104,21 @@ export function officePlan(
     building.floors.sort(byName);
     for (const floor of building.floors) floor.agents.sort(byName);
   }
+  if (boards.some((board) => board.tasks.some((task) => task.status === 'claimed' && task.ownerId))) {
+    const { agents, inProject } = indexAgents(buildings, false);
+    for (const board of boards) {
+      for (const task of board.tasks) {
+        const id = task.status === 'claimed' && task.ownerId ? inProject(board.projectId, task.ownerId) : undefined;
+        const entry = id ? agents.get(id) : undefined;
+        if (entry) entry.agent.assigned = true;
+      }
+    }
+  }
   return buildings.sort(byName);
+}
+
+export function onBreak(agent: OfficeAgent, online: boolean): boolean {
+  return online && agent.state === 'idle' && !agent.assigned;
 }
 
 export function officeMessageKey(message: MessageModel) {
@@ -93,19 +126,7 @@ export function officeMessageKey(message: MessageModel) {
 }
 
 export function officeActivity(buildings: readonly OfficeBuilding[], messages: readonly MessageModel[], boards: readonly BoardModel[]): OfficeActivity[] {
-  const agents = new Map<string, { machine: string; project?: string }>();
-  const local = new Map<string, string | undefined>();
-  for (const building of buildings) {
-    if (!building.online) continue;
-    for (const floor of building.floors) {
-      for (const agent of floor.agents) {
-        agents.set(agent.id, { machine: building.id, project: floor.projectId });
-        const key = JSON.stringify([floor.projectId, agent.id.split('/').at(-1)]);
-        local.set(key, local.has(key) ? undefined : agent.id);
-      }
-    }
-  }
-
+  const { agents, inProject } = indexAgents(buildings, true);
   const out: OfficeActivity[] = [];
   for (const message of [...messages].reverse()) {
     const { fromId: from, toId: to } = message;
@@ -120,7 +141,7 @@ export function officeActivity(buildings: readonly OfficeBuilding[], messages: r
   }
   for (const board of boards) {
     for (const signal of taskSignals([board])) {
-      const to = agents.get(signal.to)?.project === board.projectId ? signal.to : local.get(JSON.stringify([board.projectId, signal.to]));
+      const to = inProject(board.projectId, signal.to);
       if (to) out.push({ key: signal.key, to, kind: 'task' });
     }
   }

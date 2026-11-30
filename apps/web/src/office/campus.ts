@@ -1,4 +1,6 @@
 import type { Color, Vector3 } from 'three';
+import { BASE_FLOOR_Y } from './floorPlan';
+import { GARDEN_Y, GARDEN_Z, LIFT_X, LIFT_Z } from './garden';
 import { FLOOR_D, FLOOR_W, LEVEL_H, plants, type Blocks, type Palette } from './scenery';
 
 export function houseStyle(p: Palette, identity: string, online: boolean) {
@@ -172,4 +174,37 @@ export function postalStation(b: Blocks, p: Palette, mail: Vector3, floorZ: numb
   b.add(x - 0.31, y - 0.056, z + 0.635, 0.48, 0.042, 0.035, online ? p.accent : p.muted, online);
   b.roundProp(x, y, z, 0.98, 0.21, 0.98, facade);
   b.roundProp(x, y, z, 0.69, 0.225, 0.69, p.back);
+}
+
+export function officeGarden(b: Blocks, p: Palette, lot: Vector3, facade: Color, levels: number) {
+  const { x, z } = lot;
+  const garden = z + GARDEN_Z;
+  const tint = p.foliage.clone().lerp(p.stone, 0.56);
+  b.add(x - 3.14, -0.035, garden, 5.32, 0.25, 2.67, p.line);
+  b.add(x - 3.14, 0.098, garden, 5.14, 0.043, 2.49, p.stone);
+  b.add(x - 3.14, 0.137, garden, 2.89, 0.057, 0.72, tint);
+  plants(b, p, x - 4.32, GARDEN_Y, garden, 0.89);
+  plants(b, p, x - 1.97, GARDEN_Y, garden, 0.83);
+  bench(b, p, x - 3.14, GARDEN_Y, garden);
+  for (const end of [-5.47, -0.84]) {
+    const bx = x + end;
+    b.add(bx, GARDEN_Y, garden - 1.15, 0.42, 0.035, 0.10, facade, true);
+    b.add(bx, GARDEN_Y, garden + 1.15, 0.42, 0.035, 0.10, facade, true);
+  }
+  const height = 1.84 + BASE_FLOOR_Y + (levels - 1) * LEVEL_H;
+  const lift = x + LIFT_X;
+  const entranceZ = z + LIFT_Z;
+  for (const dx of [-0.52, 0.52]) {
+    b.add(lift + dx, height / 2, entranceZ - 0.40, 0.14, height, 0.14, facade);
+    b.add(lift + dx, height / 2, entranceZ - 0.35, 0.045, height - 0.3, 0.046, p.porcelain, true);
+  }
+  b.add(lift, height, entranceZ, 1.21, 0.15, 1.10, facade);
+  b.add(lift, 0.025, entranceZ, 1.26, 0.14, 1.16, p.stone);
+  b.add(x - 5.96, 0.016, z + 5.78, 1.03, 0.045, 2.43, p.stone);
+  for (let level = 0; level < levels; level++) {
+    const y = BASE_FLOOR_Y + level * LEVEL_H;
+    const floorEntrance = z + 4.55 - level * 0.9;
+    b.add(lift - 0.24, y - 0.14, floorEntrance, 1.58, 0.28, 1.17, facade);
+    b.add(lift, y - 0.12, (floorEntrance + entranceZ) / 2, 1.21, 0.21, entranceZ - floorEntrance + 0.67, p.stone);
+  }
 }

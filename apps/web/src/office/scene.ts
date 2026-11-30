@@ -3,11 +3,12 @@ import {
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { OfficeActivity, OfficeAgent, OfficeBuilding, OfficeFloor, OfficeSelection } from './model';
-import { taskColumns } from './model';
+import { onBreak, taskColumns } from './model';
 import { includePlaces } from './directory';
-import { buildingCore, courtyard, houseStyle, plaza, postalStation } from './campus';
+import { buildingCore, courtyard, houseStyle, officeGarden, plaza, postalStation } from './campus';
 import { WalkControls, type WalkInput } from './walk';
 import { BASE_FLOOR_Y, FLOOR_D, FLOOR_W, deskPosition, floorObstacles } from './floorPlan';
+import { gardenPosition, gardenRoutes, moveInGarden, placeInGarden, type GardenPosition, type GardenRoutes } from './garden';
 import { Blocks, LEVEL_H, avatar, capsule, desk, officeFloor, officePalette, paper, pet, roomInterior, tube } from './scenery';
 
 export const CAMPUS_LIMIT = 12;
@@ -27,6 +28,11 @@ interface Figure {
   live: boolean;
   visit?: number;
   labelHeight: number;
+  gardens: GardenRoutes;
+  trip: GardenPosition;
+  seat: number;
+  heading: number;
+  pendingVisit?: boolean;
 }
 
 interface Flight {
@@ -37,7 +43,7 @@ interface Flight {
   start: number;
 }
 
-interface SceneTarget { location: OfficeSelection; bounds: Box3; board?: string }
+interface SceneTarget { location: OfficeSelection; bounds: Box3; board?: string; walker?: Figure }
 export type WalkTarget = { kind: 'board' } | { kind: 'agent'; id: string };
 
 export class OfficeScene {
@@ -87,6 +93,7 @@ export class OfficeScene {
   private paused = false;
   private raf = 0;
   private lastFrame = 0;
+  private lastActorFrame?: number;
   private dirty = true;
   private width = 1;
   private height = 1;
@@ -163,7 +170,7 @@ export class OfficeScene {
     };
     const geometryKey = JSON.stringify([selection?.machine, selection?.floor, visible.map((building) => [
       building.id, building.online, floorsOf(building).map((floor) => [floor.id, floor.hasBoard,
-        desksOf(floor).map((a) => [a.id, a.state, a.parentId]),
+        desksOf(floor).map((a) => [a.id, a.state, a.assigned, a.parentId]),
         taskColumns.map((status) => Math.min(4, floor.tasks.filter((task) => task.status === status).length)),
       ]),
     ])]);
@@ -194,7 +201,7 @@ export class OfficeScene {
     const p = this.palette;
     const active = !!this.selection;
     const showFloor = !!this.selection?.floor;
-    const priorVisits = new Map([...this.figures].map(([id, figure]) => [id, figure.visit]));
+    const priorFigures = new Map(this.figures);
     // Flight models own resources from the previous geometry. Preserve routes across live state changes.
     const activeFlights = this.flights;
     this.ambient.intensity = p.daylight ? 1.16 : 1.52;
@@ -221,7 +228,7 @@ export class OfficeScene {
       const rowLength = Math.min(columns, buildings.length - row * columns);
       return new Vector3((i % columns - (rowLength - 1) / 2) * 18, 0, (row - (rows - 1) / 2) * 17);
     });
-    const courtZ = active ? 9.2 : (rows - 1) * 8.5 + 9.2;
+    const courtZ = (rows - 1) * 8.5 + 12.7;
     this.hub.set(0, 0.5, courtZ);
     const width = showFloor ? 21 : active ? 29 : Math.max(29, columns * 18 + 2);
     const depth = showFloor ? 18 : rows * 17 + 14;
@@ -251,6 +258,7 @@ export class OfficeScene {
       const levels = floors.length ? floors : [undefined];
       const style = houseStyle(p, building.id, building.online);
       buildingCore(b, p, base, levels.length, style, building.online, showFloor);
+      officeGarden(b, p, base, style.facade, levels.length);
       const port = new Vector3(base.x + 7.55, this.post.y, base.z + 4.65);
       this.buildingPorts.set(building.id, port);
       const topPort = port.clone().setY(1.33 + (levels.length - 1) * LEVEL_H);
@@ -284,7 +292,17 @@ export class OfficeScene {
           figure.human.position.copy(at);
           this.model.add(figure.human);
           const labelHeight = 2.75 - (deskIndex % 3) * 0.26;
-          this.figures.set(agent.id, { ...figure, home: at, board, agent, live: building.online, visit: priorVisits.get(agent.id), labelHeight });
+          const previous = priorFigures.get(agent.id);
+          const gardens = gardenRoutes(at, origin, base);
+          const seat = level * DESK_LIMIT + deskIndex + 1;
+          const sameLot = previous?.home.equals(at) && previous.gardens.loop.points[0]?.equals(gardens.loop.points[0]!);
+          const trip = sameLot && previous ? previous.trip : gardenPosition(gardens, onBreak(agent, building.online), seat);
+          if (sameLot && previous) figure.human.position.copy(previous.human.position);
+          const actor: Figure = { ...figure, home: at, board, agent, live: building.online, labelHeight,
+            gardens, trip, seat, heading: previous?.heading ?? 0, pendingVisit: previous?.pendingVisit, visit: previous?.visit };
+          this.figures.set(agent.id, actor);
+          this.targets.push({ location: { machine: building.id, floor: floor.id, agent: agent.id },
+            bounds: new Box3(), walker: actor });
           const tag = at.clone().add(new Vector3(0, labelHeight, 0.2));
           this.labels.set(officeKey(building.id, floor.id, agent.id), tag);
           this.agentLabels.set(agent.id, tag);
@@ -326,7 +344,7 @@ export class OfficeScene {
     this.frame.makeEmpty();
     for (const origin of origins) {
       this.frame.expandByPoint(new Vector3(origin.x - 7.8, 0, origin.z - 5.2 - (tallest / LEVEL_H) * 0.9));
-      this.frame.expandByPoint(new Vector3(origin.x + 8.5, tallest + (showFloor ? 2.8 : 3.9), origin.z + 5.4));
+      this.frame.expandByPoint(new Vector3(origin.x + 8.5, tallest + (showFloor ? 2.8 : 3.9), origin.z + 9.12));
     }
     if (!showFloor) {
       this.frame.expandByPoint(new Vector3(-12.2, 0, courtZ + 2.7));
@@ -343,7 +361,7 @@ export class OfficeScene {
     for (const event of activity.slice(-MAX_FLIGHTS)) {
       const path = this.flightPath(event);
       const to = this.figures.get(event.to);
-      if (path && to && event.kind === 'task') to.visit = now;
+      if (path && to && event.kind === 'task') to.pendingVisit = true;
       if (!path) continue;
       if (this.flights.length === MAX_FLIGHTS) this.flights.shift()!.model.visible = false;
       const model = this.flightModel(event.kind, this.flights);
@@ -415,6 +433,12 @@ export class OfficeScene {
     let closest = range * range;
     for (const target of this.targets) {
       if (walk && !target.board && !target.location.agent) continue;
+      if (target.walker) {
+        if (target.walker.trip.commute <= 0) continue;
+        const { x, y, z } = target.walker.human.position;
+        target.bounds.min.set(x - 0.38, y, z - 0.35);
+        target.bounds.max.set(x + 0.38, y + 1.48, z + 0.35);
+      }
       if (!this.ray.ray.intersectBox(target.bounds, this.point)) continue;
       const distance = this.ray.ray.origin.distanceToSquared(this.point);
       if (distance < closest) {
@@ -504,7 +528,7 @@ export class OfficeScene {
   reset = () => {
     if (this.walker.active) { this.walker.reset(); return; }
     this.atHome = true;
-    const picked = this.selection?.agent ? this.figures.get(this.selection.agent)?.home : undefined;
+    const picked = this.selection?.agent ? this.figures.get(this.selection.agent)?.human.position : undefined;
     const target = picked ? picked.clone().add(new Vector3(0, 0.72, -0.07)) : this.center;
     const view = (this.plan ? this.view.set(0, 1, 0.005) : this.view.set(0.64, 1.05, 1.16)).normalize();
     const right = new Vector3(0, 1, 0).cross(view).normalize();
@@ -549,7 +573,10 @@ export class OfficeScene {
     if (this.paused || this.reduced.matches) {
       for (const flight of this.flights) flight.model.visible = false;
       this.flights = [];
-      for (const figure of this.figures.values()) figure.visit = undefined;
+      for (const figure of this.figures.values()) {
+        figure.visit = undefined;
+        figure.pendingVisit = undefined;
+      }
     }
     this.invalidate();
   };
@@ -576,6 +603,7 @@ export class OfficeScene {
   private visibility = () => {
     if (!this.sceneVisible || document.hidden) {
       this.walker.stop();
+      this.lastActorFrame = undefined;
       cancelAnimationFrame(this.raf);
       this.raf = 0;
       return;
@@ -605,6 +633,8 @@ export class OfficeScene {
 
   private drawActors(now: number) {
     const moving = !this.paused && !this.reduced.matches;
+    const seconds = moving && this.lastActorFrame !== undefined ? Math.min(0.055, Math.max(0, now - this.lastActorFrame) / 1000) : 0;
+    this.lastActorFrame = now;
     const time = moving ? now / 1000 : 0;
     if (this.cat) {
       const floorCat = !!this.selection?.floor;
@@ -615,21 +645,42 @@ export class OfficeScene {
     }
     for (const [id, figure] of this.figures) {
       const { home, human, agent, live, marker } = figure;
-      const walking = moving && figure.visit !== undefined ? (now - figure.visit) / 4800 : 1;
-      human.position.copy(home);
+      const oldX = human.position.x;
+      const oldZ = human.position.z;
+      const visiting = moving && figure.visit !== undefined ? (now - figure.visit) / 4800 : 1;
+      const resting = onBreak(agent, live) && !figure.pendingVisit && visiting >= 1;
+      if (moving && live) {
+        if (resting || figure.trip.commute > 0) moveInGarden(figure.gardens, figure.trip, resting, seconds);
+      } else {
+        figure.trip = gardenPosition(figure.gardens, resting, figure.seat);
+      }
       human.rotation.set(0, 0, 0);
-      if (walking < 1) {
-        const progress = Math.max(0, Math.min(1, walking * 3, (1 - walking) * 3));
-        human.position.lerp(figure.board, progress);
-        human.rotation.y = Math.atan2(home.x - figure.board.x, home.z - figure.board.z) + (walking > 0.65 ? Math.PI : 0);
-        human.position.y += Math.abs(Math.sin(time * 17)) * 0.08;
-      } else if (live) {
-        if (agent.state === 'idle') {
+      if (figure.trip.commute > 0) {
+        placeInGarden(figure.gardens, figure.trip, human.position);
+        const dx = human.position.x - oldX;
+        const dz = human.position.z - oldZ;
+        if (moving && Math.hypot(dx, dz) > 0.0001) {
+          figure.heading = Math.atan2(-dx, -dz);
+          human.position.y += Math.abs(Math.sin(time * (resting ? 6 : 14) + figure.seat)) * 0.062;
+        }
+        human.rotation.y = figure.heading;
+      } else {
+        human.position.copy(home);
+        if (figure.pendingVisit) {
+          figure.pendingVisit = undefined;
+          figure.visit = now;
+        }
+        if (visiting < 1) {
+          const progress = Math.max(0, Math.min(1, visiting * 3, (1 - visiting) * 3));
+          human.position.lerp(figure.board, progress);
+          human.rotation.y = Math.atan2(home.x - figure.board.x, home.z - figure.board.z) + (visiting > 0.65 ? Math.PI : 0);
+          human.position.y += Math.abs(Math.sin(time * 17)) * 0.08;
+        } else if (live && agent.state === 'idle') {
           human.rotation.x = -0.25;
           human.position.y -= 0.1 + Math.sin(time * 1.7) * 0.022;
-        } else if (agent.state === 'working') {
+        } else if (live && agent.state === 'working') {
           human.rotation.x = 0.13 + Math.sin(time * 8 + home.x) * 0.055;
-        } else if (agent.state === 'finished') {
+        } else if (live && agent.state === 'finished') {
           human.rotation.y = 0.65;
         }
       }

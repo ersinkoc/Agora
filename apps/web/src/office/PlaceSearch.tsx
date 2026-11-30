@@ -3,7 +3,7 @@ import { Icon } from '../components/Icon';
 import { StateBadge } from '../components/StateBadge';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
-import { findPlaces, type OfficePlace } from './directory';
+import { findPlaces, type OfficeFilter, type OfficePlace } from './directory';
 import type { OfficeSelection } from './model';
 
 const PAGE = 16;
@@ -14,14 +14,19 @@ export function PlaceSearch({ places, onVisit, children }: {
   children: ReactNode;
 }) {
   const [query, setQuery] = useState('');
-  const [waiting, setWaiting] = useState(false);
+  const [filter, setFilter] = useState<OfficeFilter>();
   const [limit, setLimit] = useState(PAGE);
   const count = places.filter((place) => place.state === 'needs-you').length;
-  const filtering = waiting || !!query.trim();
-  const matches = filtering ? findPlaces(places, query, waiting) : [];
+  const breaks = places.filter((place) => place.break).length;
+  const filtering = !!filter || !!query.trim();
+  const matches = filtering ? findPlaces(places, query, filter) : [];
+  const toggle = (choice: OfficeFilter) => {
+    setFilter(filter === choice ? undefined : choice);
+    setLimit(PAGE);
+  };
   const visit = (location: OfficeSelection) => {
     setQuery('');
-    setWaiting(false);
+    setFilter(undefined);
     setLimit(PAGE);
     onVisit(location);
   };
@@ -39,10 +44,14 @@ export function PlaceSearch({ places, onVisit, children }: {
           setLimit(PAGE);
         }} />
       </form>
-      <button type="button" className="kit-btn kit-btn--sm office-filter" aria-pressed={waiting} onClick={() => {
-        setWaiting(!waiting);
-        setLimit(PAGE);
-      }}>{t('office-waiting', { count })}</button>
+      <div className="office-filters">
+        <button type="button" className="kit-btn kit-btn--sm office-filter" aria-pressed={filter === 'waiting'} onClick={() => toggle('waiting')}>
+          {t('office-waiting', { count })}
+        </button>
+        <button type="button" className="kit-btn kit-btn--sm office-filter" aria-pressed={filter === 'garden'} onClick={() => toggle('garden')}>
+          {t('state-idle')} <span className="office-numeric">{breaks}</span>
+        </button>
+      </div>
     </div>
     {!filtering ? children : <section className="office-section">
       {!matches.length && <p className="office-muted" role="status">{t('office-search-empty')}</p>}

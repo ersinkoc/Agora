@@ -1,6 +1,8 @@
 import { fuzzyScore, rank } from '../fuzzy';
 import type { UiState } from '../model';
-import type { OfficeBuilding, OfficeSelection } from './model';
+import { onBreak, type OfficeBuilding, type OfficeSelection } from './model';
+
+export type OfficeFilter = 'waiting' | 'garden';
 
 export interface OfficePlace {
   location: OfficeSelection;
@@ -9,6 +11,7 @@ export interface OfficePlace {
   machine: string;
   floor?: string;
   state?: UiState;
+  break?: boolean;
 }
 
 export function officePlaces(buildings: readonly OfficeBuilding[]): OfficePlace[] {
@@ -21,15 +24,15 @@ export function officePlaces(buildings: readonly OfficeBuilding[]): OfficePlace[
       places.push({ ...area, kind: 'floor', name: floor.name, location: { machine, floor: floor.id } });
       for (const agent of floor.agents) {
         places.push({ ...area, kind: 'agent', name: agent.name, location: { machine, floor: floor.id, agent: agent.id },
-          state: building.online ? agent.state : 'unknown' });
+          state: building.online ? agent.state : 'unknown', break: onBreak(agent, building.online) });
       }
     }
   }
   return places;
 }
 
-export function findPlaces(places: readonly OfficePlace[], query: string, waiting: boolean): OfficePlace[] {
-  const candidates = waiting ? places.filter((place) => place.state === 'needs-you') : places;
+export function findPlaces(places: readonly OfficePlace[], query: string, filter?: OfficeFilter): OfficePlace[] {
+  const candidates = filter ? places.filter((place) => filter === 'waiting' ? place.state === 'needs-you' : place.break) : places;
   const [first, ...rest] = query.trim().split(/\s+/);
   const text = (place: OfficePlace) => [place.name, place.floor, place.machine].filter(Boolean).join(' ');
   return rank(candidates.filter((place) => rest.every((word) => fuzzyScore(word, text(place)) !== null)), first ?? '', text);

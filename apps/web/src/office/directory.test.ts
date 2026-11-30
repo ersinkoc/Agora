@@ -17,15 +17,15 @@ describe('the office directory', () => {
   const places = officePlaces(buildings);
 
   it('finds a desk using its machine, project and name without mixing identical labels', () => {
-    expect(findPlaces(places, 'desktop compiler mint', false).map((place) => place.location)).toEqual([
+    expect(findPlaces(places, 'desktop compiler mint').map((place) => place.location)).toEqual([
       { machine: 'm2', floor: 'p', agent: 'm2/a' },
     ]);
-    expect(findPlaces(places, 'compiler', false).filter((place) => place.kind === 'floor')).toHaveLength(2);
+    expect(findPlaces(places, 'compiler').filter((place) => place.kind === 'floor')).toHaveLength(2);
   });
 
   it('offers only online waiting agents in the needs-you view', () => {
-    expect(findPlaces(places, 'mint', true).map((place) => place.location.agent)).toEqual(['m1/b']);
-    expect(findPlaces(places, 'desktop', true)).toEqual([]);
+    expect(findPlaces(places, 'mint', 'waiting').map((place) => place.location.agent)).toEqual(['m1/b']);
+    expect(findPlaces(places, 'desktop', 'waiting')).toEqual([]);
   });
 
   it('reserves room for both route endpoints without expanding the render budget', () => {

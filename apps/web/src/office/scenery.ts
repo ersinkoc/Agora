@@ -187,8 +187,8 @@ export function officeFloor(b: Blocks, p: Palette, origin: Vector3, floor: Offic
   block(0, -0.276, 5.099, 11.46, 0.035, 0.043, selected ? p.porcelain : strip, online);
   for (const near of [-1, 1]) {
     block(near * 5.95, -0.23, 5.10, 0.30, 0.53, 0.16, p.muted);
-    block(near * 6.09, 0.48, 0.25, 0.13, 0.1, 9.41, p.muted);
-    for (const post of [-4.25, -2.02, 0.34, 2.45, 4.85]) block(near * 6.09, 0.23, post, 0.115, 0.47, 0.113, facade);
+    block(near * 6.09, 0.48, near < 0 ? -0.3 : 0.25, 0.13, 0.1, near < 0 ? 8.31 : 9.41, p.muted);
+    for (const post of [-4.25, -2.02, 0.34, 2.45, near < 0 ? 3.78 : 4.85]) block(near * 6.09, 0.23, post, 0.115, 0.47, 0.113, facade);
     block(near * 5.96, 1.10, -4.82, 0.35, 2.2, 0.39, facade);
   }
 
@@ -323,10 +323,12 @@ export function roomInterior(b: Blocks, p: Palette) {
   }
   for (const side of [-1, 1]) {
     const x = side * (FLOOR_W / 2 - 0.14);
-    b.add(x, y + 0.31, 0, 0.15, 0.55, FLOOR_D - 0.14, frame);
+    const center = side < 0 ? -0.58 : 0;
+    const length = FLOOR_D - (side < 0 ? 1.30 : 0.14);
+    b.add(x, y + 0.31, center, 0.15, 0.55, length, frame);
     b.add(x, y + 2.48, 0, 0.16, 0.74, FLOOR_D - 0.14, frame);
-    b.add(x, y + 1.36, 0, 0.09, 1.52, FLOOR_D - 0.20, p.back.clone().lerp(p.lane, 0.38));
-    for (const z of [-4.77, -2.35, 0.02, 2.37, 4.76]) b.add(x, y + 1.38, z, 0.16, 1.65, 0.12, frame);
+    b.add(x, y + 1.36, center, 0.09, 1.52, length - 0.06, p.back.clone().lerp(p.lane, 0.38));
+    for (const z of [-4.77, -2.35, 0.02, 2.37, side < 0 ? 3.78 : 4.76]) b.add(x, y + 1.38, z, 0.16, 1.65, 0.12, frame);
   }
   b.add(0, y + 2.65, 4.87, FLOOR_W - 0.19, 0.24, 0.21, frame);
 }
