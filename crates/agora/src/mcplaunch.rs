@@ -286,12 +286,18 @@ pub(crate) fn mcp_launch(say: &Say, o: &Opts) -> ExitCode {
                         }
                     });
             }
+            // Whatever the server left running in its group goes with it when it ends, signalled before the server is collected so
+            // the group's number cannot have been given to another process yet. A close ends the group at once, the server alive or
+            // not yet collected.
             let mut killed = false;
             let code = loop {
-                match child.try_wait() {
+                match agora_platform::try_wait_group(&mut child) {
                     Ok(Some(s)) => break s.code().unwrap_or(1),
                     Ok(None) => {}
-                    Err(_) => break 1,
+                    Err(_) => {
+                        agora_platform::kill_process_tree(&mut child);
+                        break 1;
+                    }
                 }
                 if close.load(Ordering::Acquire) && !killed {
                     killed = true;
@@ -299,8 +305,6 @@ pub(crate) fn mcp_launch(say: &Say, o: &Opts) -> ExitCode {
                 }
                 std::thread::sleep(Duration::from_millis(100));
             };
-            // Whatever the server left running in its group goes with it.
-            agora_platform::kill_process_tree(&mut child);
             notice(
                 &mut conn,
                 "agora/shared_launch_ended",

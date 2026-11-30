@@ -1448,7 +1448,7 @@ const CLD_DUMPED: libc::c_int = 3;
 
 /// Whether the child `pid` has ended, without collecting it (`waitid` with `WEXITED | WNOHANG | WNOWAIT`): an ended child stays a
 /// zombie, so its pid (and the group and session it led) stay its own until it is collected.
-fn ended_unreaped(pid: libc::pid_t) -> io::Result<bool> {
+pub(crate) fn ended_unreaped(pid: libc::pid_t) -> io::Result<bool> {
     let Ok(id) = libc::id_t::try_from(pid) else {
         return Ok(false);
     };

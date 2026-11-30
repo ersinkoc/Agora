@@ -43,8 +43,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   newer version is already in use, even as another kind, keeps the old version until the agent is launched again.
 - **Shared server launcher, residuals** (review of 36ded6a8): a launcher killed outright takes its server with it on Linux
   (`agora_platform::end_with_parent`, `PR_SET_PDEATHSIG`), but not what the server started (`npx`'s child, in its group) and not on
-  macOS (no parent-death signal there): those run until their input closes. The group kill after the server was reaped could in
-  theory hit a reused group id in that instant (signal before reaping, `wait_unreaped`).
+  macOS (no parent-death signal there): those run until their input closes.
 - **Shared MCP servers for Codex and WrongStack** (ADR-0122 step 3b): Codex takes MCP servers only as `-c mcp_servers.NAME...` overrides,
   which would put a filled secret on its command line (readable by other processes of the machine); find a way that keeps secrets off
   the command line (its config file under a node-owned `CODEX_HOME` overlay, or an env var it reads) and check it on a real version

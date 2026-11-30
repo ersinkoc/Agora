@@ -2448,6 +2448,24 @@ pub fn own_process_group(cmd: &mut std::process::Command) -> &mut std::process::
     cmd
 }
 
+/// [`std::process::Child::try_wait`] for a child started with [`own_process_group`] that, once the child has ended, first ends
+/// whatever is left in its group (Unix, `SIGKILL`): the group is signalled while the ended child is not collected yet (`waitid` with
+/// `WNOWAIT`), so its number, the child's pid, cannot belong to another process by then; only then is the child collected. Windows:
+/// a plain `try_wait` (what the child started goes with its job).
+pub fn try_wait_group(
+    child: &mut std::process::Child,
+) -> io::Result<Option<std::process::ExitStatus>> {
+    #[cfg(unix)]
+    if let Ok(pid) = libc::pid_t::try_from(child.id()) {
+        if unixhold::ended_unreaped(pid)? {
+            // SAFETY: the group this child leads (`own_process_group`), whose leader has ended but is not collected: the number is
+            // still its own. An error (no member left) is the usual case.
+            let _ = unsafe { libc::killpg(pid, libc::SIGKILL) };
+        }
+    }
+    child.try_wait()
+}
+
 /// Ends a child started with [`own_process_group`] and, on Unix, every process left in its group (a helper program's own
 /// background children), so none of them keeps a pipe of this process open. Also reaps the child.
 pub fn kill_process_tree(child: &mut std::process::Child) {
