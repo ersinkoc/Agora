@@ -1,0 +1,82 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { askEntry, forwardOf, signPreviewOpen, type Forward } from '../net/preview';
+import { ownsMachines, type PersonRole } from '../net/role';
+import type { Live } from '../net/live';
+import type { View } from '../net/view';
+import type { Device } from '../net/approval';
+import type { HubConnection } from '../net/session';
+
+// ADR-0088: the Preview pane. The forwards each machine had open when this window connected (asked once per machine), joined with
+// what the machines announce since (the hub sends a forward's changes to the person who opened it); open, close and enter.
+// `onlineNodes` as for `useKnownKinds`. Undefined while previews are not allowed here (not an owner, not connected, no hub).
+export function usePreviews(hub: HubConnection | undefined, api: Live | undefined, live: View | undefined, role: PersonRole, device: Device | undefined, onlineNodes: string) {
+  const viewed = live !== undefined;
+  const [listedForwards, setListedForwards] = useState<Forward[]>([]);
+  const askedForwards = useRef(new Set<string>());
+  const mayPreview = !!(hub && api && viewed && ownsMachines(role));
+  useEffect(() => {
+    if (!mayPreview || !api) {
+      askedForwards.current.clear();
+      setListedForwards([]);
+      return;
+    }
+    let stop = false;
+    // As for the kinds (`useKnownKinds`): what this run asked and was not answered is asked again by the next run.
+    const pending = new Set<string>();
+    for (const node of onlineNodes.split('\n').filter(Boolean)) {
+      if (askedForwards.current.has(node)) continue;
+      askedForwards.current.add(node);
+      pending.add(node);
+      api.command(node, { previewList: {} }).then((ok) => {
+        pending.delete(node);
+        if (stop) return;
+        const got = (ok.previewList?.forwards ?? []).map((f) => forwardOf(node, f)).filter((f): f is Forward => !!f);
+        setListedForwards((prev) => [...prev.filter((f) => f.node !== node), ...got]);
+      }, () => { pending.delete(node); if (!stop) askedForwards.current.delete(node); });
+    }
+    return () => { stop = true; for (const node of pending) askedForwards.current.delete(node); };
+  }, [mayPreview, api, onlineNodes]);
+  // A forward that passes its end without a word from its machine leaves the pane then: one timer to the earliest end.
+  const [previewTick, setPreviewTick] = useState(0);
+  const previews = useMemo(() => {
+    if (!mayPreview || !api || !hub || !live) return undefined;
+    const now = Date.now();
+    const announced = (live.forwards ?? []).filter((f) => f.endsMs <= 0 || f.endsMs > now);
+    const ended = live.forwardsEnded ?? new Set<string>();
+    const key = (f: Forward) => `${f.node}/${f.id}`;
+    const seen = new Set(announced.map(key));
+    const forwards = [...announced, ...listedForwards.filter((f) => !seen.has(key(f)) && !ended.has(key(f)) && f.endsMs > now)];
+    const failure = (e: unknown) => {
+      const err = e as { code?: unknown; params?: Record<string, unknown> };
+      return { ok: false as const, code: typeof err?.code === 'string' ? err.code : 'unavailable', reason: typeof err?.params?.reason === 'string' ? err.params.reason : '' };
+    };
+    return {
+      state: { forwards, suggestions: live.previewSuggestions ?? [], device: device?.id, hostname: window.location.hostname },
+      actions: {
+        open: async (node: string, port: number, expiresSeconds: number) => {
+          if (!device) return { ok: false as const, code: 'approval.signature_invalid', reason: '' };
+          try {
+            const authorization = await signPreviewOpen(device, node, port, expiresSeconds);
+            const ok = await api.command(node, { previewOpen: { port, expiresSeconds, authorization } });
+            const forward = forwardOf(node, ok.previewOpen?.forward);
+            if (!forward) return { ok: false as const, code: 'unavailable', reason: '' };
+            setListedForwards((prev) => [...prev.filter((f) => key(f) !== key(forward)), forward]);
+            return { ok: true as const, forward };
+          } catch (e) { return failure(e); }
+        },
+        close: async (f: Forward) => {
+          try { await api.command(f.node, { previewClose: { forwardId: f.id } }); setListedForwards((prev) => prev.filter((x) => key(x) !== key(f))); return undefined; }
+          catch (e) { return failure(e).code; }
+        },
+        enter: (f: Forward) => askEntry(hub.token, f.node, f.id),
+      },
+    };
+  }, [mayPreview, api, hub, live, listedForwards, device, previewTick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const nextPreviewEnd = previews?.state.forwards.reduce((m, f) => (f.endsMs > 0 && f.endsMs < m ? f.endsMs : m), Number.POSITIVE_INFINITY) ?? Number.POSITIVE_INFINITY;
+  useEffect(() => {
+    if (!Number.isFinite(nextPreviewEnd)) return;
+    const timer = window.setTimeout(() => setPreviewTick((n) => n + 1), Math.max(0, nextPreviewEnd - Date.now()) + 50);
+    return () => window.clearTimeout(timer);
+  }, [nextPreviewEnd]);
+  return previews;
+}

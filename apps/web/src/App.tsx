@@ -41,7 +41,7 @@ import { AuditPage, DevicePage, Focus, Gallery, MachinesPage, SettingsDemo, Sign
 import { browserName, canBeApprovedOn, deviceLabel, fingerprint, fromHex, registrationVerifies, signAsk, signEndorsement, signRegistration, signRevocation, trustedBy, waitingForApproval, type DeviceInfo } from './net/devices';
 import { DeviceRequest } from './components/DeviceRequest';
 import { num } from './net/view';
-import { plainText, readKnown, validProvider, writeKnown, type KnownKinds } from './net/agentKinds';
+import { plainText, validProvider } from './net/agentKinds';
 import { loadAudit } from './net/audit';
 import { agentTarget } from './components/sessionChoice';
 import { ChatActionsContext, type ChatActions, type PromptResult } from './components/chatActions';
@@ -60,7 +60,8 @@ import { markPickup, readPickup, savePickup } from './net/pickup';
 import { ChannelNotices } from './components/TeamChat';
 import { catalogAskFor, setCatalogSource } from './themes/catalog';
 import { sharedSourceFor } from './net/share';
-import { askEntry, forwardOf, signPreviewOpen, type Forward } from './net/preview';
+import { useKnownKinds } from './app/useKnownKinds';
+import { usePreviews } from './app/usePreviews';
 import { themeSync } from './themes/sync';
 import { usableId } from './components/launchChoice';
 import { launchSettingsField } from './components/launchSettingsModel';
@@ -419,33 +420,8 @@ export function App() {
   // ADR-0113 decision 6: the theme editor asks this hub for its community theme catalog once the window has the hub's first view (a
   // question sent before the link is open is refused), and the demo window has a sample one.
   const viewed = live !== undefined;
-  // ADR-0094 and ADR-0123: each machine's kinds (their names and providers), as it last reported them, kept in this browser; asked once
-  // per machine while this window is connected, so an agent's provider is known without opening Settings first.
-  const [knownKinds, setKnownKinds] = useState<Map<string, KnownKinds>>(() => { try { return readKnown(window.localStorage); } catch { return new Map(); } });
-  const askedKinds = useRef(new Set<string>());
   const onlineNodes = live ? machines(live).filter((m) => m.online).map((m) => m.id).join('\n') : '';
-  useEffect(() => {
-    if (!api || !viewed) { askedKinds.current.clear(); return; }
-    let stop = false;
-    // Asked by this run and not answered yet: a re-run (another machine came or went) drops this run's answers, so these are asked again.
-    const pending = new Set<string>();
-    for (const node of onlineNodes.split('\n').filter(Boolean)) {
-      if (askedKinds.current.has(node)) continue;
-      askedKinds.current.add(node);
-      pending.add(node);
-      loadKinds(node).then((list) => {
-        pending.delete(node);
-        if (stop) return;
-        setKnownKinds((prev) => {
-          const next = new Map(prev);
-          next.set(node, { atMs: Date.now(), kinds: list.map((k) => ({ kind: k.kind, name: k.name, installed: k.installed, level: k.level ?? 0, program: k.program ?? '', settings: k.settings ?? [], options: k.options ?? [], provider: k.provider ?? '' })) });
-          try { writeKnown(window.localStorage, next); } catch { /* not kept: right for this visit */ }
-          return next;
-        });
-      }, () => { pending.delete(node); if (!stop) askedKinds.current.delete(node); }); // asked again when the machine comes back
-    }
-    return () => { stop = true; for (const node of pending) askedKinds.current.delete(node); };
-  }, [api, viewed, onlineNodes, loadKinds]);
+  const knownKinds = useKnownKinds(api, viewed, onlineNodes, loadKinds);
   // ADR-0122: Settings → Shared, for the owner once the hub's first view came; this device signs each publish and removal.
   const sharedSource = useMemo(() => (api && viewed && ownsMachines(role) && device
     ? sharedSourceFor((body) => api.command('', body as CommandBody) as Promise<Record<string, unknown>>, device) : undefined), [api, viewed, role, device]);
@@ -454,75 +430,7 @@ export function App() {
     for (const p of live ? projectChoices(live) : []) if (!byId.has(p.projectId)) byId.set(p.projectId, (p.path ?? '').split(/[\\/]/).filter(Boolean).pop() ?? p.projectId);
     return [...byId].map(([projectId, label]) => ({ projectId, label })).sort((a, b) => a.label.localeCompare(b.label));
   }, [live]);
-  // ADR-0088: the Preview pane. The forwards each machine had open when this window connected (asked once per machine), joined with
-  // what the machines announce since (the hub sends a forward's changes to the person who opened it); open, close and enter.
-  const [listedForwards, setListedForwards] = useState<Forward[]>([]);
-  const askedForwards = useRef(new Set<string>());
-  const mayPreview = !!(hub && api && viewed && ownsMachines(role));
-  useEffect(() => {
-    if (!mayPreview || !api) {
-      askedForwards.current.clear();
-      setListedForwards([]);
-      return;
-    }
-    let stop = false;
-    // As for the kinds above: what this run asked and was not answered is asked again by the next run.
-    const pending = new Set<string>();
-    for (const node of onlineNodes.split('\n').filter(Boolean)) {
-      if (askedForwards.current.has(node)) continue;
-      askedForwards.current.add(node);
-      pending.add(node);
-      api.command(node, { previewList: {} }).then((ok) => {
-        pending.delete(node);
-        if (stop) return;
-        const got = (ok.previewList?.forwards ?? []).map((f) => forwardOf(node, f)).filter((f): f is Forward => !!f);
-        setListedForwards((prev) => [...prev.filter((f) => f.node !== node), ...got]);
-      }, () => { pending.delete(node); if (!stop) askedForwards.current.delete(node); });
-    }
-    return () => { stop = true; for (const node of pending) askedForwards.current.delete(node); };
-  }, [mayPreview, api, onlineNodes]);
-  // A forward that passes its end without a word from its machine leaves the pane then: one timer to the earliest end.
-  const [previewTick, setPreviewTick] = useState(0);
-  const previews = useMemo(() => {
-    if (!mayPreview || !api || !hub || !live) return undefined;
-    const now = Date.now();
-    const announced = (live.forwards ?? []).filter((f) => f.endsMs <= 0 || f.endsMs > now);
-    const ended = live.forwardsEnded ?? new Set<string>();
-    const key = (f: Forward) => `${f.node}/${f.id}`;
-    const seen = new Set(announced.map(key));
-    const forwards = [...announced, ...listedForwards.filter((f) => !seen.has(key(f)) && !ended.has(key(f)) && f.endsMs > now)];
-    const failure = (e: unknown) => {
-      const err = e as { code?: unknown; params?: Record<string, unknown> };
-      return { ok: false as const, code: typeof err?.code === 'string' ? err.code : 'unavailable', reason: typeof err?.params?.reason === 'string' ? err.params.reason : '' };
-    };
-    return {
-      state: { forwards, suggestions: live.previewSuggestions ?? [], device: device?.id, hostname: window.location.hostname },
-      actions: {
-        open: async (node: string, port: number, expiresSeconds: number) => {
-          if (!device) return { ok: false as const, code: 'approval.signature_invalid', reason: '' };
-          try {
-            const authorization = await signPreviewOpen(device, node, port, expiresSeconds);
-            const ok = await api.command(node, { previewOpen: { port, expiresSeconds, authorization } });
-            const forward = forwardOf(node, ok.previewOpen?.forward);
-            if (!forward) return { ok: false as const, code: 'unavailable', reason: '' };
-            setListedForwards((prev) => [...prev.filter((f) => key(f) !== key(forward)), forward]);
-            return { ok: true as const, forward };
-          } catch (e) { return failure(e); }
-        },
-        close: async (f: Forward) => {
-          try { await api.command(f.node, { previewClose: { forwardId: f.id } }); setListedForwards((prev) => prev.filter((x) => key(x) !== key(f))); return undefined; }
-          catch (e) { return failure(e).code; }
-        },
-        enter: (f: Forward) => askEntry(hub.token, f.node, f.id),
-      },
-    };
-  }, [mayPreview, api, hub, live, listedForwards, device, previewTick]); // eslint-disable-line react-hooks/exhaustive-deps
-  const nextPreviewEnd = previews?.state.forwards.reduce((m, f) => (f.endsMs > 0 && f.endsMs < m ? f.endsMs : m), Number.POSITIVE_INFINITY) ?? Number.POSITIVE_INFINITY;
-  useEffect(() => {
-    if (!Number.isFinite(nextPreviewEnd)) return;
-    const timer = window.setTimeout(() => setPreviewTick((n) => n + 1), Math.max(0, nextPreviewEnd - Date.now()) + 50);
-    return () => window.clearTimeout(timer);
-  }, [nextPreviewEnd]);
+  const previews = usePreviews(hub, api, live, role, device, onlineNodes);
   useEffect(() => { setCatalogSource(catalogAskFor(api, viewed, !!hub)); }, [api, viewed, hub]);
   // ADR-0113 step 4: the person's themes, packs and theme choice, read from this hub once the window has its first view and kept the same
   // on all their devices; read again whenever the window comes back into view (another device may have changed them).
