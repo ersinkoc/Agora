@@ -6,6 +6,13 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.47
+
+- A task board merged from an older hub's boards for one project checks its agents' runs from the earliest point any of those boards was stored, so an agent started after one of them was stored never inherits that board's file leases or claimed tasks, whichever board is read first (ADR-0115).
+- The terminal client's task picker skips machines that the hub reports cannot take tasks (ADR-0132).
+- A node whose link folder is joined again under another name while it runs keeps connecting as the machine it is, with its latest certificate, and its log says to restart it to connect under the new name, instead of being refused by the hub on every try; the log says so again when that certificate nears its end and when it has ended.
+- On Linux systems whose home folders live in `/var` (Fedora Atomic, Silverblue), and with a node folder in `/var/lib`, agents can be confined: the read grant on `/var` now leaves out the home and the node's folder instead of refusing every confined start.
+
 ## 0.3.46
 
 - A node can confine only some agents: `sandbox.kind.<kind> = worktree` or `sandbox.project.<project id> = worktree` in its policy raise the level for that kind or project (they never lower `sandbox`), and a helper is never started less confined than the agent asking for it.

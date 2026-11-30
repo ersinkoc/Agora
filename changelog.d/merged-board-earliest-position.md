@@ -1,1 +1,0 @@
-- A task board merged from an older hub's boards for one project checks its agents' runs from the earliest point any of those boards was stored, so an agent started after one of them was stored never inherits that board's file leases or claimed tasks, whichever board is read first (ADR-0115).

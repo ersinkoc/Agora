@@ -1,1 +1,0 @@
-- On Linux systems whose home folders live in `/var` (Fedora Atomic, Silverblue), and with a node folder in `/var/lib`, agents can be confined: the read grant on `/var` now leaves out the home and the node's folder instead of refusing every confined start.
