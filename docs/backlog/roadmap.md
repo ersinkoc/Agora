@@ -141,7 +141,8 @@ checkpoint and retention decision.
     (cargo#10060) racing an agent's exec, fixed for the rig's helpers in 334e3a3c (0 failures in 50 sequential runs on 2026-11-30;
     the parallel-process form is in follow-ups.md); the read-timeout case and the exact send deadline are in LocalStream (#864,
     1e81aa43)
-  - [ ] renderer measurement in a real browser (frame times with many panes), written to `docs/design/performance.md`
+  - [x] renderer measurement in a real browser (frame times with many panes), written to `docs/design/performance.md` (2026-11-30,
+    `scripts/perf-panes.mjs`: frames hold; the echo behind other panes' output is a follow-up)
   - [ ] the same scenario on **win** (125 % and 150 % scale)
 - [x] **M1.4 Visual pass** (ADR-0024; `docs/reviews/2026-11-26-visual-pass.md`)
   - [x] headless Chromium screenshots of every main screen in both themes, at phone and desktop width; a page that lists them

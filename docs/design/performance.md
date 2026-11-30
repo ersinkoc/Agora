@@ -138,8 +138,8 @@ each per OS: a first, cold run with 50 terminals, then a warm run with 10.
 The two Windows misses (node cold start, keystroke echo) are not accepted as the new budget (ADR-0022: never relaxed silently); they
 are tracked on #1150.
 
-Not measured yet: binary size with web assets, process start (exec) in
-the cold-start figure, and real-browser frame times with many panes (M1.3).
+Not measured yet: binary size with web assets and process start (exec) in the cold-start figure. Real-browser frame times with
+many panes (M1.3) are in "Many panes in a real browser" below.
 
 ## 2. Tactics
 
@@ -231,6 +231,38 @@ whenever keystrokes came less than a round trip apart. The loop now wakes on a t
 sockets and the node's uplink set `TCP_NODELAY`.
 
 Not measured: twenty terminals all open and busy at once (the wall shows four; the other agents' output is not relayed to the browser), and any machine over a real network.
+
+### Many panes in a real browser (M1.3, 2026-11-30)
+
+`node scripts/perf-panes.mjs [MB per pane]` starts six shells on a hub and a node on one machine (debug build, blackview, Linux) and
+opens them in headless Chromium (software frames, 1440x900): one, four and six terminal panes on screen (the layout presets), each
+pane flooding `yes ... | head -c` at once, while the page counts the time between animation frames and the long main-thread tasks.
+Then a key is typed into one pane, first with the other five quiet, then while they flood, and timed until its echo is drawn.
+
+| Scenario (4 MB per pane) | Result | Budget |
+| --- | --- | --- |
+| idle, six panes | frames p50 16.7 ms, p95 16.8 ms | — |
+| one pane flooding | frames p95 16.8 ms, max 16.8 ms, no frame over 33 ms, no long task (6.0–6.5 MB/s) | no task > 50 ms |
+| four panes flooding | frames p95 16.8 ms, max 33.3 ms, 0–1 of ~100 frames over 33 ms, no long task (8–10 MB/s together) | no task > 50 ms |
+| six panes flooding | frames p95 16.8 ms, p99 33.4 ms, max 33.4–50.0 ms, 2–3 of ~140 frames over 33 ms, no long task (~10 MB/s together) | no task > 50 ms |
+| key → echo drawn, the other five quiet | p50 18–19 ms, p95 35.5 ms, max 36.5 ms (60 keys; headless frame pacing adds up to a frame) | p95 ≤ 16 ms + pacing |
+| key → echo drawn, while the other five flood **in the same window** | p50 35 ms, **p95 358–411 ms, max 455–662 ms** (3 runs) | **missed** |
+| page JS heap, six panes after ~244 MB drawn | 37–75 MB | — |
+
+Drawing holds up: six panes flooding at once keep the frame clock at 60 Hz with no long task. **Input does not outrank output when
+one window shows several busy terminals:** the echo of the pane being typed in waits behind the other panes' output. Where it waits,
+from one-off experiments on the same build (stock code unless said):
+
+- not the window's main thread: no long task, frames on time throughout;
+- not the node: with the five floods running but not shown in any window (background tabs), the echo stays at p95 53 ms;
+- per window: with the typed pane alone in one window and the five floods drawn by a second browser process, the echo stays at p95 38 ms (2 runs, max 54 ms);
+- shrinking the node's shared relay queue (256 frames) to 8 changes nothing (p95 513 ms); shrinking the hub's per-window relay queue
+  (`router.rs` `RELAY_QUEUE`, 512 frames of up to 16 KiB, one FIFO for all of a window's terminals) to 32 halves it (p95 178 ms, and the
+  floods slow down because their relays overflow and resubscribe). The rest waits further on: the WebSocket writer, the TCP send buffer
+  and the browser's receive side, all FIFO across a window's terminals.
+
+The fix (a fair share per terminal in the hub's per-window queue plus a cap on what is in flight on the socket) is tracked in
+[follow-ups](../backlog/follow-ups.md) ("Input behind other panes' output").
 
 ### Commands through the hub while another machine floods output (architecture review R5)
 

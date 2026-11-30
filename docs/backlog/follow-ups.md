@@ -8,6 +8,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Input behind other panes' output** (ADR-0022 "input beats output", measured 2026-11-30, `scripts/perf-panes.mjs`, design/performance.md
+  "Many panes in a real browser"): with five panes of one window flooding, a key's echo in a sixth pane takes p95 358–411 ms (35 ms
+  quiet). The hub's per-window `RELAY_QUEUE` (512 frames, FIFO across the window's terminals) holds about half of it; the WebSocket
+  writer and TCP send buffer the rest. Fix inside the hub (no schema): a queue per subscription drained round-robin, an overflow that
+  closes only the stream that overflowed, and a cap on frames in flight on the socket; a browser-free test in
+  `crates/agora-hub/tests/flood_latency.rs` (a slow-reading window, five flooding streams, one single-frame stream) for before and
+  after. Check too whether today's whole-queue overflow can close a quiet pane's relay.
+
 - **Board handoffs and members** (**decision**, narrowed): a member now gets the hub board's `HandoffCreated` and `MessagePosted`
   (stamped `producer_id: "hub"`, hub-wide agent keys) when the sender is theirs, and for a handoff when both ends are, as the node's
   copies already did (ADR-0103's both-ends rule, applied to the hub's keys the way leases were). The maintainer may still narrow it:
