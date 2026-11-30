@@ -672,10 +672,9 @@ impl SharedItems {
     }
 
     /// ADR-0122 step 3b: the shared MCP servers an agent of `kind` in `project` gets at its launch, judged again first with today's
-    /// trust and policy. A server that names a secret (`{secret:NAME}` in its environment or headers) is not given yet and is said
-    /// once (`secret_needs_launcher`): a secret must never sit in a file the agent can read, since whatever an agent reads may go to
-    /// its model's provider (agora-ac's review of afafe8f3); a node launcher that puts it only into the server's own environment
-    /// comes next. What was given is kept for the agent's `AgentStarted`.
+    /// trust and policy. A server that names a secret (`{secret:NAME}` in its environment or headers) is given only through the
+    /// node's launcher (a program) or bridge (a URL), never with the value in the agent's file: whatever an agent reads may go to its
+    /// model's provider (agora-ac's review of afafe8f3). What was given is kept for the agent's `AgentStarted`.
     pub fn servers_for(
         &self,
         agent: &str,
@@ -691,8 +690,7 @@ impl SharedItems {
                 continue;
             };
             // ADR-0122 Amendment A: a program whose environment names secrets is given through the node's launcher, only when
-            // this machine lets every one of them go to shared servers and holds it; a server at a URL whose headers name one
-            // waits for a later step. Each refusal is said once per version.
+            // this machine lets every one of them go to shared servers and holds it. Each refusal is said once per version.
             // ADR-0133 decision 4: a server at a URL whose headers name secrets goes through the node's bridge, only to an origin this
             // machine lists in `share.secret_urls` and where the bridge can run.
             let header_secrets = m.headers.iter().any(|v| v.value.contains("{secret:"));

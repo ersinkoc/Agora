@@ -2150,6 +2150,8 @@ shared-refused-count = { $count ->
 }
 shared-refused-on = { $machine }: { $reason }
 shared-refused-secret-needs-launcher = gizli değer isteyen adresli bir sunucu ajanlara henüz verilmiyor
+shared-refused-secret-url-not-allowed = bu makine o adrese gizli değer göndermiyor (politikadaki share.secret_urls)
+shared-refused-bridge-unavailable = bu makine ajanlarını ağdan uzak tutuyor; gizli değer isteyen adresli bir sunucu onlara ulaşamaz
 shared-refused-env-not-allowed = bir programın hangi kodu çalıştıracağını değiştiren bir değişken (PATH ya da LD_PRELOAD gibi) ayarlıyor; hiçbir paylaşılan sunucu bunu ayarlayamaz
 shared-refused-secret-not-allowed = bu makine o gizli değerin paylaşılan sunuculara gitmesine izin vermiyor (politikadaki share.secrets)
 shared-refused-secret = { $secret } gizli değeri bu makinede yok

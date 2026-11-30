@@ -96,6 +96,8 @@ describe('the shared items source', () => {
 
   it('names every reason a machine gives', () => {
     expect(refusalWords({ node: 'n', code: 'share.refused', reason: 'secret_needs_launcher' }).key).toBe('shared-refused-secret-needs-launcher');
+    expect(refusalWords({ node: 'n', code: 'share.refused', reason: 'secret_url_not_allowed' }).key).toBe('shared-refused-secret-url-not-allowed');
+    expect(refusalWords({ node: 'n', code: 'share.refused', reason: 'bridge_unavailable' }).key).toBe('shared-refused-bridge-unavailable');
     expect(refusalWords({ node: 'n', code: 'share.refused', reason: 'skill_header' }).key).toBe('shared-refused-skill-header');
     expect(refusalWords({ node: 'n', code: 'share.refused', reason: 'skill_not_written' }).key).toBe('shared-refused-skill-not-written');
     expect(refusalWords({ node: 'n', code: 'approval.signature_invalid', reason: 'signature' }).key).toBe('shared-refused-signer-untrusted');
