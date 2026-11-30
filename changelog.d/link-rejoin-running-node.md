@@ -1,1 +1,1 @@
-- A node whose link folder is joined again under another name while it runs keeps connecting as the machine it is, and its log says to restart it to connect under the new name, instead of being refused by the hub on every try.
+- A node whose link folder is joined again under another name while it runs keeps connecting as the machine it is, with its latest certificate, and its log says to restart it to connect under the new name, instead of being refused by the hub on every try; the log says so again when that certificate nears its end and when it has ended.

@@ -391,6 +391,11 @@ pub struct Renewer {
     /// The machine id the running node produces as (its link when it started): a certificate for another id in the folder (a join
     /// under a new name while the node runs) is never dialled with, or every connection would be refused as another producer.
     running: Mutex<Option<String>>,
+    /// The latest pair seen in the folder for the running id (a renewal's included): what the node keeps dialling with after the
+    /// folder was joined again under another name, rather than the pair it started with, which a renewal may have outlived.
+    kept: Mutex<Option<(String, String)>>,
+    /// How much of the kept pair's end has been said after such a join: 0 nothing, 1 that it nears, 2 that it has ended.
+    kept_said: AtomicU32,
     last_log: Mutex<String>,
     /// The lines logged so far (the last 100), for the tests of what is and is not said.
     logged: Mutex<Vec<String>>,
@@ -462,6 +467,8 @@ impl Renewer {
             fails: AtomicU32::new(0),
             capped: Mutex::new(None),
             running: Mutex::new(None),
+            kept: Mutex::new(None),
+            kept_said: AtomicU32::new(0),
             last_log: Mutex::new(String::new()),
             logged: Mutex::new(Vec::new()),
             fresh: Box::new(fresh),
@@ -475,6 +482,77 @@ impl Renewer {
     /// The machine id the running node produces as: [`CertSource::current`] offers only a certificate for it.
     pub fn set_running_id(&self, id: &str) {
         *self.running.lock().unwrap_or_else(|e| e.into_inner()) = Some(id.to_string());
+    }
+
+    /// The running id, when one is set.
+    fn running_id(&self) -> Option<String> {
+        self.running
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Keeps `cert`/`key` as the pair to dial with if the folder changes hands, when `cert` names the running id.
+    fn keep_if_running(&self, cert: &str, key: &str) {
+        if self
+            .running_id()
+            .is_some_and(|id| subject_name(cert).as_deref() == Some(id.as_str()))
+        {
+            let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
+            if kept.as_ref().is_none_or(|(c, _)| c != cert) {
+                // A new pair has its own end to say.
+                self.kept_said.store(0, Ordering::Release);
+            }
+            *kept = Some((cert.to_string(), key.to_string()));
+        }
+    }
+
+    /// The kept pair, when the running id is set and one has been seen.
+    fn kept_pair(&self) -> Option<(String, String)> {
+        self.kept.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// After a join under another name while the node runs, the kept pair is not renewed (the folder's new one is): says so again
+    /// when it nears its end (the point a renewal would have been due) and once more when it has ended, long after the first line.
+    fn say_kept_end(&self, folder_cert: &str, now: i64) {
+        let Some(id) = self.running_id() else {
+            return;
+        };
+        let named = subject_name(folder_cert);
+        if named.as_deref() == Some(id.as_str()) {
+            return;
+        }
+        let Some((cert, _)) = self.kept_pair() else {
+            return;
+        };
+        let then = match &named {
+            Some(n) => format!("the link folder now holds {n}; restart the node to connect as {n}"),
+            None => "the link folder's certificate cannot be read".to_string(),
+        };
+        let Some((_, ends)) = validity(&cert) else {
+            return;
+        };
+        let (stage, line) = if ends <= now {
+            (
+                2,
+                format!(
+                    "link: this node's certificate as {id} has ended and was not renewed ({then})"
+                ),
+            )
+        } else if due(&cert, now) == Some(true) {
+            let days = (ends - now) / 86_400;
+            (
+                1,
+                format!(
+                    "link: this node's certificate as {id} ends in {days} day(s) and is not renewed ({then})"
+                ),
+            )
+        } else {
+            return;
+        };
+        if self.kept_said.fetch_max(stage, Ordering::AcqRel) < stage {
+            self.log(line);
+        }
     }
 
     /// Says whether the hub handles renewals (what [`CertSource::welcomed`] does).
@@ -618,6 +696,8 @@ impl Renewer {
                 return (Outcome::Failed, self.backoff());
             }
         };
+        self.keep_if_running(&snap.link.cert_pem, &snap.link.key_pem);
+        self.say_kept_end(&snap.link.cert_pem, now);
         let Some((_, ends)) = validity(&snap.link.cert_pem) else {
             return (Outcome::Idle, self.timing.check_every);
         };
@@ -797,6 +877,7 @@ impl Renewer {
         match done {
             Ok(true) => {
                 self.fails.store(0, Ordering::Release);
+                self.keep_if_running(cert_pem, &pending.key_pem);
                 self.log("cert renewal: a new certificate is in place".into());
                 (Outcome::Renewed, self.timing.check_every)
             }
@@ -874,31 +955,33 @@ fn brief(e: &LinkError) -> String {
 
 impl CertSource for Renewer {
     fn current(&self) -> Option<(String, String)> {
-        let _guard = (self.hold)().ok()?;
+        // The folder out of reach (its guard held long by a join, or no usable pair in it mid-join): the kept pair, if any.
+        let Ok(_guard) = (self.hold)() else {
+            return self.kept_pair();
+        };
         recover(&self.dir, self.ops.as_ref());
-        let pair = usable(&self.dir)?;
-        // A join under another name while the node runs (windows' 2026-11-30 note): the running node keeps the certificate it started
-        // with, which the hub still takes for its id, instead of dialling as one machine with another's certificate for ever.
-        let running = self
-            .running
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
+        let Some(pair) = usable(&self.dir) else {
+            return self.kept_pair();
+        };
+        // A join under another name while the node runs (windows' 2026-11-30 note): the running node keeps its latest pair for its own
+        // id, which the hub still takes, instead of dialling as one machine with another's certificate for ever.
+        let running = self.running_id();
         if let Some(id) = running {
             match subject_name(&pair.0) {
-                Some(named) if named == id => {}
+                Some(named) if named == id => self.keep_if_running(&pair.0, &pair.1),
                 Some(named) => {
                     self.log(format!(
                         "link: the link folder now holds a certificate for {named}, but this node runs as {id}: it keeps its own; \
                          restart the node to connect as {named}"
                     ));
-                    return None;
+                    // The latest pair it had for its id (a renewal's), or, with none seen, the one it started with (`None`).
+                    return self.kept_pair();
                 }
                 None => {
                     self.log(format!(
                         "link: the link folder's certificate cannot be read; this node keeps its own as {id}"
                     ));
-                    return None;
+                    return self.kept_pair();
                 }
             }
         }
@@ -1251,6 +1334,74 @@ mod tests {
         );
         // The certificate in use is untouched by a renewal that did not finish.
         assert_old_pair_kept(&j);
+        let _ = std::fs::remove_dir_all(&j.dir);
+    }
+
+    #[test]
+    fn after_a_join_under_another_name_the_node_dials_with_its_latest_pair_and_says_when_that_one_ends(
+    ) {
+        let j = joined("rejoin-kept");
+        let clock = Arc::new(AtomicI64::new(DUE));
+        let r = renewer_clocked(
+            &j,
+            Arc::clone(&clock),
+            answering(ca_of(&j), "m", 90 * DAY),
+            Arc::new(Real),
+        );
+        r.set_running_id("m");
+        assert_eq!(r.current(), Some((j.cert.clone(), j.key.clone())));
+        // Renewed while it runs, and the folder joined again as "n" before a connection used the renewed pair.
+        assert_eq!(r.tick().0, Outcome::Renewed);
+        let renewed = (read_file(&j.dir, "cert.pem"), read_file(&j.dir, "key.pem"));
+        let (key, csr) = request();
+        std::fs::write(
+            j.dir.join("cert.pem"),
+            issue(&ca_of(&j), &csr, "n", 60 * DAY),
+        )
+        .unwrap();
+        std::fs::write(j.dir.join("key.pem"), key).unwrap();
+        std::fs::write(j.dir.join("node-id"), "n").unwrap();
+        let _ = std::fs::remove_file(j.dir.join(PREVIOUS));
+        // It dials with the renewed pair, not the one it started with (a renewal may have outlived that one).
+        let (cert, key) = r.current().expect("the kept pair");
+        assert_eq!(
+            (cert.trim(), key.trim()),
+            (renewed.0.trim(), renewed.1.trim())
+        );
+        let ends = |r: &Renewer, what: &str| {
+            r.log_lines()
+                .iter()
+                .filter(|l| l.contains("certificate as m") && l.contains(what))
+                .count()
+        };
+        // Far from its end: nothing more is said.
+        r.tick();
+        assert_eq!((ends(&r, "ends in"), ends(&r, "has ended")), (0, 0));
+        // At the point a renewal would be due, once; at its end, once more.
+        clock.store(DUE + 20 * DAY, Ordering::Relaxed);
+        r.tick();
+        r.tick();
+        assert_eq!(
+            (ends(&r, "ends in"), ends(&r, "has ended")),
+            (1, 0),
+            "{:?}",
+            r.log_lines()
+        );
+        clock.store(DUE + 50 * DAY, Ordering::Relaxed);
+        r.tick();
+        r.tick();
+        assert_eq!(
+            (ends(&r, "ends in"), ends(&r, "has ended")),
+            (1, 1),
+            "{:?}",
+            r.log_lines()
+        );
+        // A folder with no usable pair (mid-join) gives the kept pair too, not the one it started with.
+        std::fs::remove_file(j.dir.join("cert.pem")).unwrap();
+        assert_eq!(
+            r.current().map(|(c, _)| c.trim().to_string()),
+            Some(renewed.0.trim().to_string())
+        );
         let _ = std::fs::remove_dir_all(&j.dir);
     }
 
