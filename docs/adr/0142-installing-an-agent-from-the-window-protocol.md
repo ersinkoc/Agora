@@ -1,0 +1,167 @@
+# 0142. Installing an agent from the window: the protocol (ADR-0087 rung 4)
+Status: Proposed
+Date: 2026-11-30
+
+## Context
+
+ADR-0087 (Accepted) decides how coding agents are installed and updated from the window: a signed list on the node, a device-signed
+approval of the node's own rendering of the exact action, single use, bound to the machine, the entry's content hash and an expiry, and
+named failure codes. Its item 10 leaves the protocol to "its own ADR-gated step (rung 4)". Rungs 1 to 3 are built without the protocol:
+the signed list (`agent_packages`), `agora agent install NAME` on the machine with the owner typing the name (`agent_install`), and the
+`.tar.gz` reader (dd8ed058). Task t-397 ("Add an agent" in the window) cannot be built until the messages exist. This ADR proposes them
+exactly; nothing here is built until the maintainer approves the schema change.
+
+## Decision
+
+1. **Capability `agents.install`.** A node announces it when it can install from its signed list (it holds one and its policy allows
+   installs, item 7). The window offers "Add an agent" on that machine only then. Older nodes simply do not offer it.
+
+2. **What the list offers: `AgentPackageList` (command 141), client → hub → node, no signature.** It reads the node's signed list and
+   what is installed, as `agora node doctor` already does (ADR-0087 item 6), with no network:
+   ```proto
+   message AgentPackageList {}
+   message AgentPackageListResult {
+     uint64 list_version = 1;          // the signed list's version (ADR-0044 roll-back counter)
+     repeated AgentPackage packages = 2;
+   }
+   message AgentPackage {
+     string name = 1;                  // the entry's name, which is its manifest kind
+     string display = 2;
+     string publisher = 3;             // the publisher id the list names
+     string version = 4;               // the newest version the list allows here
+     string installed_version = 5;     // empty: not installed by Agora
+     AgentPackageState state = 6;
+     bool installed_by_you = 7;        // a program of that name found outside Agora's folder (left alone)
+     string changelog = 8;             // https link from the entry
+   }
+   enum AgentPackageState {
+     AGENT_PACKAGE_STATE_UNSPECIFIED = 0;
+     AGENT_PACKAGE_STATE_MISSING = 1;
+     AGENT_PACKAGE_STATE_INSTALLED = 2;
+     AGENT_PACKAGE_STATE_OUTDATED = 3;
+     AGENT_PACKAGE_STATE_NEWER_THAN_ALLOWED = 4;
+     AGENT_PACKAGE_STATE_BROKEN = 5;
+     AGENT_PACKAGE_STATE_NOT_OFFERED_HERE = 6;   // no download for this OS and architecture, or a format this node cannot read
+   }
+   ```
+
+3. **The node's rendering: `AgentInstallPlan` (command 142), client → hub → node, no signature.** The window asks what installing `name`
+   would do; the node plans it from its own list (never from anything the hub sent) and answers with every field the person will sign,
+   and a hash of them:
+   ```proto
+   message AgentInstallPlan {
+     string name = 1;
+     string version = 2;               // empty: the list's version; another one only to go back (item 6)
+   }
+   message AgentInstallPlanResult {
+     AgentInstallAction action = 1;
+     bytes action_hash = 2;            // SHA-256 of agent_install_action_bytes(action), item 5
+   }
+   message AgentInstallAction {
+     string node_id = 1;
+     string name = 2;
+     string display = 3;
+     string version = 4;
+     string installed_version = 5;
+     AgentInstallChange change = 6;
+     string installer = 7;             // "binary-download" (the only kind built; others come with their own rung)
+     string platform = 8;              // agora_platform::platform_key()
+     string url = 9;
+     string sha256 = 10;               // of the download as fetched
+     string archive_path = 11;         // the entry's `cmd`; empty: the download is the program
+     string publisher = 12;
+     string publisher_key = 13;        // hex public key the list pins for the publisher
+     string signature_key = 14;        // name of the detached-signature key; empty: none
+     string target_dir = 15;           // <AGORA_HOME>/agents/<name>/<version>, as the node will write it
+     string launcher = 16;             // the program name put in agents/bin
+     uint64 list_version = 17;
+     repeated string verify_args = 18;
+   }
+   enum AgentInstallChange {
+     AGENT_INSTALL_CHANGE_UNSPECIFIED = 0;
+     AGENT_INSTALL_CHANGE_FRESH = 1;
+     AGENT_INSTALL_CHANGE_UPGRADE = 2;
+     AGENT_INSTALL_CHANGE_SAME = 3;
+     AGENT_INSTALL_CHANGE_GO_BACK = 4;
+   }
+   ```
+   The window shows these fields in the UI vocabulary (the Add an agent card: name, publisher, version, from where, where it goes) and
+   never renders an action of its own.
+
+4. **The install: `AgentInstall` (command 143), client → hub → node, signed.**
+   ```proto
+   message AgentInstall {
+     string name = 1;
+     string version = 2;               // as planned
+     bytes action_hash = 3;            // the hash the window was shown
+     AgentInstallAuthorization authorization = 4;
+   }
+   message AgentInstallAuthorization {   // the shape of DirectoryAuthorization
+     string device_id = 1;
+     string nonce = 2;
+     uint64 expires_at_ms = 3;           // at most 10 minutes after signing; the node refuses a later one
+     bytes signature = 4;
+   }
+   message AgentInstallStarted {
+     string install_id = 1;              // the node's id for this attempt
+   }
+   ```
+   The node verifies the signature against its trusted devices (ADR-0020; a device limited to projects may not install, ADR-0049),
+   the expiry, and that the nonce was never used before (kept until the expiry passes). It then plans again under its install lock and
+   refuses with `agent.install.approval_mismatch` when the new plan's hash differs from `action_hash` by one byte (the list changed, the
+   installed version changed, another install ran). A first install of a kind is never remembered as "always allow" (ADR-0087 item 4).
+   It answers `AgentInstallStarted` at once; the download, checks, verify and switch run on the node's own terms (ADR-0002).
+
+5. **What is signed: `agent-install-v1`.** The domain, one NUL byte, then length-prefixed fields as `preview-action-v1` writes them
+   (`F(x)` = decimal byte length, `:`, `x`; canonical decimal numbers):
+   ```
+   agent-install-v1 0x00 F(node_id) F(name) F(version) F(hex(action_hash)) F(nonce) F(expires_at_ms)
+   ```
+   `action_hash` is SHA-256 over `agent_install_action_bytes(action)`: the domain `agent-install-action-v1`, one NUL byte, then every
+   field of `AgentInstallAction` in field-number order as `F(x)` (an enum by its number, `verify_args` as `F(count)` then each `F(arg)`).
+   Shared vectors in `schema/fixtures/signing/agent-install-v1.json`, as for the other signed actions.
+
+6. **Going back and updating** use the same three messages: `AgentInstallPlan` with an older `version` plans `GO_BACK` only for a version
+   the entry's `range` still allows and that the node still keeps (ADR-0087 items 8 and 9); an update is a plan with `UPGRADE`. A person
+   signs each. The policy line that lets an update within the same publisher and range be remembered (item 4) is a later step.
+
+7. **The outcome: event `AgentInstallFinished` (events.proto field 102).**
+   ```proto
+   message AgentInstallFinished {
+     string install_id = 1;
+     string name = 2;
+     string version = 3;
+     string previous_version = 4;      // empty: there was none
+     string error_code = 5;            // empty: installed and switched; else an agent.install.* code
+     string detail = 6;                // the code's stable detail word (`sha256`, `archive_unsafe_path`, ...), never text
+   }
+   ```
+   Recorded by the node like its other events, so a hub that was away gets it on resync. Agents already running keep the old program.
+
+8. **Error codes** (`docs/specs/error-codes.md`, each with `name` and `detail`): `agent.install.index_invalid`,
+   `agent.install.not_approved`, `agent.install.approval_mismatch`, `agent.install.download_failed`, `agent.install.checksum_mismatch`,
+   `agent.install.signature_invalid`, `agent.install.needs_admin`, `agent.install.disk_full`, `agent.install.verify_failed`,
+   `agent.install.timeout`, `agent.install.unsupported_platform`, `agent.install.unsupported_format`, `agent.install.not_offered`,
+   `agent.install.in_progress`, `agent.install.revoked`, `agent.install.downgrade`. They are rung 3's `Code` values (ADR-0087 item 10
+   plus the four rung 3 added), now on the wire.
+
+9. **Who may ask.** The hub relays the three commands only from an owner's session (a member or viewer cannot install on a machine,
+   ADR-0106). The hub cannot widen anything: the node plans from its own list, verifies the device's signature itself, and its policy
+   line `agents.install = off` refuses every `AgentInstall` (`node.policy_denied`, `rule = install_off`). No mesh tool installs (ADR-0087
+   item 11), and an agent's message never fills a field of these commands.
+
+## Consequences
+
+- `schema/agora/v1/commands.proto` gains three commands (141 to 143) and their results; `events.proto` one event (102); one capability;
+  sixteen error codes; one signing domain with fixtures. All additions, no change of shape (append-only).
+- The node needs its signed list where it can read it without a person typing (today `agora agent install` takes the list file as an
+  argument): the list the owner adds stays a node-local action (`agora agent source add`, ADR-0087), never one from the hub.
+- The window's "Add an agent" (t-397) is built on these messages after approval, with screenshots in both themes.
+
+## Alternatives
+
+- **Sign the whole action instead of its hash.** The same strength with a longer signed text; the hash keeps the signed bytes small and
+  the card can still show every field, since the node sends them.
+- **One command that plans and installs.** The person would sign something they have not seen; ADR-0087 item 4 forbids it.
+- **Let the hub keep the list.** ADR-0087 keeps the list a node-local source; a hub that could change what is offered could only show a
+  wrong button, never sign, but it should not choose what is offered either.
