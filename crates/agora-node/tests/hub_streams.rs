@@ -722,9 +722,32 @@ fn a_negotiated_handoff_returns_one_receipt_and_rejects_a_different_run() {
         delivery.receiver_run_id
     );
     assert_eq!(seen.handoffs["first"], seen.handoffs["retry"]);
-    assert_eq!(handoffs_in(&n, &shell.agent_id), 1);
+    // Flaky once under load (follow-ups): the receipt is answered only after the record is stored and published, so a count other
+    // than 1 means the inbox was bound again (the run hook: the shell ended, or another run). Say what the node announced.
+    let count = handoffs_in(&n, &shell.agent_id);
+    assert_eq!(
+        count,
+        1,
+        "handoffs in the inbox; files {}; the shell's events: {:?}",
+        handoff_files(&e),
+        agent_events(&n, &shell.agent_id)
+    );
     assert_eq!(handoff_files(&e), 1);
     stop(&socket, &shell.agent_id);
+}
+
+/// The kinds of the node's events about `agent_id`, in order (for a failure's message).
+fn agent_events(n: &Node, agent_id: &str) -> Vec<String> {
+    n.events
+        .events_after(0)
+        .into_iter()
+        .filter_map(|e| {
+            let body = e.body?;
+            let text = format!("{body:?}");
+            text.contains(&format!("{agent_id:?}"))
+                .then(|| text.split(['(', ' ']).next().unwrap_or("").to_string())
+        })
+        .collect()
 }
 
 /// ADR-0109: a restart after a crash starts a new process, so the supervisor gives it a new run identity through the node's own run
