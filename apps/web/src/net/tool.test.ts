@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import { detailText, titleSays, toolView, type ToolAction } from './tool';
 
-// The node's tool-call text: `{"tool": <title>, "arguments": <raw input>}` (crates/agora-node/src/chat.rs `describe`).
+// The node's tool-call text: `{"tool": <title>, "arguments": <raw input>}` (crates/agora-node/src/chat/texts.rs `describe`).
 const call = (tool: string, args: string) => `{"tool":${JSON.stringify(tool)},"arguments":${args}}`;
 
 describe('tool calls in words', () => {

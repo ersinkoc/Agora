@@ -800,7 +800,7 @@ fn a_structured_agents_conversation_has_thinking_tool_status_and_plan_steps() {
     // The node's clock measured it, from when the node read Pending to when it read Completed. The fake agent waited 400 ms between
     // them, but a loaded node reads them late and close together (CI measured 101 ms, #1019), and the node stamps a whole batch of
     // events with one reading of the wall clock (`daemon/`), so the wait sets no lower bound: the end is never before the start
-    // and the two can be equal. Seeing the in-progress version proves no floor either, since `chat.rs` publishes at once when the
+    // and the two can be equal. Seeing the in-progress version proves no floor either, since `chat/` publishes at once when the
     // clock went backwards; the hold rule's 150 ms is tested with an injected clock in the `ChatBoard` unit tests.
     assert!(
         tool.started_ms > 0 && tool.ended_ms >= tool.started_ms,

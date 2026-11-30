@@ -1,0 +1,1065 @@
+//! The chat board: every agent's conversation, subscriptions, and what clients read.
+
+use super::*;
+
+impl ChatBoard {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// ADR-0089, ADR-0104 C1: a board whose transcripts are saved to `store` by its writer ([`crate::transcript::spawn_writer`]).
+    pub fn saving(store: Arc<Store>) -> Self {
+        // #1147: the values the live path replaces, read once now so no operation on the chat path reads the folder.
+        store.current();
+        Self {
+            store: Some(store),
+            wake: Some(Arc::new(Wake::default())),
+            ..Self::default()
+        }
+    }
+
+    pub fn store(&self) -> Option<Arc<Store>> {
+        self.store.clone()
+    }
+
+    pub fn wake(&self) -> Option<Arc<Wake>> {
+        self.wake.clone()
+    }
+
+    /// #1147: the secret values the live path replaces, as the writer last read them (`None` on a board that keeps memory only).
+    pub(super) fn secrets(&self) -> Option<Arc<Secrets>> {
+        self.store.as_deref().map(Store::current)
+    }
+
+    /// #1147 (audit of #1157): `text` the agent chose, with the node's secret values replaced as in a chat entry, for what the node
+    /// records as a hub event (an approval's action and detail, a mesh message, a task's title, an option's words).
+    pub fn redact_text(&self, text: &str) -> String {
+        match self.secrets() {
+            Some(sec) => redact_text(text, &sec),
+            None => text.to_string(),
+        }
+    }
+
+    /// ADR-0108: whether the transcript writer runs; set by the writer as it starts and ends.
+    pub fn set_writer_running(&self, running: bool) {
+        self.writer.store(running, Ordering::Release);
+    }
+
+    /// ADR-0108: the person forgot the agent: its ring and what of it was not written yet go now (so a take-up or a resume seeds
+    /// nothing from it, and no later batch carries it), and its files are removed by the writer after the batches it already took.
+    /// The answer comes on the returned channel: `true` once the files are gone (also when there were none), `false` when they could
+    /// not be removed. A board that saves nothing answers at once.
+    pub fn forget(&self, agent: &AgentId) -> Receiver<bool> {
+        let (done, answer) = sync_channel(1);
+        {
+            let mut g = self.lock();
+            g.remove(agent);
+            if self.store.is_none() {
+                let _ = done.send(true);
+                return answer;
+            }
+            self.forgets
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push((agent.clone(), done));
+        }
+        match (&self.wake, self.writer.load(Ordering::Acquire)) {
+            (Some(wake), true) => wake.notify(),
+            // No writer: nothing else touches the files, and the ring is already gone, so no batch can carry the agent.
+            _ => self.run_forgets(),
+        }
+        answer
+    }
+
+    /// ADR-0108: removes the files of every agent forgotten so far, oldest first. Run by the writer after the batches it took, by
+    /// [`crate::transcript::flush`], and by [`Self::forget`] when no writer runs.
+    pub fn run_forgets(&self) {
+        let jobs = std::mem::take(&mut *self.forgets.lock().unwrap_or_else(|e| e.into_inner()));
+        for (agent, done) in jobs {
+            let removed = self
+                .store
+                .as_ref()
+                .is_none_or(|s| match s.delete(agent.as_str()) {
+                    Ok(()) => true,
+                    Err(e) => {
+                        // Operational log, not UI text: the node answers the forget with a code.
+                        crate::log_line!("transcripts: {}: not removed: {e}", agent.as_str());
+                        false
+                    }
+                });
+            let _ = done.send(removed);
+        }
+    }
+
+    /// ADR-0104 C1: fills the agent's transcript from `seed` when it has given no id yet (see `Transcript::seed`).
+    pub fn seed(&self, agent: &AgentId, seed: Seed, now_ms: u64) -> bool {
+        let mut g = self.lock();
+        slot(&mut g, agent, self.wake.as_ref()).seed(seed, now_ms)
+    }
+
+    /// ADR-0104 C1: [`Self::seed`] from the agent's file (read before the board's lock is taken), when the node takes the agent up
+    /// from the holder or resumes it. A missing or unreadable file seeds nothing.
+    pub fn seed_from_disk(&self, agent: &AgentId, now_ms: u64) -> bool {
+        let Some(store) = &self.store else {
+            return false;
+        };
+        let seed = store.read(agent.as_str());
+        if seed.high == 0 {
+            // No file (never written, purged, or the earlier node was killed before its first batch): the words that come next may
+            // still continue a value the earlier node held (review of #1103, round 4).
+            self.mark_taken_up(agent);
+            return false;
+        }
+        self.seed(agent, seed, now_ms)
+    }
+
+    /// A take-up or a resume found nothing to seed: the start of the next words is an edge.
+    pub(super) fn mark_taken_up(&self, agent: &AgentId) {
+        let mut g = self.lock();
+        let t = slot(&mut g, agent, self.wake.as_ref());
+        if t.next_id == 0 {
+            t.carry_open = true;
+            t.live.open = true;
+        }
+    }
+
+    /// ADR-0060, ADR-0089 decision 5: what a resume will seed the agent's transcript with, read from its file before the resume (so
+    /// no file is read under the supervisor's lock): the newest entries, or for a fresh start ("Start again") only the highest id, so
+    /// the new session numbers on after the earlier one. `None` when there is nothing.
+    pub fn read_seed(&self, agent: &AgentId, fresh: bool) -> Option<Seed> {
+        let mut seed = self.store.as_ref()?.read(agent.as_str());
+        if fresh {
+            seed.entries.clear();
+        }
+        (seed.high > 0).then_some(seed)
+    }
+
+    /// ADR-0060, ADR-0089 decision 5: a resume went through (called before its adapter's first words are read): the transcript is
+    /// seeded with what [`Self::read_seed`] gave. For a fresh start the earlier session's file is to be moved aside: only marked here
+    /// (no file is touched under the supervisor's lock), and moved by the writer before it writes anything of the new session, so a
+    /// batch never lands in the file being moved (review of #1103, N5 and N8). A resume that is refused calls nothing.
+    pub fn resumed(&self, agent: &AgentId, seed: Option<Seed>, fresh: bool, now_ms: u64) {
+        let sec = self.secrets();
+        let mut g = self.lock();
+        let t = slot(&mut g, agent, self.wake.as_ref());
+        let high = seed.as_ref().map_or(0, |s| s.high);
+        match seed {
+            Some(seed) => {
+                t.seed(seed, now_ms);
+            }
+            // Nothing to seed: the next words may still continue the earlier process's (review of #1103, round 4).
+            None if t.next_id == 0 => {
+                t.carry_open = true;
+                t.live.open = true;
+            }
+            None => {}
+        }
+        if fresh {
+            // #1147: the earlier session's words go to followers now, their end an edge. A follower sees both sessions in one
+            // conversation, so the live stream goes on across them (the writer's starts again: its sessions are separate files).
+            t.live.force = true;
+            t.deliver(sec.as_deref());
+        }
+        // Marked whether or not a file exists yet: what the earlier session said and was not written yet goes to its own file
+        // (review of #1103, probe 5).
+        let high = high.max(t.next_id);
+        if fresh {
+            if let Some(s) = &mut t.save {
+                s.fresh = Some(high);
+                s.wake.notify();
+            }
+        }
+    }
+
+    /// Review of #1103 (B1): the chat a resumed session replayed before it answered its start (ACP `session/load`). An agent whose
+    /// transcript already gave ids (seeded from its file, or kept in this node's memory across a restart after a crash) holds that
+    /// conversation, so the replay is dropped: shown again it would be every turn twice, and written again a copy on every resume.
+    /// An agent with an empty transcript (no file: purged, `chat.history_max_bytes = 0`, or a first resume after an upgrade) shows
+    /// the replay as before. Returns whether it was kept.
+    pub fn replayed(
+        &self,
+        agent: &AgentId,
+        items: &[(ChatItem, Vec<ReportedCut>)],
+        now_ms: u64,
+    ) -> bool {
+        let holds = self.lock().get(agent).is_some_and(|t| t.next_id > 0);
+        if holds {
+            return false;
+        }
+        for (item, cuts) in items {
+            self.push_item_cut(agent, item, cuts, now_ms);
+        }
+        true
+    }
+
+    /// ADR-0089 decision 1: everything that changed since the last batch, per agent: the entries as they are now (each once), the
+    /// changed ones that left the ring meanwhile, and the ids taken out. Nothing is held back: what a node stopping writes, and what
+    /// tests write. Only marks are kept on the chat path: the clones are made here.
+    pub fn take_unsaved(&self) -> Vec<Batch> {
+        self.take(true)
+    }
+
+    /// [`Self::take_unsaved`] as the writer takes it: while an agent is in a turn and the node holds a secret value, its newest
+    /// words are held back until a value starting in them is whole (review of #1103; see `Transcript::held`).
+    pub fn take_due(&self, _now_ms: u64) -> Vec<Batch> {
+        self.take(false)
+    }
+
+    /// Review of #1103, round 3: the agent's state, from what it reports. Leaving a turn closes the words said in it: what is held is
+    /// written at the next batch, and their end is not a place cut. Words said outside a turn are written at the next batch with their
+    /// end counted as a place cut (the agent may go on with them).
+    pub fn set_working(&self, agent: &AgentId, working: bool) {
+        let mut g = self.lock();
+        let t = slot(&mut g, agent, self.wake.as_ref());
+        if t.working && !working {
+            t.closed_upto = t.next_id;
+            if let Some(s) = &t.save {
+                s.wake.notify();
+            }
+            // #1147: the turn's last words go to followers now (their end an edge).
+            t.live.force = !t.live.unsent.is_empty();
+        }
+        t.working = working;
+    }
+
+    /// [`Self::set_working`] for agents that have a transcript only (the supervision tick says every agent's state each round, as a
+    /// backstop for a change no event carried).
+    pub fn set_working_if_known(&self, agent: &AgentId, working: bool) {
+        if self.lock().contains_key(agent) {
+            self.set_working(agent, working);
+        }
+    }
+
+    pub(super) fn take(&self, force: bool) -> Vec<Batch> {
+        // The longest value looked for, read before the lock (the store caches it): 0 when the node holds none, and then nothing is
+        // held back and no context gathered.
+        let span = self.store.as_ref().map_or(0, |s| s.longest_secret());
+        let reach = span.saturating_sub(1);
+        let mut g = self.lock();
+        let mut out = Vec::new();
+        for (agent, t) in g.iter_mut() {
+            let Some(s) = &t.save else {
+                continue;
+            };
+            if s.dirty.is_empty()
+                && s.evicted.is_empty()
+                && s.removed.is_empty()
+                && s.fresh.is_none()
+            {
+                continue;
+            }
+            let held = if !force && span > 0 {
+                t.held(span)
+            } else {
+                BTreeSet::new()
+            };
+            let Some(s) = &mut t.save else {
+                continue;
+            };
+            let fresh = s.fresh.take();
+            let dirty = std::mem::take(&mut s.dirty);
+            let evicted = std::mem::take(&mut s.evicted);
+            let removed = std::mem::take(&mut s.removed);
+            (s.bytes, s.evicted_bytes, s.woken) = (0, 0, false);
+            // An entry of the session before a fresh start is never held: it goes to that session's file now.
+            let (back, dirty): (BTreeSet<u64>, BTreeSet<u64>) = dirty
+                .into_iter()
+                .partition(|id| held.contains(id) && fresh.is_none_or(|h| *id > h));
+            s.dirty.extend(back);
+            // A fresh start splits what is taken by id: up to the earlier session's highest id goes to its file before it is moved
+            // aside, the rest to the new one (review of #1103, probe 5). Each part: which ids it takes, the fresh start's mark it
+            // carries, and its highest id.
+            let parts: Vec<(std::ops::RangeInclusive<u64>, Option<u64>, u64)> = match fresh {
+                None => vec![(0..=u64::MAX, None, t.next_id)],
+                Some(h) => vec![
+                    (0..=h, None, h.min(t.next_id)),
+                    (h.saturating_add(1)..=u64::MAX, Some(h), t.next_id),
+                ],
+            };
+            for (ids, mark, high) in parts {
+                let mine = |id: u64| ids.contains(&id);
+                let mut lines: Vec<Line> = Vec::new();
+                // The agent's words written now, in order (the ones that left the ring first), with their line.
+                let mut words: Vec<(u64, usize)> = Vec::new();
+                for (e, side) in evicted.iter().filter(|(e, _)| mine(e.entry_id)) {
+                    if span > 0 && in_run(e) {
+                        words.push((e.entry_id, lines.len()));
+                    }
+                    lines.push(Line::Entry(Box::new(e.clone()), side.clone()));
+                }
+                for id in dirty.iter().copied().filter(|id| mine(*id)) {
+                    if let Some(i) = t.index(id) {
+                        let e = &t.entries[i];
+                        if span > 0 && in_run(e) {
+                            words.push((id, lines.len()));
+                        }
+                        lines.push(Line::Entry(Box::new(e.clone()), t.side(e)));
+                    }
+                }
+                let gone: Vec<u64> = removed.iter().copied().filter(|id| mine(*id)).collect();
+                if !gone.is_empty() {
+                    lines.push(Line::Removed(gone));
+                }
+                if lines.is_empty() && mark.is_none() {
+                    continue;
+                }
+                let mut runs = Vec::new();
+                if let Some(&(last_id, _)) = words.last() {
+                    if mark.is_some() {
+                        // A new session's words do not continue the earlier one's; the start of the first ones still counts as a
+                        // place cut, as after a take-up.
+                        t.carry.clear();
+                        t.carry_open = true;
+                        t.carry_edges.clear();
+                    }
+                    // One stream: what was written of it (the carry), the words written now, then the words held after them.
+                    let mut run = Run::default();
+                    run.text.push_str(&t.carry);
+                    if !run.text.is_empty() {
+                        run.parts.push(RunPart {
+                            line: None,
+                            start: 0,
+                            end: run.text.len(),
+                        });
+                    } else if t.carry_open {
+                        t.carry_edges = vec![0];
+                    }
+                    run.edges.extend(t.carry_edges.iter().copied());
+                    // Where the node cut a piece of words (a text at 16 KiB, a thought in its middle) is a place cut in the stream
+                    // too: the next piece may continue the value whose end was dropped (review of #1103, round 5). Kept with the
+                    // carry, so a later batch still knows it.
+                    let mut cut_edges = Vec::new();
+                    for &(_, line) in &words {
+                        let at = run.text.len();
+                        if let Some(Line::Entry(e, side)) = lines.get(line) {
+                            run.text.push_str(&e.text);
+                            cut_edges.extend(side.cuts.text.iter().map(|c| at + c));
+                        }
+                        run.parts.push(RunPart {
+                            line: Some(line),
+                            start: at,
+                            end: run.text.len(),
+                        });
+                    }
+                    let written = run.text.len();
+                    let mut ahead = 0usize;
+                    for e in t
+                        .entries
+                        .iter()
+                        .filter(|e| in_run(e) && e.entry_id > last_id && mine(e.entry_id))
+                    {
+                        if ahead >= reach {
+                            break;
+                        }
+                        let at = run.text.len();
+                        run.text.push_str(&e.text);
+                        ahead += e.text.len();
+                        if let Some(c) = t.cuts.get(&e.entry_id) {
+                            run.edges.extend(c.text.iter().map(|c| at + c));
+                        }
+                        run.parts.push(RunPart {
+                            line: None,
+                            start: at,
+                            end: run.text.len(),
+                        });
+                    }
+                    // Written without a value's length of words after it: what comes next may continue a value, so this end counts
+                    // as a place cut, whatever ended the hold (a turn's end, a stop's flush, words said outside a turn, words that
+                    // left the ring, the earlier session at a fresh start). Even a turn's end: an adapter may say it is idle before
+                    // its last words.
+                    if ahead < reach {
+                        run.edges.push(written);
+                    }
+                    run.edges.extend(cut_edges.iter().copied());
+                    t.carry = tail_of(&run.text[..written], reach);
+                    // The earlier node's edge stays while the carry reaches back to it (review of #1103, round 3), and so do the
+                    // places the node cut the words written now.
+                    let from = written - t.carry.len();
+                    t.carry_edges = t
+                        .carry_edges
+                        .iter()
+                        .chain(&cut_edges)
+                        .filter_map(|e| e.checked_sub(from))
+                        .collect();
+                    t.carry_open = false;
+                    runs.push(run);
+                }
+                out.push(Batch {
+                    agent: agent.clone(),
+                    high,
+                    lines,
+                    fresh: mark,
+                    runs,
+                });
+            }
+        }
+        out
+    }
+
+    /// ADR-0089 decision 1: the agent's history could not be written. Said once in its conversation (`chat.history_not_saved`, a
+    /// node notice); the agent is not touched and its entries stay in the ring.
+    pub fn not_saved(&self, agent: &AgentId, now_ms: u64) {
+        let mut g = self.lock();
+        let Some(t) = g.get_mut(agent) else {
+            return;
+        };
+        match &mut t.save {
+            Some(s) if !s.said => s.said = true,
+            _ => return,
+        }
+        let mut n = entry(ChatRole::Agent, ChatKind::Notice, String::new(), now_ms);
+        n.code = crate::transcript::NOT_SAVED.into();
+        t.add(n, now_ms);
+    }
+
+    pub(super) fn lock(&self) -> Locked<'_> {
+        Locked {
+            g: self.agents.lock().unwrap_or_else(|e| e.into_inner()),
+            store: self.store.as_deref(),
+        }
+    }
+
+    /// Adds one entry to an agent's transcript and hands it to everyone following it.
+    pub fn push(
+        &self,
+        agent: &AgentId,
+        role: ChatRole,
+        kind: ChatKind,
+        text: String,
+        path: String,
+        at_ms: u64,
+    ) {
+        let (text, end) = cut_at(text);
+        let mut e = entry(role, kind, text, at_ms);
+        e.path = path;
+        self.insert_cut(agent, e, end.into_iter().collect());
+    }
+
+    /// The user's own prompt as an entry. Returns its id, which [`Self::retract`] names if the prompt did not go out.
+    pub fn push_user(&self, agent: &AgentId, text: String, at_ms: u64) -> u64 {
+        let (text, end) = cut_at(text);
+        self.insert_cut(
+            agent,
+            entry(ChatRole::User, ChatKind::Text, text, at_ms),
+            end.into_iter().collect(),
+        )
+    }
+
+    /// Takes an entry back out of the transcript (a prompt that could not be sent): a new subscriber never sees it. A follower that
+    /// already got it keeps it; the user is told by the error of the command.
+    pub fn retract(&self, agent: &AgentId, entry_id: u64) {
+        if let Some(t) = self.lock().get_mut(agent) {
+            if let Some(i) = t.index(entry_id) {
+                t.take_out(i);
+            }
+        }
+    }
+
+    /// ADR-0090: a prompt of the user's that waits behind the agent's turn (`queued`). Returns the id of its entry, which
+    /// [`Self::unqueue`] or [`Self::drop_queued`] names later.
+    pub fn push_queued(&self, agent: &AgentId, text: String, at_ms: u64) -> u64 {
+        let (text, end) = cut_at(text);
+        let mut e = entry(ChatRole::User, ChatKind::Text, text, at_ms);
+        e.queued = true;
+        self.insert_cut(agent, e, end.into_iter().collect())
+    }
+
+    /// Numbers an entry, keeps it within the ring's bounds and hands it to every follower, noting where its text was cut (`cuts`).
+    /// Returns its id.
+    pub(super) fn insert_cut(&self, agent: &AgentId, e: ChatEntry, cuts: Vec<usize>) -> u64 {
+        let at = e.at_ms;
+        let mut g = self.lock();
+        let t = slot(&mut g, agent, self.wake.as_ref());
+        let id = t.add(e, at);
+        if !cuts.is_empty() {
+            t.note_cuts(id, |c| c.text = cuts);
+        }
+        id
+    }
+
+    /// What an adapter said. A notice whose code has the wrong shape is dropped (ADR-0058).
+    pub fn push_item(&self, agent: &AgentId, item: &ChatItem, at_ms: u64) {
+        self.push_item_cut(agent, item, &[], at_ms);
+    }
+
+    /// [`Self::push_item`], with the places the adapter reported it cut the item's text (ADR-0111: from an adapter that declared
+    /// `chat.cuts`, each checked by the host against the item as sent). Each one is recorded where the node records its own cuts, as
+    /// a place a value may have been cut, for the live stream and the file alike.
+    pub fn push_item_cut(
+        &self,
+        agent: &AgentId,
+        item: &ChatItem,
+        cuts: &[ReportedCut],
+        at_ms: u64,
+    ) {
+        match item {
+            ChatItem::Notice { code, params } => {
+                // The node's own notices are not the adapter's to make.
+                if NODE_NOTICES.contains(&code.as_str()) {
+                    return;
+                }
+                let Some((code, params, mut cuts_at)) = notice_cuts(code, params) else {
+                    return;
+                };
+                // A parameter is only cut at its end by the node, so a place the adapter reported is where it was, if still kept.
+                for c in cuts {
+                    let CutField::Param(k) = &c.field else {
+                        continue;
+                    };
+                    if !params.get(k).is_some_and(|v| c.at <= v.len()) {
+                        continue;
+                    }
+                    match cuts_at.iter_mut().find(|(key, _)| key == k) {
+                        Some((_, at)) => at.push(c.at),
+                        None => cuts_at.push((k.clone(), vec![c.at])),
+                    }
+                }
+                let cuts = cuts_at;
+                let mut e = entry(ChatRole::Agent, ChatKind::Notice, String::new(), at_ms);
+                e.code = code;
+                e.params = params;
+                let mut g = self.lock();
+                let t = slot(&mut g, agent, self.wake.as_ref());
+                let id = t.add(e, at_ms);
+                if !cuts.is_empty() {
+                    t.note_cuts(id, |c| c.params = cuts);
+                }
+            }
+            ChatItem::Thought(text) => {
+                // The agent's thinking: an entry of its own, cut at 8 KiB, and nothing else (it is never routed anywhere).
+                let reported = reported(cuts, &CutField::Text);
+                let (text, _, cuts) =
+                    tidy_cuts_at(text, MAX_THOUGHT_BYTES, Style::Prose, &reported);
+                self.insert_cut(
+                    agent,
+                    entry(ChatRole::Agent, ChatKind::Thought, text, at_ms),
+                    cuts,
+                );
+            }
+            ChatItem::Tool(tool) => self.upsert_tool(agent, tool, cuts, at_ms),
+            ChatItem::PlanSteps(steps) => self.upsert_plan(agent, steps, cuts, at_ms),
+            other => {
+                let (kind, mut text, path) = describe(other);
+                // Audit F1660: a diff's path is untrusted like a tool call's: cleaned and cut before the entry exists (each place the
+                // adapter reported lands where cleaning puts it), and a secret file is known by the cleaned path (ADR-0080).
+                let (path, path_at) = match other {
+                    ChatItem::Diff { .. } => {
+                        let (path, _, at) = tidy_cuts_at(
+                            &path,
+                            MAX_PATH_BYTES,
+                            Style::Label,
+                            &reported(cuts, &CutField::DiffPath),
+                        );
+                        if is_secret_file(&path) {
+                            text.clear();
+                        }
+                        (path, at)
+                    }
+                    _ => (path, Vec::new()),
+                };
+                // The places in the entry's text (as `describe` made it) and its path; the node only cuts the text's end.
+                let at: Vec<usize> = match other {
+                    ChatItem::Text(_) => reported(cuts, &CutField::Text),
+                    ChatItem::Diff { .. } if !text.is_empty() => reported(cuts, &CutField::Text),
+                    ChatItem::ToolCall { .. } | ChatItem::Plan(_) => {
+                        composed_text_cuts(other, cuts)
+                    }
+                    _ => Vec::new(),
+                };
+                let (text, end) = cut_at(text);
+                let text_at: Vec<usize> = at
+                    .into_iter()
+                    .filter(|&a| a <= text.len())
+                    .chain(end)
+                    .collect();
+                let mut e = entry(ChatRole::Agent, kind, text, at_ms);
+                e.path = path;
+                let mut g = self.lock();
+                let t = slot(&mut g, agent, self.wake.as_ref());
+                let id = t.add(e, at_ms);
+                if !text_at.is_empty() || !path_at.is_empty() {
+                    t.note_cuts(id, |c| {
+                        c.text = text_at;
+                        c.path = path_at;
+                    });
+                }
+            }
+        }
+    }
+
+    /// ADR-0090: a tool call or an update to one. The first sight of a call id makes the entry; a later one changes it in place: a
+    /// field the item carries replaces the field, one it leaves out keeps it. The duration is the node's own: `started_ms` is when
+    /// the call was first seen and `ended_ms` when it first reached `completed` or `failed`. Paths are cut to 64; output keeps
+    /// its head and tail within 16 KiB; and what a tool printed about a secret file (ADR-0080) is not kept at all.
+    pub(super) fn upsert_tool(
+        &self,
+        agent: &AgentId,
+        item: &ToolItem,
+        cuts: &[ReportedCut],
+        now_ms: u64,
+    ) {
+        // An id that does not fit would, cut, name another call: such an item is dropped.
+        if item.call_id.is_empty() || item.call_id.len() > MAX_CALL_ID {
+            return;
+        }
+        // Everything that costs work in proportion to the text (cleaning, cutting, formatting, cloning) is done here, before the lock.
+        let (tool_in, tool_cuts) = match item.tool.as_ref() {
+            Some(x) => {
+                let (t, _, c) = tidy_cuts_at(
+                    x,
+                    MAX_PATH_BYTES,
+                    Style::Label,
+                    &reported(cuts, &CutField::Tool),
+                );
+                (Some(t), Some(c))
+            }
+            None => (None, None),
+        };
+        let (args_in, args_cuts) = match item.arguments_json.as_ref() {
+            Some(x) => {
+                let (a, _, c) = tidy_cuts_at(
+                    x,
+                    MAX_ENTRY_BYTES,
+                    Style::Code,
+                    &reported(cuts, &CutField::Arguments),
+                );
+                (Some(a), Some(c))
+            }
+            None => (None, None),
+        };
+        let kind = tool_kind(&item.kind);
+        let status = tool_status(&item.status);
+        let mut path_cuts = Vec::new();
+        let paths: Option<Vec<ToolLocation>> = item.locations.as_ref().map(|l| {
+            l.iter()
+                .take(MAX_PATHS)
+                .enumerate()
+                .map(|(i, (path, line))| {
+                    let (path, _, c) = tidy_cuts_at(
+                        path,
+                        MAX_PATH_BYTES,
+                        Style::Label,
+                        &reported(cuts, &CutField::Path(i)),
+                    );
+                    path_cuts.push(c);
+                    ToolLocation { path, line: *line }
+                })
+                .collect()
+        });
+        let path_cuts = paths.as_ref().map(|_| path_cuts);
+        let secret_path = paths
+            .as_ref()
+            .is_some_and(|p| p.iter().any(|p| is_secret_file(&p.path)));
+        let (output, output_cuts) = match item.output.as_ref() {
+            Some(o) => {
+                let (o, truncated, c) = tidy_cuts_at(
+                    o,
+                    MAX_OUTPUT_BYTES,
+                    Style::Prose,
+                    &reported(cuts, &CutField::Output),
+                );
+                (Some((o, truncated)), Some(c))
+            }
+            None => (None, None),
+        };
+        // The text of the entry when this item is the whole story (a new call, or one that names both), and when it is only part.
+        let text_new = tool_text(
+            tool_in.as_deref().unwrap_or("tool"),
+            args_in.as_deref().unwrap_or(""),
+        );
+        let text_whole = tool_in
+            .as_ref()
+            .zip(args_in.as_ref())
+            .map(|(tool, args)| tool_text(tool, args));
+        let call_id = item.call_id.clone();
+        let terminal = status == ToolStatus::Completed || status == ToolStatus::Failed;
+
+        let mut g = self.lock();
+        let t = slot(&mut g, agent, self.wake.as_ref());
+        let known = t
+            .calls
+            .get(&item.call_id)
+            .filter(|c| t.index(c.entry).is_some())
+            .map(|c| (c.entry, c.tool.clone(), c.args.clone()));
+        let apply = |e: &mut ChatEntry, creating: bool, text: String| {
+            e.text = text;
+            if kind != ToolKind::Unspecified || creating {
+                e.tool_kind = kind as i32;
+            }
+            if status != ToolStatus::Unspecified {
+                e.status = status as i32;
+            } else if creating {
+                e.status = ToolStatus::Pending as i32;
+            }
+            if let Some(p) = paths {
+                e.paths = p;
+            }
+            if let Some((o, truncated)) = output {
+                e.output = o;
+                e.output_truncated = truncated;
+            }
+            // What a tool printed about a secret file is not shown, whatever order the pieces arrived in.
+            if secret_path || e.paths.iter().any(|p| is_secret_file(&p.path)) {
+                e.output.clear();
+                e.output_truncated = false;
+            }
+            if finished(e.status) {
+                if e.ended_ms == 0 {
+                    e.ended_ms = now_ms.max(e.started_ms);
+                }
+            } else {
+                e.ended_ms = 0;
+            }
+        };
+        match known {
+            Some((id, old_tool, old_args)) => {
+                let tool = tool_in.unwrap_or(old_tool);
+                let args = args_in.unwrap_or(old_args);
+                let text = text_whole.unwrap_or_else(|| tool_text(&tool, &args));
+                // A call that reaches `completed` or `failed` is sent at once, once. The same final status again (a burst of repeats)
+                // is held to one per 150 ms like any other change.
+                let was_final = t.index(id).is_some_and(|i| finished(t.entries[i].status));
+                let ok = t.modify(id, now_ms, !terminal || was_final, |e| {
+                    // The time it began is kept from the first sight; `now_ms` only ends it.
+                    apply(e, false, text);
+                });
+                if ok {
+                    if let Some(c) = t.calls.get_mut(&call_id) {
+                        c.tool = tool;
+                        c.args = args;
+                    }
+                    t.note_cuts(id, |c| {
+                        if let Some(a) = args_cuts {
+                            c.args = a;
+                        }
+                        if let Some(o) = output_cuts {
+                            c.output = o;
+                        }
+                        if let Some(x) = tool_cuts {
+                            c.tool = x;
+                        }
+                        if let Some(p) = path_cuts {
+                            c.paths = p;
+                        }
+                    });
+                }
+            }
+            None => {
+                let mut e = entry(ChatRole::Agent, ChatKind::ToolCall, String::new(), now_ms);
+                e.call_id = call_id.clone();
+                e.started_ms = now_ms;
+                apply(&mut e, true, text_new);
+                let id = t.add(e, now_ms);
+                t.note_cuts(id, |c| {
+                    c.args = args_cuts.unwrap_or_default();
+                    c.output = output_cuts.unwrap_or_default();
+                    c.tool = tool_cuts.unwrap_or_default();
+                    c.paths = path_cuts.unwrap_or_default();
+                });
+                t.calls.insert(
+                    call_id,
+                    Call {
+                        entry: id,
+                        tool: tool_in.unwrap_or_else(|| "tool".into()),
+                        args: args_in.unwrap_or_default(),
+                    },
+                );
+            }
+        }
+    }
+
+    /// ADR-0090: the plan with each step's status. A plan replaces the earlier one in the same entry while that is still in the ring;
+    /// at most 64 steps of 512 bytes; `text` stays the step lines joined for old clients.
+    pub(super) fn upsert_plan(
+        &self,
+        agent: &AgentId,
+        steps: &[PlanItem],
+        cuts: &[ReportedCut],
+        now_ms: u64,
+    ) {
+        let mut step_cuts = Vec::new();
+        let steps: Vec<PlanStep> = steps
+            .iter()
+            .take(MAX_PLAN_STEPS)
+            .enumerate()
+            .map(|(i, s)| {
+                let (text, _, cuts) = tidy_cuts_at(
+                    &s.text,
+                    MAX_PLAN_STEP_BYTES,
+                    Style::Step,
+                    &reported(cuts, &CutField::Step(i)),
+                );
+                step_cuts.push(cuts);
+                PlanStep {
+                    text,
+                    status: plan_status(&s.status) as i32,
+                    priority: plan_priority(&s.priority) as i32,
+                }
+            })
+            .collect();
+        let text = plan_text(&steps);
+        let mut g = self.lock();
+        let t = slot(&mut g, agent, self.wake.as_ref());
+        if let Some(id) = t.plan.filter(|id| t.index(*id).is_some()) {
+            let (text, steps) = (text.clone(), steps.clone());
+            if t.modify(id, now_ms, true, move |e| {
+                e.text = text;
+                e.plan_steps = steps;
+            }) {
+                t.note_cuts(id, |c| c.steps = step_cuts);
+                return;
+            }
+        }
+        let mut e = entry(ChatRole::Agent, ChatKind::Plan, text, now_ms);
+        e.plan_steps = steps;
+        let id = t.add(e, now_ms);
+        t.note_cuts(id, |c| c.steps = step_cuts);
+        t.plan = Some(id);
+    }
+
+    /// ADR-0090: sends the changes of entries that were held back to keep to one version per [`COALESCE_MS`], once that time is
+    /// over. Called by the node's tick; an entry whose last change is final was never held back.
+    pub fn flush_due(&self, now_ms: u64) {
+        // Audit of #1157: the values are read again at most once a second here too (the node's tick, before the board's lock), so the
+        // live path follows a change even without the writer thread.
+        if let Some(store) = &self.store {
+            store.refresh_if_older(Duration::from_secs(1));
+        }
+        let mut g = self.lock();
+        for t in g.values_mut() {
+            // #1147: words that waited [`LIVE_HOLD_MS`] go now, the part of a value they end in replaced.
+            if t.live
+                .unsent
+                .values()
+                .min()
+                .is_some_and(|since| now_ms < *since || now_ms - since >= LIVE_HOLD_MS)
+            {
+                t.live.force = true;
+            }
+            if t.dirty.is_empty() {
+                continue;
+            }
+            let due: Vec<u64> = t
+                .dirty
+                .iter()
+                .copied()
+                .filter(|id| {
+                    t.sent_ms
+                        .get(id)
+                        .is_none_or(|last| now_ms < *last || now_ms - *last >= COALESCE_MS)
+                })
+                .collect();
+            for id in due {
+                t.dirty.remove(&id);
+                if t.index(id).is_some() {
+                    t.sent_ms.insert(id, now_ms);
+                    t.out(id, Out::Version);
+                }
+            }
+        }
+    }
+
+    /// ADR-0090, #908: the queued prompt of this entry became the turn and is being sent at `sent_ms` (wall clock). An entry's
+    /// `at_ms` is when its event happened, and a queued prompt's event is its send, so the entry takes that time: a client places
+    /// the prompt by it (ties and out-of-order times broken by entry id), before the answer it gets, so the replies of two turns
+    /// do not read as one. Nothing is sent to followers here; the new time goes out with [`Self::unqueue`] (or the entry leaves
+    /// with [`Self::drop_queued`]).
+    pub fn sending(&self, agent: &AgentId, entry_id: u64, sent_ms: u64) {
+        if let Some(t) = self.lock().get_mut(agent) {
+            if let Some(i) = t.index(entry_id) {
+                if t.entries[i].queued {
+                    t.entries[i].at_ms = sent_ms;
+                    t.changed(entry_id, 0);
+                }
+            }
+        }
+    }
+
+    /// ADR-0090: the prompt of this entry was sent (it no longer waits).
+    pub fn unqueue(&self, agent: &AgentId, entry_id: u64, now_ms: u64) {
+        if let Some(t) = self.lock().get_mut(agent) {
+            t.modify(entry_id, now_ms, false, |e| e.queued = false);
+        }
+    }
+
+    /// ADR-0090: queued prompts that will not be sent. Their entries leave the transcript (a new subscriber never sees them) and a
+    /// notice with the stable code `adapter.queue_dropped`, the count and (#908) `entries`, the ids of exactly those entries joined
+    /// by commas, says so to everyone following; a client that holds one of them clears its waiting mark, and only for those (one
+    /// failed send among several queued prompts drops that one only).
+    pub fn drop_queued(&self, agent: &AgentId, entry_ids: &[u64], now_ms: u64) {
+        if entry_ids.is_empty() {
+            return;
+        }
+        let mut g = self.lock();
+        slot(&mut g, agent, self.wake.as_ref()).drop_queued(entry_ids, now_ms);
+    }
+
+    /// ADR-0110 decision 6: the prompt of entry `entry_id` went to an adapter of `kind` that did not answer within `waited_ms`, so it
+    /// may hold it. The entry stays (a queued one is shown sent), and a notice with the stable code `adapter.no_answer`, `kind`, `call`
+    /// `prompt`, `waited_ms` and `entries` (the entry's id, as for `adapter.queue_dropped`) marks it as not confirmed.
+    pub fn unconfirmed(
+        &self,
+        agent: &AgentId,
+        entry_id: u64,
+        kind: &str,
+        waited_ms: u64,
+        now_ms: u64,
+    ) {
+        let mut g = self.lock();
+        let t = slot(&mut g, agent, self.wake.as_ref());
+        t.modify(entry_id, now_ms, false, |e| e.queued = false);
+        let mut n = entry(ChatRole::Agent, ChatKind::Notice, String::new(), now_ms);
+        n.code = "adapter.no_answer".into();
+        n.params = HashMap::from([
+            ("kind".to_string(), kind.to_string()),
+            ("call".to_string(), "prompt".to_string()),
+            ("waited_ms".to_string(), waited_ms.to_string()),
+            ("entries".to_string(), entry_id.to_string()),
+        ]);
+        t.add(n, now_ms);
+    }
+
+    /// ADR-0093: the holder kept only the newest of what the agent wrote while no node read it. A notice with the stable code
+    /// `adapter.output_dropped` and the count of bytes says so to everyone following.
+    /// ADR-0101: an adapter's request was refused with no card: `approval.always_only_forbidden` (it offered only "always" under a
+    /// policy that refuses it) or `adapter.permission_unanswerable` (nothing the person could allow). `action` is the request's, as
+    /// the agent named it, bounded like a permission entry's.
+    pub fn refused_request(&self, agent: &AgentId, code: &'static str, action: &str, now_ms: u64) {
+        let mut g = self.lock();
+        let t = slot(&mut g, agent, self.wake.as_ref());
+        let mut n = entry(ChatRole::Agent, ChatKind::Notice, String::new(), now_ms);
+        n.code = code.into();
+        let (label, _, cuts) = tidy_cuts(action, MAX_PERMISSION_BYTES, Style::Label);
+        n.params = HashMap::from([("action".to_string(), label)]);
+        let id = t.add(n, now_ms);
+        t.note_cuts(id, |c| c.params = vec![("action".to_string(), cuts)]);
+    }
+
+    pub fn output_dropped(&self, agent: &AgentId, bytes: u64, now_ms: u64) {
+        let mut g = self.lock();
+        let t = slot(&mut g, agent, self.wake.as_ref());
+        let mut n = entry(ChatRole::Agent, ChatKind::Notice, String::new(), now_ms);
+        n.code = "adapter.output_dropped".into();
+        n.params = HashMap::from([("bytes".to_string(), bytes.to_string())]);
+        t.add(n, now_ms);
+    }
+
+    /// P2-16 (ADR-0090): the node stopped this agent because its mode (`setting` `mode`) or a config option (`config`) in use makes it
+    /// act without asking and the node's policy (`forbid`, `confined_only`) refuses that. The node's own words: fixed values only,
+    /// never the agent's names for its modes.
+    pub fn skip_refused(&self, agent: &AgentId, policy: &str, setting: &str, now_ms: u64) {
+        let mut g = self.lock();
+        let t = slot(&mut g, agent, self.wake.as_ref());
+        let mut n = entry(ChatRole::Agent, ChatKind::Notice, String::new(), now_ms);
+        n.code = SKIP_REFUSED.into();
+        n.params = HashMap::from([
+            ("policy".to_string(), policy.to_string()),
+            ("setting".to_string(), setting.to_string()),
+        ]);
+        t.add(n, now_ms);
+    }
+
+    /// #902 (RM-13): what the node did about a chat agent whose adapter ended on its own, said in its conversation: it starts it again
+    /// (`adapter.restarting`, with the attempt), or it gave up on it (`adapter.gave_up`, with the exit code it reported). The node's own
+    /// words: a fixed code and numbers, never text from the agent.
+    pub fn restart_notice(
+        &self,
+        agent: &AgentId,
+        code: &'static str,
+        params: &[(&str, String)],
+        now_ms: u64,
+    ) {
+        let mut g = self.lock();
+        let t = slot(&mut g, agent, self.wake.as_ref());
+        let mut n = entry(ChatRole::Agent, ChatKind::Notice, String::new(), now_ms);
+        n.code = code.into();
+        n.params = params
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.clone()))
+            .collect();
+        t.add(n, now_ms);
+    }
+
+    /// ADR-0090: a permission entry for an approval the node itself queued. `approval_id` is the id the node minted for it (never the
+    /// adapter's own id and never text from the agent); `action` is the label the approvals list shows, cut. The entry holds no
+    /// decision: it starts `pending` and only [`Self::set_permission`] changes it, from the node's approval state.
+    pub fn push_permission(&self, agent: &AgentId, approval_id: &str, action: &str, now_ms: u64) {
+        let (label, _, cuts) = tidy_cuts(action, MAX_PERMISSION_BYTES, Style::Label);
+        let mut e = entry(ChatRole::Agent, ChatKind::Permission, label, now_ms);
+        e.approval_id = approval_id.to_string();
+        e.permission_outcome = PermissionOutcome::Pending as i32;
+        self.insert_cut(agent, e, cuts);
+    }
+
+    /// ADR-0090: how the approval of a permission entry ended, from the node's own approval state: the user's verified decision, or
+    /// `Cancelled` when the turn was cancelled, the agent went away or the request ran out of time. Only a pending entry changes: a
+    /// decision, once shown, is not rewritten by what comes after it.
+    pub fn set_permission(
+        &self,
+        agent: &AgentId,
+        approval_id: &str,
+        outcome: PermissionOutcome,
+        now_ms: u64,
+    ) {
+        self.set_permission_as(agent, approval_id, outcome, false, now_ms);
+    }
+
+    /// ADR-0101: [`Self::set_permission`], marking an approved "always" decision (`ChatEntry.permission_always`).
+    pub fn set_permission_as(
+        &self,
+        agent: &AgentId,
+        approval_id: &str,
+        outcome: PermissionOutcome,
+        always: bool,
+        now_ms: u64,
+    ) {
+        if approval_id.is_empty() {
+            return;
+        }
+        let mut g = self.lock();
+        let Some(t) = g.get_mut(agent) else {
+            return;
+        };
+        let found = t.entries.iter().find(|e| {
+            e.kind == ChatKind::Permission as i32
+                && e.approval_id == approval_id
+                && e.permission_outcome == PermissionOutcome::Pending as i32
+        });
+        if let Some(id) = found.map(|e| e.entry_id) {
+            t.modify(id, now_ms, false, |e| {
+                e.permission_outcome = outcome as i32;
+                e.permission_always = always && outcome == PermissionOutcome::Approved;
+            });
+        }
+    }
+
+    /// The transcript so far, as a follower is shown it (#1147: redacted, without the words still held).
+    pub fn snapshot(&self, agent: &AgentId) -> Vec<ChatEntry> {
+        let sec = self.secrets();
+        self.lock()
+            .get(agent)
+            .map(|t| t.shown_entries(sec.as_deref()))
+            .unwrap_or_default()
+    }
+
+    /// The transcript so far and a channel with every entry from now on, taken together so none is missed or repeated. A version of
+    /// an entry that changed in place arrives as a new `ChatEntry` with the same `entry_id`.
+    pub fn follow(&self, agent: &AgentId) -> (Vec<ChatEntry>, ChatSubscription) {
+        let follower_id = self.next_follower_id.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = sync_channel(FOLLOWER_QUEUE);
+        let sec = self.secrets();
+        let mut g = self.lock();
+        let t = slot(&mut g, agent, self.wake.as_ref());
+        let snapshot = t.shown_entries(sec.as_deref());
+        t.followers.push((follower_id, tx));
+        (
+            snapshot,
+            ChatSubscription {
+                rx,
+                agents: Arc::downgrade(&self.agents),
+                agent: agent.clone(),
+                follower_id,
+            },
+        )
+    }
+}
