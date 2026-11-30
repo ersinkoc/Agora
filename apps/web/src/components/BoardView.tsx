@@ -2,12 +2,13 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { useContext, useEffect, useId, useRef, useState } from 'react';
 import { t } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
-import { COLUMN_PAGE, HELD_SHOWN, OWNER_MAX, TITLE_MAX, columnsOf, plain, type ColumnId } from './boardColumns';
+import { COLUMN_PAGE, HELD_SHOWN, OWNER_MAX, TITLE_MAX, plain, type ColumnId } from './boardColumns';
+import { ALL_TASKS, BOARD_GROUPS, BOARD_SORTS, FILTER_MAX, STATUS_COLUMN, lanesOf, type BoardQuery, type Lane } from './boardChores';
 import { belowAnotherDialog } from './dialogStack';
 import { GiveButton, useCanGive } from './GiveTask';
 import { giveTaskOf } from '../net/give';
 import { Icon, type IconName } from './Icon';
-import { EmptyState, StatusPill, Tag, type Tone } from './kit';
+import { Button, EmptyState, SegmentedControl, StatusPill, Tag, type Tone } from './kit';
 import { NoAskBadge } from './NoAskBadge';
 import { BoardHandoffs } from './BoardHandoffs';
 import { BoardReview } from './BoardReview';
@@ -21,11 +22,13 @@ import { visible } from '../net/hidden';
 // count say the same, so the colour is never the only sign.
 const COLUMN_LOOK: Record<ColumnId, { tone: Tone; icon: IconName }> = { backlog: { tone: 'plain', icon: 'stack' }, doing: { tone: 'working', icon: 'play' }, review: { tone: 'plain', icon: 'files' }, done: { tone: 'finished', icon: 'check' } };
 
-// `give`: the board this card is on, when its Backlog cards offer "Give to an agent" (ADR-0095 step 2).
-function Card({ task, projectId, give, review }: { task: BoardTaskModel; projectId: string; give?: { projectId: string; project: string }; review?: boolean }) {
+// `give`: the board this card is on, when its Backlog cards offer "Give to an agent" (ADR-0095 step 2). `column`: the card says which column
+// it is in (the board is grouped by agent, so its lane does not say it).
+function Card({ task, projectId, give, review, column }: { task: BoardTaskModel; projectId: string; give?: { projectId: string; project: string }; review?: boolean; column?: boolean }) {
   const held = task.held ?? [];
   return (
     <li className="kit-card kit-card--dense min-w-0 gap-1.5" data-task-id={task.id}>
+      {column && <span className="w-fit"><Tag>{t(`board-col-${STATUS_COLUMN[task.status] ?? 'backlog'}`)}</Tag></span>}
       {/* Task text is untrusted: plain text only, cut short, never HTML or a link. */}
       <span dir="auto" className={`break-words ${task.status === 'done' ? 'text-muted' : 'font-medium'}`}>{plain(task.title, TITLE_MAX) || t('board-task-untitled')}</span>
       {task.parent && <span dir="auto" className="break-words text-xs text-muted">
@@ -54,29 +57,72 @@ function Card({ task, projectId, give, review }: { task: BoardTaskModel; project
   );
 }
 
+// A lane's header: a column's mark, word and hue, or an agent's name (the tasks nobody holds yet are "Nobody yet").
+function LaneHead({ lane, id }: { lane: Lane; id: string }) {
+  const look = lane.by === 'column' ? COLUMN_LOOK[lane.column] : { tone: (lane.agent ? 'working' : 'plain') as Tone, icon: (lane.agent ? 'terminal' : 'stack') as IconName };
+  const name = lane.by === 'column' ? t(`board-col-${lane.column}`) : lane.agent || t('board-lane-nobody');
+  return (
+    <h3 id={id} className={`m-0 flex items-center gap-2 px-1 pt-0.5 text-strong font-semibold normal-case tracking-normal text-ink kit-tone-${look.tone}`}>
+      <span aria-hidden className="kit-chip size-6!"><Icon name={look.icon} className="size-3.5" /></span>
+      <span className="min-w-0 flex-1 truncate" dir="auto">{name}</span><Tag>{lane.total}</Tag>
+    </h3>
+  );
+}
+
+// ADR-0096 decision 6: filter, sort and group, done here over the board's data (boardChores.ts); nothing is sent and no task changes.
+function BoardTools({ query, onChange, shown, total }: { query: BoardQuery; onChange: (q: BoardQuery) => void; shown: number; total: number }) {
+  return (
+    <div data-board-tools="" className="flex flex-none flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-surface-0 px-3 py-2">
+      <label className="flex min-w-0 flex-[1_1_14rem] items-center gap-2">
+        <Icon name="search" className="size-4 shrink-0 text-muted" />
+        <input type="search" value={query.text} maxLength={FILTER_MAX} aria-label={t('board-filter-label')} placeholder={t('board-filter-placeholder')}
+          className="min-h-11 min-w-0 flex-1 text-body" onChange={(e) => onChange({ ...query, text: e.target.value })} />
+      </label>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+        <SegmentedControl label={t('board-sort-label')} value={query.sort} onChange={(sort) => onChange({ ...query, sort })}
+          items={BOARD_SORTS.map((v) => ({ value: v, label: t(`board-sort-${v}`), title: t(`board-sort-${v}`) }))} />
+        <SegmentedControl label={t('board-group-label')} value={query.group} onChange={(group) => onChange({ ...query, group })}
+          items={BOARD_GROUPS.map((v) => ({ value: v, label: t(`board-group-${v}`), title: t(`board-group-${v}`) }))} />
+      </div>
+      {query.text.trim() && <span role="status" className="text-caption text-muted">{t('board-filter-count', { count: shown, total })}</span>}
+    </div>
+  );
+}
+
 export function BoardColumns({ board }: { board: BoardModel }) {
-  const [shown, setShown] = useState<Partial<Record<ColumnId, number>>>({});
-  useEffect(() => { setShown({}); }, [board.projectId]);
-  const columns = columnsOf(board.tasks, shown, board.reviewEnabled);
+  const [shown, setShown] = useState<Record<string, number>>({});
+  const [query, setQuery] = useState<BoardQuery>(ALL_TASKS);
+  // Another project's board starts as the whole board again: its filter, order and grouping are this board's only.
+  useEffect(() => { setShown({}); setQuery(ALL_TASKS); }, [board.projectId]);
+  const lanes = lanesOf(board.tasks, query, shown, board.reviewEnabled);
   const canGive = useCanGive(board.projectId);
   if (board.tasks.length === 0) return <div className="grid min-h-0 flex-1 place-content-center bg-surface-0 p-3"><EmptyState icon="board" title={t('board-view-empty-title')} line={t('board-view-empty-hint')} /></div>;
-  // The cards are kit cards on surface-1 over the board's surface-0, so they stand apart in both themes; a column is a quiet frame with its header.
+  const matching = lanes.reduce((n, l) => n + l.total, 0);
+  const columns = query.group === 'column' ? lanes.length : 0;
+  // The cards are kit cards on surface-1 over the board's surface-0, so they stand apart in both themes; a lane is a quiet frame with its header.
   return (
-    <div className={`grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-auto bg-surface-0 p-3 ${columns.length === 4 ? 'md:grid-cols-2 xl:grid-cols-4' : 'md:grid-cols-3'}`}>
-      {columns.map((col) => (
-        <section key={col.id} aria-labelledby={`board-col-${col.id}`} data-column={col.id} className="grid min-w-0 content-start gap-2 rounded-m border border-line p-2">
-          <h3 id={`board-col-${col.id}`} className={`m-0 flex items-center gap-2 px-1 pt-0.5 text-strong font-semibold normal-case tracking-normal text-ink kit-tone-${COLUMN_LOOK[col.id].tone}`}>
-            <span aria-hidden className="kit-chip size-6!"><Icon name={COLUMN_LOOK[col.id].icon} className="size-3.5" /></span>
-            <span className="min-w-0 flex-1 truncate">{t(`board-col-${col.id}`)}</span><Tag>{col.total}</Tag>
-          </h3>
-          {col.total === 0 ? <p className="m-0 rounded-s border border-dashed border-line px-3 py-4 text-center text-xs text-muted">{t(`board-col-${col.id}-empty`)}</p> : <ul className="m-0 grid list-none gap-2 p-0">
-            {col.cards.map((task) => <Card key={task.id} task={task} projectId={board.projectId} give={canGive && col.id === 'backlog' ? board : undefined} review={board.reviewEnabled} />)}
-          </ul>}
-          {col.total > col.cards.length && <button type="button" className="kit-btn kit-btn--ghost kit-btn--sm" onClick={() => setShown({ ...shown, [col.id]: col.cards.length + COLUMN_PAGE })}>
-            {t('board-show-more', { count: col.cards.length, total: col.total })}
-          </button>}
-        </section>
-      ))}
+    <div className="flex min-h-0 flex-1 flex-col">
+      <BoardTools query={query} onChange={(q) => { setQuery(q); setShown({}); }} shown={matching} total={board.tasks.length} />
+      {matching === 0 ? <div className="grid min-h-0 flex-1 place-content-center bg-surface-0 p-3">
+        <EmptyState icon="search" title={t('board-filter-none-title')} line={t('board-filter-none-hint')} action={<Button onClick={() => setQuery({ ...query, text: '' })}>{t('board-filter-clear')}</Button>} />
+      </div> : <div className={`grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-auto bg-surface-0 p-3 ${columns === 4 ? 'md:grid-cols-2 xl:grid-cols-4' : columns ? 'md:grid-cols-3' : 'md:grid-cols-[repeat(auto-fill,minmax(16rem,1fr))]'}`}>
+        {lanes.map((lane, i) => {
+          const headId = lane.by === 'column' ? `board-col-${lane.column}` : `board-lane-${i}`;
+          return (
+            <section key={lane.id} aria-labelledby={headId} data-column={lane.by === 'column' ? lane.column : undefined} data-lane={lane.by === 'agent' ? lane.agent || '-' : undefined}
+              className="grid min-w-0 content-start gap-2 rounded-m border border-line p-2">
+              <LaneHead lane={lane} id={headId} />
+              {lane.total === 0 ? <p className="m-0 rounded-s border border-dashed border-line px-3 py-4 text-center text-xs text-muted">{lane.by === 'column' ? t(`board-col-${lane.column}-empty`) : ''}</p> : <ul className="m-0 grid list-none gap-2 p-0">
+                {lane.cards.map((task) => <Card key={task.id} task={task} projectId={board.projectId} column={lane.by === 'agent'}
+                  give={canGive && task.status === 'open' ? board : undefined} review={board.reviewEnabled} />)}
+              </ul>}
+              {lane.total > lane.cards.length && <button type="button" className="kit-btn kit-btn--ghost kit-btn--sm" onClick={() => setShown({ ...shown, [lane.id]: lane.cards.length + COLUMN_PAGE })}>
+                {t('board-show-more', { count: lane.cards.length, total: lane.total })}
+              </button>}
+            </section>
+          );
+        })}
+      </div>}
     </div>
   );
 }

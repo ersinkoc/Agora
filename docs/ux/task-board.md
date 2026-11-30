@@ -49,8 +49,16 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   an agent signed in on a machine and offers **Add an agent** (Settings → Agents, Helper's suggested agents first); nothing is installed
   or started by it (decision 7). Screens: `docs/ux/screens/helper-picker-{dark,light}.png` and `helper-phone-picker-{dark,light}.png` (from
   `scripts/e2e-helper.mjs` with `AGORA_SCREENSHOTS`).
-- **The board's own chores** (ADR-0096 decision 6, step 3): filter, sort and group on the board in the window. Not built on main yet:
-  the first version predates the board's Review column and is to be rebuilt on it.
+- **The board's own chores** (ADR-0096 decision 6, step 3): a row under the board's tabs filters the tasks (every word, in the title, the
+  parent task's title or the name of the agent that holds it, any case and accent; a hidden character inside a word does not hide it; "N of
+  M tasks" while a filter is set, and an empty state with **Clear the filter**), sorts them (**Added**, the board's order; **Newest**;
+  **A–Z**) and groups them (**Column**: Backlog, Doing, Review where the board reviews tasks or one is in review, Done, the columns kept
+  while a filter empties them; **Agent**: "Nobody yet" first, then each agent's tasks by name, a task in review with the agent that holds
+  it, each card naming its column). Plain code in the window over the board it already has (`boardChores.ts`): nothing is sent, nothing
+  is stored, no task changes, and no agent or model is involved. The board's data carries no times and no dependencies, so "Newest" is the
+  order the window learnt of the tasks, and stale or blocked-by-another tasks are not marked. The choice lasts while the board is open, and
+  another project's board starts unfiltered. Screens: `docs/ux/screens/helper-board-tools-{dark,light}.png` (from `scripts/e2e-helper.mjs`
+  with `AGORA_SCREENSHOTS`).
 - **The terminal client** (`agora tui`, ADR-0095 step 2): `b` (also in Ctrl-K) opens the board of the selected agent's project
   whole-screen: Backlog, Doing and Done with their counts, 200 cards per column and the rest counted, titles as plain text on one line,
   cut short (control, escape and direction characters dropped), Doing with the agent that holds the task and its state. Enter or `g` on a

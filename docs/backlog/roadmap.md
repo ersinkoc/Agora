@@ -198,7 +198,7 @@ checkpoint and retention decision.
   - [x] the preset format, one bundled preset, start from the palette; tests with `agora-fake-agent` (`scripts/e2e-helper.mjs`)
   - [x] the Helper in the dispatch picker; the empty state that opens "Add an agent"
   - [x] presets from settings (kept in the browser until #1233)
-  - [ ] board chores in the client (sort, group, filter): to be rebuilt on the board's Review column (the archived version predates it)
+  - [x] board chores in the client (sort, group, filter), rebuilt on the board's Review column
   - [ ] a first message for terminal agents (**schema** or a node change: hold the prompt until the agent is idle); the terminal client's
     Helper; the fake sign-in test (T91)
 - [ ] **M3.2 The board's Review column and subtasks** (ADR-0095 steps 4–5, **schema**)

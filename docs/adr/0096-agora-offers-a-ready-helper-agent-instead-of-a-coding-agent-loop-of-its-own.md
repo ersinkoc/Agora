@@ -86,7 +86,8 @@ Steps 1 to 4 are built in the web window (branch `claude/helper-agent`), with no
   preset's kinds first); nothing is installed or started by it. Decision 5 in the picker: an agent another agent started reads
   "Started by <agent>".
 - **Step 3.** Filter, sort and group on the board, in the window: built on the archived branch, left out when it was brought to main
-  (2026-12-01), since the board gained its Review column meanwhile; to be rebuilt on it.
+  (2026-12-01), since the board gained its Review column meanwhile, and rebuilt on it the same day (`boardChores.ts`, `BoardColumns`:
+  the Review column in both groupings, a subtask found by its parent's title; `docs/ux/task-board.md`).
 - **Step 4.** A person's own presets in Settings → Helper (kinds chosen from what the machines list, a folder rule, model and effort, a
   first message), one of them used for Helper; kept in the browser (per-person sync waits for #1233).
 

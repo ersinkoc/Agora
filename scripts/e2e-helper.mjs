@@ -116,7 +116,7 @@ try {
   await page.waitForURL(/#\/agent\//, { timeout: 90000 });
   await page.getByText('Helper is ready', { exact: true }).first().waitFor({ timeout: 60000 });
 
-  // 4. The board: a task, then "Give to an agent" offers Helper first. (The board's own filters and grouping are a later step.)
+  // 4. The board: a task, its filter and grouping (ADR-0096 step 3), then "Give to an agent" offers Helper first.
   await page.goto(`${origin}/#/`);
   const shell = run(['agent', 'start', 'shell', '--cwd', proj]).match(/agent-\d+/)?.[0];
   assert.ok(shell);
@@ -129,6 +129,15 @@ try {
   await board.waitFor();
   const col = name => board.locator(`[data-column="${name}"]`);
   await col('backlog').getByText('Write the release notes', { exact: true }).waitFor();
+  await board.getByRole('searchbox', { name: 'Filter tasks' }).fill('release');
+  await board.getByText('1 of 2 tasks', { exact: true }).waitFor();
+  assert.equal(await board.locator('[data-task-id]').count(), 1);
+  await board.getByRole('radio', { name: 'Agent', exact: true }).click();
+  await board.locator('[data-lane="-"]').waitFor();
+  await shoot('board-tools');
+  await board.getByRole('radio', { name: 'Column', exact: true }).click();
+  await board.getByRole('searchbox', { name: 'Filter tasks' }).fill('');
+  await board.locator('[data-task-id]').nth(1).waitFor();
 
   await col('backlog').getByRole('button', { name: 'Give “Write the release notes” to an agent' }).click();
   const give = page.locator('[data-give-dialog]');
