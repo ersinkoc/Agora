@@ -1,0 +1,88 @@
+import { type StartChoice } from '../components/StartApproval';
+import { ApprovalBanners } from '../components/ApprovalBanner';
+import { requestShown, useAnswerGuard, type AnswerResult } from '../components/useAnswerGuard';
+import { AgentAddress } from '../components/AgentAddress';
+import { ThemePicker } from '../components/ThemePicker';
+import { PromptBox } from '../components/PromptBox';
+import type { PromptSend } from '../components/chatActions';
+import type { ActionResult } from '../net/refusal';
+import type { ChatSource } from '../net/chat';
+import { Icon } from '../components/Icon';
+import { CloseAgentMenu, CloseConfirm } from '../components/CloseAgent';
+import { when } from '../net/time';
+import { StateBadge } from '../components/StateBadge';
+import { NoAskBadge } from '../components/NoAskBadge';
+import { AsksLessChip } from '../components/AllowAlways';
+import { RunsInsideChip } from '../components/RunsInside';
+import type { ApprovalModel } from '../net/view';
+import { demoSource, type TerminalSource } from '../terminal/source';
+import { Suspense, lazy, useMemo } from 'react';
+import { visible } from '../net/hidden';
+import { t } from '../i18n';
+import { type AgentTileModel } from '../model';
+
+// The terminal emulator is the heaviest part of the client; load it only when a Focus view needs it.
+const TerminalView = lazy(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
+
+// Focus: one agent, full size. The terminal arrives with the hub connection; until then a placeholder.
+export function Focus({ agent, approvals = [], onResolve, stale = false, source: live, chatSource, sendPrompt, chooseOption, onBack }: {
+  agent: AgentTileModel | undefined;
+  // What this agent waits on, answered here as in the window (an agent shown full size must not be left waiting).
+  approvals?: readonly ApprovalModel[];
+  onResolve?: (approval: ApprovalModel, approved: boolean, choice?: StartChoice, always?: boolean) => AnswerResult;
+  // The link is not live: its requests cannot be answered (T44: the dwell starts again when it is back).
+  stale?: boolean;
+  source?: TerminalSource;
+  chatSource?: ChatSource;
+  sendPrompt?: PromptSend;
+  chooseOption?: (agentKey: string, kind: 'mode' | 'model', id: string) => Promise<ActionResult>;
+  onBack: () => void;
+}) {
+  const preview = agent?.preview ?? '';
+  const demo = useMemo(() => demoSource(preview), [preview]);
+  const source = live ?? demo;
+  // T44 (`useAnswerGuard`, as Home's queue): one dwell for this agent's cards, above its terminal or its composer.
+  const mine = agent ? approvals.filter((x) => x.agentId === agent.id) : [];
+  const guard = useAnswerGuard(mine.map((x) => x.id), (status) => JSON.stringify([agent?.terminal !== false, mine.map((x) => [requestShown(x, agent), status(x.id)])]), stale);
+  if (!agent) {
+    return (
+      <main className="page">
+        <p>{t('focus-not-found')}</p>
+        <button type="button" className="link" onClick={onBack}>{t('focus-back')}</button>
+      </main>
+    );
+  }
+  const why = agent.reportedBy === 'agent' ? t('focus-why-agent') : t('focus-why-screen');
+  // Full size: the terminal takes the whole window under one slim bar, like a maximized editor tab.
+  return (
+    <div className="ide" style={{ gridTemplateRows: 'auto minmax(0, 1fr)' }}>
+      <header className="ide-bar min-h-10 flex-wrap border-b py-1">
+        <button type="button" className="ide-row w-auto flex-none text-[0.8125rem] text-muted hover:text-ink" onClick={onBack}><Icon name="chevron" className="size-3.5 rotate-180 rtl:rotate-0" />{t('focus-back')}</button>
+        <h1 className="m-0 truncate text-[0.8125rem] font-semibold tracking-normal">{visible(agent.name)}</h1>
+        {/* A live chat agent's state and tokens are said once, in its session bar (`PromptBox`); a terminal or a closed agent keeps them here. */}
+        {!(agent.terminal === false && !agent.closed) && <span title={`${t('focus-why')} ${why}`}><StateBadge state={agent.state} /></span>}
+        <RunsInsideChip agent={agent} />
+        <NoAskBadge agent={agent} />
+        <AsksLessChip agent={agent} />
+        <span className="hidden min-w-0 items-center gap-1.5 truncate text-xs text-muted md:flex"><Icon name="machine" className="size-3.5" />{visible(agent.machine)}<Icon name="chevron" className="size-3 rtl:rotate-180" /><Icon name="folder" className="size-3.5" />{visible(agent.project || agent.workspace)}{agent.branch && <><Icon name="branch" className="ms-1 size-3.5" /><span className="font-mono">{visible(agent.branch)}</span></>}</span>
+        <span className="flex-1" />
+        {agent.tokens && agent.terminal !== false ? <span className="ide-chip">{t('agent-tokens', { count: agent.tokens })}</span> : null}
+        <CloseAgentMenu agent={agent} />
+        <ThemePicker />
+      </header>
+      <main className="flex min-h-0 min-w-0 flex-col">
+        <CloseConfirm agent={agent} where="pane" />
+        {agent.terminal === false ? null : <ApprovalBanners approvals={mine} agent={agent} guard={guard} onResolve={onResolve} />}
+        <AgentAddress key={agent.id} agent={agent} />
+        <div className="pane min-h-0 flex-1 bg-surface-0 p-1.5" aria-label={agent.terminal === false ? t('chat-log') : t('focus-terminal')}>
+          {agent.terminal === false ? <PromptBox key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} approvals={mine.length ? <div className="grid gap-2"><ApprovalBanners approvals={mine} agent={agent} guard={guard} onResolve={onResolve} pinned /></div> : undefined} /> : (
+            <Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
+              <TerminalView source={source} label={t('focus-terminal')} />
+            </Suspense>
+          )}
+        </div>
+        {agent.terminal !== false && !live && <p className="muted m-0 border-t border-line bg-surface-1 px-3 py-1.5">{t('focus-terminal-placeholder')}</p>}
+      </main>
+    </div>
+  );
+}
