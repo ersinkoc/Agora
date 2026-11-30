@@ -1965,3 +1965,12 @@ bytes, deduplicates identical inputs, and stores up to 24 drafts per project. A 
 different binding is hidden. Drafts remain owner-only, and editing the queue requires no GitHub
 connection. Queue changes share the investigation write budget and their audit omits the draft text.
 Drafts carry no approval and no node or provider receives these commands.
+
+`github.action-prepare.v1` negotiates the read-only preparation step. An unscoped owner sends
+`ProjectGitHubActionPrepare` with the expected binding and draft id. The hub resolves its stored
+contents, forwards `GitHubActionPrepare` only to that machine, and rechecks the draft and binding
+before returning `GitHubPreparedAction`. The preparing node checks its current local binding and
+uses the scoped read token to resolve the current repository and item. It records the exact input,
+GitHub App id and binding revision with a PR head SHA or the issue state and update time. The
+node keeps at most 32 unexpired records with random 128-bit ids in private storage, for five
+minutes. Preparation carries no signature or authority to write to GitHub.

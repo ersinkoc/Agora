@@ -24,6 +24,7 @@ pub(super) struct Inflight {
     pub(super) dispatch_ref: Option<Vec<u8>>,
     /// ADR-0088 Amendment A point 7: the person who sent this `AgentLaunch`, remembered as the agent's starter when the node answers.
     pub(super) starter: Option<String>,
+    pub(super) github_prepare: Option<Box<super::github_prepare::Pending>>,
 }
 
 /// Resolves when a command on its way has its answer (or lost its node), keeping it in [`Inflight::answered`]: a client gets an
@@ -98,6 +99,16 @@ where
     if let Some(resp) = personal_notices_command(hub, who, &req) {
         conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
             .await?;
+        return Ok(());
+    }
+    if let Some(command_request::Command::ProjectGithubActionPrepare(request)) = &req.command {
+        match super::github_prepare::command(hub, who, &req, request, inflight.len()) {
+            Ok(pending) => inflight.push(pending),
+            Err(error) => {
+                conn.send(&frame(STREAM_COMMANDS, 1, refuse(error).encode_to_vec()))
+                    .await?
+            }
+        }
         return Ok(());
     }
     if let Some(resp) = github_project_command(hub, who, &req).await {
@@ -441,6 +452,7 @@ where
             dispatch_ref: dispatch_ref.clone(),
             starter: matches!(req.command, Some(command_request::Command::AgentLaunch(_)))
                 .then(|| who.user.clone()),
+            github_prepare: None,
         })
     })();
     match outcome {
@@ -482,6 +494,7 @@ pub(super) async fn answer_ready<S>(
     inflight: &mut Vec<Inflight>,
     hub: &Hub,
     scope: Option<&crate::scope::Scope>,
+    access: &(dyn Fn() -> Option<crate::users::Access> + Sync),
 ) -> Result<(), ServeError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -498,6 +511,11 @@ where
         let resp = match got {
             Ok(mut r) => {
                 r.request_id.clone_from(&item.client_request_id);
+                if let Some(pending) = &item.github_prepare {
+                    if let Err(error) = pending.verify(hub, access().as_ref(), &r) {
+                        r = error_response(&item.client_request_id, &error);
+                    }
+                }
                 if let (Some(user), Some(v1::command_response::Result::Ok(ok))) =
                     (&item.starter, &r.result)
                 {

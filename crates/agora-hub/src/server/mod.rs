@@ -36,6 +36,7 @@ use crate::store::{SqliteStore, StoreError};
 mod accept;
 mod client;
 mod commands;
+mod github_prepare;
 mod node;
 mod node_calls;
 mod settings;

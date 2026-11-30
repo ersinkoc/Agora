@@ -59,6 +59,7 @@ message ProjectGitHubResult {
   bool can_refresh = 5;
   bool can_investigate = 6;
   bool can_draft = 7; // ADR-0143: the owner can save an action draft in the hub.
+  bool can_prepare_action = 8; // ADR-0143: the bound machine can prepare an exact action.
 }
 
 // ADR-0141: a person's investigation task for an item in the bound repository.
@@ -116,4 +117,33 @@ message ProjectGitHubDraftQueue {
   uint64 repository_id = 1;
   string binding_node_id = 2;
   repeated GitHubActionDraft drafts = 3;
+}
+
+// ADR-0143: the hub resolves the draft to its exact contents and to the one bound machine.
+message ProjectGitHubActionPrepare {
+  string project_id = 1;
+  uint64 repository_id = 2;
+  string binding_node_id = 3;
+  string draft_id = 4;
+}
+
+message GitHubActionPrepare {
+  string project_id = 1;
+  uint64 repository_id = 2;
+  string draft_id = 3;
+  GitHubActionDraftInput input = 4;
+}
+
+message GitHubPreparedAction {
+  string project_id = 1;
+  uint64 repository_id = 2;
+  string draft_id = 3;
+  GitHubActionDraftInput input = 4;
+  string node_id = 5;
+  bytes action_id = 6;
+  bytes binding_revision = 7;
+  string repository = 8;
+  uint64 app_id = 9;
+  string provider_revision = 10;
+  uint64 expires_at_ms = 11;
 }

@@ -91,6 +91,7 @@ pub struct ControlContext {
     pub events: Option<Arc<EventSink>>,
     pub mesh: Option<Arc<crate::mesh_server::MeshServer>>,
     pub approvals: Option<Arc<crate::approvals::NodeApprovals>>,
+    github_actions: Option<crate::github::actions::Preparer>,
     /// Transcripts of agents without a terminal (ADR-0038).
     pub chat: Arc<crate::chat::ChatBoard>,
     directories: Mutex<crate::directory::Bindings>,
@@ -185,6 +186,7 @@ impl ControlContext {
             stopping: None,
             running: AtomicU64::new(0),
             previews: Arc::new(crate::preview::Previews::new(Vec::new())),
+            github_actions: None,
             seen: Mutex::new(IdempotencyCache::default()),
             settled: Condvar::new(),
         }
@@ -228,6 +230,12 @@ impl ControlContext {
     #[must_use]
     pub fn with_previews(mut self, previews: Arc<crate::preview::Previews>) -> Self {
         self.previews = previews;
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn with_github_actions(mut self, data: PathBuf, stop: Arc<AtomicBool>) -> Self {
+        self.github_actions = Some(crate::github::actions::Preparer::new(data, stop));
         self
     }
 
@@ -434,6 +442,7 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         Cmd::ProjectGithubGet(_) => "github.project_get",
         Cmd::ProjectGithubInvestigate(_) => "github.investigate",
         Cmd::ProjectGithubDrafts(_) => "github.drafts",
+        Cmd::ProjectGithubActionPrepare(_) | Cmd::GithubActionPrepare(_) => "github.action_prepare",
         Cmd::GithubPollNow(_) => "github.poll_now",
         Cmd::WorkspacesList(_) => "workspaces.list",
         Cmd::WorkspacesClean(_) => "workspaces.clean",

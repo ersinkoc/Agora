@@ -7,6 +7,7 @@ pub const FILE_DESCRIPTOR_SET: &[u8] =
 pub mod dial;
 pub mod error;
 pub mod frame;
+pub mod github_action;
 pub mod handshake;
 pub mod jsonrpc;
 pub mod share;

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { agora } from '../gen/agora.js';
-import { t } from '../i18n';
+import { getLanguage, t } from '../i18n';
 import { visible } from '../net/hidden';
 import type { CommandBody } from '../net/live';
+import { num } from '../net/view';
 
 const Kind = agora.v1.GitHubItemKind;
 const Op = agora.v1.GitHubActionOperation;
@@ -20,6 +21,7 @@ const ISSUE = [Op.GIT_HUB_ACTION_OPERATION_ISSUE_COMMENT, Op.GIT_HUB_ACTION_OPER
 type DraftInput = agora.v1.GitHubActionDraftInput.$Properties;
 type DraftRequest = agora.v1.ProjectGitHubDrafts.$Properties;
 type DraftScope = Pick<DraftRequest, 'projectId' | 'repositoryId' | 'bindingNodeId'>;
+type PreparedAction = agora.v1.GitHubPreparedAction.$Properties;
 export type DraftTarget = { number: number; pull: boolean; trigger?: HTMLButtonElement };
 
 function Editor({ target, busy, ready, onCancel, onSave }: {
@@ -64,15 +66,50 @@ function Editor({ target, busy, ready, onCancel, onSave }: {
   </form>;
 }
 
-export function ProjectGitHubDrafts({ scope, command, target, onCloseEditor }: {
+function ActionPreview({ action, onClose }: { action: PreparedAction; onClose: () => void }) {
+  const close = useRef<HTMLButtonElement>(null);
+  useEffect(() => { close.current?.focus(); }, [action]);
+  const input = action.input;
+  const label = input?.operation && OPERATIONS[input.operation as keyof typeof OPERATIONS];
+  const expires = num(action.expiresAtMs);
+  return <section className="kit-card min-w-0 gap-3" aria-label={t('github-action-preview')}>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h3 className="m-0 text-sm font-semibold normal-case tracking-normal">{t('github-action-preview')}</h3>
+      <button ref={close} className="kit-btn kit-btn--ghost kit-btn--sm" type="button" onClick={onClose}>{t('approval-review-close')}</button>
+    </div>
+    <dl className="m-0 grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2">
+      <div className="min-w-0"><dt className="text-muted">{t('github-action-target')}</dt>
+        <dd className="m-0 break-words" dir="ltr">{visible(action.repository ?? '')} #{input?.number}</dd></div>
+      <div className="min-w-0"><dt className="text-muted">{t('github-action-operation')}</dt><dd className="m-0">{label && t(label)}</dd></div>
+      <div className="min-w-0"><dt className="text-muted">{t('github-action-machine')}</dt>
+        <dd className="m-0 break-words">{visible(action.nodeId ?? '')}</dd></div>
+      <div className="min-w-0"><dt className="text-muted">{t('github-action-app')}</dt><dd className="m-0">{action.appId?.toString()}</dd></div>
+      <div className="min-w-0 sm:col-span-2"><dt className="text-muted">{t('github-action-revision')}</dt>
+        <dd className="m-0 break-all font-mono" dir="ltr">{visible(action.providerRevision ?? '')}</dd></div>
+    </dl>
+    {input?.text && <div className="grid min-w-0 gap-1 text-sm">
+      <span className="text-muted">{t('github-action-text')}</span>
+      <p className="m-0 whitespace-pre-wrap break-words rounded-s border border-line p-2" dir="auto">{visible(input.text)}</p>
+      {input.text.includes('@') && <p className="m-0 text-xs text-muted">{t('github-action-mentions')}</p>}
+    </div>}
+    {expires > 0 && expires < 8.64e15 && <p className="m-0 text-xs text-muted">{t('github-action-preview-expires', {
+      time: new Intl.DateTimeFormat(getLanguage(), { timeStyle: 'medium' }).format(expires),
+    })}</p>}
+  </section>;
+}
+
+export function ProjectGitHubDrafts({ scope, command, canPrepare, target, onCloseEditor }: {
   scope: DraftScope;
   command: (node: string, body: CommandBody) => Promise<agora.v1.CommandOk.$Properties>;
+  canPrepare: boolean;
   target?: DraftTarget;
   onCloseEditor: (target: DraftTarget) => void;
 }) {
   const { projectId, repositoryId, bindingNodeId } = scope;
   const [drafts, setDrafts] = useState<readonly agora.v1.GitHubActionDraft.$Properties[]>();
-  const [error, setError] = useState<'load' | 'save' | 'dismiss'>();
+  const [error, setError] = useState<'load' | 'save' | 'dismiss' | 'prepare'>();
+  const [prepared, setPrepared] = useState<PreparedAction>();
+  const previewTrigger = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
   const writing = useRef(false);
@@ -81,6 +118,7 @@ export function ProjectGitHubDrafts({ scope, command, target, onCloseEditor }: {
     const token = ++generation.current;
     setBusy(false);
     setDrafts(undefined);
+    setPrepared(undefined);
     void command('', { projectGithubDrafts: { projectId, repositoryId, bindingNodeId } }).then(result => {
       if (!result.projectGithubDrafts) throw new Error();
       if (token === generation.current) setDrafts(result.projectGithubDrafts.drafts ?? []);
@@ -103,9 +141,29 @@ export function ProjectGitHubDrafts({ scope, command, target, onCloseEditor }: {
       if (!result.projectGithubDrafts) throw new Error();
       if (token === generation.current) {
         setDrafts(result.projectGithubDrafts.drafts ?? []);
+        if (update.dismiss) setPrepared(current => current?.draftId === update.dismiss ? undefined : current);
         if (shown) close(shown);
       }
     } catch { if (token === generation.current) setError(shown ? 'save' : 'dismiss'); }
+    finally { if (token === generation.current) { writing.current = false; setBusy(false); } }
+  };
+
+  const prepare = async (draftId: string, trigger: HTMLButtonElement) => {
+    if (writing.current || !canPrepare) return;
+    writing.current = true;
+    const token = generation.current;
+    setBusy(true);
+    setError(undefined);
+    setPrepared(undefined);
+    try {
+      const result = await command('', { projectGithubActionPrepare: { projectId, repositoryId, bindingNodeId, draftId } });
+      const action = result.githubPreparedAction;
+      if (!action || action.draftId !== draftId || action.nodeId !== bindingNodeId || action.repositoryId?.toString() !== repositoryId?.toString()) throw new Error();
+      if (token === generation.current) {
+        previewTrigger.current = trigger;
+        setPrepared(action);
+      }
+    } catch { if (token === generation.current) setError('prepare'); }
     finally { if (token === generation.current) { writing.current = false; setBusy(false); } }
   };
 
@@ -117,6 +175,10 @@ export function ProjectGitHubDrafts({ scope, command, target, onCloseEditor }: {
       {error === 'load' && <button className="kit-btn kit-btn--ghost kit-btn--sm" type="button"
         onClick={() => { setError(undefined); setReload(reload + 1); }}>{t('changes-retry')}</button>}
     </div>}
+    {prepared && canPrepare && <ActionPreview action={prepared} onClose={() => {
+      setPrepared(undefined);
+      previewTrigger.current?.focus();
+    }} />}
     {drafts && drafts.length > 0 && <section className="kit-card min-w-0 gap-2">
       <h3 className="m-0 text-sm font-semibold normal-case tracking-normal">{t('github-action-drafts')}</h3>
       <ul className="m-0 grid list-none gap-2 p-0">
@@ -126,8 +188,13 @@ export function ProjectGitHubDrafts({ scope, command, target, onCloseEditor }: {
           return <li key={draftId} className="grid min-w-0 gap-1 border-t border-line pt-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-medium">#{input.number} · {t(label)}</span>
-              <button className="kit-btn kit-btn--ghost kit-btn--sm" type="button" disabled={busy}
-                aria-label={t('github-action-dismiss-number', { id: input.number })} onClick={() => void change({ dismiss: draftId })}>{t('github-action-dismiss')}</button>
+              <div className="flex flex-wrap gap-1">
+                {canPrepare && <button className="kit-btn kit-btn--ghost kit-btn--sm" type="button" disabled={busy}
+                  aria-label={t('github-action-prepare-number', { id: input.number })}
+                  onClick={event => void prepare(draftId, event.currentTarget)}>{t('github-action-prepare')}</button>}
+                <button className="kit-btn kit-btn--ghost kit-btn--sm" type="button" disabled={busy}
+                  aria-label={t('github-action-dismiss-number', { id: input.number })} onClick={() => void change({ dismiss: draftId })}>{t('github-action-dismiss')}</button>
+              </div>
             </div>
             {input.text && <p dir="auto" className="m-0 whitespace-pre-wrap break-words text-sm text-muted">{visible(input.text)}</p>}
           </li>;

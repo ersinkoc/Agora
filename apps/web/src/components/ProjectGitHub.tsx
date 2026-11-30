@@ -161,6 +161,7 @@ export function ProjectGitHub({ projectId, onInvestigated, showDrafts }: { proje
     {refresh === 'failed' && <p className="m-0 text-xs text-danger" role="alert">{t('github-check-failed')}</p>}
     {investigationFailed && <p className="m-0 text-xs text-danger" role="alert">{t('github-investigate-failed')}</p>}
     {drafts && command && <ProjectGitHubDrafts key={draftScope} scope={drafts} command={command}
+      canPrepare={!!result.canPrepareAction}
       target={draftSelection?.scope === draftScope ? draftSelection?.target : undefined}
       onCloseEditor={target => setDraftSelection(current => current?.target === target ? undefined : current)} />}
     {repository && checkedAt > 0 && <div className="grid gap-3 lg:grid-cols-2">

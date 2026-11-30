@@ -2803,6 +2803,16 @@ github-action-dismiss-number = Discard draft for #{ $id }
 github-action-load-failed = Could not load action drafts.
 github-action-save-failed = Could not save the draft.
 github-action-dismiss-failed = Could not discard the draft.
+github-action-prepare = Review action
+github-action-prepare-number = Review the proposed action for #{ $id }
+github-action-prepare-failed = Could not get the current item from GitHub. Try again.
+github-action-preview = GitHub action preview
+github-action-target = Repository and item
+github-action-machine = Machine
+github-action-app = GitHub App ID
+github-action-revision = GitHub revision
+github-action-mentions = Mentions may notify people when the comment is sent.
+github-action-preview-expires = This preview is valid until { $time }.
 
 ## ADR-0096: Helper, an agent ready for chores (a "ready agent" in code), and the board's own chores
 ready-helper = Helper

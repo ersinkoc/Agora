@@ -30,6 +30,7 @@ use crate::uplink::{Replay, Uplink, UplinkError};
 /// hub's list (`crates/agora/src/hubcli.rs`, checked there by a test), or the hub refuses every command that needs it.
 pub const CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::GITHUB_TRACKING_V1,
+    agora_protocol::handshake::GITHUB_ACTION_PREPARE_V1,
     "terminal.raw",
     // ADR-0088: forwards and their relayed connections (`PreviewConnect`, frames 20..22).
     "preview.v1",

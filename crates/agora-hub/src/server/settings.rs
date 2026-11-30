@@ -627,6 +627,12 @@ pub(super) async fn github_project_command(
             .summary
             .as_ref()
             .is_some_and(|s| !s.repository.is_empty());
+    result.can_prepare_action = result.can_draft
+        && result.online
+        && hub.router().has_capability(
+            &result.node_id,
+            agora_protocol::handshake::GITHUB_ACTION_PREPARE_V1,
+        );
     if read.refresh {
         let receipt = github_refresh(hub, who, &result, project.as_ref(), &req.request_id).await;
         if let Some(error) = receipt {

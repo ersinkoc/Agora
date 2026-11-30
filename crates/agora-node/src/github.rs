@@ -1,5 +1,7 @@
 //! ADR-0141: repository-scoped GitHub App reads on the configured machine.
 
+pub(crate) mod actions;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};

@@ -1,0 +1,1 @@
+- The project GitHub tab can preview an action draft against the latest item revision through its connected machine.

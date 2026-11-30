@@ -1,15 +1,14 @@
 //! ADR-0143: the hub's owner-only draft queue. A draft grants no authority on a node.
 
 use agora_protocol::v1::{
-    project_git_hub_drafts::Change, GitHubActionDraft, GitHubActionDraftInput,
-    GitHubActionOperation, GitHubItemKind, ProjectGitHubDraftQueue, ProjectGitHubDrafts,
+    project_git_hub_drafts::Change, GitHubActionDraft, GitHubItemKind, ProjectGitHubDraftQueue,
+    ProjectGitHubDrafts,
 };
 use agora_protocol::{Error, ErrorCode};
 
 use super::*;
 
 const MAX_DRAFTS: usize = 24;
-const MAX_DRAFT_TEXT_BYTES: usize = 8192;
 
 fn invalid(field: &str) -> Error {
     Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field)
@@ -17,29 +16,6 @@ fn invalid(field: &str) -> Error {
 
 fn internal() -> Error {
     Error::new(ErrorCode::Internal).with("incident_id", "github.drafts")
-}
-
-fn check_text(draft: &GitHubActionDraftInput) -> Result<(), Error> {
-    use GitHubActionOperation as Op;
-    use GitHubItemKind as Kind;
-    let rule = match (draft.kind(), draft.operation()) {
-        (Kind::PullRequest, Op::PullApprove) => None,
-        (Kind::PullRequest, Op::PullRequestChanges | Op::PullComment)
-        | (Kind::Issue, Op::IssueComment) => Some(true),
-        (Kind::Issue, Op::IssueClose | Op::IssueReopen) => Some(false),
-        _ => return Err(invalid("operation")),
-    };
-    if draft.text.len() > MAX_DRAFT_TEXT_BYTES
-        || draft
-            .text
-            .chars()
-            .any(|c| c.is_control() && !matches!(c, '\t' | '\r' | '\n'))
-        || rule == Some(true) && draft.text.trim().is_empty()
-        || rule == Some(false) && !draft.text.is_empty()
-    {
-        return Err(invalid("text"));
-    }
-    Ok(())
 }
 
 impl Hub {
@@ -78,7 +54,7 @@ impl Hub {
         match &request.change {
             None => return Ok(queue),
             Some(Change::Create(input)) => {
-                check_text(input)?;
+                agora_protocol::github_action::validate_draft_input(input)?;
                 let items = match input.kind() {
                     GitHubItemKind::Issue => &summary.issues,
                     GitHubItemKind::PullRequest => &summary.pull_requests,

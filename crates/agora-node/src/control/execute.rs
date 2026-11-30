@@ -29,6 +29,18 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
             })),
         }),
         Cmd::TaskDispatch(d) => task_dispatch(ctx, d),
+        Cmd::GithubActionPrepare(request) => {
+            let prepared = ctx
+                .github_actions
+                .as_ref()
+                .ok_or_else(|| {
+                    capability_missing(agora_protocol::handshake::GITHUB_ACTION_PREPARE_V1)
+                })?
+                .prepare(&ctx.node_id, request)?;
+            Ok(v1::CommandOk {
+                result: Some(Ok_::GithubPreparedAction(prepared)),
+            })
+        }
         Cmd::GithubPollNow(poll) => {
             ctx.events
                 .as_ref()

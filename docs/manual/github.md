@@ -18,6 +18,11 @@ Saving a draft stores its text on the hub and sends no operation to GitHub.
 Adding investigations, saving drafts and discarding them share a limit of 10 requests per minute
 per person.
 
+Select **Review action** on a draft to check the item on GitHub through the connected machine.
+The preview shows the machine, GitHub App, exact comment and current PR commit or issue state and
+update time. The machine keeps the preparation for five minutes. Reviewing a draft also uses the
+shared request limit.
+
 ## Connect a repository
 
 1. Choose one machine that has a folder for the project. In **Projects → Workspaces** copy the

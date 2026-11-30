@@ -2658,6 +2658,16 @@ github-action-dismiss-number = #{ $id } için taslağı sil
 github-action-load-failed = İşlem taslakları yüklenemedi.
 github-action-save-failed = Taslak kaydedilemedi.
 github-action-dismiss-failed = Taslak silinemedi.
+github-action-prepare = İşlemi incele
+github-action-prepare-number = #{ $id } için önerilen işlemi incele
+github-action-prepare-failed = GitHub’dan öğenin güncel durumu alınamadı. Yeniden deneyin.
+github-action-preview = GitHub işlemi önizlemesi
+github-action-target = Depo ve öğe
+github-action-machine = Makine
+github-action-app = GitHub App kimliği
+github-action-revision = GitHub sürümü
+github-action-mentions = Yorum gönderildiğinde etiketlenen kişilere bildirim gidebilir.
+github-action-preview-expires = Bu önizleme { $time } saatine kadar geçerli.
 
 ## ADR-0096: Yardımcı, işlere hazır bir ajan (kodda "ready agent") ve panonun kendi işleri
 ready-helper = Yardımcı

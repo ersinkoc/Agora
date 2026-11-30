@@ -1,0 +1,383 @@
+//! ADR-0143: read a current revision and persist the exact action for a future signed decision.
+
+use super::*;
+use agora_protocol::v1::{
+    GitHubActionDraftInput, GitHubActionOperation, GitHubActionPrepare, GitHubPreparedAction,
+};
+use agora_protocol::{Error, ErrorCode};
+use ring::{digest, rand::SecureRandom};
+use std::sync::{Mutex, OnceLock};
+
+const QUERY: &str = r#"query PrepareAction($id: ID!, $number: Int!) {
+  node(id: $id) { ... on Repository {
+    id nameWithOwner
+    issueOrPullRequest(number: $number) {
+      __typename
+      ... on Issue { number state updatedAt }
+      ... on PullRequest { number state headRefOid }
+    }
+  } }
+}"#;
+const KEEP_MS: u64 = 5 * 60 * 1000;
+const MAX_RECORDS: usize = 32;
+const MAX_FILE: u64 = 512 * 1024;
+
+pub(crate) struct Preparer {
+    data: PathBuf,
+    stop: Arc<AtomicBool>,
+    api: OnceLock<Http>,
+    next: Mutex<Option<Instant>>,
+}
+
+impl Preparer {
+    pub(crate) fn new(data: PathBuf, stop: Arc<AtomicBool>) -> Self {
+        Self {
+            data,
+            stop,
+            api: OnceLock::new(),
+            next: Mutex::new(None),
+        }
+    }
+
+    pub(crate) fn prepare(
+        &self,
+        node: &str,
+        request: &GitHubActionPrepare,
+    ) -> Result<GitHubPreparedAction, Error> {
+        let input = validate(request)?;
+        let mut next = self.next.try_lock().map_err(|_| rate_limited())?;
+        if next.is_some_and(|time| Instant::now() < time) {
+            return Err(rate_limited());
+        }
+        let project = agora_core::fold_project_id(&request.project_id);
+        let binding = find_binding(&self.data, project.as_ref(), request.repository_id)?;
+        let api = self.api.get_or_init(|| Http::new(Arc::clone(&self.stop)));
+        let identity = app_jwt(&self.data, binding.app_id)
+            .and_then(|jwt| install(api, &binding, &jwt))
+            .and_then(|installation| revision(api, &installation, input));
+        *next = Some(
+            Instant::now()
+                + match &identity {
+                    Err(PollError::RateLimited(delay)) => {
+                        (*delay).clamp(Duration::from_secs(3), Duration::from_secs(3600))
+                    }
+                    _ => Duration::from_secs(3),
+                },
+        );
+        let (repository, provider_revision) = identity.map_err(|e| match e {
+            PollError::RateLimited(_) => rate_limited(),
+            _ => internal("github.action_revision"),
+        })?;
+        // A reconfiguration while the provider was answering must not create a record under the old binding.
+        let binding_revision = binding_revision(&binding);
+        if current_revision(&self.data, project.as_ref(), request.repository_id)?
+            != binding_revision
+        {
+            return Err(invalid("binding"));
+        }
+        store_prepared(
+            &self.data,
+            GitHubPreparedAction {
+                project_id: project.into_owned(),
+                repository_id: binding.repository_id,
+                draft_id: request.draft_id.clone(),
+                input: Some(input.clone()),
+                node_id: node.into(),
+                binding_revision,
+                repository,
+                app_id: binding.app_id,
+                provider_revision,
+                ..Default::default()
+            },
+            crate::daemon::now_ms(),
+        )
+    }
+}
+
+fn validate(request: &GitHubActionPrepare) -> Result<&GitHubActionDraftInput, Error> {
+    if request.project_id.is_empty()
+        || request.project_id.len() > 512
+        || request.project_id.chars().any(char::is_control)
+        || request.repository_id == 0
+    {
+        return Err(invalid("binding"));
+    }
+    if request.draft_id.len() > 64
+        || request.draft_id.is_empty()
+        || !request
+            .draft_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+    {
+        return Err(invalid("draft_id"));
+    }
+    let input = request.input.as_ref().ok_or_else(|| invalid("input"))?;
+    agora_protocol::github_action::validate_draft_input(input)?;
+    Ok(input)
+}
+
+fn find_binding(data: &Path, project: &str, repository: u64) -> Result<Binding, Error> {
+    Config::load(data)
+        .into_iter()
+        .find(|binding| {
+            agora_core::fold_project_id(&binding.project_id) == project
+                && binding.repository_id == repository
+        })
+        .ok_or_else(|| invalid("binding"))
+}
+
+fn current_revision(data: &Path, project: &str, repository: u64) -> Result<Vec<u8>, Error> {
+    Ok(binding_revision(&find_binding(data, project, repository)?))
+}
+
+fn binding_revision(binding: &Binding) -> Vec<u8> {
+    let mut sha = digest::Context::new(&digest::SHA256);
+    sha.update(b"agora-github-binding-v1\0");
+    sha.update(agora_core::fold_project_id(&binding.project_id).as_bytes());
+    sha.update(&[0]);
+    for id in [
+        binding.repository_id,
+        binding.app_id,
+        binding.installation_id,
+    ] {
+        sha.update(&id.to_be_bytes());
+    }
+    sha.finish().as_ref().to_vec()
+}
+
+fn revision(
+    api: &impl GetGitHub,
+    auth: &Installation,
+    input: &GitHubActionDraftInput,
+) -> Result<(String, String), PollError> {
+    use GitHubActionOperation as Op;
+    let response = api.request(
+        "/graphql",
+        &auth.token,
+        Some(json!({"query": QUERY, "variables": {
+            "id": auth.node_id, "number": input.number,
+        }})),
+    )?;
+    let retry = response.retry_after;
+    let value = response.into_json()?;
+    if let Some(errors) = value["errors"].as_array().filter(|e| !e.is_empty()) {
+        if errors.iter().any(|e| e["type"] == "RATE_LIMITED") {
+            return Err(PollError::RateLimited(retry.unwrap_or(INTERVAL)));
+        }
+        return Err(PollError::Unavailable);
+    }
+    let repo = &value["data"]["node"];
+    let repository = repo["nameWithOwner"]
+        .as_str()
+        .filter(|name| repository_name(name))
+        .ok_or(PollError::Unavailable)?;
+    let item = &repo["issueOrPullRequest"];
+    if repo["id"].as_str() != Some(&auth.node_id)
+        || item["number"].as_u64() != Some(u64::from(input.number))
+    {
+        return Err(PollError::Unavailable);
+    }
+    let state = item["state"].as_str().ok_or(PollError::Unavailable)?;
+    let revision = match (input.operation(), item["__typename"].as_str(), state) {
+        (
+            Op::PullApprove | Op::PullRequestChanges | Op::PullComment,
+            Some("PullRequest"),
+            "OPEN",
+        ) => item["headRefOid"]
+            .as_str()
+            .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or(PollError::Unavailable)?
+            .to_owned(),
+        (Op::IssueClose | Op::IssueComment, Some("Issue"), "OPEN")
+        | (Op::IssueReopen | Op::IssueComment, Some("Issue"), "CLOSED") => {
+            let updated = item["updatedAt"]
+                .as_str()
+                .filter(|s| {
+                    s.len() >= 20
+                        && s.len() <= 35
+                        && s.ends_with('Z')
+                        && s.bytes().all(|b| {
+                            b.is_ascii_digit() || matches!(b, b'T' | b'Z' | b'.' | b'-' | b':')
+                        })
+                })
+                .ok_or(PollError::Unavailable)?;
+            format!("{state}@{updated}")
+        }
+        _ => return Err(PollError::Unavailable),
+    };
+    Ok((repository.to_owned(), revision))
+}
+
+fn store_prepared(
+    data: &Path,
+    mut action: GitHubPreparedAction,
+    now: u64,
+) -> Result<GitHubPreparedAction, Error> {
+    let path = data.join("github-actions-prepared.bin");
+    let error = || internal("github.action_store");
+    let bytes = match agora_platform::read_small_regular_file_no_follow(&path, MAX_FILE) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(_) => return Err(error()),
+    };
+    let mut input = bytes.as_slice();
+    let mut kept = Vec::new();
+    while !input.is_empty() {
+        let record =
+            GitHubPreparedAction::decode_length_delimited(&mut input).map_err(|_| error())?;
+        if record.expires_at_ms > now {
+            kept.push(record);
+        }
+    }
+    for record in &kept {
+        action.action_id.clone_from(&record.action_id);
+        action.expires_at_ms = record.expires_at_ms;
+        if *record == action {
+            return Ok(action);
+        }
+    }
+    if kept.len() >= MAX_RECORDS {
+        return Err(Error::new(ErrorCode::NodeResourceLimit)
+            .with("resource", "github.prepared_actions")
+            .with("limit", MAX_RECORDS as i64));
+    }
+    let mut id = [0; 16];
+    SystemRandom::new().fill(&mut id).map_err(|_| error())?;
+    action.action_id = id.to_vec();
+    action.expires_at_ms = now.saturating_add(KEEP_MS);
+    let mut encoded = Vec::new();
+    for record in kept.iter().chain(std::iter::once(&action)) {
+        record
+            .encode_length_delimited(&mut encoded)
+            .map_err(|_| error())?;
+    }
+    agora_platform::write_private(&path, &encoded).map_err(|_| error())?;
+    Ok(action)
+}
+
+fn invalid(field: &str) -> Error {
+    Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field)
+}
+
+fn internal(incident: &str) -> Error {
+    Error::new(ErrorCode::Internal).with("incident_id", incident)
+}
+
+fn rate_limited() -> Error {
+    Error::new(ErrorCode::RateLimited).with("limit", 1_i64)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    struct Fake(Value);
+
+    impl GetGitHub for Fake {
+        fn request(
+            &self,
+            path: &str,
+            credential: &str,
+            body: Option<Value>,
+        ) -> Result<Response, PollError> {
+            assert_eq!(path, "/graphql");
+            assert_eq!(credential, "fake-read-token");
+            let body = body.unwrap();
+            assert!(body["query"].as_str().unwrap().starts_with("query "));
+            assert_eq!(body["variables"], json!({"id":"bound-repo","number":9}));
+            Ok(Response {
+                status: 200,
+                retry_after: None,
+                value: self.0.clone(),
+            })
+        }
+    }
+
+    fn input(
+        operation: GitHubActionOperation,
+        kind: agora_protocol::v1::GitHubItemKind,
+    ) -> GitHubActionDraftInput {
+        GitHubActionDraftInput {
+            number: 9,
+            operation: operation.into(),
+            kind: kind.into(),
+            text: String::new(),
+        }
+    }
+
+    #[test]
+    fn github_prepare_checks_provider_identity_kind_state_and_current_revision() {
+        use agora_protocol::v1::GitHubItemKind as Kind;
+        use GitHubActionOperation as Op;
+        let auth = Installation {
+            token: "fake-read-token".into(),
+            node_id: "bound-repo".into(),
+            refresh_at: Instant::now(),
+        };
+        let fake = |id, item| {
+            Fake(
+                json!({"data":{"node":{"id":id,"nameWithOwner":"owner/repo","issueOrPullRequest":item}}}),
+            )
+        };
+        let closed = json!({"__typename":"Issue","number":9,"state":"CLOSED","updatedAt":"2026-12-01T00:01:00Z"});
+        let reopen = input(Op::IssueReopen, Kind::Issue);
+        assert_eq!(
+            revision(&fake("bound-repo", closed.clone()), &auth, &reopen).unwrap(),
+            ("owner/repo".into(), "CLOSED@2026-12-01T00:01:00Z".into())
+        );
+        assert!(revision(&fake("other-repo", closed.clone()), &auth, &reopen).is_err());
+        assert!(revision(
+            &fake("bound-repo", closed),
+            &auth,
+            &input(Op::IssueClose, Kind::Issue)
+        )
+        .is_err());
+
+        let sha = "0123456789abcdef0123456789abcdef01234567";
+        let pull = fake(
+            "bound-repo",
+            json!({"__typename":"PullRequest","number":9,"state":"OPEN","headRefOid":sha}),
+        );
+        assert_eq!(
+            revision(&pull, &auth, &input(Op::PullApprove, Kind::PullRequest))
+                .unwrap()
+                .1,
+            sha
+        );
+        assert!(revision(&pull, &auth, &reopen).is_err());
+    }
+
+    #[test]
+    fn github_prepare_persists_exact_text_and_reuses_only_live_records() {
+        let data =
+            std::env::temp_dir().join(format!("agora-github-prepare-{}", std::process::id()));
+        std::fs::create_dir(&data).unwrap();
+        let mut input = input(
+            GitHubActionOperation::IssueComment,
+            agora_protocol::v1::GitHubItemKind::Issue,
+        );
+        input.text = "  text to sign\n second line  ".into();
+        let draft = GitHubPreparedAction {
+            input: Some(input.clone()),
+            project_id: "p".into(),
+            draft_id: "draft".into(),
+            repository_id: 14,
+            ..Default::default()
+        };
+        let first = store_prepared(&data, draft.clone(), 42).unwrap();
+        assert_eq!(first.action_id.len(), 16);
+        assert_eq!(first.input.as_ref(), Some(&input));
+        assert_eq!(store_prepared(&data, draft.clone(), 43).unwrap(), first);
+        let expired = store_prepared(&data, draft, first.expires_at_ms).unwrap();
+        assert_ne!(expired.action_id, first.action_id);
+        let bytes = std::fs::read(data.join("github-actions-prepared.bin")).unwrap();
+        let mut wire = bytes.as_slice();
+        assert_eq!(
+            GitHubPreparedAction::decode_length_delimited(&mut wire).unwrap(),
+            expired
+        );
+        assert!(wire.is_empty());
+        std::fs::remove_dir_all(&data).unwrap();
+    }
+}

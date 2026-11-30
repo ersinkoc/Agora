@@ -97,7 +97,7 @@ impl View {
     }
 }
 
-fn valid_repository(name: &str) -> bool {
+pub(crate) fn valid_repository(name: &str) -> bool {
     name.len() <= 128
         && name.split_once('/').is_some_and(|(owner, repo)| {
             [owner, repo].into_iter().all(|part| {

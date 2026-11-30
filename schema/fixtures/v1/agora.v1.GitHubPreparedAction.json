@@ -1,0 +1,18 @@
+{
+  "projectId": "x",
+  "repositoryId": "1",
+  "draftId": "x",
+  "input": {
+    "kind": "GIT_HUB_ITEM_KIND_PULL_REQUEST",
+    "number": 1,
+    "operation": "GIT_HUB_ACTION_OPERATION_PULL_APPROVE",
+    "text": "x"
+  },
+  "nodeId": "x",
+  "actionId": "AQID",
+  "bindingRevision": "AQID",
+  "repository": "x",
+  "appId": "1",
+  "providerRevision": "x",
+  "expiresAtMs": "1"
+}

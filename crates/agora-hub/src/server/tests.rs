@@ -878,6 +878,7 @@ mod audit_cleanup_tests {
             confined: None,
             dispatch_ref: None,
             starter: None,
+            github_prepare: None,
         };
         // answer_ready uses swap_remove: a completed first request moves the newest one in front of an older pending request.
         let inflight = vec![
@@ -1041,6 +1042,7 @@ mod opening_tests {
             confined: None,
             dispatch_ref: None,
             starter: None,
+            github_prepare: None,
         };
         finish_unanswered(&hub, vec![item]).await;
         // The answer taken off the channel already is the outcome; awaiting the spent channel again would record `node.offline`.
@@ -1165,6 +1167,120 @@ mod github_access_tests {
             .unwrap();
         }
         hub
+    }
+
+    #[tokio::test]
+    async fn github_prepare_checks_the_exact_routed_draft_and_current_owner() {
+        use crate::router::ToNode;
+        use crate::users::{Access, Role};
+        let hub = hub_with_test_github_binding();
+        let (_registration, mut routed) = hub.router().register_with_capabilities(
+            "n",
+            vec![agora_protocol::handshake::GITHUB_ACTION_PREPARE_V1.into()],
+        );
+        let owner = Access {
+            role: Role::Owner,
+            user: "owner".into(),
+            projects: None,
+            session: String::new(),
+        };
+        let scope = v1::ProjectGitHubDrafts {
+            project_id: "github.com/owner/repo#root".into(),
+            repository_id: 14,
+            binding_node_id: "n".into(),
+            change: Some(v1::project_git_hub_drafts::Change::Create(
+                v1::GitHubActionDraftInput {
+                    kind: v1::GitHubItemKind::Issue.into(),
+                    number: 1,
+                    operation: v1::GitHubActionOperation::IssueComment.into(),
+                    text: "Exact comment".into(),
+                },
+            )),
+        };
+        let draft_id = hub.github_drafts(&scope).unwrap().drafts[0]
+            .draft_id
+            .clone();
+        let prepare = v1::ProjectGitHubActionPrepare {
+            project_id: scope.project_id.clone(),
+            repository_id: 14,
+            binding_node_id: "n".into(),
+            draft_id: draft_id.clone(),
+        };
+        let envelope = v1::CommandRequest {
+            command: Some(command_request::Command::ProjectGithubActionPrepare(
+                prepare.clone(),
+            )),
+            ..Default::default()
+        };
+        let viewer = Access {
+            role: Role::Viewer,
+            ..owner.clone()
+        };
+        assert!(
+            matches!(github_prepare::command(&hub, &viewer, &envelope, &prepare, 0), Err(e) if e.code == ErrorCode::AuthForbidden)
+        );
+        assert!(routed.try_recv().is_err());
+        let pending = github_prepare::command(&hub, &owner, &envelope, &prepare, 0)
+            .unwrap()
+            .github_prepare
+            .unwrap();
+        let Some(ToNode::Command { request, .. }) = routed.recv().await else {
+            panic!("expected a routed preparation")
+        };
+        let Some(command_request::Command::GithubActionPrepare(forwarded)) = request.command else {
+            panic!("expected a machine-only command")
+        };
+        assert_eq!(forwarded.input.as_ref().unwrap().text, "Exact comment");
+        let action = v1::GitHubPreparedAction {
+            project_id: forwarded.project_id,
+            repository_id: 14,
+            draft_id: draft_id.clone(),
+            node_id: "n".into(),
+            input: forwarded.input,
+            action_id: vec![1; 16],
+            binding_revision: vec![2; 32],
+            repository: "owner/repo".into(),
+            app_id: 3,
+            provider_revision: "OPEN@2026-12-01T00:00:00Z".into(),
+            expires_at_ms: 4,
+        };
+        let wrap = |action| v1::CommandResponse {
+            result: Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(command_ok::Result::GithubPreparedAction(action)),
+            })),
+            ..Default::default()
+        };
+        assert!(pending
+            .verify(&hub, Some(&owner), &wrap(action.clone()))
+            .is_ok());
+        assert_eq!(
+            pending
+                .verify(&hub, Some(&viewer), &wrap(action.clone()))
+                .unwrap_err()
+                .code,
+            ErrorCode::AuthForbidden
+        );
+        let mut altered = action.clone();
+        altered.input.as_mut().unwrap().text.push('!');
+        assert_eq!(
+            pending
+                .verify(&hub, Some(&owner), &wrap(altered))
+                .unwrap_err()
+                .code,
+            ErrorCode::ProtocolInvalidMessage
+        );
+        hub.github_drafts(&v1::ProjectGitHubDrafts {
+            change: Some(v1::project_git_hub_drafts::Change::Dismiss(draft_id)),
+            ..scope
+        })
+        .unwrap();
+        assert_eq!(
+            pending
+                .verify(&hub, Some(&owner), &wrap(action))
+                .unwrap_err()
+                .code,
+            ErrorCode::ProtocolInvalidMessage
+        );
     }
 
     #[tokio::test]

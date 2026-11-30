@@ -1,0 +1,171 @@
+//! ADR-0143: have the bound machine read and prepare an owner's exact draft.
+
+use super::*;
+use crate::{
+    dispatch::Admit,
+    users::{Access, Role},
+};
+
+pub(super) fn command(
+    hub: &Hub,
+    who: &Access,
+    envelope: &v1::CommandRequest,
+    request: &v1::ProjectGitHubActionPrepare,
+    inflight_count: usize,
+) -> Result<commands::Inflight, Error> {
+    let action = "github.action_prepare";
+    let mut audit = true;
+    let result = if !envelope.target_node.is_empty() {
+        Err(invalid("target_node"))
+    } else if !owner(who) {
+        Err(forbidden())
+    } else if inflight_count >= MAX_INFLIGHT {
+        Err(Error::new(ErrorCode::RateLimited).with("limit", MAX_INFLIGHT as i64))
+    } else {
+        match hub.github_tasks.admit(&who.user, std::time::Instant::now()) {
+            Admit::Yes => prepare(hub, request, &envelope.request_id),
+            admit => {
+                audit = matches!(admit, Admit::First);
+                Err(Error::new(ErrorCode::RateLimited).with("limit", 10_i64))
+            }
+        }
+    };
+    match result {
+        Ok(mut pending) => {
+            pending.audit = crate::audit::Audit::new(hub.store())
+                .record_in(
+                    &who.session,
+                    now_ms(),
+                    &who.user,
+                    action,
+                    &pending.node,
+                    "sent",
+                )
+                .ok();
+            Ok(pending)
+        }
+        Err(error) => {
+            if audit {
+                settings::audit(hub, who, action, "", error.code.as_str());
+            }
+            Err(error)
+        }
+    }
+}
+
+pub(super) struct Pending {
+    scope: v1::ProjectGitHubDrafts,
+    draft_id: String,
+    input: v1::GitHubActionDraftInput,
+}
+
+impl Pending {
+    pub(super) fn verify(
+        &self,
+        hub: &Hub,
+        who: Option<&Access>,
+        reply: &v1::CommandResponse,
+    ) -> Result<(), Error> {
+        if !who.is_some_and(owner) {
+            return Err(forbidden());
+        }
+        let prepared = match &reply.result {
+            Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(command_ok::Result::GithubPreparedAction(prepared)),
+            })) => prepared,
+            Some(command_response::Result::Err(_)) => return Ok(()),
+            _ => return Err(invalid("result")),
+        };
+        // The owner may have discarded the draft or removed its binding while GitHub was answering.
+        if draft(hub, &self.scope, &self.draft_id)? != self.input
+            || prepared.input.as_ref() != Some(&self.input)
+            || prepared.project_id != self.scope.project_id
+            || prepared.node_id != self.scope.binding_node_id
+            || prepared.repository_id != self.scope.repository_id
+            || prepared.draft_id != self.draft_id
+            || prepared.action_id.len() != 16
+            || prepared.binding_revision.len() != 32
+            || prepared.app_id == 0
+            || prepared.expires_at_ms == 0
+            || prepared.provider_revision.is_empty()
+            || prepared.provider_revision.len() > 96
+            || prepared.provider_revision.chars().any(char::is_control)
+            || !crate::github::valid_repository(&prepared.repository)
+        {
+            return Err(invalid("prepared_action"));
+        }
+        Ok(())
+    }
+}
+
+fn prepare(
+    hub: &Hub,
+    request: &v1::ProjectGitHubActionPrepare,
+    id: &str,
+) -> Result<commands::Inflight, Error> {
+    if request.draft_id.is_empty() || request.draft_id.len() > 64 {
+        return Err(invalid("draft_id"));
+    }
+    let scope = v1::ProjectGitHubDrafts {
+        project_id: agora_core::fold_project_id(&request.project_id).into_owned(),
+        repository_id: request.repository_id,
+        binding_node_id: request.binding_node_id.clone(),
+        change: None,
+    };
+    let input = draft(hub, &scope, &request.draft_id)?;
+    let command = v1::CommandRequest {
+        command: Some(command_request::Command::GithubActionPrepare(
+            v1::GitHubActionPrepare {
+                project_id: scope.project_id.clone(),
+                repository_id: scope.repository_id,
+                draft_id: request.draft_id.clone(),
+                input: Some(input.clone()),
+            },
+        )),
+        ..Default::default()
+    };
+    let reply = hub.router().send(&scope.binding_node_id, command)?;
+    Ok(commands::Inflight {
+        client_request_id: id.into(),
+        node: scope.binding_node_id.clone(),
+        relay: None,
+        reply,
+        answered: None,
+        deadline: tokio::time::Instant::now() + COMMAND_DEADLINE,
+        audit: None,
+        fresh_command: true,
+        confined: None,
+        dispatch_ref: None,
+        starter: None,
+        github_prepare: Some(Box::new(Pending {
+            scope,
+            draft_id: request.draft_id.clone(),
+            input,
+        })),
+    })
+}
+
+fn draft(
+    hub: &Hub,
+    scope: &v1::ProjectGitHubDrafts,
+    id: &str,
+) -> Result<v1::GitHubActionDraftInput, Error> {
+    hub.github_drafts(scope)?
+        .drafts
+        .into_iter()
+        .find(|draft| draft.draft_id == id)
+        .and_then(|draft| draft.input)
+        .ok_or_else(|| invalid("draft_id"))
+}
+
+fn owner(who: &Access) -> bool {
+    who.role == Role::Owner && who.projects.is_none()
+}
+
+fn forbidden() -> Error {
+    Error::new(ErrorCode::AuthForbidden).with("action", "github.action_prepare")
+}
+
+fn invalid(field: &str) -> Error {
+    Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field)
+}

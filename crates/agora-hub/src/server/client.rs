@@ -534,7 +534,7 @@ where
         pair_feed = Some(feed);
     }
     loop {
-        answer_ready(&mut conn, inflight, hub, scope.as_ref()).await?;
+        answer_ready(&mut conn, inflight, hub, scope.as_ref(), access).await?;
         if let Some(feed) = pair_feed.as_mut() {
             for f in feed.poll(hub) {
                 conn.send(&f).await?;

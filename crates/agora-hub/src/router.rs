@@ -926,6 +926,9 @@ impl Router {
             Some(command_request::Command::GithubPollNow(_)) => {
                 Some(agora_protocol::handshake::GITHUB_TRACKING_V1)
             }
+            Some(command_request::Command::GithubActionPrepare(_)) => {
+                Some(agora_protocol::handshake::GITHUB_ACTION_PREPARE_V1)
+            }
             // ADR-0108: only the hub passes a forget on, and only to a node that removes what it keeps of the agent.
             Some(command_request::Command::AgentForget(_)) => Some("agent.forget.local"),
             // ADR-0064 decision 3: the window's clean-up goes only to a node that answers it.
@@ -1236,6 +1239,8 @@ pub fn forwardable(req: &v1::CommandRequest) -> Result<&str, Error> {
             | command_request::Command::ProjectGithubGet(_)
             | command_request::Command::ProjectGithubInvestigate(_)
             | command_request::Command::ProjectGithubDrafts(_)
+            | command_request::Command::ProjectGithubActionPrepare(_)
+            | command_request::Command::GithubActionPrepare(_)
             // ADR-0061: answered or carried by the hub itself, never forwarded as a client's command.
             | command_request::Command::DeviceRegister(_)
             | command_request::Command::DeviceList(_)

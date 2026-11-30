@@ -537,6 +537,7 @@ impl Node {
         .with_ledger(Arc::clone(&ledger))
         .with_show_secret(read_policy(&cfg.data_dir.join(POLICY_FILE)).show_secret)
         .with_previews(Arc::clone(&previews))
+        .with_github_actions(cfg.data_dir.clone(), Arc::clone(&stop))
         .with_stopping(Arc::clone(&stop));
         if let Some((token, file)) = control_token {
             ctx = ctx.with_control_token(token, file);

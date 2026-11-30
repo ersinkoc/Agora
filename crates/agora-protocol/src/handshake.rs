@@ -6,6 +6,7 @@ use crate::v1::{Hello, Resume, ResumeOk, Welcome};
 
 /// ADR-0141: a project-scoped GitHub refresh on the hub/node link.
 pub const GITHUB_TRACKING_V1: &str = "github.tracking.v1";
+pub const GITHUB_ACTION_PREPARE_V1: &str = "github.action-prepare.v1";
 
 /// ADR-0109: durable cross-node task handoff delivery on the hub/node link.
 pub const TASK_HANDOFF_V1: &str = "mesh.task_handoff.v1";
@@ -33,6 +34,7 @@ pub const SHARE_ITEMS: &str = "share.items";
 /// the hub's command; `every_named_capability_is_listed` here).
 pub const NAMED: &[&str] = &[
     GITHUB_TRACKING_V1,
+    GITHUB_ACTION_PREPARE_V1,
     TASK_HANDOFF_V1,
     FLEET_STATUS_V1,
     BOARD_SUBTASKS_V1,
