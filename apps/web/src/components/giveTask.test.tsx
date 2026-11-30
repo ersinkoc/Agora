@@ -91,7 +91,7 @@ describe('Give to an agent on the board', () => {
     expect(rows[0]!.textContent).toContain('claude on laptop');
     expect(rows[0]!.textContent).toContain('Working');
     expect(rows[0]!.querySelector('[data-no-ask="started"]')?.getAttribute('aria-label')).toMatch(/^Runs without asking: /);
-    expect(rows[1]!.textContent).toContain('Helper · claude on server');
+    expect(rows[1]!.textContent).toContain('Started by a-1 · claude on server');
     expect(rows[1]!.querySelector('[data-no-ask]')).toBeNull();
     expect(dialog().textContent).not.toContain('elsewhere');
     for (const b of rows.map((r) => r.querySelector('button')!)) expect(b.className).toContain('min-h-11');
@@ -408,13 +408,16 @@ describe('start a new agent for the task', () => {
     return startWindow()!;
   };
 
-  it('is the main action when no agent of the project can take the task, and a quieter entry under the list otherwise', () => {
+  it('is a quieter entry under the Helper (the default target, ADR-0096) and under the list of agents', () => {
     render(<GiveDialog task={theTask} give={withStart([], vi.fn())} onClose={() => {}} />);
-    expect(dialog().textContent).toContain('No agent of shop is running on a connected machine that can take tasks. Start one for this task.');
+    const helper = dialog().querySelector('[data-give-helper]') as HTMLButtonElement;
+    expect(helper.textContent).toContain('Start Helper for this task');
+    expect(helper.className).toContain('min-h-11');
     const main = dialog().querySelector('[data-give-start]') as HTMLButtonElement;
     expect(main.textContent).toBe('Start a new agent for this task');
-    expect(main.className).toContain('kit-btn--primary');
+    expect(main.className).not.toContain('kit-btn--primary');
     expect(main.className).toContain('min-h-11');
+    expect(helper.compareDocumentPosition(main) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     act(() => root.unmount());
     root = createRoot(host);
     render(<GiveDialog task={theTask} give={withStart([agent('n1/a-1')], vi.fn())} onClose={() => {}} />);

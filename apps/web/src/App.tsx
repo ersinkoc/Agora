@@ -21,7 +21,9 @@ import { signGrant } from './net/grant';
 import { useGrantFlow } from './net/useGrantFlow';
 import type { TerminalSource } from './terminal/source';
 import { signDirectory, type DirectoryInfo, type DirectoryListing } from './net/directory';
-import { StartAgent, type KindChoice } from './components/StartAgent';
+import { StartAgent, readyName, type KindChoice } from './components/StartAgent';
+import { defaultPreset, presetStore, type ReadyPreset } from './readyAgent/presets';
+import { notSent, readyStarted, settleInstruction, takeDue } from './readyAgent/instruction';
 import { quotaObs, approvalList, boards, costByProject, projectChoices, projectChannels, projectLocations, recentMessages, machines, machinesOnline, shown, tiles, type ApprovalModel, type View } from './net/view';
 import { approvalFailureKey, indexedDbStore, remoteStartFailureKey, NO_REMOTE_GRANT, signApproval, signRemoteStart, signStart, thisDevice, type Device, type RemoteGrantChoice } from './net/approval';
 import { answerFields, answerPlan } from './net/always';
@@ -163,10 +165,14 @@ export function App() {
   const [later, setLater] = useState<Set<string>>(new Set());
   const [proven, setProven] = useState<Set<string>>(new Set());
   const [notice, setNotice] = useState<string | undefined>();
-  const [starting, setStarting] = useState<{ node?: string; kind?: string } | false>(false);
+  // `ready`: a ready agent ("Helper", ADR-0096) is started: the same window and signed start, with its kinds, settings and folder rule chosen.
+  const [starting, setStarting] = useState<{ node?: string; kind?: string; ready?: ReadyPreset } | false>(false);
   // A terminal started from "New terminal" opens as a Terminal pane of the window instead of taking the whole window.
   const startedAsTerminal = useRef(false);
   const openStart = useCallback((node?: string, terminal = false) => { startedAsTerminal.current = terminal; setStarting({ ...(node ? { node } : {}), ...(terminal ? { kind: 'shell' } : {}) }); }, []);
+  const openReady = useCallback((ready: ReadyPreset) => { startedAsTerminal.current = false; setStarting({ ready }); }, []);
+  const presets = useSyncExternalStore(presetStore.subscribe, presetStore.state, presetStore.state);
+  const helperPreset = defaultPreset(presets);
   // A machine refused a command until the owner allows it (ADR-0041): what was asked, shown as a dialog.
   const loadKinds = useCallback(async (node: string): Promise<KindChoice[]> => {
     const ok = await api!.command(node, { agentKinds: {} });
@@ -220,15 +226,17 @@ export function App() {
       return { failure: startRefusalKey(code) };
     }
   }, [api, device]);
-  const startAgent = useCallback(async (node: string, info: DirectoryInfo, kind: string, separateWorktree: boolean, acceptIdentityChange: boolean, launch: { ids: string[]; confirmed: string[]; settings: [string, string][] }): Promise<string | undefined> => {
+  const startAgent = useCallback(async (node: string, info: DirectoryInfo, kind: string, separateWorktree: boolean, acceptIdentityChange: boolean, launch: { ids: string[]; confirmed: string[]; settings: [string, string][] }, level?: number): Promise<string | undefined> => {
     const r = await launchAgent(node, info, kind, separateWorktree, acceptIdentityChange, launch);
     if ('failure' in r) return r.failure;
     const id = r.agentId;
+    const ready = starting ? starting.ready : undefined;
+    if (id && ready) readyStarted(`${node}/${id}`, ready, level);
     setStarting(false);
     if (id && startedAsTerminal.current && kind === 'shell') requestTool({ panel: 'terminal', agent: `${node}/${id}`, wait: true });
     else if (id) window.location.hash = `#/agent/${encodeURIComponent(`${node}/${id}`)}`;
     return undefined;
-  }, [launchAgent]);
+  }, [launchAgent, starting]);
   useEffect(() => {
     const store = indexedDbStore();
     if (store) void thisDevice(store).then(setDevice).catch(() => setDevice(undefined));
@@ -610,6 +618,17 @@ export function App() {
     } catch (e) { return { ok: false, code: (e as { code?: string }).code }; }
   }, [api]);
 
+  // ADR-0096: a ready agent's instruction, sent as its first message once it is in the view and between turns (readyAgent/instruction.ts).
+  // Addressed by the agent's hub-wide key (`<node>/<agent>`), so a tile that does not know its workspace yet is still reached.
+  const sendFirst = useCallback(async (key: string, text: string): Promise<boolean> => {
+    const to = agentTarget(key);
+    if (!api || !to) return false;
+    try { await api.command(to.node, { agentPrompt: { agentId: to.agentId, text } }); return true; } catch (e) { return !notSent((e as { code?: string }).code); }
+  }, [api]);
+  useEffect(() => {
+    for (const { agent, text } of takeDue(agents)) void sendFirst(agent.id, text).then((reached) => settleInstruction(agent.id, reached));
+  }, [agents, sendFirst]);
+
   // ADR-0090: the agent's own settings (model, mode, effort, ...) and ending its turn. Both are the user's own commands, addressed by the
   // hub-wide key the choice was made for; a node without the capability answers `protocol.capability_missing`, which reads as "no".
   const setConfig = useCallback(async (agentKey: string, configId: string, value: string): Promise<ActionResult> => {
@@ -714,6 +733,8 @@ export function App() {
     'attention.next': { run: next },
     'go.home': { run: () => { go('#/'); if (!phone) requestPanel('fleet'); } },
     'agent.start': hub && changes ? { run: () => { toWindow(); openStart(); } } : false,
+    // ADR-0096: "Start Helper" with the default ready agent (Settings → Helper); without a usable preset it is not offered.
+    'helper.start': hub && changes && helperPreset ? { run: () => { toWindow(); openReady(helperPreset); }, label: t('palette-start-ready', { name: readyName(helperPreset) }) } : false,
     // The tools open as panes of the window, beside the agent in focus (not on a phone, which has no panes).
     ...Object.fromEntries(TOOL_PANELS.map((panel) => [`tool.${panel}`, phone ? false : { run: () => { toWindow(); requestTool({ panel }); } }])),
     'terminal.new': !phone && hub && changes ? { run: () => { toWindow(); openStart(undefined, true); } } : false,
@@ -750,7 +771,10 @@ export function App() {
     };
     const objects = extras.filter((x) => !['pair', 'lock', 'settings'].includes(x.id));
     return [
-      ...cmd('attention.next'), ...cmd('go.home'), ...cmd('agent.start'), ...TOOL_PANELS.flatMap((p) => cmd(`tool.${p}`)), ...cmd('terminal.new'), ...cmd('go.machines'),
+      ...cmd('attention.next'), ...cmd('go.home'), ...cmd('agent.start'), ...cmd('helper.start'),
+      // The person's other ready agents, each by its name (the default one is "helper.start" above).
+      ...(hub && changes ? presets.presets.filter((p) => p.id !== helperPreset?.id).map((p) => ({ id: `ready-${p.id}`, label: t('palette-start-ready', { name: readyName(p) }), run: () => { toWindow(); openReady(p); }, group: 'actions' as const, icon: 'plus' as const })) : []),
+      ...TOOL_PANELS.flatMap((p) => cmd(`tool.${p}`)), ...cmd('terminal.new'), ...cmd('go.machines'),
       ...objects, ...cmd('machines.allow'), ...cmd('window.lock'), ...cmd('go.settings'), ...cmd('go.audit'),
       ...(['system', 'en', 'tr'] as const).flatMap((l) => cmd(`language.${l}`)), ...cmd('theme.editor'), ...cmd('plugins.open'), ...cmd('window.safe-mode'),
       ...themeStore.themes().map((x) => ({ id: `theme-${x.id}`, label: t('palette-theme', { name: themeName(x) }), run: () => themeStore.choose(x.id), group: 'appearance' as const, icon: 'sun' as const })),
@@ -761,16 +785,17 @@ export function App() {
       ...(giveApi ? givableTasks(boardList, giveApi.agents, giveApi.online, undefined, (id) => !!giveApi.start && canStartFor(giveApi.start.projects, giveApi.start.machines, id)).map((task) => ({ id: `give-${task.key}`, label: t('palette-give-task', { title: plain(task.title, 80) || t('board-task-untitled') }), run: () => giveAsk.ask(task), group: 'tasks' as const, icon: 'board' as const })) : []),
       ...allCommands().filter((c) => !placed.has(c.id)).flatMap((c) => cmd(c.id)),
     ];
-  }, [api, agents, hub, changes, open, language, palette, live, info.passwordSet, pairing.ui, giveApi, boardList, giveSupport, keymap, commandsVersion, phone]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [api, agents, hub, changes, open, language, palette, live, info.passwordSet, pairing.ui, giveApi, boardList, giveSupport, keymap, commandsVersion, phone, presets]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The one key listener of the window (docs/ux/keybindings.md): the keys in force, looked up on every key press.
   useEffect(() => listenForKeys({ map: () => keyStore.state().map, mac: IS_MAC }), []);
 
   // ADR-0061: a machine that reported whom it trusts, and not this browser; one that has not reported is not called untrusted.
   const untrustedOn = hub && device && live?.trusted ? (node: string) => { const ids = live.trusted?.get(node); return !!ids && !ids.includes(device.id); } : undefined;
-  const startWindow = !hub && import.meta.env.DEV && starting ? <StartAgent initialNode={starting.node} initialKind={starting.kind} projects={demoProjects} machines={demoMachines}
+  const addAgent = () => { setStarting(false); go('#/device/agents'); };
+  const startWindow = !hub && import.meta.env.DEV && starting ? <StartAgent initialNode={starting.node} initialKind={starting.kind} ready={starting.ready} onAddAgent={addAgent} projects={demoProjects} machines={demoMachines}
     loadKinds={async () => [{ kind: 'claude-code', name: 'Claude Code', installed: true, level: 3 }, { kind: 'codex', name: 'Codex', installed: true, level: 2 }, { kind: 'shell', name: 'Shell', installed: true, level: 1 }, { kind: 'gemini', name: 'Gemini CLI', installed: false, level: 2 }]}
-    list={async (_n, path) => demoList(path)} inspect={async (_n, path) => ({ path, projectId: 'demo', gitRoot: path, branch: 'main', portable: false })} onStart={async () => { setStarting(false); return undefined; }} onClose={() => setStarting(false)} /> : starting && live ? <StartAgent initialNode={starting ? starting.node : undefined} initialKind={starting ? starting.kind : undefined} trust={device ? { id: device.id, key: device.publicKeyHex } : undefined}
+    list={async (_n, path) => demoList(path)} inspect={async (_n, path) => ({ path, projectId: 'demo', gitRoot: path, branch: 'main', portable: false })} onStart={async () => { setStarting(false); return undefined; }} onClose={() => setStarting(false)} /> : starting && live ? <StartAgent initialNode={starting ? starting.node : undefined} initialKind={starting ? starting.kind : undefined} ready={starting ? starting.ready : undefined} onAddAgent={addAgent} trust={device ? { id: device.id, key: device.publicKeyHex } : undefined}
     askApproval={device ? { can: (node) => canBeApprovedOn(live.trusted, node, mine, device.id), ask: askApproval } : undefined} projects={projectChoices(live)} machines={machines(live)} inspect={inspectDirectory} list={listDirectory} loadKinds={loadKinds} onStart={startAgent} onClose={() => setStarting(false)} /> : undefined;
 
   // Served by the hub (a production build) and not signed in: ask for the code. Development keeps the demo data.

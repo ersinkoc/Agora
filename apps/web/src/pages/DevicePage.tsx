@@ -19,6 +19,7 @@ import type { MachineModel } from '../net/view';
 import type { Device } from '../net/approval';
 import { deviceLabel } from '../net/devices';
 import { AgentsSettings } from '../components/AgentsSettings';
+import { ReadyAgentSettings } from '../components/ReadyAgentSettings';
 import { SharedSettings, type SharedProject } from '../components/SharedSettings';
 import type { SharedSource } from '../net/share';
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
@@ -97,6 +98,7 @@ export function DevicePage({ device, onBack, onTheme, section, onAddPasskey, pas
     { group: 'settings-group-machines', items: [
       { id: 'machines', label: 'settings-machines', icon: 'stack', show: true },
       { id: 'agents', label: 'settings-agents', icon: 'terminal', show: !!loadKinds },
+      { id: 'helper', label: 'ready-settings-title', icon: 'plus', show: true },
       { id: 'shared', label: 'settings-shared', icon: 'puzzle', show: !!shared },
     ] },
   ];
@@ -303,6 +305,7 @@ export function DevicePage({ device, onBack, onTheme, section, onAddPasskey, pas
               ) : <SettingsBlock><p className="muted m-0">{t('machines-empty')}</p></SettingsBlock>}
             </SettingsCard>
             {loadKinds && <div {...anchor('agents')}><AgentsSettings machines={machines ?? []} loadKinds={loadKinds} /></div>}
+            <ReadyAgentSettings machines={machines ?? []} loadKinds={loadKinds} />
             {shared && <SharedSettings source={shared.source} projects={shared.projects} canSign={shared.canSign} machineName={(id) => name(id)} />}
           </div>
         </div>

@@ -10,6 +10,7 @@ import { AgentAvatar, KeyValue, Pill, SegmentedControl, Tag, Tooltip } from './k
 import { labelOf } from './launchChoice';
 import { settingName } from './launchSettingsModel';
 import { SettingsBlock, SettingsCard } from './SettingsCard';
+import { bundledPreset, defaultPreset, presetStore } from '../readyAgent/presets';
 import type { KindChoice } from './StartAgent';
 
 const storage = (): Storage | undefined => { try { return window.localStorage; } catch { return undefined; } };
@@ -60,7 +61,13 @@ export function AgentsSettings({ machines, loadKinds }: { machines: readonly Mac
 function MachineAgents({ machine, known, failed, now }: { machine: MachineModel; known: KnownKinds | undefined; failed: boolean; now: number }) {
   const groups = useMemo(() => groupKinds(known?.kinds ?? []), [known]);
   const stale = !machine.online || failed;
-  const { installed, missing } = groups;
+  // ADR-0096 decision 7: the agents a Helper suggests come first under "Add an agent", marked so: the default Helper's kinds in its
+  // order, then the built-in Helper's.
+  const presets = presetStore.state();
+  const suggested = [...new Set([...(defaultPreset(presets)?.kinds ?? []), ...(bundledPreset()?.kinds ?? [])])];
+  const rank = (k: KindInfo) => { const i = suggested.indexOf(k.kind); return i < 0 ? suggested.length : i; };
+  const installed = groups.installed;
+  const missing = [...groups.missing].sort((a, b) => rank(a) - rank(b));
   return (
     <div className="set-kinds-wrap" aria-label={plainText(machine.name)} role="group">
       {stale && known && <p className="m-0"><Pill tone="idle">{t('agents-stale', { when: ago(known.atMs, now) })}</Pill></p>}
@@ -73,7 +80,7 @@ function MachineAgents({ machine, known, failed, now }: { machine: MachineModel;
               <h4 id={`add-${machine.id}`} className="set-kinds-add__title">{t('agents-group-add')} <span className="set-kinds-add__count">{missing.length}</span></h4>
               <p className="muted m-0">{t('agents-group-add-desc')}</p>
             </div>
-            <ul className="set-kinds">{missing.map((k) => <KindCard key={k.kind} k={k} />)}</ul>
+            <ul className="set-kinds">{missing.map((k) => <KindCard key={k.kind} k={k} suggested={suggested.includes(k.kind)} />)}</ul>
           </section>}
         </>}
     </div>
@@ -96,7 +103,7 @@ function registryFacts(reg: RegistryInfo) {
   ];
 }
 
-function KindCard({ k }: { k: KindInfo }) {
+function KindCard({ k, suggested }: { k: KindInfo; suggested?: boolean }) {
   const { settings, options } = kindChoices(k);
   const untested = isRegistryKind(k.kind);
   const reg = registryInfo(k.kind);
@@ -108,6 +115,7 @@ function KindCard({ k }: { k: KindInfo }) {
     ...(k.installed ? [t(`agents-runs-short-${how}`), ...settings.map((s) => plainText(settingName(s, t), 24))] : [t('agents-not-installed')]),
     // ADR-0092: the mark of an ACP registry kind, on the card's face, in words.
     ...(untested ? [t('agents-untested')] : []),
+    ...(suggested ? [t('agents-suggested-helper')] : []),
   ].join(' · ');
   const facts = [
     { label: t('agents-kind'), value: plainText(k.kind, 32), mono: true },

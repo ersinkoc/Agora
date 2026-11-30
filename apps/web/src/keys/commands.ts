@@ -47,6 +47,8 @@ export const COMMANDS: readonly CommandDef[] = [
   { id: 'attention.next', label: 'palette-next-attention', group: 'go', icon: 'bell', context: 'anywhere', keys: ['n'] },
   { id: 'go.home', label: 'palette-go-home', group: 'go', icon: 'grid', context: 'anywhere', keys: [] },
   { id: 'agent.start', label: 'action-start-agent', group: 'actions', icon: 'plus', context: 'anywhere', keys: [] },
+  // ADR-0096: start the person's default ready agent ("Helper") through the ordinary start window.
+  { id: 'helper.start', label: 'palette-start-helper', group: 'actions', icon: 'plus', context: 'anywhere', keys: [] },
   ...TOOL_PANELS.map((p): CommandDef => ({ id: `tool.${p}`, label: `palette-open-${p}`, group: 'actions', icon: TOOL_ICON[p], context: 'window', keys: [] })),
   { id: 'terminal.new', label: 'palette-new-terminal', group: 'actions', icon: 'terminal', context: 'window', keys: [] },
   { id: 'go.machines', label: 'palette-go-machines', group: 'go', icon: 'machine', context: 'anywhere', keys: [] },

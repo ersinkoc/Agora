@@ -18,8 +18,8 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   never activates anything in the dialog; while the task is on its way the dialog stays open. A limited device is asked for a one-hour grant on that agent, and the dialog shows the answer once it is allowed (dismissed: nothing was sent, try again; while Allow is being
   signed and sent the question cannot be dismissed, and the task is sent again only for the question still being answered).
 - **Start a new agent for this task** (ADR-0095 step 3, decision 3 "or start a new one"): in a window that can start agents the picker has
-  this entry under the list of agents, and when no agent of the project can take the task it is the picker's main action (so the card and
-  the palette offer "Give to an agent" for such a task too). It is offered only when the task's project has a folder on a connected machine
+  this entry under the list of agents (under Helper, the picker's first entry since ADR-0096; without a usable Helper preset it is the
+  main action when no agent of the project can take the task), so the card and the palette offer "Give to an agent" for such a task too. It is offered only when the task's project has a folder on a connected machine
   that is not known to lack `task.dispatch`, and the start window offers only such machines, so an agent started from here can be given
   the task; if its machine still turns out unable, the dialog says so (not that the agent stopped). It opens the ordinary "Start an agent" window, naming the task as plain
   text, with only the task's project folders under "Known folders"; the machine and folder are prefilled as an ordinary start prefills
@@ -36,6 +36,21 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   offers Back (it still follows the agent). An agent that is still starting gets it when it is ready (the machine holds it; the answer then says
   "it waits until the agent is ready and its current turn ends"). Starting a helper under a parent is not offered: the window has no way
   for a person to start a helper (helpers are agent-made, ADR-0057), so decision 8's "start a new one under a parent" stays the agent's path.
+- **Helper first** (ADR-0096 step 2): in a window that can start agents, the picker's first entry is **Start Helper for this task** (the
+  person's default ready agent, Settings → Helper; its own name when the person chose one of theirs), a 44 px accent card above the running
+  agents; "Start a new agent for this task" stays the quieter entry under the list. It opens the same start window for the task (the same
+  checks, the same signed start), with Helper's kinds, settings and folder rule chosen; the person can change each. Once started, Helper's
+  first message goes first (for an agent with a chat view, when it is between turns), and then the same confirmation follows; nothing is
+  given before "Give the task". Meanwhile the dialog says Helper gets its first message as soon as it is ready, or that Helper needs the
+  person first (a sign-in or a question on its machine); the message is kept until its command reached the machine, and the wait ends
+  after 5 minutes. A running agent this browser started as a Helper says "Helper" in its row. An agent another agent started
+  is listed under it as "Started by <agent> · <kind> on <machine>" (no longer "Helper ·", which now names the ready agent, ADR-0096
+  decision 5). When no connected machine with the task's project has any agent installed, the picker says in plain words that Helper needs
+  an agent signed in on a machine and offers **Add an agent** (Settings → Agents, Helper's suggested agents first); nothing is installed
+  or started by it (decision 7). Screens: `docs/ux/screens/helper-picker-{dark,light}.png` and `helper-phone-picker-{dark,light}.png` (from
+  `scripts/e2e-helper.mjs` with `AGORA_SCREENSHOTS`).
+- **The board's own chores** (ADR-0096 decision 6, step 3): filter, sort and group on the board in the window. Not built on main yet:
+  the first version predates the board's Review column and is to be rebuilt on it.
 - **The terminal client** (`agora tui`, ADR-0095 step 2): `b` (also in Ctrl-K) opens the board of the selected agent's project
   whole-screen: Backlog, Doing and Done with their counts, 200 cards per column and the rest counted, titles as plain text on one line,
   cut short (control, escape and direction characters dropped), Doing with the agent that holds the task and its state. Enter or `g` on a

@@ -7,13 +7,23 @@
   This device → Agents (`#/device/agents`) shows, for one machine at a time, the agents it can start as a grid of cards (installed first,
   then not installed, dashed), how each runs (terminal, chat, chat through an adapter) and the settings and options each takes (opening a
   card shows the values), read only: they are chosen when an agent starts, an option that skips permission questions is marked with the
-  red bolt, labelled and never a default, and an offline machine shows what it reported last, marked older. Not built yet: installing from the list (ADR-0087), the "Add an agent" list (ADR-0092), saved defaults per agent.
+  red bolt, labelled and never a default, and an offline machine shows what it reported last, marked older. Not built yet: installing from the list (ADR-0087), saved defaults per agent. The agents a machine cannot find are listed under "Add an
+  agent" (ADR-0092), Helper's suggested ones first and marked "Suggested for Helper" (ADR-0096 decision 7).
 - **Shared with agents** (ADR-0122, owner only): MCP servers every agent gets at its start, on every machine that trusts the device
   that published them. In the web window today: Settings → Shared with agents (`#/device/shared`) lists each server (its program or
   address, every project or one) with what each machine refused, in words; **Add a server** and **Change** open a form (a program
   with its arguments and environment, or an address with its headers) that this device signs; removing one is asked first. An address
   warns that agents may send what they read there; a server that names a secret is kept but not given to agents yet. Not built yet:
   skills, and limiting a server to some agent kinds.
+- **Helper** (ADR-0096, `#/device/helper`): the ready agents this browser knows. The built-in **Helper** (from
+  `manifests/agents/presets/helper.json`) is read only and can be copied; a person adds, edits and removes their own: a name, its agents
+  in order of preference (chosen from the kinds the machines list; installed ones, the chosen ones and Helper's suggestions first, every
+  other kind under "More agents"), where it works (the project folder or a separate workspace), a model and an effort (used only where the
+  agent takes that setting and value), and its first message (at most 2000 characters, sent to agents with a chat view; "never put a
+  password or key here"). One is **Used for Helper**: the palette's **Start Helper** and the task picker's first entry. Kept in this
+  browser only (localStorage, validated on every read, at most 16), like keybindings: per-person sync through the hub waits for #1233.
+  Nothing here can choose an option that skips permission questions. Screens: `docs/ux/screens/helper-settings-{dark,light}.png`,
+  `helper-settings-editor-{dark,light}.png` and `helper-phone-settings-{dark,light}.png`.
 - **Projects:** default base branch, merge policy, approval policy, retention.
 - **Notifications:** per trigger and channel, quiet hours. In the web window today: This device → **Needs you** (a card, a banner or
   nothing extra, and system notifications) and This device → **Sounds** (off by default; a volume, each sound on or off, also while the

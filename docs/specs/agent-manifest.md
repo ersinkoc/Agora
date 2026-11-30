@@ -323,6 +323,29 @@ turns one registry `agent.json` into `registry-<id>.toml` (an L2 `[structured] a
 reason codes (`registry.bad_token`, `registry.skips_permissions`, `registry.forbidden_executable` (a shell or interpreter as the executable), `registry.bad_field`, `registry.no_supported_distribution`, ...). Generated files start with a
 header saying so and are never edited by hand. Nodes never read the registry.
 
+## Ready agent presets (ADR-0096)
+A ready agent ("Helper" in the window) is a preset, not a manifest: it names agent kinds and never a command line, so it needs no core
+code per kind. The bundled one is `manifests/agents/presets/helper.json` (JSON, read by the web window at build time; the node does not
+read it, and its manifest folders take only `*.toml`):
+
+```json
+{ "format": 1, "id": "helper", "kinds": ["wrongstack-acp", "opencode-acp", "claude-code", "codex"],
+  "folder": "project", "settings": {}, "instruction": "..." }
+```
+
+- `kinds`: in order of preference; on a machine the kind last started for this preset there (if still installed) is preselected, else
+  the first one the machine has installed. Names only (`[a-z0-9][a-z0-9_-]*`, never `shell`), at most 8.
+- `folder`: `project` (the project's folder) or `workspace` (a separate workspace where the folder is a git checkout).
+- `settings`: `[[launch.setting]]` ids and values (`model`, `effort`, ...), used only where the chosen kind lists the setting and allows
+  the value; plain tokens only.
+- `instruction`: the agent's first message (at most 2000 characters, control and direction characters removed), sent by the window with
+  the ordinary `AgentPrompt` once the new agent is in the view and between turns. Only a kind with a conversation (ACP or adapter) gets it:
+  the node types a prompt into a terminal agent at once (no wait for its first idle screen), so a terminal kind starts without it.
+- There is no field for launch options: skipping permissions is never part of a preset (decision 4).
+
+A person's own presets have the same fields plus `name`, are kept in the browser (Settings → Helper) and are validated on every read.
+Starting a preset is the ordinary signed start (`AgentLaunch`); no message or capability was added for it.
+
 ## Launch options (ADR-0059)
 
 `[[launch.option]]` (engine 2, so a manifest with one says `min_engine = 2`) declares named choices the start window offers. A start

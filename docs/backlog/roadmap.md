@@ -193,10 +193,13 @@ checkpoint and retention decision.
 
 ## M3. New features (Accepted, not built)
 
-- [ ] **M3.1 The Helper agent** (ADR-0096; needs M0.3)
-  - [ ] the preset format, one bundled preset, start from the palette; tests with `agora-fake-agent`
-  - [ ] the Helper in the dispatch picker; the empty state that opens "Add an agent"
-  - [ ] board chores in the client (sort, group, filter); presets from settings
+- [ ] **M3.1 The Helper agent** (ADR-0096): the web window's part, no schema change (brought from the archived `claude/helper-agent`, 2026-12-01)
+  - [x] the preset format, one bundled preset, start from the palette; tests with `agora-fake-agent` (`scripts/e2e-helper.mjs`)
+  - [x] the Helper in the dispatch picker; the empty state that opens "Add an agent"
+  - [x] presets from settings (kept in the browser until #1233)
+  - [ ] board chores in the client (sort, group, filter): to be rebuilt on the board's Review column (the archived version predates it)
+  - [ ] a first message for terminal agents (**schema** or a node change: hold the prompt until the agent is idle); the terminal client's
+    Helper; the fake sign-in test (T91)
 - [ ] **M3.2 The board's Review column and subtasks** (ADR-0095 steps 4–5, **schema**)
   - [x] shared-board Review with a person accepting a report into Done or returning the task to Backlog (ADR-0125)
   - [x] shared-board subtasks and parent progress ([ADR-0126](../adr/0126-subtasks-on-the-shared-board.md))

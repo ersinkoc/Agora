@@ -80,6 +80,7 @@ Keyboard.
 | `window.safe-mode` (fixed) | Ctrl+Alt+Shift+S, ⌘⌥⇧S |
 | `go.home`, `go.machines`, `go.settings`, `go.keyboard`, `go.audit` | none |
 | `agent.start`, `terminal.new` | none |
+| `helper.start` (start Helper, the default ready agent) | none |
 | `tool.terminal`, `tool.changes`, `tool.files`, `tool.manager` | none |
 | `machines.allow`, `window.lock` | none |
 | `language.system`, `language.en`, `language.tr` | none |

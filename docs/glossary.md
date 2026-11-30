@@ -19,6 +19,7 @@ Use these terms exactly in code, docs, and protocol. The UI uses plain-language 
 | **Agent state** | `working`, `blocked`, `idle`, `done`, `unknown`. `done` = finished and not yet seen. |
 | **Integration level** | How deeply an agent kind is integrated: L0 generic, L1 manifest, L2 ACP, L3 adapter process. |
 | **Manifest** | Declarative TOML describing an agent kind: detection, hooks, resume, MCP injection. |
+| **Ready agent** | A preset (ADR-0096): agent kinds in order, a folder rule, launch settings and a first message; started through the ordinary start. Shown to people as **Helper**. Not to be confused with a helper of ADR-0057 (an agent another agent started, shown as "Started by <agent>"). |
 | **Adapter** | An external process (any language) that speaks the adapter protocol for an agent kind (L3). |
 | **Mesh** | The agent-to-agent coordination layer: messages, channels, task board, file leases, handoff. |
 | **Lease** | A time-limited claim by one agent on a file or path, enforced by the node. |

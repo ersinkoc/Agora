@@ -2,7 +2,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { matchesModelPick, modelPicks } from '../net/fleet';
 import { modelWords } from './ModelChip';
 import { ModelPick } from './ModelPick';
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { sharesName, type AgentTileModel } from '../model';
 import { actsFreelyNow, canStartFor, canTake, cannotTakeKey, giveAsk, giveCandidates, offersGive, useGiveSupport, type GiveResult, type GiveTask } from '../net/give';
@@ -11,8 +11,10 @@ import type { DirectoryInfo, DirectoryListing } from '../net/directory';
 import type { MachineModel, ProjectChoice } from '../net/view';
 import { Icon } from './Icon';
 import { NoAskBadge } from './NoAskBadge';
-import { StartAgent, type KindChoice } from './StartAgent';
-import { StatusPill } from './kit';
+import { StartAgent, readyName, type KindChoice } from './StartAgent';
+import { Callout, StatusPill, Tag } from './kit';
+import { anyAgent, defaultPreset, presetStore, startedAsReady, type ReadyPreset } from '../readyAgent/presets';
+import { instructionWaiting, readyStarted, useInstructionVersion } from '../readyAgent/instruction';
 
 /** What the ordinary start window needs (ADR-0095 step 3, "start a new one"): the same choices, checks and signed command as "Start an
  *  agent", with `launch` answering the new agent's id (on its machine) or the refusal's locale key. Nothing here starts an agent another way. */
@@ -70,11 +72,12 @@ export function GiveRow({ agent, depth, machines, onPick }: { agent: AgentTileMo
       <button type="button" onClick={onPick} className="grid min-h-11 w-full min-w-0 gap-1 rounded-m border border-line bg-surface-1 px-3 py-2 text-start text-ink transition-colors duration-150 hover:border-line-strong hover:bg-surface-2">
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <strong className="min-w-0 break-words text-sm">{plain(agent.name, OWNER_MAX)}</strong>
+          {startedAsReady(agent.id) && <Tag>{t('ready-helper')}</Tag>}
           <StatusPill state={agent.state} />
           <FreeBadge agent={agent} />
         </span>
         <span className="min-w-0 break-words text-xs text-muted">
-          {depth > 0 && agent.parentId ? t('give-row-helper', { kind: plain(agent.kind ?? '', OWNER_MAX), machine: plain(machineName(agent, machines), FULL) }) : t('give-row-detail', { kind: plain(agent.kind ?? '', OWNER_MAX), machine: plain(machineName(agent, machines), FULL) })}
+          {depth > 0 && agent.parentId ? t('give-row-helper', { parent: plain(agent.parentName || agent.parentId.slice(agent.parentId.indexOf('/') + 1), OWNER_MAX), kind: plain(agent.kind ?? '', OWNER_MAX), machine: plain(machineName(agent, machines), FULL) }) : t('give-row-detail', { kind: plain(agent.kind ?? '', OWNER_MAX), machine: plain(machineName(agent, machines), FULL) })}
           {modelWords(agent) ? ` · ${modelWords(agent)?.short}` : ''}
         </span>
       </button>
@@ -147,19 +150,23 @@ export function GiveOutcome({ result, agent, fresh, onClose, onBack, onSettled }
 // current data, so a change while it is open is shown and an agent that stopped or left the project is not sent to.
 // `start`: the ordinary start window, opened for this task; `refusal` is the last thing it refused, shown in the picker when the person
 // comes back. `fresh`: the agent was just started from here (it may not be in the live view yet, and may still be starting).
-type Step = { at: 'pick'; refusal?: string } | { at: 'start'; refusal?: string } | { at: 'confirm'; agentId: string; busy?: boolean; fresh?: boolean }
+// `ready`: the start window opened for the Helper (ADR-0096), with its kinds, settings and folder rule.
+type Step = { at: 'pick'; refusal?: string } | { at: 'start'; refusal?: string; ready?: ReadyPreset } | { at: 'confirm'; agentId: string; busy?: boolean; fresh?: boolean }
   | { at: 'result'; agent: AgentTileModel; result: GiveResult; fresh?: boolean };
 
 // How long the window waits for a started agent to show up before it says so (the binding to that agent stays: it still follows).
 export const APPEAR_WAIT_MS = 60_000;
 
-/** Started, and not in the live view yet. After `APPEAR_WAIT_MS` it says the agent has not appeared yet; Back returns to the picker. */
-function WaitingForAgent({ onBack }: { onBack: () => void }) {
+/** Started, and not in the live view yet. After `APPEAR_WAIT_MS` it says the agent has not appeared yet; Back returns to the picker.
+ *  `helper`: it is in the view, and Helper's first message has not reached it yet (ADR-0096); it says so, and says when the agent waits
+ *  for the person first (a sign-in or a question on its machine), since the message waits for that. */
+function WaitingForAgent({ onBack, helper }: { onBack: () => void; helper?: AgentTileModel }) {
   const [late, setLate] = useState(false);
   useEffect(() => { const id = setTimeout(() => setLate(true), APPEAR_WAIT_MS); return () => clearTimeout(id); }, []);
+  const words = helper ? (helper.state === 'needs-you' ? 'give-helper-needs-you' : 'give-helper-first-message') : late ? 'give-start-late' : 'give-start-waiting';
   return (
     <div className="grid gap-3" data-give-step="waiting">
-      <p role="status" className="m-0 text-sm text-ink">{t(late ? 'give-start-late' : 'give-start-waiting')}</p>
+      <p role="status" className="m-0 text-sm text-ink">{t(words)}</p>
       <div className="flex justify-end"><button type="button" className="kit-btn min-h-11" onClick={onBack}>{t('give-back')}</button></div>
     </div>
   );
@@ -173,6 +180,48 @@ function StartForTaskButton({ main, onClick }: { main: boolean; onClick: () => v
       <Icon name="plus" className="size-4" />{t('give-start-new')}
     </button>
   );
+}
+
+/** ADR-0096: the Helper, the picker's default target: starts the person's ready agent for this task through the ordinary start window. */
+function HelperCard({ preset, onClick }: { preset: ReadyPreset; onClick: () => void }) {
+  return (
+    <button type="button" data-give-helper={preset.id} onClick={onClick}
+      className="grid min-h-11 w-full min-w-0 gap-1 rounded-m border border-line-accent bg-tint-accent px-3 py-2.5 text-start text-ink transition-colors duration-150 hover:border-accent">
+      <span className="flex min-w-0 items-center gap-2"><Icon name="plus" className="size-4 shrink-0 text-accent" /><strong className="min-w-0 break-words text-sm">{t('give-helper-start', { name: readyName(preset) })}</strong></span>
+      <span className="min-w-0 break-words text-xs text-muted">{t('give-helper-line', { name: readyName(preset) })}</span>
+    </button>
+  );
+}
+
+/** ADR-0096 decision 7: no machine of the project has an agent a Helper could be. It says so in plain words and opens "Add an agent";
+ *  nothing is installed or started from here. */
+function HelperNone({ preset, onAdd }: { preset: ReadyPreset; onAdd: () => void }) {
+  return (
+    <div data-give-helper-none="" className="@container">
+      <Callout tone="info" icon="terminal" title={t('ready-none-title', { name: readyName(preset) })}
+        actions={<button type="button" className="kit-btn kit-btn--primary min-h-11" onClick={onAdd}><Icon name="plus" className="size-4" />{t('ready-add-agent')}</button>}>
+        <span className="text-caption text-muted">{t('give-helper-none', { name: readyName(preset) })}</span>
+      </Callout>
+    </div>
+  );
+}
+
+/** Whether any connected machine with a folder of the project has an agent installed: `unknown` until they answer (or when none could). */
+function useAgentsInstalled(starter: StartForTask | undefined, projectId: string, on: boolean): 'unknown' | 'some' | 'none' {
+  const [state, setState] = useState<'unknown' | 'some' | 'none'>('unknown');
+  const nodes = on && starter ? [...new Set(starter.projects.filter((p) => p.projectId === projectId && offersGive(p.node) && starter.machines.some((m) => m.id === p.node && m.online)).map((p) => p.node))].slice(0, 8) : [];
+  const key = nodes.join('\n');
+  useEffect(() => {
+    if (!starter || nodes.length === 0) return;
+    let live = true;
+    void Promise.allSettled(nodes.map((n) => starter.loadKinds(n))).then((all) => {
+      if (!live) return;
+      const answered = all.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+      setState(answered.some(anyAgent) ? 'some' : answered.length === all.length ? 'none' : 'unknown');
+    });
+    return () => { live = false; };
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return state;
 }
 
 /** The dialog for one task: pick an agent of the task's project, confirm, send. */
@@ -222,15 +271,24 @@ export function GiveDialog({ task, give, onClose }: { task: GiveTask; give: Give
   const starter = give.start;
   // Only where an agent started could be given the task: a connected machine with a folder of the project, not heard to lack tasks.
   const startable = !!starter && canStartFor(starter.projects, starter.machines, task.projectId);
+  // ADR-0096: the Helper is the default target; its instruction goes first, so the confirmation waits until it was sent.
+  const presets = useSyncExternalStore(presetStore.subscribe, presetStore.state, presetStore.state);
+  const helper = startable ? defaultPreset(presets) : undefined;
+  const installed = useAgentsInstalled(starter, task.projectId, !!helper);
+  useInstructionVersion();
+  const addAgent = () => { onClose(); window.location.hash = '#/device/agents'; };
   if (step.at === 'start' && starter) {
+    const ready = step.ready;
     const projects = starter.projects.filter((p) => p.projectId === task.projectId && offersGive(p.node));
     return <StartAgent projects={projects} machines={starter.machines.filter((m) => offersGive(m.id))} trust={starter.trust} askApproval={starter.askApproval} loadKinds={starter.loadKinds} inspect={starter.inspect} list={starter.list}
       forTask={{ projectId: task.projectId, project: plain(task.project, FULL), title: plain(task.title, TITLE_MAX) || t('board-task-untitled') }}
-      onStart={async (node, info, kind, separate, acceptIdentityChange, launch) => {
+      ready={ready} onAddAgent={addAgent}
+      onStart={async (node, info, kind, separate, acceptIdentityChange, launch, level) => {
         const gen = taskGen.current;
         const r = await starter.launch(node, info, kind, separate, acceptIdentityChange, launch);
         if (taskGen.current !== gen) return undefined;
-        if ('failure' in r) { setStep({ at: 'start', refusal: r.failure }); return r.failure; }
+        if ('failure' in r) { setStep({ at: 'start', refusal: r.failure, ready }); return r.failure; }
+        if (ready && r.agentId) readyStarted(`${node}/${r.agentId}`, ready, level);
         // An older machine that does not say which agent it started: back to the picker, where the new agent is listed once it shows up.
         setStep(r.agentId ? { at: 'confirm', agentId: `${node}/${r.agentId}`, fresh: true } : { at: 'pick', refusal: 'give-start-unnamed' });
         return undefined;
@@ -264,15 +322,17 @@ export function GiveDialog({ task, give, onClose }: { task: GiveTask; give: Give
           {step.at === 'pick' && <>
             <p id="give-task-title" dir="auto" className="m-0 break-words rounded-s border border-line bg-surface-0 p-2.5 text-sm text-ink">{plain(task.title, TITLE_MAX) || t('board-task-untitled')}</p>
             {step.refusal && <p role="alert" data-give-refusal="" className="m-0 rounded-s border border-danger/60 p-2.5 text-sm text-ink">{t(step.refusal)}</p>}
+            {/* ADR-0096: the Helper first (the default target), or what is missing for one; then the running agents; then any other agent. */}
+            {helper && (installed === 'none' ? <HelperNone preset={helper} onAdd={addAgent} /> : <HelperCard preset={helper} onClick={() => setStep({ at: 'start', ready: helper })} />)}
             {candidates.length === 0 && pick
               ? <><p className="muted m-0 text-sm">{t('fleet-filter-none')}</p><ModelPick value={pick} picks={picks} onChange={setPick} /></>
               : candidates.length === 0
               ? <>
-                <p className="muted m-0 text-sm">{t(startable ? 'give-none-start' : starter ? 'give-none-plain' : 'give-none', { project: plain(task.project, FULL) })}</p>
-                {startable && <StartForTaskButton main onClick={() => setStep({ at: 'start' })} />}
+                {!helper && <p className="muted m-0 text-sm">{t(startable ? 'give-none-start' : starter ? 'give-none-plain' : 'give-none', { project: plain(task.project, FULL) })}</p>}
+                {startable && installed !== 'none' && <StartForTaskButton main={!helper} onClick={() => setStep({ at: 'start' })} />}
               </>
               : <>
-                <p className="muted m-0 text-sm">{t('give-pick-hint', { project: plain(task.project, FULL) })}</p>
+                <p className="muted m-0 text-sm">{t(helper ? 'give-pick-hint-helper' : 'give-pick-hint', { project: plain(task.project, FULL) })}</p>
                 {offerPick && <ModelPick value={pick} picks={picks} onChange={setPick} />}
                 <ul aria-label={t('give-pick-label')} className="m-0 grid list-none gap-2 p-0">
                   {candidates.map(({ agent, depth }) => <GiveRow key={agent.id} agent={agent} depth={depth} machines={give.machines} onPick={() => setStep({ at: 'confirm', agentId: agent.id })} />)}
@@ -281,9 +341,9 @@ export function GiveDialog({ task, give, onClose }: { task: GiveTask; give: Give
               </>}
             <div className="flex justify-end"><Dialog.Close className="kit-btn min-h-11">{t('give-cancel')}</Dialog.Close></div>
           </>}
-          {step.at === 'confirm' && (!chosen && step.fresh
+          {step.at === 'confirm' && ((!chosen || instructionWaiting(step.agentId)) && step.fresh
             // Started, and not in the live view yet: the confirmation follows as soon as it shows up.
-            ? <WaitingForAgent onBack={() => setStep({ at: 'pick' })} />
+            ? <WaitingForAgent onBack={() => setStep({ at: 'pick' })} helper={chosen} />
             : chosen && (step.busy || canTake(chosen, task.projectId, give.online))
             ? <GiveConfirm task={task} agent={chosen} machines={give.machines} busy={step.busy} onSend={() => void send(step.agentId, step.fresh)} onBack={() => setStep({ at: 'pick' })} />
             : <GiveOutcome result={{ ok: false, key: cannotTakeKey(chosen, give.online) }} agent={chosen ?? ({ id: step.agentId, name: '', machine: '' } as AgentTileModel)} onClose={onClose} onBack={() => setStep({ at: 'pick' })} />)}

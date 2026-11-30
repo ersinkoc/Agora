@@ -71,3 +71,27 @@ few tools) or use a sub-agent for it.
 2. The Helper entry in the dispatch picker (after ADR-0095 step 2) and the empty state that opens "Add an agent".
 3. Read-only board chores in the client (sort, group, filter), no agent needed.
 4. Presets from a person's settings (kind names only).
+
+## Build status
+Steps 1 to 4 are built in the web window (branch `claude/helper-agent`), with no schema or protocol change:
+- **Step 1.** The preset format (`docs/specs/agent-manifest.md`, "Ready agent presets") and the bundled preset
+  `manifests/agents/presets/helper.json` (kinds in the open question's order: WrongStack (structured), opencode, Claude Code, Codex;
+  the project folder; no settings; a first message). **Start Helper** in the command palette (`helper.start`) opens the ordinary start
+  window with the preset's kind (the one last started for it on that machine, else its first installed kind; the person can pick another),
+  settings and folder rule; the start is the ordinary signed `AgentLaunch`. Its first message is sent with `AgentPrompt` once the agent is
+  in the view and between turns, to agents with a chat view only. Tested with `agora-fake-agent` (`scripts/e2e-helper.mjs`).
+- **Step 2.** Helper is the first entry of "Give to an agent" (then the running agents, then "Start a new agent for this task"); started
+  from there, its first message goes before the usual confirmation. With no agent installed on any connected machine of the project (and
+  in the start window, on the chosen machine) the window says "Helper needs an agent" and offers **Add an agent** (Settings → Agents, the
+  preset's kinds first); nothing is installed or started by it. Decision 5 in the picker: an agent another agent started reads
+  "Started by <agent>".
+- **Step 3.** Filter, sort and group on the board, in the window: built on the archived branch, left out when it was brought to main
+  (2026-12-01), since the board gained its Review column meanwhile; to be rebuilt on it.
+- **Step 4.** A person's own presets in Settings → Helper (kinds chosen from what the machines list, a folder rule, model and effort, a
+  first message), one of them used for Helper; kept in the browser (per-person sync waits for #1233).
+
+Not built: a first message for an agent that runs in a terminal (the node types `AgentPrompt` into a terminal at once, which could land in
+a startup dialog; it needs the node to hold the prompt until the agent is idle, or a prompt on the signed launch, which is a protocol
+change), the terminal client's Helper, the "stale or blocked" marks (the board's data has no times or dependencies; counts are shown per
+lane and for a filter), the rename of the other "helper" words for child agents (decision 5 is applied in the task picker only), and the
+fake sign-in test of the threat model (T91). Threat-model entries: T89, T90, T91.

@@ -14,7 +14,8 @@ import { KindCards, NO_COLOUR } from './StartKinds';
 import { isBareName, machineFor, missingNote, shortBinary, trustCommand } from './startChoice';
 import { LaunchSettings } from './LaunchSettings';
 import { recall, remember } from './launchMemory';
-import { chosenSettings, noSettings, settingName, usableSettings, type LaunchSettingChoice, type SettingsState } from './launchSettingsModel';
+import { anyAgent, pickKind, rememberKind, rememberedKind, type ReadyPreset } from '../readyAgent/presets';
+import { chooseSetting, chosenSettings, noSettings, settingName, usableSettings, type LaunchSettingChoice, type SettingsState } from './launchSettingsModel';
 import { ASK, chosenIds, confirmedIds, confirmSkip, harmless, initialLaunch, keepAsking, labelOf, pickPermission, skipping, toggleHarmless, usableOptions, type LaunchOptionChoice } from './launchChoice';
 // ADR-0059: `options` are the kind's launch options as the machine lists them (none from an older machine).
 // ADR-0066: `settings` are the kind's launch settings as the machine lists them (none from an older machine).
@@ -70,7 +71,20 @@ export function AppearsAs({ kind }: { kind: string }) {
 
 // "Start an agent" in one window: the machine, the folder (a known one in a click, or any path), then the agent. Choosing the
 // folder shows the folder the node resolved before anything starts (ADR-0052); the rest is a click.
-export function StartAgent({ projects, machines, initialNode, initialKind, forTask, trust, askApproval, loadKinds, inspect, list, onStart, onClose }: {
+/** What a ready agent (ADR-0096, "Helper") is called in the window: the bundled one by the window's own word, a person's by its name. */
+export const readyName = (p: ReadyPreset) => (p.bundled ? t('ready-helper') : p.name);
+
+/** The launch settings a ready preset gives, for the settings this kind lists (others, and values it does not take, are left out). */
+function presetSettings(preset: ReadyPreset, listed: readonly LaunchSettingChoice[]): SettingsState {
+  let state: SettingsState = noSettings;
+  for (const spec of usableSettings(listed)) {
+    const value = preset.settings.find(([id]) => id === spec.id)?.[1];
+    if (value !== undefined) state = chooseSetting(state, spec, value);
+  }
+  return state;
+}
+
+export function StartAgent({ projects, machines, initialNode, initialKind, forTask, ready, onAddAgent, trust, askApproval, loadKinds, inspect, list, onStart, onClose }: {
   projects: readonly ProjectChoice[];
   machines: readonly MachineModel[];
   initialNode?: string;
@@ -80,6 +94,11 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
   // and starts only in a folder of the task's project, since the task can only be given to an agent of its own project. The caller passes
   // the task's project folders as `projects`, so the machine and folder are prefilled exactly as an ordinary start prefills them.
   forTask?: { projectId: string; project: string; title: string };
+  // ADR-0096: the start is a ready agent ("Helper"): its kinds in order (the one last chosen on this machine first), its settings and its
+  // folder rule are preselected; the person can still change each. Nothing else differs from an ordinary start.
+  ready?: ReadyPreset;
+  // Opens Settings → Agents ("Add an agent") when the machine has no agent a Helper could be (ADR-0096 decision 7). Nothing is installed here.
+  onAddAgent?: () => void;
   // This device's id and public key: when a machine does not trust the device yet, the command that fixes it is shown right here.
   trust?: { id: string; key: string };
   // ADR-0061: whether another device of this person that `node` trusts could approve this one, and asking it to.
@@ -89,7 +108,8 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
   // ADR-0053: the sub-folders of a folder on the machine (empty path: its home folder). Missing, or refused by an older machine: the path is typed.
   list?: (node: string, path: string) => Promise<DirectoryListing>;
   // A failure is a Fluent message id, translated when rendered so an open form follows a language change.
-  onStart: (node: string, info: DirectoryInfo, kind: string, separate: boolean, acceptIdentityChange: boolean, launch: { ids: string[]; confirmed: string[]; settings: [string, string][] }) => Promise<string | undefined>;
+  // `level` is the chosen kind's integration level as the machine listed it (3 ACP, 4 adapter: it has a conversation); it is not sent.
+  onStart: (node: string, info: DirectoryInfo, kind: string, separate: boolean, acceptIdentityChange: boolean, launch: { ids: string[]; confirmed: string[]; settings: [string, string][] }, level?: number) => Promise<string | undefined>;
   onClose: () => void;
 }) {
   const online = machines.filter(m => m.online);
@@ -114,7 +134,7 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
     setLaunch(initialLaunch());
     // ADR-0066 decision 3: what was last chosen for this kind on this machine, cleaned against what the machine lists now.
     const listed = kinds !== 'loading' && kinds !== 'failed' ? kinds.find((k) => k.kind === kind)?.settings : undefined;
-    setChosen(kind && listed ? recall(node, kind, listed) : noSettings);
+    setChosen(kind && listed ? (ready && ready.settings.length > 0 ? presetSettings(ready, listed) : recall(node, kind, listed)) : noSettings);
   }, [kind, node, kinds]); // eslint-disable-line react-hooks/exhaustive-deps
   // ADR-0066: a value per setting, or nothing (the agent's own default); a new kind or machine starts over.
   const [chosen, setChosen] = useState<SettingsState>(noSettings);
@@ -149,7 +169,14 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
     let current = true;
     chooseGen.current++; setBusy(false);
     setKinds('loading'); setKind(''); setInfo(undefined); setError(undefined);
-    loadKinds(node).then(all => { if (current) { const k = forTask ? all.filter(x => x.kind !== 'shell') : all; setKinds(k); setKind(k.find(x => x.installed && x.kind === initialKind)?.kind ?? (initialKind ? '' : k.find(x => x.installed && !isRegistryKind(x.kind))?.kind ?? '')); } }, () => { if (current) setKinds('failed'); });
+    loadKinds(node).then(all => {
+      if (!current) return;
+      const k = forTask || ready ? all.filter(x => x.kind !== 'shell') : all;
+      setKinds(k);
+      // A Helper: the kind last chosen for it on this machine, else the first of its kinds the machine has; else nothing is chosen for the person.
+      if (ready) { setKind(pickKind(ready, k, rememberedKind(ready.id, node)) ?? ''); return; }
+      setKind(k.find(x => x.installed && x.kind === initialKind)?.kind ?? (initialKind ? '' : k.find(x => x.installed && !isRegistryKind(x.kind))?.kind ?? ''));
+    }, () => { if (current) setKinds('failed'); });
     return () => { current = false; };
   }, [node, loadKinds]);
   const chooseGen = useRef(0);
@@ -178,7 +205,11 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
     // For a task the project is the task's: no new project identity is made for the folder (it would make it another project).
     try {
       const next = await inspect(node, at, forTask ? false : createIdentity);
-      if (chooseGen.current === gen) setInfo(next);
+      if (chooseGen.current === gen) {
+        setInfo(next);
+        // A Helper whose folder rule is a separate workspace gets one where the folder is a git checkout (the box stays the person's).
+        if (ready?.folder === 'workspace' && next.gitRoot) setSeparate(true);
+      }
     }
     catch (e) {
       if (chooseGen.current === gen) setError(directoryReasonKey(refusalCode(e, 'DirectoryInspect')));
@@ -192,9 +223,9 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
     const gen = chooseGen.current;
     setBusy(true);
     try {
-      const failure = await onStart(node, info, kind, separate, acceptIdentityChange, { ids: chosenIds(launch, offered), confirmed: confirmedIds(launch, offered), settings: sending });
+      const failure = await onStart(node, info, kind, separate, acceptIdentityChange, { ids: chosenIds(launch, offered), confirmed: confirmedIds(launch, offered), settings: sending }, chosenKind.level);
       if (chooseGen.current !== gen) return;
-      if (!failure) remember(node, kind, sending, takes);
+      if (!failure) { remember(node, kind, sending, takes); if (ready) rememberKind(ready.id, node, kind); }
       setError(failure);
     } catch {
       // rejection keeps the dialog interactive
@@ -224,18 +255,26 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
   const kindName = (k: string) => visible(Array.isArray(kinds) ? kinds.find((x) => x.kind === k)?.name ?? k : k);
   const machineLabel = online.find(m => m.id === node)?.name ?? node;
   const risky = launch.permission !== ASK;
+  // ADR-0096 decision 7: a Helper needs one agent installed and signed in on the machine; without one the window says so and offers
+  // "Add an agent" (nothing is installed or started by it).
+  const noAgent = !!ready && Array.isArray(kinds) && !anyAgent(kinds);
+  const noneSuggested = !!ready && Array.isArray(kinds) && !noAgent && !pickKind(ready, kinds);
+  // Its first message goes only to an agent with a conversation (readyAgent/instruction.ts); a terminal agent starts without it.
+  const noFirstMessage = !!ready && !!ready.instruction && !!startable && startable.level !== 3 && startable.level !== 4;
+  const title = ready ? t('ready-start-title', { name: readyName(ready) }) : t('start-title');
 
   return <Dialog.Root open onOpenChange={open => { if (!open && !busy) onClose(); }}>
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
-      <Dialog.Content aria-describedby={undefined} aria-label={t('start-title')}
+      <Dialog.Content aria-describedby={undefined} aria-label={title} data-start-ready={ready ? ready.id : undefined}
         className="fixed left-1/2 top-[8vh] z-50 flex max-h-[84vh] w-[min(36rem,calc(100vw-1.5rem))] -translate-x-1/2 flex-col overflow-hidden rounded-l border border-line bg-surface-raised shadow-pop">
         <div className="flex items-center gap-2.5 px-5 pb-1 pt-4">
           <span aria-hidden className="kit-chip kit-tone-accent"><Icon name="terminal" /></span>
-          <Dialog.Title className="m-0 flex-1 text-title font-semibold tracking-normal text-ink normal-case">{t('start-title')}</Dialog.Title>
+          <Dialog.Title className="m-0 flex-1 text-title font-semibold tracking-normal text-ink normal-case">{title}</Dialog.Title>
           <Dialog.Close className="ide-iconbtn" aria-label={t('start-cancel')} disabled={busy}><Icon name="close" /></Dialog.Close>
         </div>
         {!online.length ? <div className="px-5 py-4"><p className="m-0">{t('start-no-machines')}</p></div> : <div className="grid min-h-0 gap-5 overflow-y-auto px-5 py-4">
+          {ready && <p data-start-ready-intro="" className="m-0 text-body text-muted">{t('ready-start-intro', { name: readyName(ready) })}</p>}
           {forTask && <p data-start-for-task="" dir="auto" className="m-0 break-words rounded-m border border-line-accent bg-tint-accent px-3 py-2.5 text-body text-ink">{t('start-for-task', { title: visible(forTask.title), project: visible(forTask.project) })}</p>}
           <div className="grid gap-2">
             <h2 className={H}>{t('start-machine')}</h2>
@@ -246,6 +285,12 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
             </div>
           </div>
 
+          {ready && noAgent && <div data-ready-none="" className="@container">
+            <Callout tone="info" icon="terminal" title={t('ready-none-title', { name: readyName(ready) })}
+              actions={onAddAgent ? <Button variant="primary" size="sm" onClick={onAddAgent}><Icon name="plus" className="size-3.5" />{t('ready-add-agent')}</Button> : undefined}>
+              <span className="text-caption text-muted">{t('ready-none-body', { name: readyName(ready), machine: machineLabel })}</span>
+            </Callout>
+          </div>}
           <div className="grid gap-2">
             <h2 className={H}>{t('ide-folder-chosen')}</h2>
             {info ? <div className="kit-card kit-card--dense flex items-start gap-3">
@@ -297,6 +342,8 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
               {kinds === 'loading' ? <p className="muted m-0">{t('start-loading')}</p> : kinds === 'failed' ? <p role="alert" className="m-0 text-danger">{t('start-kinds-failed')}</p> : kinds.length === 0 ? <p className="muted m-0">{t('start-no-kinds')}</p> :
                 <KindCards kinds={kinds} value={kind} onChange={setKind} disabled={busy} label={t('start-which')} />}
               {startable && <StartLimitHint tool={kind} machineId={node} />}
+              {ready && noneSuggested && <p role="note" data-ready-other="" className="m-0 text-caption text-muted">{t('ready-none-suggested', { name: readyName(ready) })}</p>}
+              {ready && noFirstMessage && <p role="note" data-ready-terminal="" className="m-0 text-caption text-muted">{t('ready-terminal-note', { name: readyName(ready) })}</p>}
               {Array.isArray(kinds) && initialKind && !kinds.some(k => k.installed && k.kind === initialKind) && <p role="note" className="m-0 text-caption text-muted">{t('start-terminal-missing', { kind: initialKind })}</p>}
               {/* L9: why a kind cannot start, only for the one chosen. ADR-0069: its program by name; the general sentence for a kind from an
                   older machine that does not name it. */}
