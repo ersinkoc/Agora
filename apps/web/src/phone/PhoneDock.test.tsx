@@ -278,3 +278,21 @@ describe('the board, Team chat and Usage on a phone', () => {
     expect(onBack).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('a disk running low on the phone', () => {
+  it('leads the list with the machine, the disk and what is free, as on the desktop\'s Home, and says nothing when every disk has room', () => {
+    const GB = 1024 ** 3;
+    const laptop = { id: 'n1', name: 'laptop', os: 'linux', online: true, agentsRunning: 1, lastSeenMs: 0 };
+    const figures = (free: number) => ({ cpuCount: 4, cpuBusy: 100, memTotal: 8 * GB, memAvailable: 4 * GB, workspaces: 0, atMs: 1,
+      disks: [{ mount: '/home', total: 100 * GB, free, data: true, workspaces: true }] });
+    home([], { machines: [{ ...laptop, machine: figures(2 * GB) }] });
+    const block = host.querySelector('[data-disk-alerts]');
+    expect(block?.textContent).toContain('laptop');
+    expect(block?.textContent).toContain('/home');
+    expect(block?.querySelector('a')?.getAttribute('href')).toBe('#/machines/n1');
+    home([], { machines: [{ ...laptop, machine: figures(50 * GB) }] });
+    expect(host.querySelector('[data-disk-alerts]')).toBeNull();
+    home([], { machines: [{ ...laptop, online: false, machine: figures(2 * GB) }] });
+    expect(host.querySelector('[data-disk-alerts]')).toBeNull();
+  });
+});

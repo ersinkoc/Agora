@@ -60,5 +60,5 @@ Built (2026-11-27): the schema (`NodeResources` 5–10, `DiskUsage`, `NodeSnapsh
 (`crates/agora-node/src/machine.rs`, read every 30 s in the supervise loop, said on a step and at most once a minute, and with every
 other report); the hub keeps the latest figures per node and puts them in the snapshot; the window's machine cards show CPU, memory
 and every disk (low in amber with words, critical in red with words, an offline machine's last figures with when), My machines counts
-the disks running low, and Home's "Needs you" leads with them. Left (follow-ups): the macOS and Windows readers (their sessions), the
-phone's view of them, and ADR-0064's clean-up buttons in the window.
+the disks running low, and Home's "Needs you" leads with them, on the phone too (its machines screen is the same page). Left
+(follow-ups): the macOS and Windows readers (their sessions) and ADR-0064's clean-up buttons in the window.

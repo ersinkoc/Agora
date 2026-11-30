@@ -4,7 +4,8 @@ import { SkipApproval } from '../components/SkipApproval';
 import { approvalName } from '../net/approvalText';
 import { t } from '../i18n';
 import { endedWithError, type AgentTileModel } from '../model';
-import { visible, type ApprovalModel, type MachineModel } from '../net/view';
+import { diskAlerts, visible, type ApprovalModel, type MachineModel } from '../net/view';
+import { DiskAlertsBlock } from '../components/MachineGauges';
 import { demoSource, type TerminalSource } from '../terminal/source';
 import type { ChatSource } from '../net/chat';
 import { dismiss, dismissedIds, subscribeDismissed } from '../net/dismissed';
@@ -303,6 +304,8 @@ export function PhoneHome({ agents, machines, approvals, onResolve, untrusted, n
   const [filter, setFilter] = useState<FleetFilter | undefined>();
   const groups = useMemo(() => byMachine(fleet.filter((a) => matchesFilter(a, filter)), machines).filter((g) => !filter || g.agents.length > 0), [fleet, machines, filter]);
   const empty = emptyKind(link, fleet.length + approvals.length, machines.length);
+  // ADR-0136: disks running low on online machines, above what needs you, as on the desktop's Home.
+  const disks = useMemo(() => diskAlerts(machines), [machines]);
   const { dock, count } = dockOf(needs, pairing?.cards.length ?? 0);
   const stale = link !== 'live';
   const docked = dock?.kind === 'answer' ? dock.approval.id : undefined;
@@ -312,7 +315,7 @@ export function PhoneHome({ agents, machines, approvals, onResolve, untrusted, n
   const distrusted = [...new Set(asks.filter((a) => untrusted?.(a.approval.node)).map((a) => a.machine))];
   // Everything above the cards that can move them: the notice, the link row, the counts' filter, requests to join, the trust callout, and
   // the agents that wait among the cards.
-  const guard = useAskGuard(asks, stale, [notice ?? '', link, filter ?? '', pairing?.cards.length ?? 0, pairing?.recent.length ?? 0, !!pairing?.window?.open, empty, distrusted,
+  const guard = useAskGuard(asks, stale, [notice ?? '', link, filter ?? '', disks.map((d) => `${d.machine}\u0000${d.mount}\u0000${d.level}`), pairing?.cards.length ?? 0, pairing?.recent.length ?? 0, !!pairing?.window?.open, empty, distrusted,
     needs.map((n) => (n.kind === 'agent' ? n.agent.id : n.approval.id))]);
   return (
     <PhoneShell label={t('home-title')}
@@ -332,6 +335,7 @@ export function PhoneHome({ agents, machines, approvals, onResolve, untrusted, n
         <Menu label={t('phone-more')} items={moreItems} className="phone__nav" align="end"><Icon name="more" className="size-5" /><span className="truncate">{t('phone-more')}</span></Menu>
       </>}>
       {notice && <div className="phone-notice"><Callout tone="danger" icon="warn" title={notice} alert /></div>}
+      {disks.length > 0 && <div className="phone-notice"><DiskAlertsBlock alerts={disks} /></div>}
       {/* The state of the link has a row of its own (in the title bar it pushed the buttons off a 390 px screen): one notice, what it means and Retry. */}
       {link !== 'live' && <div role="status" className="phone-link"><span className="min-w-0 flex-1">{t(link === 'offline' ? (empty ? 'link-offline' : 'fleet-offline-stale') : 'link-connecting')}</span>{link === 'offline' && onRetry && <Button size="sm" onClick={onRetry}>{t('link-retry')}</Button>}</div>}
       {!empty && <div className="phone-fleet"><FleetSummary counts={counts} filter={filter} onFilter={setFilter} /></div>}
