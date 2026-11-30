@@ -3,7 +3,7 @@
 // both), the colours of the window's parts, the terminal and code, the text and shape, and the window's chrome; what no theme can change
 // is listed as locked rows with the reason. A change that would make text hard to read is shown and not applied, so the window always
 // stays readable. Text or a control that would be hard to see only in places is listed too, but the change is applied (#1021, #1054).
-import { type ReactNode, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import { ThemePicker } from '../components/ThemePicker';
 import { Icon } from '../components/Icon';
@@ -37,8 +37,10 @@ export function ThemeEditor() {
   const scheme = themeStore.scheme();
   const [problems, setProblems] = useState<string[]>([]);
   const file = useRef<HTMLInputElement>(null);
+  const fileGen = useRef(0);
   const other = useRef<HTMLInputElement>(null);
   const otherGen = useRef(0);
+  useEffect(() => () => { fileGen.current++; otherGen.current++; }, []);
   // A colour file of another app, converted and waiting in the import dialog for Add or Cancel.
   const [imported, setImported] = useState<Converted>();
   const [pack, setPack] = useState<'export' | 'import' | undefined>();
@@ -89,8 +91,11 @@ export function ThemeEditor() {
             e.target.value = '';
             // A file over the cap is refused before it is read at all.
             if (!f) return;
+            const gen = ++fileGen.current;
             if (f.size > MAX_FILE_BYTES) { report({ ok: false, issues: [{ code: 'too-large', max: MAX_FILE_BYTES / 1024 }] }); return; }
-            const text = await f.text();
+            let text: string;
+            try { text = await f.text(); } catch { return; }
+            if (fileGen.current !== gen) return;
             // A pack is not a theme: say where it goes rather than "not a theme file".
             if (isPack(parsed(text))) { setProblems([t('theme-import-is-pack')]); return; }
             report(themeStore.import(text));

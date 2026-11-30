@@ -1,6 +1,6 @@
 // The screen password in the window (ADR-0067): the This device section that sets the password and the idle lock. Locking (Lock, or
 // the idle lock) ends the window's session at the hub; agents keep running on their machines.
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { IDLE_CHOICES, type IdleMinutes } from '../net/idle';
 import { MIN_PASSWORD, type PasswordResult } from '../net/session';
@@ -22,18 +22,23 @@ export function ScreenPasswordSettings({ passwordSet, onSet, idle, onIdle }: {
   const [again, setAgain] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<string | undefined>();
+  const setGen = useRef(0);
+  useEffect(() => { setGen.current++; setBusy(false); setResult(undefined); }, [passwordSet, onSet]);
+  useEffect(() => () => { setGen.current++; }, []);
   const id = useId();
   const submit = () => {
     if (next.length < MIN_PASSWORD) { setResult('password-too-short'); return; }
     if (next !== again) { setResult('password-mismatch'); return; }
+    const gen = ++setGen.current;
     setBusy(true);
     void onSet(next, passwordSet ? current : undefined).then(
       (r) => {
+        if (setGen.current !== gen) return;
         setBusy(false);
         setResult(r.ok ? 'password-saved' : notice(r));
         if (r.ok) { setCurrent(''); setNext(''); setAgain(''); }
       },
-      () => { setBusy(false); },
+      () => { if (setGen.current === gen) setBusy(false); },
     );
   };
   const field = (name: 'current' | 'new' | 'again', label: string, value: string, set: (v: string) => void, auto: string) => (

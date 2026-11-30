@@ -34,13 +34,21 @@ function Inlines({ parts }: { parts: Inline[] }) {
 export function CopyButton({ text, label, className = '' }: { text: string; label?: string; className?: string }) {
   const [done, setDone] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => { if (timer.current !== undefined) clearTimeout(timer.current); }, []);
+  const copyGen = useRef(0);
+  useEffect(() => {
+    copyGen.current++;
+    if (timer.current !== undefined) { clearTimeout(timer.current); timer.current = undefined; }
+    setDone(false);
+  }, [text]);
+  useEffect(() => () => { copyGen.current++; if (timer.current !== undefined) clearTimeout(timer.current); }, []);
   if (typeof navigator === 'undefined' || !navigator.clipboard) return null;
   const name = t(done ? 'chat-copied' : label ?? 'chat-copy');
   return (
     <button type="button" className={`ide-iconbtn size-6 ${className}`} aria-label={name} title={name}
       onClick={() => {
+        const gen = ++copyGen.current;
         void navigator.clipboard.writeText(text).then(() => {
+          if (copyGen.current !== gen) return;
           setDone(true);
           if (timer.current !== undefined) clearTimeout(timer.current);
           timer.current = setTimeout(() => { timer.current = undefined; setDone(false); }, 1500);

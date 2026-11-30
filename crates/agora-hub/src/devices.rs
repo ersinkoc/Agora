@@ -328,25 +328,6 @@ impl<'a> Devices<'a> {
         self.rows(None)
     }
 
-    fn device(&self, id: &str) -> Result<Option<(String, Vec<u8>)>, Error> {
-        let conn = self.store.lock().map_err(store_error)?;
-        conn.query_row(
-            "SELECT user_id, public_key FROM user_devices WHERE device_id = ?1",
-            [id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()
-        .map_err(|e| store_error(e.into()))
-    }
-
-    /// A registered device of `user`, or `device.unknown` (another person's device looks the same as none).
-    fn own(&self, user: &str, id: &str) -> Result<Vec<u8>, Error> {
-        match self.device(id)? {
-            Some((owner, key)) if owner == user => Ok(key),
-            _ => Err(Error::new(ErrorCode::DeviceUnknown).with("device_id", id)),
-        }
-    }
-
     fn own_in(conn: &rusqlite::Connection, user: &str, id: &str) -> Result<Vec<u8>, Error> {
         let row: Option<(String, Vec<u8>)> = conn
             .query_row(
@@ -370,18 +351,31 @@ impl<'a> Devices<'a> {
         now_ms: u64,
     ) -> Result<(), Error> {
         let id = a.device_id.as_str();
-        let key = self.own(user, id)?;
+        let mut conn = self.store.lock().map_err(store_error)?;
+        let tx = crate::store::write_tx(&mut conn).map_err(|e| store_error(e.into()))?;
+        let row: Option<(String, Vec<u8>, i64)> = tx
+            .query_row(
+                "SELECT user_id, public_key, revoked_ms FROM user_devices WHERE device_id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .map_err(|e| store_error(e.into()))?;
+        let key = match row {
+            Some((owner, key, 0)) if owner == user => key,
+            _ => return Err(Error::new(ErrorCode::DeviceUnknown).with("device_id", id)),
+        };
         if a.signed_at_ms.abs_diff(now_ms) > ASK_SKEW_MS
             || !verifies(&key, &ask_message(id, a.signed_at_ms), &a.signature)
         {
             return Err(Error::new(ErrorCode::DeviceSignatureInvalid).with("device_id", id));
         }
-        let conn = self.store.lock().map_err(store_error)?;
-        conn.execute(
-            "UPDATE user_devices SET approval_asked_ms = ?2 WHERE device_id = ?1",
-            params![id, to_i64(now_ms)],
+        tx.execute(
+            "UPDATE user_devices SET approval_asked_ms = ?2 WHERE device_id = ?1 AND user_id = ?3 AND revoked_ms = 0",
+            params![id, to_i64(now_ms), user],
         )
         .map_err(|e| store_error(e.into()))?;
+        tx.commit().map_err(|e| store_error(e.into()))?;
         Ok(())
     }
 

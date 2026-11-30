@@ -837,9 +837,11 @@ pub enum SetKeyError {
 pub fn set_key(store: &SqliteStore, text: &str, now_ms: u64) -> Result<PublicKey, SetKeyError> {
     let parsed = PublicKey::parse(text);
     let result = parsed.map_err(SetKeyError::Key).and_then(|k| {
-        let before = key(store).map_err(|e| SetKeyError::Store(e.to_string()))?;
         let keep = |conn: &mut rusqlite::Connection| -> rusqlite::Result<()> {
             let tx = write_tx(conn)?;
+            let before = setting_in(&tx, KEY_SETTING)?
+                .and_then(|v| String::from_utf8(v).ok())
+                .and_then(|t| PublicKey::parse(&t).ok());
             put(&tx, KEY_SETTING, k.line().as_bytes())?;
             if before.as_ref() != Some(&k) {
                 tx.execute("DELETE FROM plugin_catalog", [])?;

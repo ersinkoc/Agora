@@ -266,11 +266,20 @@ export function FilesView({ files, load, changed, compact = false }: {
     }
   };
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(copyTimer.current), []);
+  const copyGen = useRef(0);
+  useEffect(() => {
+    copyGen.current++;
+    clearTimeout(copyTimer.current);
+    copyTimer.current = undefined;
+    setCopied(false);
+  }, [active, files]);
+  useEffect(() => () => { copyGen.current++; clearTimeout(copyTimer.current); }, []);
   const copy = async () => {
     if (!lines) return;
+    const gen = ++copyGen.current;
     try {
       await navigator.clipboard.writeText(`${lines.join('\n')}\n`);
+      if (copyGen.current !== gen) return;
       setCopied(true);
       clearTimeout(copyTimer.current);
       copyTimer.current = setTimeout(() => { copyTimer.current = undefined; setCopied(false); }, 1500);

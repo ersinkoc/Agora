@@ -42,6 +42,7 @@ export function KindCards({ kinds, value, onChange, disabled, label }: {
     refs.current[n]?.focus();
   };
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (disabled) return;
     const rtl = getComputedStyle(e.currentTarget).direction === 'rtl';
     const step = { ArrowRight: rtl ? -1 : 1, ArrowLeft: rtl ? 1 : -1, ArrowDown: 1, ArrowUp: -1 }[e.key];
     if (step !== undefined) move((at >= 0 ? at : step > 0 ? -1 : 0) + step);

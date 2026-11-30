@@ -9,8 +9,9 @@ export function CopyChip({ text, label }: { text: string; label?: string }) {
   const [state, setState] = useState<'copied' | 'selected'>();
   const code = useRef<HTMLElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
-  useEffect(() => { clearTimeout(timer.current); setState(undefined); }, [text]);
+  const copyGen = useRef(0);
+  useEffect(() => () => { copyGen.current++; clearTimeout(timer.current); }, []);
+  useEffect(() => { copyGen.current++; clearTimeout(timer.current); setState(undefined); }, [text]);
   const select = () => {
     const el = code.current;
     const sel = typeof window !== 'undefined' ? window.getSelection() : null;
@@ -19,13 +20,15 @@ export function CopyChip({ text, label }: { text: string; label?: string }) {
     setState('selected');
   };
   const copy = async () => {
+    const gen = ++copyGen.current;
     try {
       if (!navigator.clipboard?.writeText) throw new Error('no clipboard');
       await navigator.clipboard.writeText(text);
+      if (copyGen.current !== gen) return;
       setState('copied');
       clearTimeout(timer.current);
       timer.current = setTimeout(() => setState(undefined), 2000);
-    } catch { select(); }
+    } catch { if (copyGen.current === gen) select(); }
   };
   return (
     <div className="kit-copy">

@@ -494,6 +494,7 @@ pub struct Undo {
     key: IpAddr,
     prev: Option<Tally>,
     set: Tally,
+    global_counted: bool,
 }
 
 /// How a try stands with the [`Guard`].
@@ -555,13 +556,15 @@ impl Guard {
         let prev = s.by_address.get(&key).copied();
         let tally = s.by_address.entry(key).or_default();
         tally.count(now_ms, ADDRESS_FREE_FAILURES, cap, FORGET_MS);
+        let global_counted = !local && scope == Scope::All;
         let undo = Undo {
             key,
             prev,
             set: *tally,
+            global_counted,
         };
         // A passkey cannot be guessed: its tries never count toward the hub-wide cap (nor can its successes lower it).
-        if !local && scope == Scope::All {
+        if global_counted {
             s.global.count(
                 now_ms,
                 GLOBAL_FREE_FAILURES,
@@ -576,9 +579,15 @@ impl Guard {
     /// sign-in (a metrics token): the address's count and lockout go back to what they were before that try, in neither
     /// direction changed by it. What other tries added meanwhile stays: only this try's own count is removed, and a lockout
     /// is put back only while it is still the one this try set, so a valid token cannot be interleaved with wrong guesses to
-    /// wipe their count, nor lock the address by its own try.
+    /// wipe their count, nor lock the address by its own try. A try that also counted against the hub-wide limit (an
+    /// all-scope try) gives that one back as [`Self::succeeded`] does: one failure off and the lock recounted, not restored
+    /// exactly (today's only caller, the metrics token, is address-only, so this does not run).
     pub fn undo(&self, undo: Undo) {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if undo.global_counted {
+            s.global.failures = s.global.failures.saturating_sub(1);
+            s.global.recount_lock(GLOBAL_FREE_FAILURES, MAX_LOCKOUT_MS);
+        }
         let Some(t) = s.by_address.get_mut(&undo.key) else {
             return;
         };

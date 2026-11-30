@@ -409,9 +409,26 @@ pub fn set_fleet_switch(store: &SqliteStore, on: bool, now_ms: u64) -> Result<()
 /// person in `users` at all, ADR-0049: the hub is the owner's alone), or when the owner turned [`FLEET_SETTING`] on. Any person
 /// added, whatever the role (one this build cannot read included), makes it a team hub. A store that cannot be read refuses.
 pub fn fleet_allowed(store: &SqliteStore) -> bool {
-    match Users::new(store).any() {
-        Ok(false) => true,
-        Ok(true) => fleet_switch(store).unwrap_or(false),
+    use rusqlite::OptionalExtension;
+    let Ok(conn) = store.lock() else {
+        return false;
+    };
+    let Ok(tx) = conn.unchecked_transaction() else {
+        return false;
+    };
+    let any = tx
+        .query_row("SELECT 1 FROM users LIMIT 1", [], |_| Ok(()))
+        .optional();
+    match any {
+        Ok(None) => true,
+        Ok(Some(())) => tx
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                [FLEET_SETTING],
+                |r| r.get::<_, Vec<u8>>(0),
+            )
+            .optional()
+            .is_ok_and(|v| v.as_deref() == Some(b"on".as_slice())),
         Err(_) => false,
     }
 }

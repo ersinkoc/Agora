@@ -30,6 +30,8 @@ function CatalogSection({ ask }: { ask: CatalogAsk }) {
   const [problems, setProblems] = useState<{ id: string; lines: string[] } | undefined>();
   const askRef = useRef(ask);
   askRef.current = ask;
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
   const markBusy = (id: string, on: boolean) => setBusy((prev) => {
     const next = new Set(prev);
     if (on) next.add(id); else next.delete(id);
@@ -54,7 +56,7 @@ function CatalogSection({ ask }: { ask: CatalogAsk }) {
   const read = async (e: CatalogEntry): Promise<{ data: string; theme: ThemeData } | undefined> => {
     const currentAsk = ask;
     const got = await fetchCatalogTheme(currentAsk, e.id);
-    if (askRef.current !== currentAsk) return undefined;
+    if (!mounted.current || askRef.current !== currentAsk) return undefined;
     if (!got.ok) { setPreviews((p) => ({ ...p, [e.id]: { ok: false, lines: [fetchProblem(got.code)] } })); return undefined; }
     const r = deserialise(got.data);
     setPreviews((p) => ({ ...p, [e.id]: r.ok ? { ok: true, theme: r.theme } : { ok: false, lines: [t('theme-catalog-refused'), ...r.issues.map(issueText)] } }));
@@ -66,7 +68,7 @@ function CatalogSection({ ask }: { ask: CatalogAsk }) {
     if (!previews[e.id]) {
       const currentAsk = ask;
       markBusy(e.id, true);
-      try { await read(e); } finally { if (askRef.current === currentAsk) markBusy(e.id, false); }
+      try { await read(e); } finally { if (mounted.current && askRef.current === currentAsk) markBusy(e.id, false); }
     }
   };
   const report = (id: string, r: Saved) => setProblems(r.ok ? undefined : { id, lines: 'full' in r ? [fullText()] : r.issues.map(issueText) });
@@ -78,9 +80,9 @@ function CatalogSection({ ask }: { ask: CatalogAsk }) {
     try {
       got = await read(e);
     } finally {
-      if (askRef.current === currentAsk) markBusy(e.id, false);
+      if (mounted.current && askRef.current === currentAsk) markBusy(e.id, false);
     }
-    if (askRef.current !== currentAsk) return;
+    if (!mounted.current || askRef.current !== currentAsk) return;
     if (!got) { setShown(e.id); return; }
     const origin = { id: e.id, version: e.version };
     report(e.id, into ? themeStore.upgrade(into, got.data, origin) : themeStore.install(got.data, origin));

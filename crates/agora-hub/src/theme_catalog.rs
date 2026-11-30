@@ -741,20 +741,33 @@ pub fn list(store: &SqliteStore) -> Result<v1::ThemeCatalogListResult, StoreErro
 /// `ThemeCatalogGet`: one theme's file. `theme.catalog_off` while the catalog is off, `theme.not_found` for an id it lacks.
 pub fn get(store: &SqliteStore, id: &str) -> Result<v1::ThemeCatalogTheme, Error> {
     let internal = |_| Error::new(ErrorCode::Internal);
-    if !is_on(store).map_err(internal)? {
-        return Err(Error::new(ErrorCode::ThemeCatalogOff));
-    }
     let not_found = || {
         Error::new(ErrorCode::ThemeNotFound).with(
             "id",
             agora_protocol::ParamValue::Str(id.chars().take(MAX_ID).collect()),
         )
     };
+    let conn = store.lock().map_err(internal)?;
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| internal(e.into()))?;
+    let on = tx
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            [SWITCH_SETTING],
+            |r| r.get::<_, Vec<u8>>(0),
+        )
+        .optional()
+        .map_err(|e| internal(e.into()))?
+        .as_deref()
+        == Some(b"on".as_slice());
+    if !on {
+        return Err(Error::new(ErrorCode::ThemeCatalogOff));
+    }
     if !valid_id(id) {
         return Err(not_found());
     }
-    let conn = store.lock().map_err(internal)?;
-    let found = conn
+    let found = tx
         .query_row(
             "SELECT id, name, version, author, licence, sha256, length(CAST(data AS BLOB)), added, popularity, data FROM theme_catalog
              WHERE id = ?1",

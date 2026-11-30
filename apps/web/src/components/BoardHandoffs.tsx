@@ -1,4 +1,4 @@
-import { createContext, useContext, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { handoffSettled, type HandoffDeliveryModel } from '../net/view';
 import { OWNER_MAX, plain } from './boardColumns';
@@ -9,17 +9,21 @@ function Delivery({ delivery }: { delivery: HandoffDeliveryModel }) {
   const acknowledge = useContext(AcknowledgeHandoffContext);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const gen = useRef(0);
+  useEffect(() => { gen.current++; setBusy(false); setFailed(false); }, [delivery.id, acknowledge]);
+  useEffect(() => () => { gen.current++; }, []);
 
   async function clearReservation() {
     if (!acknowledge || busy) return;
+    const cur = ++gen.current;
     setBusy(true);
     setFailed(false);
     try {
       await acknowledge(delivery.id);
     } catch {
-      setFailed(true);
+      if (gen.current === cur) setFailed(true);
     } finally {
-      setBusy(false);
+      if (gen.current === cur) setBusy(false);
     }
   }
 

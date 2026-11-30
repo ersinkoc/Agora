@@ -1653,7 +1653,7 @@ impl App {
         if !in_pane {
             return false;
         }
-        if m.mods & CTRL != 0 && !wheel {
+        if m.mods & CTRL != 0 && !wheel && !(m.kind == MouseKind::Up && self.selecting) {
             if m.kind == MouseKind::Down && m.button == 0 {
                 self.focus = Focus::Terminal;
                 out.push(Action::OpenLink {
@@ -2484,7 +2484,8 @@ fn classic_of(ws: &layout_engine::Workspace) -> Option<(Vec<String>, usize)> {
             let mut unique = agents.clone();
             unique.sort();
             unique.dedup();
-            (unique.len() == agents.len()).then_some((agents, *active))
+            let clamped = (*active).min(agents.len().saturating_sub(1));
+            (unique.len() == agents.len()).then_some((agents, clamped))
         }
         layout_tree::Node::Split { .. } => None,
     }

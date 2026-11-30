@@ -605,10 +605,10 @@ pub fn board_lines(b: &Board, t: Text<'_>) -> Vec<(LineKind, String)> {
 
 /// The first line shown so that line `at` stays in a body of `room` rows, the view moving as little as it can from `top`.
 fn top_for(at: usize, top: usize, room: usize) -> usize {
-    if at < top {
+    if room == 0 || at < top {
         at
-    } else if at >= top + room {
-        at + 1 - room
+    } else if at >= top.saturating_add(room) {
+        at.saturating_sub(room - 1)
     } else {
         top
     }

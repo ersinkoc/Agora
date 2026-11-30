@@ -236,7 +236,7 @@ function PluginGrid({ list, entries, installed }: { list: ReturnType<typeof useP
           </li>
         ))}
       </ul>
-      {shown && <PluginDetails entry={shown} have={installed(shown.id)} onClose={() => setOpen(undefined)} />}
+      {shown && <PluginDetails key={shown.id} entry={shown} have={installed(shown.id)} onClose={() => setOpen(undefined)} />}
     </div>
   );
 }
@@ -259,6 +259,9 @@ function PluginDetails({ entry, have, onClose }: { entry: CatalogPlugin; have: s
   const current = have !== undefined && !upgrade;
   const command = `agora hub plugins ${upgrade ? 'upgrade' : 'install'} ${entry.id}`;
   const [copied, setCopied] = useState(false);
+  const copyGen = useRef(0);
+  useEffect(() => { copyGen.current++; setCopied(false); }, [command]);
+  useEffect(() => () => { copyGen.current++; }, []);
   return (
     <aside className="kit-card grid content-start gap-3 lg:sticky lg:top-4" aria-label={entry.name} data-gallery-details={entry.id}>
       <div className="flex items-center gap-2">
@@ -273,7 +276,10 @@ function PluginDetails({ entry, have, onClose }: { entry: CatalogPlugin; have: s
       {current ? <p className="m-0 text-xs text-muted">{t('catalog-gallery-plugin-added-note')}</p> : <>
         <p className="m-0 text-xs text-muted">{t(upgrade ? 'plugin-catalog-upgrade-how' : 'plugin-catalog-install-how')}</p>
         <code className="break-all rounded-xs bg-surface-2 p-2 font-mono text-caption text-muted select-all" data-catalog-command="">{command}</code>
-        <Button size="sm" className="w-fit" onClick={() => { void navigator.clipboard?.writeText(command).then(() => setCopied(true), () => {}); }}>{t(copied ? 'catalog-gallery-copied' : 'catalog-gallery-copy-command')}</Button>
+        <Button size="sm" className="w-fit" onClick={() => {
+          const gen = ++copyGen.current;
+          void navigator.clipboard?.writeText(command).then(() => { if (copyGen.current === gen) setCopied(true); }, () => {});
+        }}>{t(copied ? 'catalog-gallery-copied' : 'catalog-gallery-copy-command')}</Button>
       </>}
     </aside>
   );

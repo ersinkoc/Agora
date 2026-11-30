@@ -316,6 +316,8 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const [resumeError, setResumeError] = useState<{ id: string; code: string } | undefined>();
   const [resuming, setResuming] = useState<string | undefined>();
   const resumeGen = useRef(0);
+  useEffect(() => { resumeGen.current++; setResuming(undefined); setResumeError(undefined); }, [onResume]);
+  useEffect(() => () => { resumeGen.current++; }, []);
   const resume = onResume ? (a: AgentTileModel, action: ResumeAction) => {
     const gen = ++resumeGen.current;
     setResumeError(undefined);

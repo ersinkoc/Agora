@@ -365,7 +365,7 @@ fn usage_line(a: &AgentSnapshot, t: Text<'_>) -> Option<String> {
         }
     };
     let mut parts = Vec::new();
-    if a.input_tokens + a.output_tokens > 0 {
+    if a.input_tokens.saturating_add(a.output_tokens) > 0 {
         parts.push(t(
             key!("tui-agent-tokens"),
             &[
