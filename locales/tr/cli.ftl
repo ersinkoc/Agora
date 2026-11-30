@@ -54,6 +54,7 @@ cli-usage =
       agora node trust --from-hub [--yes --fingerprint PARMAK_İZİ]... [--include-others] [--replace] [--data DİZİN]
       agora node untrust CİHAZ_ID [--data DİZİN]
       agora node secret set AD | list | remove AD [--data DİZİN]
+      agora node account add KIND LABEL | list | use KIND ID|default | status ID | login ID | remove ID [--data DIR] [--manifests DIR]
       agora history purge [--data DİZİN]
       agora workspaces [--data DİZİN] [--worktrees DİZİN] [--socket YOL]
       agora workspaces clean [--older-than 7d] [--dry-run] [--data DİZİN] [--worktrees DİZİN] [--socket YOL]
@@ -727,6 +728,32 @@ doctor-holder-old = Bu makinedeki sohbet ajanları node yeniden başlayınca ça
    *[other] şu an { $detail } ajan
 }) ve ardından yenisi başlar.
 doctor-credential-malformed =Politikadaki "credentials.{ $detail }" satırı bozuk (virgülle ayrılmış düz adlar, değer yok): { $detail } türüne hiçbir şey geçirilmez.
+cli-account-none = Bu makinede hiç ajan hesabı yok.
+cli-account-line = { $id }  { $kind }  { $label }{ $chosen ->
+        [yes] {"  "}({ $kind } için kullanılıyor)
+       *[other] {""}
+    }
+cli-account-added = { $kind } için { $id } hesabı, bu makinede kendi klasörüyle oluşturuldu. agora node account login { $id } ile giriş yapın, sonra agora node account use { $kind } { $id } ile seçin.
+cli-account-chosen = Bu makinedeki { $kind } ajanları artık { $id } hesabıyla başlar. Çalışmakta olan ajanlar başladıkları gibi kalır.
+cli-account-default = Bu makinedeki { $kind } ajanları artık yine olağan ayarlarıyla başlar. Çalışmakta olan ajanlar başladıkları gibi kalır.
+cli-account-removed = { $id } hesabı ve klasörü silindi. Sağlayıcıdaki oturumu geri alınmadı: bunu sağlayıcıda yapın.
+cli-account-status = { $id } hesabı: { $status ->
+        [ready] giriş yapılmış.
+        [needs_login] giriş yapılmamış. agora node account login { $id } çalıştırın.
+        [unknown] denetlenemedi (denetimi zamanında yanıt vermedi ya da başlamadı).
+       *[unavailable] bu türün onu denetlemenin bir yolu yok.
+    }
+cli-account-remove-needs-node = Bu makinenin düğümü yanıt vermiyor, bu yüzden hesabı hâlâ bir ajanın kullanıp kullanmadığını söyleyemiyor. Düğümü başlatın (agora) ve yeniden deneyin.
+cli-account-kind-running = Bu makinede çalışan ya da devam ettirilmeyi bekleyen bir { $kind } ajanı var ve o hesabı kullanıyor olabilir. Önce { $kind } ajanlarını durdurun ya da kapatın.
+cli-account-invalid = Bu kullanılabilir bir ajan türü ya da etiket değil: tür tek bir sözcüktür (harf, rakam, - _ .), etiket en fazla 64 karakterlik tek bir satırdır.
+cli-account-not-found = Burada böyle bir hesap yok (ya da o tür için değil). agora node account list hesapları gösterir.
+cli-account-too-many = Bu makinede zaten 64 hesap var. Önce birini silin.
+cli-account-in-use = Bu hesap, türünün başladığı hesap. Önce başka birini ya da hiçbirini seçin (agora node account use TÜR default), sonra silin.
+cli-account-failed = Hesaplar burada okunamadı ya da yazılamadı. Düğümün veri klasörünün size ait ve yazılabilir olduğunu denetleyin.
+cli-account-no-isolation = { $kind } bu makinede bir hesabın ayarlarını ayrı tutamıyor (tanımı bir klasör değişkeni belirtmiyor), bu yüzden onun için hesap oluşturulamaz ve kullanılamaz.
+cli-account-missing = { $id } hesabının klasörü yok. Hesabı silin ya da yeni bir tane oluşturun.
+cli-account-no-login = { $kind } tanımında bir giriş komutu yok. Ajanı bu hesapla başlatın ve orada giriş yapın.
+cli-account-login-failed = { $kind } girişi tamamlanmadı. Başka hiçbir şey değişmedi.
 cli-secret-prompt = { $name } değeri (gösterilmez):
 cli-secret-set = { $name } bu makinede saklandı. Değer burada kalır: hub'a asla gönderilmez. Bir ajan türünün onu almasını istiyorsanız düğümün politikasına "credentials.TUR = { $name }" satırını ekleyin ve düğümü yeniden başlatın.
 cli-secret-removed = { $name } silindi.

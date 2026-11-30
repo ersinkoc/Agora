@@ -38,6 +38,13 @@ agent-sandbox_unavailable = Bu makine ajanları kısıtlayacak şekilde ayarlı 
        *[other] {""}
     }
 agent-not_authenticated = { $kind }, { $node_id } makinesinde giriş yapmamış.
+agent-account_unavailable = { $kind }, bu makinede onun için seçilen hesapla başlatılmadı{ $reason ->
+        [no_isolation] : bu tür bir hesabın ayarlarını ayrı tutamıyor, bu yüzden onun için hesap seçilemez.
+        [missing] : o hesabın klasörü yok. agora node account use ile başka bir hesap seçin ya da hiçbirini.
+        [confined] : ajanlar burada kısıtlı çalışıyor ve kısıtlı bir ajan henüz bir hesap kullanamıyor.
+        [unreadable] : bu makinedeki hesap listesi okunamıyor.
+       *[other] .
+    } Onun yerine başka hiçbir şey kullanılmadı.
 agent-blocked = { $agent_id } ajanı girdi bekliyor, bu yüzden mesaj gönderilmedi.
 agent-mode_unsupported = { $kind }, { $mode } modunu desteklemiyor.
 agent-option_forbidden = { $kind }, { $option } seçeneğiyle başlatılmadı: { $policy ->

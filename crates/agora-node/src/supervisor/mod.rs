@@ -642,6 +642,9 @@ pub enum SupervisorError {
     /// ADR-0047 decision 1: the node's policy file exists and could not be read, so it may confine this agent and no agent is started:
     /// `(kind)`, said as `node.policy_denied {rule: policy_unreadable}`.
     PolicyUnreadable(String),
+    /// ADR-0134: the account the owner chose for this kind cannot be used for this launch: `(kind, reason)`. Nothing was started and
+    /// no other account was used.
+    AccountUnavailable(String, &'static str),
     /// The node is at one of its limits; `resource` is `agents` or `terminals`.
     ResourceLimit {
         resource: &'static str,
@@ -662,6 +665,9 @@ impl SupervisorError {
                 .with("node_id", "")
                 .with("rule", *rule)
                 .with("kind", k.as_str()),
+            Self::AccountUnavailable(k, r) => Error::new(ErrorCode::AgentAccountUnavailable)
+                .with("kind", k.as_str())
+                .with("reason", *r),
             Self::PolicyUnreadable(k) => Error::new(ErrorCode::NodePolicyDenied)
                 .with("node_id", "")
                 .with("rule", "policy_unreadable")
@@ -1476,6 +1482,9 @@ pub struct Supervisor {
     sandbox: crate::sandbox::Sandboxes,
     /// ADR-0084: the secrets this node holds and which kind may receive which.
     credentials: crate::credentials::Credentials,
+    /// ADR-0134: the accounts the owner made on this node and the one each kind launches with (`None`: no account store, as in
+    /// most tests: every launch keeps the agent's ordinary configuration).
+    accounts: Option<crate::accounts::AccountStore>,
     adapters: BTreeMap<AgentId, AdapterEntry>,
     /// ADR-0090: the outcome of sends of queued prompts, made on threads of their own (a hung adapter must not stall the tick): `(agent,
     /// tag, sent)`. The next poll reads them.
@@ -1528,6 +1537,7 @@ impl Supervisor {
             run_hook: None,
             sandbox: Default::default(),
             credentials: Default::default(),
+            accounts: None,
             adapters: BTreeMap::new(),
             sent: Arc::default(),
             parents: BTreeMap::new(),

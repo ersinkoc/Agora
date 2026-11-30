@@ -18,6 +18,8 @@ impl Supervisor {
         if self.sandbox.is_unreadable() {
             return Err(SupervisorError::PolicyUnreadable(kind.to_string()));
         }
+        // ADR-0134: the account chosen for the kind, checked again at every launch (a restart after a crash included).
+        let account = self.account_launch(project, kind)?;
         let mut argv = argv.to_vec();
         // ADR-0087 item 3: a program `agora agent install` made is found first, then the user's PATH (the node's own, as before).
         if let Some(first) = argv.first_mut() {
@@ -88,9 +90,22 @@ impl Supervisor {
         // are left out of what the node inherited. Environment only: never an argument, never a file in the worktree.
         let plan = self.credential_plan(kind);
         cfg.env_remove.extend(plan.scrub);
-        for (name, value) in plan.set {
-            cfg.env.retain(|(k, _)| k != &name);
-            cfg.env.push((name, value.expose().to_string()));
+        match &account {
+            None => {
+                for (name, value) in plan.set {
+                    cfg.env.retain(|(k, _)| k != &name);
+                    cfg.env.push((name, value.expose().to_string()));
+                }
+            }
+            // ADR-0134: the account's folder and nothing that could stand in for its login: the kind's own credential names are
+            // left out whatever the store, the policy or the node's environment holds.
+            Some((env, root)) => {
+                let own = self.own_credential_names(kind);
+                cfg.env.retain(|(k, _)| !own.contains(k) && k != env);
+                cfg.env_remove.extend(own);
+                cfg.env_remove.retain(|k| k != env);
+                cfg.env.push((env.clone(), root.display().to_string()));
+            }
         }
         // ADR-0118 decision 2: a kind with hooks reports its own state over the agent's mesh socket, with a token of this run only;
         // ADR-0091 step 4: so does a kind with a status line reporter, for its plan limits.
@@ -903,6 +918,7 @@ impl Supervisor {
             }
             self.check_limits()?;
             self.refuse_registry(&entry.agent.kind)?;
+            self.account_launch(&entry.agent.project.to_string(), &entry.agent.kind)?;
             // An adapter is a plain process: it needs the platform to confine a command (#897).
             let sb = self
                 .sandbox
@@ -959,7 +975,7 @@ impl Supervisor {
                 entry.agent.session.as_deref(),
                 profile,
                 mesh.as_ref(),
-                self.credential_vars(&entry.agent.kind),
+                self.credential_vars(&entry.agent.kind, &entry.agent.project.to_string())?,
                 folder.as_ref(),
                 git_config,
                 runner.as_deref(),
@@ -1020,6 +1036,7 @@ impl Supervisor {
         }
         self.check_limits()?;
         self.refuse_registry(&entry.agent.kind)?;
+        self.account_launch(&entry.agent.project.to_string(), &entry.agent.kind)?;
         let (kind, worktree, session, project) = (
             entry.agent.kind.clone(),
             entry.worktree.clone(),

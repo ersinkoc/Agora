@@ -62,6 +62,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   only raise the default, and no exemption lowers it; a policy file the node cannot read refuses every start (done). An agent the holder kept running from
   before a line raised its level stays as it was launched until its next launch (a running process cannot be confined later); the
   window shows its confinement as launched, not "restart to apply" yet.
+- **Agent accounts, what the node-local step left** (ADR-0134, 2026-11-30): a confined agent with a chosen account is refused
+  (`agent.account_unavailable`, `confined`): its folder sits in the node's protected data folder, so the grant needs a place outside it
+  (and moving existing accounts). Removal refuses while any agent of the account's kind runs or waits to be resumed, since the account a
+  run started with is not recorded; recording it (the ledger) would let removal refuse only for that account. `status` is run on
+  request, not cached.
 - **Durable node handoff writes**: the node writes, syncs and prunes records while it holds the broker mutex. Measured 2026-11-30 on
   blackview (NVMe, load average 4, three runs of 1024 inserts of 30 KiB records): an insert (file and folder synced) takes 6-8 ms at
   p50 and p99 under 10 ms, but its worst was 0.35-1.1 s (a sync stall), during which every mesh call on that node waits; pruning a

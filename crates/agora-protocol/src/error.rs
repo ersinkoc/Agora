@@ -30,6 +30,8 @@ pub enum ErrorCode {
     AgentPublisherRevoked,
     AgentSandboxUnavailable,
     AgentNotAuthenticated,
+    /// ADR-0134: the account the owner chose on the node for this kind cannot be used for this launch.
+    AgentAccountUnavailable,
     AgentBlocked,
     AgentModeUnsupported,
     /// ADR-0059: a launch option the node's policy does not allow, or that cannot be used this way.
@@ -188,6 +190,7 @@ impl ErrorCode {
         ErrorCode::AgentPublisherRevoked,
         ErrorCode::AgentSandboxUnavailable,
         ErrorCode::AgentNotAuthenticated,
+        ErrorCode::AgentAccountUnavailable,
         ErrorCode::AgentBlocked,
         ErrorCode::AgentModeUnsupported,
         ErrorCode::AgentOptionForbidden,
@@ -311,6 +314,7 @@ impl ErrorCode {
             ErrorCode::AgentKindUnknown => "agent.kind_unknown",
             ErrorCode::AgentPublisherRevoked => "agent.publisher_revoked",
             ErrorCode::AgentSandboxUnavailable => "agent.sandbox_unavailable",
+            ErrorCode::AgentAccountUnavailable => "agent.account_unavailable",
             ErrorCode::AgentNotAuthenticated => "agent.not_authenticated",
             ErrorCode::AgentBlocked => "agent.blocked",
             ErrorCode::AgentModeUnsupported => "agent.mode_unsupported",
@@ -449,6 +453,7 @@ impl ErrorCode {
             ErrorCode::AgentPublisherRevoked => &["kind", "publisher"],
             ErrorCode::AgentSandboxUnavailable => &["kind", "level", "reason"],
             ErrorCode::AgentNotAuthenticated => &["kind", "node_id"],
+            ErrorCode::AgentAccountUnavailable => &["kind", "reason"],
             ErrorCode::AgentBlocked => &["agent_id"],
             ErrorCode::AgentModeUnsupported => &["kind", "mode"],
             ErrorCode::AgentOptionForbidden => &["kind", "option", "policy"],

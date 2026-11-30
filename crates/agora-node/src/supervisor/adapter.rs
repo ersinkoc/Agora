@@ -382,11 +382,13 @@ impl Supervisor {
         }) else {
             return;
         };
+        // ADR-0134: an account that cannot be used fails this attempt, which counts and backs off like a crash (never a start with
+        // the agent's ordinary configuration).
         let creds = self
             .adapters
             .get(id)
-            .map(|e| self.credential_vars(&e.agent.kind))
-            .unwrap_or_default();
+            .map(|e| self.credential_vars(&e.agent.kind, &e.agent.project.to_string()))
+            .unwrap_or_else(|| Ok(Vec::new()));
         // #1150: a new folder for this start, as at the first (the one the process that ended used is removed off this thread).
         let runner = self
             .adapters
@@ -420,6 +422,7 @@ impl Supervisor {
         let launched = held.and_then(|held| {
             let (profile, file) = profile?;
             let runner = runner?;
+            let creds = creds?;
             launch_adapter(
                 id,
                 holder.as_ref(),

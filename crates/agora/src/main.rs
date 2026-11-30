@@ -167,6 +167,7 @@ impl HostKeyboard {
     }
 }
 
+mod accountcmd;
 mod adaptercmd;
 mod agentcmd;
 mod certs;
@@ -684,6 +685,7 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         ["node", "trust"] => Box::new(trustcli::node_trust),
         ["node", "untrust"] => Box::new(trustcli::node_untrust),
         ["node", "secret"] => Box::new(secretcmd::secret),
+        ["node", "account"] => Box::new(accountcmd::account),
         ["history", "purge"] => Box::new(history_purge),
         // ADR-0064: the workspaces this machine's node made for its agents.
         ["workspaces"] => Box::new(workspacescmd::list),

@@ -1,5 +1,14 @@
 # Agent accounts on nodes
 
+> **Node-local step built (ADR-0134, 2026-11-30).** `agora node account add KIND LABEL | list | use KIND ID|default | status ID | login ID |
+> remove ID`: opaque ids, a folder per account (`<data>/accounts/<id>/home`, owner-only) that the kind's `[accounts] config_dir_env` points
+> the agent at, the choice per kind made on the node, the kind's credential names left out of a launch with an account, and
+> `agent.account_unavailable` (`no_isolation`, `missing`, `confined`, `unreadable`) instead of any fallback, on every start, restart and
+> resume. `status` runs the kind's `status` program for at most 15 s (no output kept); removal refuses while the account is chosen or an
+> agent of its kind runs or waits to be resumed (or the node cannot be asked); `<data>/accounts/audit.log` records each action by id and
+> kind. Not yet: a confined agent with an account (refused), the choice per launch from a window (a schema step), cached status, and any
+> shipped kind with `config_dir_env` (each needs a person's check on a real release).
+>
 > **Partly built (ADR-0084).** Built: one manifest field, `[accounts] credential_env`; the node's secret store (`agora node secret set|list|remove`, a
 > file per name under `<data>/secrets`, owner-only, on every system; the macOS Keychain is not used); the policy line `credentials.<kind> = NAME, ...`;
 > passing the listed secrets in the environment of agents of that kind only, and scrubbing every kind's declared names from the inherited

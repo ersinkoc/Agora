@@ -54,6 +54,7 @@ cli-usage =
       agora node trust --from-hub [--yes --fingerprint FP]... [--include-others] [--replace] [--data DIR]
       agora node untrust DEVICE_ID [--data DIR]
       agora node secret set NAME | list | remove NAME [--data DIR]
+      agora node account add KIND LABEL | list | use KIND ID|default | status ID | login ID | remove ID [--data DIR] [--manifests DIR]
       agora history purge [--data DIR]
       agora workspaces [--data DIR] [--worktrees DIR] [--socket PATH]
       agora workspaces clean [--older-than 7d] [--dry-run] [--data DIR] [--worktrees DIR] [--socket PATH]
@@ -744,6 +745,32 @@ doctor-credential-none = No credential found for { $detail }: the node has nothi
 doctor-credential-unlisted = A value for { $names } exists on this node, but no "credentials.{ $detail }" line in the policy lets { $detail } receive it, so it is not passed. Other agents never get it either.
 doctor-credential-refused = The policy lists { $names } for { $detail }, which its description does not declare: they are not passed.
 doctor-credential-malformed = The "credentials.{ $detail }" line in the policy is malformed (plain names, separated by commas, no values): nothing is passed to { $detail }.
+cli-account-none = No agent account is made on this machine.
+cli-account-line = { $id }  { $kind }  { $label }{ $chosen ->
+        [yes] {"  "}(used for { $kind })
+       *[other] {""}
+    }
+cli-account-added = Made account { $id } for { $kind }, with a folder of its own on this machine. Sign it in with agora node account login { $id }, then choose it with agora node account use { $kind } { $id }.
+cli-account-chosen = { $kind } agents on this machine now start with account { $id }. Agents already running keep what they started with.
+cli-account-default = { $kind } agents on this machine now start with their ordinary settings again. Agents already running keep what they started with.
+cli-account-removed = Removed account { $id } and its folder. A sign-in it held with the provider is not revoked: do that with the provider.
+cli-account-status = Account { $id }: { $status ->
+        [ready] signed in.
+        [needs_login] not signed in. Run agora node account login { $id }.
+        [unknown] could not be checked (its check did not answer in time or did not start).
+       *[unavailable] this kind has no way to check it.
+    }
+cli-account-remove-needs-node = This machine's node is not answering, so it cannot say whether an agent still uses the account. Start it (agora) and try again.
+cli-account-kind-running = A { $kind } agent is running or waiting to be resumed on this machine and may use that account. Stop or close the { $kind } agents first.
+cli-account-invalid = That is not a usable agent kind or label: a kind is one word (letters, digits, - _ .), a label is one line of at most 64 characters.
+cli-account-not-found = No such account here (or it is not for that kind). agora node account list shows them.
+cli-account-too-many = This machine already has 64 accounts. Remove one first.
+cli-account-in-use = That account is the one its kind starts with. Choose another, or none (agora node account use KIND default), then remove it.
+cli-account-failed = The accounts could not be read or written here. Check that the node's data folder is yours and can be written.
+cli-account-no-isolation = { $kind } cannot keep an account's settings apart on this machine (its description names no folder variable), so no account can be made or used for it.
+cli-account-missing = The folder of account { $id } is gone. Remove the account, or make a new one.
+cli-account-no-login = { $kind } has no sign-in command in its description. Start the agent with this account and sign in there.
+cli-account-login-failed = The sign-in of { $kind } did not finish. Nothing else was changed.
 cli-secret-prompt = Value of { $name } (not shown):
 cli-secret-set = Stored { $name } on this machine. The value stays here: it is never sent to the hub. To let an agent kind receive it, add a line "credentials.KIND = { $name }" to the node's policy and restart the node.
 cli-secret-removed = Removed { $name }.

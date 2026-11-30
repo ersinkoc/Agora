@@ -430,13 +430,24 @@ pub struct QuotaSpec {
 pub const MAX_CREDENTIAL_ENV: usize = 8;
 pub const MAX_CREDENTIAL_NAME: usize = 64;
 
-/// `[accounts]`: other keys (`config_dir_env`, `login`, `status`) are accepted and not read yet.
+/// `[accounts]` (ADR-0084, ADR-0134).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 pub struct Accounts {
     /// ADR-0084: the environment variables the agent reads for its login, the one `agora doctor` suggests first. Only names checked on a
     /// real version of the agent belong here.
     #[serde(default)]
     pub credential_env: Vec<String>,
+    /// ADR-0134: the variable that points the agent at its whole configuration folder (its login among it), so an account the owner
+    /// made on the node can live in a folder of its own. Only a kind whose real releases were checked to keep everything there gets
+    /// it; without it no account can be chosen for the kind.
+    #[serde(default)]
+    pub config_dir_env: Option<String>,
+    /// ADR-0134: the program and arguments that sign the agent in, run by the owner on the node (`agora node account login`).
+    #[serde(default)]
+    pub login: Vec<String>,
+    /// ADR-0134: the program and arguments that say whether it is signed in (exit status 0: yes), run with a time limit.
+    #[serde(default)]
+    pub status: Vec<String>,
 }
 
 /// Names a manifest may not claim as a credential: scrubbing or filling one of them would break every agent (ADR-0084).
@@ -942,6 +953,17 @@ impl Manifest {
                     .all(|n| credential_name_ok(n) && seen.insert(n.to_ascii_uppercase()));
             if !ok {
                 return Err(invalid("accounts.credential_env"));
+            }
+            // ADR-0134: one plain variable name, not reserved and not one of the kind's credential names (which are scrubbed).
+            if a.config_dir_env.as_deref().is_some_and(|n| {
+                !credential_name_ok(n) || a.credential_env.iter().any(|c| c.eq_ignore_ascii_case(n))
+            }) {
+                return Err(invalid("accounts.config_dir_env"));
+            }
+            if (!a.login.is_empty() && !spawnable_argv(&a.login))
+                || (!a.status.is_empty() && !spawnable_argv(&a.status))
+            {
+                return Err(invalid("accounts.login"));
             }
         }
         if self

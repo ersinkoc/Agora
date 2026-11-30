@@ -68,9 +68,12 @@ values = ["low", "medium", "high"]      # optional: the values a start may choos
 default = "medium"                      # optional: what the tool uses when nothing is chosen (display only)
 
 [accounts]
-config_dir_env = "EXAMPLE_HOME"         # lets the node isolate multiple accounts
-login = ["example-agent", "login"]      # run in a terminal streamed to the user
-status = ["example-agent", "whoami"]    # exit 0 = authenticated
+config_dir_env = "EXAMPLE_HOME"         # ADR-0134: the variable pointing the agent at its whole configuration folder; with it the owner
+                                        # can make accounts on the node (`agora node account`), each in its own folder. Only a kind whose
+                                        # real releases were checked to keep everything there; same name rules as credential_env, and
+                                        # never one of its names (refused: `accounts.config_dir_env`)
+login = ["example-agent", "login"]      # ADR-0134: run on the node in the owner's terminal, in the account's folder (`... account login`)
+status = ["example-agent", "whoami"]    # ADR-0134: exit 0 = signed in, other = needs login, no answer within 15 s = unknown
 # ADR-0084 (min_engine 4): the environment variables the agent reads for its login, the one `agora doctor` suggests first. Only
 # names checked on a real version of the agent. Up to 8 names of at most 64 characters: a letter or `_`, then letters, digits or `_`;
 # not a name the system needs (`PATH`, `HOME`, ...) and not `AGORA_*`; no duplicates. A manifest that breaks this is refused.

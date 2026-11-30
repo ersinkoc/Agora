@@ -842,3 +842,125 @@ fn an_agent_started_in_an_idle_terminal_nobody_watches_is_still_found() {
     sup.stop(&id).unwrap();
     let _ = std::fs::remove_dir_all(&e.dir);
 }
+
+/// ADR-0134 (node-local step): two accounts and the ordinary launch see separate configuration, a key in the node's own environment
+/// never takes the place of the chosen account's login, and a chosen account that cannot be used refuses the start instead of
+/// falling back. A plain shell program stands for the agent: it prints the variable the manifest names and the credential name.
+#[test]
+fn a_chosen_account_is_launched_in_its_own_folder_or_not_at_all() {
+    if !sh_on_path() || std::env::consts::OS == "windows" {
+        return;
+    }
+    let e = env("accounts");
+    let store = agora_node::accounts::AccountStore::in_data(&e.dir.join("data"));
+    let work = store.add("fake", "Work").unwrap();
+    let home = store.add("fake", "Home").unwrap();
+    // The node itself was started with a key in its environment.
+    std::env::set_var("RM_FAKE_TOKEN", "node-key");
+    let mut sup = supervisor(RestartPolicy::default());
+    sup.register(
+        Manifest::parse(
+            "kind = \"fake\"\ndisplay_name = \"F\"\nversion = \"1\"\nmin_engine = 4\n[process]\n\
+             launch = [\"sh\", \"-c\", \"echo \\\"cfg=[$RM_FAKE_HOME] key=[$RM_FAKE_TOKEN]\\\"; sleep 30\"]\n\
+             [accounts]\nconfig_dir_env = \"RM_FAKE_HOME\"\ncredential_env = [\"RM_FAKE_TOKEN\"]\n",
+        )
+        .unwrap(),
+    );
+    // The owner's policy lists that key for the kind (ADR-0084): the ordinary launch gets it, a chosen account must not.
+    sup.set_credentials(agora_node::credentials::Credentials::new(
+        agora_node::credentials::SecretStore::in_data(&e.dir.join("data")),
+        [("fake".to_string(), vec!["RM_FAKE_TOKEN".to_string()])].into(),
+    ));
+    sup.set_accounts(store.clone());
+    let screen_of = |sup: &mut Supervisor, name: &str| -> String {
+        let id = sup.start(&request(&e, name), Instant::now()).unwrap();
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            sup.tick(Instant::now());
+            // Joined as they are: the terminal wraps a long line, and the folder's path makes it long.
+            let text = sup.terminal(&id).unwrap().snapshot().lines.concat();
+            if text.contains("cfg=[") || Instant::now() > end {
+                sup.stop(&id).unwrap();
+                return text;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    // No account chosen: the ordinary launch, as before, with the listed key.
+    let plain = screen_of(&mut sup, "plain");
+    assert!(plain.contains("cfg=[] key=[node-key]"), "{plain}");
+    store.choose("fake", Some(&work.id)).unwrap();
+    let w = screen_of(&mut sup, "work");
+    let work_root = store.ready_root(&work.id).unwrap();
+    assert!(w.contains(&format!("cfg=[{}]", work_root.display())), "{w}");
+    assert!(
+        w.contains("key=[]"),
+        "the node's key reached the account: {w}"
+    );
+    store.choose("fake", Some(&home.id)).unwrap();
+    let h = screen_of(&mut sup, "home");
+    assert!(
+        h.contains(&format!(
+            "cfg=[{}]",
+            store.ready_root(&home.id).unwrap().display()
+        )),
+        "{h}"
+    );
+    assert_ne!(work_root, store.ready_root(&home.id).unwrap());
+    // Its folder gone: refused, with a stable reason, and nothing started (no fallback to another account or to none).
+    std::fs::remove_dir_all(store.root(&home.id)).unwrap();
+    let before = sup.list().len();
+    let refused = sup
+        .start(&request(&e, "gone"), Instant::now())
+        .unwrap_err()
+        .to_protocol();
+    assert_eq!(refused.code, ErrorCode::AgentAccountUnavailable);
+    assert_eq!(refused.params.get("reason"), Some(&"missing".into()));
+    assert_eq!(sup.list().len(), before, "nothing was started");
+    std::env::remove_var("RM_FAKE_TOKEN");
+    let _ = std::fs::remove_dir_all(&e.dir);
+}
+
+/// ADR-0134: an account cannot be chosen into a kind that cannot keep it apart (no `config_dir_env`), nor into a confined launch yet.
+#[test]
+fn an_account_needs_a_kind_that_isolates_it_and_an_unconfined_launch() {
+    let e = env("accounts-refused");
+    let store = agora_node::accounts::AccountStore::in_data(&e.dir.join("data"));
+    let a = store.add("fake", "A").unwrap();
+    store.choose("fake", Some(&a.id)).unwrap();
+    let mut sup = supervisor(RestartPolicy::default());
+    sup.register(
+        Manifest::parse(
+            "kind = \"fake\"\ndisplay_name = \"F\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n",
+        )
+        .unwrap(),
+    );
+    sup.set_accounts(store.clone());
+    let refused = sup
+        .start(&request(&e, "x"), Instant::now())
+        .unwrap_err()
+        .to_protocol();
+    assert_eq!(refused.code, ErrorCode::AgentAccountUnavailable);
+    assert_eq!(refused.params.get("reason"), Some(&"no_isolation".into()));
+    sup.register(
+        Manifest::parse(
+            "kind = \"fake\"\ndisplay_name = \"F\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n\
+             [accounts]\nconfig_dir_env = \"RM_FAKE_HOME\"\n",
+        )
+        .unwrap(),
+    );
+    let mut confined = agora_node::sandbox::Sandboxes::default();
+    confined.set_kind("fake", agora_node::sandbox::Level::Worktree);
+    sup.set_sandbox(confined);
+    let refused = sup
+        .start(&request(&e, "y"), Instant::now())
+        .unwrap_err()
+        .to_protocol();
+    // Refused for the account, or (on a machine that cannot confine) for confinement before it: never started without it.
+    assert!(
+        refused.params.get("reason") == Some(&"confined".into())
+            || refused.code == ErrorCode::AgentSandboxUnavailable,
+        "{refused:?}"
+    );
+    let _ = std::fs::remove_dir_all(&e.dir);
+}

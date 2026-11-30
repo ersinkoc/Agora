@@ -103,8 +103,10 @@ impl Supervisor {
         project: &str,
         kind: &str,
     ) -> Result<(), SupervisorError> {
-        // Every start path checks this first, so the owner's registry policy is checked with it.
+        // Every start path checks this first, so the owner's registry policy is checked with it, and the account chosen for the
+        // kind (ADR-0134).
         self.refuse_registry(kind)?;
+        self.account_launch(project, kind)?;
         let structured = self
             .kinds
             .get(kind)
@@ -392,7 +394,7 @@ impl Supervisor {
                         None,
                         profile,
                         mesh.as_ref(),
-                        self.credential_vars(&req.kind),
+                        self.credential_vars(&req.kind, &project.to_string())?,
                         folder,
                         file,
                         runner.as_deref(),
@@ -789,7 +791,7 @@ impl Supervisor {
                     None,
                     profile,
                     mesh.as_ref(),
-                    self.credential_vars(&req.kind),
+                    self.credential_vars(&req.kind, &project)?,
                     None,
                     file,
                     runner.as_deref(),

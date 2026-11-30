@@ -219,7 +219,9 @@ checkpoint and retention decision.
 - [ ] **M3.9 Any machine can be the hub** (ADR-0086, staged)
   - [ ] export and import; the signed hub record (**schema**); manual takeover with partition tests; continuous replication with a drill; automatic takeover (3+ machines)
 - [ ] **M3.10 Agent login and accounts**. [ADR-0134](../adr/0134-agent-accounts-are-configured-on-the-node.md)
-  (Accepted) starts with node-local account management. Selection from the window follows as a separate **schema** step.
+  (Accepted) starts with node-local account management (built 2026-11-30: `agora node account`). Left: the account's folder for a
+  confined agent, `config_dir_env` in shipped manifests after a **human** check per kind, and selection from the window as a separate
+  **schema** step.
 - [x] **M3.11 A structured agent can be allowed always** (ADR-0101, Accepted 2026-11-22; the agent decides how long it keeps the answer)
   - [x] part A, steps 1 to 3 (**schema**, bridge and node, hub): #1007, merged
   - [x] part B, steps 4 to 6 (the window, the terminal client, docs): #1012

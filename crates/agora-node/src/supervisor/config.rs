@@ -744,6 +744,55 @@ impl Supervisor {
         self.credentials = credentials;
     }
 
+    /// ADR-0134: where the owner's accounts are kept (read again at each launch: `agora node account use` changes it while the node
+    /// runs).
+    pub fn set_accounts(&mut self, accounts: crate::accounts::AccountStore) {
+        self.accounts = Some(accounts);
+    }
+
+    /// ADR-0134: the configuration variable and folder an agent of `kind` in `project` launches with, when the owner chose an account
+    /// for the kind; `None` when none was chosen (its ordinary configuration, as before). A chosen account is used or the launch is
+    /// refused, never replaced.
+    pub(super) fn account_launch(
+        &self,
+        project: &str,
+        kind: &str,
+    ) -> Result<Option<(String, std::path::PathBuf)>, SupervisorError> {
+        let Some(store) = &self.accounts else {
+            return Ok(None);
+        };
+        let refused = |reason| SupervisorError::AccountUnavailable(kind.to_string(), reason);
+        let Some(account) = store.chosen(kind).map_err(|_| refused("unreadable"))? else {
+            return Ok(None);
+        };
+        let Some(env) = self
+            .kinds
+            .get(kind)
+            .and_then(|k| k.manifest.accounts.as_ref())
+            .and_then(|a| a.config_dir_env.clone())
+        else {
+            return Err(refused("no_isolation"));
+        };
+        // A confined agent is not given the account's folder yet (it is inside the node's own data): refused, not started without it.
+        if self.sandbox.for_agent(project, kind).level != crate::sandbox::Level::Off {
+            return Err(refused("confined"));
+        }
+        let root = store
+            .ready_root(&account.id)
+            .ok_or_else(|| refused("missing"))?;
+        Ok(Some((env, root)))
+    }
+
+    /// The kind's own credential names (`[accounts] credential_env`): with an account chosen, none of them reaches the agent, from the
+    /// node's store or from what it inherited, so a key cannot take the place of the account's own login.
+    pub(super) fn own_credential_names(&self, kind: &str) -> Vec<String> {
+        self.kinds
+            .get(kind)
+            .and_then(|k| k.manifest.accounts.as_ref())
+            .map(|a| a.credential_env.clone())
+            .unwrap_or_default()
+    }
+
     /// ADR-0084: every kind's `credential_env`, from the manifests registered.
     pub fn declared_credentials(&self) -> BTreeMap<String, Vec<String>> {
         self.kinds
@@ -764,12 +813,22 @@ impl Supervisor {
     }
 
     /// ADR-0084: the variables an adapter of `kind` is given (an adapter starts from a clean environment, so nothing is scrubbed).
-    pub(super) fn credential_vars(&self, kind: &str) -> Vec<(String, String)> {
-        self.credential_plan(kind)
+    pub(super) fn credential_vars(
+        &self,
+        kind: &str,
+        project: &str,
+    ) -> Result<Vec<(String, String)>, SupervisorError> {
+        // ADR-0134: an account chosen for the kind is all it gets; one that cannot be used refuses the start (an adapter starts from
+        // a clean environment, so leaving the variable out would quietly give it its ordinary configuration).
+        if let Some((env, root)) = self.account_launch(project, kind)? {
+            return Ok(vec![(env, root.display().to_string())]);
+        }
+        Ok(self
+            .credential_plan(kind)
             .set
             .into_iter()
             .map(|(n, v)| (n, v.expose().to_string()))
-            .collect()
+            .collect())
     }
 
     /// Installs the hook that gives each launching agent a mesh endpoint.

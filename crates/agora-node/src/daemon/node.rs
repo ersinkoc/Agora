@@ -152,6 +152,8 @@ impl Node {
         workspaces.set_settings(read_policy(&cfg.data_dir.join(POLICY_FILE)).workspaces);
         sup.set_workspaces(Arc::clone(&workspaces));
         // ADR-0084: the secrets this node holds, and which kind may receive which (the node's own policy; the hub cannot set it).
+        // ADR-0134: the accounts the owner made here (`agora node account`), read again at each launch.
+        sup.set_accounts(crate::accounts::AccountStore::in_data(&cfg.data_dir));
         sup.set_credentials(crate::credentials::Credentials::new(
             crate::credentials::SecretStore::in_data(&cfg.data_dir),
             read_policy(&cfg.data_dir.join(POLICY_FILE)).credentials,

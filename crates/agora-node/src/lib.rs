@@ -12,6 +12,7 @@ macro_rules! log_line {
     }};
 }
 
+pub mod accounts;
 pub mod approvals;
 pub mod cert_renew;
 pub mod chat;
