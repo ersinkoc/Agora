@@ -435,6 +435,10 @@ type LaunchSlot = Mutex<Option<Arc<dyn SharedLaunch>>>;
 pub const REPORT_STATE_METHOD: &str = "agora/report_state";
 /// ADR-0118 decision 3: the longest report line.
 pub const MAX_REPORT_LINE: usize = 4096;
+/// ADR-0091 step 4: a tool's status line reporter (`agora agent statusline`) reports the plan windows the tool gave it with this method,
+/// the same way: the first line of a fresh connection, with the run's token, answered and closed. Only numbers: per window its
+/// length in minutes, share used and reset time.
+pub const REPORT_QUOTA_METHOD: &str = "agora/report_quota";
 
 /// Who takes [`REPORT_STATE_METHOD`] (the node's supervisor). `Err` is the stable reason of `agent.report_refused`.
 pub trait StateReports: Send + Sync {
@@ -446,6 +450,40 @@ pub trait StateReports: Send + Sync {
         seq: u64,
         session: Option<&str>,
     ) -> Result<(), &'static str>;
+
+    /// ADR-0091 step 4: the plan windows the agent's status line reporter said ([`REPORT_QUOTA_METHOD`]). `Err` is the stable reason
+    /// of `agent.report_refused`. A taker that does not follow plan limits refuses them as `disabled`.
+    fn quota(
+        &self,
+        _agent: &AgentId,
+        _token: &str,
+        _windows: &[agora_adapters::usage::QuotaRaw],
+    ) -> Result<(), &'static str> {
+        Err("disabled")
+    }
+}
+
+/// The windows of a [`REPORT_QUOTA_METHOD`] line: at most [`agora_adapters::manifest::MAX_STATUS_WINDOWS`], each exactly `minutes` (a
+/// whole number), `percent` (a finite number) and `resets_ms` (a whole number); `None` for anything else, which is refused whole.
+fn quota_windows(p: Option<&Value>) -> Option<Vec<agora_adapters::usage::QuotaRaw>> {
+    let list = p?.get("windows")?.as_array()?;
+    if list.len() > agora_adapters::manifest::MAX_STATUS_WINDOWS {
+        return None;
+    }
+    list.iter()
+        .map(|w| {
+            let o = w.as_object()?;
+            if o.len() != 3 {
+                return None;
+            }
+            Some(agora_adapters::usage::QuotaRaw {
+                minutes: o.get("minutes")?.as_u64()?,
+                percent: o.get("percent")?.as_f64().filter(|f| f.is_finite())?,
+                resets_ms: o.get("resets_ms")?.as_u64()?,
+                line_ms: None,
+            })
+        })
+        .collect()
 }
 
 type ReportSlot = Mutex<Option<Arc<dyn StateReports>>>;
@@ -459,16 +497,22 @@ fn report_reply(
 ) -> Option<Message> {
     // A report line over the limit is refused unread (never parsed): only a look for the method's name decides it is one.
     if text.len() > MAX_REPORT_LINE {
-        return text
-            .contains(REPORT_STATE_METHOD)
-            .then(|| Message::ErrorResponse {
+        let reason = if text.contains(REPORT_QUOTA_METHOD) {
+            "quota"
+        } else {
+            "state"
+        };
+        return (text.contains(REPORT_STATE_METHOD) || text.contains(REPORT_QUOTA_METHOD)).then(
+            || Message::ErrorResponse {
                 id: Value::Null,
                 code: -32001,
-                data: Some(json!({"code": "agent.report_refused", "reason": "state"})),
-            });
+                data: Some(json!({"code": "agent.report_refused", "reason": reason})),
+            },
+        );
     }
     let v: Value = serde_json::from_str(text).ok()?;
-    if v.get("method").and_then(Value::as_str) != Some(REPORT_STATE_METHOD) {
+    let method = v.get("method").and_then(Value::as_str);
+    if method != Some(REPORT_STATE_METHOD) && method != Some(REPORT_QUOTA_METHOD) {
         return None;
     }
     let id = v.get("id").cloned().unwrap_or(Value::Null);
@@ -476,6 +520,11 @@ fn report_reply(
     let str_of = |k: &str| p.and_then(|p| p.get(k)).and_then(Value::as_str);
     let outcome = match reports {
         None => Err("disabled"),
+        // ADR-0091 step 4: numbers only; the tool they belong to is the agent's kind, the taker's to know.
+        Some(r) if method == Some(REPORT_QUOTA_METHOD) => match quota_windows(p) {
+            None => Err("quota"),
+            Some(windows) => r.quota(agent, str_of("token").unwrap_or(""), &windows),
+        },
         Some(r) => match p.and_then(|p| p.get("seq")).and_then(Value::as_u64) {
             None => Err("stale"),
             Some(seq) => r.report(

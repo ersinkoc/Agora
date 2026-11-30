@@ -15,14 +15,15 @@ pub const MIN_GAP: Duration = Duration::from_secs(5);
 /// grow by inventing window lengths, and cannot push `five_hour` or `seven_day` out. A new one past the limit replaces the one
 /// that was offered longest ago.
 const MAX_OTHER_WINDOWS: usize = 30;
-/// Where the numbers came from (the tool's own file).
-const SOURCE: &str = "file";
+/// Where the numbers came from: the tool's own file (`[quota]`), or its status line reporter (ADR-0091 step 4, `[status_line]`).
+pub const SOURCE_FILE: &str = "file";
+pub const SOURCE_STATUS_LINE: &str = "statusline";
 
 struct Entry {
     /// What was sent last: `(used_percent, resets_at_ms)`, and when.
     sent: Option<((u32, u64), Instant)>,
     /// The newest observation that differs from what was sent and waits for its time, with the node's clock when it was read.
-    waiting: Option<(QuotaSample, u64)>,
+    waiting: Option<(QuotaSample, u64, &'static str)>,
     /// The newest time an observation of this window was stamped with: an older one is dropped (a second file of the same tool
     /// that is behind must not undo a newer value).
     newest_ms: u64,
@@ -43,7 +44,13 @@ impl QuotaGate {
         }
     }
 
-    fn event(&self, tool: &str, s: &QuotaSample, observed_ms: u64) -> AgentQuotaObserved {
+    fn event(
+        &self,
+        tool: &str,
+        s: &QuotaSample,
+        observed_ms: u64,
+        source: &'static str,
+    ) -> AgentQuotaObserved {
         // Built field by field from the bounded sample: nothing else of what the tool wrote can reach it.
         AgentQuotaObserved {
             node_id: self.node_id.clone(),
@@ -51,7 +58,7 @@ impl QuotaGate {
             window: s.window.clone(),
             used_percent: s.used_percent,
             resets_at_ms: s.resets_at_ms,
-            source: SOURCE.into(),
+            source: source.into(),
             observed_at_ms: observed_ms,
         }
     }
@@ -66,6 +73,18 @@ impl QuotaGate {
         now_ms: u64,
         tool: &str,
         raw: &QuotaRaw,
+    ) -> Option<AgentQuotaObserved> {
+        self.offer_from(now, now_ms, tool, raw, SOURCE_FILE)
+    }
+
+    /// [`Self::offer`] for numbers from `source` ([`SOURCE_FILE`] or [`SOURCE_STATUS_LINE`]): the same bounds, order and pace.
+    pub fn offer_from(
+        &mut self,
+        now: Instant,
+        now_ms: u64,
+        tool: &str,
+        raw: &QuotaRaw,
+        source: &'static str,
     ) -> Option<AgentQuotaObserved> {
         let sample = raw.bound(now_ms)?;
         let observed_ms = raw.line_ms.map_or(now_ms, |t| t.min(now_ms));
@@ -95,12 +114,12 @@ impl QuotaGate {
             .sent
             .is_none_or(|(_, at)| now.saturating_duration_since(at) >= MIN_GAP);
         if !due {
-            entry.waiting = Some((sample, observed_ms));
+            entry.waiting = Some((sample, observed_ms, source));
             return None;
         }
         entry.sent = Some((numbers, now));
         entry.waiting = None;
-        Some(self.event(tool, &sample, observed_ms))
+        Some(self.event(tool, &sample, observed_ms, source))
     }
 
     /// Makes room for a window not followed yet: only `minutes:<n>` windows are limited, and the one offered longest ago goes.
@@ -128,20 +147,20 @@ impl QuotaGate {
     pub fn due(&mut self, now: Instant) -> Vec<AgentQuotaObserved> {
         let mut ready = Vec::new();
         for ((tool, _), e) in &mut self.windows {
-            let Some((sample, observed_ms)) = e.waiting.clone() else {
+            let Some((sample, observed_ms, source)) = e.waiting.clone() else {
                 continue;
             };
             let sent_at = e.sent.map(|(_, at)| at);
             if sent_at.is_none_or(|at| now.saturating_duration_since(at) >= MIN_GAP) {
                 e.sent = Some(((sample.used_percent, sample.resets_at_ms), now));
                 e.waiting = None;
-                ready.push((tool.clone(), sample, observed_ms));
+                ready.push((tool.clone(), sample, observed_ms, source));
             }
         }
         ready.sort_by(|a, b| (&a.0, &a.1.window).cmp(&(&b.0, &b.1.window)));
         ready
             .iter()
-            .map(|(tool, s, at)| self.event(tool, s, *at))
+            .map(|(tool, s, at, source)| self.event(tool, s, *at, source))
             .collect()
     }
 }
@@ -160,6 +179,32 @@ mod tests {
             resets_ms,
             line_ms: None,
         }
+    }
+
+    /// ADR-0091 step 4: numbers from a status line reporter say so, also when they waited for their time.
+    #[test]
+    fn an_observation_names_where_it_came_from() {
+        let mut g = QuotaGate::new("n1");
+        let t0 = Instant::now();
+        let r = raw(40.0, 300, NOW_MS + 3_600_000);
+        assert_eq!(g.offer(t0, NOW_MS, "codex", &r).unwrap().source, "file");
+        let e = g
+            .offer_from(t0, NOW_MS, "claude-code", &r, SOURCE_STATUS_LINE)
+            .unwrap();
+        assert_eq!(
+            (e.tool.as_str(), e.source.as_str()),
+            ("claude-code", "statusline")
+        );
+        let r2 = raw(41.0, 300, NOW_MS + 3_600_000);
+        assert!(g
+            .offer_from(t0, NOW_MS + 1, "claude-code", &r2, SOURCE_STATUS_LINE)
+            .is_none());
+        let later = g.due(t0 + MIN_GAP);
+        assert_eq!(later.len(), 1);
+        assert_eq!(
+            (later[0].used_percent, later[0].source.as_str()),
+            (41, "statusline")
+        );
     }
 
     #[test]

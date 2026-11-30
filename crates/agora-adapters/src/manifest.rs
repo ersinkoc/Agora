@@ -6,8 +6,8 @@ use serde::Deserialize;
 
 /// Highest manifest `min_engine` this engine can run. 2: `[[launch.option]]` (ADR-0059). 3: `[[launch.setting]]` (ADR-0066). 4: `[accounts] credential_env` (ADR-0084). 5: `[quota]` (ADR-0091).
 /// 6: `[structured] allow_always` (ADR-0101). 7: `[mcp] shared_flag` (ADR-0122). 8: `state = "hold"` rules (ADR-0117).
-/// 9: `[[anchor]]` and the anchored regions `below`, `above`, `between` (ADR-0117 decision 3).
-pub const ENGINE_VERSION: u32 = 9;
+/// 9: `[[anchor]]` and the anchored regions `below`, `above`, `between` (ADR-0117 decision 3). 10: `[status_line]` (ADR-0091 step 4).
+pub const ENGINE_VERSION: u32 = 10;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -562,6 +562,44 @@ pub struct Manifest {
     /// ADR-0122 decision 5: how the kind loads a folder of the owner's shared skills. Older engines ignore it, and a kind without it
     /// gets no shared skill.
     pub skills: Option<SkillsSpec>,
+    /// ADR-0091 step 4: a status line reporter the node gives the tool, through which it reports its plan limits (`min_engine` 10).
+    pub status_line: Option<StatusLineSpec>,
+}
+
+/// Most `[[status_line.window]]` entries, the longest JSON path in one, and the longest window (365 days, in minutes, as `[quota]`).
+pub const MAX_STATUS_WINDOWS: usize = 4;
+pub const MAX_STATUS_PATH: usize = 128;
+pub const MAX_STATUS_MINUTES: u64 = 525_600;
+
+/// `[status_line]` (ADR-0091 step 4, decision 3): the node starts the tool with a settings file it writes that sets the tool's status
+/// line command to `agora agent statusline`, which reads the windows below from the JSON the tool gives a status line on standard
+/// input and sends only their three numbers to the node, then runs the person's own status line command, if they have one.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatusLineSpec {
+    /// The writer of the settings file ([`HOOK_FORMATS`]); the same file holds the hooks when the kind has `[hooks]` too.
+    pub format: String,
+    /// Added to the launch command; holds `{settings_file}`. When the kind has `[hooks]` too, it must say the same as `[hooks] flag`
+    /// (with `{hooks_file}`), since one file holds both.
+    pub flag: Vec<String>,
+    /// Where the person's own settings are, to find the status line command they set: the folder named by this environment variable,
+    /// else `config_dir` (`~/` is the home folder), and in it the file `user_settings`. Only this user-level file is read, never a
+    /// project's: a project's settings are the repository's, and running a command from them would go around the tool's own trust check.
+    pub config_dir_env: Option<String>,
+    pub config_dir: Option<String>,
+    pub user_settings: Option<String>,
+    #[serde(default)]
+    pub window: Vec<StatusWindow>,
+}
+
+/// One plan window in the status line's input: the paths of its share used (0 to 100) and its reset time (Unix seconds, or
+/// milliseconds from 100 000 000 000), and its length in minutes, which names it (300 `five_hour`, 10080 `seven_day`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatusWindow {
+    pub percent: String,
+    pub resets: String,
+    pub minutes: u64,
 }
 
 /// ADR-0118 decision 8: the writers of a hooks file, one per configuration shape.
@@ -1055,6 +1093,7 @@ impl Manifest {
         self.validate_launch()?;
         self.validate_anchors()?;
         self.validate_hooks()?;
+        self.validate_status_line()?;
         for (name, list) in [
             ("rules", &self.rules),
             ("ready", &self.ready),
@@ -1197,6 +1236,89 @@ impl Manifest {
             if !word(&e.name, b"") || e.matcher.as_deref().is_some_and(|m| !text(m)) {
                 return Err(at(&format!("event[{i}]")));
             }
+        }
+        Ok(())
+    }
+
+    /// ADR-0091 step 4: engine 10, a known format, a flag that holds `{settings_file}` (the same as `[hooks] flag` when both are there),
+    /// 1 to [`MAX_STATUS_WINDOWS`] windows whose paths are dotted words of `A-Za-z0-9_` (they go into a shell command, quoted, and stay
+    /// plain words on any shell) and whose length is 1 to [`MAX_STATUS_MINUTES`] minutes; the settings place, when given, as an
+    /// environment variable name of `A-Z0-9_`, a folder `~/...` or absolute, and a file name, none climbing out with `..`.
+    fn validate_status_line(&self) -> Result<(), ManifestError> {
+        let Some(s) = &self.status_line else {
+            return Ok(());
+        };
+        let at = |f: &str| invalid(format!("status_line.{f}"));
+        if self.min_engine < 10 {
+            return Err(at("min_engine"));
+        }
+        if !HOOK_FORMATS.contains(&s.format.as_str()) {
+            return Err(at("format"));
+        }
+        if !s.flag.iter().any(|a| a.contains("{settings_file}"))
+            || s.flag.iter().any(|a| a.contains('\0'))
+        {
+            return Err(at("flag"));
+        }
+        if let Some(h) = &self.hooks {
+            let as_hooks: Vec<String> = s
+                .flag
+                .iter()
+                .map(|a| a.replace("{settings_file}", "{hooks_file}"))
+                .collect();
+            if h.format != s.format || h.flag != as_hooks {
+                return Err(at("flag"));
+            }
+        }
+        let path_ok = |p: &str| {
+            !p.is_empty()
+                && p.len() <= MAX_STATUS_PATH
+                && p.split('.').all(|k| {
+                    !k.is_empty() && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                })
+        };
+        if s.window.is_empty()
+            || s.window.len() > MAX_STATUS_WINDOWS
+            || !s.window.iter().all(|w| {
+                path_ok(&w.percent)
+                    && path_ok(&w.resets)
+                    && (1..=MAX_STATUS_MINUTES).contains(&w.minutes)
+            })
+        {
+            return Err(at("window"));
+        }
+        let env_ok = |e: &str| {
+            !e.is_empty()
+                && e.len() <= 64
+                && e.bytes()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+        };
+        let no_climb = |p: &str| {
+            !p.contains('\0') && !p.split(['/', '\\']).any(|c| c == "..") && p.len() <= 256
+        };
+        let dir_ok =
+            |d: &str| (d.starts_with("~/") || std::path::Path::new(d).is_absolute()) && no_climb(d);
+        let file_ok = |f: &str| {
+            !f.is_empty()
+                && f != "."
+                && f != ".."
+                && f.len() <= 64
+                && f.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        };
+        let place = (&s.config_dir_env, &s.config_dir, &s.user_settings);
+        let place_ok = match place {
+            (None, None, None) => true,
+            (env, dir, Some(file)) => {
+                (env.is_some() || dir.is_some())
+                    && env.as_deref().is_none_or(env_ok)
+                    && dir.as_deref().is_none_or(dir_ok)
+                    && file_ok(file)
+            }
+            _ => false,
+        };
+        if !place_ok {
+            return Err(at("user_settings"));
         }
         Ok(())
     }
@@ -2536,6 +2658,147 @@ mod usage_tests {
             .map(|i| format!("\"m{i}\" = \"p/m{i}\"\n"))
             .collect();
         assert!(Manifest::parse(&format!("{}[usage.model_map]\n{enough}", with(GOOD))).is_ok());
+    }
+
+    /// ADR-0091 step 4: `[status_line]` needs engine 10, a known format, a flag with `{settings_file}` (the same as `[hooks] flag`
+    /// when both are there), 1 to 4 windows of plain dotted paths and a sane length, and a user-level settings place that does not climb.
+    #[test]
+    fn a_status_line_reporter_is_validated() {
+        const W: &str = "[[status_line.window]]\npercent = \"rate_limits.five_hour.used_percentage\"\nresets = \"rate_limits.five_hour.resets_at\"\nminutes = 300\n";
+        const S: &str = "[status_line]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{settings_file}\"]\nconfig_dir_env = \"CLAUDE_CONFIG_DIR\"\nconfig_dir = \"~/.claude\"\nuser_settings = \"settings.json\"\n";
+        let m = |engine: u32, body: &str| {
+            format!("kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = {engine}\n[process]\nlaunch = [\"k\"]\n{body}")
+        };
+        let ok = Manifest::parse(&m(10, &format!("{S}{W}"))).unwrap();
+        let s = ok.status_line.unwrap();
+        assert_eq!((s.window.len(), s.window[0].minutes), (1, 300));
+        // Hooks beside it with the same flag (one file holds both).
+        let hooks = "[hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{hooks_file}\"]\n";
+        assert!(Manifest::parse(&m(10, &format!("{hooks}{S}{W}"))).is_ok());
+        let field = |r: Result<Manifest, ManifestError>| match r {
+            Err(ManifestError::Invalid { field }) => field,
+            other => panic!("{other:?}"),
+        };
+        for (text, want, why) in [
+            (
+                m(9, &format!("{S}{W}")),
+                "status_line.min_engine",
+                "engine below 10",
+            ),
+            (
+                m(
+                    10,
+                    &format!("{}{W}", S.replace("claude_settings_json", "other")),
+                ),
+                "status_line.format",
+                "format",
+            ),
+            (
+                m(
+                    10,
+                    &format!("{}{W}", S.replace("{settings_file}", "{file}")),
+                ),
+                "status_line.flag",
+                "flag",
+            ),
+            (
+                m(
+                    10,
+                    &format!("{}{S}{W}", hooks.replace("--settings", "--hooks")),
+                ),
+                "status_line.flag",
+                "not the hooks' flag",
+            ),
+            (m(10, S), "status_line.window", "no window"),
+            (
+                m(10, &format!("{S}{}", W.repeat(5))),
+                "status_line.window",
+                "five windows",
+            ),
+            (
+                m(
+                    10,
+                    &format!("{S}{}", W.replace("used_percentage", "used percentage")),
+                ),
+                "status_line.window",
+                "a space",
+            ),
+            (
+                m(
+                    10,
+                    &format!("{S}{}", W.replace("five_hour.used", "five_hour..used")),
+                ),
+                "status_line.window",
+                "empty key",
+            ),
+            (
+                m(
+                    10,
+                    &format!(
+                        "{S}{}",
+                        W.replace("$", "")
+                            .replace("rate_limits.five_hour.resets_at", "$(id)")
+                    ),
+                ),
+                "status_line.window",
+                "shell",
+            ),
+            (
+                m(10, &format!("{S}{}", W.replace("300", "0"))),
+                "status_line.window",
+                "zero minutes",
+            ),
+            (
+                m(10, &format!("{S}{}", W.replace("300", "600000"))),
+                "status_line.window",
+                "over a year",
+            ),
+            (
+                m(10, &format!("{}{W}", S.replace("~/.claude", "~/../etc"))),
+                "status_line.user_settings",
+                "climbs",
+            ),
+            (
+                m(10, &format!("{}{W}", S.replace("~/.claude", "rel/dir"))),
+                "status_line.user_settings",
+                "relative",
+            ),
+            (
+                m(
+                    10,
+                    &format!("{}{W}", S.replace("settings.json", "../settings.json")),
+                ),
+                "status_line.user_settings",
+                "file climbs",
+            ),
+            (
+                m(
+                    10,
+                    &format!("{}{W}", S.replace("CLAUDE_CONFIG_DIR", "claude dir")),
+                ),
+                "status_line.user_settings",
+                "variable",
+            ),
+            (
+                m(
+                    10,
+                    &format!(
+                        "{}{W}",
+                        S.replace("user_settings = \"settings.json\"\n", "")
+                    ),
+                ),
+                "status_line.user_settings",
+                "no file",
+            ),
+        ] {
+            assert_eq!(field(Manifest::parse(&text)), want, "{why}");
+        }
+        // No settings place at all is fine: nothing is chained.
+        let bare = S
+            .replace("config_dir_env = \"CLAUDE_CONFIG_DIR\"\n", "")
+            .replace("config_dir = \"~/.claude\"\n", "")
+            .replace("user_settings = \"settings.json\"\n", "");
+        assert!(Manifest::parse(&m(10, &format!("{bare}{W}"))).is_ok());
     }
 
     /// ADR-0091: `[quota]` is for a kind with `[usage.file]`, needs `min_engine` 5, and its paths are checked.

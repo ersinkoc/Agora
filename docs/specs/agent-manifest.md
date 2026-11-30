@@ -45,7 +45,7 @@ kind = "example-agent"          # stable id, lowercase, used in protocol and UI
 display_name = "Example Agent"  # brand name, not translated
 provider = "example-provider"   # ADR-0123: who serves its models, [a-z0-9-] at most 32; omit when it can use many
 version = "2026.11.06.1"        # manifest version
-min_engine = 2                  # 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
+min_engine = 2                  # 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
 
 [process]
 names = ["example-agent", "exa"]        # foreground process names (ADR-0094): a plain terminal running one runs this kind
@@ -353,6 +353,26 @@ the observation is dropped) and sends `AgentQuotaObserved` when the numbers chan
 else on the line is read for this: credits, balances, plan names and account ids stay in the file. Only the agent's own file counts (the
 rule for tokens). A copy of the `codex` manifest in the node's manifests folder replaces the built-in one (see "Where agent kinds come from"), so a copy
 made before `[quota]` existed gives no plan limits; the node prints one line at start for each folder file that replaces a built-in kind. Shipped for `codex` (`rate_limits.primary` and `.secondary`; the secondary may be missing).
+
+## Plan limits from a status line (`[status_line]`, ADR-0091 step 4)
+`[status_line]` (`min_engine = 10`) is for a tool that gives its status line command the plan windows on standard input (Claude Code's
+`rate_limits`). The node writes a settings file for each launch (`<data>/hooks/<agent>.json`, owner-only; the same file as `[hooks]`
+when the kind has both, which then must name the same `flag`) whose only keys are `statusLine` (and `hooks`), and adds `flag` with
+`{settings_file}` to the launch. The status line command is `agora agent statusline --window MINUTES:PERCENT:RESETS ... [--chain COMMAND]`:
+it reads the input (at most 1 MiB), sends only each window's share used and reset time to the agent's socket (`agora/report_quota`,
+`docs/specs/mesh-tools.md`) and runs the person's own status line command with the same input, giving back what it prints and its exit
+code; with none it prints nothing. Fields:
+- `format` (`claude_settings_json`) and `flag` (holds `{settings_file}`).
+- `[[status_line.window]]` (1 to 4): `percent` and `resets` dotted paths of `A-Za-z0-9_` words (at most 128 characters; they go into a
+  shell command), and `minutes`, the window's length (1 to 525 600), which names it as for `[quota]`. `resets` is read as for `[quota]`.
+- `config_dir_env`, `config_dir`, `user_settings`: where the person's own settings are, to chain their status line: the folder in that
+  environment variable (as the node sees it), else `config_dir` (`~/...` or absolute), and in it the file `user_settings` (a plain name).
+  Only that user-level file is read, at each launch: a project's settings are the repository's, and running a command from them would go
+  around the tool's own trust check, so a project-level status line is replaced, not chained, while the reporter runs. Only a `type =
+  "command"` line is chained; its `padding` and `refreshInterval` are kept.
+Same terms as `[hooks]`: no file without a mesh endpoint, with `agents.self_report = off`, on Windows (POSIX quoting), or for a confined
+agent where the system cannot grant one file (it is then given read only, with the node's program). Not in the shipped `claude-code`
+manifest until it is checked on a real version (ADR-0091 step 4).
 
 ## Usage files (ADR-0042)
 The node follows the files of a running terminal agent whose kind has `[usage.file]`: a file belongs to the agent when it was touched after

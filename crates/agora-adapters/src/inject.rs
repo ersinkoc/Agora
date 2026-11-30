@@ -164,11 +164,122 @@ pub fn hooks_args(
     spec.flag.iter().map(|a| expand(a, &vars)).collect()
 }
 
+/// A word quoted for a POSIX shell.
+fn sh_quote(w: &str) -> String {
+    format!("'{}'", w.replace('\'', "'\\''"))
+}
+
+/// ADR-0091 step 4: the arguments that give a tool its settings file (`[status_line] flag` with `{settings_file}`).
+pub fn status_line_args(
+    spec: &crate::manifest::StatusLineSpec,
+    file: &Path,
+) -> Result<Vec<String>, InjectError> {
+    let vars = [("settings_file", file.to_string_lossy().into_owned())];
+    spec.flag.iter().map(|a| expand(a, &vars)).collect()
+}
+
 /// ADR-0118 decision 9: the hooks file of `format = "claude_settings_json"`: for each `[[hooks.event]]`, a command hook (5 s) that runs
 /// `<agora> agent report --state STATE --event NAME [--session-from PATH]`, every word quoted for a POSIX shell. The command prints
 /// nothing and always exits 0, so a hook can never block or allow a tool. Events of one name are kept in the manifest's order.
 pub fn claude_settings_json(spec: &crate::manifest::HooksSpec, agora: &Path) -> String {
-    let quote = |w: &str| format!("'{}'", w.replace('\'', "'\\''"));
+    claude_settings(Some(spec), None, agora)
+}
+
+/// The longest status line command of the person's own that is chained (bytes).
+pub const MAX_OWN_STATUS_COMMAND: usize = 8192;
+
+/// ADR-0091 step 4: the status line the person set in their own user-level settings, which the reporter runs after it reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnStatusLine {
+    pub command: String,
+    pub padding: Option<u64>,
+    pub refresh_interval: Option<u64>,
+}
+
+/// The person's own status line in the text of their settings file: `statusLine` of `type` `command` with a command of at most
+/// [`MAX_OWN_STATUS_COMMAND`] bytes and no NUL; its `padding` and `refreshInterval` only when they are whole numbers. Anything else
+/// (no such key, another type, a file that is not JSON) is `None`: the reporter then shows nothing of its own.
+pub fn own_status_line(settings: &str) -> Option<OwnStatusLine> {
+    let v: serde_json::Value = serde_json::from_str(settings).ok()?;
+    let line = v.get("statusLine")?;
+    if line.get("type").and_then(|t| t.as_str()) != Some("command") {
+        return None;
+    }
+    let command = line.get("command")?.as_str()?;
+    if command.trim().is_empty() || command.len() > MAX_OWN_STATUS_COMMAND || command.contains('\0')
+    {
+        return None;
+    }
+    // A line that already runs the reporter (copied from a settings file the node wrote) is not chained to itself.
+    if command.contains("agent statusline") {
+        return None;
+    }
+    let small = |k: &str| line.get(k).and_then(|n| n.as_u64()).filter(|n| *n <= 3600);
+    Some(OwnStatusLine {
+        command: command.to_string(),
+        padding: small("padding"),
+        refresh_interval: small("refreshInterval"),
+    })
+}
+
+/// ADR-0091 step 4: the status line command: `<agora> agent statusline --window MINUTES:PERCENT:RESETS ... [--chain COMMAND]`, every
+/// word quoted for a POSIX shell. The paths are the manifest's checked dotted words; the chained command is the person's own, run by
+/// the reporter as the tool would have run it.
+pub fn status_line_command(
+    spec: &crate::manifest::StatusLineSpec,
+    agora: &Path,
+    own: Option<&OwnStatusLine>,
+) -> String {
+    let mut words = vec![
+        sh_quote(&agora.to_string_lossy()),
+        "agent".into(),
+        "statusline".into(),
+    ];
+    for w in &spec.window {
+        words.push("--window".into());
+        words.push(sh_quote(&format!(
+            "{}:{}:{}",
+            w.minutes, w.percent, w.resets
+        )));
+    }
+    if let Some(own) = own {
+        words.push("--chain".into());
+        words.push(sh_quote(&own.command));
+    }
+    words.join(" ")
+}
+
+/// The settings file of `format = "claude_settings_json"`: `hooks` (ADR-0118) and `statusLine` (ADR-0091 step 4), each when given, and
+/// nothing else, so the file can change no permission, environment or other setting of the tool.
+pub fn claude_settings(
+    hooks: Option<&crate::manifest::HooksSpec>,
+    status: Option<(&crate::manifest::StatusLineSpec, Option<&OwnStatusLine>)>,
+    agora: &Path,
+) -> String {
+    let mut top = serde_json::Map::new();
+    if let Some(spec) = hooks {
+        top.insert("hooks".into(), hooks_value(spec, agora));
+    }
+    if let Some((spec, own)) = status {
+        let mut line = serde_json::Map::new();
+        line.insert("type".into(), json!("command"));
+        line.insert(
+            "command".into(),
+            json!(status_line_command(spec, agora, own)),
+        );
+        if let Some(p) = own.and_then(|o| o.padding) {
+            line.insert("padding".into(), json!(p));
+        }
+        if let Some(r) = own.and_then(|o| o.refresh_interval) {
+            line.insert("refreshInterval".into(), json!(r));
+        }
+        top.insert("statusLine".into(), serde_json::Value::Object(line));
+    }
+    serde_json::to_string_pretty(&serde_json::Value::Object(top)).unwrap_or_default()
+}
+
+fn hooks_value(spec: &crate::manifest::HooksSpec, agora: &Path) -> serde_json::Value {
+    let quote = |w: &str| sh_quote(w);
     let mut events: Vec<(String, Vec<serde_json::Value>)> = Vec::new();
     for e in &spec.event {
         let state = match e.state {
@@ -204,7 +315,7 @@ pub fn claude_settings_json(spec: &crate::manifest::HooksSpec, agora: &Path) -> 
         .into_iter()
         .map(|(n, list)| (n, serde_json::Value::Array(list)))
         .collect();
-    serde_json::to_string_pretty(&json!({ "hooks": hooks })).unwrap_or_default()
+    serde_json::Value::Object(hooks)
 }
 
 /// `s` as a TOML basic string, quotes included.

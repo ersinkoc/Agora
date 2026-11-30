@@ -131,6 +131,31 @@ fn main() -> ExitCode {
                 .stdin(std::process::Stdio::null())
                 .status();
         }
+        // ADR-0091 step 4: as Claude Code runs its status line: through the shell, the JSON on its standard input; the first line it
+        // prints is drawn.
+        if let (Some(input), Some(command)) =
+            (&frame.statusline, hooks["statusLine"]["command"].as_str())
+        {
+            let child = std::process::Command::new("sh")
+                .args(["-c", command])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn();
+            if let Ok(mut child) = child {
+                if let Some(mut stdin) = child.stdin.take() {
+                    let _ = stdin.write_all(input.as_bytes());
+                }
+                if let Ok(out) = child.wait_with_output() {
+                    let text = String::from_utf8_lossy(&out.stdout);
+                    print!(
+                        "STATUS[{}]:{}\r\n",
+                        out.status.code().unwrap_or(-1),
+                        text.lines().next().unwrap_or("")
+                    );
+                    let _ = io::stdout().flush();
+                }
+            }
+        }
         // As Claude Code runs a command hook: through the shell, the event's JSON on its standard input.
         let Some(event) = &frame.hook else {
             return;

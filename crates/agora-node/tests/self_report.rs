@@ -153,6 +153,17 @@ fn a_report_needs_its_runs_token_a_rising_seq_a_real_state_and_the_rate() {
             .unwrap_err(),
         "token"
     );
+    // ADR-0091 step 4: the hooks' token reports no plan limits for a kind without `[status_line]`.
+    let w = agora_adapters::usage::QuotaRaw {
+        percent: 1.0,
+        minutes: 300,
+        resets_ms: 1,
+        line_ms: None,
+    };
+    assert_eq!(
+        sup.report_quota(&id, &token, &[w], now).unwrap_err(),
+        "disabled"
+    );
     let first = sup
         .report_hook(&id, &report(&token, "working", 5, None), now)
         .unwrap();
@@ -287,6 +298,97 @@ fn a_question_on_screen_replaces_a_hook_working_at_once() {
         seen.first(),
         Some(&(AgentState::Blocked, false)),
         "{seen:?}; every event: {all:?}"
+    );
+    sup.stop(&id).unwrap();
+}
+
+/// ADR-0091 step 4: a kind with `[status_line]` (and no hooks) is given a token; its plan-limit reports need it, have their own rate
+/// (apart from state reports), wait for the node's tick with the agent's kind as the tool, and are refused when reports are off.
+#[test]
+fn a_status_line_report_needs_its_runs_token_and_its_own_rate_and_names_the_kind() {
+    if !sh_on_path() {
+        return;
+    }
+    let e = env("quota");
+    let mut sup = supervisor(&e);
+    sup.register(
+        Manifest::parse(
+            "kind = \"statusy\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 10\n[process]\nlaunch = [\"sh\", \"-c\", \"sleep 60\", \"k\"]\n\
+             [status_line]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{settings_file}\"]\n\
+             [[status_line.window]]\npercent = \"a.p\"\nresets = \"a.r\"\nminutes = 300\n",
+        )
+        .unwrap(),
+    );
+    let id = sup
+        .start(&request(&e, "statusy", "a"), Instant::now())
+        .unwrap();
+    let token = sup
+        .report_token(&id)
+        .expect("a kind with a status line gets a token");
+    let w = agora_adapters::usage::QuotaRaw {
+        percent: 10.0,
+        minutes: 300,
+        resets_ms: 1,
+        line_ms: None,
+    };
+    let now = Instant::now();
+    assert_eq!(
+        sup.report_quota(&id, "wrong", &[w], now).unwrap_err(),
+        "token"
+    );
+    for _ in 0..agora_node::supervisor::QUOTA_REPORT_RATE {
+        sup.report_quota(&id, &token, &[w], now).unwrap();
+    }
+    assert_eq!(
+        sup.report_quota(&id, &token, &[w], now).unwrap_err(),
+        "rate"
+    );
+    // The token is the status line's: a kind without hooks says no state with it.
+    assert_eq!(
+        sup.report_hook(&id, &report(&token, "working", 1, None), now)
+            .unwrap_err(),
+        "disabled"
+    );
+    let later = now + Duration::from_secs(2);
+    sup.report_quota(&id, &token, &[w], later).unwrap();
+    let taken = sup.take_quota_reports();
+    assert_eq!(
+        taken.len(),
+        agora_node::supervisor::QUOTA_REPORT_RATE as usize + 1
+    );
+    assert!(taken.iter().all(|(tool, _)| tool == "statusy"));
+    assert!(sup.take_quota_reports().is_empty());
+    // A kind with both: its state reports keep a count of their own, apart from the plan limits'.
+    sup.register(
+        Manifest::parse(
+            "kind = \"both\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 10\n[process]\nlaunch = [\"sh\", \"-c\", \"sleep 60\", \"k\"]\n\
+             [hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{hooks_file}\"]\n[[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\n\
+             [status_line]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{settings_file}\"]\n\
+             [[status_line.window]]\npercent = \"a.p\"\nresets = \"a.r\"\nminutes = 300\n",
+        )
+        .unwrap(),
+    );
+    let both = sup
+        .start(&request(&e, "both", "b"), Instant::now())
+        .unwrap();
+    let t2 = sup.report_token(&both).unwrap();
+    // State reports first, as many as the plan limits may have: those still go in.
+    for seq in 1..=u64::from(agora_node::supervisor::QUOTA_REPORT_RATE) {
+        sup.report_hook(&both, &report(&t2, "working", seq, None), now)
+            .unwrap();
+    }
+    for _ in 0..agora_node::supervisor::QUOTA_REPORT_RATE {
+        sup.report_quota(&both, &t2, &[w], now).unwrap();
+    }
+    assert_eq!(sup.report_quota(&both, &t2, &[w], now).unwrap_err(), "rate");
+    assert!(sup
+        .report_hook(&both, &report(&t2, "working", 100, None), now)
+        .is_ok());
+    sup.stop(&both).unwrap();
+    sup.set_self_report(false);
+    assert_eq!(
+        sup.report_quota(&id, &token, &[w], later).unwrap_err(),
+        "disabled"
     );
     sup.stop(&id).unwrap();
 }

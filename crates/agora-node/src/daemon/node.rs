@@ -615,6 +615,7 @@ impl Node {
                             pids,
                             held,
                             adapter_states,
+                            status_quota,
                         )) = ({
                             let mut s = sup.lock().unwrap_or_else(|e| e.into_inner());
                             // ADR-0104 O2: once the node is stopping, what the adapters said is the stop's to take (`Node::drop`), all
@@ -632,6 +633,7 @@ impl Node {
                                     s.agent_pids(),
                                     s.held_agents(),
                                     s.held_adapter_states(),
+                                    s.take_quota_reports(),
                                 ))
                             }
                         })
@@ -720,6 +722,16 @@ impl Node {
                             .iter()
                             .filter_map(|(tool, raw)| quota.offer(at, at_ms, tool, raw))
                             .collect();
+                        // ADR-0091 step 4: what the agents' status line reporters said, with each agent's kind as the tool.
+                        limits.extend(status_quota.iter().filter_map(|(tool, raw)| {
+                            quota.offer_from(
+                                at,
+                                at_ms,
+                                tool,
+                                raw,
+                                crate::usage_quota::SOURCE_STATUS_LINE,
+                            )
+                        }));
                         limits.extend(quota.due(at));
                         if !limits.is_empty() {
                             ev.record_bodies(

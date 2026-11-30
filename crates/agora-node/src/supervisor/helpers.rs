@@ -656,6 +656,11 @@ pub const REPORT_SOCKET_ENV: &str = "AGORA_AGENT_SOCKET";
 pub const REPORT_TOKEN_ENV: &str = "AGORA_REPORT_TOKEN";
 /// ADR-0118 decision 3: reports taken per agent per second.
 pub const REPORT_RATE: u32 = 20;
+/// ADR-0091 step 4: plan-limit reports taken per agent per second (a status line runs at most every 300 ms), counted apart from the
+/// state reports.
+pub const QUOTA_REPORT_RATE: u32 = 5;
+/// ADR-0091 step 4: plan-limit reports kept for the node's next tick, over all agents.
+pub const MAX_QUOTA_REPORTS: usize = 64;
 
 /// ADR-0118: one state report as the agent's mesh socket received it.
 #[derive(Debug, Clone, Copy)]
@@ -673,6 +678,8 @@ pub(super) struct ReportRun {
     pub(super) last_seq: u64,
     /// The start of the current one-second window and the reports taken in it.
     pub(super) window: Option<(Instant, u32)>,
+    /// The same for plan-limit reports (ADR-0091 step 4).
+    pub(super) quota_window: Option<(Instant, u32)>,
 }
 
 /// 32 random bytes as hex: a run's report token.

@@ -189,6 +189,7 @@ mod remotecmd;
 mod reportcmd;
 mod secretcmd;
 mod servicecmd;
+mod statuslinecmd;
 mod supervise;
 mod tailscale;
 mod themecmd;
@@ -527,6 +528,13 @@ fn main() -> ExitCode {
     {
         let args: Vec<String> = std::env::args().skip(3).collect();
         return reportcmd::report(&args);
+    }
+    // ADR-0091 step 4: a tool's status line, run by the tool, often: what the person's own status line prints, or nothing.
+    if std::env::args().nth(1).as_deref() == Some("agent")
+        && std::env::args().nth(2).as_deref() == Some("statusline")
+    {
+        let args: Vec<String> = std::env::args().skip(3).collect();
+        return statuslinecmd::statusline(&args);
     }
     let say = Say(Catalog::for_locale(&agora_i18n::catalog::locale_from_env()));
     let args: Vec<String> = std::env::args().skip(1).collect();

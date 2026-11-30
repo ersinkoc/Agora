@@ -198,6 +198,12 @@ fn rig_in(
     let script_path = repo.join(".fake-script.toml");
     std::fs::write(&script_path, script).unwrap();
     let q = |s: &str| serde_json::to_string(s).unwrap();
+    // ADR-0091 step 4: `[status_line]` needs engine 10.
+    let min_engine = if hooks.contains("[status_line]") {
+        10
+    } else {
+        1
+    };
     let launch = serde_json::to_string(&[
         program,
         "--script".into(),
@@ -207,7 +213,7 @@ fn rig_in(
     std::fs::write(
         home.join("manifests/hooky.toml"),
         format!(
-            "kind = \"hooky\"\ndisplay_name = \"Hooky\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = {launch}\n\
+            "kind = \"hooky\"\ndisplay_name = \"Hooky\"\nversion = \"1\"\nmin_engine = {min_engine}\n[process]\nlaunch = {launch}\n\
              [process.env]\nAGORA_FAKE_REPORTER = {}\n{hooks}\
              [[rules]]\nid = \"never\"\nstate = \"working\"\npriority = 1\nregion = \"bottom_lines(2)\"\ncontains = \"NEVER-ON-SCREEN\"\n",
             q(AGORA)
@@ -229,6 +235,8 @@ fn rig_in(
             .args(["node", "run", "--project"])
             .arg(&repo)
             .env("AGORA_HOME", &rig.home)
+            // ADR-0091 step 4: where `STATUS_LINE` finds the person's own settings.
+            .env("HOOKY_CONFIG_DIR", status_config_dir())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -332,4 +340,60 @@ fn drives_and_goes(rig: &Rig) {
         assert!(Instant::now() < end, "the hooks file outlived its agent");
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// ADR-0091 step 4: the person's own settings for [`STATUS_LINE`], out of the node's home (which a rig removes first).
+fn status_config_dir() -> PathBuf {
+    std::env::temp_dir().join(format!("agora-selfrep-statuscfg-{}", std::process::id()))
+}
+
+const STATUS_LINE: &str = "[status_line]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{settings_file}\"]\n\
+config_dir_env = \"HOOKY_CONFIG_DIR\"\nuser_settings = \"settings.json\"\n\
+[[status_line.window]]\npercent = \"rate_limits.five_hour.used_percentage\"\nresets = \"rate_limits.five_hour.resets_at\"\nminutes = 300\n";
+
+/// ADR-0091 step 4 end to end: the node starts the kind with its settings file; the tool runs the status line command it names
+/// through the shell, as Claude Code does, and the real `agora agent statusline` runs the person's own command with the very same
+/// input and gives back what it prints.
+#[test]
+fn the_status_line_reporter_runs_the_persons_own_line_with_the_same_input() {
+    if !sh_on_path() || !agora_platform::HOOK_COMMANDS_POSIX {
+        eprintln!("skipped: no `sh` on PATH, or settings files are not written on this system");
+        return;
+    }
+    let cfg = status_config_dir();
+    let _ = std::fs::remove_dir_all(&cfg);
+    std::fs::create_dir_all(&cfg).unwrap();
+    let got = cfg.join("chained-input");
+    std::fs::write(
+        cfg.join("settings.json"),
+        serde_json::json!({"statusLine": {"type": "command", "command": format!("cat > '{}'; echo CHAINED", got.display())}})
+            .to_string(),
+    )
+    .unwrap();
+    let input = r#"{"session_id":"s","cwd":"/w","rate_limits":{"five_hour":{"used_percentage":12,"resets_at":1999999999}}}"#;
+    let script = format!(
+        "[[frame]]\ntext = \"Quiet screen\"\nstatusline = {}\ndelay_ms = 120000\n",
+        serde_json::to_string(input).unwrap()
+    );
+    let Some(rig) = rig_with("status", STATUS_LINE, &script) else {
+        return;
+    };
+    let end = Instant::now() + Duration::from_secs(40);
+    while std::fs::read(&got).map_or(true, |b| b.len() < input.len()) {
+        assert!(
+            Instant::now() < end,
+            "the person's own status line never ran"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(std::fs::read_to_string(&got).unwrap(), input);
+    let files = find(&rig.home, "hooks/agent-1.json");
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&files[0]).unwrap()).unwrap();
+    assert!(written["statusLine"]["command"]
+        .as_str()
+        .unwrap()
+        .contains(" agent statusline --window "));
+    drop(rig);
+    let _ = std::fs::remove_dir_all(&cfg);
 }

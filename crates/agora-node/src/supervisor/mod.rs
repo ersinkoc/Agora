@@ -39,8 +39,8 @@ mod start;
 pub(crate) use helpers::log_call_failure;
 use helpers::*;
 pub use helpers::{
-    await_first_reports, FirstReport, HookReport, FIRST_REPORT_WAIT, REPORT_RATE,
-    REPORT_SOCKET_ENV, REPORT_TOKEN_ENV,
+    await_first_reports, FirstReport, HookReport, FIRST_REPORT_WAIT, MAX_QUOTA_REPORTS,
+    QUOTA_REPORT_RATE, REPORT_RATE, REPORT_SOCKET_ENV, REPORT_TOKEN_ENV,
 };
 use launch::*;
 
@@ -1507,6 +1507,9 @@ pub struct Supervisor {
     self_report_off: bool,
     /// ADR-0118 step 4: the folder of the agents' hooks files (`<data>/hooks`); `None` writes none (tests).
     hooks_root: Option<PathBuf>,
+    /// ADR-0091 step 4: plan windows the agents' status line reporters said, with each agent's kind, waiting for the node's tick
+    /// (at most [`MAX_QUOTA_REPORTS`]; the oldest go).
+    quota_reports: Vec<(String, agora_adapters::usage::QuotaRaw)>,
 }
 
 impl Supervisor {
@@ -1540,6 +1543,7 @@ impl Supervisor {
             workspaces: None,
             self_report_off: false,
             hooks_root: None,
+            quota_reports: Vec::new(),
         }
     }
 }

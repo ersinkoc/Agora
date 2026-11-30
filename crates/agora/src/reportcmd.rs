@@ -86,7 +86,7 @@ fn line(token: &str, ask: &Ask, session: Option<&str>, seq: u64) -> String {
 }
 
 /// Sends `text` to `socket` and reads the answer line, within `until`. The answer is not looked at: a refusal changes nothing here.
-fn send(socket: &Path, text: &str, until: Instant) -> Option<()> {
+pub(crate) fn send(socket: &Path, text: &str, until: Instant) -> Option<()> {
     let left = || {
         until
             .checked_duration_since(Instant::now())

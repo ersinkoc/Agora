@@ -575,6 +575,18 @@ impl crate::mesh_server::StateReports for HookReports {
         }
         Ok(())
     }
+
+    fn quota(
+        &self,
+        agent: &AgentId,
+        token: &str,
+        windows: &[agora_adapters::usage::QuotaRaw],
+    ) -> Result<(), &'static str> {
+        self.supervisor
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .report_quota(agent, token, windows, Instant::now())
+    }
 }
 
 /// ADR-0131: the supervisor says which run an agent is now, and whether its mode acts without asking.

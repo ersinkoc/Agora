@@ -57,6 +57,10 @@ impl Supervisor {
             .unwrap_or_default();
         let entry = self.agents.get_mut(id).ok_or("token")?;
         let kind = self.kinds.get(&entry.agent.kind);
+        // The token is also given for a status line reporter (ADR-0091 step 4): only a kind with `[hooks]` says its state with it.
+        if !kind.is_some_and(|k| k.manifest.hooks.is_some()) {
+            return Err("disabled");
+        }
         let node_chooses = kind
             .and_then(|k| k.manifest.session.as_ref())
             .is_some_and(|s| !s.id_args.is_empty());
@@ -122,6 +126,68 @@ impl Supervisor {
         }
         set_state(entry, state, Origin::Hook, &mut events);
         Ok(events)
+    }
+
+    /// ADR-0091 step 4: the plan windows a terminal agent's status line reporter said (`agora/report_quota`), judged as a state report
+    /// is: `not_terminal`, `disabled` (`agents.self_report = off`, a kind without `[status_line]`, or no token for this process), `token`, `rate` (more than
+    /// [`QUOTA_REPORT_RATE`] a second, counted apart from state reports). Taken ones wait, with the agent's kind as the tool (never
+    /// anything the report says), for the node's tick ([`Self::take_quota_reports`]), which bounds them and sends what changed.
+    pub fn report_quota(
+        &mut self,
+        id: &AgentId,
+        token: &str,
+        windows: &[agora_adapters::usage::QuotaRaw],
+        now: Instant,
+    ) -> Result<(), &'static str> {
+        if self.adapters.contains_key(id) {
+            return Err("not_terminal");
+        }
+        if self.self_report_off {
+            return Err("disabled");
+        }
+        let entry = self.agents.get_mut(id).ok_or("token")?;
+        // The token is also given for hooks (ADR-0118): only a kind with `[status_line]` reports plan limits with it.
+        if !self
+            .kinds
+            .get(&entry.agent.kind)
+            .is_some_and(|k| k.manifest.status_line.is_some())
+        {
+            return Err("disabled");
+        }
+        let term = entry.terminal.as_ref().ok_or("token")?;
+        let expected = term.report_token().ok_or("disabled")?;
+        if !same_token(expected, token) {
+            return Err("token");
+        }
+        let run = &mut entry.report_run;
+        if run.launch != Some(term.launch()) {
+            *run = ReportRun {
+                launch: Some(term.launch()),
+                ..ReportRun::default()
+            };
+        }
+        match run.quota_window {
+            Some((at, n)) if now.saturating_duration_since(at) < Duration::from_secs(1) => {
+                if n >= QUOTA_REPORT_RATE {
+                    return Err("rate");
+                }
+                run.quota_window = Some((at, n + 1));
+            }
+            _ => run.quota_window = Some((now, 1)),
+        }
+        let tool = entry.agent.kind.clone();
+        for w in windows {
+            if self.quota_reports.len() >= MAX_QUOTA_REPORTS {
+                self.quota_reports.remove(0);
+            }
+            self.quota_reports.push((tool.clone(), *w));
+        }
+        Ok(())
+    }
+
+    /// ADR-0091 step 4: the plan windows reported since the last call, with the kind of the agent that reported each.
+    pub fn take_quota_reports(&mut self) -> Vec<(String, agora_adapters::usage::QuotaRaw)> {
+        std::mem::take(&mut self.quota_reports)
     }
 
     /// The agent's own session id, used by [`resume`](Self::resume).

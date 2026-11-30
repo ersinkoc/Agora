@@ -514,6 +514,20 @@ its own to that socket, and the node answers it and closes the connection:
   or add text to the conversation.
 - A kind whose node chose the session id (`[session] id_args`) takes reports naming only that id; a kind that learns it from a file
   takes the first id no other agent holds and never another. A report naming another conversation is dropped whole (`session`).
+- Only a kind with `[hooks]` reports its state; the token a `[status_line]` kind is given (below) says no state.
+
+ADR-0091 step 4: a kind with `[status_line]` gets the same two variables (on the same terms) for its status line reporter, `agora agent
+statusline`, which reports the plan windows the tool gave its status line the same way, one line on a connection of its own:
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"agora/report_quota","params":{"token":"…","windows":[{"minutes":300,"percent":42.5,"resets_ms":1800000000000}]}}
+```
+
+- At most 4 windows, each exactly `minutes` (a whole number), `percent` (a number) and `resets_ms` (a whole number); anything else, or
+  more, refuses the line whole (`quota`). Nothing names the tool: it is the agent's kind. The node bounds the numbers as for a usage
+  file (`docs/specs/agent-manifest.md`, `[quota]`) and sends `AgentQuotaObserved` with `source = "statusline"` when they change.
+- Only a kind with `[status_line]`, 5 lines a second per agent at most, counted apart from state reports; the answer is as for
+  `agora/report_state`.
 - A report is applied at once and the screen corrects it (ADR-0118 decision 4): a question on screen replaces it at once; a reported
   `blocked` holds until input is written and the screen reads another state, or the screen read the same other state for the kind's
   `trust_ms`; a reported `working`, `idle` or `done` gives way only to `trust_ms` of a different reading. It never approves, types or

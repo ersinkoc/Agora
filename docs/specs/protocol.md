@@ -927,7 +927,8 @@ All additions; nothing published changed. Node capability `agent.launch_options`
     never affected. Read when the node starts.
   - *A terminal agent's own state reports (ADR-0118).* `agents.self_report = on | off` (default `on`; quoted or not; any other value,
     or a policy file that cannot be read, counts as `off` and is a policy problem). With it off the node gives no agent the report
-    variables and refuses every report (`agent.report_refused`, `reason = disabled`). Read when the node starts.
+    variables, writes no hooks or status line settings file and refuses every report (`agent.report_refused`, `reason = disabled`); it
+    covers the plan limits a tool's status line reporter gives too (ADR-0091 step 4). Read when the node starts.
 - **What everyone sees.** `AgentStarted.launch_options` (30) and `skips_permissions` (31), carried by the hub in `AgentSnapshot`
   fields 30 and 31 (30-39 are kept for ADR-0059): a "does not ask" badge on the agent in every client for its whole life. The hub's
   audit row for such a start names the options (action `AgentLaunch[skip-permissions]`).
@@ -1387,7 +1388,7 @@ forwards either to a node that did not offer it.
 ### Plan limits of subscription agents (ADR-0091)
 - **`AgentQuotaObserved`** (`Event` arm 67, capability `usage.quota`): `node_id` (1, the producer's own id, checked like `NodeResources`; a
   node naming another machine is refused as forged), `tool` (2, the agent kind, `codex`), `window` (3), `used_percent` (4, 0 to 100),
-  `resets_at_ms` (5), `source` (6, `file`), `observed_at_ms` (7, the node's clock when it read a live line; for what it replays from the start of a file, the line's own time or the file's, never later than the node's clock). One observation of one plan window of a tool on a
+  `resets_at_ms` (5), `source` (6, `file`, or `statusline` for a tool's status line reporter, ADR-0091 step 4), `observed_at_ms` (7, the node's clock when it read a live line; for what it replays from the start of a file, the line's own time or the file's, never later than the node's clock). One observation of one plan window of a tool on a
   machine; the hub keeps the newest one per `(node_id, tool, window)`.
 - **Hub table (ADR-0091 step 3):** at most 64 windows per machine (the oldest `observed_at_ms` goes, found among that machine's own windows);
   labels of 1 to 64 bytes; only for the machine that sent it. A reading replaces the stored one only when its `observed_at_ms` is not older.

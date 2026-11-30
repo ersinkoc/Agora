@@ -224,6 +224,43 @@ fn quota_windows(v: &Value, spec: &QuotaSpec) -> Vec<QuotaRaw> {
     out
 }
 
+/// One window a status line reporter looks for (ADR-0091 step 4): its length in minutes and the dotted paths of its share used and its
+/// reset time, as `[[status_line.window]]` gives them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusWindowPaths {
+    pub minutes: u64,
+    pub percent: String,
+    pub resets: String,
+}
+
+/// ADR-0091 step 4: the plan windows in the JSON a tool gives its status line, by the given paths. Only the share used and the reset
+/// time are read, as numbers; a window with either missing or not a number, a reset time that is not positive, or a length of 0 or
+/// over a year is left out. The reset time is seconds, or milliseconds from 100 000 000 000 on.
+pub fn status_windows(v: &Value, windows: &[StatusWindowPaths]) -> Vec<QuotaRaw> {
+    windows
+        .iter()
+        .filter(|w| (1..=QUOTA_MAX_MINUTES).contains(&w.minutes))
+        .filter_map(|w| {
+            let (percent, resets) = (float(v, &w.percent)?, float(v, &w.resets)?);
+            if resets <= 0.0 {
+                return None;
+            }
+            let resets_ms = if resets >= MILLIS_FROM {
+                resets
+            } else {
+                resets * 1000.0
+            };
+            // `as` saturates, and the value is positive and finite.
+            Some(QuotaRaw {
+                percent,
+                minutes: w.minutes,
+                resets_ms: resets_ms as u64,
+                line_ms: None,
+            })
+        })
+        .collect()
+}
+
 fn at<'a>(v: &'a Value, path: &str) -> Option<&'a Value> {
     path.split('.').try_fold(v, |v, key| v.get(key))
 }

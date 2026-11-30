@@ -92,11 +92,12 @@ impl Supervisor {
             cfg.env.retain(|(k, _)| k != &name);
             cfg.env.push((name, value.expose().to_string()));
         }
-        // ADR-0118 decision 2: a kind with hooks reports its own state over the agent's mesh socket, with a token of this run only.
+        // ADR-0118 decision 2: a kind with hooks reports its own state over the agent's mesh socket, with a token of this run only;
+        // ADR-0091 step 4: so does a kind with a status line reporter, for its plan limits.
         let hooks = self
             .kinds
             .get(kind)
-            .is_some_and(|k| k.manifest.hooks.is_some());
+            .is_some_and(|k| k.manifest.hooks.is_some() || k.manifest.status_line.is_some());
         let report_token = match extras.socket.as_deref() {
             Some(socket) if hooks && !self.self_report_off => {
                 new_report_token().ok().inspect(|token| {

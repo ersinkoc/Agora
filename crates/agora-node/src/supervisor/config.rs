@@ -13,6 +13,9 @@ impl Supervisor {
     /// agent has no mesh endpoint, or the node has no folder for them. Decision 8: a confined agent is given the file alone, read only,
     /// where the system can open one file below the node's folders ([`agora_platform::NODE_FILE_GRANT_WHEN_CONFINED`]: Linux and macOS);
     /// elsewhere a confined agent keeps to its screen.
+    ///
+    /// ADR-0091 step 4: a kind with `[status_line]` gets its status line reporter in the same file (one file, one flag: the tool is
+    /// not known to take two), on the same terms; the person's own status line, from their user-level settings only, is chained.
     pub(super) fn hooks_for(
         &self,
         id: &AgentId,
@@ -20,22 +23,33 @@ impl Supervisor {
         kind: &str,
         endpoint: Option<&agora_adapters::inject::Endpoint>,
     ) -> Result<(Vec<String>, Vec<PathBuf>), SupervisorError> {
-        let spec = self.kinds.get(kind).and_then(|k| k.manifest.hooks.as_ref());
+        let manifest = self.kinds.get(kind).map(|k| &k.manifest);
+        let hooks = manifest.and_then(|m| m.hooks.as_ref());
+        let status = manifest.and_then(|m| m.status_line.as_ref());
         let confined = (self.sandbox.level_for(project, kind) != crate::sandbox::Level::Off
             && !agora_platform::NODE_FILE_GRANT_WHEN_CONFINED)
             || !agora_platform::HOOK_COMMANDS_POSIX;
-        let (Some(endpoint), Some(spec), Some(root), false, false) = (
+        let (Some(endpoint), Some(root), false, false, true) = (
             endpoint,
-            spec,
             self.hooks_root.as_ref(),
             self.self_report_off,
             confined,
+            hooks.is_some() || status.is_some(),
         ) else {
             return Ok((Vec::new(), Vec::new()));
         };
-        let text = match spec.format.as_str() {
-            "claude_settings_json" => {
-                agora_adapters::inject::claude_settings_json(spec, &endpoint.command)
+        let format = hooks.map_or_else(
+            || status.map(|s| s.format.as_str()),
+            |h| Some(h.format.as_str()),
+        );
+        let text = match format {
+            Some("claude_settings_json") => {
+                let own = status.and_then(own_status_line);
+                agora_adapters::inject::claude_settings(
+                    hooks,
+                    status.map(|s| (s, own.as_ref())),
+                    &endpoint.command,
+                )
             }
             _ => return Ok((Vec::new(), Vec::new())),
         };
@@ -48,8 +62,13 @@ impl Supervisor {
         if !std::fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file()) {
             return Err(SupervisorError::Spawn("hooks: not a plain file".into()));
         }
-        let args = agora_adapters::inject::hooks_args(spec, &file)
-            .map_err(|e| SupervisorError::Spawn(format!("hooks: {e}")))?;
+        // One flag names the file: `[hooks] flag` when the kind has hooks (the manifest checks `[status_line] flag` says the same).
+        let args = match (hooks, status) {
+            (Some(h), _) => agora_adapters::inject::hooks_args(h, &file),
+            (None, Some(s)) => agora_adapters::inject::status_line_args(s, &file),
+            (None, None) => Ok(Vec::new()),
+        }
+        .map_err(|e| SupervisorError::Spawn(format!("hooks: {e}")))?;
         // A confined agent reads the file and runs the node's program its commands name (also for a kind without `[mcp]`, whose
         // launch grants that program nowhere else); never a write: the file holds commands its tool runs.
         Ok((args, vec![file, endpoint.command.clone()]))
@@ -979,4 +998,32 @@ impl Supervisor {
         }
         self.give_back(worktree);
     }
+}
+
+/// ADR-0091 step 4: the person's own status line command, from the user-level settings file `[status_line]` names (the folder in its
+/// environment variable as this node sees it, else its `config_dir`, `~/` being the home folder). Only a plain file of at most 1 MiB is
+/// read; a project's settings never are. `None` when there is no such file or no status line command in it.
+fn own_status_line(
+    spec: &agora_adapters::manifest::StatusLineSpec,
+) -> Option<agora_adapters::inject::OwnStatusLine> {
+    let file = spec.user_settings.as_deref()?;
+    let from_env = spec
+        .config_dir_env
+        .as_deref()
+        .and_then(std::env::var_os)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    let dir = from_env.or_else(|| {
+        let d = spec.config_dir.as_deref()?;
+        match d.strip_prefix("~/") {
+            Some(rest) => Some(crate::usage_files::home_dir()?.join(rest)),
+            None => Some(PathBuf::from(d)),
+        }
+    })?;
+    let path = dir.join(file);
+    let meta = std::fs::metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() > 1024 * 1024 {
+        return None;
+    }
+    agora_adapters::inject::own_status_line(&std::fs::read_to_string(&path).ok()?)
 }

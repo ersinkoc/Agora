@@ -97,4 +97,8 @@ untrusted, clamped; the reporter rung: a settings file the agent trusts).
   last readings until they return (`docs/specs/protocol.md`).
 - Step 4 (Claude Code reporter): accepted by name 2026-11-30 (the maintainer, in the merger chat: "evet", answering the recommendation list: "Claude Code plan limits"), as decision 3 describes it: the node
   starts Claude Code with a settings file it writes to a private path that adds a status line reporter, the reporter writes only the
-  allow-listed record to a socket the node owns, and a person's own status line keeps working by chaining to it. Not built yet.
+  allow-listed record to a socket the node owns, and a person's own status line keeps working by chaining to it. Built, with the fake
+  agent: manifest `[status_line]` (engine 10), the settings file beside the hooks (one file, one flag), `agora agent statusline`, the
+  socket line `agora/report_quota` with its own rate, `source = "statusline"`, the person's own status line chained from their
+  user-level settings only; `agents.self_report` covers it. Not in the shipped `claude-code` manifest until the maintainer checks it
+  on a real version (stdin shape and `--settings` checked on Claude Code 2.1.332's help and documentation, no real session run).

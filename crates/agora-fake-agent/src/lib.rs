@@ -44,6 +44,10 @@ pub struct Frame {
     pub hook: Option<String>,
     #[serde(default)]
     pub matcher: Option<String>,
+    /// ADR-0091 step 4: after drawing, run the status line command of the settings file (`--settings`) with this text on its standard
+    /// input, as Claude Code does, and draw the first line it prints.
+    #[serde(default)]
+    pub statusline: Option<String>,
 }
 
 fn default_clear() -> bool {
@@ -92,7 +96,7 @@ pub fn play<W: Write>(
         }
         out.write_all(frame.text.replace('\n', "\r\n").as_bytes())?;
         out.flush()?;
-        if frame.report.is_some() || frame.hook.is_some() {
+        if frame.report.is_some() || frame.hook.is_some() || frame.statusline.is_some() {
             report(frame);
         }
         if frame.delay_ms > 0 {
