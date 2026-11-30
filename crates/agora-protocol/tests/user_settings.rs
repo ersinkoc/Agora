@@ -1,6 +1,7 @@
 //! ADR-0113 decision 6 (build step 4): golden fixtures for a person's own settings value, as a window and the hub exchange them: a read
-//! and a write, the answer for a value never written and for one kept, and the two refusals (a stale write, a value over the cap). They
-//! live in `schema/fixtures/user-settings/` as `agora.v1.<Message>.<case>.json` plus `.bin`. A fixture is never edited, only added.
+//! and a write (also under ADR-0140's `agent_names`), the answer for a value never written and for one kept, and the two refusals (a
+//! stale write, a value over the cap). They live in `schema/fixtures/user-settings/` as `agora.v1.<Message>.<case>.json` plus `.bin`.
+//! A fixture is never edited, only added.
 //! To create the `.bin` of a new JSON fixture: `AGORA_WRITE_FIXTURES=1 cargo test -p agora-protocol --test user_settings`.
 #![allow(clippy::expect_used, clippy::panic)] // expect and panic are allowed in tests
 
@@ -48,7 +49,7 @@ fn each_fixture_round_trips_in_both_encodings() {
         let decoded = DynamicMessage::decode(desc, bin.as_slice()).expect("decode bin");
         assert_eq!(decoded.encode_to_vec(), bin, "{file}: re-encode differs");
     }
-    assert_eq!(seen, 6);
+    assert_eq!(seen, 7);
 }
 
 fn bin(name: &str) -> Vec<u8> {
@@ -82,6 +83,17 @@ fn the_typed_messages_read_each_case() {
     assert_eq!((s.key.as_str(), s.base_version), ("themes", 3));
     // The value is the window's own bytes; the hub never reads them.
     assert!(s.value.starts_with(b"{\"agora-theme-sync\":1"));
+
+    // ADR-0140: the same write under the second key, the person's agent names (a name, and a cleared one's mark).
+    let names = v1::CommandRequest::decode(
+        bin("agora.v1.CommandRequest.user_settings_set_agent_names").as_slice(),
+    )
+    .expect("decode");
+    let Some(command_request::Command::UserSettingsSet(n)) = names.command else {
+        panic!("{names:?}");
+    };
+    assert_eq!((n.key.as_str(), n.base_version), ("agent_names", 1));
+    assert!(n.value.starts_with(b"{\"agora-agent-names\":1"));
 
     let command_ok::Result::UserSettings(none) =
         ok_result("agora.v1.CommandResponse.user_settings_none")

@@ -21,8 +21,9 @@ use crate::store::{write_tx, SqliteStore};
 
 /// The largest value kept per person and key: 256 KiB (ADR-0113 decision 6).
 pub const MAX_VALUE_BYTES: usize = 256 * 1024;
-/// The keys a person may keep. `themes`: their themes, theme packs and theme choice, as the window writes them.
-pub const KEYS: &[&str] = &["themes"];
+/// The keys a person may keep. `themes`: their themes, theme packs and theme choice, as the window writes them. `agent_names`
+/// (ADR-0140): the names they gave agents in the agent list.
+pub const KEYS: &[&str] = &["themes", "agent_names"];
 
 fn to_i64(v: u64) -> i64 {
     i64::try_from(v).unwrap_or(i64::MAX)
@@ -266,7 +267,15 @@ mod tests {
         let s = store();
         let u = UserSettings::new(&s);
         let bad = Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "key");
-        for key in ["", "Themes", "themes ", "layout", "../themes"] {
+        for key in [
+            "",
+            "Themes",
+            "themes ",
+            "layout",
+            "../themes",
+            "agent-names",
+            "agentNames",
+        ] {
             assert_eq!(u.get("eda", key).unwrap_err(), bad, "{key:?}");
             assert_eq!(
                 u.set("eda", &set(key, b"x", 0), 1).unwrap_err(),
@@ -274,6 +283,32 @@ mod tests {
                 "{key:?}"
             );
         }
+    }
+
+    /// ADR-0140: the agent names are a second key, a value of its own beside the themes: its own version, the same person's tag, and
+    /// removing the person forgets both.
+    #[test]
+    fn agent_names_are_a_second_value_of_their_own() {
+        use crate::users::{Role, Users};
+        let s = store();
+        let users = Users::new(&s);
+        let eda = users.add("Eda", Role::Member, 1).unwrap();
+        let u = UserSettings::new(&s);
+        u.set(&eda.id, &set("themes", b"t", 0), 2).unwrap();
+        u.set(&eda.id, &set("themes", b"t2", 1), 3).unwrap();
+        let names = u.set(&eda.id, &set("agent_names", b"n", 0), 4).unwrap();
+        assert_eq!((names.key.as_str(), names.version), ("agent_names", 1));
+        assert_eq!(names.tag, u.get(&eda.id, "themes").unwrap().tag);
+        assert_eq!(u.get(&eda.id, "themes").unwrap().value, b"t2");
+        assert_eq!(u.get(&eda.id, "agent_names").unwrap().value, b"n");
+        assert_eq!(
+            u.set(&eda.id, &set("agent_names", b"lost", 2), 5)
+                .unwrap_err()
+                .code,
+            ErrorCode::SettingsStale
+        );
+        assert!(users.remove(&eda.id).unwrap());
+        assert_eq!(u.get(&eda.id, "agent_names").unwrap().version, 0);
     }
 
     /// Removing a person forgets their settings, and nobody else's.
