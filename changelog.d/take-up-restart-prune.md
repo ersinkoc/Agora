@@ -1,0 +1,1 @@
+- An agent kept running through a node restart without a record of what it was started with no longer gets shared servers or skills removed since then back when it crashes and restarts.

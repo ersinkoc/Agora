@@ -171,7 +171,9 @@ mesh tool, not a hub message): proposed as a mesh tool name only, no schema chan
    `AgentStarted.shared_items` names what it got; the file goes when the agent ends, gives up or is stopped. A restart after a crash
    reuses the first launch's arguments, so before it the node takes out of the file, the skills folder and that list every item a
    launch now would not give as that version (removed, replaced, out of scope, untrusted, sharing off) and adds none
-   (`SharedItems::prune_for_restart`, test `a_restart_loses_the_items_revoked_since_its_launch_and_gains_none`). A kind without
+   (`SharedItems::prune_for_restart`, test `a_restart_loses_the_items_revoked_since_its_launch_and_gains_none`); for a run taken up
+   from the holder with no record of that list (its ledger entry gone) it takes out, by name, every server and skill no item in scope
+   has any more, so a version replaced by one now in use stays until the next launch (test `a_restart_of_a_run_taken_up_without_its_list_loses_the_items_gone_since`). A kind without
    `shared_flag` gets no shared server: Codex takes MCP servers only as `-c` overrides, which would put a secret on its command line
    (visible to other processes), so it waits (follow-ups). The same test then starts an agent and checks its arguments, the file,
    its mode and its removal. **Secrets are not given yet** (agora-ac's review of afafe8f3): a secret must never sit in a file the
