@@ -1,0 +1,492 @@
+//! The control socket's server: connections, requests, subscriptions and the pumps that stream terminals and chat.
+
+use super::*;
+
+/// A running control server. Dropping it stops accepting and removes the socket file.
+pub struct ControlServer {
+    pub(super) stop: Arc<AtomicBool>,
+    pub(super) thread: Option<JoinHandle<()>>,
+    pub(super) path: PathBuf,
+    /// ADR-0082: the control token file this server wrote, removed when it stops.
+    pub(super) token_file: Option<PathBuf>,
+}
+
+impl ControlServer {
+    pub fn start(path: &Path, ctx: Arc<ControlContext>) -> io::Result<Self> {
+        let listener = local_listen(path)?;
+        // Non-blocking so the accept after the readiness wait below never waits (a client that left in between).
+        listener.set_nonblocking(true)?;
+        // After the bind, which holds the node's lock: a second node on the same home fails there and never replaces the token of the
+        // running one. Before the accept loop, so every connection that is answered is checked against the token in the file.
+        let token_file = match &ctx.control_token {
+            Some((token, file)) => {
+                token.write(file)?;
+                Some(file.clone())
+            }
+            None => None,
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop2 = Arc::clone(&stop);
+        let thread = std::thread::Builder::new()
+            .name("agora-control".into())
+            .spawn(move || {
+                while !stop2.load(Ordering::Acquire) {
+                    // A readiness wait, not a sleep between tries (#958): the hub's routed subscriptions each open a connection, and
+                    // a fixed poll made every one of them wait up to `POLL` before it was read. The stop is still seen within `POLL`,
+                    // and at once when `Drop` wakes the wait.
+                    match listener.accept_timeout(POLL) {
+                        // The wake-up connection from `Drop`, or a client that came as the server stops: not served.
+                        Ok(Some(_)) if stop2.load(Ordering::Acquire) => break,
+                        Ok(Some(stream)) => {
+                            let (ctx, stop) = (Arc::clone(&ctx), Arc::clone(&stop2));
+                            let _ = std::thread::Builder::new()
+                                .name("agora-control-conn".into())
+                                .spawn(move || handle_connection(stream, &ctx, &stop));
+                        }
+                        Ok(None) => {}
+                        // A failing accept (no descriptors left) must not spin: back off before the next try.
+                        Err(_) => std::thread::sleep(POLL),
+                    }
+                }
+            })?;
+        Ok(Self {
+            stop,
+            thread: Some(thread),
+            path: path.to_path_buf(),
+            token_file,
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for ControlServer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(t) = self.thread.take() {
+            // Best effort: wake the accept wait with a connection of our own, so stopping usually does not wait out `POLL`. Only while
+            // the accept thread runs, so something drains the socket's queue (a Unix connect does not wait on a full one). The
+            // connect can still take its time: on Windows a busy pipe makes it wait for a free instance up to 5 s (agora-platform's
+            // `CONNECT_BUSY_LIMIT`, #974) before it fails; a busy pipe means a client is already there, which wakes the accept anyway.
+            // The stop does not depend on it: the accept loop sees the flag within `POLL` either way.
+            if !t.is_finished() {
+                let _ = local_connect(&self.path);
+            }
+            let _ = t.join();
+        }
+        if let Some(f) = &self.token_file {
+            let _ = std::fs::remove_file(f);
+        }
+    }
+}
+
+pub(super) type SharedWriter = Arc<Mutex<LocalStream>>;
+
+pub(super) fn send(w: &SharedWriter, stream_id: u32, kind: u8, payload: Vec<u8>) -> io::Result<()> {
+    let frame = Frame {
+        stream_id,
+        kind,
+        seq: None,
+        payload,
+    };
+    let bytes = frame
+        .encode(DEFAULT_MAX_PAYLOAD)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "frame too large"))?;
+    let mut g = w.lock().unwrap_or_else(|e| e.into_inner());
+    g.write_all(&bytes)
+}
+
+pub(super) fn handle_connection(
+    stream: LocalStream,
+    ctx: &Arc<ControlContext>,
+    stop: &Arc<AtomicBool>,
+) {
+    let Ok(reader_side) = stream.try_clone() else {
+        return;
+    };
+    let _ = reader_side.set_read_timeout(Some(POLL));
+    let mut reader = reader_side;
+    let writer: SharedWriter = Arc::new(Mutex::new(stream));
+    let alive = Arc::new(AtomicBool::new(true));
+    let mut decoder = Decoder::new(DEFAULT_MAX_PAYLOAD);
+    let mut buf = vec![0u8; 16 * 1024];
+    // ADR-0082: a node that requires the token answers nothing but `ControlAuth` until it succeeded on this connection.
+    let mut authed = ctx.control_token.is_none();
+    // ADR-0088: the relayed preview connections of this connection, by stream, for the frames the client sends on them.
+    let mut previews: HashMap<u32, Arc<crate::preview_relay::Inbox>> = HashMap::new();
+    'conn: while !stop.load(Ordering::Acquire) {
+        match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => decoder.push(&buf[..n]),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                continue
+            }
+            Err(_) => break,
+        }
+        loop {
+            match decoder.next_frame() {
+                Ok(Some(frame)) => {
+                    if frame.kind == KIND_REQUEST {
+                        if !handle_request(
+                            &frame,
+                            ctx,
+                            &writer,
+                            &alive,
+                            stop,
+                            &mut authed,
+                            &mut previews,
+                        ) {
+                            break 'conn;
+                        }
+                    } else if authed
+                        && frame.stream_id >= agora_protocol::frame::FIRST_DYNAMIC_STREAM
+                    {
+                        // ADR-0088: data, credit and the end of a relayed preview connection.
+                        // The inbox stays registered until its connection is over (a new connection on the stream seals it first).
+                        if let Some(inbox) = previews.get(&frame.stream_id) {
+                            inbox.push(frame.kind, &frame.payload);
+                        }
+                    }
+                }
+                Ok(None) => break,
+                Err(_) => break 'conn,
+            }
+        }
+    }
+    alive.store(false, Ordering::Release);
+    for inbox in previews.values() {
+        inbox.gone();
+    }
+    let _ = writer.lock().map(|w| w.shutdown());
+}
+
+/// Whether `cmd` may arrive on a dynamic stream (3+): the commands that open one (protocol.md, "Terminal relay", "Chat transcript
+/// stream", `PreviewConnect`). Every other command belongs on stream 1, where the hub's commands pass the node's routed checks.
+pub(crate) fn opens_stream(cmd: &Cmd) -> bool {
+    matches!(
+        cmd,
+        Cmd::TerminalSubscribe(_) | Cmd::ChatSubscribe(_) | Cmd::PreviewConnect(_)
+    )
+}
+
+pub(super) fn handle_request(
+    frame: &Frame,
+    ctx: &Arc<ControlContext>,
+    writer: &SharedWriter,
+    alive: &Arc<AtomicBool>,
+    stop: &Arc<AtomicBool>,
+    authed: &mut bool,
+    previews: &mut HashMap<u32, Arc<crate::preview_relay::Inbox>>,
+) -> bool {
+    let Ok(req) = v1::CommandRequest::decode(frame.payload.as_slice()) else {
+        return true;
+    };
+    // ADR-0082. Before anything else, so not even a stored answer (`idempotency_key`) reaches a connection that has not proved itself.
+    if let Some(Cmd::ControlAuth(a)) = &req.command {
+        let ok = ctx
+            .control_token
+            .as_ref()
+            .is_none_or(|(t, _)| t.verify(&a.token));
+        let result = if ok {
+            Ok(ok_empty())
+        } else {
+            Err(Error::new(ErrorCode::AuthUnauthenticated))
+        };
+        let resp = response(&req.request_id, result);
+        let _ = send(writer, STREAM_COMMANDS, KIND_RESPONSE, resp.encode_to_vec());
+        *authed = ok;
+        // A wrong token ends the connection: no second guess on it.
+        return ok;
+    }
+    if !*authed {
+        let resp = response(
+            &req.request_id,
+            Err(Error::new(ErrorCode::AuthUnauthenticated)),
+        );
+        let _ = send(writer, STREAM_COMMANDS, KIND_RESPONSE, resp.encode_to_vec());
+        return true;
+    }
+    // A dynamic stream carries only a command that opens one, and such a command needs a stream of its own (protocol.md, terminal
+    // relay). Before the idempotency claim, so a refused request stores nothing.
+    let dynamic = frame.stream_id >= agora_protocol::frame::FIRST_DYNAMIC_STREAM;
+    let misplaced = match &req.command {
+        Some(c) if opens_stream(c) => !dynamic,
+        Some(_) => dynamic,
+        None => dynamic,
+    };
+    if misplaced {
+        let resp = response(&req.request_id, Err(invalid("stream_id")));
+        let _ = send(writer, STREAM_COMMANDS, KIND_RESPONSE, resp.encode_to_vec());
+        return true;
+    }
+    // F1360: held until this attempt's answer is stored, so a retry with the same key waits for it instead of running again.
+    let _claim = if req.idempotency_key.is_empty() {
+        None
+    } else {
+        match ctx.claim(&req.idempotency_key) {
+            Ok(claim) => Some(claim),
+            Err(mut prev) => {
+                // Same result, addressed to this attempt: the client matches responses by request id.
+                prev.request_id.clone_from(&req.request_id);
+                let _ = send(writer, STREAM_COMMANDS, KIND_RESPONSE, prev.encode_to_vec());
+                return true;
+            }
+        }
+    };
+    let Some(cmd) = &req.command else {
+        let resp = response(&req.request_id, Err(invalid("command")));
+        let _ = send(writer, STREAM_COMMANDS, KIND_RESPONSE, resp.encode_to_vec());
+        return true;
+    };
+
+    // Terminal subscriptions need the stream the request arrived on.
+    if let Cmd::TerminalSubscribe(sub) = cmd {
+        let outcome = subscribe(ctx, sub, frame.stream_id);
+        let resp = response(
+            &req.request_id,
+            outcome.as_ref().map(|_| ok_empty()).map_err(Clone::clone),
+        );
+        let _ = send(writer, STREAM_COMMANDS, KIND_RESPONSE, resp.encode_to_vec());
+        if let Ok(Subscribed { history, snap, sub }) = outcome {
+            let (writer, alive, stop) = (Arc::clone(writer), Arc::clone(alive), Arc::clone(stop));
+            let stream_id = frame.stream_id;
+            let _ = std::thread::Builder::new()
+                .name("agora-control-term".into())
+                .spawn(move || pump(&writer, stream_id, history, &snap, &sub, &alive, &stop));
+        }
+        return true;
+    }
+
+    // ADR-0088: one relayed connection to a preview forward, on the stream the request arrived on.
+    if let Cmd::PreviewConnect(c) = cmd {
+        previews.retain(|_, i| !i.finished());
+        let outcome = match previews.get(&frame.stream_id) {
+            // A stream still carrying a connection the client has not ended takes no second one.
+            Some(old) if !old.peer_closed() => Err(invalid("stream_id")),
+            old => {
+                // The client ended the old one: sealed first, so none of its frames can follow on the stream once the new
+                // connection is answered (review of d267e547).
+                if let Some(old) = old {
+                    old.seal();
+                }
+                previews.remove(&frame.stream_id);
+                preview_connect(ctx, c, frame.stream_id, writer, alive, stop, previews)
+            }
+        };
+        let (result, after) = match outcome {
+            Ok((ok, after)) => (Ok(ok), Some(after)),
+            Err(e) => (Err(e), None),
+        };
+        let _ = send(
+            writer,
+            STREAM_COMMANDS,
+            KIND_RESPONSE,
+            response(&req.request_id, result).encode_to_vec(),
+        );
+        // After the answer, so the stream's first frame never comes before it.
+        if let Some(after) = after {
+            after();
+        }
+        return true;
+    }
+
+    // A chat transcript: the snapshot, then every new entry, on the stream the request arrived on.
+    if let Cmd::ChatSubscribe(sub) = cmd {
+        let agent = AgentId::new(sub.agent_id.clone());
+        let known = ctx.sup().list().iter().any(|v| v.id == agent);
+        let outcome = if known {
+            Ok(ctx.chat.follow(&agent))
+        } else {
+            Err(Error::new(ErrorCode::AgentNotFound).with("agent_id", sub.agent_id.as_str()))
+        };
+        let resp = response(
+            &req.request_id,
+            outcome.as_ref().map(|_| ok_empty()).map_err(Clone::clone),
+        );
+        let _ = send(writer, STREAM_COMMANDS, KIND_RESPONSE, resp.encode_to_vec());
+        if let Ok((entries, subscription)) = outcome {
+            let (writer, alive, stop) = (Arc::clone(writer), Arc::clone(alive), Arc::clone(stop));
+            let stream_id = frame.stream_id;
+            let _ = std::thread::Builder::new()
+                .name("agora-control-chat".into())
+                .spawn(move || pump_chat(&writer, stream_id, entries, subscription, &alive, &stop));
+        }
+        return true;
+    }
+
+    let resp = response(&req.request_id, execute(ctx, cmd));
+    if !req.idempotency_key.is_empty() {
+        ctx.remember(&req.idempotency_key, &resp);
+    }
+    let _ = send(writer, STREAM_COMMANDS, KIND_RESPONSE, resp.encode_to_vec());
+    true
+}
+
+/// An accepted terminal subscription: the history frames the window asked for (ADR-0100), the snapshot they end at,
+/// and the live output after it.
+pub(super) struct Subscribed {
+    pub(super) history: Vec<Vec<u8>>,
+    pub(super) snap: Snapshot,
+    pub(super) sub: OutputSubscription,
+}
+
+pub(super) fn subscribe(
+    ctx: &ControlContext,
+    sub: &v1::TerminalSubscribe,
+    stream_id: u32,
+) -> Result<Subscribed, Error> {
+    if stream_id < agora_protocol::frame::FIRST_DYNAMIC_STREAM {
+        return Err(invalid("stream_id"));
+    }
+    if !sub.format.is_empty() && sub.format != "terminal.raw" {
+        return Err(capability_missing(&sub.format));
+    }
+    let id = agent_of_terminal(&sub.terminal_id).ok_or_else(|| {
+        Error::new(ErrorCode::AgentNotFound).with("agent_id", sub.terminal_id.as_str())
+    })?;
+    let guard = ctx.sup();
+    let handle = guard.terminal(&id).ok_or_else(|| {
+        Error::new(ErrorCode::AgentNotFound).with("agent_id", sub.terminal_id.as_str())
+    })?;
+    // ADR-0100: the window's count, capped by what the terminal keeps (and by the replay's byte cap).
+    // Subscribed after the supervisor's lock is let go: copying and formatting a history must not hold up other commands.
+    let lines = usize::try_from(sub.history_lines).unwrap_or(usize::MAX);
+    let watch = handle.watch();
+    drop(guard);
+    let (history, snap, subscription) = watch.subscribe_with_history(lines);
+    Ok(Subscribed {
+        history,
+        snap,
+        sub: subscription,
+    })
+}
+
+pub(super) fn exit_payload(st: &agora_platform::ExitStatus) -> Vec<u8> {
+    let code = st
+        .code
+        .or_else(|| st.signal.map(|s| -s))
+        .unwrap_or(i32::MIN);
+    code.to_le_bytes().to_vec()
+}
+
+/// The exit frame of a terminal that ended in a way this subscriber did not see.
+pub(super) fn unknown_exit_payload() -> Vec<u8> {
+    i32::MIN.to_le_bytes().to_vec()
+}
+
+/// A terminal size as the resize frame carries it: columns, then rows, each a little-endian u16.
+pub(super) fn size_payload(s: agora_vt::Size) -> Vec<u8> {
+    let mut p = s.cols.to_le_bytes().to_vec();
+    p.extend_from_slice(&s.rows.to_le_bytes());
+    p
+}
+
+pub(super) fn pump(
+    writer: &SharedWriter,
+    stream: u32,
+    history: Vec<Vec<u8>>,
+    snap: &Snapshot,
+    sub: &OutputSubscription,
+    alive: &AtomicBool,
+    stop: &AtomicBool,
+) {
+    // ADR-0100: the history the window asked for comes first, then the snapshot it ends at; each frame is let go once sent.
+    for frame in history {
+        if send(writer, stream, KIND_TERM_HISTORY, frame).is_err() {
+            return;
+        }
+    }
+    // Each repaint is followed by the size it was made at, so a client that paints the screen itself (rather than resizing the
+    // agent to fit) knows how wide the program thinks its lines are.
+    let repaint = |snap: &Snapshot| {
+        send(writer, stream, KIND_TERM_SNAPSHOT, snap.to_ansi())
+            .and_then(|()| send(writer, stream, KIND_TERM_RESIZE, size_payload(snap.size)))
+    };
+    if repaint(snap).is_err() {
+        return;
+    }
+    while alive.load(Ordering::Acquire) && !stop.load(Ordering::Acquire) {
+        let sent = match sub.recv_timeout(POLL) {
+            Ok(Output::Data(b)) => send(writer, stream, KIND_TERM_DATA, b.to_vec()),
+            Ok(Output::Resize(s)) => send(writer, stream, KIND_TERM_RESIZE, size_payload(s)),
+            Ok(Output::Exited(st)) => {
+                let _ = send(writer, stream, KIND_TERM_EXIT, exit_payload(&st));
+                return;
+            }
+            // What was dropped can include the exit: a terminal that has ended says so after its last snapshot, and one that is
+            // already gone (or a subscription that ends without its exit) gets the unknown exit, so the client still hears it ended.
+            // F1500: always this subscription's own terminal, never the one a restart started for the agent since.
+            Ok(Output::Lagged) => match sub.resync().map(|s| (s.exit, s)) {
+                Some((None, s)) => repaint(&s),
+                Some((Some(st), s)) => {
+                    let _ = repaint(&s)
+                        .and_then(|()| send(writer, stream, KIND_TERM_EXIT, exit_payload(&st)));
+                    return;
+                }
+                None => {
+                    let _ = send(writer, stream, KIND_TERM_EXIT, unknown_exit_payload());
+                    return;
+                }
+            },
+            Err(RecvTimeoutError::Timeout) => Ok(()),
+            Err(RecvTimeoutError::Disconnected) => {
+                let _ = send(writer, stream, KIND_TERM_EXIT, unknown_exit_payload());
+                return;
+            }
+        };
+        if sent.is_err() {
+            return;
+        }
+    }
+}
+
+pub(super) fn pump_chat(
+    writer: &SharedWriter,
+    stream: u32,
+    entries: Vec<v1::ChatEntry>,
+    subscription: crate::chat::ChatSubscription,
+    alive: &AtomicBool,
+    stop: &AtomicBool,
+) {
+    let snapshot = v1::ChatSnapshot { entries };
+    if send(writer, stream, KIND_CHAT_SNAPSHOT, snapshot.encode_to_vec()).is_err() {
+        return;
+    }
+    while alive.load(Ordering::Acquire) && !stop.load(Ordering::Acquire) {
+        match subscription.recv_timeout(POLL) {
+            Ok(e) => {
+                if send(writer, stream, KIND_CHAT_ENTRY, e.encode_to_vec()).is_err() {
+                    return;
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            // The follower was dropped: the transcript changed faster than this client read it (ADR-0090). The stream is ended
+            // explicitly (a close frame), never left silent, so the client (and the uplink relay in front of it) subscribes again and
+            // gets the ring as a fresh snapshot instead of keeping a transcript with a hole in it.
+            Err(RecvTimeoutError::Disconnected) => {
+                let _ = send(writer, stream, STREAM_CLOSE, Vec::new());
+                return;
+            }
+        }
+    }
+}
+
+/// A blocking client for the control socket (used by the CLI and tests).
+/// Writes frames on a control connection ([`Client::writer`]).
+pub struct FrameWriter(pub(super) LocalStream);
+
+impl FrameWriter {
+    pub fn send(&mut self, frame: &Frame) -> io::Result<()> {
+        let bytes = frame
+            .encode(DEFAULT_MAX_PAYLOAD)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "frame too large"))?;
+        self.0.write_all(&bytes)
+    }
+}

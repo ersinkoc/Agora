@@ -1,0 +1,1448 @@
+//! Executing one command: the big match, and forgetting, stopping and resuming agents, files and terminals it calls.
+
+use super::*;
+
+/// Run one command. Terminal subscription is handled by the connection (it needs the stream).
+pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
+    use v1::command_ok::Result as Ok_;
+    // ADR-0104 O2: a node that is stopping runs nothing more; it is going offline.
+    let Some(_running) = ctx.admit() else {
+        return Err(Error::new(ErrorCode::NodeOffline).with("node_id", ctx.node_id.as_str()));
+    };
+    if matches!(
+        cmd,
+        Cmd::AgentKinds(_) | Cmd::AgentStart(_) | Cmd::AgentLaunch(_) | Cmd::AgentResume(_)
+    ) {
+        ctx.reload_manifests();
+    }
+    match cmd {
+        Cmd::ProjectList(_) => Ok(v1::CommandOk {
+            result: Some(Ok_::ProjectList(v1::ProjectListResult {
+                projects: ctx
+                    .projects
+                    .iter()
+                    .map(|p| v1::ProjectSummary {
+                        project_id: p.id.clone(),
+                        name: p.name.clone(),
+                    })
+                    .collect(),
+            })),
+        }),
+        Cmd::TaskDispatch(d) => task_dispatch(ctx, d),
+        // A mesh message another node's agent sent, routed here by the hub with `origin` set by the hub (ADR-0031).
+        Cmd::MeshPost(p) => {
+            if p.origin.is_empty() {
+                return Err(invalid("origin"));
+            }
+            let Some(mesh) = &ctx.mesh else {
+                return Err(Error::new(ErrorCode::MeshRecipientUnknown).with("to", p.to.as_str()));
+            };
+            mesh.deliver_remote_linked(
+                &p.origin,
+                &p.from_agent,
+                &AgentId::new(&p.to),
+                &p.body,
+                &p.refs,
+                &agora_mesh::broker::PostLink {
+                    message_id: &p.message_id,
+                    reply_to: &p.reply_to,
+                    reply_to_node: &p.reply_to_node,
+                },
+                &ctx.node_id,
+            )?;
+            Ok(v1::CommandOk {
+                result: Some(Ok_::Empty(v1::Empty {})),
+            })
+        }
+        // ADR-0039 amendment B: only the hub asks for this, and the uplink answers it where the hub's commands enter; from the
+        // local socket it would hand this node's board work to nobody.
+        Cmd::BoardJoin(_) => Err(capability_missing("board.join.local")),
+        // ADR-0109: only the hub delivers a durable handoff; the uplink takes it where the hub's commands enter, once negotiated
+        // and under the node's grant policy. A local client cannot add an entry to an agent's durable inbox.
+        Cmd::DeliverTaskAcceptanceNotice(_) => Err(capability_missing(
+            agora_protocol::handshake::TASK_ACCEPTANCE_NOTICE_V1,
+        )),
+        Cmd::DeliverTaskHandoff(_) => Err(capability_missing(
+            agora_protocol::handshake::TASK_HANDOFF_V1,
+        )),
+        // Grants are made and judged where the hub's commands enter the node; the local socket has no use for them
+        // (the person at this machine is not routed through the hub, ADR-0041).
+        Cmd::GrantCreate(_) | Cmd::GrantList(_) | Cmd::GrantRevoke(_) => {
+            Err(Error::new(ErrorCode::ProtocolCapabilityMissing).with("capability", "grants.local"))
+        }
+        Cmd::AgentKinds(_) => {
+            let kinds = ctx
+                .sup()
+                .kinds()
+                .into_iter()
+                .map(|k| v1::AgentKind {
+                    provider: k.provider,
+                    kind: k.kind,
+                    display_name: k.display_name,
+                    level: match k.level {
+                        agora_core::IntegrationLevel::L0Generic => v1::IntegrationLevel::L0Generic,
+                        agora_core::IntegrationLevel::L1Manifest => {
+                            v1::IntegrationLevel::L1Manifest
+                        }
+                        agora_core::IntegrationLevel::L2Acp => v1::IntegrationLevel::L2Acp,
+                        agora_core::IntegrationLevel::L3Adapter => v1::IntegrationLevel::L3Adapter,
+                    } as i32,
+                    installed: k.installed,
+                    // ADR-0069: a bare file name, never a path (a manifest may name its program by path).
+                    program: std::path::Path::new(&k.program)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                    settings: k
+                        .settings
+                        .iter()
+                        .map(|st| v1::LaunchSettingSpec {
+                            id: st.id.clone(),
+                            label: st.label.clone(),
+                            values: st.values.clone(),
+                            default_value: st.default.clone().unwrap_or_default(),
+                        })
+                        .collect(),
+                    launch_options: k
+                        .launch_options
+                        .iter()
+                        .map(|o| v1::LaunchOption {
+                            id: o.id.clone(),
+                            label: o.label.clone(),
+                            skips_permissions: o.skips_permissions,
+                        })
+                        .collect(),
+                })
+                .collect();
+            Ok(v1::CommandOk {
+                result: Some(Ok_::AgentKinds(v1::AgentKindsResult { kinds })),
+            })
+        }
+        Cmd::AgentList(l) => {
+            // Only this node's agents: a node answers for itself (the hub merges across nodes).
+            if !l.node_id.is_empty() && l.node_id != ctx.node_id {
+                return Err(Error::new(ErrorCode::NodeOffline).with("node_id", l.node_id.as_str()));
+            }
+            // #1120: the agents an earlier process of this node ran that ended and are still kept (ADR-0060), read before the
+            // supervisor's lock is taken (never both at once). Listed as that process listed them: stopped, in their folder.
+            let kept = ctx
+                .ledger
+                .as_ref()
+                .map(|l| l.ended(crate::daemon::now_ms()))
+                .unwrap_or_default();
+            // ADR-0107: the agents it found interrupted and still offers (oldest id first), read before the lock as well.
+            let found = ctx
+                .ledger
+                .as_ref()
+                .map(|l| l.interrupted())
+                .unwrap_or_default();
+            // One lock for the whole answer (the mutex is not reentrant).
+            let sup = ctx.sup();
+            let views = sup.list();
+            // An id the supervisor holds (one being resumed or started again) is listed from the supervisor only. Whether Resume is
+            // offered is decided here, under the lock, as the node's announcement decides it.
+            let interrupted: Vec<(crate::ledger::Entry, bool)> = found
+                .into_iter()
+                .filter(|e| !views.iter().any(|v| v.id.as_str() == e.agent_id))
+                .map(|e| {
+                    let resumable = sup.offers_resume(&e);
+                    (e, resumable)
+                })
+                .collect();
+            let earlier: Vec<v1::AgentSummary> = kept
+                .into_iter()
+                .filter(|e| !views.iter().any(|v| v.id.as_str() == e.agent_id))
+                .map(|e| v1::AgentSummary {
+                    state: crate::ledger::proto_state(&e.last_state) as i32,
+                    agent_id: e.agent_id,
+                    kind: e.kind,
+                    worktree_id: e.folder,
+                    terminal_id: String::new(),
+                    running: false,
+                    restarts: 0,
+                })
+                .collect();
+            let mut agents: Vec<v1::AgentSummary> = earlier
+                .into_iter()
+                .chain(views.into_iter().map(|v| {
+                    let has_terminal = sup.terminal(&v.id).is_some();
+                    v1::AgentSummary {
+                        agent_id: v.id.as_str().to_string(),
+                        kind: v.kind,
+                        state: match v.state {
+                            agora_core::AgentState::Working => v1::AgentState::Working,
+                            agora_core::AgentState::Blocked => v1::AgentState::Blocked,
+                            agora_core::AgentState::Idle => v1::AgentState::Idle,
+                            agora_core::AgentState::Done => v1::AgentState::Done,
+                            agora_core::AgentState::Unknown => v1::AgentState::Unspecified,
+                        } as i32,
+                        worktree_id: v.worktree.to_string_lossy().into_owned(),
+                        terminal_id: if has_terminal {
+                            terminal_id_of(&v.id)
+                        } else {
+                            String::new()
+                        },
+                        running: v.running,
+                        restarts: v.restarts,
+                    }
+                }))
+                .collect();
+            // One list in id order (`agent-2` before `agent-10`), whether a row comes from the ledger or the supervisor (#1122 review).
+            agents.sort_by_key(|a| {
+                (
+                    crate::ledger::id_number(&a.agent_id).unwrap_or(u64::MAX),
+                    a.agent_id.clone(),
+                )
+            });
+            drop(sup);
+            // Each row is the `AgentInterrupted` the node announces for it (the same builder), built after the lock is released: whether
+            // its process still runs is a look at the system.
+            let interrupted = interrupted
+                .iter()
+                .map(|(e, resumable)| e.interrupted_event(*resumable))
+                .collect();
+            Ok(v1::CommandOk {
+                result: Some(Ok_::AgentList(v1::AgentListResult {
+                    agents,
+                    interrupted,
+                })),
+            })
+        }
+        Cmd::WorkspaceQuery(q) => {
+            let path = q
+                .workspace_id
+                .strip_prefix("directory:")
+                .ok_or_else(|| invalid("workspace_id"))?
+                .to_string();
+            let cmd = match q.operation.as_str() {
+                "list" => Cmd::FilesList(v1::FilesList {
+                    worktree_id: path,
+                    path: q.path.clone(),
+                }),
+                "read" => Cmd::FilesRead(v1::FilesRead {
+                    worktree_id: path,
+                    path: q.path.clone(),
+                }),
+                "diff" => Cmd::GitDiff(v1::GitDiff {
+                    worktree_id: path,
+                    path: if q.path.is_empty() {
+                        ".".into()
+                    } else {
+                        q.path.clone()
+                    },
+                }),
+                "status" => Cmd::GitStatus(v1::GitStatus { worktree_id: path }),
+                "history" => Cmd::GitLog(v1::GitLog {
+                    worktree_id: path,
+                    limit: q.limit,
+                }),
+                _ => return Err(invalid("workspace.operation")),
+            };
+            execute(ctx, &cmd)
+        }
+        Cmd::DirectoryInspect(d) => {
+            let registered = ctx
+                .projects
+                .iter()
+                .any(|p| p.id == d.path || p.name == d.path);
+            let path =
+                if registered || (!Path::new(&d.path).is_dir() && !d.path.contains(['/', '\\'])) {
+                    resolve_project(ctx, &d.path)?
+                        .root
+                        .to_string_lossy()
+                        .into_owned()
+                } else {
+                    d.path.clone()
+                };
+            let (mut info, _) =
+                crate::directory::inspect(&path, &ctx.node_id, d.create_project_id)?;
+            info.previous_project_id = ctx
+                .directories
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .previous(&info);
+            Ok(v1::CommandOk {
+                result: Some(Ok_::DirectoryInfo(info)),
+            })
+        }
+        Cmd::DirectoryList(d) => {
+            // The same folders a launch refuses stay out of the listing (ADR-0053); `node_home` is the folder the worktrees are in.
+            // The scope is compared with the listed folder by prefix in `std::fs::canonicalize`'s spelling: when it cannot be
+            // canonicalized the listing is refused rather than compared with a raw path that would never match (fail closed).
+            let canon = |p: &Path| std::fs::canonicalize(p).map_err(|_| invalid("directory.path"));
+            let worktrees = canon(&ctx.worktree_root)?;
+            let node_home = worktrees
+                .parent()
+                .map_or_else(|| worktrees.clone(), Path::to_path_buf);
+            let home = match crate::usage_files::home_dir() {
+                Some(h) => Some(canon(&h)?),
+                None => None,
+            };
+            let scope = crate::directory::ListScope {
+                home: home.as_deref(),
+                node_home: &node_home,
+                worktree_root: &worktrees,
+                budget: LIST_BUDGET,
+            };
+            Ok(v1::CommandOk {
+                result: Some(Ok_::DirectoryEntries(crate::directory::list(
+                    &d.path, &scope,
+                )?)),
+            })
+        }
+        Cmd::AgentLaunch(a) => {
+            // F1012: the folder is held from before it is checked, the start goes into the held folder, and a path that leads to
+            // another folder after the check (the folder, or one above it, moved or swapped for a link) is refused.
+            let held = agora_platform::HeldFolder::open(Path::new(&a.path));
+            let (info, project) = crate::directory::inspect(&a.path, &ctx.node_id, false)?;
+            // ADR-0115: a launch signed for the folder's id in an older spelling is the same project.
+            if info.path != a.path || !agora_core::same_project(&info.project_id, &a.project_id) {
+                return Err(invalid("directory.project_id"));
+            }
+            let folder = held
+                .ok()
+                .filter(agora_platform::HeldFolder::in_place)
+                .ok_or_else(|| invalid("directory.path"))?;
+            if a.separate_worktree && info.git_root.is_empty() {
+                return Err(invalid("directory.git_root"));
+            }
+            let mut bindings = ctx.directories.lock().unwrap_or_else(|e| e.into_inner());
+            if !bindings.previous(&info).is_empty() && !a.accept_identity_change {
+                return Err(invalid("directory.identity_changed"));
+            }
+            let n = ctx.names.fetch_add(1, Ordering::SeqCst);
+            let stamp = crate::grants::now_ms();
+            let req = StartRequest {
+                kind: a.kind.clone(),
+                checkout: PathBuf::from(&info.path),
+                worktree_root: ctx.worktree_root.clone(),
+                name: format!("{}-{stamp:x}{n}", a.kind),
+                base: None,
+            };
+            // Record only an explicitly confirmed identity. A failed process never owns or removes the existing directory.
+            bindings.confirm(&info)?;
+            drop(bindings);
+            let mut sup = ctx.sup();
+            let id = sup
+                .start_selected_with_options(
+                    &req,
+                    project,
+                    Path::new(&info.git_root),
+                    a.separate_worktree,
+                    &crate::launch_options::Requested {
+                        ids: a.launch_options.clone(),
+                        confirmed: a.confirmed_launch_options.clone(),
+                        // ADR-0066: a launch through the hub with settings was refused where the hub's commands enter (its
+                        // signature does not cover them yet); here they come from this machine's own socket.
+                        settings: a
+                            .settings
+                            .iter()
+                            .map(|st| (st.id.clone(), st.value.clone()))
+                            .collect(),
+                    },
+                    Instant::now(),
+                    Some(folder),
+                )
+                .map_err(sup_err)?;
+            let view = sup
+                .list()
+                .into_iter()
+                .find(|v| v.id == id)
+                .ok_or_else(|| invalid("agent.id"))?;
+            let has_terminal = sup.terminal(&id).is_some();
+            let session = sup.session_of(&id);
+            let launch = launch_of(&view);
+            let path = view.worktree.to_string_lossy().into_owned();
+            let workspace_id = format!("directory:{path}");
+            drop(sup);
+            // P2-16: under a policy that refuses skipping, the agent's first reports are judged by the tick before it is announced;
+            // waited for here, off the supervisor's lock (never in the tick), at most `FIRST_REPORT_WAIT`.
+            crate::supervisor::await_first_reports(&ctx.supervisor, &id).map_err(sup_err)?;
+            if let Some(ev) = &ctx.events {
+                let git_root = if a.separate_worktree {
+                    let root = req.worktree_root.join(&req.name);
+                    agora_platform::canonicalize_plain(&root)
+                        .unwrap_or(root)
+                        .to_string_lossy()
+                        .into_owned()
+                } else {
+                    info.git_root.clone()
+                };
+                ev.directory_agent_launched_with(
+                    &id,
+                    &v1::WorkspaceRegistered {
+                        workspace_id: workspace_id.clone(),
+                        node_id: ctx.node_id.clone(),
+                        project_id: info.project_id.clone(),
+                        path: path.clone(),
+                        git_root,
+                        branch: if a.separate_worktree {
+                            format!("agent/{}", req.name)
+                        } else {
+                            info.branch.clone()
+                        },
+                        managed_worktree: a.separate_worktree,
+                        // Counted by the Git watcher, woken below, which sends it as this workspace's status right after; a
+                        // `status` here (three git processes, seconds on Windows) only made the start answer later.
+                        files_changed: 0,
+                    },
+                    &a.kind,
+                    has_terminal,
+                    &launch,
+                    view.run_id,
+                );
+                // ADR-0060: a session id the node chose at launch, recorded right after the start.
+                if let Some(session) = &session {
+                    ev.session_reported(&id, session);
+                }
+            }
+            ctx.wake_git();
+            Ok(v1::CommandOk {
+                result: Some(Ok_::AgentLaunch(v1::AgentLaunchResult {
+                    agent_id: id.as_str().into(),
+                    terminal_id: if has_terminal {
+                        terminal_id_of(&id)
+                    } else {
+                        String::new()
+                    },
+                    workspace_id,
+                    path,
+                })),
+            })
+        }
+        Cmd::AgentResume(a) => {
+            // A person pressed Resume: they are there and can say what they want, so no "carry on" message (ADR-0060 Amendment A).
+            resume_agent(ctx, &a.agent_id, a.new_session, false).map(|r| v1::CommandOk {
+                result: Some(Ok_::AgentLaunch(r)),
+            })
+        }
+        Cmd::AgentStart(a) => {
+            if !a.worktree_id.is_empty() {
+                return Err(capability_missing("agent.start.existing_worktree"));
+            }
+            let project = resolve_project(ctx, &a.project_id)?;
+            let n = ctx.names.fetch_add(1, Ordering::SeqCst);
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            let req = StartRequest {
+                kind: a.kind.clone(),
+                checkout: project.root.clone(),
+                worktree_root: ctx.worktree_root.clone(),
+                name: format!("{}-{stamp:x}{n}", a.kind),
+                base: None,
+            };
+            let mut sup = ctx.sup();
+            let id = sup
+                .start_with_options(
+                    &req,
+                    &crate::launch_options::Requested {
+                        ids: a.launch_options.clone(),
+                        confirmed: a.confirmed_launch_options.clone(),
+                        // ADR-0066: from this machine's own socket only (the hub's path refuses a start with settings).
+                        settings: a
+                            .settings
+                            .iter()
+                            .map(|st| (st.id.clone(), st.value.clone()))
+                            .collect(),
+                    },
+                    Instant::now(),
+                )
+                .map_err(sup_err)?;
+            let view = sup.list().into_iter().find(|v| v.id == id);
+            let launch = view.as_ref().map(launch_of).unwrap_or_default();
+            let worktree = view
+                .as_ref()
+                .map(|v| v.worktree.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let branch = view.as_ref().map(|v| v.branch.clone()).unwrap_or_default();
+            let has_terminal = sup.terminal(&id).is_some();
+            let prompt_term = if !a.prompt.is_empty() {
+                sup.terminal(&id).and_then(|h| h.input_handle().ok())
+            } else {
+                None
+            };
+            let session = sup.session_of(&id);
+            drop(sup);
+            // P2-16: under a policy that refuses skipping, the agent's first reports are judged by the tick before it is announced;
+            // waited for here, off the supervisor's lock (never in the tick), at most `FIRST_REPORT_WAIT`.
+            crate::supervisor::await_first_reports(&ctx.supervisor, &id).map_err(sup_err)?;
+            if let Some(ev) = &ctx.events {
+                ev.agent_launched_with(
+                    &id,
+                    &project.id,
+                    &ctx.node_id,
+                    &project.root,
+                    std::path::Path::new(&worktree),
+                    &branch,
+                    &a.kind,
+                    has_terminal,
+                    &launch,
+                    view.as_ref().and_then(|v| v.run_id),
+                );
+                if let Some(session) = &session {
+                    ev.session_reported(&id, session);
+                }
+            }
+            if !a.prompt.is_empty() {
+                if let Some(control) = prompt_term {
+                    let _ = crate::task_dispatch::type_prompt(&control, &a.prompt);
+                } else if !has_terminal {
+                    let _ = submit_to_adapter(ctx, ctx.sup(), &id, &a.prompt, |_| {});
+                }
+            }
+            ctx.wake_git();
+            Ok(v1::CommandOk {
+                result: Some(Ok_::AgentStart(v1::AgentStartResult {
+                    terminal_id: if has_terminal {
+                        terminal_id_of(&id)
+                    } else {
+                        String::new()
+                    },
+                    agent_id: id.as_str().to_string(),
+                    worktree_id: worktree,
+                })),
+            })
+        }
+        Cmd::AgentStop(a) => {
+            let id = AgentId::new(a.agent_id.clone());
+            // ADR-0057: its helpers (and theirs) first, when asked; found before the parent stops.
+            let helpers = match (&ctx.spawn, a.stop_helpers) {
+                (Some(s), true) => {
+                    // ADR-0119: its helpers on other machines stop too.
+                    s.release_remote(&id, true);
+                    s.running_helpers(&id)
+                }
+                _ => Vec::new(),
+            };
+            let stopped_now = ctx.sup().stop(&id);
+            // ADR-0060: an interrupted agent whose process outlived the node is stopped by ending exactly that process.
+            if let (Err(SupervisorError::NotFound(_)), Some(ledger)) = (&stopped_now, &ctx.ledger) {
+                // Also when its old process has ended since it was announced still running: the stop then signals nothing and
+                // only says it is interrupted without a process, so Resume and Start again are offered again.
+                if ledger.get(&a.agent_id).is_some_and(|e| e.interrupted()) {
+                    stop_survivor(ctx, ledger, &a.agent_id)?;
+                    // Its helpers that outlived the node too, and theirs, when asked (ADR-0057).
+                    if a.stop_helpers {
+                        let mut todo = vec![a.agent_id.clone()];
+                        let mut seen = std::collections::HashSet::new();
+                        while let Some(parent) = todo.pop() {
+                            for h in ledger.interrupted() {
+                                if h.parent_agent_id == parent && seen.insert(h.agent_id.clone()) {
+                                    if h.process().is_some() {
+                                        stop_survivor(ctx, ledger, &h.agent_id)?;
+                                    }
+                                    todo.push(h.agent_id);
+                                }
+                            }
+                        }
+                    }
+                    return Ok(ok_empty());
+                }
+            }
+            let events = stopped_now.map_err(sup_err)?;
+            let mut stopped = vec![(id, events)];
+            for h in helpers {
+                // One that ended meanwhile is simply not stopped again.
+                if let Ok(events) = ctx.sup().stop(&h) {
+                    stopped.push((h, events));
+                }
+            }
+            for (id, events) in stopped {
+                if let Some(mesh) = &ctx.mesh {
+                    mesh.unregister_because(&id, "stopped");
+                }
+                if let Some(s) = &ctx.spawn {
+                    s.agent_ended(&id);
+                }
+                // ADR-0090: what its adapter still asked permission for is withdrawn, and its entries in the conversation say
+                // cancelled (the agent left before anyone decided).
+                if let Some(approvals) = &ctx.approvals {
+                    // ADR-0090 Amendment A: a card to switch this agent to a mode that skips permission questions named its session,
+                    // which ends here; no decision may apply it later.
+                    for approval in approvals.withdraw_skips(&id, None) {
+                        if let Some(ev) = &ctx.events {
+                            ev.approval_resolved(&approval, false, "");
+                        }
+                    }
+                    for approval in approvals.cancel_adapter_requests(&id) {
+                        ctx.chat.set_permission(
+                            &id,
+                            &approval,
+                            v1::PermissionOutcome::Cancelled,
+                            crate::daemon::now_ms(),
+                        );
+                        if let Some(ev) = &ctx.events {
+                            ev.approval_resolved(&approval, false, "");
+                        }
+                    }
+                }
+                for e in &events {
+                    if let SupervisorEvent::PromptsDropped { agent, tags } = e {
+                        ctx.chat.drop_queued(agent, tags, crate::daemon::now_ms());
+                        // ADR-0095: a dispatch prompt that waited in the stopped agent's queue gives its task back.
+                        if let Some(mesh) = &ctx.mesh {
+                            for g in mesh.dispatches().dropped(agent, tags) {
+                                mesh.give_back(&g);
+                            }
+                        }
+                    }
+                }
+                if let Some(ev) = &ctx.events {
+                    ev.supervisor_events(&events, &ctx.sup().list());
+                }
+            }
+            Ok(ok_empty())
+        }
+        Cmd::AgentPrompt(a) => {
+            let id = AgentId::new(a.agent_id.clone());
+            // A person's prompt ends the agent's `inbox_wait`, so its turn ends and the prompt is read (a mesh-typed prompt never
+            // comes this way: `task_dispatch` types it).
+            person_input(ctx, &id);
+            let sup = ctx.sup();
+            if sup.terminal(&id).is_none() {
+                // An adapter agent takes prompts through its adapter; the request is part of its conversation.
+                let (queued, queue_len) = submit_to_adapter(ctx, sup, &id, &a.text, |_| {})?;
+                return Ok(prompt_result(queued, queue_len));
+            }
+            let control = sup
+                .terminal(&id)
+                .and_then(|h| h.input_handle().ok())
+                .ok_or_else(|| {
+                    Error::new(ErrorCode::AgentNotFound).with("agent_id", a.agent_id.as_str())
+                })?;
+            // The write happens after the supervisor lock is let go (seen with WrongStack: text and Enter must be two writes).
+            drop(sup);
+            crate::task_dispatch::type_prompt(&control, &a.text).map_err(|_| {
+                Error::new(ErrorCode::AgentNotFound).with("agent_id", a.agent_id.as_str())
+            })?;
+            Ok(ok_empty())
+        }
+        // ADR-0058: the user's own switch; the supervisor refuses a terminal agent, an adapter without the switch and an id the
+        // agent did not offer.
+        // The adapter's answer is waited for after the supervisor's lock is let go (`AdapterCall::run`).
+        Cmd::AgentSetMode(a) => {
+            let id = AgentId::new(a.agent_id.clone());
+            let (prepared, twins) = {
+                let sup = ctx.sup();
+                let prepared =
+                    sup.prepare_set_option(&id, agora_adapters::host::OptionKind::Mode, &a.mode);
+                (prepared, sup.mode_config_ids(&id))
+            };
+            let mut settles = vec![(SkipKind::Mode, "mode".to_string())];
+            settles.extend(twins.into_iter().map(|c| (SkipKind::Config, c)));
+            switch(ctx, &id, &settles, prepared)
+        }
+        Cmd::AgentSetModel(a) => {
+            let id = AgentId::new(a.agent_id.clone());
+            let prepared = ctx.sup().prepare_set_option(
+                &id,
+                agora_adapters::host::OptionKind::Model,
+                &a.model,
+            );
+            switch(ctx, &id, &[], prepared)
+        }
+        // ADR-0090: the user's own change of an option the agent reported (the reasoning effort is one). The supervisor checks the id and
+        // the value against the report, and the node's `skip_permissions` policy against what the choice does.
+        Cmd::AgentSetConfig(a) => {
+            let id = AgentId::new(a.agent_id.clone());
+            let (prepared, twins) = {
+                let sup = ctx.sup();
+                let prepared = sup.prepare_set_config(&id, &a.config_id, &a.value);
+                (prepared, sup.mode_config_ids(&id))
+            };
+            let mut settles = vec![(SkipKind::Config, a.config_id.clone())];
+            if twins.contains(&a.config_id) {
+                settles.push((SkipKind::Mode, "mode".to_string()));
+            }
+            switch(ctx, &id, &settles, prepared)
+        }
+        // ADR-0090: ends the agent's current turn; the agent and its process live on (`AgentStop` ends them). Permission requests of
+        // the turn are withdrawn and shown as cancelled; queued prompts are kept unless `drop_queue` says to throw them away.
+        Cmd::AgentCancelTurn(a) => {
+            let id = AgentId::new(a.agent_id.clone());
+            let call = ctx.sup().prepare_cancel_turn(&id).map_err(sup_err)?;
+            let generation = call.generation();
+            call.run().map_err(sup_err)?;
+            let dropped = ctx
+                .sup()
+                .adapter_turn_cancelled(&id, generation, a.drop_queue);
+            let now = crate::daemon::now_ms();
+            ctx.chat.drop_queued(&id, &dropped, now);
+            // ADR-0095: a dropped dispatch prompt gives its task back.
+            if let Some(mesh) = &ctx.mesh {
+                for g in mesh.dispatches().dropped(&id, &dropped) {
+                    mesh.give_back(&g);
+                }
+            }
+            if let Some(approvals) = &ctx.approvals {
+                for approval in approvals.cancel_adapter_requests(&id) {
+                    ctx.chat
+                        .set_permission(&id, &approval, v1::PermissionOutcome::Cancelled, now);
+                    if let Some(ev) = &ctx.events {
+                        ev.approval_resolved(&approval, false, "");
+                    }
+                }
+            }
+            Ok(ok_empty())
+        }
+        Cmd::TerminalInput(t) => {
+            // The write happens after the supervisor lock is let go: a program that does not read its input blocks this
+            // call, and nothing else (ticks, stop and shutdown keep going).
+            let control = with_terminal(ctx, &t.terminal_id, |h| h.input_handle())?;
+            control.write_input(&t.data).map_err(|_| {
+                Error::new(ErrorCode::AgentNotFound).with("agent_id", t.terminal_id.as_str())
+            })?;
+            // Only input the agent takes as a whole (it holds a line until Enter): every key ending the wait would make a model turn
+            // of each key while the person types (agora-ac's review of 36ecfd2e).
+            if t.data.iter().any(|b| matches!(b, b'\r' | b'\n')) {
+                if let Some(id) = agent_of_terminal(&t.terminal_id) {
+                    person_input(ctx, &id);
+                }
+            }
+            Ok(ok_empty())
+        }
+        Cmd::TerminalResize(t) => {
+            let cols = u16::try_from(t.cols).map_err(|_| invalid("cols"))?;
+            let rows = u16::try_from(t.rows).map_err(|_| invalid("rows"))?;
+            // A terminal is at most a few thousand cells wide; the emulator allocates the whole grid.
+            if cols == 0 || cols > MAX_TERMINAL_COLS {
+                return Err(invalid("cols"));
+            }
+            // F1361: a bad row count is named as such, as one that does not fit u16 is above.
+            if rows == 0 || rows > MAX_TERMINAL_ROWS {
+                return Err(invalid("rows"));
+            }
+            with_terminal(ctx, &t.terminal_id, |h| h.resize(Size { cols, rows }))?;
+            Ok(ok_empty())
+        }
+        Cmd::ApprovalResolve(r) => {
+            use crate::approvals::ApprovalError;
+            let Some(approvals) = &ctx.approvals else {
+                return Err(capability_missing("approval.resolve"));
+            };
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+            // ADR-0101: the decision is checked against the node's policy (read from its file at node start) and the launch of the
+            // agent the request is routed to, as they are now, before the queue is locked (the supervisor's lock is never taken under
+            // it). The run checked is kept: the answer goes only to that run (Codex review of PR #1007).
+            let (decide, checked_run) = approvals
+                .agent_of(&r.approval_id)
+                .map(|agent| {
+                    let sup = ctx.sup();
+                    (sup.approval_decide(&agent), sup.adapter_epoch(&agent))
+                })
+                .unwrap_or_default();
+            let resolution = approvals
+                .resolve_decided(r, now, decide)
+                .map_err(|e| match e {
+                    ApprovalError::Unknown => invalid("approval_id"),
+                    ApprovalError::Expired => Error::new(ErrorCode::ApprovalExpired)
+                        .with("approval_id", r.approval_id.as_str()),
+                    ApprovalError::BadSignature => Error::new(ErrorCode::ApprovalSignatureInvalid)
+                        .with("approval_id", r.approval_id.as_str()),
+                    ApprovalError::Forbidden => {
+                        Error::new(ErrorCode::AuthForbidden).with("action", "approval.resolve")
+                    }
+                    ApprovalError::InvalidScope => invalid("scope"),
+                    ApprovalError::ScopeUnavailable => {
+                        Error::new(ErrorCode::ApprovalScopeUnavailable)
+                    }
+                    ApprovalError::ScopeForbidden => Error::new(ErrorCode::ApprovalScopeForbidden),
+                    ApprovalError::AdapterOutdated => {
+                        Error::new(ErrorCode::ApprovalAdapterOutdated)
+                    }
+                })?;
+            // ADR-0057: a start request is the node's own, not an adapter's; its decision (verified above) goes to the spawner,
+            // which announces it with the grant that was signed.
+            if resolution.request.action == crate::approvals::START_ACTION {
+                if let Some(s) = &ctx.spawn {
+                    s.decided(&resolution.request, r)?;
+                }
+                return Ok(ok_empty());
+            }
+            // ADR-0119: a start another machine asked for, verified over v4 above.
+            if resolution.request.action == crate::approvals::REMOTE_START_ACTION {
+                if let Some(s) = &ctx.spawn {
+                    s.remote_decided(&resolution.request, r, now)?;
+                }
+                return Ok(ok_empty());
+            }
+            // ADR-0090 Amendment A: a switch to a mode or option that skips permissions is the node's own request, decided over its own
+            // domain; its answer never goes to an adapter.
+            if resolution.request.action == crate::approvals::SKIP_ACTION {
+                return decide_skip(ctx, r, &resolution);
+            }
+            let (agent, adapter_id, verdict) = (
+                resolution.agent.clone(),
+                resolution.adapter_approval_id.clone(),
+                resolution.verdict,
+            );
+            let approved = verdict == crate::approvals::Verdict::Approved;
+            let always = resolution.always && approved;
+            let call = ctx
+                .sup()
+                .prepare_resolve_approval_scoped(&agent, &adapter_id, approved, always)
+                .and_then(|c| {
+                    // The process was replaced since the policy was checked: the request was the former process's.
+                    if checked_run.is_some_and(|run| run != c.epoch()) {
+                        Err(crate::supervisor::SupervisorError::NotFound(agent.clone()))
+                    } else {
+                        Ok(c)
+                    }
+                });
+            let run = call
+                .as_ref()
+                .ok()
+                .map(crate::supervisor::AdapterCall::epoch);
+            let settle = Settle {
+                chat: Arc::clone(&ctx.chat),
+                events: ctx.events.clone(),
+                supervisor: Arc::clone(&ctx.supervisor),
+                agent: agent.clone(),
+                approval_id: r.approval_id.clone(),
+                action: resolution.request.action.clone(),
+                signer: r.signer_device_id.clone(),
+                approved,
+                always,
+                run,
+            };
+            // ADR-0110 decision 6: a decision whose answer the adapter did not take within the node's wait keeps its card pending
+            // (`kept`), and the adapter's late answer, if it comes, settles it. Security review of PR #1190, S2: every answer call of
+            // the request is counted (`flight_*`), so the request is recorded once, with the first answer that reached the agent,
+            // and as cancelled only when no call that may still deliver one runs.
+            let id = r.approval_id.clone();
+            let call = match call {
+                Ok(c) => c,
+                Err(e) => {
+                    if approvals.flight_ended(&id) {
+                        settle.cancelled();
+                    }
+                    return Err(sup_err(e));
+                }
+            };
+            let may_watch = approvals.flight_begin(&id);
+            // `gave_up`: this call is followed by its thread; `kept`: the card was put back (None: not, or an answer was recorded).
+            let (mut gave_up, mut kept): (bool, Option<bool>) = (false, None);
+            let delivered = if may_watch {
+                let late_wait =
+                    Duration::from_millis(resolution.request.expires_ms.saturating_sub(now))
+                        .min(LATE_ANSWER_MAX);
+                let (late_approvals, late_settle) = (Arc::clone(approvals), settle.clone());
+                call.run_keeping_late(
+                    late_wait,
+                    || {
+                        gave_up = true;
+                        approvals.flight_watched(&id);
+                        kept = approvals.restore_unless_recorded(
+                            &resolution,
+                            crate::daemon::now_ms(),
+                            false,
+                        );
+                    },
+                    move |answered| {
+                        let id = late_settle.approval_id.clone();
+                        if answered.is_ok() {
+                            if late_approvals.flight_delivered(&id, true) {
+                                late_approvals.take_pending(&id);
+                                late_settle.settled();
+                            }
+                        } else if late_approvals.flight_undelivered(&id, false, true) {
+                            late_settle.cancelled();
+                        }
+                    },
+                )
+            } else {
+                // N1: another call of this request is already followed: this one is made as before decision 6.
+                call.run()
+            };
+            // The adapter answers only once the answer was written to the agent (the ACP bridge waits for its writer), so a success
+            // here means the agent was given it.
+            let e = match delivered {
+                Ok(()) => {
+                    if approvals.flight_delivered(&id, false) {
+                        settle.settled();
+                    }
+                    return Ok(ok_empty());
+                }
+                Err(e) => e,
+            };
+            let keep = match (&e, gave_up) {
+                // Followed by its thread: the card was put back (or handed to the expiry sweep) under that thread's lock.
+                (crate::supervisor::SupervisorError::NoAnswer { .. }, true) => false,
+                // B1: never given (the adapter's input is full), or not followed while another call of the request is: nothing
+                // can reach the agent from this call, so the card is put back for another answer.
+                (crate::supervisor::SupervisorError::NoAnswer { given, .. }, false)
+                    if !*given || approvals.flight_is_watched(&id) =>
+                {
+                    true
+                }
+                _ => {
+                    // The decision was verified but the adapter could not be told (it is gone, or no longer holds the request, as
+                    // when an ACP bridge already answered it `cancelled`; or no thread could follow it): the request is over, and
+                    // the entry in the conversation must not stay pending for good. Recorded now unless a followed call may still
+                    // deliver an answer.
+                    if approvals.flight_undelivered(&id, true, false) {
+                        settle.cancelled();
+                    }
+                    return Err(sup_err(e));
+                }
+            };
+            if keep {
+                // R3: ends this call and puts the card back in one step, unless the followed call recorded an answer meanwhile.
+                kept =
+                    approvals.restore_unless_recorded(&resolution, crate::daemon::now_ms(), true);
+            }
+            // A kept card whose agent's run ended during the wait would never be cancelled by that end (it was not in the queue
+            // then): it is ended here, unless an answer took it first.
+            if kept == Some(true)
+                && !run.is_some_and(|run| ctx.sup().runs(&agent, run))
+                && approvals.take_pending(&id)
+                && approvals.flight_ended(&id)
+            {
+                settle.cancelled();
+            }
+            Err(sup_err(e))
+        }
+        Cmd::GitStatus(g) => {
+            let wt = agent_worktree(ctx, &g.worktree_id)?;
+            let st = git::status(&wt).map_err(|e| e.to_protocol())?;
+            Ok(v1::CommandOk {
+                result: Some(Ok_::GitStatus(v1::GitStatusResult {
+                    files_changed: st.files_changed,
+                    insertions: st.insertions,
+                    deletions: st.deletions,
+                    head_commit: st.head_commit,
+                })),
+            })
+        }
+        Cmd::GitLog(g) => {
+            let wt = agent_worktree(ctx, &g.worktree_id)?;
+            let limit = match g.limit {
+                0 => 30,
+                n => (n as usize).min(200),
+            };
+            let commits = git::log(&wt, limit)
+                .map_err(|e| e.to_protocol())?
+                .into_iter()
+                .map(|c| v1::GitCommit {
+                    id: c.id,
+                    subject: c.subject,
+                    author: c.author,
+                    at_ms: c.at_ms,
+                })
+                .collect();
+            Ok(v1::CommandOk {
+                result: Some(Ok_::GitLog(v1::GitLogResult { commits })),
+            })
+        }
+        Cmd::GitDiff(g) => {
+            let wt = agent_worktree(ctx, &g.worktree_id)?;
+            let path = (!g.path.is_empty()).then_some(g.path.as_str());
+            // A path is a path inside the workspace: no absolute paths, no `..`, no git pathspec magic (`:(...)`).
+            if path.is_some_and(|p| {
+                p.starts_with(['/', ':', '-', '\\'])
+                    || p.as_bytes().get(1) == Some(&b':') // a Windows drive (`C:\...`)
+                    || p.split(['/', '\\'])
+                        .any(|c| c == ".." || is_git_component(c))
+            }) {
+                return Err(invalid("path"));
+            }
+            let (mut diff, secret) =
+                git::diff_with(&wt, path, ctx.show_secret).map_err(|e| e.to_protocol())?;
+            if diff.len() > MAX_DIFF_BYTES {
+                let mut end = MAX_DIFF_BYTES;
+                while !diff.is_char_boundary(end) {
+                    end -= 1;
+                }
+                diff.truncate(end);
+            }
+            Ok(v1::CommandOk {
+                result: Some(Ok_::GitDiff(v1::GitDiffResult {
+                    diff,
+                    secret_files: secret
+                        .into_iter()
+                        .map(|c| v1::SecretFileChange {
+                            path: c.path,
+                            added: c.added,
+                            removed: c.removed,
+                        })
+                        .collect(),
+                })),
+            })
+        }
+        Cmd::FilesList(f) => {
+            if is_git_dir(&f.path) {
+                return Err(invalid("path"));
+            }
+            let files = open_files(ctx, &f.worktree_id)?;
+            let entries = files
+                .list(&f.path)
+                .map_err(|e| e.to_protocol())?
+                .into_iter()
+                .filter(|e| !is_git_component(&e.name)) // git's own directory (a file in a linked worktree) is not project content
+                .map(|e| v1::FileEntry {
+                    name: e.name,
+                    is_dir: e.is_dir,
+                    size_bytes: e.size,
+                    secret: e.secret && !ctx.show_secret,
+                })
+                .collect();
+            Ok(v1::CommandOk {
+                result: Some(Ok_::FilesList(v1::FilesListResult { entries })),
+            })
+        }
+        Cmd::FilesRead(f) => {
+            if is_git_dir(&f.path) {
+                return Err(invalid("path"));
+            }
+            let files = open_files(ctx, &f.worktree_id)?;
+            let data = files.read(&f.path).map_err(|e| e.to_protocol())?;
+            Ok(v1::CommandOk {
+                result: Some(Ok_::FilesRead(v1::FilesReadResult { data })),
+            })
+        }
+        Cmd::AgentForget(f) => forget_agent(ctx, &f.agent_id),
+        Cmd::PreviewOpen(o) => preview_open(ctx, o),
+        Cmd::PreviewClose(c) => {
+            let changed = ctx
+                .previews
+                .close(&c.forward_id, c.all, crate::daemon::now_ms())?;
+            preview_changed(ctx, changed);
+            Ok(ok_empty())
+        }
+        Cmd::PreviewList(_) => {
+            let (forwards, changed) = ctx.previews.list(crate::daemon::now_ms());
+            preview_changed(ctx, changed);
+            Ok(v1::CommandOk {
+                result: Some(Ok_::PreviewList(v1::PreviewListResult { forwards })),
+            })
+        }
+        // ADR-0119: not offered until build step 2.
+        Cmd::HelperStart(_)
+        | Cmd::HelperStartResult(_)
+        | Cmd::HelperFollow(_)
+        | Cmd::HelperRelease(_) => Err(capability_missing(
+            agora_protocol::handshake::MESH_SPAWN_REMOTE,
+        )),
+        // ADR-0122: the hub's (a node asks for an item on its hub link); not offered until the build steps.
+        Cmd::ShareItemPublish(_)
+        | Cmd::ShareItemList(_)
+        | Cmd::ShareItemRemove(_)
+        | Cmd::ShareItemGet(_) => Err(capability_missing(agora_protocol::handshake::SHARE_ITEMS)),
+        other => Err(capability_missing(command_name(other))),
+    }
+}
+
+/// ADR-0108: the longest a forget waits for the transcript writer to remove the files (it is woken at once; it may be writing a
+/// batch). Well under the uplink's own deadline for a routed command (`ROUTED_DEADLINE`, 25 s).
+pub(super) const FORGET_WAIT: Duration = Duration::from_secs(10);
+
+/// ADR-0108: the person forgot a closed agent in the window and the hub passed it on (capability `agent.forget.local`). Decided from
+/// this node's own state, not the hub's view: an agent that runs here (in this node or in the holder, waiting for a restart, its
+/// process outliving an earlier node, a resume under way, or running as far as the ledger knows) is refused with `agent.running` and
+/// nothing is touched. Otherwise its ring and unsaved marks go, it is no longer offered for Resume, and the transcript writer removes
+/// `<id>.jsonl` and `<id>.earlier.jsonl` after any batch it took. An agent this node does not know is fine (a forget is idempotent).
+/// The agent tool's own session files, the terminal's scrollback and the worktree stay (ADR-0053).
+pub(super) fn forget_agent(ctx: &ControlContext, agent_id: &str) -> Result<v1::CommandOk, Error> {
+    if !crate::transcript::plain_id(agent_id) {
+        return Err(invalid("agent_id"));
+    }
+    let id = AgentId::new(agent_id);
+    let running = || Error::new(ErrorCode::AgentRunning).with("agent_id", agent_id);
+    let entry = ctx.ledger.as_ref().and_then(|l| l.get(agent_id));
+    // Read before the supervisor's lock (it asks the system about a process).
+    if entry
+        .as_ref()
+        .is_some_and(crate::ledger::Entry::still_running)
+    {
+        return Err(running());
+    }
+    {
+        let sup = ctx.sup();
+        let known = sup.list().iter().any(|v| v.id == id);
+        let live = sup.live(&id)
+            // Started and not ended, and not found interrupted: it runs as far as the ledger knows.
+            || entry.as_ref().is_some_and(|e| !e.ended && !e.interrupted())
+            // Interrupted, and the supervisor holds it again: a resume is under way.
+            || (known && entry.as_ref().is_some_and(crate::ledger::Entry::interrupted));
+        if live {
+            return Err(running());
+        }
+        // Under the supervisor's lock, in memory only: a resume checks the ledger again under this lock before it brings the agent
+        // back, so one that read the entry before now is refused (`agent.not_interrupted`), and none comes between the check above
+        // and this.
+        if let Some(ledger) = &ctx.ledger {
+            ledger.forget(agent_id);
+        }
+    };
+    // Written, and the files removed, after the lock is let go (no disk work under the supervisor's lock). No take-up comes meanwhile
+    // (that happens only as the node starts) and no resume (the ledger no longer offers the agent).
+    if let Some(ledger) = &ctx.ledger {
+        let _ = ledger.flush_all();
+    }
+    let answer = ctx.chat.forget(&id);
+    match answer.recv_timeout(FORGET_WAIT) {
+        Ok(true) => {
+            // Operational log (codes only, never the conversation).
+            crate::log_line!("agent.forget: {agent_id}: conversation removed");
+            Ok(ok_empty())
+        }
+        Ok(false) => Err(Error::new(ErrorCode::Internal).with("incident_id", "agent.forget")),
+        Err(_) => Err(Error::new(ErrorCode::NodeTimeout).with("node_id", ctx.node_id.as_str())),
+    }
+}
+
+/// ADR-0060: ends the process of an interrupted agent that outlived the node (only when it is still the recorded process: one that has
+/// ended, or a pid now used by another process, is not signalled), forgets it, and says the agent is interrupted again, now without
+/// `still_running`.
+pub(super) fn stop_survivor(
+    ctx: &ControlContext,
+    ledger: &crate::ledger::Ledger,
+    agent_id: &str,
+) -> Result<(), Error> {
+    if let Some(p) = ledger.get(agent_id).and_then(|e| e.process()) {
+        agora_platform::kill_process_if_same(&p)
+            .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "unassigned"))?;
+    }
+    ledger.set_process(agent_id, None, 0, crate::daemon::now_ms());
+    if let (Some(ev), Some(e)) = (&ctx.events, ledger.get(agent_id)) {
+        let resumable = ctx.sup().offers_resume(&e);
+        ev.agent_interrupted(&e, resumable);
+    }
+    Ok(())
+}
+
+/// ADR-0060: brings back an agent the session ledger holds as interrupted, under the same id, in the same folder and project, with its
+/// own session (`new_session` false: the kind's `[resume]` argv or the adapter's session load) or a new one ("Start again"). Refused
+/// when the ledger does not hold it as interrupted, when Resume is asked without a session the kind can continue, when the folder is
+/// gone or changed identity (ADR-0052), for a helper whose parent does not run (ADR-0057; its grants and approvals are not restored),
+/// and by the same confinement and limits as a start. The routed path checks the device signature before this (`Grants`).
+/// `carry_on` (Amendment A, only for the node's own automatic resume of an agent that was working): the resume carries the kind's one
+/// "carry on" message when its manifest has one; the ledger then records that it was sent.
+pub(crate) fn resume_agent(
+    ctx: &ControlContext,
+    agent_id: &str,
+    new_session: bool,
+    carry_on: bool,
+) -> Result<v1::AgentLaunchResult, Error> {
+    let ledger = ctx
+        .ledger
+        .as_ref()
+        .ok_or_else(|| capability_missing("agent.resume"))?;
+    let not_interrupted = || Error::new(ErrorCode::AgentNotInterrupted).with("agent_id", agent_id);
+    let entry = ledger
+        .get(agent_id)
+        .filter(crate::ledger::Entry::interrupted)
+        .ok_or_else(not_interrupted)?;
+    let id = AgentId::new(agent_id);
+    let folder = PathBuf::from(&entry.folder);
+    let folder_changed = || {
+        Error::new(ErrorCode::AgentFolderChanged)
+            .with("agent_id", agent_id)
+            .with("path", entry.folder.as_str())
+    };
+    // Its process from before the restart still runs: a second one would continue the same conversation.
+    if entry.still_running() {
+        return Err(Error::new(ErrorCode::AgentStillRunning).with("agent_id", agent_id));
+    }
+    let parent = (!entry.parent_agent_id.is_empty()).then(|| AgentId::new(&entry.parent_agent_id));
+    {
+        let sup = ctx.sup();
+        let views = sup.list();
+        if views.iter().any(|v| v.id == id) {
+            return Err(not_interrupted());
+        }
+        if let Some(p) = &parent {
+            if !views.iter().any(|v| v.id == *p && v.running) {
+                return Err(Error::new(ErrorCode::AgentParentNotRunning)
+                    .with("agent_id", agent_id)
+                    .with("parent_agent_id", p.as_str()));
+            }
+        }
+        // The id goes on a command line for a terminal agent: checked here again, whatever the ledger holds.
+        if !new_session
+            && (!crate::session_files::argv_safe(&entry.session_id) || !sup.resumable(&entry.kind))
+        {
+            return Err(Error::new(ErrorCode::AgentSessionMissing).with("agent_id", agent_id));
+        }
+    }
+    // The folder must still be the one the agent worked in: there, a directory, with the same project identity (ADR-0052), and for a
+    // selected folder the same canonical path and no unconfirmed change of its identity.
+    // F1021: a selected folder is held from before it is checked, and the agent is resumed in the held folder: one that the path no
+    // longer leads to after the check (it, or a folder above it, moved or swapped for a link) is refused.
+    let held = entry
+        .directory
+        .then(|| agora_platform::HeldFolder::open(&folder));
+    let project = if entry.directory {
+        let (info, project) = crate::directory::inspect(&entry.folder, &ctx.node_id, false)
+            .map_err(|_| folder_changed())?;
+        let confirmed = ctx
+            .directories
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .previous(&info)
+            .is_empty();
+        // ADR-0115: an agent recorded before this node folded its project's id resumes in the same project.
+        if info.path != entry.folder
+            || !agora_core::same_project(&info.project_id, &entry.project_id)
+            || !confirmed
+        {
+            return Err(folder_changed());
+        }
+        project
+    } else {
+        let checkout = git::discover_checkout(&folder).map_err(|_| folder_changed())?;
+        if !agora_core::same_project(&checkout.project.to_string(), &entry.project_id) {
+            return Err(folder_changed());
+        }
+        checkout.project
+    };
+    let checked = held
+        .map(|h| {
+            h.ok()
+                .filter(agora_platform::HeldFolder::in_place)
+                .ok_or_else(folder_changed)
+        })
+        .transpose()?;
+    // ADR-0089 decision 5, ADR-0104 C1: a resume continues the conversation its file holds, and a fresh start begins a new file,
+    // numbering on after the earlier session's ids. Read here, outside the supervisor's lock; applied only once the resume went through
+    // (below), so a refused one leaves both as they were.
+    let seed = ctx.chat.read_seed(&id, new_session);
+    let restore = crate::supervisor::Restore {
+        id: id.clone(),
+        kind: entry.kind.clone(),
+        project,
+        folder: folder.clone(),
+        directory: entry.directory,
+        branch: entry.branch.clone(),
+        session: (!new_session).then(|| entry.session_id.clone()),
+        carry_on: carry_on && !new_session,
+        private_config: (entry.directory && !entry.managed_worktree).then(|| {
+            ctx.worktree_root
+                .join(".sessions")
+                .join(format!("resume-{agent_id}"))
+        }),
+    };
+    let (events, views, has_terminal, carried) = {
+        let mut sup = ctx.sup();
+        // ADR-0108: checked again under the supervisor's lock, under which a forget drops the agent from the ledger: a forget that came
+        // after the check above is not undone by bringing the agent back (with the conversation it removed in its ring).
+        if !ledger.get(agent_id).is_some_and(|e| e.interrupted()) {
+            return Err(not_interrupted());
+        }
+        // ADR-0047 decision 1: this agent's own confinement, by its project and kind.
+        let sb = sup
+            .sandboxes()
+            .for_agent(&restore.project.to_string(), &entry.kind);
+        if !sb.enforceable() {
+            return Err(
+                SupervisorError::SandboxUnavailable(entry.kind.clone(), sb.level.name())
+                    .to_protocol(),
+            );
+        }
+        if entry.directory && !entry.managed_worktree {
+            sup.refuse_protected(
+                &restore.project.to_string(),
+                &entry.kind,
+                &folder,
+                &ctx.worktree_root,
+            )
+            .map_err(sup_err)?;
+        }
+        sup.restore(restore).map_err(sup_err)?;
+        if let Some(p) = &parent {
+            sup.set_parent(&id, p);
+        }
+        match sup.resume_in(&id, Instant::now(), checked) {
+            // Still under the supervisor's lock: the new adapter's first words are recorded by the supervision tick, which needs it,
+            // so the transcript is seeded before any of them.
+            Ok(events) => {
+                ctx.chat
+                    .resumed(&id, seed, new_session, crate::daemon::now_ms());
+                (
+                    events,
+                    sup.list(),
+                    sup.terminal(&id).is_some(),
+                    sup.carried_on(&id),
+                )
+            }
+            Err(e) => {
+                sup.unrestore(&id);
+                return Err(sup_err(e));
+            }
+        }
+    };
+    // P2-16: under a policy that refuses skipping, the resumed agent's first reports are judged by the tick before it is announced;
+    // waited for here, off the supervisor's lock (never in the tick), at most `FIRST_REPORT_WAIT`.
+    crate::supervisor::await_first_reports(&ctx.supervisor, &id).map_err(sup_err)?;
+    // Said once for this interruption: the ledger remembers it (so it is not sent again), and the node's log says it was sent.
+    if carried {
+        ledger.mark_continue_sent(agent_id, crate::daemon::now_ms());
+        crate::log_line!("resume: {agent_id} was working when the node stopped; its resume carried the kind's \"carry on\" message");
+    }
+    if new_session {
+        ledger.forget_session(agent_id, crate::daemon::now_ms());
+    }
+    // A resumed helper may not start helpers of its own: the decision that once allowed it is not restored (ADR-0060, 5).
+    if let (Some(p), Some(s)) = (&parent, &ctx.spawn) {
+        s.resumed_helper(&id, p);
+    }
+    let path = views
+        .iter()
+        .find(|v| v.id == id)
+        .map(|v| v.worktree.to_string_lossy().into_owned())
+        .unwrap_or_else(|| entry.folder.clone());
+    let workspace_id = if entry.directory {
+        format!("directory:{path}")
+    } else {
+        String::new()
+    };
+    if let Some(ev) = &ctx.events {
+        if entry.directory {
+            ev.helper_launched(
+                &id,
+                &v1::WorkspaceRegistered {
+                    workspace_id: workspace_id.clone(),
+                    node_id: ctx.node_id.clone(),
+                    project_id: entry.project_id.clone(),
+                    path: path.clone(),
+                    git_root: entry.git_root.clone(),
+                    branch: entry.branch.clone(),
+                    managed_worktree: entry.managed_worktree,
+                    files_changed: 0,
+                },
+                &entry.kind,
+                has_terminal,
+                &entry.parent_agent_id,
+                // The options it was started with (ADR-0059: for its whole life, resumes included), so the badge stays on it.
+                &views
+                    .iter()
+                    .find(|v| v.id == id)
+                    .map(|v| crate::launch_options::LaunchChoice {
+                        ids: v.launch_options.clone(),
+                        args: Vec::new(),
+                        skips_permissions: v.skips_permissions,
+                        settings: v.launch_settings.clone(),
+                    })
+                    .unwrap_or_default(),
+                views.iter().find(|v| v.id == id).and_then(|v| v.run_id),
+            );
+            // Its start is said above with its folder; the rest (its state, its session) as usual.
+            let rest: Vec<SupervisorEvent> = events
+                .into_iter()
+                .filter(|e| !matches!(e, SupervisorEvent::Resumed { .. }))
+                .collect();
+            ev.supervisor_events(&rest, &views);
+        } else {
+            ev.supervisor_events(&events, &views);
+        }
+    }
+    ctx.wake_git();
+    Ok(v1::AgentLaunchResult {
+        agent_id: agent_id.to_string(),
+        terminal_id: if has_terminal {
+            terminal_id_of(&id)
+        } else {
+            String::new()
+        },
+        workspace_id,
+        path,
+    })
+}
+
+/// Git's own directory (or a file standing in for it in a linked worktree) is bookkeeping, not project content: its config
+/// can hold remote URLs with credentials, and a linked worktree's `.git` file names an absolute path elsewhere. Refused here by
+/// name; a spelling no name check knows (the Windows 8.3 short name `GIT~1`, a link to the folder) is refused by `Files` on the
+/// path it really opens.
+pub(super) fn is_git_dir(path: &str) -> bool {
+    path.split(['/', '\\']).any(is_git_component)
+}
+
+/// The largest terminal a client may ask for.
+pub(super) const MAX_TERMINAL_COLS: u16 = 1000;
+pub(super) const MAX_TERMINAL_ROWS: u16 = 1000;
+
+/// Longest one `directory.list` spends reading a folder before it answers with what it has (`truncated`); well inside the
+/// routed command deadline.
+pub(super) const LIST_BUDGET: Duration = Duration::from_secs(5);
+
+/// Largest file `files.read` returns.
+pub(super) const MAX_READ_BYTES: u64 = 512 * 1024;
+
+pub(super) fn open_files(
+    ctx: &ControlContext,
+    worktree_id: &str,
+) -> Result<crate::files::Files, Error> {
+    let wt = agent_worktree(ctx, worktree_id)?;
+    let files = crate::files::Files::open(&wt, MAX_READ_BYTES)
+        .map(|f| f.with_secret_shown(ctx.show_secret))
+        .map_err(|e| e.to_protocol())?;
+    // Judged again on the root `Files` settled on (its own resolution, which every later read and listing is checked against): a
+    // link swapped in after the check above is refused too (audit F1011).
+    if !still_in_place(ctx, &wt, files.root()) {
+        return Err(invalid("worktree_id"));
+    }
+    Ok(files)
+}
+
+/// Whether an agent's folder, recorded as `recorded` when the agent started, is still that folder, `resolved` being where it leads
+/// now (audit F1011). A selected folder is recorded canonical (`directory::inspect`), so it must still resolve to itself; a folder
+/// below the node's worktree root must resolve to that root (the node's own, resolved) joined with the rest. Otherwise a folder
+/// swapped for a link since the start, by anything that can write beside it (another agent of the project), would lead files, diffs
+/// and history wherever the link points, and the secret-file names (ADR-0080) would be judged below the link's target.
+pub(super) fn still_in_place(ctx: &ControlContext, recorded: &Path, resolved: &Path) -> bool {
+    match recorded.strip_prefix(&ctx.worktree_root) {
+        // Both sides in the system's own resolved spelling: the plain one (`canonicalize_plain`) depends on a path's length on
+        // Windows, which the root and the folder below it need not share.
+        Ok(rest) => match (
+            std::fs::canonicalize(&ctx.worktree_root),
+            std::fs::canonicalize(resolved),
+        ) {
+            (Ok(root), Ok(now)) => now == root.join(rest),
+            _ => false,
+        },
+        // Spelled as `directory::inspect` spelled it.
+        Err(_) => agora_platform::canonicalize_plain(resolved).is_ok_and(|now| now == recorded),
+    }
+}
+
+/// Largest diff one answer carries; a bigger one is cut (the file view is for reading, not for patching).
+pub(super) const MAX_DIFF_BYTES: usize = 512 * 1024;
+
+/// The workspace of one of this node's agents, by the id the node reported it under. Only those: a client cannot
+/// point a git command at any other directory, nor at one a link put in the place of an agent's folder ([`still_in_place`]).
+pub(super) fn agent_worktree(ctx: &ControlContext, worktree_id: &str) -> Result<PathBuf, Error> {
+    let wt = ctx
+        .sup()
+        .list()
+        .into_iter()
+        .find(|v| v.worktree.to_string_lossy() == worktree_id)
+        .map(|v| v.worktree)
+        .ok_or_else(|| invalid("worktree_id"))?;
+    if !still_in_place(ctx, &wt, &wt) {
+        return Err(invalid("worktree_id"));
+    }
+    Ok(wt)
+}
+
+/// A person wrote to the agent (typed into its terminal or prompted it): its mesh connections' `inbox_wait` calls end at once
+/// ([`crate::mesh_server::MeshServer::person_input`]).
+pub(super) fn person_input(ctx: &ControlContext, agent: &AgentId) {
+    if let Some(mesh) = &ctx.mesh {
+        mesh.person_input(agent);
+    }
+}
+
+pub(super) fn with_terminal<R>(
+    ctx: &ControlContext,
+    terminal_id: &str,
+    f: impl FnOnce(&crate::terminal::TerminalHandle) -> io::Result<R>,
+) -> Result<R, Error> {
+    let not_found = || Error::new(ErrorCode::AgentNotFound).with("agent_id", terminal_id);
+    let id = agent_of_terminal(terminal_id).ok_or_else(not_found)?;
+    let sup = ctx.sup();
+    let h = sup.terminal(&id).ok_or_else(not_found)?;
+    f(h).map_err(|_| not_found())
+}

@@ -1,0 +1,464 @@
+//! The node's local control socket: protocol commands over a local stream (docs/specs/protocol.md §2, §4).
+//!
+//! Framing is the protocol envelope (`agora_protocol::Frame`). Requests are `CommandRequest` payloads on stream 1
+//! (`KIND_REQUEST`); responses are `CommandResponse` payloads on stream 1 (`KIND_RESPONSE`). A terminal stream is
+//! opened by the client sending its `TerminalSubscribe` request on a dynamic stream id (3 or higher) of its
+//! choosing; after the response, the node writes that terminal's frames on that stream (`KIND_TERM_*`), starting
+//! with a snapshot. Input and resize are ordinary commands (`TerminalInput`, `TerminalResize`). The socket is owner-only,
+//! so no further authentication is needed locally, except where the system lets a confined agent connect (Linux, ADR-0082): a node
+//! that confines agents there requires the control token (`ControlAuth`, first on a connection) from every client; the hub path
+//! adds device auth and approvals.
+//!
+//! Retried requests (same `idempotency_key`) get the stored response and do not repeat their effect.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use agora_core::AgentId;
+use agora_platform::{local_connect, local_listen, LocalStream};
+use agora_protocol::frame::{DEFAULT_MAX_PAYLOAD, STREAM_CLOSE, STREAM_COMMANDS};
+use agora_protocol::v1::{self, command_request::Command as Cmd, command_response::Result as Res};
+use agora_protocol::{Decoder, Error, ErrorCode, Frame};
+use agora_vt::Size;
+use prost::Message;
+
+use crate::approvals::{SkipAsk, SkipKind, SkipRefusal};
+use crate::daemon::EventSink;
+use crate::files::is_git_component;
+use crate::git;
+use crate::supervisor::{
+    Prepared, StartRequest, Submit, Supervisor, SupervisorError, SupervisorEvent,
+};
+use crate::terminal::{Output, OutputSubscription, Snapshot};
+
+mod actions;
+mod client;
+mod execute;
+mod server;
+
+pub(crate) use actions::preview_changed;
+use actions::*;
+// Only the supervisor's tests call it from outside.
+#[cfg(test)]
+pub(crate) use actions::record_always_answer;
+pub use client::{Client, RequestWriter};
+pub(crate) use execute::resume_agent;
+use execute::*;
+pub(crate) use server::opens_stream;
+use server::*;
+pub use server::{ControlServer, FrameWriter};
+
+pub const KIND_REQUEST: u8 = 0;
+pub const KIND_RESPONSE: u8 = 1;
+/// Terminal stream frames, node to client.
+pub const KIND_TERM_DATA: u8 = 0;
+pub const KIND_TERM_SNAPSHOT: u8 = 1;
+/// Payload: cols u16 LE, rows u16 LE.
+pub const KIND_TERM_RESIZE: u8 = 2;
+/// Payload: exit code i32 LE (negative signal number when killed by a signal, `i32::MIN` if unknown).
+pub const KIND_TERM_EXIT: u8 = 3;
+/// ADR-0100: history the window asked for (`TerminalSubscribe.history_lines`), ANSI that puts the newest lines into its scrollback;
+/// sent only right after the subscription's response, before its first snapshot, never with a resync.
+pub const KIND_TERM_HISTORY: u8 = 4;
+/// Chat transcript stream (ADR-0038). Payload: an encoded `ChatSnapshot`, sent first.
+pub const KIND_CHAT_SNAPSHOT: u8 = 10;
+/// Payload: an encoded `ChatEntry`, one for every line added after the snapshot.
+pub const KIND_CHAT_ENTRY: u8 = 11;
+
+const POLL: Duration = Duration::from_millis(100);
+const IDEMPOTENCY_CACHE: usize = 256;
+
+/// A project registered on this node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectEntry {
+    pub id: String,
+    pub name: String,
+    pub root: PathBuf,
+}
+
+/// Everything a connection handler needs.
+pub struct ControlContext {
+    pub supervisor: Arc<Mutex<Supervisor>>,
+    pub projects: Vec<ProjectEntry>,
+    pub worktree_root: PathBuf,
+    pub node_id: String,
+    pub events: Option<Arc<EventSink>>,
+    pub mesh: Option<Arc<crate::mesh_server::MeshServer>>,
+    pub approvals: Option<Arc<crate::approvals::NodeApprovals>>,
+    /// Transcripts of agents without a terminal (ADR-0038).
+    pub chat: Arc<crate::chat::ChatBoard>,
+    directories: Mutex<crate::directory::Bindings>,
+    /// Where the agent manifests live; read again before agents are listed or started.
+    manifests_dir: Option<PathBuf>,
+    /// ADR-0057: agents that start agents; decisions on their requests come through `ApprovalResolve`.
+    spawn: Option<Arc<crate::spawn::Spawner>>,
+    /// Set after an agent starts: the node's Git watcher then checks its folder at once instead of on its next round.
+    git_wake: Option<Arc<AtomicBool>>,
+    /// ADR-0060: the session ledger, which holds the agents `agent.resume` can bring back. `None`: nothing can be resumed.
+    ledger: Option<Arc<crate::ledger::Ledger>>,
+    /// ADR-0080: the owner's policy `files.show_secret`; off unless the policy file says `true`.
+    show_secret: bool,
+    /// ADR-0082: when set, a connection must present it (`ControlAuth`) before any other command is answered.
+    control_token: Option<(crate::control_token::ControlToken, PathBuf)>,
+    names: AtomicU64,
+    seen: Mutex<IdempotencyCache>,
+    /// Signalled when an attempt claimed in `seen.running` ends (F1360).
+    settled: Condvar,
+    /// ADR-0104 O2: set when the node is stopping; from then on no command is run (its connections, local and the hub's, outlive the
+    /// accept loop for a moment), so nothing new reaches an adapter the stop is letting go.
+    stopping: Option<Arc<AtomicBool>>,
+    /// ADR-0104 O2: commands being run now, so a node that stops can let them record what they did first ([`Self::commands_running`]).
+    running: AtomicU64,
+    /// ADR-0088: the preview forwards. Without [`Self::with_previews`] none of the node's own ports is known beyond the probe.
+    pub previews: Arc<crate::preview::Previews>,
+}
+
+/// Counts one command as running while it lives ([`ControlContext::admit`]).
+pub(crate) struct Running<'a>(&'a AtomicU64);
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+#[derive(Default)]
+struct IdempotencyCache {
+    order: VecDeque<String>,
+    responses: HashMap<String, v1::CommandResponse>,
+    /// Keys whose first attempt is still running (F1360): a retry on another connection waits for its answer instead of repeating it.
+    running: HashSet<String>,
+}
+
+/// The right to run the attempt for one idempotency key ([`ControlContext::claim`]); let go when dropped, answered or not.
+struct Claim<'a> {
+    ctx: &'a ControlContext,
+    key: &'a str,
+}
+
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        let mut c = self.ctx.seen.lock().unwrap_or_else(|e| e.into_inner());
+        c.running.remove(self.key);
+        drop(c);
+        self.ctx.settled.notify_all();
+    }
+}
+
+impl ControlContext {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        supervisor: Arc<Mutex<Supervisor>>,
+        projects: Vec<ProjectEntry>,
+        worktree_root: PathBuf,
+        node_id: String,
+        events: Option<Arc<EventSink>>,
+        mesh: Option<Arc<crate::mesh_server::MeshServer>>,
+        approvals: Option<Arc<crate::approvals::NodeApprovals>>,
+        chat: Arc<crate::chat::ChatBoard>,
+    ) -> Self {
+        Self {
+            supervisor,
+            projects,
+            directories: Mutex::new(crate::directory::Bindings::load(
+                worktree_root.join(crate::directory::BINDINGS_FILE),
+            )),
+            worktree_root,
+            node_id,
+            events,
+            mesh,
+            approvals,
+            chat,
+            names: AtomicU64::new(0),
+            manifests_dir: None,
+            spawn: None,
+            git_wake: None,
+            ledger: None,
+            show_secret: false,
+            control_token: None,
+            stopping: None,
+            running: AtomicU64::new(0),
+            previews: Arc::new(crate::preview::Previews::new(Vec::new())),
+            seen: Mutex::new(IdempotencyCache::default()),
+            settled: Condvar::new(),
+        }
+    }
+
+    /// ADR-0082: requires this token from every connection before any command but `ControlAuth` is answered. [`ControlServer::start`]
+    /// writes it to `file` once the socket is bound, and removes the file when the server stops.
+    #[must_use]
+    pub fn with_control_token(
+        mut self,
+        token: crate::control_token::ControlToken,
+        file: PathBuf,
+    ) -> Self {
+        self.control_token = Some((token, file));
+        self
+    }
+
+    /// Wakes the node's Git watcher (`daemon::watch_git`) after an agent starts, so the new folder's changes are counted at once and
+    /// not up to a poll later.
+    #[must_use]
+    pub fn with_git_wake(mut self, wake: Arc<AtomicBool>) -> Self {
+        self.git_wake = Some(wake);
+        self
+    }
+
+    /// ADR-0057: who handles decisions on `agent.start` requests and stopping an agent's helpers.
+    #[must_use]
+    pub fn with_spawner(mut self, spawn: Arc<crate::spawn::Spawner>) -> Self {
+        self.spawn = Some(spawn);
+        self
+    }
+
+    /// ADR-0060: the session ledger `agent.resume` reads.
+    #[must_use]
+    pub fn with_ledger(mut self, ledger: Arc<crate::ledger::Ledger>) -> Self {
+        self.ledger = Some(ledger);
+        self
+    }
+
+    /// ADR-0088: the node's preview forwards (the daemon makes them with the places its own ports are written).
+    #[must_use]
+    pub fn with_previews(mut self, previews: Arc<crate::preview::Previews>) -> Self {
+        self.previews = previews;
+        self
+    }
+
+    /// ADR-0080: secret files are shown (the owner's policy `files.show_secret = true`). Set at start from the policy file only.
+    #[must_use]
+    pub fn with_show_secret(mut self, shown: bool) -> Self {
+        self.show_secret = shown;
+        self
+    }
+
+    /// ADR-0104 O2: how many commands are being run now (one that began before the node's stop flag was set runs to its end).
+    pub fn commands_running(&self) -> u64 {
+        self.running.load(Ordering::Acquire)
+    }
+
+    /// ADR-0104 O2: lets one piece of work in (a command, or an agent the node resumes by itself, #1119 item 3): counted as running
+    /// while the result lives, so a stop that waits for the running commands never misses one that began; `None` once the node is
+    /// stopping (counted before the flag is read).
+    pub(crate) fn admit(&self) -> Option<Running<'_>> {
+        self.running.fetch_add(1, Ordering::AcqRel);
+        let running = Running(&self.running);
+        let stopping = self
+            .stopping
+            .as_ref()
+            .is_some_and(|s| s.load(Ordering::Acquire));
+        (!stopping).then_some(running)
+    }
+
+    /// ADR-0104 O2: the node's stop flag; once it is set every command is refused with `node.offline`.
+    #[must_use]
+    pub fn with_stopping(mut self, stopping: Arc<AtomicBool>) -> Self {
+        self.stopping = Some(stopping);
+        self
+    }
+
+    fn wake_git(&self) {
+        if let Some(wake) = &self.git_wake {
+            wake.store(true, Ordering::Release);
+        }
+    }
+
+    /// Makes the node read its manifest folder again before it lists or starts agents.
+    #[must_use]
+    pub fn with_manifests_dir(mut self, dir: PathBuf) -> Self {
+        self.manifests_dir = Some(dir);
+        self
+    }
+
+    /// Registers manifests added or changed since the node started (a kind whose file was deleted stays until restart). A file
+    /// that does not parse is skipped; `agora doctor` names it.
+    fn reload_manifests(&self) {
+        let Some(dir) = &self.manifests_dir else {
+            return;
+        };
+        let (found, _) = crate::daemon::load_manifests(dir);
+        let mut sup = self.sup();
+        for l in found {
+            sup.register_loaded(l);
+        }
+    }
+
+    fn sup(&self) -> MutexGuard<'_, Supervisor> {
+        self.supervisor.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The stored answer for `key`, or the claim to run its attempt. An attempt with the same key that is still running (a retry that
+    /// came on another connection before the first answer) is waited for, so its effect is not repeated (F1360).
+    fn claim<'a>(&'a self, key: &'a str) -> Result<Claim<'a>, Box<v1::CommandResponse>> {
+        let mut c = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if let Some(prev) = c.responses.get(key) {
+                return Err(Box::new(prev.clone()));
+            }
+            if c.running.insert(key.to_string()) {
+                return Ok(Claim { ctx: self, key });
+            }
+            c = self.settled.wait(c).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    fn remember(&self, key: &str, resp: &v1::CommandResponse) {
+        let mut c = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        if c.responses.insert(key.to_string(), resp.clone()).is_none() {
+            c.order.push_back(key.to_string());
+            while c.order.len() > IDEMPOTENCY_CACHE {
+                if let Some(old) = c.order.pop_front() {
+                    c.responses.remove(&old);
+                }
+            }
+        }
+    }
+}
+
+pub fn terminal_id_of(agent: &AgentId) -> String {
+    format!("t-{}", agent.as_str())
+}
+
+pub(crate) fn agent_of_terminal(terminal_id: &str) -> Option<AgentId> {
+    terminal_id.strip_prefix("t-").map(AgentId::new)
+}
+
+pub(crate) fn command_name(c: &Cmd) -> &'static str {
+    match c {
+        Cmd::ProjectList(_) => "project.list",
+        Cmd::AgentStart(_) => "agent.start",
+        Cmd::DirectoryInspect(_) => "directory.inspect",
+        Cmd::DirectoryList(_) => "directory.list",
+        Cmd::AgentForget(_) => "agent.forget",
+        Cmd::NodeForget(_) => "node.forget",
+        Cmd::AgentLaunch(_) => "agent.launch",
+        Cmd::AgentResume(_) => "agent.resume",
+        Cmd::WorkspaceQuery(_) => "workspace.query",
+        Cmd::AgentStop(_) => "agent.stop",
+        Cmd::AgentPrompt(_) => "agent.prompt",
+        Cmd::AgentSetMode(_) => "agent.set_mode",
+        Cmd::AgentSetModel(_) => "agent.set_model",
+        Cmd::AgentSetConfig(_) => "agent.set_config",
+        Cmd::AgentCancelTurn(_) => "agent.cancel_turn",
+        Cmd::TerminalOpen(_) => "terminal.open",
+        Cmd::TerminalInput(_) => "terminal.input",
+        Cmd::TerminalResize(_) => "terminal.resize",
+        Cmd::TerminalSubscribe(_) => "terminal.subscribe",
+        Cmd::ChatSubscribe(_) => "chat.subscribe",
+        Cmd::FilesList(_) => "files.list",
+        Cmd::FilesRead(_) => "files.read",
+        Cmd::FilesWrite(_) => "files.write",
+        Cmd::FilesWatch(_) => "files.watch",
+        Cmd::GitDiff(_) => "git.diff",
+        Cmd::GitStatus(_) => "git.status",
+        Cmd::GitLog(_) => "git.log",
+        Cmd::WorktreeCreate(_) => "worktree.create",
+        Cmd::WorktreeRemove(_) => "worktree.remove",
+        Cmd::ApprovalResolve(_) => "approval.resolve",
+        Cmd::MeshPost(_) => "mesh.post",
+        Cmd::AgentList(_) => "agent.list",
+        Cmd::AgentKinds(_) => "agent.kinds",
+        Cmd::UsageReport(_) => "usage.report",
+        Cmd::Enroll(_) => "enroll",
+        Cmd::TaskUpdate(_) => "task.update",
+        Cmd::TaskReviewRead(_) => "task.review.read",
+        Cmd::TaskReviewDecide(_) => "task.review.decide",
+        Cmd::TaskDispatch(_) => "task.dispatch",
+        Cmd::BoardCall(_) => "board.call",
+        Cmd::BoardJoin(_) => "board.join",
+        Cmd::DeliverTaskHandoff(_) => agora_protocol::handshake::TASK_HANDOFF_V1,
+        Cmd::DeliverTaskAcceptanceNotice(_) => agora_protocol::handshake::TASK_ACCEPTANCE_NOTICE_V1,
+        Cmd::NodePolicyGet(_) => "node.policy.get",
+        Cmd::GrantCreate(_) => "grant.create",
+        Cmd::GrantList(_) => "grant.list",
+        Cmd::GrantRevoke(_) => "grant.revoke",
+        Cmd::DeviceRegister(_) => "device.register",
+        Cmd::DeviceList(_) => "device.list",
+        Cmd::DeviceEndorse(_) => "device.endorse",
+        Cmd::DeviceRevoke(_) => "device.revoke",
+        Cmd::DeviceAskApproval(_) => "device.ask_approval",
+        // ADR-0065: the pairing messages exist in the schema; no node code handles them yet, so they are refused as unsupported.
+        Cmd::PairOpen(_) => "pair.open",
+        Cmd::PairClose(_) => "pair.close",
+        Cmd::PairStatus(_) => "pair.status",
+        Cmd::PairApprove(_) => "pair.approve",
+        Cmd::PairDeny(_) => "pair.deny",
+        Cmd::PairRequest(_) => "pair.request",
+        Cmd::PairReveal(_) => "pair.reveal",
+        // ADR-0088: open, close and list are answered by `execute`; a connection (`PreviewConnect`) only on a dynamic stream, in
+        // `handle_request`, so `execute` never sees one.
+        Cmd::PreviewOpen(_) => "preview.open",
+        Cmd::PreviewClose(_) => "preview.close",
+        Cmd::PreviewList(_) => "preview.list",
+        // ADR-0085: renewal is asked of the hub, on the machine's own connection; a node never receives it (refused as unsupported).
+        Cmd::Renew(_) => "enroll.renew",
+        Cmd::PreviewConnect(_) => "preview.connect",
+        // ADR-0119: the cross-machine helper messages exist in the schema; the node does not offer `mesh.spawn.remote` yet, so they are
+        // refused as a missing capability.
+        Cmd::HelperStart(_) => "helper.start",
+        Cmd::HelperStartResult(_) => "helper.start_result",
+        Cmd::HelperFollow(_) => "helper.follow",
+        Cmd::HelperRelease(_) => "helper.release",
+        // ADR-0082: only the local control socket answers it (in `handle_request`); anywhere else it is refused as unsupported.
+        Cmd::ControlAuth(_) => "control.auth",
+        // ADR-0113 decision 6: the hub answers these itself and never forwards them; a node refuses them as unsupported.
+        Cmd::ThemeCatalogList(_) => "theme_catalog.list",
+        Cmd::ThemeCatalogGet(_) => "theme_catalog.get",
+        // ADR-0114: plugins and their grants are the hub's; a node never receives them (refused as unsupported).
+        Cmd::PluginList(_) => "plugin.list",
+        Cmd::PluginFetch(_) => "plugin.fetch",
+        Cmd::PluginGrantList(_) => "plugin.grant_list",
+        Cmd::PluginGrantSet(_) => "plugin.grant_set",
+        Cmd::PluginGrantRemove(_) => "plugin.grant_remove",
+        Cmd::PluginCatalogList(_) => "plugin_catalog.list",
+        Cmd::PluginCatalogScreenshot(_) => "plugin_catalog.screenshot",
+        Cmd::AcknowledgeTaskHandoff(_) => "task_handoff.acknowledge",
+        Cmd::ShareItemPublish(_) => "share_item.publish",
+        Cmd::ShareItemList(_) => "share_item.list",
+        Cmd::ShareItemRemove(_) => "share_item.remove",
+        Cmd::ShareItemGet(_) => "share_item.get",
+        // ADR-0113 decision 6 (step 4): a person's settings are the hub's; a node never receives them (refused as unsupported).
+        Cmd::UserSettingsGet(_) => "user_settings.get",
+        Cmd::UserSettingsSet(_) => "user_settings.set",
+        // ADR-0130: a project's notice settings and pages are the hub's; a node never receives them (refused as unsupported).
+        Cmd::ProjectNoticesSettingsSet(_) => "project_notices.settings_set",
+        Cmd::ProjectNoticesSettingsGet(_) => "project_notices.settings_get",
+        Cmd::ProjectNoticesPage(_) => "project_notices.page",
+        Cmd::PersonalNoticesPage(_) => "personal_notices.page",
+        Cmd::TaskPickupSettingsSet(_) => "task_pickup.settings_set",
+        Cmd::TaskPickupSettingsGet(_) => "task_pickup.settings_get",
+        Cmd::TaskPickupEligibleSet(_) => "task_pickup.eligible_set",
+    }
+}
+
+fn response(request_id: &str, r: Result<v1::CommandOk, Error>) -> v1::CommandResponse {
+    let resp = v1::CommandResponse {
+        request_id: request_id.to_string(),
+        result: Some(match r {
+            Ok(ok) => Res::Ok(ok),
+            Err(e) => Res::Err(e.to_info()),
+        }),
+    };
+    // F1680: an answer above the frame limit cannot be written (`send` fails) and the request would get no answer at all: it is
+    // refused instead, and that refusal is what an idempotency key stores.
+    if resp.encoded_len() > DEFAULT_MAX_PAYLOAD {
+        let limit = i64::try_from(DEFAULT_MAX_PAYLOAD).unwrap_or(i64::MAX);
+        let e = Error::new(ErrorCode::NodeResourceLimit)
+            .with("resource", "response")
+            .with("limit", limit);
+        return v1::CommandResponse {
+            request_id: request_id.to_string(),
+            result: Some(Res::Err(e.to_info())),
+        };
+    }
+    resp
+}
+
+#[cfg(test)]
+mod tests;

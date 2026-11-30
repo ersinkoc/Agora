@@ -191,6 +191,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   alone after. (The same run's `plugin_kit.rs` scaffold mismatch is not the web build: `tsc -p plugins` has `noEmit` and Vite does not
   touch `plugins/`, so a starter file was edited in the shared checkout between the build and the test; never seen elsewhere.)
 
+- `tests/self_report.rs:281` `a_question_on_screen_replaces_a_hook_working_at_once`: the screen said `Unknown` before `Blocked`
+  (`seen` was `[(Unknown, false), (Blocked, false)]`), once in a full local `cargo test -p agora-node` run (2026-11-30, alongside
+  other cargo work); passed five times alone after. The test takes the first state the screen reports, so a tick that reads the
+  screen before the question is drawn fails it.
+
 - CI run 46218523033 on 2ad100e4 (a TUI-only commit), once: `agora-node` `tests/agent_spawn.rs`
   `a_helper_acts_without_asking_only_when_the_signed_decision_names_it` on Ubuntu (line 1450: `agent.not_found` where
   `agent.option_invalid` was expected, the first `agent_start` right after the parent's launch; the same family as the

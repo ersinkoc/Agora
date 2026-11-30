@@ -1,0 +1,952 @@
+use super::*;
+
+#[cfg(test)]
+mod resolve_tests {
+    use super::*;
+
+    fn entries(list: &[(&str, &str)]) -> Vec<ProjectEntry> {
+        list.iter()
+            .map(|(id, name)| ProjectEntry {
+                id: (*id).into(),
+                name: (*name).into(),
+                root: PathBuf::from("/x"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_id_beats_a_name_and_a_shared_name_is_refused() {
+        let c = entries(&[("a", "b"), ("b", "a"), ("c", "same"), ("d", "same")]);
+        assert_eq!(resolve_in(&c, "a").map(|p| p.id.as_str()).ok(), Some("a"));
+        assert_eq!(resolve_in(&c, "b").map(|p| p.id.as_str()).ok(), Some("b"));
+        assert!(resolve_in(&c, "same").is_err());
+        assert!(resolve_in(&c, "nope").is_err());
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod idempotency_tests {
+    use super::*;
+
+    fn git(dir: &Path, args: &[&str]) {
+        let ok = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .status()
+            .is_ok_and(|s| s.success());
+        assert!(ok, "git {args:?}");
+    }
+
+    /// Whether `sh` (the test agent) can be found on `PATH`, as in `crates/agora/tests/cli.rs`.
+    fn sh_on_path() -> bool {
+        std::env::var_os("PATH").is_some_and(|p| {
+            std::env::split_paths(&p).any(|d| d.join("sh").is_file() || d.join("sh.exe").is_file())
+        })
+    }
+
+    fn agent_of(r: io::Result<Result<v1::CommandOk, v1::ErrorInfo>>) -> String {
+        match r {
+            Ok(Ok(v1::CommandOk {
+                result: Some(v1::command_ok::Result::AgentStart(s)),
+            })) => s.agent_id,
+            other => panic!("not a start: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_retry_that_overlaps_its_first_attempt_waits_for_its_answer() {
+        // Audit F1360: the cache was checked before and filled after the command ran, so a retry on another connection while the first
+        // attempt still ran (a client that timed out and reconnected) ran it again. Gated: the supervisor lock holds the first attempt
+        // inside `execute` (it has taken its name number, `names`); the retry is sent; then the lock is let go.
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        // The test agent is `sh` (#972): Git for Windows puts it on PATH only with its `usr\bin`.
+        if !sh_on_path() {
+            crate::log_line!("skipped: no `sh` on PATH (on Windows, add Git's usr\\bin to PATH)");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-ctl-idem-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let repo = dir.join("proj");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "x").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "init"]);
+        let mut sup = Supervisor::new(crate::supervisor::SupervisorConfig {
+            node: agora_core::NodeId::new("n"),
+            restart: crate::supervisor::RestartPolicy::default(),
+            terminal: crate::terminal::TerminalOptions::default(),
+            limits: crate::supervisor::NodeLimits::default(),
+        });
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"shell\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n",
+            )
+            .unwrap(),
+        );
+        let ctx = Arc::new(ControlContext::new(
+            Arc::new(Mutex::new(sup)),
+            vec![ProjectEntry {
+                id: "p".into(),
+                name: "proj".into(),
+                root: repo,
+            }],
+            dir.join("worktrees"),
+            "n".into(),
+            None,
+            None,
+            None,
+            Arc::new(crate::chat::ChatBoard::new()),
+        ));
+        let sock = dir.join("c.sock");
+        let server = ControlServer::start(&sock, Arc::clone(&ctx)).unwrap();
+        let attempt = |sock: PathBuf| {
+            std::thread::spawn(move || {
+                let mut c = Client::connect(&sock).unwrap();
+                let start = Cmd::AgentStart(v1::AgentStart {
+                    kind: "shell".into(),
+                    ..Default::default()
+                });
+                c.call_with_key("k", start)
+            })
+        };
+        let names_reach = |want: u64, limit: Duration| {
+            let end = Instant::now() + limit;
+            while ctx.names.load(Ordering::SeqCst) < want {
+                if Instant::now() >= end {
+                    return false;
+                }
+                std::thread::yield_now();
+            }
+            true
+        };
+        let held = ctx.supervisor.lock().unwrap();
+        let first = attempt(sock.clone());
+        assert!(
+            names_reach(1, Duration::from_secs(20)),
+            "the first attempt never ran"
+        );
+        let retry = attempt(sock.clone());
+        // Unfixed, the retry reaches `execute` too; fixed, it waits for the first answer and this times out.
+        let _ = names_reach(2, Duration::from_secs(3));
+        drop(held);
+        let (a, b) = (
+            agent_of(first.join().unwrap()),
+            agent_of(retry.join().unwrap()),
+        );
+        let started = ctx.sup().list();
+        for v in &started {
+            let _ = ctx.sup().stop(&v.id);
+        }
+        drop(server);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(started.len(), 1, "the retry started a second agent");
+        assert_eq!(a, b, "both attempts get the one answer");
+    }
+
+    /// ADR-0108: a node with a ledger and a saving chat board, its transcript writer running.
+    struct Forgetting {
+        ctx: ControlContext,
+        ledger: Arc<crate::ledger::Ledger>,
+        store: Arc<crate::transcript::Store>,
+        stop: Arc<AtomicBool>,
+        writer: Option<JoinHandle<()>>,
+        dir: PathBuf,
+    }
+
+    impl Forgetting {
+        fn new(
+            tag: &str,
+            sup: Supervisor,
+            projects: Vec<ProjectEntry>,
+            ledger: crate::ledger::Ledger,
+            dir: PathBuf,
+        ) -> Self {
+            let data = dir.join("data");
+            let store = Arc::new(crate::transcript::Store::new(
+                &data,
+                crate::transcript::Limits::default(),
+                None,
+            ));
+            let chat = Arc::new(crate::chat::ChatBoard::saving(Arc::clone(&store)));
+            let stop = Arc::new(AtomicBool::new(false));
+            let writer = crate::transcript::spawn_writer(
+                Arc::clone(&chat),
+                Box::new(|_: &[String]| HashMap::new()),
+                Arc::clone(&stop),
+            )
+            .unwrap();
+            let ledger = Arc::new(ledger);
+            let ctx = ControlContext::new(
+                Arc::new(Mutex::new(sup)),
+                projects,
+                dir.join(format!("worktrees-{tag}")),
+                "n".into(),
+                None,
+                None,
+                None,
+                chat,
+            )
+            .with_ledger(Arc::clone(&ledger));
+            Self {
+                ctx,
+                ledger,
+                store,
+                stop,
+                writer,
+                dir,
+            }
+        }
+
+        /// The agent's two files, written as a node that ran it left them.
+        fn files(&self, agent: &str) -> (PathBuf, PathBuf) {
+            let path = self.store.path(agent).unwrap();
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"{\"format\":\"chat-transcript\",\"version\":1}\n").unwrap();
+            let earlier = path.with_file_name(format!("{agent}.earlier.jsonl"));
+            std::fs::write(&earlier, b"{}\n").unwrap();
+            (path, earlier)
+        }
+
+        fn forget(&self, agent: &str) -> Result<v1::CommandOk, Error> {
+            execute(
+                &self.ctx,
+                &Cmd::AgentForget(v1::AgentForget {
+                    agent_id: agent.into(),
+                }),
+            )
+        }
+    }
+
+    impl Drop for Forgetting {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Release);
+            if let Some(w) = self.ctx.chat.wake() {
+                w.notify();
+            }
+            if let Some(w) = self.writer.take() {
+                let _ = w.join();
+            }
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn bare_supervisor() -> Supervisor {
+        Supervisor::new(crate::supervisor::SupervisorConfig {
+            node: agora_core::NodeId::new("n"),
+            restart: crate::supervisor::RestartPolicy::default(),
+            terminal: crate::terminal::TerminalOptions::default(),
+            limits: crate::supervisor::NodeLimits::default(),
+        })
+    }
+
+    fn forget_dir(tag: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("agora-ctl-forget-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn started(id: &str) -> v1::event::Body {
+        v1::event::Body::AgentStarted(v1::AgentStarted {
+            agent_id: id.into(),
+            project_id: "p".into(),
+            node_id: "n".into(),
+            worktree_id: "/wt/x".into(),
+            kind: "fake".into(),
+            level: 2,
+            ..Default::default()
+        })
+    }
+
+    /// ADR-0108: forgetting an interrupted agent removes both of its files, empties its ring and drops its Resume offer; a batch the
+    /// writer had not written yet never brings the file back.
+    /// ADR-0119 schema step: the cross-machine helper requests are named but not offered, so each is refused as `mesh.spawn.remote`.
+    #[test]
+    fn the_cross_machine_helper_requests_wait_for_their_capability() {
+        let dir = forget_dir("helpers");
+        let ledger = crate::ledger::Ledger::open(&dir.join("data"), 1).unwrap();
+        let n = Forgetting::new("helpers", bare_supervisor(), Vec::new(), ledger, dir);
+        for cmd in [
+            Cmd::HelperStart(v1::HelperStart::default()),
+            Cmd::HelperStartResult(v1::HelperStartResult::default()),
+            Cmd::HelperFollow(v1::HelperFollow::default()),
+            Cmd::HelperRelease(v1::HelperRelease::default()),
+        ] {
+            let e = execute(&n.ctx, &cmd).unwrap_err();
+            assert_eq!(e.code, ErrorCode::ProtocolCapabilityMissing, "{cmd:?}");
+            assert_eq!(
+                e.params.get("capability"),
+                Some(&agora_protocol::ParamValue::Str(
+                    agora_protocol::handshake::MESH_SPAWN_REMOTE.into()
+                ))
+            );
+        }
+    }
+
+    #[test]
+    fn a_forget_removes_the_conversation_and_the_resume_offer() {
+        use agora_adapters::host::ChatItem;
+        let dir = forget_dir("ok");
+        let data = dir.join("data");
+        let ledger = crate::ledger::Ledger::open(&data, 1).unwrap();
+        ledger.observe(&started("agent-3"), 1);
+        drop(ledger);
+        // The node started again: agent-3 is interrupted, offered for Resume.
+        let ledger = crate::ledger::Ledger::open(&data, 20).unwrap();
+        assert!(ledger.get("agent-3").is_some_and(|e| e.interrupted()));
+        let n = Forgetting::new("ok", bare_supervisor(), Vec::new(), ledger, dir);
+        let (path, earlier) = n.files("agent-3");
+        let id = AgentId::new("agent-3");
+        n.ctx
+            .chat
+            .push_item(&id, &ChatItem::Text("not written yet".into()), 30);
+        assert!(!n.ctx.chat.snapshot(&id).is_empty());
+
+        let r = n.forget("agent-3");
+        assert!(r.is_ok(), "{r:?}");
+        assert!(!path.exists(), "the conversation is gone");
+        assert!(!earlier.exists(), "the earlier session's too");
+        assert!(n.ctx.chat.snapshot(&id).is_empty(), "the ring is empty");
+        assert!(n.ledger.get("agent-3").is_none());
+        assert!(n.ledger.interrupted().is_empty(), "no longer offered");
+        let resume = execute(
+            &n.ctx,
+            &Cmd::AgentResume(v1::AgentResume {
+                agent_id: "agent-3".into(),
+                ..Default::default()
+            }),
+        );
+        assert_eq!(
+            resume.err().map(|e| e.code),
+            Some(ErrorCode::AgentNotInterrupted)
+        );
+        // Longer than a batch interval: nothing writes the file again.
+        std::thread::sleep(crate::transcript::BATCH_INTERVAL * 2);
+        assert!(!path.exists(), "no later batch brings it back");
+        // Forgetting it again, or an agent this node never knew, is fine and touches nothing.
+        assert!(n.forget("agent-3").is_ok());
+        assert!(n.forget("agent-77").is_ok());
+    }
+
+    /// ADR-0108: the node decides from its own state: an agent that runs as far as its ledger knows (whatever the hub thinks) is
+    /// refused with `agent.running`, and nothing of it is touched.
+    #[test]
+    fn a_forget_of_an_agent_the_ledger_holds_as_running_is_refused_and_touches_nothing() {
+        use agora_adapters::host::ChatItem;
+        let dir = forget_dir("ledger-running");
+        let ledger = crate::ledger::Ledger::open(&dir.join("data"), 1).unwrap();
+        ledger.observe(&started("agent-2"), 1);
+        let n = Forgetting::new("lr", bare_supervisor(), Vec::new(), ledger, dir);
+        let (path, earlier) = n.files("agent-2");
+        let id = AgentId::new("agent-2");
+        n.ctx
+            .chat
+            .push_item(&id, &ChatItem::Text("hello".into()), 2);
+        let e = n.forget("agent-2").unwrap_err();
+        assert_eq!(e.code, ErrorCode::AgentRunning);
+        assert!(path.exists() && earlier.exists());
+        assert_eq!(n.ctx.chat.snapshot(&id).len(), 1);
+        assert!(n.ledger.get("agent-2").is_some());
+    }
+
+    /// ADR-0108: an agent the supervisor runs is refused, its file kept; once it is stopped the forget goes through.
+    #[test]
+    fn a_forget_of_a_running_agent_is_refused_until_it_has_stopped() {
+        if !agora_platform::PTY_SUPPORTED || !sh_on_path() {
+            return;
+        }
+        let dir = forget_dir("running");
+        let repo = dir.join("proj");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "x").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "init"]);
+        let mut sup = bare_supervisor();
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"shell\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n",
+            )
+            .unwrap(),
+        );
+        let projects = vec![ProjectEntry {
+            id: "p".into(),
+            name: "proj".into(),
+            root: repo,
+        }];
+        let n = Forgetting::new(
+            "run",
+            sup,
+            projects,
+            crate::ledger::Ledger::in_memory(),
+            dir,
+        );
+        let started = execute(
+            &n.ctx,
+            &Cmd::AgentStart(v1::AgentStart {
+                kind: "shell".into(),
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+        let Some(v1::command_ok::Result::AgentStart(s)) = started.result else {
+            panic!("not a start");
+        };
+        let (path, _) = n.files(&s.agent_id);
+        let e = n.forget(&s.agent_id).unwrap_err();
+        assert_eq!(e.code, ErrorCode::AgentRunning);
+        assert!(path.exists());
+        n.ctx.sup().stop(&AgentId::new(&s.agent_id)).unwrap();
+        assert!(n.forget(&s.agent_id).is_ok());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn f346_agent_start_sends_prompt_to_terminal() {
+        if !agora_platform::PTY_SUPPORTED || !sh_on_path() {
+            return;
+        }
+        let dir = forget_dir("f346-start-prompt");
+        let repo = dir.join("proj");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "x").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "init"]);
+        let mut sup = bare_supervisor();
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"shell\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n",
+            )
+            .unwrap(),
+        );
+        let projects = vec![ProjectEntry {
+            id: "p".into(),
+            name: "proj".into(),
+            root: repo,
+        }];
+        let n = Forgetting::new(
+            "f346",
+            sup,
+            projects,
+            crate::ledger::Ledger::in_memory(),
+            dir.clone(),
+        );
+        let started = execute(
+            &n.ctx,
+            &Cmd::AgentStart(v1::AgentStart {
+                kind: "shell".into(),
+                prompt: "echo f346-ok".into(),
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+        let Some(v1::command_ok::Result::AgentStart(s)) = started.result else {
+            panic!("not a start");
+        };
+        let id = AgentId::new(&s.agent_id);
+        // The prompt reached the program: its output is on the terminal (the shell echoes the line, then runs it).
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let ran = loop {
+            let screen = n
+                .ctx
+                .sup()
+                .terminal(&id)
+                .map(|t| t.snapshot().lines.join("\n"))
+                .unwrap_or_default();
+            if screen.lines().any(|l| l.trim() == "f346-ok") || std::time::Instant::now() > end {
+                break screen;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        assert!(
+            ran.lines().any(|l| l.trim() == "f346-ok"),
+            "the prompt never ran:\n{ran}"
+        );
+        n.ctx.sup().stop(&id).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0108: a resume that read the agent's ledger entry before a forget dropped it is refused when it takes the supervisor's lock
+    /// (`agent.not_interrupted`), so it never brings back an agent whose conversation the forget removed. The resume is held at the
+    /// lock while the forget's ledger change is made (as `forget_agent` makes it, under that lock).
+    #[test]
+    fn a_resume_that_read_the_entry_before_a_forget_is_refused() {
+        if !agora_platform::PTY_SUPPORTED || !sh_on_path() {
+            return;
+        }
+        let dir = forget_dir("race");
+        let repo = dir.join("proj");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "x").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "init"]);
+        let project = git::discover_checkout(&repo).unwrap().project.to_string();
+        let data = dir.join("data");
+        let ledger = crate::ledger::Ledger::open(&data, 1).unwrap();
+        ledger.observe(
+            &v1::event::Body::AgentStarted(v1::AgentStarted {
+                agent_id: "agent-6".into(),
+                project_id: project,
+                node_id: "n".into(),
+                worktree_id: repo.to_string_lossy().into_owned(),
+                kind: "shell".into(),
+                level: 1,
+                ..Default::default()
+            }),
+            1,
+        );
+        drop(ledger);
+        let ledger = crate::ledger::Ledger::open(&data, 20).unwrap();
+        let mut sup = bare_supervisor();
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"shell\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n",
+            )
+            .unwrap(),
+        );
+        let n = Arc::new(Forgetting::new("race", sup, Vec::new(), ledger, dir));
+        let held = n.ctx.supervisor.lock().unwrap();
+        let resuming = {
+            let n = Arc::clone(&n);
+            // "Start again" (a new session), so no session of the kind's own is needed.
+            std::thread::spawn(move || resume_agent(&n.ctx, "agent-6", true, false))
+        };
+        // Long enough for the resume to have read the entry and checked the folder, and to wait for the lock.
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(n.ledger.forget("agent-6"));
+        drop(held);
+        let r = resuming.join().unwrap();
+        let running: Vec<AgentId> = n.ctx.sup().list().into_iter().map(|v| v.id).collect();
+        for id in &running {
+            let _ = n.ctx.sup().stop(id);
+        }
+        assert_eq!(
+            r.err().map(|e| e.code),
+            Some(ErrorCode::AgentNotInterrupted)
+        );
+        assert!(running.is_empty(), "nothing was brought back: {running:?}");
+    }
+
+    /// ADR-0108: an id that is not a plain name is refused before anything is touched.
+    #[test]
+    fn a_forget_with_an_invalid_id_is_refused_and_touches_nothing() {
+        let dir = forget_dir("invalid");
+        let n = Forgetting::new(
+            "inv",
+            bare_supervisor(),
+            Vec::new(),
+            crate::ledger::Ledger::in_memory(),
+            dir,
+        );
+        let (path, _) = n.files("x");
+        for bad in ["", "../x", "a/b", "x.earlier", "x y"] {
+            let e = n.forget(bad).unwrap_err();
+            assert_eq!(e.code, ErrorCode::ProtocolInvalidMessage, "{bad:?}");
+        }
+        assert!(path.exists());
+    }
+
+    /// F1500: a subscriber that fell behind a process that crashed is resynced from that process's terminal, never repainted with the
+    /// screen of the process the restart started since (it gets the unknown exit: the crashed terminal is gone).
+    ///
+    /// The lag is made by output the subscribers never read. On Unix a 6 MB flood does it; through ConPTY that flood took minutes on a
+    /// Windows runner (#1176), but a pseudoconsole hands its output over in many small chunks, so a few seconds of output fill the
+    /// subscriber queue there.
+    #[test]
+    fn a_lagged_subscriber_of_a_crashed_process_is_never_repainted_with_the_restarted_one() {
+        if !agora_platform::PTY_SUPPORTED
+            || !agora_platform::LOCAL_SOCKETS_SUPPORTED
+            || !sh_on_path()
+        {
+            return;
+        }
+        let dir = forget_dir("f1500");
+        let repo = dir.join("proj");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "x").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "init"]);
+        // Quoted and with forward slashes, so `sh` reads the same folder on every platform.
+        let d = format!("'{}'", dir.to_string_lossy().replace('\\', "/"));
+        // First run: waits for `go`, floods (more than 256 chunks, so a subscriber that reads nothing lags), then crashes. The
+        // restarted run prints a marker and stays. Unix: 6 MB, in chunks of at most 16 KiB. Windows: 8 s of output, since the
+        // pseudoconsole sends what changed on its screen tens of times a second.
+        let flood = if std::env::consts::OS == "windows" {
+            "timeout 8 yes 0123456789abcdef"
+        } else {
+            "yes 0123456789abcdef | head -c 6000000"
+        };
+        let script = format!(
+            "if [ -f {d}/second ]; then echo NEWPROC; exec cat; fi; : > {d}/second; \
+             until [ -f {d}/go ]; do sleep 0.02; done; {flood}; exit 3"
+        );
+        let manifest = format!(
+            "kind = \"crashy\"\ndisplay_name = \"C\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\", \"-c\", '''{script}''']\n"
+        );
+        let mut sup = bare_supervisor();
+        sup.register(agora_adapters::Manifest::parse(&manifest).unwrap());
+        let projects = vec![ProjectEntry {
+            id: "p".into(),
+            name: "proj".into(),
+            root: repo,
+        }];
+        let n = Forgetting::new(
+            "f1500",
+            sup,
+            projects,
+            crate::ledger::Ledger::in_memory(),
+            dir.clone(),
+        );
+        let started = execute(
+            &n.ctx,
+            &Cmd::AgentStart(v1::AgentStart {
+                kind: "crashy".into(),
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+        let Some(v1::command_ok::Result::AgentStart(s)) = started.result else {
+            panic!("not a start");
+        };
+        let id = AgentId::new(&s.agent_id);
+        let req = v1::TerminalSubscribe {
+            terminal_id: terminal_id_of(&id),
+            ..Default::default()
+        };
+        // Two subscribers of the first process, neither reading: one relayed before the restart, one after it.
+        let control = subscribe(&n.ctx, &req, 3).unwrap();
+        let case = subscribe(&n.ctx, &req, 5).unwrap();
+        std::fs::write(dir.join("go"), b"").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let ev = n.ctx.sup().tick(Instant::now());
+            if ev
+                .iter()
+                .any(|e| matches!(e, SupervisorEvent::Exited { .. }))
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline, "the first process never ended");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        // Runs `pump` for one subscription on this thread and returns the frames it wrote.
+        let relay = |s: &Subscribed, stream: u32| -> Vec<Frame> {
+            // The case needs a subscriber that fell behind: say so instead of relaying (and blocking on) a queue that did not
+            // overflow on this platform. Looking does not take the lag away.
+            assert_eq!(
+                s.sub.recv_timeout(Duration::ZERO),
+                Ok(Output::Lagged),
+                "the subscriber did not fall behind"
+            );
+            let sock = dir.join(format!("p{stream}.sock"));
+            let listener = local_listen(&sock).unwrap();
+            let mut client = local_connect(&sock).unwrap();
+            let served = listener.accept().unwrap();
+            let writer: SharedWriter = Arc::new(Mutex::new(served));
+            let (alive, stop) = (AtomicBool::new(true), AtomicBool::new(false));
+            pump(&writer, stream, Vec::new(), &s.snap, &s.sub, &alive, &stop);
+            let _ = writer.lock().map(|w| w.shutdown());
+            drop(writer);
+            let mut bytes = Vec::new();
+            let _ = client.read_to_end(&mut bytes);
+            let mut dec = Decoder::new(DEFAULT_MAX_PAYLOAD);
+            dec.push(&bytes);
+            let mut frames = Vec::new();
+            while let Ok(Some(f)) = dec.next_frame() {
+                frames.push(f);
+            }
+            frames
+        };
+        let has = |p: &[u8], m: &[u8]| p.windows(m.len()).any(|w| w == m);
+        let describe = |frames: &[Frame]| -> String {
+            frames
+                .iter()
+                .map(|f| match f.kind {
+                    KIND_TERM_SNAPSHOT if has(&f.payload, b"NEWPROC") => {
+                        "snapshot(next process)".to_string()
+                    }
+                    KIND_TERM_SNAPSHOT => "snapshot".to_string(),
+                    KIND_TERM_RESIZE => "resize".to_string(),
+                    KIND_TERM_DATA => "data".to_string(),
+                    KIND_TERM_EXIT => format!(
+                        "exit({})",
+                        i32::from_le_bytes(f.payload[..4].try_into().unwrap())
+                    ),
+                    k => format!("kind{k}"),
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+
+        // Lagged, its terminal ended and not restarted yet: the unknown exit, nothing of another process.
+        let frames = relay(&control, 3);
+        let ok = frames.last().is_some_and(|f| f.kind == KIND_TERM_EXIT)
+            && !frames.iter().any(|f| has(&f.payload, b"NEWPROC"));
+        assert!(ok, "{}", describe(&frames));
+
+        // The restart starts the next process (its screen shows the marker) before this subscriber is relayed.
+        let ev = n.ctx.sup().tick(Instant::now() + Duration::from_secs(3600));
+        assert!(
+            ev.iter()
+                .any(|e| matches!(e, SupervisorEvent::Started { .. })),
+            "no restart: {ev:?}"
+        );
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !n
+            .ctx
+            .sup()
+            .terminal(&id)
+            .is_some_and(|h| h.snapshot().lines.iter().any(|l| l.contains("NEWPROC")))
+        {
+            assert!(
+                Instant::now() < deadline,
+                "the restarted process printed nothing"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let frames = relay(&case, 5);
+        let _ = n.ctx.sup().stop(&id);
+        assert_eq!(
+            describe(&frames),
+            "snapshot, resize, exit(-2147483648)",
+            "nothing of the next process"
+        );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod accept_tests {
+    use super::*;
+
+    fn server(name: &str) -> (ControlServer, PathBuf) {
+        // Short: Unix socket paths are limited to about 100 bytes.
+        let dir = std::env::temp_dir().join(format!("agora-ctl-acc-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sup = Supervisor::new(crate::supervisor::SupervisorConfig {
+            node: agora_core::NodeId::new("n"),
+            restart: crate::supervisor::RestartPolicy::default(),
+            terminal: crate::terminal::TerminalOptions::default(),
+            limits: crate::supervisor::NodeLimits::default(),
+        });
+        let ctx = Arc::new(ControlContext::new(
+            Arc::new(Mutex::new(sup)),
+            Vec::new(),
+            dir.join("worktrees"),
+            "n".into(),
+            None,
+            None,
+            None,
+            Arc::new(crate::chat::ChatBoard::new()),
+        ));
+        let sock = dir.join("c.sock");
+        (ControlServer::start(&sock, ctx).unwrap(), dir)
+    }
+
+    fn list(c: &mut Client) {
+        let r = c
+            .call(Cmd::ProjectList(v1::ProjectList::default()))
+            .unwrap();
+        assert!(r.is_ok(), "{r:?}");
+    }
+
+    fn p95(mut v: Vec<Duration>) -> Duration {
+        v.sort();
+        v[(v.len() * 95).div_ceil(100) - 1]
+    }
+
+    #[test]
+    fn a_new_connection_is_served_without_waiting_for_a_poll() {
+        // #958: the accept loop slept 100 ms after every empty try, so a command on a new connection (the uplink opens one for each
+        // subscription the hub routes) waited 0-100 ms before it was read: p95 about 95 ms. Measured against the same command on a
+        // connection already open, so a slow runner moves both and only the accept wait is left in the difference.
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let (server, dir) = server("new");
+        let sock = server.path().to_path_buf();
+        let mut kept = Client::connect(&sock).unwrap();
+        list(&mut kept);
+        let (mut open, mut new) = (Vec::new(), Vec::new());
+        for _ in 0..60 {
+            let t = Instant::now();
+            list(&mut kept);
+            open.push(t.elapsed());
+            let t = Instant::now();
+            let mut c = Client::connect(&sock).unwrap();
+            list(&mut c);
+            new.push(t.elapsed());
+        }
+        let (open, new) = (p95(open), p95(new));
+        drop(kept);
+        drop(server);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            new < open + Duration::from_millis(40),
+            "a new connection p95 {new:?}, an open one p95 {open:?}"
+        );
+    }
+
+    #[test]
+    fn stopping_the_server_ends_its_accept_thread_at_once() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let mut took = Vec::new();
+        for round in 0..10 {
+            let (server, dir) = server(&format!("stop{round}"));
+            let sock = server.path().to_path_buf();
+            list(&mut Client::connect(&sock).unwrap());
+            let t = Instant::now();
+            drop(server);
+            took.push(t.elapsed());
+            // The thread has ended and dropped the listener: nothing answers any more.
+            assert!(
+                Client::connect(&sock).is_err(),
+                "a stopped server still accepts"
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        // Woken rather than waiting out the poll (that took 0-100 ms, about 50 ms in the middle; woken it is under a millisecond
+        // here). Generous for a loaded runner.
+        let mut sorted = took.clone();
+        sorted.sort();
+        assert!(
+            sorted[sorted.len() / 2] < Duration::from_millis(50),
+            "{took:?}"
+        );
+        assert!(p95(took.clone()) < Duration::from_secs(2), "{took:?}");
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod answer_size_tests {
+    use super::*;
+
+    fn code_of(r: &v1::CommandResponse) -> (String, Vec<(String, String)>) {
+        match &r.result {
+            Some(Res::Err(e)) => (
+                e.code.clone(),
+                e.params
+                    .iter()
+                    .map(|(k, v)| (k.clone(), format!("{v:?}")))
+                    .collect(),
+            ),
+            other => panic!("not an error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_answer_above_the_frame_limit_is_refused_not_dropped() {
+        // Audit F1680: an answer that encodes above the frame limit could not be written, the write's error was dropped and the
+        // request got no answer at all (a `files.list` of a big folder; `Client::call` then waits for good). Gated by order: a
+        // connection's requests are served one after the other, so the small request's answer must come after the big one's.
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-ctl-size-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sup = Supervisor::new(crate::supervisor::SupervisorConfig {
+            node: agora_core::NodeId::new("n"),
+            restart: crate::supervisor::RestartPolicy::default(),
+            terminal: crate::terminal::TerminalOptions::default(),
+            limits: crate::supervisor::NodeLimits::default(),
+        });
+        let ctx = Arc::new(ControlContext::new(
+            Arc::new(Mutex::new(sup)),
+            vec![ProjectEntry {
+                id: "p".into(),
+                // The project list answer is then above the 1 MiB frame limit.
+                name: "n".repeat(DEFAULT_MAX_PAYLOAD + 1),
+                root: dir.clone(),
+            }],
+            dir.join("worktrees"),
+            "n".into(),
+            None,
+            None,
+            None,
+            Arc::new(crate::chat::ChatBoard::new()),
+        ));
+        let sock = dir.join("c.sock");
+        let server = ControlServer::start(&sock, ctx).unwrap();
+        let mut c = Client::connect(&sock).unwrap();
+        let w = c.writer().unwrap();
+        w.send(Cmd::ProjectList(v1::ProjectList {})).unwrap();
+        w.send(Cmd::AgentList(v1::AgentList::default())).unwrap();
+        let mut order = Vec::new();
+        let mut big = None;
+        while order.last().map(String::as_str) != Some("1000001") {
+            let f = c
+                .read_frame(Some(Duration::from_secs(60)))
+                .unwrap()
+                .expect("no answer to agent.list");
+            if f.stream_id == STREAM_COMMANDS && f.kind == KIND_RESPONSE {
+                let r = v1::CommandResponse::decode(f.payload.as_slice()).unwrap();
+                if r.request_id == "1000000" {
+                    big = Some(r.clone());
+                }
+                order.push(r.request_id);
+            }
+        }
+        assert_eq!(order, ["1000000", "1000001"], "the big answer was dropped");
+        let (code, params) = code_of(&big.unwrap());
+        assert_eq!(code, "node.resource_limit");
+        assert!(
+            params
+                .iter()
+                .any(|(k, v)| k == "resource" && v.contains("response")),
+            "{params:?}"
+        );
+        // With an idempotency key: the refusal is what is stored, and a retry gets it too (addressed to the retry).
+        for id in ["7", "8"] {
+            let r = c
+                .request(
+                    &v1::CommandRequest {
+                        request_id: id.into(),
+                        idempotency_key: "k".into(),
+                        command: Some(Cmd::ProjectList(v1::ProjectList {})),
+                        target_node: String::new(),
+                    },
+                    Duration::from_secs(60),
+                )
+                .unwrap();
+            assert_eq!(r.request_id, id);
+            assert_eq!(code_of(&r).0, "node.resource_limit");
+        }
+        drop(c);
+        drop(server);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn f397_is_git_dir_case_insensitive() {
+        assert!(is_git_dir(".git/config"));
+        assert!(is_git_dir(".GIT/HEAD"));
+        assert!(is_git_dir("sub/.Git/config"));
+        assert!(!is_git_dir("src/main.rs"));
+        // The spellings Windows opens the same folder by (review of round 10): trailing dots and spaces, and a stream.
+        assert!(is_git_dir("sub/.git./config"));
+        assert!(is_git_dir("sub/.git /config"));
+        assert!(is_git_dir(".git::$INDEX_ALLOCATION/config"));
+        assert!(is_git_dir(".GIT. ./HEAD"));
+        assert!(!is_git_dir(".github/workflows/ci.yml"));
+        assert!(!is_git_dir(".gitignore"));
+    }
+}
