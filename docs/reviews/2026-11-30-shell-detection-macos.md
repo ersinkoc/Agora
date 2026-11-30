@@ -31,3 +31,10 @@ itself after eight seconds. The fixtures gain 1.7.31 captures (`idle.screen`, `t
 
 A kind with no `[process] names` is matched by its ACP program, so `opencode` typed in a Shell marks it `opencode-acp`. That kind
 is structured (ACP) and has no screen rules, so the Shell then shows the kind and no state. Recorded in `follow-ups.md`.
+
+## What the hub received
+
+agora-ac read the `AgentRunsInside` events from producer `mac` in blackview's `hub.db` (read only): agent-52 `claude-code` then
+cleared, agent-53 `codex` then cleared, agent-55 `opencode-acp` set and cleared twice, agent-56 `wrongstack` then cleared. agent-54
+(plain `wstack`) was set and never cleared: its `/exit` landed on the launcher menu, so wrongstack was still running when the Shell
+was stopped. That is expected, not a lost end. So each mark the node made reached the hub, and so did each end the node saw.
