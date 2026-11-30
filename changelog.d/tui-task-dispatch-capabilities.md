@@ -1,0 +1,1 @@
+- The terminal client's task picker skips machines that the hub reports cannot take tasks (ADR-0132).

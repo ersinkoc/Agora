@@ -12,14 +12,15 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   before "Give the task". The confirmation shows the agent as it is now (a switch to or from acting freely appears while it is open) and
   checks it again when sending: an agent that stopped, was closed or interrupted, or left the project is not sent to, and the dialog says so. The answer is "Sent to <agent>", "Sent ... it waits until the agent's current turn ends" (queued), or the refusal
   in plain words (taken or done, waits for another task, gone, not of this project, the agent's queue is full, the terminal program cannot
-  take a pasted task, the board cannot be reached, too many tasks given in a minute). A machine that does not offer `task.dispatch` is not
-  offered again once it refused, until it goes offline or the window reconnects. Nothing is focused on "Give the task" and a held key
+  take a pasted task, the board cannot be reached, too many tasks given in a minute). The hub publishes which machines support
+  `task.dispatch` (ADR-0132). When support is unknown, the window remembers a refusal until the machine goes offline or the window
+  reconnects. Nothing is focused on "Give the task" and a held key
   never activates anything in the dialog; while the task is on its way the dialog stays open. A limited device is asked for a one-hour grant on that agent, and the dialog shows the answer once it is allowed (dismissed: nothing was sent, try again; while Allow is being
   signed and sent the question cannot be dismissed, and the task is sent again only for the question still being answered).
 - **Start a new agent for this task** (ADR-0095 step 3, decision 3 "or start a new one"): in a window that can start agents the picker has
   this entry under the list of agents, and when no agent of the project can take the task it is the picker's main action (so the card and
   the palette offer "Give to an agent" for such a task too). It is offered only when the task's project has a folder on a connected machine
-  that was not heard to lack `task.dispatch`, and the start window offers only such machines, so an agent started from here can be given
+  that is not known to lack `task.dispatch`, and the start window offers only such machines, so an agent started from here can be given
   the task; if its machine still turns out unable, the dialog says so (not that the agent stopped). It opens the ordinary "Start an agent" window, naming the task as plain
   text, with only the task's project folders under "Known folders"; the machine and folder are prefilled as an ordinary start prefills
   them and the person still chooses the folder, the agent, its settings and how it acts (the skip-permissions confirmation included). It
@@ -46,9 +47,10 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   when the agent acts without asking (the question, the task, that warning and the keys always come first; the other rows are
   left out when the window is small, and a window too small even for those says so and does not give the task); only a `g` pressed after it is on the screen gives the task (Enter, the key that chose the agent,
   never does, keys typed before it are set aside, and a paste or several keys at once never answer it). The footer then says "Sent to
-  ...", "... it waits until the agent's current turn ends", or the refusal in words; the agent is checked again when sending. A machine
-  that refused with `protocol.capability_missing` (`task.dispatch`) or `protocol.invalid_message` (field `command`) is not offered again
-  until it goes offline, a snapshot shows it with another build or program (it was updated), or the link to the hub is lost. A limited device is asked the console's one-hour grant question for that agent
+  ...", "... it waits until the agent's current turn ends", or the refusal in words; the agent is checked again when sending. The picker
+  leaves out machines whose snapshot capabilities omit `task.dispatch` (ADR-0132). When support is unknown, the terminal client
+  remembers a capability refusal until the hub reports support, the machine goes offline or changes build or program, or the client
+  loses its hub connection. A limited device is asked the console's one-hour grant question for that agent
   (`task.dispatch` only) and the task is sent again once it is allowed. The board shows the snapshot the console had when it opened: a
   task given from it moves to Doing at once (the keyboard stays on it), other changes show when the board is opened again. Starting a new agent for the task is not
   offered in the terminal (start one with `s` or `f`, then give the task).

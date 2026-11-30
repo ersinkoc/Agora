@@ -6,8 +6,8 @@
 
 use agora_i18n::{key, Arg};
 use agora_protocol::v1::{
-    command_request::Command, param_value::Value, AgentSnapshot, ErrorInfo, SessionConfigOption,
-    SessionConfigType, Snapshot, TaskDispatch, TaskDispatchResult,
+    command_request::Command, param_value::Value, AgentSnapshot, ErrorInfo, NodeSnapshot,
+    SessionConfigOption, SessionConfigType, Snapshot, TaskDispatch, TaskDispatchResult,
 };
 use agora_protocol::ErrorCode;
 use ratatui::layout::Rect;
@@ -754,34 +754,51 @@ fn config_skips(o: &SessionConfigOption) -> bool {
     }
 }
 
-/// Machines that answered a "Give to an agent" in a way that says they do not take tasks ([`lacks_give`]), with the build they had
-/// then: their agents are not offered again until the machine goes offline, is gone, or a snapshot shows it with another build or
-/// program (it was updated, ADR-0069), or the link to the hub is lost ([`Lacking::clear`]).
+/// Refusals from machines whose task dispatch support is unknown (ADR-0132), keyed by machine and tied to its build and program.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Lacking(std::collections::HashMap<String, (String, String)>);
 
 impl Lacking {
-    /// Remembers that `node` does not take tasks, as `s` shows it now.
+    /// Remembers a refusal when `s` has no published capabilities for that machine.
     pub fn note(&mut self, s: &Snapshot, node: &str) {
-        let build = s
+        if let Some(machine) = s
             .nodes
             .iter()
-            .find(|n| n.node_id == node)
-            .map(|n| (n.build.clone(), n.binary.clone()))
-            .unwrap_or_default();
-        self.0.insert(node.to_string(), build);
+            .find(|n| n.node_id == node && n.capabilities.is_none())
+        {
+            self.0.insert(
+                node.to_string(),
+                (machine.build.clone(), machine.binary.clone()),
+            );
+        }
     }
 
     pub fn contains(&self, node: &str) -> bool {
         self.0.contains_key(node)
     }
 
-    /// Forgets the machines `s` shows offline, does not list, or lists with another build or program than when they refused.
+    fn machine_lacks_give(&self, machine: &NodeSnapshot) -> bool {
+        machine.capabilities.as_ref().map_or_else(
+            || self.contains(&machine.node_id),
+            |capabilities| {
+                !capabilities
+                    .names
+                    .iter()
+                    .any(|name| name == "task.dispatch")
+            },
+        )
+    }
+
+    /// Keeps refusals only for connected machines whose capabilities are still unknown and whose build and program match.
     pub fn settle(&mut self, s: &Snapshot) {
         self.0.retain(|node, (build, binary)| {
-            s.nodes
-                .iter()
-                .any(|n| n.node_id == *node && n.online && n.build == *build && n.binary == *binary)
+            s.nodes.iter().any(|n| {
+                n.node_id == *node
+                    && n.online
+                    && n.capabilities.is_none()
+                    && n.build == *build
+                    && n.binary == *binary
+            })
         });
     }
 
@@ -791,7 +808,7 @@ impl Lacking {
 }
 
 /// Whether `a` may be given a task of `project_id` now: an agent (not a plain shell) of that project, running and neither closed nor
-/// interrupted, on a connected machine not heard to lack `task.dispatch` in this connection (`lacking`). By its lifecycle, not its
+/// interrupted, on a connected machine not known to lack `task.dispatch`. By its lifecycle, not its
 /// state word: a running agent whose last turn finished is between turns and takes it.
 pub fn can_take(s: &Snapshot, a: &AgentSnapshot, project_id: &str, lacking: &Lacking) -> bool {
     !project_id.is_empty()
@@ -799,8 +816,9 @@ pub fn can_take(s: &Snapshot, a: &AgentSnapshot, project_id: &str, lacking: &Lac
         && !a.interrupted
         && a.kind != "shell"
         && !a.node_id.is_empty()
-        && s.nodes.iter().any(|n| n.node_id == a.node_id && n.online)
-        && !lacking.contains(&a.node_id)
+        && s.nodes
+            .iter()
+            .any(|n| n.node_id == a.node_id && n.online && !lacking.machine_lacks_give(n))
         && project_of(s, &a.agent_id).as_deref() == Some(project_id)
 }
 
@@ -1226,10 +1244,10 @@ pub fn cannot_take_text(s: &Snapshot, agent_id: &str, lacking: &Lacking, t: Text
         .iter()
         .find(|a| a.agent_id == agent_id && a.running && !a.interrupted)
     {
-        if !s.nodes.iter().any(|n| n.node_id == a.node_id && n.online) {
+        let Some(machine) = s.nodes.iter().find(|n| n.node_id == a.node_id && n.online) else {
             return t(key!("tui-give-refused-offline"), &[]);
-        }
-        if lacking.contains(&a.node_id) {
+        };
+        if lacking.machine_lacks_give(machine) {
             return t(key!("tui-give-machine-unsupported"), &[]);
         }
     }
@@ -1241,7 +1259,7 @@ pub fn cannot_take_text(s: &Snapshot, agent_id: &str, lacking: &Lacking, t: Text
 mod tests {
     use super::*;
     use agora_protocol::v1::{
-        AgentWorkspaceBound, NodeSnapshot, ParamValue, SessionOption, TaskSnapshot,
+        AgentWorkspaceBound, NodeCapabilities, ParamValue, SessionOption, TaskSnapshot,
         WorkspaceRegistered,
     };
     use std::fmt::Write as _;
@@ -1754,6 +1772,39 @@ mod tests {
         lacking.note(&s, "old");
         assert_eq!(ids(&lacking).len(), 2);
         assert!(candidates(&s, "", &lacking).is_empty());
+    }
+
+    #[test]
+    fn the_board_uses_published_dispatch_support_before_a_refusal() {
+        let mut s = snapshot();
+        let mut lacking = Lacking::default();
+        let agent_id = "old/agent-1";
+        let offered = |s: &Snapshot, lacking: &Lacking| {
+            candidates(s, "p1", lacking)
+                .iter()
+                .any(|(agent, _)| agent.agent_id == agent_id)
+        };
+        let machine = s.nodes.iter().position(|n| n.node_id == "old").unwrap();
+
+        assert!(offered(&s, &lacking));
+        s.nodes[machine].capabilities = Some(NodeCapabilities { names: vec![] });
+        assert!(!offered(&s, &lacking));
+        assert_eq!(
+            cannot_take_text(&s, agent_id, &lacking, &text),
+            "tui-give-machine-unsupported"
+        );
+
+        s.nodes[machine].capabilities = None;
+        lacking.note(&s, "old");
+        assert!(!offered(&s, &lacking));
+        s.nodes[machine].capabilities = Some(NodeCapabilities {
+            names: vec!["task.dispatch".into()],
+        });
+        assert!(offered(&s, &lacking));
+        lacking.settle(&s);
+        lacking.note(&s, "old");
+        s.nodes[machine].capabilities = None;
+        assert!(offered(&s, &lacking));
     }
 
     #[test]
