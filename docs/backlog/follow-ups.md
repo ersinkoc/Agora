@@ -50,6 +50,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Machine figures, the rest** (ADR-0136): ADR-0064's clean-up buttons in the window.
 - **Shared items of a take-up without a ledger entry, residual:** its restart prunes by name (no hashes are known), so a name whose
   newer version is already in use, even as another kind, keeps the old version until the agent is launched again.
+- **Workspace clean-up, who removed it** (t-325): `workspaces.log` labels every removal a person asked for `cli`, also one asked from
+  the window (`WorkspacesClean`); say `window` there (or the signing device), so the log tells the two apart.
 - **Shared server launcher, residual on Linux** (review of 36ded6a8): a launcher killed outright takes its server with it
   (`agora_platform::end_with_parent`: `PR_SET_PDEATHSIG` on Linux; on macOS a watcher forked before `exec` ends the server's whole
   group), but on Linux not what the server started (`npx`'s child, in its group): it runs until its input closes.

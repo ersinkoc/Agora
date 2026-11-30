@@ -2217,8 +2217,6 @@ mod tests {
         );
     }
 
-    /// ADR-0132: the published capabilities of a node's current link only: written after its `NodeLink { up }`, filtered to the
-    /// published list, unknown again when that link ends or a newer one opens, and never from an older link's word.
     #[test]
     fn the_window_learns_which_machines_answer_a_workspace_clean_up() {
         let names: Vec<String> = ["directory.list", "workspaces.v1", "task.dispatch"]
@@ -2231,6 +2229,8 @@ mod tests {
         );
     }
 
+    /// ADR-0132: the published capabilities of a node's current link only: written after its `NodeLink { up }`, filtered to the
+    /// published list, unknown again when that link ends or a newer one opens, and never from an older link's word.
     #[test]
     fn a_nodes_published_capabilities_are_its_current_links_only() {
         use agora_protocol::v1::{NodeCapabilities, NodeCapabilitiesChanged};

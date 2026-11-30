@@ -147,4 +147,30 @@ describe('the workspace clean-up', () => {
     await settle();
     expect(clean).toHaveBeenCalledWith('node-a', ['/r2/wt/claude-9'], false);
   });
+
+  it('sends one clean-up for two presses at once, and drops a late answer for an agent no longer asked about', async () => {
+    let finish: (o: WorkspaceOutcome[]) => void = () => {};
+    const clean = vi.fn(() => new Promise<WorkspaceOutcome[]>((r) => { finish = r; }));
+    await open({ list: async () => LISTING, clean });
+    act(() => {
+      button(/^Remove 2 workspaces/)!.click();
+      button(/^Clean build output/)!.click();
+    });
+    expect(clean).toHaveBeenCalledTimes(1);
+    await act(async () => { finish([]); });
+    act(() => root.render(<></>));
+    // The first listing answers after the second was asked: only the second is shown.
+    let first: (l: Workspace[]) => void = () => {};
+    const list = vi.fn().mockImplementationOnce(() => new Promise<Workspace[]>((r) => { first = r; })).mockImplementation(async () => [ws('/w/b', 'cleanable', { branch: 'agent/b' })]);
+    const actions = { list, clean: async () => [] };
+    act(() => root.render(<WorkspaceCleanup machine={{ id: 'node-a', name: 'laptop' }} actions={actions} only={{ branch: 'agent/a', folder: '/w/a' }} onClose={() => {}} />));
+    act(() => root.render(<WorkspaceCleanup machine={{ id: 'node-a', name: 'laptop' }} actions={actions} only={{ branch: 'agent/b', folder: '/w/b' }} onClose={() => {}} />));
+    await settle();
+    await act(async () => { first([ws('/w/a', 'cleanable', { branch: 'agent/a' })]); });
+    await settle();
+    expect(text()).toContain('b');
+    expect(document.body.textContent).not.toMatch(/\ba\b.*branch agent\/a/);
+    expect(text()).toContain('branch agent/b');
+    expect(text()).not.toContain('branch agent/a');
+  });
 });

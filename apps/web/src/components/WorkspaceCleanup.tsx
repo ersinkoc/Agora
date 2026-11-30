@@ -36,15 +36,20 @@ export function WorkspaceCleanup({ machine, actions, onClose, initial, only }: {
   const [done, setDone] = useState<WorkspaceOutcome[]>();
   const [busy, setBusy] = useState(false);
   const mounted = useRef(true);
+  // Set at once on a press, before React draws `busy`: a second press of the other button in the same moment sends nothing.
+  const busyRef = useRef(false);
+  // Each listing asked for; an answer to an older one (the machine or the agent changed meanwhile) is dropped.
+  const asked = useRef(0);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
     if (initial) return;
+    const mine = ++asked.current;
     actions.list(machine.id).then((all) => {
-      if (!mounted.current) return;
+      if (!mounted.current || mine !== asked.current) return;
       const l = only === undefined ? all : agentWorkspace(all, only);
       setList(l);
       setChosen(new Set(l.filter(removable).map((w) => w.path)));
-    }, (e: { code?: string }) => { if (mounted.current) setFailure(workspacesErrorKey(e?.code)); });
+    }, (e: { code?: string }) => { if (mounted.current && mine === asked.current) setFailure(workspacesErrorKey(e?.code)); });
   }, [actions, machine.id, initial, only?.branch, only?.folder]);
   const goes = (list ?? []).filter(removable);
   const stays = (list ?? []).filter((w) => !removable(w));
@@ -54,7 +59,8 @@ export function WorkspaceCleanup({ machine, actions, onClose, initial, only }: {
   const buildBytes = builds.reduce((n, w) => n + w.buildOutputBytes, 0);
   const toggle = (path: string) => setChosen((c) => { const n = new Set(c); if (n.has(path)) n.delete(path); else n.add(path); return n; });
   const run = async (paths: string[], buildOnly: boolean) => {
-    if (busy || paths.length === 0) return;
+    if (busyRef.current || paths.length === 0) return;
+    busyRef.current = true;
     setBusy(true);
     setFailure(undefined);
     try {
@@ -63,6 +69,7 @@ export function WorkspaceCleanup({ machine, actions, onClose, initial, only }: {
     } catch (e) {
       if (mounted.current) setFailure(workspacesErrorKey((e as { code?: string })?.code));
     } finally {
+      busyRef.current = false;
       if (mounted.current) setBusy(false);
     }
   };
