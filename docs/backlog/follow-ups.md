@@ -32,10 +32,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   older hubs rarely stored a position, and a merge happens once). A part with no position is judged by the earliest positioned part:
   if it was really stored earlier still, a run that began in between could inherit its work (an upgrade window only). A position per
   lease would settle both.
-- **Agent names on every device** (decided 2026-11-30: a second `UserSettings` key, schema approved; being built). A name given from the agent list (`apps/web/src/net/agentNames.ts`) is kept in that
-  browser only. Keeping it the same on the phone and other browsers needs a second `UserSettings` key (the hub's key set is closed to
-  `themes`, `settings.proto`), which is a schema change for the maintainer; showing it in the terminal client and to other agents
-  would need the hub to keep it. The value already carries a time per name so two devices can be merged.
+- **Agent names beyond the person's windows (decision).** ADR-0140 keeps a name given from the agent list the same on the person's
+  devices (the `agent_names` settings value, opaque to the hub). Showing it in the terminal client and to other agents would need the
+  hub to keep names as data it reads, which ADR-0140 left out.
 - **ADR-0130 channel notices, the rest** (the hub and the owner's window are built): members' reads with access checked per page wait
   on members seeing the shared board at all (a scoped view holds no board today: its own decision); agents' reads through the board
   and the dispatcher half (decisions 2 and 3) need their exact messages approved first; a channel offered from older Team chat than the

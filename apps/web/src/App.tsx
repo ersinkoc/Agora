@@ -63,6 +63,7 @@ import { sharedSourceFor } from './net/share';
 import { useKnownKinds } from './app/useKnownKinds';
 import { usePreviews } from './app/usePreviews';
 import { themeSync } from './themes/sync';
+import { agentNamesSync } from './net/agentNamesSync';
 import { usableId } from './components/launchChoice';
 import { launchSettingsField } from './components/launchSettingsModel';
 import { rememberStarted } from './components/launchMemory';
@@ -435,8 +436,10 @@ export function App() {
   // ADR-0113 step 4: the person's themes, packs and theme choice, read from this hub once the window has its first view and kept the same
   // on all their devices; read again whenever the window comes back into view (another device may have changed them).
   useEffect(() => { themeSync.attach(api && viewed ? (body) => api.command('', body) : undefined, !!hub); }, [api, viewed, hub]);
+  // ADR-0140: the names the person gave agents, kept the same on their devices the same way.
+  useEffect(() => { agentNamesSync.attach(api && viewed ? (body) => api.command('', body) : undefined, !!hub); }, [api, viewed, hub]);
   useEffect(() => {
-    const back = () => { if (document.visibilityState === 'visible') void themeSync.refresh(); };
+    const back = () => { if (document.visibilityState === 'visible') { void themeSync.refresh(); void agentNamesSync.refresh(); } };
     // (A link that drops and comes back reads again too: below.)
     document.addEventListener('visibilitychange', back);
     return () => document.removeEventListener('visibilitychange', back);
@@ -444,7 +447,7 @@ export function App() {
   // Only a return: the first time the link is live, the sign-in read above runs.
   const linkWas = useRef<'never' | 'live' | 'down'>('never');
   useEffect(() => {
-    if (link === 'live' && linkWas.current === 'down' && viewed) void themeSync.refresh();
+    if (link === 'live' && linkWas.current === 'down' && viewed) { void themeSync.refresh(); void agentNamesSync.refresh(); }
     if (link === 'live') linkWas.current = 'live';
     else if (linkWas.current === 'live') linkWas.current = 'down';
   }, [link, viewed]);

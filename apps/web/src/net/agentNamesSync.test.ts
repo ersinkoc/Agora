@@ -1,0 +1,165 @@
+// ADR-0140: the names a person gave agents kept the same on their devices through the hub's opaque `agent_names` value.
+import { describe, expect, it } from 'vitest';
+import { CommandError } from './live';
+import type { Entry, Names } from './agentNames';
+import type { SyncAsk } from '../themes/sync';
+import { CLOCK_SLACK_MS } from '../themes/sync';
+import { FORMAT_KEY, MAX_BYTES, TAG_KEY, type NamesStore, createAgentNamesSync, isOlderForNames, mergeNames, readNames, valueOf } from './agentNamesSync';
+
+function memory(init: Record<string, string> = {}) {
+  const m = new Map(Object.entries(init));
+  return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); }, removeItem: (k: string) => { m.delete(k); }, m };
+}
+const decode = (b: Uint8Array) => new TextDecoder().decode(b);
+const names = (o: Record<string, [string, number]>): Map<string, Entry> => new Map(Object.entries(o).map(([id, [name, at]]) => [id, { name, at }]));
+const plain = (n: Names) => Object.fromEntries([...n].map(([id, e]) => [id, [e.name, e.at]]));
+
+// A hub keeping one person's `agent_names` value with its version and tag, as `user_settings.rs` does.
+let people = 0;
+function fakeHub(init?: Record<string, unknown>, tag = (++people).toString(16).padStart(32, '0')) {
+  const h: { value: Uint8Array; version: number; calls: string[]; keys: string[] } = { value: init ? new TextEncoder().encode(JSON.stringify(init)) : new Uint8Array(), version: init ? 1 : 0, calls: [] as string[], keys: [] as string[] };
+  const ask: SyncAsk = async (body) => {
+    if ('userSettingsGet' in body) { h.calls.push('get'); h.keys.push(body.userSettingsGet.key); return { userSettings: { key: 'agent_names', value: h.value, version: h.version, tag } }; }
+    h.calls.push('set');
+    const s = body.userSettingsSet;
+    h.keys.push(s.key);
+    if (s.value.length > MAX_BYTES) throw new CommandError('settings.too_large', { max: String(MAX_BYTES) });
+    if (s.baseVersion !== h.version) throw new CommandError('settings.stale', { version: String(h.version) });
+    h.value = s.value;
+    h.version += 1;
+    return { userSettings: { key: 'agent_names', value: s.value, version: h.version, tag } };
+  };
+  return { h, ask, json: () => JSON.parse(decode(h.value)) as { names: Record<string, { name: string; at: number }> } };
+}
+// A device: its own storage and names, a sync engine, and timers it runs by hand.
+function device(opts: { kv?: ReturnType<typeof memory>; now?: () => number; held?: Map<string, Entry> } = {}) {
+  const kv = opts.kv ?? memory();
+  let held: Map<string, Entry> = opts.held ?? new Map();
+  const subs = new Set<() => void>();
+  const store: NamesStore = {
+    snapshot: () => held,
+    apply: (n) => { held = new Map(n); subs.forEach((s) => s()); },
+    subscribe: (cb) => { subs.add(cb); return () => { subs.delete(cb); }; },
+  };
+  const timers: (() => void)[] = [];
+  const sync = createAgentNamesSync({ store, kv, now: opts.now ?? (() => 1_000_000), setTimer: (f) => { timers.push(f); return f; }, clearTimer: (t) => { const i = timers.indexOf(t as () => void); if (i >= 0) timers.splice(i, 1); } });
+  const rename = (id: string, name: string, at: number) => { held = new Map(held); held.delete(id); held.set(id, { name, at }); subs.forEach((s) => s()); };
+  const flush = async () => { while (timers.length) timers.shift()?.(); await sync.settled(); };
+  return { kv, sync, names: () => held, rename, flush };
+}
+
+describe('the value', () => {
+  it('reads names and marks, cleans every name again, and leaves out what is not one', () => {
+    const r = readNames(JSON.stringify({ [FORMAT_KEY]: 1, names: { 'n/a': { name: ' Back\nend ', at: 5 }, 'n/b': { name: '', at: 7 }, 'n/c': { name: 3 }, 'n/d': { name: '\u0000', at: 1 } }, later: { x: 1 } }));
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(plain(r.remote.names)).toEqual({ 'n/a': ['Back end', 5], 'n/b': ['', 7] });
+    expect(r.remote.extra).toEqual({ later: { x: 1 } });
+    expect(readNames('').ok && readNames('nope').ok).toBe(true);
+    expect(readNames(JSON.stringify({ [FORMAT_KEY]: 2, names: {} }))).toEqual({ ok: false, newer: true });
+  });
+
+  it('is written in id order, so the same names give the same bytes on every device', () => {
+    const a = JSON.stringify(valueOf(names({ 'n/b': ['B', 2], 'n/a': ['A', 1] })));
+    const b = JSON.stringify(valueOf(names({ 'n/a': ['A', 1], 'n/b': ['B', 2] })));
+    expect(a).toBe(b);
+    expect(a.startsWith(`{"${FORMAT_KEY}":1,"names":{"n/a"`)).toBe(true);
+  });
+
+  it('merges by agent: the later time wins, the hub on a tie, and a clearing mark beats an older name', () => {
+    const local = names({ 'n/a': ['Mine', 10], 'n/b': ['Old', 5], 'n/c': ['Tie mine', 7] });
+    const remote = { names: names({ 'n/a': ['Theirs', 9], 'n/b': ['', 6], 'n/c': ['Tie hub', 7], 'n/d': ['New', 1] }) };
+    expect(plain(mergeNames(local, remote))).toEqual({ 'n/a': ['Mine', 10], 'n/b': ['', 6], 'n/c': ['Tie hub', 7], 'n/d': ['New', 1] });
+  });
+
+  it('believes a time only up to the limit (a device clock far ahead cannot keep its name the newer one)', () => {
+    const m = mergeNames(names({ 'n/a': ['Future', 9_999] }), { names: names({ 'n/a': ['Now', 100] }) }, 100);
+    expect(plain(m)).toEqual({ 'n/a': ['Now', 100] });
+  });
+});
+
+describe('two devices of one person', () => {
+  it('a name given on one shows on the other at its next read; a clearing reaches it too', async () => {
+    const hub = fakeHub();
+    const laptop = device();
+    const phone = device();
+    laptop.sync.attach(hub.ask);
+    phone.sync.attach(hub.ask);
+    await laptop.sync.settled();
+    await phone.sync.settled();
+    laptop.rename('n/a', 'Backend fixer', 500);
+    await laptop.flush();
+    expect(hub.json().names['n/a']).toEqual({ name: 'Backend fixer', at: 500 });
+    expect(hub.h.keys.every((k) => k === 'agent_names')).toBe(true);
+    await phone.sync.refresh();
+    expect(phone.names().get('n/a')?.name).toBe('Backend fixer');
+
+    phone.rename('n/a', '', 600);
+    await phone.flush();
+    await laptop.sync.refresh();
+    expect(laptop.names().get('n/a')).toEqual({ name: '', at: 600 });
+  });
+
+  it('two devices writing from the same version: the second reads again, merges and writes both names', async () => {
+    const hub = fakeHub();
+    const a = device();
+    const b = device();
+    a.sync.attach(hub.ask);
+    b.sync.attach(hub.ask);
+    await a.sync.settled();
+    await b.sync.settled();
+    a.rename('n/a', 'One', 10);
+    b.rename('n/b', 'Two', 11);
+    await a.flush();
+    await b.flush();
+    expect(Object.keys(hub.json().names).sort()).toEqual(['n/a', 'n/b']);
+    expect(b.names().get('n/a')?.name).toBe('One');
+  });
+
+  it('another person signed in to this browser gets their own names, and nothing of the browser\'s goes into theirs', async () => {
+    const kv = memory({ [TAG_KEY]: 'f'.repeat(32) });
+    const theirs = fakeHub({ [FORMAT_KEY]: 1, names: { 'n/x': { name: 'Theirs', at: 1 } } });
+    const d = device({ kv, held: names({ 'n/a': ['Previous person', 5] }) });
+    d.sync.attach(theirs.ask);
+    await d.sync.settled();
+    expect(plain(d.names())).toEqual({ 'n/x': ['Theirs', 1] });
+    expect(Object.keys(theirs.json().names)).toEqual(['n/x']);
+  });
+
+  it('a value from a newer window is neither read nor written over', async () => {
+    const hub = fakeHub({ [FORMAT_KEY]: 2, names: { 'n/a': { name: 'x', at: 1 } } });
+    const d = device({ held: names({ 'n/b': ['Mine', 1] }) });
+    d.sync.attach(hub.ask);
+    await d.sync.settled();
+    expect(d.sync.status()).toBe('newer');
+    expect(hub.h.calls).toEqual(['get']);
+    expect(plain(d.names())).toEqual({ 'n/b': ['Mine', 1] });
+  });
+
+  it('a time from a device clock far ahead is written back cut to the hub\'s now plus five minutes', async () => {
+    const hub = fakeHub();
+    const d = device({ now: () => 1_000, held: names({ 'n/a': ['Ahead', 10_000_000] }) });
+    d.sync.attach(hub.ask);
+    await d.sync.settled();
+    expect(hub.json().names['n/a']?.at).toBe(1_000 + CLOCK_SLACK_MS);
+  });
+});
+
+describe('an older hub', () => {
+  it('that refuses the key, or the command, leaves the names in this browser and is not asked again', async () => {
+    expect(isOlderForNames(new CommandError('protocol.invalid_message', { field: 'key' }))).toBe(true);
+    expect(isOlderForNames(new CommandError('auth.forbidden', { action: 'None' }))).toBe(true);
+    expect(isOlderForNames(new CommandError('settings.stale', { version: '2' }))).toBe(false);
+    let calls = 0;
+    const ask: SyncAsk = async () => { calls++; throw new CommandError('protocol.invalid_message', { field: 'key' }); };
+    const d = device({ held: names({ 'n/a': ['Kept here', 1] }) });
+    d.sync.attach(ask);
+    await d.sync.settled();
+    expect(d.sync.status()).toBe('older');
+    d.rename('n/b', 'Also here', 2);
+    await d.flush();
+    await d.sync.refresh();
+    expect(calls).toBe(1);
+    expect(plain(d.names())).toEqual({ 'n/a': ['Kept here', 1], 'n/b': ['Also here', 2] });
+  });
+});

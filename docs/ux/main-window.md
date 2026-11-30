@@ -55,9 +55,11 @@ An agent whose process is gone moves from its folder to **Closed**, below the ma
 screen, next to the **⋯**) or **F2** on the row turns the name into a field with the name selected. Enter or leaving the field keeps the
 new name, Escape keeps the old one, and an empty field gives back the automatic name (kind · colour), which stays in the field's
 placeholder and in the row's tooltip ("Backend fixer (claude · amber)"). The name is one line of plain text, at most 40 characters. It is
-shown wherever this window names the agent (the list, tabs, tiles, cards, the team chat, the board, "started by"), and it is this
-browser's: it is kept on this device only (`net/agentNames.ts`), never sent to the hub, a machine or another agent, so the phone, another
-browser and the terminal client keep the automatic name. Screens: `docs/ux/screens/agent-rename-{hover,field}-{dark,light}.png`;
+shown wherever this window names the agent (the list, tabs, tiles, cards, the team chat, the board, "started by"), and it is the
+person's: kept in this browser (`net/agentNames.ts`) and, through the hub, the same on their other devices (ADR-0140,
+`net/agentNamesSync.ts`: the phone shows it at its next read, when it signs in, comes back into view or its link comes back; a cleared
+name is cleared there too). The hub keeps it as the person's own opaque value and never reads it, so machines, other agents and the
+terminal client keep the automatic name; an older hub keeps nothing and the name stays in this browser. Screens: `docs/ux/screens/agent-rename-{hover,field}-{dark,light}.png`;
 `scripts/e2e-agent-rename.mjs` checks it in a real browser.
 
 ## My machines

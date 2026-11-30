@@ -1,10 +1,12 @@
 // The names a person gave agents in this window (the pencil on a row of the agent list, F2 on a row). A name is this viewer's own
-// label, like the group choice: kept in this browser only, never sent to the hub, a machine or another agent. Every place the window
-// names an agent (the list, tabs, tiles, cards, the team chat, the board) shows it, because `tiles()` applies it. Storage that is
-// blocked or full only means the names hold for this visit.
+// label, like the group choice: kept in this browser and, through the hub, on the person's other devices (ADR-0140,
+// `agentNamesSync.ts`), never sent to a machine or another agent. Every place the window names an agent (the list, tabs, tiles, cards,
+// the team chat, the board) shows it, because `tiles()` applies it. Storage that is blocked or full only means the names hold for
+// this visit.
 //
-// The value, format 1 (JSON): { "v": 1, "names": { "<node>/<agent>": { "name", "at" } } }. `at` is when it was set (ms), so a later
-// sync between devices can take the newer of two; the oldest entries go first past `MAX_AGENT_NAMES`.
+// The value, format 1 (JSON): { "v": 1, "names": { "<node>/<agent>": { "name", "at" } } }. `at` is when it was set (ms), so two devices
+// take the newer of two; an empty `name` is a mark that the name was cleared (or the agent forgotten) at `at`, so the clearing reaches
+// the other devices instead of the name coming back from them. The oldest entries, marks included, go first past `MAX_AGENT_NAMES`.
 import { useSyncExternalStore } from 'react';
 import { plainText } from './agentKinds';
 
@@ -14,8 +16,9 @@ export const MAX_AGENT_NAME = 40;
 /** The most names kept; setting one more forgets the oldest. */
 export const MAX_AGENT_NAMES = 500;
 
-interface Entry { name: string; at: number }
-type Names = ReadonlyMap<string, Entry>;
+/** A name, or with `name` empty a mark that it was cleared at `at`. */
+export interface Entry { name: string; at: number }
+export type Names = ReadonlyMap<string, Entry>;
 
 let current: Names | undefined;
 let version = 0;
@@ -33,17 +36,21 @@ export function parseAgentNames(raw: unknown): Map<string, Entry> {
   if (!names || typeof names !== 'object') return out;
   for (const [id, e] of Object.entries(names as Record<string, unknown>)) {
     if (!e || typeof e !== 'object' || id.length > 256) continue;
-    const name = typeof (e as Entry).name === 'string' ? cleanAgentName((e as Entry).name) : '';
+    const raw = (e as Entry).name;
+    if (typeof raw !== 'string') continue;
+    const name = cleanAgentName(raw);
     const at = Number((e as Entry).at);
-    if (name) out.set(id, { name, at: Number.isFinite(at) ? at : 0 });
+    // A mark is an empty name as written; a name that cleans to nothing is left out.
+    if (name || raw === '') out.set(id, { name, at: Number.isFinite(at) && at > 0 ? at : 0 });
   }
   return trim(out);
 }
 
-function trim(m: Map<string, Entry>): Map<string, Entry> {
+export function trimAgentNames(m: Map<string, Entry>): Map<string, Entry> {
   if (m.size <= MAX_AGENT_NAMES) return m;
-  return new Map([...m.entries()].sort((a, b) => b[1].at - a[1].at).slice(0, MAX_AGENT_NAMES));
+  return new Map([...m.entries()].sort((a, b) => b[1].at - a[1].at || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).slice(0, MAX_AGENT_NAMES));
 }
+const trim = trimAgentNames;
 
 function load(kv: Pick<Storage, 'getItem'> | undefined = storage()): Names {
   if (current) return current;
@@ -64,29 +71,41 @@ function save(next: Map<string, Entry>, kv: Pick<Storage, 'setItem' | 'removeIte
 }
 
 /** The name the person gave this agent, if any. */
-export const agentNameOf = (id: string): string | undefined => load().get(id)?.name;
+export const agentNameOf = (id: string): string | undefined => load().get(id)?.name || undefined;
 
-/** Names an agent; an empty or blank name gives it back its automatic one. */
+/** Names an agent; an empty or blank name gives it back its automatic one (and leaves a mark, so the other devices clear it too). */
 export function setAgentName(id: string, raw: string, kv: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined = storage(), now = Date.now()) {
   const name = cleanAgentName(raw);
   const next = new Map(load(kv));
-  if (!name && !next.has(id)) return;
-  if (name && next.get(id)?.name === name) return;
-  if (name) { next.delete(id); next.set(id, { name, at: now }); } else next.delete(id);
+  const had = next.get(id);
+  if (!name && !had?.name) return;
+  if (name && had?.name === name) return;
+  next.delete(id);
+  next.set(id, { name, at: now });
   save(next, kv);
 }
 
-/** Forgets the names of agents that were removed from the list. */
-export function forgetAgentNames(ids: readonly string[], kv: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined = storage()) {
+/** Forgets the names of agents that were removed from the list (a mark each, so the other devices forget them too). */
+export function forgetAgentNames(ids: readonly string[], kv: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined = storage(), now = Date.now()) {
   const names = load(kv);
-  if (!ids.some((id) => names.has(id))) return;
+  if (!ids.some((id) => names.get(id)?.name)) return;
   const next = new Map(names);
-  for (const id of ids) next.delete(id);
+  for (const id of ids) if (next.get(id)?.name) { next.delete(id); next.set(id, { name: '', at: now }); }
   save(next, kv);
+}
+
+/** Every name and mark this browser keeps (ADR-0140 sync). */
+export const agentNamesSnapshot = (): Names => load();
+
+/** Takes what a sync with the hub settled on: the names and marks this browser keeps from now on. */
+export function applyAgentNames(names: ReadonlyMap<string, Entry>, kv: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined = storage()) {
+  save(new Map(names), kv);
 }
 
 const listeners = new Set<() => void>();
 const subscribe = (cb: () => void) => { listeners.add(cb); return () => { listeners.delete(cb); }; };
+/** Calls `cb` whenever a name or mark changes here (a rename, a sync). */
+export const subscribeAgentNames = subscribe;
 /** A number that changes whenever a name does: a dependency for what is built from `tiles()`. */
 export const useAgentNamesVersion = (): number => useSyncExternalStore(subscribe, () => { load(); return version; }, () => 0);
 

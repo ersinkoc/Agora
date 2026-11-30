@@ -8,7 +8,7 @@ import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { fromSnapshot, tiles, type MachineModel } from '../net/view';
 import { agora } from '../gen/agora.js';
-import { agentNameOf, cleanAgentName, MAX_AGENT_NAMES, parseAgentNames, resetAgentNames, setAgentName, useAgentNamesVersion, withOwnNames } from '../net/agentNames';
+import { agentNameOf, agentNamesSnapshot, cleanAgentName, forgetAgentNames, MAX_AGENT_NAMES, parseAgentNames, resetAgentNames, setAgentName, useAgentNamesVersion, withOwnNames } from '../net/agentNames';
 import { Explorer } from './Explorer';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -83,7 +83,9 @@ describe('naming an agent in the list', () => {
     type(field() as HTMLInputElement, '   ');
     key(field() as HTMLInputElement, 'Enter');
     expect(nameOf('laptop/a1')).toBe('claude · amber');
-    expect(localStorage.getItem('agora.agentNames.v1')).toBeNull();
+    // ADR-0140: what is kept is a mark that the name was cleared, so the person's other devices clear it too.
+    expect(agentNameOf('laptop/a1')).toBeUndefined();
+    expect(JSON.parse(localStorage.getItem('agora.agentNames.v1') as string).names['laptop/a1'].name).toBe('');
   });
 });
 
@@ -95,6 +97,20 @@ describe('the kept names', () => {
     expect(parseAgentNames('nope').size).toBe(0);
     expect(parseAgentNames(JSON.stringify({ v: 2, names: { x: { name: 'y', at: 1 } } })).size).toBe(0);
     expect([...parseAgentNames(JSON.stringify({ v: 1, names: { x: { name: 'a\u0000b‮', at: 1 }, y: { name: 3 } } })).keys()]).toEqual(['x']);
+  });
+
+  it('a cleared name and a forgotten agent are kept as marks, which name nothing', () => {
+    setAgentName('n/a', 'One', localStorage, 10);
+    setAgentName('n/b', 'Two', localStorage, 11);
+    setAgentName('n/a', '', localStorage, 12);
+    forgetAgentNames(['n/b', 'n/never'], localStorage, 13);
+    resetAgentNames();
+    expect(agentNameOf('n/a')).toBeUndefined();
+    expect(agentNameOf('n/b')).toBeUndefined();
+    expect([...agentNamesSnapshot()]).toEqual([['n/a', { name: '', at: 12 }], ['n/b', { name: '', at: 13 }]]);
+    // Clearing a name that is not there leaves nothing new.
+    setAgentName('n/c', '', localStorage, 14);
+    expect(agentNamesSnapshot().has('n/c')).toBe(false);
   });
 
   it('are one line of at most 40 characters, and the oldest go first past the cap', () => {
