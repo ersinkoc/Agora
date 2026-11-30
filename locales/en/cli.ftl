@@ -140,6 +140,7 @@ cli-manual-topic-keys = Write a keybindings file for the web window.
 cli-manual-topic-plugins = Write a plugin: a sandboxed panel for the web window.
 cli-manual-topic-mesh = The mesh tools an agent inside Agora can call.
 cli-manual-topic-files = Where each file lives in the Agora folder, and how it is read.
+cli-manual-topic-github = Connect a repository and follow its pull requests and issues.
 cli-error = Error { $code }: { $message }
 cli-invalid-directory-identity_changed = This folder's project identity changed since an agent last started here. Add --accept-project-id-change to start one anyway.
 

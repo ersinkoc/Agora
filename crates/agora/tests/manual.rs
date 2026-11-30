@@ -4,7 +4,7 @@
 
 use std::process::{Command, Output, Stdio};
 
-const TOPICS: [&str; 7] = [
+const TOPICS: [&str; 8] = [
     "scripting",
     "themes",
     "layouts",
@@ -12,6 +12,7 @@ const TOPICS: [&str; 7] = [
     "plugins",
     "mesh",
     "files",
+    "github",
 ];
 
 fn agora(lang: &str) -> Command {

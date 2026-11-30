@@ -135,6 +135,7 @@ cli-manual-topic-keys = Web penceresi için bir tuş dosyası yaz.
 cli-manual-topic-plugins = Bir eklenti yaz: web penceresinde kendi korumalı bölmesinde çalışan bir panel.
 cli-manual-topic-mesh = Agora içindeki bir ajanın çağırabileceği mesh araçları.
 cli-manual-topic-files = Agora klasöründe her dosyanın yeri ve nasıl okunduğu.
+cli-manual-topic-github = Bir depo bağla, pull request ve issue’ları takip et.
 cli-error = Hata { $code }: { $message }
 cli-invalid-directory-identity_changed = Bu klasörün proje kimliği, burada son kez ajan başlatıldığından beri değişti. Yine de başlatmak için --accept-project-id-change ekleyin.
 

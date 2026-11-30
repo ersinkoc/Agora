@@ -17,15 +17,7 @@ honors GitHub's rate limit. The regular check runs every five minutes with the w
 3. In the tracking machine's node data directory, put the app's private key in `github-APP_ID.pem`
    with access limited to the node's user (`0600` on Unix or an owner-only ACL on Windows). On Unix, `agora doctor`
    flags configured keys readable by the file’s group or other users. Add a binding to `github.toml` in that directory. The
-   app, installation and repository IDs below are examples.
-
-   ```toml
-   [[bindings]]
-   project_id = "id:your-project-id"
-   repository_id = 12345678
-   app_id = 234567
-   installation_id = 345678
-   ```
+   example below shows the fields.
 
 4. Restart the node. Its first check appears in the project's GitHub tab. Other users who can
    read this project on that machine can also read the bound repository's PR and issue titles,
@@ -38,4 +30,17 @@ hub database and its backups. Before
 moving tracking to a different machine, remove the old binding and let that node reconnect so the
 hub sees the change.
 
-[GitHub App installation authentication](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation)
+GitHub App installation authentication is documented at
+https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation.
+
+## Example
+
+Replace the project identity and numeric IDs with the values for your binding.
+
+```toml
+[[bindings]]
+project_id = "id:your-project-id"
+repository_id = 12345678
+app_id = 234567
+installation_id = 345678
+```

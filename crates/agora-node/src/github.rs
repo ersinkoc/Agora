@@ -118,8 +118,20 @@ struct Http(ureq::Agent, Arc<AtomicBool>);
 
 impl Http {
     fn new(stop: Arc<AtomicBool>) -> Self {
+        use ureq::tls::{Certificate, RootCerts, TlsConfig};
+        // A missing root store fails certificate verification. The App credential is never sent over unverified TLS.
+        let roots: RootCerts = rustls_native_certs::load_native_certs()
+            .certs
+            .iter()
+            .map(|cert| Certificate::from_der(cert.as_ref()).to_owned())
+            .into();
+        let tls = TlsConfig::builder()
+            .root_certs(roots)
+            .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .build();
         Self(
             ureq::Agent::config_builder()
+                .tls_config(tls)
                 .https_only(true)
                 .proxy(None)
                 .max_redirects(0)

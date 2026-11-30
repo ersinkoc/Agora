@@ -72,7 +72,7 @@ from GitHub to the machine tracking that repository. Without a previous complete
 item first seen in a list may already have existed, so the Office only announces confirmed
 changes to items it already knew. In the GitHub building you can also select an online
 workspace to read its local commit history. A local commit does not establish that it was
-pushed. See [GitHub in Projects](github.md) for binding setup and poll timing.
+pushed. Use `agora manual github` for binding setup and poll timing.
 
 The board mirrors the project's shared tasks. New direct messages fly as paper planes within
 a building or travel in pneumatic capsules through the hub between buildings. New task assignments
