@@ -5,8 +5,7 @@
 use std::path::Path;
 
 use agora_adapters::inject::{
-    claude_settings, claude_settings_json, own_status_line, status_line_args, status_line_command,
-    OwnStatusLine,
+    claude_settings, claude_settings_json, own_status_line, status_line_args, OwnStatusLine,
 };
 use agora_adapters::Manifest;
 
@@ -128,6 +127,9 @@ fn only_a_command_status_line_of_the_persons_own_is_chained() {
 #[cfg(unix)]
 #[test]
 fn the_chained_command_survives_the_shell_as_one_word() {
+    // Imported here: only this Unix-only test uses it, so a `use` at the top is unused on Windows and fails clippy there.
+    use agora_adapters::inject::status_line_command;
+
     let have_sh = std::process::Command::new("sh")
         .args(["-c", "true"])
         .status()
