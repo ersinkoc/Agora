@@ -262,7 +262,7 @@ sign: everything it says is on screen too.
   `desktop_notify = off|on|osc9|osc777` (default `off`; `on` is `osc9`); a file over 4 KB or a value not known keeps the default. The
   command palette's **Turn the bell off** / **Turn the bell on** changes `sound` at once and writes the file again (with both settings,
   comments not kept). Tests: `crates/agora-tui/src/alerts/tests.rs` (the transition table, the mark, the gate, the settings, the
-  payload), the mark's render tests in `crates/agora-tui/src/app.rs`, `tuicmd::alert_tests`.
+  payload), the mark's render tests in `crates/agora-tui/src/app/tests.rs`, `tuicmd::tests::alert_tests`.
 
 ## Top bar
 - Scope selector (all machines or one project); connected node count.
