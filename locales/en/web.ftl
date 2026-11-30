@@ -2743,6 +2743,25 @@ github-check-failed = Could not request a check. Try again.
 github-investigate = Add to task board
 github-investigate-number = Add #{ $id } to the task board
 github-investigate-failed = Could not add this item to the task board. Try again.
+github-draft-action = Draft action
+github-draft-action-number = Draft an action for #{ $id }
+github-action-draft-for = Draft for #{ $id }
+github-action-operation = Action
+github-action-approve = Approve pull request
+github-action-request-changes = Request changes
+github-action-review-comment = Comment in a review
+github-action-issue-comment = Comment on issue
+github-action-close = Close issue
+github-action-reopen = Reopen issue
+github-action-text = Comment
+github-action-text-too-long = The comment exceeds 8 KB.
+github-action-save-draft = Save draft
+github-action-drafts = Action drafts
+github-action-dismiss = Discard
+github-action-dismiss-number = Discard draft for #{ $id }
+github-action-load-failed = Could not load action drafts.
+github-action-save-failed = Could not save the draft.
+github-action-dismiss-failed = Could not discard the draft.
 
 ## ADR-0096: Helper, an agent ready for chores (a "ready agent" in code), and the board's own chores
 ready-helper = Helper

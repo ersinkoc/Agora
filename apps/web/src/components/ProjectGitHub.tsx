@@ -5,6 +5,7 @@ import { CommandError, type CommandBody } from '../net/live';
 import { num } from '../net/view';
 import { plain } from './boardColumns';
 import { EmptyState, Tag } from './kit';
+import { ProjectGitHubDrafts, type DraftTarget } from './ProjectGitHubDrafts';
 
 export const ProjectGitHubContext = createContext<{
   command: (node: string, body: CommandBody) => Promise<agora.v1.CommandOk.$Properties>;
@@ -27,13 +28,14 @@ function repositoryUrl(name: string | null | undefined): string | undefined {
     ? `https://github.com/${parts.join('/')}` : undefined;
 }
 
-function Items({ repository, pull, items, partial, busy, onInvestigate }: {
+function Items({ repository, pull, items, partial, busy, onInvestigate, onDraft }: {
   repository: string;
   pull: boolean;
   items: readonly agora.v1.GitHubItem.$Properties[];
   partial: boolean;
   busy: boolean;
   onInvestigate?: (number: number, pull: boolean) => void;
+  onDraft?: (target: DraftTarget) => void;
 }) {
   return <section className="kit-card min-w-0 content-start gap-2">
     <h3 className="m-0 flex items-center justify-between gap-2 text-sm font-semibold normal-case tracking-normal">
@@ -52,11 +54,14 @@ function Items({ repository, pull, items, partial, busy, onInvestigate }: {
               <span dir="ltr" className="shrink-0 font-mono text-xs leading-5 text-muted">#{number}</span>
               <span dir="auto" className="min-w-0 flex-1 break-words">{plain(item.title ?? '', 240) || t('github-untitled')}</span>
             </a>
-            {(item.draft || check || onInvestigate) && <div className="flex flex-wrap items-center gap-1 px-2 pb-1">
+            {(item.draft || check || onInvestigate || onDraft) && <div className="flex flex-wrap items-center gap-1 px-2 pb-1">
               {item.draft && <Tag>{t('github-draft')}</Tag>}
               {check && <Tag>{t(check)}</Tag>}
               {onInvestigate && <button type="button" className="kit-btn kit-btn--ghost kit-btn--sm ms-auto" disabled={busy}
                 aria-label={t('github-investigate-number', { id: number })} onClick={() => onInvestigate(number, pull)}>{t('github-investigate')}</button>}
+              {onDraft && <button type="button" className="kit-btn kit-btn--ghost kit-btn--sm"
+                aria-label={t('github-draft-action-number', { id: number })}
+                onClick={event => onDraft({ number, pull, trigger: event.currentTarget })}>{t('github-draft-action')}</button>}
             </div>}
           </li>;
         })}
@@ -64,7 +69,7 @@ function Items({ repository, pull, items, partial, busy, onInvestigate }: {
   </section>;
 }
 
-export function ProjectGitHub({ projectId, onInvestigated }: { projectId: string; onInvestigated?: () => void }) {
+export function ProjectGitHub({ projectId, onInvestigated, showDrafts }: { projectId: string; onInvestigated?: () => void; showDrafts?: boolean }) {
   const source = useContext(ProjectGitHubContext);
   const command = source?.command;
   const live = source?.live;
@@ -76,6 +81,7 @@ export function ProjectGitHub({ projectId, onInvestigated }: { projectId: string
   const boardBusy = useRef(false);
   const [adding, setAdding] = useState(false);
   const [investigationFailed, setInvestigationFailed] = useState(false);
+  const [draftSelection, setDraftSelection] = useState<{ scope: string; target: DraftTarget }>();
   useEffect(() => {
     const token = ++generation.current;
     if (!command || !live) return;
@@ -134,6 +140,10 @@ export function ProjectGitHub({ projectId, onInvestigated }: { projectId: string
     : result.conflictingBindings ? 'github-conflict' : 'github-unbound';
   if (!summary) return <div className="grid flex-1 place-content-center p-4"><EmptyState icon="folder" title={t(empty)} line={empty === 'github-unbound' ? t('github-unbound-hint') : undefined} /></div>;
   const repository = repositoryUrl(summary.repository);
+  const drafts = showDrafts && live && command && result.canDraft && result.nodeId && summary.repositoryId && repository
+    ? { projectId, repositoryId: summary.repositoryId, bindingNodeId: result.nodeId } : undefined;
+  const draftScope = drafts ? JSON.stringify([drafts.projectId, drafts.bindingNodeId, drafts.repositoryId.toString()]) : undefined;
+  const selectDraft = draftScope ? (target: DraftTarget) => setDraftSelection({ scope: draftScope, target }) : undefined;
   const time = checkedAt > 0 && checkedAt < 8.64e15 ? new Date(checkedAt) : undefined;
   const status = !live || !result.online ? 'github-offline' : summary.state === State.GIT_HUB_POLL_STATE_RATE_LIMITED ? 'github-rate-limited'
     : summary.state === State.GIT_HUB_POLL_STATE_UNAVAILABLE ? 'github-unavailable' : !checkedAt ? 'github-first-check'
@@ -150,9 +160,12 @@ export function ProjectGitHub({ projectId, onInvestigated }: { projectId: string
     {refresh === 'queued' && <p className="m-0 text-xs text-muted" role="status">{t('github-check-queued')}</p>}
     {refresh === 'failed' && <p className="m-0 text-xs text-danger" role="alert">{t('github-check-failed')}</p>}
     {investigationFailed && <p className="m-0 text-xs text-danger" role="alert">{t('github-investigate-failed')}</p>}
+    {drafts && command && <ProjectGitHubDrafts key={draftScope} scope={drafts} command={command}
+      target={draftSelection?.scope === draftScope ? draftSelection?.target : undefined}
+      onCloseEditor={target => setDraftSelection(current => current?.target === target ? undefined : current)} />}
     {repository && checkedAt > 0 && <div className="grid gap-3 lg:grid-cols-2">
-      <Items repository={repository} pull items={summary.pullRequests ?? []} partial={!!summary.pullsPartial} busy={adding} onInvestigate={investigate} />
-      <Items repository={repository} pull={false} items={summary.issues ?? []} partial={!!summary.issuesPartial} busy={adding} onInvestigate={investigate} />
+      <Items repository={repository} pull items={summary.pullRequests ?? []} partial={!!summary.pullsPartial} busy={adding} onInvestigate={investigate} onDraft={selectDraft} />
+      <Items repository={repository} pull={false} items={summary.issues ?? []} partial={!!summary.issuesPartial} busy={adding} onInvestigate={investigate} onDraft={selectDraft} />
     </div>}
   </div>;
 }

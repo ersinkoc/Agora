@@ -580,6 +580,9 @@ pub(super) async fn github_project_command(
     if let Some(command_request::Command::ProjectGithubInvestigate(investigation)) = &req.command {
         return Some(github_investigation(hub, who, req, investigation));
     }
+    if let Some(command_request::Command::ProjectGithubDrafts(drafts)) = &req.command {
+        return Some(github_drafts(hub, who, req, drafts));
+    }
     let Some(command_request::Command::ProjectGithubGet(read)) = &req.command else {
         return None;
     };
@@ -618,6 +621,12 @@ pub(super) async fn github_project_command(
         && who.projects.is_none()
         && result.summary.is_some()
         && hub.github_investigation_ready(&project, now_ms());
+    result.can_draft = who.role == crate::users::Role::Owner
+        && who.projects.is_none()
+        && result
+            .summary
+            .as_ref()
+            .is_some_and(|s| !s.repository.is_empty());
     if read.refresh {
         let receipt = github_refresh(hub, who, &result, project.as_ref(), &req.request_id).await;
         if let Some(error) = receipt {
@@ -630,6 +639,50 @@ pub(super) async fn github_project_command(
             result: Some(command_ok::Result::ProjectGithub(result)),
         })),
     })
+}
+
+fn github_drafts(
+    hub: &Hub,
+    who: &crate::users::Access,
+    req: &v1::CommandRequest,
+    drafts: &v1::ProjectGitHubDrafts,
+) -> v1::CommandResponse {
+    use crate::dispatch::Admit;
+    let action = "github.drafts";
+    let mut audited = drafts.change.is_some();
+    let result = if !req.target_node.is_empty() {
+        Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "target_node"))
+    } else if who.role != crate::users::Role::Owner || who.projects.is_some() {
+        Err(Error::new(ErrorCode::AuthForbidden).with("action", action))
+    } else if audited {
+        match hub.github_tasks.admit(&who.user, std::time::Instant::now()) {
+            Admit::Yes => hub.github_drafts(drafts),
+            admit => {
+                audited = matches!(admit, Admit::First);
+                Err(Error::new(ErrorCode::RateLimited).with("limit", 10_i64))
+            }
+        }
+    } else {
+        hub.github_drafts(drafts)
+    };
+    if audited {
+        audit(
+            hub,
+            who,
+            action,
+            "",
+            result.as_ref().map_or_else(|e| e.code.as_str(), |_| "ok"),
+        );
+    }
+    match result {
+        Ok(queue) => v1::CommandResponse {
+            request_id: req.request_id.clone(),
+            result: Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(command_ok::Result::ProjectGithubDrafts(queue)),
+            })),
+        },
+        Err(e) => error_response(&req.request_id, &e),
+    }
 }
 
 async fn github_refresh(

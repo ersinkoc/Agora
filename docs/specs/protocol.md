@@ -1942,3 +1942,15 @@ repository id, item kind and number against the bound project’s last open-item
 record and stable item association are committed together. A repeat reuses the active task. Its
 agent prompt receives the repository reference and a GitHub item URL, so external titles or
 bodies do not become instructions in the task prompt.
+
+### Project GitHub action drafts (ADR-0143)
+
+`ProjectGitHubResult.can_draft` advertises the hub-owned draft queue to the unscoped owner.
+`ProjectGitHubDrafts` lists it when `change` is absent, or applies `create` or `dismiss` and returns
+the resulting queue. Send an empty command target and the expected binding machine and numeric
+repository id from the project read. The hub validates the current binding, item number and kind,
+and the operation's text requirements. It preserves the exact text of a saved draft, up to 8192 UTF-8
+bytes, deduplicates identical inputs, and stores up to 24 drafts per project. A queue scoped to a
+different binding is hidden. Drafts remain owner-only, and editing the queue requires no GitHub
+connection. Queue changes share the investigation write budget and their audit omits the draft text.
+Drafts carry no approval and no node or provider receives these commands.

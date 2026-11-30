@@ -2607,6 +2607,25 @@ github-check-failed = Kontrol istenemedi. Yeniden deneyin.
 github-investigate = Görev panosuna ekle
 github-investigate-number = #{ $id } numaralı kaydı görev panosuna ekle
 github-investigate-failed = Bu kayıt görev panosuna eklenemedi. Yeniden deneyin.
+github-draft-action = İşlem taslağı oluştur
+github-draft-action-number = #{ $id } için işlem taslağı oluştur
+github-action-draft-for = #{ $id } için taslak
+github-action-operation = İşlem
+github-action-approve = Pull request’i onayla
+github-action-request-changes = Değişiklik iste
+github-action-review-comment = İnceleme yorumu yaz
+github-action-issue-comment = Issue’ya yorum yaz
+github-action-close = Issue’yu kapat
+github-action-reopen = Issue’yu yeniden aç
+github-action-text = Yorum
+github-action-text-too-long = Yorum 8 KB sınırını aşıyor.
+github-action-save-draft = Taslağı kaydet
+github-action-drafts = İşlem taslakları
+github-action-dismiss = Sil
+github-action-dismiss-number = #{ $id } için taslağı sil
+github-action-load-failed = İşlem taslakları yüklenemedi.
+github-action-save-failed = Taslak kaydedilemedi.
+github-action-dismiss-failed = Taslak silinemedi.
 
 ## ADR-0096: Yardımcı, işlere hazır bir ajan (kodda "ready agent") ve panonun kendi işleri
 ready-helper = Yardımcı

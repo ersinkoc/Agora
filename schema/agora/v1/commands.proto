@@ -159,6 +159,7 @@ message CommandRequest {
     ProjectGitHubGet project_github_get = 151; // ADR-0141, hub only.
     GitHubPollNow github_poll_now = 152; // ADR-0141, only the hub sends this.
     ProjectGitHubInvestigate project_github_investigate = 153; // ADR-0141, hub only.
+    ProjectGitHubDrafts project_github_drafts = 154; // ADR-0143, hub only.
     // ADR-0064 decision 3 (the clean-up buttons, approved 2026-11-30): sent only to a node with the capability `workspaces.v1` (a hub
     // refuses them for any other node). Both are signed by the person's device (docs/specs/protocol.md, "Workspace clean-up").
     WorkspacesList workspaces_list = 141;
@@ -243,6 +244,7 @@ message CommandOk {
     PersonalNoticesPageResult personal_notices_page = 50; // ADR-0130 Amendment B.
     ProjectGitHubResult project_github = 61; // ADR-0141.
     ProjectGitHubInvestigation project_github_investigation = 62; // ADR-0141.
+    ProjectGitHubDraftQueue project_github_drafts = 63; // ADR-0143.
     // ADR-0064 decision 3.
     WorkspacesListResult workspaces_list = 51;
     WorkspacesCleanResult workspaces_clean = 52;

@@ -1106,9 +1106,7 @@ mod github_access_tests {
             .is_empty());
     }
 
-    #[tokio::test]
-    async fn github_reads_use_the_binding_machine_grant_and_viewers_cannot_refresh() {
-        use crate::users::{Access, Role};
+    fn hub_with_test_github_binding() -> Hub {
         use v1::event::Body;
         let hub = Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap();
         let support = Support {
@@ -1166,6 +1164,13 @@ mod github_access_tests {
             )
             .unwrap();
         }
+        hub
+    }
+
+    #[tokio::test]
+    async fn github_reads_use_the_binding_machine_grant_and_viewers_cannot_refresh() {
+        use crate::users::{Access, Role};
+        let hub = hub_with_test_github_binding();
         let read = |grant: &str, refresh: bool| {
             let who = Access {
                 role: Role::Viewer,
@@ -1202,6 +1207,97 @@ mod github_access_tests {
         assert!(
             matches!(read("n/github.com/owner/repo#root", true).await, command_response::Result::Err(e) if e.code == "auth.forbidden")
         );
+    }
+
+    #[tokio::test]
+    async fn github_drafts_are_private_idempotent_and_bound_to_the_tracked_repository() {
+        use crate::users::{Access, Role};
+        use v1::project_git_hub_drafts::Change;
+        let hub = hub_with_test_github_binding();
+        let owner = Access {
+            role: Role::Owner,
+            user: "owner".into(),
+            projects: None,
+            session: String::new(),
+        };
+        let binding = v1::ProjectGitHubDrafts {
+            project_id: "github.com/owner/repo#root".into(),
+            repository_id: 14,
+            binding_node_id: "n".into(),
+            change: None,
+        };
+        let input = v1::GitHubActionDraftInput {
+            kind: v1::GitHubItemKind::Issue.into(),
+            operation: v1::GitHubActionOperation::IssueComment.into(),
+            number: 1,
+            text: "  Private draft @somebody\nsecond line  ".into(),
+        };
+        let call = |who: Access, request: v1::ProjectGitHubDrafts| {
+            let hub = &hub;
+            async move {
+                settings::github_project_command(
+                    hub,
+                    &who,
+                    &v1::CommandRequest {
+                        command: Some(command_request::Command::ProjectGithubDrafts(request)),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap()
+                .result
+                .unwrap()
+            }
+        };
+        let create = v1::ProjectGitHubDrafts {
+            change: Some(Change::Create(input.clone())),
+            ..binding.clone()
+        };
+        let result = call(owner.clone(), create.clone()).await;
+        let command_response::Result::Ok(v1::CommandOk {
+            result: Some(command_ok::Result::ProjectGithubDrafts(saved)),
+        }) = result
+        else {
+            panic!("expected a draft queue")
+        };
+        assert_eq!(saved.drafts.len(), 1);
+        assert_eq!(saved.drafts[0].input.as_ref(), Some(&input));
+        assert_eq!(
+            call(owner.clone(), create).await,
+            call(owner.clone(), binding.clone()).await
+        );
+        let wrong_node = v1::ProjectGitHubDrafts {
+            binding_node_id: "other".into(),
+            ..binding.clone()
+        };
+        assert!(
+            matches!(call(owner.clone(), wrong_node).await, command_response::Result::Err(e) if e.code == "protocol.invalid_message")
+        );
+        let wrong_operation = v1::ProjectGitHubDrafts {
+            change: Some(Change::Create(v1::GitHubActionDraftInput {
+                operation: v1::GitHubActionOperation::PullApprove.into(),
+                ..input
+            })),
+            ..binding.clone()
+        };
+        assert!(
+            matches!(call(owner.clone(), wrong_operation).await, command_response::Result::Err(e) if e.code == "protocol.invalid_message")
+        );
+        let scoped = Access {
+            role: Role::Owner,
+            projects: Some(["n/github.com/owner/repo#root".into()].into()),
+            ..owner.clone()
+        };
+        assert!(
+            matches!(call(scoped, binding.clone()).await, command_response::Result::Err(e) if e.code == "auth.forbidden")
+        );
+        let dismiss = v1::ProjectGitHubDrafts {
+            change: Some(Change::Dismiss(saved.drafts[0].draft_id.clone())),
+            ..binding
+        };
+        assert!(matches!(call(owner, dismiss).await,
+            command_response::Result::Ok(v1::CommandOk { result: Some(command_ok::Result::ProjectGithubDrafts(queue)) }) if queue.drafts.is_empty()));
+        assert!(hub.view().0.tasks.is_empty());
     }
 }
 

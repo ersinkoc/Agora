@@ -194,7 +194,7 @@ export function BoardView({ board, machines = board.folders.map(f => ({ id: f.no
             className={tab === active ? 'flex min-h-0 flex-1 flex-col overflow-y-auto' : 'hidden'}>
             {tab === 'tasks' && <BoardColumns board={board} />}
             {tab === 'workspaces' && tab === active && <ProjectWorkspaces board={board} machines={machines} />}
-            {tab === 'github' && tab === active && <ProjectGitHub projectId={board.projectId} onInvestigated={() => {
+            {tab === 'github' && tab === active && <ProjectGitHub projectId={board.projectId} showDrafts onInvestigated={() => {
               setSelected('tasks');
               content.current?.querySelector<HTMLElement>('[data-project-tab="tasks"]')?.focus();
             }} />}

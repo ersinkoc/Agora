@@ -58,6 +58,7 @@ message ProjectGitHubResult {
   bool conflicting_bindings = 4;
   bool can_refresh = 5;
   bool can_investigate = 6;
+  bool can_draft = 7; // ADR-0143: the owner can save an action draft in the hub.
 }
 
 // ADR-0141: a person's investigation task for an item in the bound repository.
@@ -76,4 +77,43 @@ message ProjectGitHubInvestigate {
 
 message ProjectGitHubInvestigation {
   string task_id = 1;
+}
+
+enum GitHubActionOperation {
+  GIT_HUB_ACTION_OPERATION_UNSPECIFIED = 0;
+  GIT_HUB_ACTION_OPERATION_PULL_APPROVE = 1;
+  GIT_HUB_ACTION_OPERATION_PULL_REQUEST_CHANGES = 2;
+  GIT_HUB_ACTION_OPERATION_PULL_COMMENT = 3;
+  GIT_HUB_ACTION_OPERATION_ISSUE_COMMENT = 4;
+  GIT_HUB_ACTION_OPERATION_ISSUE_CLOSE = 5;
+  GIT_HUB_ACTION_OPERATION_ISSUE_REOPEN = 6;
+}
+
+message GitHubActionDraftInput {
+  GitHubItemKind kind = 1;
+  uint32 number = 2;
+  GitHubActionOperation operation = 3;
+  string text = 4;
+}
+
+message GitHubActionDraft {
+  string draft_id = 1;
+  GitHubActionDraftInput input = 2;
+}
+
+// ADR-0143: hub-local draft queue. The request names the binding the window showed.
+message ProjectGitHubDrafts {
+  string project_id = 1;
+  uint64 repository_id = 2;
+  string binding_node_id = 3;
+  oneof change {
+    GitHubActionDraftInput create = 4;
+    string dismiss = 5;
+  }
+}
+
+message ProjectGitHubDraftQueue {
+  uint64 repository_id = 1;
+  string binding_node_id = 2;
+  repeated GitHubActionDraft drafts = 3;
 }

@@ -26,6 +26,7 @@ use crate::session::{Ingest, NodeSession, SessionError};
 use crate::store::{Append, EventStore, SqliteStore, StoreError};
 
 mod boards;
+mod github_drafts;
 mod ingest;
 mod stream;
 mod tasks;

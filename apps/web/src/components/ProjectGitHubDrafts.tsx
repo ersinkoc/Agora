@@ -1,0 +1,138 @@
+import { useEffect, useRef, useState } from 'react';
+import { agora } from '../gen/agora.js';
+import { t } from '../i18n';
+import { visible } from '../net/hidden';
+import type { CommandBody } from '../net/live';
+
+const Kind = agora.v1.GitHubItemKind;
+const Op = agora.v1.GitHubActionOperation;
+const OPERATIONS = {
+  [Op.GIT_HUB_ACTION_OPERATION_PULL_APPROVE]: 'github-action-approve',
+  [Op.GIT_HUB_ACTION_OPERATION_PULL_REQUEST_CHANGES]: 'github-action-request-changes',
+  [Op.GIT_HUB_ACTION_OPERATION_PULL_COMMENT]: 'github-action-review-comment',
+  [Op.GIT_HUB_ACTION_OPERATION_ISSUE_COMMENT]: 'github-action-issue-comment',
+  [Op.GIT_HUB_ACTION_OPERATION_ISSUE_CLOSE]: 'github-action-close',
+  [Op.GIT_HUB_ACTION_OPERATION_ISSUE_REOPEN]: 'github-action-reopen',
+};
+const PULL = [Op.GIT_HUB_ACTION_OPERATION_PULL_APPROVE, Op.GIT_HUB_ACTION_OPERATION_PULL_REQUEST_CHANGES, Op.GIT_HUB_ACTION_OPERATION_PULL_COMMENT] as const;
+const ISSUE = [Op.GIT_HUB_ACTION_OPERATION_ISSUE_COMMENT, Op.GIT_HUB_ACTION_OPERATION_ISSUE_CLOSE] as const;
+
+type DraftInput = agora.v1.GitHubActionDraftInput.$Properties;
+type DraftRequest = agora.v1.ProjectGitHubDrafts.$Properties;
+type DraftScope = Pick<DraftRequest, 'projectId' | 'repositoryId' | 'bindingNodeId'>;
+export type DraftTarget = { number: number; pull: boolean; trigger?: HTMLButtonElement };
+
+function Editor({ target, busy, ready, onCancel, onSave }: {
+  target: DraftTarget;
+  busy: boolean;
+  ready: boolean;
+  onCancel: () => void;
+  onSave: (input: DraftInput) => void;
+}) {
+  const choices = target.pull ? PULL : ISSUE;
+  const [operation, setOperation] = useState<(typeof choices)[number]>(choices[0]);
+  const [text, setText] = useState('');
+  const select = useRef<HTMLSelectElement>(null);
+  useEffect(() => { select.current?.focus(); }, [target]);
+  const hasText = operation !== Op.GIT_HUB_ACTION_OPERATION_ISSUE_CLOSE;
+  const requiresText = hasText && operation !== Op.GIT_HUB_ACTION_OPERATION_PULL_APPROVE;
+  const tooLong = hasText && new TextEncoder().encode(text).byteLength > 8192;
+  return <form className="kit-card min-w-0 gap-3" onSubmit={event => {
+    event.preventDefault();
+    if (busy || !ready || tooLong || (requiresText && !text.trim())) return;
+    onSave({ kind: target.pull ? Kind.GIT_HUB_ITEM_KIND_PULL_REQUEST : Kind.GIT_HUB_ITEM_KIND_ISSUE,
+      number: target.number, operation, text: hasText ? text : '' });
+  }}>
+    <h3 className="m-0 text-sm font-semibold normal-case tracking-normal">{t('github-action-draft-for', { id: target.number })}</h3>
+    <label className="grid max-w-md gap-1 text-sm">
+      {t('github-action-operation')}
+      <select className="min-h-10" ref={select} value={operation} disabled={busy}
+        onChange={event => setOperation(Number(event.target.value) as typeof operation)}>
+        {choices.map(choice => <option key={choice} value={choice}>{t(OPERATIONS[choice])}</option>)}
+      </select>
+    </label>
+    {hasText && <label className="grid gap-1 text-sm">
+      {t('github-action-text')}
+      <textarea className="min-h-24 resize-y p-2" rows={4} dir="auto" value={text} required={requiresText} disabled={busy}
+        onChange={event => setText(event.target.value)} />
+    </label>}
+    {tooLong && <p className="m-0 text-xs text-danger" role="alert">{t('github-action-text-too-long')}</p>}
+    <div className="flex flex-wrap gap-2">
+      <button className="kit-btn kit-btn--sm" type="submit" disabled={busy || !ready || tooLong || (requiresText && !text.trim())}>{t('github-action-save-draft')}</button>
+      <button className="kit-btn kit-btn--ghost kit-btn--sm" type="button" disabled={busy} onClick={onCancel}>{t('start-cancel')}</button>
+    </div>
+  </form>;
+}
+
+export function ProjectGitHubDrafts({ scope, command, target, onCloseEditor }: {
+  scope: DraftScope;
+  command: (node: string, body: CommandBody) => Promise<agora.v1.CommandOk.$Properties>;
+  target?: DraftTarget;
+  onCloseEditor: (target: DraftTarget) => void;
+}) {
+  const { projectId, repositoryId, bindingNodeId } = scope;
+  const [drafts, setDrafts] = useState<readonly agora.v1.GitHubActionDraft.$Properties[]>();
+  const [error, setError] = useState<'load' | 'save' | 'dismiss'>();
+  const [busy, setBusy] = useState(false);
+  const [reload, setReload] = useState(0);
+  const writing = useRef(false);
+  const generation = useRef(0);
+  useEffect(() => {
+    const token = ++generation.current;
+    setBusy(false);
+    setDrafts(undefined);
+    void command('', { projectGithubDrafts: { projectId, repositoryId, bindingNodeId } }).then(result => {
+      if (!result.projectGithubDrafts) throw new Error();
+      if (token === generation.current) setDrafts(result.projectGithubDrafts.drafts ?? []);
+    }).catch(() => { if (token === generation.current) setError('load'); });
+    return () => { generation.current++; writing.current = false; };
+  }, [command, projectId, repositoryId, bindingNodeId, reload]);
+
+  const close = (shown: DraftTarget) => {
+    onCloseEditor(shown);
+    if (shown.trigger?.isConnected) shown.trigger.focus();
+  };
+  const change = async (update: Pick<DraftRequest, 'create' | 'dismiss'>, shown?: DraftTarget) => {
+    if (writing.current || !drafts) return;
+    writing.current = true;
+    const token = generation.current;
+    setBusy(true);
+    setError(undefined);
+    try {
+      const result = await command('', { projectGithubDrafts: { projectId, repositoryId, bindingNodeId, ...update } });
+      if (!result.projectGithubDrafts) throw new Error();
+      if (token === generation.current) {
+        setDrafts(result.projectGithubDrafts.drafts ?? []);
+        if (shown) close(shown);
+      }
+    } catch { if (token === generation.current) setError(shown ? 'save' : 'dismiss'); }
+    finally { if (token === generation.current) { writing.current = false; setBusy(false); } }
+  };
+
+  return <>
+    {target && <Editor key={`${target.pull}/${target.number}`} target={target} busy={busy} ready={!!drafts}
+      onCancel={() => close(target)} onSave={input => void change({ create: input }, target)} />}
+    {error && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-danger">
+      {t(`github-action-${error}-failed`)}
+      {error === 'load' && <button className="kit-btn kit-btn--ghost kit-btn--sm" type="button"
+        onClick={() => { setError(undefined); setReload(reload + 1); }}>{t('changes-retry')}</button>}
+    </div>}
+    {drafts && drafts.length > 0 && <section className="kit-card min-w-0 gap-2">
+      <h3 className="m-0 text-sm font-semibold normal-case tracking-normal">{t('github-action-drafts')}</h3>
+      <ul className="m-0 grid list-none gap-2 p-0">
+        {drafts.map(({ draftId, input }) => {
+          const label = input?.operation && OPERATIONS[input.operation as keyof typeof OPERATIONS];
+          if (!draftId || !label || !input?.number) return null;
+          return <li key={draftId} className="grid min-w-0 gap-1 border-t border-line pt-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm font-medium">#{input.number} · {t(label)}</span>
+              <button className="kit-btn kit-btn--ghost kit-btn--sm" type="button" disabled={busy}
+                aria-label={t('github-action-dismiss-number', { id: input.number })} onClick={() => void change({ dismiss: draftId })}>{t('github-action-dismiss')}</button>
+            </div>
+            {input.text && <p dir="auto" className="m-0 whitespace-pre-wrap break-words text-sm text-muted">{visible(input.text)}</p>}
+          </li>;
+        })}
+      </ul>
+    </section>}
+  </>;
+}

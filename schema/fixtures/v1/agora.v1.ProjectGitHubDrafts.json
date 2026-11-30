@@ -1,0 +1,11 @@
+{
+  "projectId": "x",
+  "repositoryId": "1",
+  "bindingNodeId": "x",
+  "create": {
+    "kind": "GIT_HUB_ITEM_KIND_PULL_REQUEST",
+    "number": 1,
+    "operation": "GIT_HUB_ACTION_OPERATION_PULL_APPROVE",
+    "text": "x"
+  }
+}
