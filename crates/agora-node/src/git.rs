@@ -1044,13 +1044,36 @@ fn git_capped(dir: &Path, args: &[&str], cap: u64) -> Result<String, GitError> {
         return Err(moved);
     }
     if buf.len() as u64 >= cap || status.success() {
-        Ok(String::from_utf8_lossy(&buf).into_owned())
+        Ok(capped_text(buf, cap))
     } else {
         Err(GitError::Command {
             args: args.join(" "),
             stderr: String::new(),
         })
     }
+}
+
+/// The text of at most `cap` bytes of output: a character the cap cut in two is dropped, and since a lossy replacement (U+FFFD,
+/// three bytes) can be longer than the bytes it stands for, the text is cut back to the cap at a character boundary (a commit
+/// message with an en dash at the cap made `git_capped` return 101 bytes for a 100-byte cap, CI run on 0352b115).
+fn capped_text(mut buf: Vec<u8>, cap: u64) -> String {
+    if buf.len() as u64 >= cap {
+        if let Err(e) = std::str::from_utf8(&buf) {
+            if e.error_len().is_none() {
+                buf.truncate(e.valid_up_to());
+            }
+        }
+    }
+    let mut text = String::from_utf8_lossy(&buf).into_owned();
+    let cap = usize::try_from(cap).unwrap_or(usize::MAX);
+    if text.len() > cap {
+        let mut end = cap;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+    }
+    text
 }
 
 /// A changed secret file (ADR-0080): named, counted, never shown.
@@ -2520,6 +2543,19 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         );
         assert_eq!(parse_shortstat(" 1 file changed, 1 deletion(-)\n"), (0, 1));
         assert_eq!(parse_shortstat(""), (0, 0));
+    }
+
+    #[test]
+    fn a_capped_text_never_passes_its_cap_when_the_cap_cuts_a_character_or_meets_an_invalid_byte() {
+        // "ab–" is 5 bytes; a cap of 3 cuts the dash after its first byte: dropped, not replaced.
+        assert_eq!(capped_text(b"ab\xe2".to_vec(), 3), "ab");
+        assert_eq!(capped_text("ab–".as_bytes()[..4].to_vec(), 4), "ab");
+        // An invalid byte inside becomes U+FFFD (3 bytes): the text is cut back to the cap at a character boundary.
+        let t = capped_text(b"a\xffbc".to_vec(), 4);
+        assert!(t.len() <= 4, "{t:?}");
+        assert!(t.starts_with('a'), "{t:?}");
+        // Under the cap nothing changes.
+        assert_eq!(capped_text("ab–".as_bytes().to_vec(), 100), "ab–");
     }
 
     #[test]
