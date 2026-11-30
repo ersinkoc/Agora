@@ -76,6 +76,7 @@ export function FileManager({ files, rootName, onTerminal, terminalWhy }: {
   }, [files]);
   useEffect(() => {
     generation.current++;
+    reading.current++;
     clearRetries();
     setDir('');
     setListings(new Map());
@@ -85,6 +86,7 @@ export function FileManager({ files, rootName, onTerminal, terminalWhy }: {
     setPreview(undefined);
     setContent('loading');
   }, [files]);
+  useEffect(() => () => { reading.current++; }, []);
   useEffect(() => { if (!listings.has(dir)) list(dir); }, [dir, listings, list]);
   const refresh = () => { generation.current++; clearRetries(); setListings(new Map()); };
 

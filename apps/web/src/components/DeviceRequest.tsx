@@ -27,6 +27,7 @@ export function DeviceRequest({ request, machines, onApprove, onLater, inline }:
   const reqGen = useRef(0);
   useEffect(() => {
     reqGen.current++;
+    busyRef.current = false;
     setChosen(new Set(machines.map((m) => m.id)));
     setState('idle');
   }, [request.id]);
@@ -41,10 +42,12 @@ export function DeviceRequest({ request, machines, onApprove, onLater, inline }:
       return next;
     });
   }, [machines]);
-  useEffect(() => () => { reqGen.current++; }, []);
+  const busyRef = useRef(false);
+  useEffect(() => () => { reqGen.current++; busyRef.current = false; }, []);
   const all = machines.every((m) => chosen.has(m.id));
   const approve = async () => {
-    if (state === 'busy') return;
+    if (busyRef.current || state === 'busy') return;
+    busyRef.current = true;
     const gen = reqGen.current;
     setState('busy');
     try {
@@ -53,6 +56,8 @@ export function DeviceRequest({ request, machines, onApprove, onLater, inline }:
       setState(ok ? 'idle' : 'failed');
     } catch {
       if (reqGen.current === gen) setState('failed');
+    } finally {
+      if (reqGen.current === gen) busyRef.current = false;
     }
   };
   // Floating, the card is sized by the viewport; inline (the gallery), by its container, so a padded panel on a phone does not overflow.

@@ -105,8 +105,16 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
   const textNow = useRef(text);
   textNow.current = text;
   const sendGen = useRef(0);
+  const busyRef = useRef(false);
   // A stop's own count (audit F274): a prompt sent while a stop is on its way does not strand the stop's answer.
   const stopGen = useRef(0);
+  const stopBusyRef = useRef(false);
+  useEffect(() => () => {
+    sendGen.current++;
+    stopGen.current++;
+    busyRef.current = false;
+    stopBusyRef.current = false;
+  }, []);
   // Another agent in the same box: what was being sent, typed, asked or prepared by a plugin belongs to the one before. Declared before
   // the drafts effects so it runs first: the box is empty again when the new agent's waiting draft is picked, and that draft stays. Not on
   // the first draw (nothing belongs to another agent then, and a draft prepared before the box was drawn must stay).
@@ -116,6 +124,8 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
     shownAgent.current = agent.id;
     sendGen.current++;
     stopGen.current++;
+    busyRef.current = false;
+    stopBusyRef.current = false;
     textNow.current = '';
     setBusy(false);
     setSent(undefined);
@@ -283,7 +293,8 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
     const body = text.trim();
     // `/exit` and `/quit` end this agent (after a confirm in the page); they are never sent as text, unless the agent offers a command of that name.
     if (canClose && !agent.closed && isCloseCommand(body, commands)) { closeAsk.ask(agent.id, 'pane'); setText(''); return; }
-    if (!body || !send || busy || agent.closed) return;
+    if (!body || !send || busyRef.current || agent.closed) return;
+    busyRef.current = true;
     const gen = ++sendGen.current;
     setBusy(true);
     setSentMark(lines.length ? (lines[lines.length - 1] as ChatLine).id : 0);
@@ -292,11 +303,13 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
       r = await send(agent, body);
     } catch {
       if (sendGen.current !== gen) return;
+      busyRef.current = false;
       setBusy(false);
       setSent(promptFailure(undefined));
       return;
     }
     if (sendGen.current !== gen) return;
+    busyRef.current = false;
     setBusy(false);
     const res: PromptResult = typeof r === 'boolean' ? { ok: r } : r;
     setSent(res.ok ? (res.queued ? 'queued' : 'ok') : promptFailure(res.code));
@@ -324,7 +337,8 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
   const rich = isRich(lines) || !!actions.rich?.has(agent.id) || !!agent.session?.config?.length || commands.length > 0;
   const canStop = !!actions.cancelTurn && rich && working;
   const stopTurn = async (dropQueue: boolean) => {
-    if (!actions.cancelTurn) return;
+    if (!actions.cancelTurn || stopBusyRef.current) return;
+    stopBusyRef.current = true;
     // An answer for an agent no longer shown, or for an earlier stop, changes nothing here; a rejection reads as a failed stop.
     const gen = ++stopGen.current;
     setStopping('busy');
@@ -337,7 +351,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
     } catch {
       if (stopGen.current === gen) setStopFailed('turn-stop-failed');
     } finally {
-      if (stopGen.current === gen) setStopping(undefined);
+      if (stopGen.current === gen) { stopBusyRef.current = false; setStopping(undefined); }
     }
   };
 

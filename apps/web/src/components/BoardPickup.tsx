@@ -26,23 +26,27 @@ export function BoardPickup({ projectId }: { projectId: string }) {
   const [settings, setSettings] = useState<PickupSettings>();
   const [state, setState] = useState<'reading' | 'ready' | 'unread' | 'saving' | 'failed'>('reading');
   const gen = useRef(0);
+  const savingRef = useRef(false);
   useEffect(() => {
     if (!api) return;
     let stop = false;
     gen.current++;
+    savingRef.current = false;
     setState('reading');
     setSettings(undefined);
     api.read(projectId).then((s) => { if (!stop) { setSettings(s); setState('ready'); } }).catch(() => { if (!stop) setState('unread'); });
-    return () => { stop = true; gen.current++; };
+    return () => { stop = true; gen.current++; savingRef.current = false; };
   }, [api?.read, projectId]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!api || state === 'reading' || state === 'unread' || !settings) return null;
   const save = (next: Partial<Pick<PickupSettings, 'enabled' | 'nodeIds' | 'agentKinds'>>) => {
-    if (!api.save) return;
-    const g = gen.current;
+    if (!api.save || savingRef.current) return;
+    savingRef.current = true;
+    const g = ++gen.current;
     setState('saving');
     api.save(projectId, { enabled: settings.enabled, nodeIds: settings.nodeIds, agentKinds: settings.agentKinds, ...next })
       .then((s) => { if (gen.current === g) { setSettings(s); setState('ready'); } })
-      .catch(() => { if (gen.current === g) setState('failed'); });
+      .catch(() => { if (gen.current === g) setState('failed'); })
+      .finally(() => { if (gen.current === g) savingRef.current = false; });
   };
   const locked = !api.save || state === 'saving';
   // What is saved is always offered, also a machine or kind the window does not see now: opening this never drops it.

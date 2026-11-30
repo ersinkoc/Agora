@@ -381,7 +381,7 @@ export function FilesView({ files, load, changed, compact = false }: {
                 <input ref={findRef} type="search" value={needle} autoFocus aria-label={t('files-find')} placeholder={t('files-find')}
                   onChange={(e) => { setNeedle(e.target.value); setHit(0); }}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && matches.length > 0) { e.preventDefault(); setHit((h) => (e.shiftKey ? (h - 1 + matches.length) % matches.length : (h + 1) % matches.length)); }
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229 && matches.length > 0) { e.preventDefault(); setHit((h) => (e.shiftKey ? (h - 1 + matches.length) % matches.length : (h + 1) % matches.length)); }
                   }}
                   className="w-56 min-w-0 rounded-xs bg-surface-0 px-2 py-1 font-mono text-xs" />
                 <span className="text-xs text-muted" aria-live="polite">{needle ? (matches.length === 0 ? t('files-find-none') : t('files-find-at', { used: Math.min(hit, matches.length - 1) + 1, total: matches.length })) : ''}</span>

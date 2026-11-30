@@ -139,7 +139,7 @@ export function Explorer({ by, onBy, spread, fleet, machines, open, current, pro
         className="min-w-0 flex-1 rounded-xs px-1 py-0 text-[0.8125rem]"
         onFocus={(e) => e.currentTarget.select()}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') { e.preventDefault(); endNaming(a, e.currentTarget.value); }
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); endNaming(a, e.currentTarget.value); }
           else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); endNaming(a, undefined); }
         }}
         onBlur={(e) => endNaming(a, e.currentTarget.value)} />

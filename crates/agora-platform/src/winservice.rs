@@ -100,11 +100,18 @@ fn xml_escape(s: &str) -> String {
     out
 }
 
-/// A path or argument as it goes into the task: valid Unicode, and without `%`, which Task Scheduler would expand as a variable.
+fn is_xml_forbidden(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x00..=0x08 | 0x0B | 0x0C | 0x0E..=0x1F | 0xFFFE | 0xFFFF | 0xFDD0..=0xFDEF
+    )
+}
+
+/// A path or argument as it goes into the task: valid Unicode, without `%` (which Task Scheduler would expand), and XML 1.0 valid.
 fn text(s: &std::ffi::OsStr) -> io::Result<&str> {
     let invalid = || io::Error::from(io::ErrorKind::InvalidInput);
     let t = s.to_str().ok_or_else(invalid)?;
-    if t.contains('%') {
+    if t.contains('%') || t.chars().any(is_xml_forbidden) {
         return Err(invalid());
     }
     Ok(t)
@@ -118,6 +125,9 @@ fn current_user() -> io::Result<String> {
 
 /// The task file for `spec`, run at `user`'s logon.
 pub(crate) fn task_xml(spec: &ServiceSpec, user: &str) -> io::Result<String> {
+    if spec.description.chars().any(is_xml_forbidden) {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
     let mut arguments = String::from("--headless ");
     arguments.push_str(&crate::conpty::quote_arg(text(spec.program.as_os_str())?));
     for a in &spec.args {

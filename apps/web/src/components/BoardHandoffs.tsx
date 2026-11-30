@@ -10,11 +10,15 @@ function Delivery({ delivery }: { delivery: HandoffDeliveryModel }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const gen = useRef(0);
-  useEffect(() => { gen.current++; setBusy(false); setFailed(false); }, [delivery.id, acknowledge]);
-  useEffect(() => () => { gen.current++; }, []);
+  const busyRef = useRef(false);
+  // Another delivery in this row starts afresh. Not keyed on `acknowledge`: the window gives a new function on every draw, and a reset
+  // then would drop the failure notice at once and let a second click through while the first is on its way.
+  useEffect(() => { gen.current++; busyRef.current = false; setBusy(false); setFailed(false); }, [delivery.id]);
+  useEffect(() => () => { gen.current++; busyRef.current = false; }, []);
 
   async function clearReservation() {
-    if (!acknowledge || busy) return;
+    if (!acknowledge || busyRef.current) return;
+    busyRef.current = true;
     const cur = ++gen.current;
     setBusy(true);
     setFailed(false);
@@ -23,7 +27,7 @@ function Delivery({ delivery }: { delivery: HandoffDeliveryModel }) {
     } catch {
       if (gen.current === cur) setFailed(true);
     } finally {
-      if (gen.current === cur) setBusy(false);
+      if (gen.current === cur) { busyRef.current = false; setBusy(false); }
     }
   }
 

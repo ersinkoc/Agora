@@ -65,13 +65,23 @@ fn run_on<T>(
     }
 }
 
+fn host_only(addr: &str) -> &str {
+    if let Some(rest) = addr.strip_prefix('[') {
+        if let Some(end) = rest.find(']') {
+            return &addr[..=end + 1];
+        }
+        return addr;
+    }
+    if addr.matches(':').count() > 1 {
+        return addr;
+    }
+    addr.rsplit_once(':').map_or(addr, |(h, _)| h)
+}
+
 /// The names the hub's certificate may carry for this address: the host itself, and for an IP number also `localhost` (a hub
 /// started with no `--name` names only that). Each is tried in turn against the pinned CA.
 fn server_names(addr: &str) -> Vec<ServerName<'static>> {
-    let host = addr
-        .rsplit_once(':')
-        .map_or(addr, |(h, _)| h)
-        .trim_matches(['[', ']']);
+    let host = host_only(addr).trim_matches(['[', ']']);
     let mut names = Vec::new();
     if let Ok(name) = ServerName::try_from(host.to_string()) {
         names.push(name);
@@ -535,10 +545,7 @@ impl Session {
     pub fn connect(hub: &Hub, token: &str) -> Result<Session, ClientError> {
         let (rt, conn) = run_on(runtime()?, async {
             let stream = tls(hub).await?;
-            let host = hub
-                .addr
-                .rsplit_once(':')
-                .map_or(hub.addr.as_str(), |(h, _)| h);
+            let host = host_only(&hub.addr);
             let conn = connect_with_token(stream, &format!("wss://{host}/"), token)
                 .await
                 .map_err(|_| ClientError::Refused)?;
@@ -851,9 +858,9 @@ impl Session {
             })
             .await
             .map_err(|_| command_error("client.unreachable"))?;
-            let end = tokio::time::Instant::now() + wait;
+            let start = tokio::time::Instant::now();
             loop {
-                let left = end.saturating_duration_since(tokio::time::Instant::now());
+                let left = wait.saturating_sub(start.elapsed());
                 conn.pay().await;
                 let f = match tokio::time::timeout(left, conn.recv()).await {
                     Ok(Ok(Some(f))) => f,
@@ -3449,5 +3456,14 @@ mod state_tests {
             seen.states.get("mac/agent-1"),
             Some(&(AgentState::Idle as i32))
         );
+    }
+
+    #[test]
+    fn f417_server_names_handles_bracketed_ipv6_without_port() {
+        assert!(!crate::client::server_names("[::1]").is_empty());
+        assert!(!crate::client::server_names("[2001:db8::1]:8443").is_empty());
+        assert_eq!(crate::client::host_only("[::1]"), "[::1]");
+        assert_eq!(crate::client::host_only("[::1]:8443"), "[::1]");
+        assert_eq!(crate::client::host_only("::1"), "::1");
     }
 }

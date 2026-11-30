@@ -433,24 +433,24 @@ pub fn find(
         })
         .collect();
     let q = request(random);
-    let deadline = Instant::now() + wait;
-    let mut next_send = Instant::now();
+    let start = Instant::now();
+    let mut last_send: Option<Instant> = None;
     let mut found: Vec<Found> = Vec::new();
     let mut buf = [0u8; 2048];
-    'listen: while Instant::now() < deadline {
-        if Instant::now() >= next_send {
+    'listen: while start.elapsed() < wait {
+        if last_send.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
             for (s, targets) in &sockets {
                 for t in *targets {
                     let _ = s.send_to(&q, t);
                 }
             }
-            next_send = Instant::now() + Duration::from_millis(500);
+            last_send = Some(Instant::now());
         }
         for (s, _) in &sockets {
             // A bounded number of reads per socket per pass, and the deadline is looked at inside the loop: a flood of answers can
             // neither keep this from finishing on time nor grow the list past MAX_FOUND.
             for _ in 0..READS_PER_PASS {
-                if Instant::now() >= deadline {
+                if start.elapsed() >= wait {
                     break 'listen;
                 }
                 let Ok((n, src)) = s.recv_from(&mut buf) else {

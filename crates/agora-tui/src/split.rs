@@ -100,19 +100,14 @@ fn state_word(state: AgentState, t: Text<'_>) -> String {
     )
 }
 
-/// Text cut or padded to exactly `width` columns. Every character counts as one column; agent ids, kinds and host names are what
-/// goes here, and a wide character only shortens the padding.
+/// Text cut or padded to exactly `width` display columns.
 fn fit(text: &str, width: usize) -> String {
     let without_controls: String = text.chars().filter(|c| !c.is_control()).collect();
     let clean = plain(&without_controls);
-    let mut chars = clean.chars();
-    let mut out: String = chars.by_ref().take(width).collect();
-    let n = out.chars().count();
-    if n < width {
-        out.extend(std::iter::repeat_n(' ', width - n));
-    } else if chars.next().is_some() && width > 0 {
-        out.pop();
-        out.push('…');
+    let mut out = crate::app::clip_to(&clean, width);
+    let w = crate::app::text_width(&out);
+    if w < width {
+        out.extend(std::iter::repeat_n(' ', width - w));
     }
     out
 }
@@ -1858,5 +1853,11 @@ mod tests {
         let shown = fit("co\u{202e}\u{2800}dex", 20);
         assert!(!shown.chars().any(agora_core::text::is_hidden), "{shown:?}");
         assert!(shown.contains("co\\u{2800}dex"), "{shown:?}");
+    }
+
+    #[test]
+    fn f450_fit_uses_display_width() {
+        let out = fit("あいうえお", 4);
+        assert!(crate::app::text_width(&out) <= 4, "{out:?}");
     }
 }

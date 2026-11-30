@@ -73,8 +73,8 @@ impl Snapshot {
         out.extend_from_slice(
             format!(
                 "\x1b[{};{}H{}",
-                self.cursor.row + 1,
-                self.cursor.col + 1,
+                self.cursor.row.saturating_add(1),
+                self.cursor.col.saturating_add(1),
                 if self.cursor.visible {
                     "\x1b[?25h"
                 } else {
@@ -287,10 +287,15 @@ fn append_margins(
         return cursor;
     };
     // A region a window would refuse (top not above bottom: the backend can clamp one so) is written as the whole screen too.
-    if (g.top == 0 && g.bottom + 1 >= rows) || g.top >= g.bottom {
+    if (g.top == 0 && g.bottom.saturating_add(1) >= rows) || g.top >= g.bottom {
         out.push_str("\x1b[r");
     } else {
-        let _ = write!(out, "\x1b[{};{}r", g.top + 1, g.bottom + 1);
+        let _ = write!(
+            out,
+            "\x1b[{};{}r",
+            g.top.saturating_add(1),
+            g.bottom.saturating_add(1)
+        );
     }
     if origin && (g.top..=g.bottom).contains(&cursor.row) {
         out.push_str("\x1b[?6h");
@@ -310,8 +315,8 @@ fn append_cursor(out: &mut String, c: &Cursor) {
     let _ = write!(
         out,
         "\x1b[{};{}H{}",
-        c.row + 1,
-        c.col + 1,
+        c.row.saturating_add(1),
+        c.col.saturating_add(1),
         if c.visible { "\x1b[?25h" } else { "\x1b[?25l" }
     );
     let shape = match c.shape {
@@ -1303,5 +1308,42 @@ mod tests {
             }
         });
         assert_eq!(handle.inner.lock().waiters, 0);
+    }
+
+    #[test]
+    fn f421_snapshot_and_margins_u16_max_no_overflow() {
+        let snap = Snapshot {
+            seq: 0,
+            size: Size {
+                cols: u16::MAX,
+                rows: u16::MAX,
+            },
+            lines: vec![],
+            cursor: Cursor {
+                row: u16::MAX,
+                col: u16::MAX,
+                visible: true,
+                shape: CursorShape::Default,
+                blink: false,
+            },
+            modes: Modes::default(),
+            title: None,
+            exit: None,
+            repaint: None,
+        };
+        let ansi = String::from_utf8_lossy(&snap.to_ansi()).into_owned();
+        assert!(ansi.contains("65535;65535H"));
+        let mut out = String::new();
+        let _ = append_margins(
+            &mut out,
+            Some(Margins {
+                top: 1,
+                bottom: u16::MAX,
+            }),
+            u16::MAX,
+            false,
+            snap.cursor,
+        );
+        assert!(out.contains("2;65535r"));
     }
 }

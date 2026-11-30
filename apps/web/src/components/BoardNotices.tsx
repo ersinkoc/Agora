@@ -24,14 +24,16 @@ export function BoardNotices({ projectId }: { projectId: string }) {
   const [settings, setSettings] = useState<NoticeSettings>();
   const [state, setState] = useState<'reading' | 'ready' | 'unread' | 'saving' | 'failed'>('reading');
   const gen = useRef(0);
+  const savingRef = useRef(false);
   useEffect(() => {
     if (!api) return;
     let stop = false;
     gen.current++;
+    savingRef.current = false;
     setState('reading');
     setSettings(undefined);
     api.read(projectId).then((s) => { if (!stop) { setSettings(s); setState('ready'); } }).catch(() => { if (!stop) setState('unread'); });
-    return () => { stop = true; gen.current++; };
+    return () => { stop = true; gen.current++; savingRef.current = false; };
   }, [api?.read, projectId]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!api || state === 'reading' || state === 'unread' || !settings) return null;
   // The saved channel is always offered, also once it has rolled out of recent Team chat: opening this never changes it.
@@ -39,12 +41,14 @@ export function BoardNotices({ projectId }: { projectId: string }) {
   const options = settings.channel && !seen.includes(settings.channel) ? [settings.channel, ...seen] : [...seen];
   const store = (channel: string, dispatcher: boolean) => {
     const save = api.save;
-    if (!save || (channel === settings.channel && dispatcher === settings.dispatcher)) return;
-    const g = gen.current;
+    if (!save || savingRef.current || (channel === settings.channel && dispatcher === settings.dispatcher)) return;
+    savingRef.current = true;
+    const g = ++gen.current;
     setState('saving');
     save(projectId, settings, channel, dispatcher)
       .then((s) => { if (gen.current === g) { setSettings(s); setState('ready'); } })
-      .catch(() => { if (gen.current === g) setState('failed'); });
+      .catch(() => { if (gen.current === g) setState('failed'); })
+      .finally(() => { if (gen.current === g) savingRef.current = false; });
   };
   const choose = (channel: string) => store(channel, settings.dispatcher);
   const paused = settings.channel && !settings.active;

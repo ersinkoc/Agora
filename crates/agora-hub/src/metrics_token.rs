@@ -213,15 +213,18 @@ impl<'a> MetricsTokens<'a> {
             "SELECT name, created_ms, last_used_ms, expires_ms, revoked_ms FROM metrics_tokens ORDER BY created_ms, name",
         )?;
         let rows = st.query_map([], |r| {
+            let expires_raw: i64 = r.get(3)?;
+            let expires_ms = if expires_raw < 0 {
+                1
+            } else {
+                to_u64(expires_raw)
+            };
             Ok(Info {
                 name: r.get(0)?,
                 created_ms: to_u64(r.get(1)?),
                 last_used_ms: to_u64(r.get(2)?),
                 // Audit F385 stores "expired at once" as -1 (0 means never): listed as long ended, never as "never expires".
-                expires_ms: match r.get::<_, i64>(3)? {
-                    v if v < 0 => 1,
-                    v => to_u64(v),
-                },
+                expires_ms,
                 revoked_ms: to_u64(r.get(4)?),
             })
         })?;

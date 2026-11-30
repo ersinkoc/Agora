@@ -472,7 +472,7 @@ pub async fn route_within<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let until = tokio::time::Instant::now() + read;
+    let start = tokio::time::Instant::now();
     let mut head = Vec::with_capacity(1024);
     let mut chunk = [0u8; 1024];
     let end = loop {
@@ -488,7 +488,11 @@ where
             respond(&mut stream, 431, "text/plain", b"", false).await?;
             return Ok(First::Answered);
         }
-        let Ok(n) = tokio::time::timeout_at(until, stream.read(&mut chunk)).await else {
+        let left = read.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            return Ok(First::Answered);
+        }
+        let Ok(n) = tokio::time::timeout(left, stream.read(&mut chunk)).await else {
             return Ok(First::Answered);
         };
         let n = n?;
@@ -618,7 +622,11 @@ where
         }
         let mut body = head[end..].to_vec();
         while body.len() < length {
-            let Ok(n) = tokio::time::timeout_at(until, stream.read(&mut chunk)).await else {
+            let left = read.saturating_sub(start.elapsed());
+            if left.is_zero() {
+                return Ok(First::Answered);
+            }
+            let Ok(n) = tokio::time::timeout(left, stream.read(&mut chunk)).await else {
                 return Ok(First::Answered);
             };
             let n = n?;

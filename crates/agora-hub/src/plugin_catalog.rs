@@ -869,6 +869,17 @@ pub fn set_key(store: &SqliteStore, text: &str, now_ms: u64) -> Result<PublicKey
     result
 }
 
+fn bound_in(conn: &rusqlite::Connection) -> Result<Option<PublicKey>, StoreError> {
+    let text = |k| -> Result<Option<String>, StoreError> {
+        Ok(setting_in(conn, k)?.and_then(|v| String::from_utf8(v).ok()))
+    };
+    let Some(k) = text(KEY_SETTING)?.and_then(|t| PublicKey::parse(&t).ok()) else {
+        return Ok(None);
+    };
+    let verified = text(VERIFIED_KEY_SETTING)?;
+    Ok((verified.as_deref() == Some(k.line().as_str())).then_some(k))
+}
+
 /// Whether the stored catalog was verified under the key pinned now (false without a key, or with none verified yet).
 fn bound(store: &SqliteStore) -> Result<Option<PublicKey>, StoreError> {
     let Some(k) = key(store)? else {
@@ -939,11 +950,12 @@ const COLUMNS: &str =
 
 /// The stored entries, by name then id, when they were verified under the key pinned now; none otherwise.
 pub fn entries(store: &SqliteStore) -> Result<Vec<Entry>, StoreError> {
-    if bound(store)?.is_none() {
+    let conn = store.lock()?;
+    let tx = conn.unchecked_transaction()?;
+    if bound_in(&tx)?.is_none() {
         return Ok(Vec::new());
     }
-    let conn = store.lock()?;
-    let mut stmt = conn.prepare(&format!(
+    let mut stmt = tx.prepare(&format!(
         "SELECT {COLUMNS} FROM plugin_catalog ORDER BY name, id"
     ))?;
     let rows = stmt.query_map([], entry_of)?;
@@ -1033,16 +1045,23 @@ pub fn screenshot(
 ) -> Result<v1::PluginCatalogScreenshotResult, agora_protocol::Error> {
     use agora_protocol::{Error, ErrorCode};
     let internal = |_| Error::new(ErrorCode::Internal).with("incident_id", "plugin_catalog");
-    if !is_on(store).map_err(internal)? {
+    let conn = store.lock().map_err(internal)?;
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| internal(StoreError::from(e)))?;
+    if setting_in(&tx, SWITCH_SETTING)
+        .map_err(|e| internal(e.into()))?
+        .as_deref()
+        != Some(b"on".as_slice())
+    {
         return Err(Error::new(ErrorCode::PluginCatalogOff));
     }
     let shown: String = id.chars().take(40).collect();
     let not_found = || Error::new(ErrorCode::PluginNotFound).with("plugin_id", shown.as_str());
-    if bound(store).map_err(internal)?.is_none() {
+    if bound_in(&tx).map_err(internal)?.is_none() {
         return Err(not_found());
     }
-    let conn = store.lock().map_err(internal)?;
-    conn.query_row(
+    tx.query_row(
         "SELECT media_type, data, alt FROM plugin_catalog_screenshot WHERE id = ?1 AND n = ?2",
         params![id, n],
         |r| {

@@ -1242,6 +1242,7 @@ impl Spawner {
     pub fn release_remote(&self, caller: &AgentId, stop_helpers: bool) {
         let targets = {
             let mut st = self.st();
+            st.busy.remove(caller);
             let (run, targets) = st.remote.targets.remove(caller).unwrap_or_default();
             for h in st.remote.children.remove(caller).unwrap_or_default() {
                 st.remote.followed.remove(&h);

@@ -34,7 +34,10 @@ pub(crate) fn parse_age(s: &str) -> Option<u64> {
         (i, 'm') => (&s[..i], 60 * 1000),
         _ => (s, 24 * 60 * 60 * 1000),
     };
-    n.parse::<u64>().ok()?.checked_mul(unit)
+    (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| n.parse::<u64>().ok())
+        .flatten()?
+        .checked_mul(unit)
 }
 
 /// A size as a short token: bytes in K, M or G (powers of 1024), `+` after a lower bound.
@@ -276,5 +279,12 @@ mod tests {
         assert_eq!(age_token(59 * 60_000), "59m");
         assert_eq!(age_token(5 * 3_600_000), "5h");
         assert_eq!(age_token(3 * 24 * 3_600_000), "3d");
+    }
+
+    #[test]
+    fn f453_parse_age_rejects_plus() {
+        assert_eq!(parse_age("+7d"), None);
+        assert_eq!(parse_age("+5"), None);
+        assert_eq!(parse_age("7d"), Some(7 * 24 * 60 * 60 * 1000));
     }
 }

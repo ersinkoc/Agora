@@ -59,6 +59,7 @@ fn is_punct(k: &str) -> bool {
 
 fn is_fkey(k: &str) -> bool {
     k.strip_prefix('f')
+        .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
         .and_then(|n| n.parse::<u8>().ok())
         .is_some_and(|n| (1..=12).contains(&n) && !k.starts_with("f0"))
 }
@@ -307,5 +308,13 @@ mod tests {
             "Ctrl+K Alt+Shift+1"
         );
         assert_eq!(stroke_label(&parse_stroke("esc").unwrap()), "Esc");
+    }
+
+    #[test]
+    fn f451_is_key_name_rejects_plus_in_fkey() {
+        assert!(!is_key_name("f+1"));
+        assert!(!is_key_name("f+12"));
+        assert!(is_key_name("f1"));
+        assert!(is_key_name("f12"));
     }
 }

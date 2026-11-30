@@ -378,14 +378,14 @@ pub fn list(requested: &str, scope: &ListScope<'_>) -> Result<v1::DirectoryEntri
     if crate::sandbox::private_folder(&opened, scope.home, scope.node_home, scope.worktree_root) {
         return Err(invalid("directory.protected"));
     }
-    let end = std::time::Instant::now() + scope.budget;
+    let start = std::time::Instant::now();
     let mut names = Vec::new();
     let mut truncated = false;
     // Every folder is read (within the time budget) and only then sorted and cut, so the answer is the first `MAX_LISTED` by name,
     // not whichever the file system happened to give first.
     agora_platform::visit_dir(&handle, |item: agora_platform::DirItem| {
         // The time budget bounds the read; this bounds what a huge folder can make the node hold (same size as the watcher's budget).
-        if names.len() >= MAX_READ || std::time::Instant::now() > end {
+        if names.len() >= MAX_READ || start.elapsed() > scope.budget {
             truncated = true;
             return std::ops::ControlFlow::Break(());
         }
@@ -1249,5 +1249,24 @@ mod tests {
                 c["name"]
             );
         }
+    }
+
+    #[test]
+    fn f425_list_duration_max_no_panic() {
+        let dir = std::env::temp_dir().join(format!("agora-f425-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let home = std::env::temp_dir();
+        let node_home = dir.join("node");
+        let wt_root = dir.join("wt");
+        let scope = ListScope {
+            home: Some(&home),
+            node_home: &node_home,
+            worktree_root: &wt_root,
+            budget: std::time::Duration::MAX,
+        };
+        let res = list(&dir.to_string_lossy(), &scope).unwrap();
+        assert!(res.entries.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

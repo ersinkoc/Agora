@@ -42,11 +42,21 @@ function TrustCommand({ command }: { command: string }) {
 function AskApproval({ ask }: { ask: () => Promise<boolean> }) {
   const [state, setState] = useState<'idle' | 'busy' | 'asked' | 'failed'>('idle');
   const askGen = useRef(0);
-  useEffect(() => { askGen.current++; setState('idle'); }, [ask]);
-  useEffect(() => () => { askGen.current++; }, []);
+  const busyRef = useRef(false);
+  useEffect(() => { askGen.current++; busyRef.current = false; setState('idle'); }, [ask]);
+  useEffect(() => () => { askGen.current++; busyRef.current = false; }, []);
   return <div className="flex flex-wrap items-center gap-2">
     <Button variant="primary" disabled={state === 'busy' || state === 'asked'}
-      onClick={() => { const gen = askGen.current; setState('busy'); void ask().then((ok) => { if (askGen.current === gen) setState(ok ? 'asked' : 'failed'); }, () => { if (askGen.current === gen) setState('failed'); }); }}>{t('trust-ask')}</Button>
+      onClick={() => {
+        if (busyRef.current) return;
+        busyRef.current = true;
+        const gen = askGen.current;
+        setState('busy');
+        void ask().then(
+          (ok) => { if (askGen.current === gen) setState(ok ? 'asked' : 'failed'); },
+          () => { if (askGen.current === gen) setState('failed'); },
+        ).finally(() => { if (askGen.current === gen) busyRef.current = false; });
+      }}>{t('trust-ask')}</Button>
     {state === 'asked' && <span role="status" className="text-body text-muted">{t('trust-asked')}</span>}
     {state === 'failed' && <span role="alert" className="text-body text-danger">{t('device-ask-failed')}</span>}
   </div>;
@@ -167,7 +177,7 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
   useEffect(() => {
     if (!node) return;
     let current = true;
-    chooseGen.current++; setBusy(false);
+    chooseGen.current++; busyRef.current = false; setBusy(false);
     setKinds('loading'); setKind(''); setInfo(undefined); setError(undefined);
     loadKinds(node).then(all => {
       if (!current) return;
@@ -180,8 +190,9 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
     return () => { current = false; };
   }, [node, loadKinds]);
   const chooseGen = useRef(0);
-  useEffect(() => () => { lookGen.current++; chooseGen.current++; }, []);
-  const changePath = (value: string) => { chooseGen.current++; setPath(value); setInfo(undefined); setError(undefined); setBusy(false); setSeparate(false); setAcceptIdentityChange(false); };
+  const busyRef = useRef(false);
+  useEffect(() => () => { lookGen.current++; chooseGen.current++; busyRef.current = false; }, []);
+  const changePath = (value: string) => { chooseGen.current++; busyRef.current = false; setPath(value); setInfo(undefined); setError(undefined); setBusy(false); setSeparate(false); setAcceptIdentityChange(false); };
   const changeNode = (id: string) => { setNode(id); changePath(projects.find(p => p.node === id)?.path ?? ''); };
   // The machine and its project can reach the view after the window opened (a node that has just dialed in). Then the window
   // selects that machine, and fills in its project folder unless the user has typed a path of their own.
@@ -200,6 +211,8 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
     // Only when the machine's project path appears or changes.
   }, [projectPath]);
   const choose = async (at = path) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     const gen = ++chooseGen.current;
     setBusy(true); setError(undefined);
     // For a task the project is the task's: no new project identity is made for the folder (it would make it another project).
@@ -215,11 +228,12 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
       if (chooseGen.current === gen) setError(directoryReasonKey(refusalCode(e, 'DirectoryInspect')));
     }
     finally {
-      if (chooseGen.current === gen) setBusy(false);
+      if (chooseGen.current === gen) { busyRef.current = false; setBusy(false); }
     }
   };
   const go = async () => {
-    if (!info || !chosenKind?.installed) return;
+    if (!info || !chosenKind?.installed || busyRef.current) return;
+    busyRef.current = true;
     const gen = chooseGen.current;
     setBusy(true);
     try {
@@ -230,7 +244,7 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
     } catch {
       // rejection keeps the dialog interactive
     } finally {
-      if (chooseGen.current === gen) setBusy(false);
+      if (chooseGen.current === gen) { busyRef.current = false; setBusy(false); }
     }
   };
   // The chosen kind; one the machine cannot find can be chosen (to read why) but offers nothing and never starts.
@@ -303,7 +317,7 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
               <Button size="sm" disabled={busy} onClick={() => setInfo(undefined)}>{t('ide-folder-change')}</Button>
             </div> : <>
               <div className="flex gap-2">
-                <input value={path} disabled={busy} autoFocus className="min-w-0 flex-1 font-mono text-body" aria-label={t('start-directory')} onChange={e => { typed.current = true; changePath(e.target.value); }} onKeyDown={e => { if (e.key === 'Enter' && path.trim() && !busy) void choose(); }} placeholder={t('start-directory-placeholder')} />
+                <input value={path} disabled={busy} autoFocus className="min-w-0 flex-1 font-mono text-body" aria-label={t('start-directory')} onChange={e => { typed.current = true; changePath(e.target.value); }} onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229 && path.trim() && !busyRef.current) void choose(); }} placeholder={t('start-directory-placeholder')} />
                 <Button variant="primary" disabled={!path.trim() || busy} onClick={() => void choose()}>{t('start-select-directory')}</Button>
               </div>
               {canBrowse && !browse && <Button variant="ghost" size="sm" className="justify-self-start" disabled={busy} onClick={() => void look(path.trim().startsWith('/') || /^[A-Za-z]:[\\/]/.test(path.trim()) ? path.trim() : '')}><Icon name="folder" className="size-4" />{t('start-browse')}</Button>}

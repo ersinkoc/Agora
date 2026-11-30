@@ -153,9 +153,9 @@ impl Client {
         limit: Duration,
     ) -> io::Result<v1::CommandResponse> {
         self.send_request(stream_id, req)?;
-        let end = std::time::Instant::now() + limit;
+        let start = std::time::Instant::now();
         loop {
-            let left = end.saturating_duration_since(std::time::Instant::now());
+            let left = limit.saturating_sub(start.elapsed());
             if left.is_zero() {
                 return Err(io::Error::new(io::ErrorKind::TimedOut, "no answer in time"));
             }

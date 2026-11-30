@@ -777,17 +777,23 @@ fn url_host_port(url: &str) -> Option<(String, u16)> {
     };
     let authority = rest.split(['/', '?', '#']).next()?;
     let authority = authority.rsplit_once('@').map_or(authority, |(_, a)| a);
+    let valid_port = |p: &str| {
+        p.bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| p.parse().ok())
+            .flatten()
+    };
     if let Some(v6) = authority.strip_prefix('[') {
         let (host, after) = v6.split_once(']')?;
         let port = match after.strip_prefix(':') {
-            Some(p) => p.parse().ok()?,
+            Some(p) => valid_port(p)?,
             None if after.is_empty() => default,
             None => return None,
         };
         return Some((host.to_string(), port));
     }
     match authority.rsplit_once(':') {
-        Some((host, p)) => Some((host.to_string(), p.parse().ok()?)),
+        Some((host, p)) => Some((host.to_string(), valid_port(p)?)),
         None => Some((authority.to_string(), default)),
     }
 }
@@ -1367,6 +1373,16 @@ mod tests {
             held.keys().map(String::as_str).collect::<Vec<_>>(),
             ["agent-1"],
             "an agent quiet for an hour is dropped"
+        );
+    }
+
+    #[test]
+    fn f457_url_host_port_rejects_plus_in_port() {
+        assert_eq!(url_host_port("wss://localhost:+443/"), None);
+        assert_eq!(url_host_port("wss://[::1]:+443/"), None);
+        assert_eq!(
+            url_host_port("wss://localhost:443/"),
+            Some(("localhost".into(), 443))
         );
     }
 }

@@ -34,7 +34,20 @@ pub fn version_from_redirect(url: &str) -> Option<String> {
 
 /// Is `a` a newer dotted version than `b`? Anything that is not numbers counts as not newer (never update on a guess).
 pub fn newer(a: &str, b: &str) -> bool {
-    let n = |s: &str| -> Option<Vec<u64>> { s.split('.').map(|p| p.parse().ok()).collect() };
+    let n = |s: &str| -> Option<Vec<u64>> {
+        let mut parts: Vec<u64> = s
+            .split('.')
+            .map(|p| {
+                (!p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+                    .then(|| p.parse::<u64>().ok())
+                    .flatten()
+            })
+            .collect::<Option<Vec<_>>>()?;
+        while parts.last() == Some(&0) && parts.len() > 1 {
+            parts.pop();
+        }
+        Some(parts)
+    };
     matches!((n(a), n(b)), (Some(a), Some(b)) if a > b)
 }
 
@@ -282,5 +295,13 @@ mod tests {
         assert!(d1.is_dir() && d2.is_dir());
         assert!(agora_platform::ensure_private_dir(&d1).is_ok());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn f419_newer_ignores_trailing_zeros_and_rejects_plus() {
+        assert!(!newer("1.2.0", "1.2"));
+        assert!(!newer("1.2", "1.2.0"));
+        assert!(!newer("+2.0.0", "1.0.0"));
+        assert!(newer("1.2.1", "1.2.0"));
     }
 }

@@ -87,8 +87,9 @@ impl<'a> UserSettings<'a> {
     /// `user`'s own value under `key`; version 0 and empty for one never written.
     pub fn get(&self, user: &str, key: &str) -> Result<UserSettingsValue, Error> {
         let key = check_key(key)?;
-        let conn = self.store.lock().map_err(|_| internal())?;
-        let row: Option<(i64, Vec<u8>, i64)> = conn
+        let mut conn = self.store.lock().map_err(|_| internal())?;
+        let tx = crate::store::write_tx(&mut conn).map_err(|_| internal())?;
+        let row: Option<(i64, Vec<u8>, i64)> = tx
             .query_row(
                 "SELECT version, value, updated_ms FROM user_settings WHERE user_id = ?1 AND key = ?2",
                 params![user, key],
@@ -97,7 +98,8 @@ impl<'a> UserSettings<'a> {
             .optional()
             .map_err(|_| internal())?;
         let (version, value, updated_ms) = row.unwrap_or((0, Vec::new(), 0));
-        let tag = tag_of(&conn, user)?;
+        let tag = tag_of(&tx, user)?;
+        tx.commit().map_err(|_| internal())?;
         Ok(UserSettingsValue {
             key: key.to_string(),
             value,

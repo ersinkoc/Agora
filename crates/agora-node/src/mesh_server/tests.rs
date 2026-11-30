@@ -3412,4 +3412,12 @@ mod server_tests {
         drop(server);
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    /// Audit F424: a lease call's wait of `Duration::MAX` does not overflow the clock (it waits only while a renewal is in flight).
+    #[test]
+    fn f424_lease_renewals_begin_call_duration_max_no_panic() {
+        let renewals = LeaseRenewals::default();
+        let id = AgentId::new("a1");
+        let _guard = renewals.begin_call(&id, Duration::MAX);
+    }
 }

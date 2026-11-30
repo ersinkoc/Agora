@@ -581,7 +581,8 @@ pub fn draw(
                             Span::styled("! ", st.attention),
                             Span::raw(cut(
                                 r.label.trim(),
-                                usize::from(body.width).saturating_sub(4),
+                                usize::from(body.width)
+                                    .saturating_sub(Span::raw(r.state.as_str()).width() + 4),
                             )),
                             Span::raw("  "),
                             Span::styled(r.state.clone(), st.attention),
@@ -816,7 +817,10 @@ fn team_chat(
         let when = ago(tr.now_ms, n.at_ms, t);
         lines.push(Line::from(vec![
             Span::styled(
-                cut(&head, width.saturating_sub(when.chars().count() + 2)),
+                cut(
+                    &head,
+                    width.saturating_sub(Span::raw(when.as_str()).width() + 2),
+                ),
                 st.strong,
             ),
             Span::styled(format!("  {when}"), st.dim),
@@ -862,7 +866,10 @@ fn team_chat(
         let when = ago(tr.now_ms, m.at_ms, t);
         lines.push(Line::from(vec![
             Span::styled(
-                cut(&head, width.saturating_sub(when.chars().count() + 2)),
+                cut(
+                    &head,
+                    width.saturating_sub(Span::raw(when.as_str()).width() + 2),
+                ),
                 st.strong,
             ),
             Span::styled(format!("  {when}"), st.dim),
@@ -904,7 +911,7 @@ fn map(
     tr.map
         .iter()
         .map(|l| {
-            let room = width.saturating_sub(l.lead.chars().count());
+            let room = width.saturating_sub(Span::raw(l.lead.as_str()).width());
             let lead = Span::styled(l.lead.clone(), st.dim);
             match &l.place {
                 Place::Hub { machines, agents } => Line::styled(
@@ -1065,7 +1072,9 @@ fn changes(
         } else {
             String::new()
         };
-        let room = width.saturating_sub(counts.chars().count() + note.chars().count() + 4);
+        let room = width.saturating_sub(
+            Span::raw(counts.as_str()).width() + Span::raw(note.as_str()).width() + 4,
+        );
         lines.push(Line::from(vec![
             Span::raw(format!("  {}  ", cut(&f.path, room))),
             Span::styled(counts, st.dim),
@@ -1113,7 +1122,7 @@ fn folder(
         } else {
             format!("  {}", note.join(" · "))
         };
-        let room = width.saturating_sub(note.chars().count() + 2);
+        let room = width.saturating_sub(Span::raw(note.as_str()).width() + 2);
         lines.push(Line::from(vec![
             Span::styled(
                 format!("  {}", cut(&name, room)),
@@ -1144,9 +1153,11 @@ fn manager(
 ) -> Vec<Line<'static>> {
     let width = usize::from(width);
     let row = |left: String, right: String, style: Style, right_style: Style| {
-        let right_w = right.chars().count();
+        let right_w = Span::raw(right.as_str()).width();
         let left = cut(&left, width.saturating_sub(right_w + 1));
-        let gap = width.saturating_sub(left.chars().count() + right_w).max(1);
+        let gap = width
+            .saturating_sub(Span::raw(left.as_str()).width() + right_w)
+            .max(1);
         Line::from(vec![
             Span::styled(left, style),
             Span::raw(" ".repeat(gap)),
@@ -1948,5 +1959,55 @@ mod tests {
             "{all}"
         );
         assert!(!all.contains('$') && !all.contains("USD"), "{all}");
+    }
+
+    #[test]
+    fn f411_f415_manager_and_folder_wide_width_fit() {
+        let entries = vec![agora_protocol::v1::FileEntry {
+            name: "日本語テストファイル.txt".into(),
+            is_dir: false,
+            size_bytes: 1024,
+            secret: false,
+        }];
+        let st = PaneStyles {
+            strong: Style::default(),
+            dim: Style::default(),
+            chosen: Style::default(),
+            attention: Style::default(),
+            line: Style::default(),
+            divider: "│",
+            themed: false,
+        };
+        let lines = manager(&entries, &[], 24, &|k, _| k.into(), &st);
+        assert!(
+            lines[1].width() <= 24,
+            "manager row overflowed: {}",
+            lines[1].width()
+        );
+
+        let secret_entries = vec![agora_protocol::v1::FileEntry {
+            name: "very_long_secret_file_name.txt".into(),
+            is_dir: false,
+            size_bytes: 10,
+            secret: true,
+        }];
+        let folder_lines = folder(
+            &secret_entries,
+            &[],
+            20,
+            &|k, _| {
+                if k == "tui-files-private" {
+                    "非公開".into()
+                } else {
+                    k.into()
+                }
+            },
+            &st,
+        );
+        assert!(
+            folder_lines[0].width() <= 20,
+            "folder row overflowed: {}",
+            folder_lines[0].width()
+        );
     }
 }

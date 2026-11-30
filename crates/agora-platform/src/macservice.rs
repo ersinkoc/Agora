@@ -195,6 +195,7 @@ pub(crate) fn refusal(spec: &ServiceSpec) -> Option<(std::ffi::OsString, Service
     std::iter::once(spec.program.as_os_str())
         .chain(spec.args.iter().map(std::ffi::OsString::as_os_str))
         .chain(std::iter::once(spec.work_dir.as_os_str()))
+        .chain(std::iter::once(OsStr::new(&spec.description)))
         .find_map(|a| carry(a).err().map(|why| (a.to_owned(), why)))
 }
 
@@ -1029,5 +1030,21 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), by_hand);
         assert!(loaded_from(&name).unwrap().is_none());
         fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn f458_macservice_refusal_checks_description() {
+        let spec = crate::ServiceSpec {
+            name: "agora".into(),
+            description: "bad\nline".into(),
+            program: "/usr/bin/agora".into(),
+            args: vec![],
+            env: vec![],
+            work_dir: "/tmp".into(),
+            restart_supervisor_on_failure: true,
+            keep_children_on_stop: false,
+        };
+        assert!(refusal(&spec).is_some());
+        assert!(plist(&spec).is_err());
     }
 }

@@ -90,6 +90,7 @@ export function SharedSettings({ source, machineName, projects, canSign }: {
   const [removing, setRemoving] = useState<SharedItem | undefined>();
   const id = useId();
   const loadGen = useRef(0);
+  const busyRef = useRef(false);
   const load = useCallback(() => {
     const gen = ++loadGen.current;
     return source.list().then(
@@ -98,17 +99,19 @@ export function SharedSettings({ source, machineName, projects, canSign }: {
     );
   }, [source]);
   useEffect(() => {
+    busyRef.current = false;
     setItems(undefined); setDraft(undefined); setError(undefined); setRemoving(undefined); setBusy(false);
     void load();
-    return () => { loadGen.current++; };
+    return () => { loadGen.current++; busyRef.current = false; };
   }, [load]);
   const list = Array.isArray(items) ? items : [];
   const projectLabel = (p: string) => (p ? projects.find((x) => x.projectId === p)?.label ?? p : t('shared-scope-all'));
 
   const publish = async () => {
-    if (!draft) return;
+    if (!draft || busyRef.current) return;
     const item = draftItem(draft);
     if (typeof item === 'string') { setError(item); return; }
+    busyRef.current = true;
     const gen = loadGen.current;
     setBusy(true);
     let settled = false;
@@ -117,19 +120,24 @@ export function SharedSettings({ source, machineName, projects, canSign }: {
       const r = await source.publish(item, { projectId: draft.projectId, kinds: [] }, before?.issuedMs);
       if (loadGen.current !== gen) return;
       settled = true;
+      busyRef.current = false;
       setBusy(false);
       if (!r.ok) { setError(publishErrorKey(r)); return; }
       setDraft(undefined);
       setError(undefined);
       void load();
+    } catch {
+      if (loadGen.current === gen) setError(publishErrorKey({ code: 'hub.unreachable' }));
     } finally {
-      if (!settled && loadGen.current === gen) setBusy(false);
+      if (!settled && loadGen.current === gen) { busyRef.current = false; setBusy(false); }
     }
   };
   const remove = async () => {
+    if (busyRef.current) return;
     const item = removing;
     setRemoving(undefined);
     if (!item) return;
+    busyRef.current = true;
     const gen = loadGen.current;
     setBusy(true);
     let settled = false;
@@ -137,11 +145,14 @@ export function SharedSettings({ source, machineName, projects, canSign }: {
       const r = await source.remove(item);
       if (loadGen.current !== gen) return;
       settled = true;
+      busyRef.current = false;
       setBusy(false);
       setError(r.ok ? undefined : publishErrorKey(r));
       void load();
+    } catch {
+      if (loadGen.current === gen) setError(publishErrorKey({ code: 'hub.unreachable' }));
     } finally {
-      if (!settled && loadGen.current === gen) setBusy(false);
+      if (!settled && loadGen.current === gen) { busyRef.current = false; setBusy(false); }
     }
   };
   const edit = (x: SharedItem) => {

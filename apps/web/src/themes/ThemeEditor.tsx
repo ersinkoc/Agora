@@ -109,7 +109,14 @@ export function ThemeEditor() {
             const gen = ++otherGen.current;
             setProblems([]);
             // A file over the cap is refused before it is read at all.
-            const next = f.size > MAX_FILE_BYTES ? { ok: false as const, error: 'too-large' as const } : convertTheme(await f.text(), f.name, t('theme-import-default-name'));
+            let next;
+            if (f.size > MAX_FILE_BYTES) {
+              next = { ok: false as const, error: 'too-large' as const };
+            } else {
+              let text: string;
+              try { text = await f.text(); } catch { return; }
+              next = convertTheme(text, f.name, t('theme-import-default-name'));
+            }
             if (otherGen.current === gen) setImported(next);
           }} />
       </div>

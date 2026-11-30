@@ -127,8 +127,13 @@ impl PreviewNet {
     /// Turns the origins on: the hub listens on `listen` with the certificate in `slot`, and offers previews on `pool` (default the
     /// [`DEFAULT_POOL`] ports after its own). Without this call every entry is refused with `no_origin`.
     pub fn configure(&self, listen: SocketAddr, slot: TlsSlot, pool: Option<(u16, u16)>) {
-        let first = listen.port().saturating_add(1);
-        let (first, last) = pool.unwrap_or((first, first.saturating_add(DEFAULT_POOL - 1)));
+        let default_pool = if listen.port() == u16::MAX {
+            (1, 0)
+        } else {
+            let first = listen.port() + 1;
+            (first, first.saturating_add(DEFAULT_POOL - 1))
+        };
+        let (first, last) = pool.unwrap_or(default_pool);
         let mut g = self.lock();
         g.config = Some(Config {
             ip: listen.ip(),
@@ -1216,5 +1221,17 @@ mod tests {
         let g = net.lock();
         assert_eq!(g.carried.len(), 1, "leaked carried entry on ticket limit");
         assert_eq!(g.listeners.len(), 1, "leaked listener task on ticket limit");
+    }
+
+    #[test]
+    fn f447_configure_port_65535_excludes_hub_port_from_pool() {
+        let net = PreviewNet::new(Router::new());
+        let slot = test_slot();
+        net.configure(
+            std::net::SocketAddr::from(([127, 0, 0, 1], 65535)),
+            slot,
+            None,
+        );
+        assert_eq!(net.frame_src("127.0.0.1:65535"), Some(String::new()));
     }
 }

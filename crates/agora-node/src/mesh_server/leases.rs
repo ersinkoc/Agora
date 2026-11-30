@@ -58,13 +58,13 @@ impl LeaseRenewals {
     /// to be answered, so the two never cross at the hub (a release overtaken by a renewal would take the paths back), and none
     /// is started until the returned guard is dropped.
     pub(super) fn begin_call(&self, agent: &AgentId, wait: Duration) -> LeaseCall<'_> {
-        let until = Instant::now() + wait;
+        let start = Instant::now();
         let mut t = self.lock();
         // Busy first: while it waits, no renewal of another of its grants starts (review of #1243: staggered renewals kept the call
         // waiting the whole bound, and it then crossed one).
         t.begin_call(agent);
         while t.in_flight(agent) {
-            let rest = until.saturating_duration_since(Instant::now());
+            let rest = wait.saturating_sub(start.elapsed());
             if rest.is_zero() {
                 break;
             }

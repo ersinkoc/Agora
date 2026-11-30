@@ -13,7 +13,7 @@ export function FindBar({ find, onClose }: { find: (text: string, backwards: boo
     <div role="search" className="terminal-find" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } }}>
       <input ref={input} type="search" className="terminal-find__input" aria-label={t('terminal-find')} placeholder={t('terminal-find')} aria-invalid={none || undefined}
         onChange={() => go(false)}
-        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); go(e.shiftKey); } }} />
+        onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); go(e.shiftKey); } }} />
       {none && <span role="status" className="text-xs text-muted">{t('terminal-find-none')}</span>}
       <button type="button" className="ide-iconbtn" onClick={() => go(true)} aria-label={t('terminal-find-previous')} title={t('terminal-find-previous')}><Icon name="chevron" className="size-4 -rotate-90" /></button>
       <button type="button" className="ide-iconbtn" onClick={() => go(false)} aria-label={t('terminal-find-next')} title={t('terminal-find-next')}><Icon name="chevron" className="size-4 rotate-90" /></button>

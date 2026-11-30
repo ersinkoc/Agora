@@ -2991,13 +2991,31 @@ pub fn service_refusal(spec: &ServiceSpec) -> Option<(std::ffi::OsString, Servic
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
-        // A Windows task: `%` expands, and every value must be Unicode.
+        // A Windows task: `%` expands, and every value must be Unicode without XML-forbidden control chars.
+        let xml_forbidden = |c: char| {
+            matches!(
+                c as u32,
+                0x00..=0x08 | 0x0B | 0x0C | 0x0E..=0x1F | 0xFFFE | 0xFFFF | 0xFDD0..=0xFDEF
+            )
+        };
         std::iter::once(spec.program.as_os_str())
             .chain(spec.args.iter().map(std::ffi::OsString::as_os_str))
+            .chain(std::iter::once(spec.work_dir.as_os_str()))
             .find_map(|a| match a.to_str() {
                 None => Some((a.to_owned(), ServiceRefusal::CannotCarry)),
                 Some(t) if t.contains('%') => Some((a.to_owned(), ServiceRefusal::Expands)),
+                Some(t) if t.chars().any(xml_forbidden) => {
+                    Some((a.to_owned(), ServiceRefusal::ControlCharacter))
+                }
                 Some(_) => None,
+            })
+            .or_else(|| {
+                spec.description.chars().any(xml_forbidden).then(|| {
+                    (
+                        std::ffi::OsString::from(&spec.description),
+                        ServiceRefusal::ControlCharacter,
+                    )
+                })
             })
     }
 }

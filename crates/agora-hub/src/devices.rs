@@ -328,17 +328,24 @@ impl<'a> Devices<'a> {
         self.rows(None)
     }
 
-    fn own_in(conn: &rusqlite::Connection, user: &str, id: &str) -> Result<Vec<u8>, Error> {
-        let row: Option<(String, Vec<u8>)> = conn
+    fn own_in(
+        conn: &rusqlite::Connection,
+        user: &str,
+        id: &str,
+        live_only: bool,
+    ) -> Result<Vec<u8>, Error> {
+        let row: Option<(String, Vec<u8>, i64)> = conn
             .query_row(
-                "SELECT user_id, public_key FROM user_devices WHERE device_id = ?1",
+                "SELECT user_id, public_key, revoked_ms FROM user_devices WHERE device_id = ?1",
                 [id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()
             .map_err(|e| store_error(e.into()))?;
         match row {
-            Some((owner, key)) if owner == user => Ok(key),
+            Some((owner, key, revoked_ms)) if owner == user && (!live_only || revoked_ms == 0) => {
+                Ok(key)
+            }
             _ => Err(Error::new(ErrorCode::DeviceUnknown).with("device_id", id)),
         }
     }
@@ -412,13 +419,13 @@ impl<'a> Devices<'a> {
         }
         let mut conn = self.store.lock().map_err(store_error)?;
         let tx = crate::store::write_tx(&mut conn).map_err(|e| store_error(e.into()))?;
-        let key = Self::own_in(&tx, user, &e.device_id)?;
+        let key = Self::own_in(&tx, user, &e.device_id, true)?;
         if key != e.public_key {
             return Err(
                 Error::new(ErrorCode::DeviceKeyMismatch).with("device_id", e.device_id.as_str())
             );
         }
-        let endorser = Self::own_in(&tx, user, &e.endorser_device_id)?;
+        let endorser = Self::own_in(&tx, user, &e.endorser_device_id, true)?;
         // Verified before it is stored or carried: the hub keeps only what the endorser's registered key signed.
         if !verifies(&endorser, &endorse_message(e), &e.signature) {
             return Err(Error::new(ErrorCode::DeviceSignatureInvalid)
@@ -468,8 +475,8 @@ impl<'a> Devices<'a> {
         }
         let mut conn = self.store.lock().map_err(store_error)?;
         let tx = crate::store::write_tx(&mut conn).map_err(|e| store_error(e.into()))?;
-        Self::own_in(&tx, user, &r.device_id)?;
-        let revoker = Self::own_in(&tx, user, &r.revoker_device_id)?;
+        Self::own_in(&tx, user, &r.device_id, false)?;
+        let revoker = Self::own_in(&tx, user, &r.revoker_device_id, true)?;
         if !verifies(&revoker, &revoke_message(r), &r.signature) {
             return Err(Error::new(ErrorCode::DeviceSignatureInvalid)
                 .with("device_id", r.device_id.as_str()));

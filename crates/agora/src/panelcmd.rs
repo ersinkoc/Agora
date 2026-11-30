@@ -54,16 +54,37 @@ pub(crate) struct Panel {
 
 /// `host:port` of the hub from the address a node was enrolled with (`wss://host:port` or `wss://host/path`); 443 when none.
 fn hub_host_port(url: &str) -> Option<String> {
-    let rest = url.trim().strip_prefix("wss://")?;
-    let host = rest.split('/').next().filter(|h| !h.is_empty())?;
-    let has_port = host
-        .rsplit_once(':')
-        .is_some_and(|(_, p)| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
-    Some(if has_port {
-        host.to_string()
-    } else {
-        format!("{host}:443")
-    })
+    let trimmed = url.trim();
+    let rest = trimmed
+        .get(..6)
+        .filter(|s| s.eq_ignore_ascii_case("wss://"))
+        .map(|_| &trimmed[6..])?;
+    let host = rest
+        .split(['/', '?', '#'])
+        .next()
+        .filter(|h| !h.is_empty())?;
+    let valid_port = |p: &str| {
+        !p.is_empty()
+            && p.bytes().all(|b| b.is_ascii_digit())
+            && p.parse::<u16>().is_ok_and(|n| n != 0)
+    };
+    if let Some(v6) = host.strip_prefix('[') {
+        let (_, tail) = v6.split_once(']')?;
+        return if tail.is_empty() {
+            Some(format!("{host}:443"))
+        } else if tail.strip_prefix(':').is_some_and(valid_port) {
+            Some(host.to_string())
+        } else {
+            None
+        };
+    }
+    match host.rsplit_once(':') {
+        Some((h, p)) if !h.is_empty() && !h.contains(':') && valid_port(p) => {
+            Some(host.to_string())
+        }
+        Some(_) => None,
+        None => Some(format!("{host}:443")),
+    }
 }
 
 fn stored_port(dir: &Path) -> Option<u16> {
@@ -482,5 +503,20 @@ mod tests {
         for d in [&empty, &dir, &wrong, &down] {
             let _ = std::fs::remove_dir_all(d);
         }
+    }
+
+    #[test]
+    fn f418_hub_host_port_strips_query_and_fragment() {
+        assert_eq!(
+            hub_host_port("wss://hub.example.com?x=1"),
+            Some("hub.example.com:443".into())
+        );
+        assert_eq!(
+            hub_host_port("wss://hub.example.com:8443#frag"),
+            Some("hub.example.com:8443".into())
+        );
+        assert_eq!(hub_host_port("wss://[::1]:/"), None);
+        assert_eq!(hub_host_port("wss://example.com:99999/"), None);
+        assert_eq!(hub_host_port("WSS://[::1]/"), Some("[::1]:443".into()));
     }
 }

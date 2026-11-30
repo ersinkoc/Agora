@@ -34,8 +34,9 @@ export function PreviewPane({ state, actions, machines, fleet }: {
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
   const mounted = useRef(true);
+  const openBusy = useRef(false);
   // Set on every mount (StrictMode mounts, cleans up and mounts again in development), cleared when it goes.
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; openBusy.current = false; }; }, []);
   const online = machines.filter((m) => m.online);
   const [node, setNode] = useState(online[0]?.id ?? '');
   const selectedNode = online.some((m) => m.id === node) ? node : (online[0]?.id ?? '');
@@ -70,6 +71,8 @@ export function PreviewPane({ state, actions, machines, fleet }: {
   const machineName = (n: string) => visible(machines.find((m) => m.id === n)?.name ?? n);
   const agentName = (key: string) => visible(fleet.find((a) => a.id === key)?.name ?? '');
   const open = async (n: string, p: number) => {
+    if (openBusy.current) return;
+    openBusy.current = true;
     setBusy(true);
     setError(undefined);
     try {
@@ -82,6 +85,7 @@ export function PreviewPane({ state, actions, machines, fleet }: {
     } catch {
       if (mounted.current) setError('preview-unavailable');
     } finally {
+      openBusy.current = false;
       if (mounted.current) setBusy(false);
     }
   };

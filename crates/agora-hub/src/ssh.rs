@@ -170,9 +170,10 @@ impl Dialer {
 }
 
 fn nap(total: Duration, stop: &AtomicBool) {
-    let end = Instant::now() + total;
-    while Instant::now() < end && !stop.load(Ordering::SeqCst) {
-        std::thread::sleep(Duration::from_millis(20).min(total));
+    let start = Instant::now();
+    while start.elapsed() < total && !stop.load(Ordering::SeqCst) {
+        let left = total.saturating_sub(start.elapsed());
+        std::thread::sleep(Duration::from_millis(20).min(left));
     }
 }
 
@@ -228,7 +229,7 @@ fn supervise(
             },
         );
         nap(wait, stop);
-        wait = (wait * 2).min(b.max);
+        wait = wait.saturating_mul(2).min(b.max);
     }
 }
 

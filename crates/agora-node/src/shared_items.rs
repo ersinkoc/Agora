@@ -90,7 +90,12 @@ pub fn https_origin(url: &str) -> Option<String> {
     }
     let port = match port {
         None => 443,
-        Some(p) => p.parse::<u16>().ok().filter(|p| *p != 0)?,
+        Some(p) => p
+            .bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| p.parse::<u16>().ok())
+            .flatten()
+            .filter(|p| *p != 0)?,
     };
     let host = host.to_ascii_lowercase();
     Some(if port == 443 {
@@ -3354,5 +3359,7 @@ mod tests {
             Some("https://[::1]:8443".into())
         );
         assert_eq!(https_origin("https://[::1]evil/x"), None);
+        assert_eq!(https_origin("https://example.com:+443/x"), None);
+        assert_eq!(https_origin("https://[::1]:+8443/x"), None);
     }
 }

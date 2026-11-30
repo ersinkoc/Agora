@@ -528,8 +528,13 @@ fn split_url(url: &str) -> Result<(String, u16), InstallError> {
     }
     let (host, port) = match authority.split_once(':') {
         None => (authority, 443),
-        Some((h, p)) => match p.parse::<u16>() {
-            Ok(p) if p != 0 => (h, p),
+        Some((h, p)) => match p
+            .bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| p.parse::<u16>().ok())
+            .flatten()
+        {
+            Some(p) if p != 0 => (h, p),
             _ => return bad(),
         },
     };
@@ -1590,11 +1595,11 @@ fn run_verify(
         });
     }
     drop(tx);
-    let deadline = Instant::now() + limit;
+    let start = Instant::now();
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break s,
-            Ok(None) if Instant::now() >= deadline => {
+            Ok(None) if start.elapsed() >= limit => {
                 let _ = child.kill();
                 let _ = child.wait();
                 return err(Code::Timeout, "verify");
@@ -1739,5 +1744,14 @@ mod list_state_handle_tests {
         } else {
             let _ = std::fs::remove_dir_all(&home);
         }
+    }
+
+    #[test]
+    fn f457_split_url_rejects_plus_in_port() {
+        assert!(split_url("https://example.com:+443/agent.tar.gz").is_err());
+        assert_eq!(
+            split_url("https://example.com:8443/agent.tar.gz").unwrap(),
+            ("example.com".into(), 8443)
+        );
     }
 }

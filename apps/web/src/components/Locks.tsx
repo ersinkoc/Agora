@@ -25,21 +25,25 @@ export function ScreenPasswordSettings({ passwordSet, onSet, idle, onIdle }: {
   // An answer after the form is gone, or for an earlier submit, changes nothing. Not reset when `passwordSet` turns true: that is
   // this form's own save arriving (a reset there dropped "Password saved", CI run on 0352b115).
   const setGen = useRef(0);
-  useEffect(() => () => { setGen.current++; }, []);
+  const busyRef = useRef(false);
+  useEffect(() => () => { setGen.current++; busyRef.current = false; }, []);
   const id = useId();
   const submit = () => {
+    if (busyRef.current) return;
     if (next.length < MIN_PASSWORD) { setResult('password-too-short'); return; }
     if (next !== again) { setResult('password-mismatch'); return; }
+    busyRef.current = true;
     const gen = ++setGen.current;
     setBusy(true);
     void onSet(next, passwordSet ? current : undefined).then(
       (r) => {
         if (setGen.current !== gen) return;
+        busyRef.current = false;
         setBusy(false);
         setResult(r.ok ? 'password-saved' : notice(r));
         if (r.ok) { setCurrent(''); setNext(''); setAgain(''); }
       },
-      () => { if (setGen.current === gen) setBusy(false); },
+      () => { if (setGen.current === gen) { busyRef.current = false; setBusy(false); } },
     );
   };
   const field = (name: 'current' | 'new' | 'again', label: string, value: string, set: (v: string) => void, auto: string) => (

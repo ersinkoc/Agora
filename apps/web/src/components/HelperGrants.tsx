@@ -43,23 +43,36 @@ export function HelperGrants({ view, list, revoke, refresh }: {
   // A revoke belongs to the view it was made in (this agent), not to the list read that was current when it was clicked: every
   // revoke that succeeds while the view lasts reads the list again, even when another revoke's read came in between.
   const scope = useRef(0);
-  useEffect(() => () => { scope.current += 1; }, [view]);
+  const [revoking, setRevoking] = useState<ReadonlySet<string>>(() => new Set());
+  const revokingRef = useRef(new Set<string>());
+  useEffect(() => () => { scope.current += 1; revokingRef.current.clear(); setRevoking(new Set()); }, [view]);
   if (grants.length === 0 && !failed) return null;
   return <div className="flex flex-col gap-1 border-b border-line bg-surface-1 px-3 py-2 text-xs" aria-label={t('helper-grants')}>
-    {grants.map((g) => <div key={`${g.machine ?? ''}/${g.id}`} className="flex flex-wrap items-center gap-2">
-      <span className="min-w-0 flex-1" {...(g.machine ? { 'data-remote-grant': '' } : {})}>{g.from
-        ? t('helper-grant-held-line', { from: g.from, count: g.max ?? 0, kind: g.kind || t('helper-grant-any-kind'), n: g.remaining })
-        : g.machine
-          ? t('helper-grant-remote-line', { count: g.max ?? 0, kind: g.kind || t('helper-grant-any-kind'), machine: g.machineName || g.machine, n: g.remaining })
-          : t('helper-grant-line', { count: g.remaining, kind: g.kind })} <code dir="ltr" className="break-all text-muted">{g.folder}</code></span>
-      <button type="button" className="button px-2 py-1 text-xs" onClick={() => {
-        const view = scope.current;
-        void revoke(g).then(
-          () => { if (scope.current === view) load(); },
-          () => { if (scope.current === view) setFailed(true); },
-        );
-      }}>{t('helper-grant-revoke')}</button>
-    </div>)}
+    {grants.map((g) => {
+      const k = `${g.machine ?? ''}/${g.id}`;
+      return <div key={k} className="flex flex-wrap items-center gap-2">
+        <span className="min-w-0 flex-1" {...(g.machine ? { 'data-remote-grant': '' } : {})}>{g.from
+          ? t('helper-grant-held-line', { from: g.from, count: g.max ?? 0, kind: g.kind || t('helper-grant-any-kind'), n: g.remaining })
+          : g.machine
+            ? t('helper-grant-remote-line', { count: g.max ?? 0, kind: g.kind || t('helper-grant-any-kind'), machine: g.machineName || g.machine, n: g.remaining })
+            : t('helper-grant-line', { count: g.remaining, kind: g.kind })} <code dir="ltr" className="break-all text-muted">{g.folder}</code></span>
+        <button type="button" className="button px-2 py-1 text-xs" disabled={revoking.has(k)} onClick={() => {
+          if (revokingRef.current.has(k)) return;
+          revokingRef.current.add(k);
+          setRevoking((s) => { const n = new Set(s); n.add(k); return n; });
+          const cur = scope.current;
+          void revoke(g).then(
+            () => { if (scope.current === cur) load(); },
+            () => { if (scope.current === cur) setFailed(true); },
+          ).finally(() => {
+            if (scope.current === cur) {
+              revokingRef.current.delete(k);
+              setRevoking((s) => { if (!s.has(k)) return s; const n = new Set(s); n.delete(k); return n; });
+            }
+          });
+        }}>{t('helper-grant-revoke')}</button>
+      </div>;
+    })}
     {failed && <p role="status" className="m-0 text-muted">{t('helper-grants-failed')}</p>}
   </div>;
 }

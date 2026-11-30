@@ -145,7 +145,12 @@ pub(crate) fn host_port(url: &str) -> Option<(String, u16)> {
     }
     let port = match port {
         None => 443,
-        Some(p) => p.parse::<u16>().ok().filter(|p| *p != 0)?,
+        Some(p) => p
+            .bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| p.parse::<u16>().ok())
+            .flatten()
+            .filter(|p| *p != 0)?,
     };
     Some((host, port))
 }
@@ -1093,5 +1098,14 @@ mod tests {
             Some(("2001:db8::1".into(), 8443))
         );
         assert_eq!(host_port("https://[2001:db8::1]evil/path"), None);
+    }
+
+    #[test]
+    fn f420_host_port_rejects_plus_in_port() {
+        assert_eq!(host_port("https://example.com:+443/"), None);
+        assert_eq!(
+            host_port("https://example.com:443/"),
+            Some(("example.com".into(), 443))
+        );
     }
 }

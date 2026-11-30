@@ -551,7 +551,9 @@ fn split_url(url: &str) -> Result<(bool, String, String), LinkError> {
     let host_port = rest.split(['/', '?', '#']).next().unwrap_or("");
     // An IPv6 address is written `[v6]` or `[v6]:port` (what `agora join` stores): the host is the address without the brackets,
     // which is how the hub's certificate names it; the address to dial keeps them.
-    let valid_port = |port: &str| port.parse::<u16>().is_ok_and(|p| p != 0);
+    let valid_port = |port: &str| {
+        port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok_and(|p| p != 0)
+    };
     let (host, has_port) = match host_port.strip_prefix('[') {
         Some(r) => match r.split_once(']') {
             Some((h, "")) if h.parse::<std::net::Ipv6Addr>().is_ok() => (h, false),
@@ -3307,5 +3309,11 @@ mod tests {
                 "{trigger:?}: the send was slow"
             );
         }
+    }
+
+    #[test]
+    fn f457_uplink_split_url_rejects_plus_in_port() {
+        assert!(split_url("wss://hub.example.com:+7443/").is_err());
+        assert!(split_url("wss://[::1]:+7443/").is_err());
     }
 }

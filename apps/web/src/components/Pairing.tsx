@@ -50,14 +50,18 @@ export function PairWindowControl({ ui, now: clock, intro }: { ui: PairingUi; no
   }, [open, clock]);
   const now = clock ?? ticked;
   const runGen = useRef(0);
-  useEffect(() => { runGen.current++; setBusy(false); setFailed(false); }, [ui.onOpen, ui.onClose]);
-  useEffect(() => () => { runGen.current++; }, []);
+  const busyRef = useRef(false);
+  // Only when the control goes: `ui`'s functions are new on every draw (and the switch's own answer changes them), so a reset keyed on them
+  // would drop "it did not work" at once and let a second click through.
+  useEffect(() => () => { runGen.current++; busyRef.current = false; }, []);
   const run = async (f: (() => Promise<boolean>) | undefined) => {
-    if (!f) return;
+    if (!f || busyRef.current) return;
+    busyRef.current = true;
     const gen = ++runGen.current;
     setBusy(true);
     const ok = await f().catch(() => false);
     if (runGen.current !== gen) return;
+    busyRef.current = false;
     setFailed(!ok);
     setBusy(false);
   };

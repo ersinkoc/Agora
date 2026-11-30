@@ -65,11 +65,14 @@ export function CloseConfirm({ agent, where }: { agent: AgentTileModel; where: C
   const body = `close-body-${useId()}`;
   // Closed meanwhile (here, from another window, or after a permission was given): nothing is left to ask.
   useEffect(() => { if (agent.closed && asked?.id === agent.id) closeAsk.cancel(); }, [agent.closed, asked?.id, agent.id]);
-  useEffect(() => { if (!mine) { goGen.current++; setBusy(false); setError(undefined); } }, [mine]);
-  useEffect(() => () => { goGen.current++; }, []);
+  const busyRef = useRef(false);
+  useEffect(() => { if (!mine) { goGen.current++; busyRef.current = false; setBusy(false); setError(undefined); } }, [mine]);
+  useEffect(() => () => { goGen.current++; busyRef.current = false; }, []);
   const shows = useFirstToShow(mine && !!close && !agent.closed);
   if (!mine || !close || agent.closed || !shows) return null;
   const go = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     const gen = ++goGen.current;
     setBusy(true);
     setError(undefined);
@@ -80,7 +83,7 @@ export function CloseConfirm({ agent, where }: { agent: AgentTileModel; where: C
     } catch {
       if (goGen.current === gen) setError('hub.unreachable');
     } finally {
-      if (goGen.current === gen) setBusy(false);
+      if (goGen.current === gen) { busyRef.current = false; setBusy(false); }
     }
   };
   return (

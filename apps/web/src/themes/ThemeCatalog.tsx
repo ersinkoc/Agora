@@ -31,17 +31,22 @@ function CatalogSection({ ask }: { ask: CatalogAsk }) {
   const askRef = useRef(ask);
   askRef.current = ask;
   const mounted = useRef(true);
-  useEffect(() => () => { mounted.current = false; }, []);
-  const markBusy = (id: string, on: boolean) => setBusy((prev) => {
-    const next = new Set(prev);
-    if (on) next.add(id); else next.delete(id);
-    return next;
-  });
+  const busyRef = useRef(new Set<string>());
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; busyRef.current.clear(); }; }, []);
+  const markBusy = (id: string, on: boolean) => {
+    if (on) busyRef.current.add(id); else busyRef.current.delete(id);
+    setBusy((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id); else next.delete(id);
+      return next;
+    });
+  };
   const state = useSyncExternalStore(themeStore.subscribe, themeStore.state, themeStore.state);
   const scheme = themeStore.scheme();
 
   useEffect(() => {
     let stop = false;
+    busyRef.current.clear();
     setList(undefined);
     setPreviews({});
     setShown(undefined);
@@ -63,6 +68,7 @@ function CatalogSection({ ask }: { ask: CatalogAsk }) {
     return r.ok ? { data: got.data, theme: r.theme } : undefined;
   };
   const preview = async (e: CatalogEntry) => {
+    if (busyRef.current.has(e.id)) return;
     if (shown === e.id) { setShown(undefined); return; }
     setShown(e.id);
     if (!previews[e.id]) {
@@ -73,6 +79,7 @@ function CatalogSection({ ask }: { ask: CatalogAsk }) {
   };
   const report = (id: string, r: Saved) => setProblems(r.ok ? undefined : { id, lines: 'full' in r ? [fullText()] : r.issues.map(issueText) });
   const install = async (e: CatalogEntry, into?: string) => {
+    if (busyRef.current.has(e.id)) return;
     const currentAsk = ask;
     markBusy(e.id, true);
     setProblems(undefined);
