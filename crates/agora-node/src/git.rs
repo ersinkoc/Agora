@@ -536,26 +536,26 @@ pub fn discover_checkout(path: &Path) -> Result<CheckoutInfo, GitError> {
 }
 
 fn compute_checkout(path: &Path) -> Result<CheckoutInfo, GitError> {
-    let root = git_refs(path, &["rev-parse", "--show-toplevel"])
-        .map_err(|_| GitError::NotARepository(path.to_path_buf()))?;
+    // The identity queries are asked at `path` side by side with the root query. When `path` is the checkout's root (a project's own
+    // folder, as a rule) those are the answers asked at the root, and the start saves one serial git round (about 50 ms each on
+    // Windows, where a git process is slow to start). Otherwise they are dropped and asked again at the root, as before: the `.git`
+    // checks in `git_command` must see the checkout's own `.git` (a linked `.git` is refused even when asked from a subfolder). A thread
+    // that cannot be started is no error: that query then runs in order instead.
+    let (top, early) = std::thread::scope(|s| {
+        let early = std::thread::Builder::new()
+            .spawn_scoped(s, || identity_queries(path))
+            .ok();
+        let top = git_refs(path, &["rev-parse", "--show-toplevel"]);
+        (top, early.and_then(|h| h.join().ok()))
+    });
+    let root = top.map_err(|_| GitError::NotARepository(path.to_path_buf()))?;
     // Rebuilt from its parts so it uses this system's separator: git for Windows answers `C:/...`.
     let root = root.strip_suffix('\n').unwrap_or(&root);
     let root: PathBuf = Path::new(root).components().collect();
-    // The two identity queries run at the resolved root, so the `.git` checks in `git_command` see the checkout's own `.git`
-    // (a linked `.git` is refused even when asked from a subfolder). They run side by side: one serial git spawn less, which
-    // shows on Windows. A thread that cannot be started is no error: that query then runs in order instead.
-    let query_remote = || git_refs(&root, &["remote", "get-url", "origin"]).ok();
-    let (roots, remote) = std::thread::scope(|s| {
-        let remote = std::thread::Builder::new()
-            .spawn_scoped(s, query_remote)
-            .ok();
-        let roots = git_refs(&root, &["rev-list", "--max-parents=0", "HEAD"]);
-        let remote = match remote {
-            Some(handle) => handle.join().unwrap_or_else(|_| query_remote()),
-            None => query_remote(),
-        };
-        (roots, remote)
-    });
+    let (roots, remote) = match early {
+        Some(answers) if same_folder(path, &root) => answers,
+        _ => identity_queries(&root),
+    };
     // A repository can have several root commits; the lexicographically smallest is a stable choice.
     let roots = roots?;
     let root_commit = roots
@@ -567,6 +567,28 @@ fn compute_checkout(path: &Path) -> Result<CheckoutInfo, GitError> {
         .or_else(|_| ProjectId::new(None, &root_commit))
         .map_err(|_| GitError::NotARepository(root.clone()))?;
     Ok(CheckoutInfo { root, project })
+}
+
+/// The two identity queries of a checkout asked at `dir`: its root commits and its `origin` URL, side by side (one serial git spawn
+/// less, which shows on Windows).
+fn identity_queries(dir: &Path) -> (Result<String, GitError>, Option<String>) {
+    let query_remote = || git_refs(dir, &["remote", "get-url", "origin"]).ok();
+    std::thread::scope(|s| {
+        let remote = std::thread::Builder::new()
+            .spawn_scoped(s, query_remote)
+            .ok();
+        let roots = git_refs(dir, &["rev-list", "--max-parents=0", "HEAD"]);
+        let remote = match remote {
+            Some(handle) => handle.join().unwrap_or_else(|_| query_remote()),
+            None => query_remote(),
+        };
+        (roots, remote)
+    })
+}
+
+/// `a` and `b` are one folder (both resolve to the same path); false when either cannot be resolved.
+fn same_folder(a: &Path, b: &Path) -> bool {
+    matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
 }
 
 /// Create a worktree at `path` on a new branch `branch`, starting from `base` (default: HEAD).
@@ -1777,6 +1799,19 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         let _ = fs::remove_dir_all(&linked);
         assert!(from_sub.is_err(), "linked/sub discovered: {from_sub:?}");
         assert!(from_root.is_err(), "linked discovered: {from_root:?}");
+    }
+
+    /// From the root, the identity queries asked side by side with the root query are used; from a subfolder they are dropped and asked
+    /// again at the root. Both give the root's own identity, its remote included.
+    #[test]
+    fn the_identity_is_the_roots_from_the_root_and_from_a_subfolder() {
+        let r = Repo::new(Some("git@github.com:Acme/Thing.git"));
+        fs::create_dir_all(r.dir.join("sub/deeper")).expect("mkdir");
+        let from_root = discover_checkout(&r.dir).expect("from the root");
+        let from_sub = discover_checkout(&r.dir.join("sub/deeper")).expect("from a subfolder");
+        assert!(from_root.project.remote().is_some(), "{from_root:?}");
+        assert_eq!(from_root.project, from_sub.project);
+        assert_eq!(from_root.root, from_sub.root);
     }
 
     #[test]
