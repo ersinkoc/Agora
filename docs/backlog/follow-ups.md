@@ -8,6 +8,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A failed structured agent's own header says "Finished"** ([Windows 2026-11-30](../reviews/2026-11-30-real-machine-windows.md),
+  RM-65; RM-13 expects "Ended with an error (exit code 3)"): after an `rm-chat` crashed six times, its conversation said Agora stopped
+  starting it again (exit code 3) and Home counted it under Failed with a red "Failed" tag and "Exit code 3", but the header of the
+  agent's full view read "Finished". Check which state the full view's header reads, on every system.
+
 - **Input behind other panes' output** (ADR-0022 "input beats output", measured 2026-11-30, `scripts/perf-panes.mjs`, design/performance.md
   "Many panes in a real browser"): with five panes of one window flooding, a key's echo in a sixth pane takes p95 358–411 ms (35 ms
   quiet). The hub's per-window queue is now fair per stream (a quiet terminal keeps its relay and its turn), which ended the lost
