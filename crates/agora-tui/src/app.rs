@@ -1157,9 +1157,12 @@ impl App {
                 delta: if more { STEP } else { -STEP },
             }
         } else {
+            let Some(prev) = i.checked_sub(1) else {
+                return;
+            };
             layout_engine::Action::Resize {
                 path: split,
-                index: i - 1,
+                index: prev,
                 delta: if more { -STEP } else { STEP },
             }
         };
@@ -2019,7 +2022,7 @@ impl App {
         );
         for (line, i) in shown {
             let row = &s.rows[i];
-            let y = a.tree.y + line;
+            let y = a.tree.y.saturating_add(line);
             if row.header {
                 let label = clip_to(&row.label, usize::from(a.tree.width));
                 let room = usize::from(a.tree.width).saturating_sub(text_width(&label) + 2);
@@ -2672,7 +2675,7 @@ fn tree_row_fit(
 }
 
 /// `s` cut to `most` columns, with an ellipsis when it was longer.
-fn clip_to(s: &str, most: usize) -> String {
+pub(crate) fn clip_to(s: &str, most: usize) -> String {
     if most == 0 {
         return String::new();
     }
@@ -2826,6 +2829,7 @@ pub fn dialog_key(event: &Event, area: Rect, lines: &[String]) -> Option<u8> {
             kind: MouseKind::Down,
             col,
             row,
+            button: 0,
             ..
         }) => match dialog_line_at(area, lines, *col, *row) {
             None => Some(0x1b),
@@ -6779,6 +6783,24 @@ mod layout_tests {
         assert!(
             !acts.iter().any(|a| matches!(a, Action::OpenLink { .. })),
             "Shift+Ctrl+Click must stay local, got {acts:?}"
+        );
+    }
+
+    #[test]
+    fn f389_f390_grow_single_child_and_dialog_key_right_click() {
+        assert_eq!(
+            dialog_key(
+                &Event::Mouse(Mouse {
+                    kind: MouseKind::Down,
+                    col: 0,
+                    row: 0,
+                    button: 2,
+                    mods: 0,
+                }),
+                Rect::new(0, 0, 80, 24),
+                &["1  Allow".into()],
+            ),
+            None
         );
     }
 }

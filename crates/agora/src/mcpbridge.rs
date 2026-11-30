@@ -128,7 +128,12 @@ pub(crate) fn host_port(url: &str) -> Option<(String, u16)> {
     let (host, port) = match authority.strip_prefix('[') {
         Some(v6) => {
             let (h, tail) = v6.split_once(']')?;
-            (h.to_string(), tail.strip_prefix(':'))
+            let port = if tail.is_empty() {
+                None
+            } else {
+                Some(tail.strip_prefix(':')?)
+            };
+            (h.to_string(), port)
         }
         None => match authority.rsplit_once(':') {
             Some((h, p)) => (h.to_string(), Some(p)),
@@ -1059,5 +1064,18 @@ mod tests {
             (json!(2), json!(401))
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn f393_host_port_rejects_trailing_garbage_after_ipv6() {
+        assert_eq!(
+            host_port("https://[2001:db8::1]/path"),
+            Some(("2001:db8::1".into(), 443))
+        );
+        assert_eq!(
+            host_port("https://[2001:db8::1]:8443/path"),
+            Some(("2001:db8::1".into(), 8443))
+        );
+        assert_eq!(host_port("https://[2001:db8::1]evil/path"), None);
     }
 }

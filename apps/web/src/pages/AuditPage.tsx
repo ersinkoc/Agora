@@ -9,7 +9,7 @@ export function AuditPage({ load, onBack }: { load: (who: string) => Promise<Aud
   const [result, setResult] = useState<AuditResult | undefined>();
   useEffect(() => {
     let live = true;
-    const timer = setTimeout(() => { void load(who.trim()).then((r) => { if (live) setResult(r); }); }, who ? 250 : 0);
+    const timer = setTimeout(() => { void load(who.trim()).then((r) => { if (live) setResult(r); }, () => { if (live) setResult({ ok: false, reason: 'failed' }); }); }, who ? 250 : 0);
     return () => { live = false; clearTimeout(timer); };
   }, [who, load]);
   return (

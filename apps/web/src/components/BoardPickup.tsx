@@ -88,11 +88,14 @@ export function PickupMark({ projectId, taskId, marked }: { projectId: string; t
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const gen = useRef(0);
+  const busyRef = useRef(false);
   useEffect(() => {
     gen.current++;
+    busyRef.current = false;
     setBusy(false);
     setFailed(false);
   }, [projectId, taskId]);
+  useEffect(() => () => { gen.current++; busyRef.current = false; }, []);
   if (!api) return null;
   if (!api.mark) return marked ? <span className="text-xs text-muted">{t('board-pickup-marked')}</span> : null;
   const mark = api.mark;
@@ -100,12 +103,14 @@ export function PickupMark({ projectId, taskId, marked }: { projectId: string; t
     {marked && <span className="text-xs text-muted">{t('board-pickup-marked')}</span>}
     <button type="button" className="kit-btn kit-btn--ghost kit-btn--sm w-fit" disabled={busy}
       onClick={() => {
-        const cur = gen.current;
+        if (busyRef.current) return;
+        busyRef.current = true;
+        const cur = ++gen.current;
         setBusy(true);
         setFailed(false);
         mark(projectId, taskId, !marked)
           .catch(() => { if (gen.current === cur) setFailed(true); })
-          .finally(() => { if (gen.current === cur) setBusy(false); });
+          .finally(() => { if (gen.current === cur) { busyRef.current = false; setBusy(false); } });
       }}>
       {t(marked ? 'board-pickup-unmark' : 'board-pickup-mark')}
     </button>

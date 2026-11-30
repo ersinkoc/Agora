@@ -413,10 +413,7 @@ pub fn set_fleet_switch(store: &SqliteStore, on: bool, now_ms: u64) -> Result<()
     Ok(())
 }
 
-/// ADR-0112: whether agents may see every machine and agent of this hub (`BoardCall{tool: "fleet_status"}`): in solo mode (no
-/// person in `users` at all, ADR-0049: the hub is the owner's alone), or when the owner turned [`FLEET_SETTING`] on. Any person
-/// added, whatever the role (one this build cannot read included), makes it a team hub. A store that cannot be read refuses.
-pub fn fleet_allowed(store: &SqliteStore) -> bool {
+fn setting_allowed_in_team_mode(store: &SqliteStore, setting: &str) -> bool {
     use rusqlite::OptionalExtension;
     let Ok(conn) = store.lock() else {
         return false;
@@ -432,13 +429,20 @@ pub fn fleet_allowed(store: &SqliteStore) -> bool {
         Ok(Some(())) => tx
             .query_row(
                 "SELECT value FROM settings WHERE key = ?1",
-                [FLEET_SETTING],
+                [setting],
                 |r| r.get::<_, Vec<u8>>(0),
             )
             .optional()
             .is_ok_and(|v| v.as_deref() == Some(b"on".as_slice())),
         Err(_) => false,
     }
+}
+
+/// ADR-0112: whether agents may see every machine and agent of this hub (`BoardCall{tool: "fleet_status"}`): in solo mode (no
+/// person in `users` at all, ADR-0049: the hub is the owner's alone), or when the owner turned [`FLEET_SETTING`] on. Any person
+/// added, whatever the role (one this build cannot read included), makes it a team hub. A store that cannot be read refuses.
+pub fn fleet_allowed(store: &SqliteStore) -> bool {
+    setting_allowed_in_team_mode(store, FLEET_SETTING)
 }
 
 /// ADR-0119 decision 2: the hub setting with which the owner lets agents start helpers on other machines of a hub that has people
@@ -476,11 +480,7 @@ pub fn set_remote_helpers_switch(
 /// ADR-0119: whether this hub carries helper starts between machines: in solo mode, or when the owner turned
 /// [`REMOTE_HELPERS_SETTING`] on. A store that cannot be read refuses.
 pub fn remote_helpers_allowed(store: &SqliteStore) -> bool {
-    match Users::new(store).any() {
-        Ok(false) => true,
-        Ok(true) => remote_helpers_switch(store).unwrap_or(false),
-        Err(_) => false,
-    }
+    setting_allowed_in_team_mode(store, REMOTE_HELPERS_SETTING)
 }
 
 /// What a viewer may still do: everything that only reads. The command names are the schema's, so a new command is refused to
@@ -652,5 +652,18 @@ mod tests {
         assert!(viewer_may(&C::GrantList(v1::GrantList::default())));
         assert!(!viewer_may(&C::GrantRevoke(v1::GrantRevoke::default())));
         assert!(Role::Owner > Role::Member && Role::Member > Role::Viewer);
+    }
+
+    #[test]
+    fn f387_remote_helpers_allowed_matches_solo_and_team_mode() {
+        let dir = std::env::temp_dir().join(format!("agora-f387-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = SqliteStore::open(&dir.join("hub.db")).unwrap();
+        assert!(remote_helpers_allowed(&store));
+        let u = Users::new(&store).add("eda", Role::Member, 1).unwrap();
+        assert!(!remote_helpers_allowed(&store));
+        Users::new(&store).remove(&u.id).unwrap();
+        assert!(remote_helpers_allowed(&store));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

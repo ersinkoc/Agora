@@ -1,5 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { forgetMachineReasonKey } from '../net/forget';
 import type { MachineModel } from '../net/view';
@@ -23,17 +23,26 @@ export function ForgetMachines({ machines, now, cleanup, onForget, onClose }: {
   const [refuse, setRefuse] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<Map<string, string>>(new Map());
+  const mounted = useRef(true);
+  const busyRef = useRef(false);
+  // Set on every mount (StrictMode mounts, cleans up and mounts again in development), cleared when it goes.
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; busyRef.current = false; }; }, []);
   const toggle = (id: string) => setChosen((c) => { const n = new Set(c); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const selectedIds = machines.filter((m) => chosen.has(m.id)).map((m) => m.id);
   const forget = async () => {
+    if (busyRef.current || selectedIds.length === 0) return;
+    busyRef.current = true;
     setBusy(true);
     try {
-      const answers = await onForget(machines.filter((m) => chosen.has(m.id)).map((m) => m.id), refuse);
+      const answers = await onForget(selectedIds, refuse);
+      if (!mounted.current) return;
       const left = new Map([...answers].filter((e): e is [string, string] => e[1] !== undefined));
       if (left.size === 0) onClose(); else setFailed(left);
     } catch {
       // rejection leaves the dialog open for retry
     } finally {
-      setBusy(false);
+      busyRef.current = false;
+      if (mounted.current) setBusy(false);
     }
   };
   // A row is a label only when it has a box to tick (a clean-up); one machine is simply shown.
@@ -85,8 +94,8 @@ export function ForgetMachines({ machines, now, cleanup, onForget, onClose }: {
           </label>
           <div className="flex flex-wrap justify-end gap-2">
             <Button data-keep disabled={busy} onClick={onClose}>{t('forget-machines-cancel')}</Button>
-            <Button variant="danger" disabled={busy || chosen.size === 0} onClick={forget}>
-              {one ? t('forget-machine-confirm-one', { name: isolated(one.name) }) : t('forget-machines-confirm', { count: chosen.size })}
+            <Button variant="danger" disabled={busy || selectedIds.length === 0} onClick={forget}>
+              {one ? t('forget-machine-confirm-one', { name: isolated(one.name) }) : t('forget-machines-confirm', { count: selectedIds.length })}
             </Button>
           </div>
         </Dialog.Content>

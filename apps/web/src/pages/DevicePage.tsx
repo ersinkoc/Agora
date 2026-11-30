@@ -67,7 +67,16 @@ export function DevicePage({ device, onBack, onTheme, section, onAddPasskey, pas
   const [passkeyNotice, setPasskeyNotice] = useState<string | undefined>();
   const [password, setPassword] = useState('');
   const [ask, setAsk] = useState<'asked' | 'failed' | undefined>();
-  const [removing, setRemoving] = useState<{ id: string; failed?: boolean } | undefined>();
+  const [askBusy, setAskBusy] = useState(false);
+  const askBusyRef = useRef(false);
+  const askGen = useRef(0);
+  useEffect(() => { askGen.current++; askBusyRef.current = false; setAskBusy(false); }, [onAsk]);
+  useEffect(() => () => { askGen.current++; askBusyRef.current = false; }, []);
+  const [removingIds, setRemovingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [removeFailedIds, setRemoveFailedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const removeGen = useRef(0);
+  useEffect(() => { removeGen.current++; setRemovingIds(new Set()); setRemoveFailedIds(new Set()); }, [onRemove]);
+  useEffect(() => () => { removeGen.current++; }, []);
   const [confirming, setConfirming] = useState<MyDevice | undefined>();
   const name = (id: string) => visible(machines?.find((m) => m.id === id)?.name ?? id);
   const missing = (machines ?? []).filter((m) => !trustedOn?.includes(m.id));
@@ -130,10 +139,20 @@ export function DevicePage({ device, onBack, onTheme, section, onAddPasskey, pas
     const d = confirming;
     setConfirming(undefined);
     if (!d || !onRemove) return;
-    setRemoving({ id: d.id });
+    const gen = removeGen.current;
+    setRemovingIds((s) => { const n = new Set(s); n.add(d.id); return n; });
+    setRemoveFailedIds((s) => { if (!s.has(d.id)) return s; const n = new Set(s); n.delete(d.id); return n; });
     void onRemove(d.id).then(
-      (ok) => setRemoving(ok ? undefined : { id: d.id, failed: true }),
-      () => setRemoving({ id: d.id, failed: true }),
+      (ok) => {
+        if (removeGen.current !== gen) return;
+        setRemovingIds((s) => { if (!s.has(d.id)) return s; const n = new Set(s); n.delete(d.id); return n; });
+        if (!ok) setRemoveFailedIds((s) => { const n = new Set(s); n.add(d.id); return n; });
+      },
+      () => {
+        if (removeGen.current !== gen) return;
+        setRemovingIds((s) => { if (!s.has(d.id)) return s; const n = new Set(s); n.delete(d.id); return n; });
+        setRemoveFailedIds((s) => { const n = new Set(s); n.add(d.id); return n; });
+      },
     );
   };
   return (
@@ -166,7 +185,18 @@ export function DevicePage({ device, onBack, onTheme, section, onAddPasskey, pas
                 {fingerprint && <SettingRow label={t('device-fingerprint')} hint={t('device-fingerprint-hint')}>{() => <span className="set-print mono">{fingerprint}</span>}</SettingRow>}
                 {onAsk && missing.length > 0 && (
                   <SettingRow label={t('device-add-title')} hint={t('device-add-intro', { fingerprint: fingerprint ?? '' })}>
-                    {() => <Button variant="primary" onClick={() => { void onAsk().then((ok) => setAsk(ok ? 'asked' : 'failed')); }}>{t('device-ask')}</Button>}
+                    {() => <Button variant="primary" disabled={askBusy} onClick={() => {
+                      if (askBusyRef.current) return;
+                      askBusyRef.current = true;
+                      const gen = ++askGen.current;
+                      setAskBusy(true);
+                      void onAsk().then(
+                        (ok) => { if (askGen.current === gen) setAsk(ok ? 'asked' : 'failed'); },
+                        () => { if (askGen.current === gen) setAsk('failed'); },
+                      ).finally(() => {
+                        if (askGen.current === gen) { askBusyRef.current = false; setAskBusy(false); }
+                      });
+                    }}>{t('device-ask')}</Button>}
                   </SettingRow>
                 )}
                 {onAsk && missing.length > 0 && (ask === 'asked' || (asked && ask === undefined)) && <SettingsBlock><p role="status" className="m-0">{t('device-asked', { fingerprint: fingerprint ?? '' })}</p></SettingsBlock>}
@@ -228,12 +258,12 @@ export function DevicePage({ device, onBack, onTheme, section, onAddPasskey, pas
                             : d.trustedOn.length ? <Pill tone="finished" icon={<Icon name="check" className="size-3" />}>{t('device-trusted-on', { machines: d.trustedOn.map(name).join(', ') })}</Pill>
                             : <Pill>{t('device-trusted-nowhere')}</Pill>}
                           {onRemove && canVouch && !d.removed && (
-                            <Button variant="danger-ghost" size="sm" aria-label={t('device-remove-named', { name: label })} disabled={removing?.id === d.id && !removing.failed} onClick={() => setConfirming(d)}>
+                            <Button variant="danger-ghost" size="sm" aria-label={t('device-remove-named', { name: label })} disabled={removingIds.has(d.id)} onClick={() => setConfirming(d)}>
                               <Icon name="trash" className="size-3.5" />{t('device-remove')}
                             </Button>
                           )}
                         </span>
-                        {removing?.id === d.id && removing.failed && <p role="alert" className="set-item__alert">{t('device-remove-failed')}</p>}
+                        {removeFailedIds.has(d.id) && <p role="alert" className="set-item__alert">{t('device-remove-failed')}</p>}
                       </li>
                     );
                   })}

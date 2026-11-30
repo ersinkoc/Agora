@@ -140,10 +140,15 @@ impl<'a> MetricsTokens<'a> {
             return Err(TokenError::Exists);
         }
         tx.execute("DELETE FROM metrics_tokens WHERE name = ?1", [name])?;
+        let expires_i64 = match expires_ms {
+            None => 0,
+            Some(0) => -1,
+            Some(ms) => to_i64(ms),
+        };
         tx.execute(
             "INSERT INTO metrics_tokens (name, token_hash, created_ms, expires_ms, last_used_ms, revoked_ms)
              VALUES (?1, ?2, ?3, ?4, 0, 0)",
-            params![name, hash(&token), to_i64(now_ms), to_i64(expires_ms.unwrap_or(0))],
+            params![name, hash(&token), to_i64(now_ms), expires_i64],
         )?;
         tx.commit()?;
         drop(conn);
@@ -212,7 +217,11 @@ impl<'a> MetricsTokens<'a> {
                 name: r.get(0)?,
                 created_ms: to_u64(r.get(1)?),
                 last_used_ms: to_u64(r.get(2)?),
-                expires_ms: to_u64(r.get(3)?),
+                // Audit F385 stores "expired at once" as -1 (0 means never): listed as long ended, never as "never expires".
+                expires_ms: match r.get::<_, i64>(3)? {
+                    v if v < 0 => 1,
+                    v => to_u64(v),
+                },
                 revoked_ms: to_u64(r.get(4)?),
             })
         })?;
@@ -640,6 +649,20 @@ mod tests {
         assert!(tokens.check(&tok, 120_000));
         assert!(tokens.revoke("prom", 121_000).unwrap());
         assert!(!tokens.check(&tok, 122_000));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn f385_create_some_zero_expires_immediately() {
+        let dir = std::env::temp_dir().join(format!("agora-f385-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = SqliteStore::open(&dir.join("hub.db")).unwrap();
+        let tokens = MetricsTokens::new(&store);
+        let tok = tokens.create("zero", 1_000, Some(0)).unwrap();
+        assert!(!tokens.check(&tok, 1_000));
+        assert!(!tokens.check(&tok, 0));
+        // Listed as ended, not as never expiring (0).
+        assert_eq!(tokens.list().unwrap()[0].expires_ms, 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

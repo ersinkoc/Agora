@@ -680,9 +680,11 @@ impl EventSink {
                         agent_id: agent.as_str().to_string(),
                         exit_code: crate::ledger::STOPPED_ON_REQUEST,
                     }));
-                    self.record(Body::TerminalClosed(v1::TerminalClosed {
-                        terminal_id: crate::control::terminal_id_of(agent),
-                    }));
+                    if !is_chat(views, agent) {
+                        self.record(Body::TerminalClosed(v1::TerminalClosed {
+                            terminal_id: crate::control::terminal_id_of(agent),
+                        }));
+                    }
                 }
                 _ => {}
             }

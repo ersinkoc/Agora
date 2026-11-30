@@ -242,6 +242,9 @@ fn parse_string(s: &str) -> Option<(String, &str)> {
                 't' => out.push('\t'),
                 'u' => {
                     let hex: String = (0..4).filter_map(|_| chars.next().map(|x| x.1)).collect();
+                    if hex.len() != 4 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+                        return None;
+                    }
                     out.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
                 }
                 _ => return None,
@@ -2270,5 +2273,11 @@ mod tests {
             Some(vec!["hub".into(), "node".into()])
         );
         assert_eq!(parse_list(r#"["hub" "node"]"#), None);
+    }
+
+    #[test]
+    fn f394_parse_string_rejects_plus_in_unicode_escape() {
+        assert_eq!(parse_string(r#""\u+123""#), None);
+        assert_eq!(parse_string(r#""\u0123""#), Some(("\u{0123}".into(), "")));
     }
 }

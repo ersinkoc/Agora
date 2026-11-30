@@ -2820,7 +2820,10 @@ fn device_command(
             devices.ask_approval(&who.user, a, now).map(|()| empty()),
         ),
         Some(C::DeviceEndorse(_) | C::DeviceRevoke(_)) if viewer => (
-            "device.endorse",
+            match req.command.as_ref() {
+                Some(C::DeviceRevoke(_)) => "device.revoke",
+                _ => "device.endorse",
+            },
             Err(Error::new(ErrorCode::AuthForbidden).with("action", command_name(req).as_str())),
         ),
         Some(C::DeviceEndorse(d)) => (

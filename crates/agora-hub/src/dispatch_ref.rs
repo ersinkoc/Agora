@@ -181,11 +181,13 @@ pub fn get(
     let Some(bytes) = store.setting(&key(project, task))? else {
         return Ok(None);
     };
-    let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
-        return Ok(None);
-    };
+    Ok(parse_provenance(&bytes, project, task))
+}
+
+fn parse_provenance(bytes: &[u8], project: &str, task: &str) -> Option<Provenance> {
+    let v = serde_json::from_slice::<Value>(bytes).ok()?;
     if v["project"] != project || v["task"] != task {
-        return Ok(None);
+        return None;
     }
     let text = |k: &str| v[k].as_str().map(str::to_string);
     let run = text("run").and_then(|h| {
@@ -195,7 +197,7 @@ pub fn get(
             .collect();
         <[u8; 16]>::try_from(bytes.as_slice()).ok()
     });
-    Ok(match (text("user"), text("agent"), run) {
+    match (text("user"), text("agent"), run) {
         (Some(user), Some(agent), Some(run)) => Some(Provenance {
             user,
             agent,
@@ -203,16 +205,33 @@ pub fn get(
             verified: v["verified"] == true,
         }),
         _ => None,
-    })
+    }
 }
 
 /// Marks `task`'s provenance verified (the dispatch's answer came back done).
 pub fn verify(store: &SqliteStore, project: &str, task: &str) -> Result<(), StoreError> {
-    if let Some(mut p) = get(store, project, task)? {
+    use rusqlite::OptionalExtension;
+    let k = key(project, task);
+    let mut conn = store.lock()?;
+    let tx = crate::store::write_tx(&mut conn)?;
+    let bytes: Option<Vec<u8>> = tx
+        .query_row("SELECT value FROM settings WHERE key = ?1", [&k], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    if let Some(mut p) = bytes
+        .as_deref()
+        .and_then(|b| parse_provenance(b, project, task))
+    {
         p.verified = true;
         let (k, v) = row(project, task, &p);
-        store.set_setting(&k, &v)?;
+        tx.execute(
+            "INSERT INTO settings(key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            rusqlite::params![k, v],
+        )?;
     }
+    tx.commit()?;
     Ok(())
 }
 
@@ -287,6 +306,26 @@ mod tests {
         assert!(get(&s, "p", "t1").unwrap().unwrap().verified);
         forget(&s, "p", "t1").unwrap();
         assert_eq!(get(&s, "p", "t1").unwrap(), None);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn f384_verify_inside_write_tx_respects_forget() {
+        let path = std::env::temp_dir().join(format!("agora-f384-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let s = SqliteStore::open(&path).unwrap();
+        verify(&s, "p", "t1").unwrap();
+        assert_eq!(get(&s, "p", "t1").unwrap(), None);
+        let p = Provenance {
+            user: "u".into(),
+            agent: "a".into(),
+            run: [7; 16],
+            verified: false,
+        };
+        let (k, v) = row("p", "t1", &p);
+        s.set_setting(&k, &v).unwrap();
+        verify(&s, "p", "t1").unwrap();
+        assert!(get(&s, "p", "t1").unwrap().unwrap().verified);
         let _ = std::fs::remove_file(&path);
     }
 }

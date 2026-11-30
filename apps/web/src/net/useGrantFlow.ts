@@ -39,6 +39,11 @@ export function useGrantFlow(deps: GrantDeps) {
       setQuestion(undefined);
     }
   }, [deps.command]);
+  useEffect(() => () => {
+    live.current = undefined;
+    open.current = false;
+    busy.current = false;
+  }, []);
 
   /** A machine refused a command until the owner allows it: ask, unless another question is open. */
   const request = useCallback((node: string, body: CommandBody) => {

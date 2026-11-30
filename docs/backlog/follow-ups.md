@@ -93,6 +93,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Windows (**win**)
 
+- **`.git` by its 8.3 short name**: the node hides git's own folder from file listings and refuses diffs under it by name (`.git` in
+  any case, with trailing dots and spaces and an NTFS stream suffix, control.rs `is_git_component`), but on Windows `GIT~1` opens it
+  too. Catch it on the opened path (compare the opened folder with the worktree's `.git`), not by name.
+
 - **Node.js agents cannot spawn when confined** (was #895; ADR-0105). Cause in libuv's `src/win/pipe.c` (the server end of the stdio pipe
   is created with NULL security attributes). Filed upstream as libuv/libuv#5464 with a fix proposed in libuv/libuv#5467. Done when a
   Node.js release carrying the fix is verified confined on Windows (ADR-0105 decision 4); until then the docs say Node-based agents do not

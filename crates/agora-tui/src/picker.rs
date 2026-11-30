@@ -259,16 +259,11 @@ pub fn child(folder: &str, name: &str) -> String {
     }
 }
 
-/// Text cut to `width` characters (folder names are shown as plain text: hidden characters are escaped and controls cannot reach the terminal).
+/// Text cut to `width` display columns (folder names are shown as plain text: hidden characters are escaped and controls cannot reach the terminal).
 fn fit(text: &str, width: usize) -> String {
     let without_controls: String = text.chars().filter(|c| !c.is_control()).collect();
     let clean = plain(&without_controls);
-    if clean.chars().count() <= width {
-        return clean;
-    }
-    let mut out: String = clean.chars().take(width.saturating_sub(1)).collect();
-    out.push('…');
-    out
+    crate::app::clip_to(&clean, width)
 }
 
 pub fn frame(p: &Picker<'_>, t: Text<'_>) -> String {
@@ -753,5 +748,16 @@ mod tests {
             "{r:#?}"
         );
         assert!(r[9].contains("tui-folder-projects-keys"), "{r:#?}");
+    }
+
+    #[test]
+    fn f392_fit_uses_display_width() {
+        let wide = "日".repeat(15);
+        let out = fit(&wide, 15);
+        assert!(
+            crate::app::text_width(&out) <= 15,
+            "width exceeded 15: {out}"
+        );
+        assert!(out.ends_with('…'));
     }
 }

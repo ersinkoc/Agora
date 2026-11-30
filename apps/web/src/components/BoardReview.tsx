@@ -20,19 +20,23 @@ export function BoardReview({ projectId, taskId, review }: { projectId: string; 
   const [problem, setProblem] = useState<'read' | 'decision'>();
   const [submitted, setSubmitted] = useState(false);
   const reqGen = useRef(0);
+  const busyRef = useRef(false);
   useEffect(() => {
     reqGen.current++;
+    busyRef.current = false;
     setReport(undefined);
     setBusy(false);
     setProblem(undefined);
     setSubmitted(false);
   }, [projectId, taskId, review.revision]);
+  useEffect(() => () => { reqGen.current++; busyRef.current = false; }, []);
   if (!api) return null;
   const request = { projectId, taskId, reportRevision: review.revision };
 
   async function read() {
-    if (!api || busy) return;
+    if (!api || busyRef.current) return;
     const gen = ++reqGen.current;
+    busyRef.current = true;
     setBusy(true);
     setProblem(undefined);
     try {
@@ -43,13 +47,14 @@ export function BoardReview({ projectId, taskId, review }: { projectId: string; 
       if (reqGen.current === gen) setProblem('read');
     }
     finally {
-      if (reqGen.current === gen) setBusy(false);
+      if (reqGen.current === gen) { busyRef.current = false; setBusy(false); }
     }
   }
 
   async function decide(decision: Decision) {
-    if (!api?.decide || !report || busy || submitted || review.state !== 'pending') return;
+    if (!api?.decide || !report || busyRef.current || submitted || review.state !== 'pending') return;
     const gen = ++reqGen.current;
+    busyRef.current = true;
     setBusy(true);
     setProblem(undefined);
     try {
@@ -59,7 +64,7 @@ export function BoardReview({ projectId, taskId, review }: { projectId: string; 
       if (reqGen.current === gen) setProblem('decision');
     }
     finally {
-      if (reqGen.current === gen) setBusy(false);
+      if (reqGen.current === gen) { busyRef.current = false; setBusy(false); }
     }
   }
 

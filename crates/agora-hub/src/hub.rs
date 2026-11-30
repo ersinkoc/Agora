@@ -2414,14 +2414,19 @@ impl Hub {
         // Review, once on, stays on: the project must still be shared (on two machines or more) for a notice.
         let shared = crate::board::nodes_with(&g.view, &project).len() >= 2;
         let channel = if accept && shared {
-            crate::project_notice::pending(
+            match crate::project_notice::pending(
                 self.store(),
                 &project,
                 &decision.task_id,
                 decision.report_revision,
                 now_ms,
-            )
-            .map_err(|_| internal())?
+            ) {
+                Ok(channel) => channel,
+                Err(_) => {
+                    self.boards.restore(&project, before);
+                    return Err(internal());
+                }
+            }
         } else {
             None
         };

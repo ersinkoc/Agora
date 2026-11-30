@@ -1138,6 +1138,9 @@ pub(crate) fn service_refusal(
         if folder && t.contains('\\') {
             return Err(crate::ServiceRefusal::Backslash);
         }
+        if folder && p.components().any(|c| c == std::path::Component::ParentDir) {
+            return Err(CannotCarry);
+        }
         Ok(())
     };
     let named = |s: &std::ffi::OsStr, why| Some((s.to_owned(), why));
@@ -3102,5 +3105,21 @@ mod end_with_parent_tests {
         println!("child {}", child.id());
         std::thread::sleep(Duration::from_secs(600));
         let _ = child.wait();
+    }
+
+    #[test]
+    fn f399_linux_service_refusal_rejects_parent_dir() {
+        let spec = crate::ServiceSpec {
+            name: "agora".into(),
+            description: "Agora".into(),
+            program: "/usr/bin/agora".into(),
+            args: vec![],
+            env: vec![],
+            work_dir: "/home/user/../work".into(),
+            restart_supervisor_on_failure: true,
+            keep_children_on_stop: false,
+        };
+        assert!(crate::linux::service_refusal(&spec).is_some());
+        assert!(crate::linux::unit_text(&spec).is_err());
     }
 }

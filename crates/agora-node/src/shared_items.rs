@@ -73,7 +73,12 @@ pub fn https_origin(url: &str) -> Option<String> {
     }
     let (host, port) = if let Some(v6) = authority.strip_prefix('[') {
         let (h, tail) = v6.split_once(']')?;
-        (format!("[{h}]"), tail.strip_prefix(':'))
+        let port = if tail.is_empty() {
+            None
+        } else {
+            Some(tail.strip_prefix(':')?)
+        };
+        (format!("[{h}]"), port)
     } else {
         match authority.rsplit_once(':') {
             Some((h, p)) => (h.to_string(), Some(p)),
@@ -3336,5 +3341,18 @@ mod tests {
         s.listed(Vec::new());
         assert!(s.for_launch("p", "codex").is_empty());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn f395_https_origin_rejects_ipv6_trailing_garbage() {
+        assert_eq!(
+            https_origin("https://[::1]/x"),
+            Some("https://[::1]".into())
+        );
+        assert_eq!(
+            https_origin("https://[::1]:8443/x"),
+            Some("https://[::1]:8443".into())
+        );
+        assert_eq!(https_origin("https://[::1]evil/x"), None);
     }
 }

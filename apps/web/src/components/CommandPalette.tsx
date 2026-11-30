@@ -74,7 +74,7 @@ export function CommandPalette({ items, onClose }: { items: readonly PaletteItem
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') { e.preventDefault(); setActive(Math.min(shown + 1, flat.length - 1)); }
             else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(Math.max(shown - 1, 0)); }
-            else if (e.key === 'Enter') choose(current);
+            else if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); choose(current); }
           }}
         >
           <Dialog.Title className="sr-only">{t('palette-title')}</Dialog.Title>

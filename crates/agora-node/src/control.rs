@@ -1839,7 +1839,8 @@ fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
             if path.is_some_and(|p| {
                 p.starts_with(['/', ':', '-', '\\'])
                     || p.as_bytes().get(1) == Some(&b':') // a Windows drive (`C:\...`)
-                    || p.split(['/', '\\']).any(|c| c == ".." || c == ".git")
+                    || p.split(['/', '\\'])
+                        .any(|c| c == ".." || is_git_component(c))
             }) {
                 return Err(invalid("path"));
             }
@@ -1875,7 +1876,7 @@ fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                 .list(&f.path)
                 .map_err(|e| e.to_protocol())?
                 .into_iter()
-                .filter(|e| e.name != ".git") // git's own directory (a file in a linked worktree) is not project content
+                .filter(|e| !is_git_component(&e.name)) // git's own directory (a file in a linked worktree) is not project content
                 .map(|e| v1::FileEntry {
                     name: e.name,
                     is_dir: e.is_dir,
@@ -2249,7 +2250,16 @@ pub(crate) fn resume_agent(
 /// Git's own directory (or a file standing in for it in a linked worktree) is bookkeeping, not project content: its config
 /// can hold remote URLs with credentials, and a linked worktree's `.git` file names an absolute path elsewhere.
 fn is_git_dir(path: &str) -> bool {
-    path.split(['/', '\\']).any(|c| c == ".git")
+    path.split(['/', '\\']).any(is_git_component)
+}
+
+/// One path component that names git's own directory: `.git` in any case, and the other spellings Windows opens it by (trailing dots
+/// and spaces are dropped: `.git.`, `.git `; a stream names the folder itself: `.git::$INDEX_ALLOCATION`). Elsewhere those are other
+/// names, hidden too, which costs nothing. The 8.3 short name (`GIT~1`) is not caught here (follow-ups, Windows).
+fn is_git_component(c: &str) -> bool {
+    let name = c.split(':').next().unwrap_or(c);
+    name.trim_end_matches(['.', ' '])
+        .eq_ignore_ascii_case(".git")
 }
 
 /// The largest terminal a client may ask for.
@@ -4157,5 +4167,20 @@ mod answer_size_tests {
         drop(c);
         drop(server);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn f397_is_git_dir_case_insensitive() {
+        assert!(is_git_dir(".git/config"));
+        assert!(is_git_dir(".GIT/HEAD"));
+        assert!(is_git_dir("sub/.Git/config"));
+        assert!(!is_git_dir("src/main.rs"));
+        // The spellings Windows opens the same folder by (review of round 10): trailing dots and spaces, and a stream.
+        assert!(is_git_dir("sub/.git./config"));
+        assert!(is_git_dir("sub/.git /config"));
+        assert!(is_git_dir(".git::$INDEX_ALLOCATION/config"));
+        assert!(is_git_dir(".GIT. ./HEAD"));
+        assert!(!is_git_dir(".github/workflows/ci.yml"));
+        assert!(!is_git_dir(".gitignore"));
     }
 }

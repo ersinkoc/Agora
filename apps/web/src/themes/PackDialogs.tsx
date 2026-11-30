@@ -3,7 +3,7 @@
 // (nothing is ticked at first). Themes are added to the person's own (none is chosen for them), layouts are added as saved layouts (never
 // replacing one), and keybindings are merged only after a step that shows what they would change. Every text from a pack is shown as text.
 import * as Dialog from '@radix-ui/react-dialog';
-import { type ReactNode, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { Button } from '../components/kit';
@@ -182,6 +182,7 @@ export function ImportPack({ onClose, themes: store = themeStore, keys = keyStor
   const [withKeys, setWithKeys] = useState(false);
   const [problem, setProblem] = useState<string | undefined>();
   const readGen = useRef(0);
+  useEffect(() => () => { readGen.current++; }, []);
   const keyState = useSyncExternalStore(keys.subscribe, keys.state, keys.state);
 
   const preview = () => {

@@ -317,15 +317,20 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const [resumeError, setResumeError] = useState<{ id: string; code: string } | undefined>();
   const [resuming, setResuming] = useState<string | undefined>();
   const resumeGen = useRef(0);
-  useEffect(() => { resumeGen.current++; setResuming(undefined); setResumeError(undefined); }, [onResume]);
-  useEffect(() => () => { resumeGen.current++; }, []);
+  // The agent whose resume runs: a second click on it is ignored (audit F381), while another agent's click takes over, as before
+  // (its tile's buttons are not disabled, so ignoring it would leave the click without an answer).
+  const resumingRef = useRef<string | undefined>(undefined);
+  useEffect(() => { resumeGen.current++; resumingRef.current = undefined; setResuming(undefined); setResumeError(undefined); }, [onResume]);
+  useEffect(() => () => { resumeGen.current++; resumingRef.current = undefined; }, []);
   const resume = onResume ? (a: AgentTileModel, action: ResumeAction) => {
+    if (resumingRef.current === a.id) return;
+    resumingRef.current = a.id;
     const gen = ++resumeGen.current;
     setResumeError(undefined);
     setResuming(a.id);
     void onResume(a, action).then(
-      (code) => { if (resumeGen.current !== gen) return; setResuming(undefined); if (code) setResumeError({ id: a.id, code }); },
-      () => { if (resumeGen.current === gen) setResuming(undefined); },
+      (code) => { if (resumeGen.current !== gen) return; resumingRef.current = undefined; setResuming(undefined); if (code) setResumeError({ id: a.id, code }); },
+      () => { if (resumeGen.current === gen) { resumingRef.current = undefined; setResuming(undefined); } },
     );
   } : undefined;
 

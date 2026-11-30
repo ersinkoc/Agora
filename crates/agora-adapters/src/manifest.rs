@@ -856,7 +856,9 @@ impl Manifest {
             }
         }
         if let Some(sk) = &self.skills {
-            if !sk.flag.iter().any(|a| a.contains("{skills_dir}")) {
+            if !sk.flag.iter().any(|a| a.contains("{skills_dir}"))
+                || sk.flag.iter().any(|a| a.contains('\0'))
+            {
                 return Err(invalid("skills.flag"));
             }
         }
@@ -998,7 +1000,11 @@ impl Manifest {
                 }
                 McpMethod::Env => !m.env.is_empty(),
             };
-            if !ok || !spawnable_env(&m.env) || m.format.as_deref().is_some_and(|f| f != "json") {
+            if !ok
+                || !m.shared_flag.iter().all(|arg| !arg.contains('\0'))
+                || !spawnable_env(&m.env)
+                || m.format.as_deref().is_some_and(|f| f != "json")
+            {
                 return Err(invalid("mcp"));
             }
         }
@@ -2782,5 +2788,13 @@ mod hooks_tests {
         }
         assert!(parse(&format!("{HOOKS}{}", STOP.repeat(14))).is_ok());
         assert!(parse(&HOOKS.replace("session = \"session_id\"\n", "trust_ms = 60000\n")).is_ok());
+    }
+
+    #[test]
+    fn f396_manifest_rejects_nul_in_skills_and_mcp_shared_flag() {
+        let bad_skills = "[agent]\nid = \"t\"\nname = \"T\"\ncommand = \"t\"\n[skills]\nflag = [\"--skills\", \"{skills_dir}\\u0000bad\"]\n";
+        assert!(Manifest::parse(bad_skills).is_err());
+        let bad_mcp = "[agent]\nid = \"t\"\nname = \"T\"\ncommand = \"t\"\n[mcp]\nmethod = \"config_file\"\npath = \".mcp.json\"\nshared_flag = [\"--mcp\", \"{shared_config_file}\\u0000bad\"]\n";
+        assert!(Manifest::parse(bad_mcp).is_err());
     }
 }

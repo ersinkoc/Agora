@@ -172,8 +172,10 @@ pub fn draw_listing(
                 } else {
                     size(e.size_bytes)
                 };
+                let right_w = crate::app::text_width(&right);
+                let name = crate::app::clip_to(&name, width.saturating_sub(right_w + 2));
                 let gap = width
-                    .saturating_sub(name.chars().count() + right.chars().count() + 2)
+                    .saturating_sub(crate::app::text_width(&name) + right_w + 2)
                     .max(1);
                 let line = Line::from(vec![
                     Span::raw(format!(" {name}")),
@@ -398,5 +400,16 @@ mod tests {
         assert!(row(6).starts_with(" f20"), "{}", row(6));
         assert!(buf[(0, 6)].modifier.contains(Modifier::REVERSED));
         assert!(row(7).starts_with("tui-files-keys"), "{}", row(7));
+    }
+
+    #[test]
+    fn f391_wide_filename_fits_width() {
+        let entries = vec![entry("日本語ファイル名テスト.txt", false, 1024)];
+        let mut term = Terminal::new(TestBackend::new(20, 6)).unwrap();
+        term.draw(|f| draw_listing(f, "shell", "src", &entries, 0, "", "", &text))
+            .unwrap();
+        let buf = term.backend().buffer().clone();
+        let row1: String = (0..20).map(|x| buf[(x, 1)].symbol().to_string()).collect();
+        assert!(row1.contains("1.0 kB"), "{row1:?}");
     }
 }
