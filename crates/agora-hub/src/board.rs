@@ -852,7 +852,15 @@ impl Boards {
                 json!({"board": "lease_conflict", "path": path, "other": holder}),
             ));
         }
-        let through = boards.first().and_then(|b| b["through"].as_u64());
+        // Each part was stored through its own position, and the merged board keeps one: the earliest, so a run that began after any
+        // part was stored is never taken for the run that held that part's work (a later one could let it inherit). A part with no
+        // position (0, or none) does not turn the check off for the others. The cost: a run that began between two parts' positions
+        // gives back a later part's work it did hold, as when it ends.
+        let through = boards
+            .iter()
+            .filter_map(|b| b["through"].as_u64())
+            .filter(|pos| *pos != 0)
+            .min();
         Merged {
             bytes: json!({"next": next, "tasks": tasks, "leases": leases, "through": through})
                 .to_string()
@@ -3047,6 +3055,56 @@ mod tests {
                 4
             )),
             "task.not_open"
+        );
+    }
+
+    /// A board merged from parts stored through different positions is checked from the earliest: a run that began after the part
+    /// holding its lease was stored inherits nothing, whichever part comes first, and a part with no position does not turn it off.
+    #[test]
+    fn a_merged_board_is_checked_from_its_earliest_parts_position() {
+        let lease = json!({"paths": ["README.md"], "ttl_s": 600});
+        let mut v = view(&["alpha", "beta"]);
+        let held = Boards::new();
+        assert_eq!(
+            code(&run(&held, &v, "alpha", "lease_acquire", lease.clone(), 2)),
+            ""
+        );
+        let later = held.snapshot_through("p", 3, 10).unwrap();
+        let other = Boards::new();
+        run(
+            &other,
+            &v,
+            "beta",
+            "task_create",
+            json!({"title": "t", "detail": "d", "depends_on": []}),
+            2,
+        );
+        let first = other.snapshot_through("p", 3, 20).unwrap();
+        let unpositioned = other.snapshot("p", 3).unwrap();
+        let merged = |parts: &[Vec<u8>]| {
+            let b = Boards::new();
+            let m = b.merge_snapshots(parts, 3, |_| true);
+            b.load("p", &m.bytes, 3);
+            b
+        };
+        // Begun between the two positions, after the lease's part was stored: a new run.
+        v.agents.get_mut("alpha/a").unwrap().run_since = 15;
+        let b = merged(&[first.clone(), later.clone()]);
+        assert_eq!(
+            code(&run(&b, &v, "beta", "lease_acquire", lease.clone(), 4)),
+            ""
+        );
+        let b = merged(&[unpositioned, later.clone()]);
+        assert_eq!(
+            code(&run(&b, &v, "beta", "lease_acquire", lease.clone(), 4)),
+            ""
+        );
+        // Begun before both: the run that held it keeps it.
+        v.agents.get_mut("alpha/a").unwrap().run_since = 5;
+        let b = merged(&[first, later]);
+        assert_eq!(
+            code(&run(&b, &v, "beta", "lease_acquire", lease, 4)),
+            "lease.held"
         );
     }
 

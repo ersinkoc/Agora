@@ -24,9 +24,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **ADR-0118 step 4/5 (**human**): Claude Code's and Codex's hooks.** The writer, `flag` and the end-to-end path are built and tested with the fake agent; the shipped Claude Code manifest gets `[hooks]` only after a check on a real version (decision 9: events, stdin shape, `permission_prompt` matcher, and how it runs a hook command on Windows, whose quoting is POSIX today; no hooks file is written on Windows until then,
 `agora_platform::HOOK_COMMANDS_POSIX`). Codex waits on its own check.
 - **Merged boards and the stored position** (review of the restored board's first sync, 2026-11-29): a board merged from an older hub's
-  per-spelling boards (ADR-0115) takes the first part's stored position, so a lease from a later part stored at a later position,
-  held by a run that began between the two, is taken for a new run and given back (a false positive; older hubs rarely stored a
-  position). A position per lease would settle it.
+  per-spelling boards (ADR-0115) is checked from the earliest part's stored position (never the unsafe way), so a lease from a part
+  stored at a later position, held by a run that began between the two, is taken for a new run and given back (a false positive;
+  older hubs rarely stored a position, and a merge happens once). A part with no position is judged by the earliest positioned part:
+  if it was really stored earlier still, a run that began in between could inherit its work (an upgrade window only). A position per
+  lease would settle both.
 - **Agent names on every device (decision).** A name given from the agent list (`apps/web/src/net/agentNames.ts`) is kept in that
   browser only. Keeping it the same on the phone and other browsers needs a second `UserSettings` key (the hub's key set is closed to
   `themes`, `settings.proto`), which is a schema change for the maintainer; showing it in the terminal client and to other agents
