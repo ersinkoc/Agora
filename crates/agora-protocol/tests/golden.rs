@@ -203,6 +203,7 @@ fn project_metadata_matches_additive_fixtures() {
         ("project-github", "Event", "summary"),
         ("project-github", "CommandRequest", "refresh"),
         ("project-github", "CommandRequest", "node-poll"),
+        ("project-github", "CommandRequest", "investigate"),
         ("project-github", "CommandResponse", "project"),
     ] {
         let path = dir().join("..").join(folder);

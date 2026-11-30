@@ -712,6 +712,118 @@ impl Hub {
         Ok(())
     }
 
+    /// One active shared-board task per stable GitHub item. The association and the task commit together.
+    pub(crate) fn github_investigate(
+        &self,
+        req: &agora_protocol::v1::ProjectGitHubInvestigate,
+        now_ms: u64,
+    ) -> Result<String, agora_protocol::Error> {
+        use agora_protocol::v1::GitHubItemKind;
+        use agora_protocol::{Error, ErrorCode};
+        use sha2::{Digest, Sha256};
+        let invalid =
+            |field: &str| Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field);
+        if req.project_id.is_empty()
+            || req.project_id.len() > 512
+            || req.repository_id == 0
+            || req.number == 0
+        {
+            return Err(invalid("item"));
+        }
+        let project = agora_core::fold_project_id(&req.project_id);
+        let mut guard = self.lock();
+        let bound = guard.view.github_project(&project, |_| true);
+        let summary = bound
+            .summary
+            .filter(|s| s.repository_id == req.repository_id && !s.repository.is_empty())
+            .ok_or_else(|| {
+                Error::new(ErrorCode::BoardUnavailable).with("project_id", project.as_ref())
+            })?;
+        let (items, suffix) = match req.kind() {
+            GitHubItemKind::PullRequest => (summary.pull_requests, "pull"),
+            GitHubItemKind::Issue => (summary.issues, "issues"),
+            GitHubItemKind::Unspecified => return Err(invalid("kind")),
+        };
+        if !items.iter().any(|entry| entry.number == req.number) {
+            return Err(invalid("number"));
+        }
+        let digest = Sha256::digest(format!(
+            "{}\0{}\0{suffix}\0{}",
+            project, req.repository_id, req.number
+        ));
+        let association = format!(
+            "github.investigation.{}",
+            crate::sshsig::base64_encode(&digest)
+        );
+        let internal =
+            || Error::new(ErrorCode::Internal).with("incident_id", "github.investigation");
+        let (board_key, notices) = self.restore_board(&mut guard, &project, now_ms);
+        for notice in &notices {
+            crate::server::board_notice(self, notice);
+        }
+        if !self
+            .boards
+            .github_board_ready(&guard.view, &project, now_ms)
+        {
+            return Err(
+                Error::new(ErrorCode::BoardUnavailable).with("project_id", project.as_ref())
+            );
+        }
+        self.reconcile_board_runs(&mut guard, &project, &board_key, now_ms)
+            .map_err(|_| internal())?;
+        if let Some(id) = self.store.setting(&association).map_err(|_| internal())? {
+            let id = String::from_utf8(id).map_err(|_| internal())?;
+            if guard
+                .view
+                .tasks
+                .get(&format!("{project}/{id}"))
+                .is_some_and(|task| !task.done)
+            {
+                return Ok(id);
+            }
+        }
+        let before = self.boards.checkpoint(&project);
+        let reference = format!("{}#{}", summary.repository, req.number);
+        let url = format!(
+            "https://github.com/{}/{suffix}/{}",
+            summary.repository, req.number
+        );
+        let task = self.boards.github_investigation(&project, &reference, &url);
+        let (id, events) = match task {
+            Ok(task) => task,
+            Err(e) => {
+                self.boards.restore(&project, before);
+                return Err(e);
+            }
+        };
+        let source = agora_protocol::v1::ProjectGitHubInvestigate {
+            project_id: project.to_string(),
+            ..req.clone()
+        };
+        let settings = [
+            (association, id.as_bytes().to_vec()),
+            (
+                format!("github.investigation.source.{project}/{id}"),
+                source.encode_to_vec(),
+            ),
+        ];
+        if self
+            .store_board(
+                &mut guard,
+                &project,
+                &board_key,
+                events,
+                (&settings, None),
+                now_ms,
+            )
+            .is_err()
+        {
+            self.boards.restore(&project, before);
+            return Err(internal());
+        }
+        Ok(id)
+    }
+
     /// ADR-0130: the owner saves a project's channel-notice settings. A channel that is not one is refused (`protocol.invalid_message`,
     /// field `channel`).
     pub(crate) fn project_notices_set(

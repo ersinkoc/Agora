@@ -1065,6 +1065,48 @@ mod github_access_tests {
     use super::*;
 
     #[tokio::test]
+    async fn github_investigation_forbids_members_and_scoped_owners_before_board_work() {
+        use crate::users::{Access, Role};
+        let hub = Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap();
+        let project_id = "github.com/owner/repo#root";
+        let request = v1::CommandRequest {
+            command: Some(command_request::Command::ProjectGithubInvestigate(
+                v1::ProjectGitHubInvestigate {
+                    project_id: project_id.into(),
+                    repository_id: 14,
+                    kind: v1::GitHubItemKind::Issue.into(),
+                    number: 1,
+                },
+            )),
+            ..Default::default()
+        };
+        for (role, projects) in [
+            (Role::Member, None),
+            (Role::Owner, Some([format!("n/{project_id}")].into())),
+        ] {
+            let who = Access {
+                role,
+                user: "user".into(),
+                projects,
+                session: String::new(),
+            };
+            let result = settings::github_project_command(&hub, &who, &request)
+                .await
+                .unwrap()
+                .result;
+            assert!(
+                matches!(result, Some(command_response::Result::Err(e)) if e.code == "auth.forbidden")
+            );
+        }
+        assert!(hub.view().0.tasks.is_empty());
+        assert!(hub
+            .store()
+            .settings_with_prefix("github.investigation.")
+            .unwrap()
+            .is_empty());
+    }
+
+    #[tokio::test]
     async fn github_reads_use_the_binding_machine_grant_and_viewers_cannot_refresh() {
         use crate::users::{Access, Role};
         use v1::event::Body;

@@ -1935,3 +1935,10 @@ The hub and node each limit refreshes to one per person per ten seconds and one 
 thirty seconds (`rate.limited`). The hub audits the request and its outcome. The node checks the
 project and numeric repository id against its local binding and honors provider backoff. The
 refresh answer confirms that the node queued the check. A later read reports its result.
+
+`ProjectGitHubInvestigate` is a hub command for the unscoped owner of a project with an active
+shared board. The hub resolves the numeric
+repository id, item kind and number against the bound project’s last open-item lists. The board
+record and stable item association are committed together. A repeat reuses the active task. Its
+agent prompt receives the repository reference and a GitHub item URL, so external titles or
+bodies do not become instructions in the task prompt.

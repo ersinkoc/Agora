@@ -432,6 +432,7 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         Cmd::ProjectNoticesPage(_) => "project_notices.page",
         Cmd::PersonalNoticesPage(_) => "personal_notices.page",
         Cmd::ProjectGithubGet(_) => "github.project_get",
+        Cmd::ProjectGithubInvestigate(_) => "github.investigate",
         Cmd::GithubPollNow(_) => "github.poll_now",
         Cmd::WorkspacesList(_) => "workspaces.list",
         Cmd::WorkspacesClean(_) => "workspaces.clean",

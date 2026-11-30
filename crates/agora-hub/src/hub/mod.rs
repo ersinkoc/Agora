@@ -219,6 +219,7 @@ pub struct Hub {
     grant_writes: crate::dispatch::WriteRates,
     pub(crate) github_people: crate::dispatch::WriteRates,
     pub(crate) github_bindings: crate::dispatch::WriteRates,
+    pub(crate) github_tasks: crate::dispatch::WriteRates,
     /// ADR-0065: pairing sessions, in memory only.
     pairing: crate::pairing_net::Shared,
     prices: std::sync::RwLock<(std::sync::Arc<crate::usage::Catalog>, u64)>,
@@ -419,6 +420,7 @@ impl Hub {
                 1,
                 std::time::Duration::from_secs(30),
             ),
+            github_tasks: crate::dispatch::WriteRates::new(10, std::time::Duration::from_secs(60)),
             pairing: crate::pairing_net::Shared::new(),
             prices: std::sync::RwLock::new((crate::usage::Catalog::bundled(), 0)),
             forgets: Arc::new(crate::forgets::Forgets::new(Arc::clone(&store))),
@@ -754,6 +756,16 @@ impl Hub {
     pub fn view(&self) -> (View, u64) {
         let g = self.lock();
         (g.view.clone(), g.pos)
+    }
+
+    pub(crate) fn github_investigation_ready(&self, project: &str, now_ms: u64) -> bool {
+        let mut guard = self.lock();
+        // A persisted shared board can still own tasks while only one machine is online.
+        let (_, notices) = self.restore_board(&mut guard, project, now_ms);
+        for notice in &notices {
+            crate::server::board_notice(self, notice);
+        }
+        self.boards.github_board_ready(&guard.view, project, now_ms)
     }
 
     pub(crate) fn project_github(

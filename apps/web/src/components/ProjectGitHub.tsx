@@ -13,6 +13,7 @@ export const ProjectGitHubContext = createContext<{
 
 const State = agora.v1.GitHubPollState;
 const Check = agora.v1.GitHubChecks;
+const Kind = agora.v1.GitHubItemKind;
 const CHECK_LABEL = {
   [Check.GIT_HUB_CHECKS_PASSING]: 'github-checks-passing',
   [Check.GIT_HUB_CHECKS_PENDING]: 'github-checks-pending',
@@ -26,11 +27,13 @@ function repositoryUrl(name: string | null | undefined): string | undefined {
     ? `https://github.com/${parts.join('/')}` : undefined;
 }
 
-function Items({ repository, pull, items, partial }: {
+function Items({ repository, pull, items, partial, busy, onInvestigate }: {
   repository: string;
   pull: boolean;
   items: readonly agora.v1.GitHubItem.$Properties[];
   partial: boolean;
+  busy: boolean;
+  onInvestigate?: (number: number, pull: boolean) => void;
 }) {
   return <section className="kit-card min-w-0 content-start gap-2">
     <h3 className="m-0 flex items-center justify-between gap-2 text-sm font-semibold normal-case tracking-normal">
@@ -49,9 +52,11 @@ function Items({ repository, pull, items, partial }: {
               <span dir="ltr" className="shrink-0 font-mono text-xs leading-5 text-muted">#{number}</span>
               <span dir="auto" className="min-w-0 flex-1 break-words">{plain(item.title ?? '', 240) || t('github-untitled')}</span>
             </a>
-            {(item.draft || check) && <div className="flex flex-wrap gap-1 px-2 pb-1">
+            {(item.draft || check || onInvestigate) && <div className="flex flex-wrap items-center gap-1 px-2 pb-1">
               {item.draft && <Tag>{t('github-draft')}</Tag>}
               {check && <Tag>{t(check)}</Tag>}
+              {onInvestigate && <button type="button" className="kit-btn kit-btn--ghost kit-btn--sm ms-auto" disabled={busy}
+                aria-label={t('github-investigate-number', { id: number })} onClick={() => onInvestigate(number, pull)}>{t('github-investigate')}</button>}
             </div>}
           </li>;
         })}
@@ -59,7 +64,7 @@ function Items({ repository, pull, items, partial }: {
   </section>;
 }
 
-export function ProjectGitHub({ projectId }: { projectId: string }) {
+export function ProjectGitHub({ projectId, onInvestigated }: { projectId: string; onInvestigated?: () => void }) {
   const source = useContext(ProjectGitHubContext);
   const command = source?.command;
   const live = source?.live;
@@ -68,6 +73,9 @@ export function ProjectGitHub({ projectId }: { projectId: string }) {
   const [refresh, setRefresh] = useState<'idle' | 'pending' | 'queued' | 'failed'>('idle');
   const refreshBusy = useRef(false);
   const generation = useRef(0);
+  const boardBusy = useRef(false);
+  const [adding, setAdding] = useState(false);
+  const [investigationFailed, setInvestigationFailed] = useState(false);
   useEffect(() => {
     const token = ++generation.current;
     if (!command || !live) return;
@@ -90,7 +98,7 @@ export function ProjectGitHub({ projectId }: { projectId: string }) {
       }
     };
     void read();
-    return () => { generation.current++; clearTimeout(next); refreshBusy.current = false; setRefresh('idle'); };
+    return () => { generation.current++; clearTimeout(next); refreshBusy.current = false; boardBusy.current = false; setAdding(false); setRefresh('idle'); };
   }, [command, live, projectId]);
   const summary = result?.summary;
   const checkedAt = num(summary?.checkedAtMs);
@@ -106,6 +114,22 @@ export function ProjectGitHub({ projectId }: { projectId: string }) {
     } catch { if (token === generation.current) setRefresh('failed'); }
     finally { if (token === generation.current) refreshBusy.current = false; }
   };
+  const investigate = live && result?.canInvestigate && command && onInvestigated ? async (number: number, pull: boolean) => {
+    const repositoryId = summary?.repositoryId;
+    if (!repositoryId || boardBusy.current) return;
+    const token = generation.current;
+    boardBusy.current = true;
+    setAdding(true);
+    setInvestigationFailed(false);
+    try {
+      const response = await command('', { projectGithubInvestigate: { projectId, repositoryId, number,
+        kind: pull ? Kind.GIT_HUB_ITEM_KIND_PULL_REQUEST : Kind.GIT_HUB_ITEM_KIND_ISSUE,
+      } });
+      if (!response.projectGithubInvestigation?.taskId) throw new Error();
+      if (token === generation.current) onInvestigated();
+    } catch { if (token === generation.current) setInvestigationFailed(true); }
+    finally { if (token === generation.current) { boardBusy.current = false; setAdding(false); } }
+  } : undefined;
   const empty = failed ? 'github-unavailable' : !live ? 'github-offline' : !result ? 'github-loading'
     : result.conflictingBindings ? 'github-conflict' : 'github-unbound';
   if (!summary) return <div className="grid flex-1 place-content-center p-4"><EmptyState icon="folder" title={t(empty)} line={empty === 'github-unbound' ? t('github-unbound-hint') : undefined} /></div>;
@@ -125,9 +149,10 @@ export function ProjectGitHub({ projectId }: { projectId: string }) {
     </header>
     {refresh === 'queued' && <p className="m-0 text-xs text-muted" role="status">{t('github-check-queued')}</p>}
     {refresh === 'failed' && <p className="m-0 text-xs text-danger" role="alert">{t('github-check-failed')}</p>}
+    {investigationFailed && <p className="m-0 text-xs text-danger" role="alert">{t('github-investigate-failed')}</p>}
     {repository && checkedAt > 0 && <div className="grid gap-3 lg:grid-cols-2">
-      <Items repository={repository} pull items={summary.pullRequests ?? []} partial={!!summary.pullsPartial} />
-      <Items repository={repository} pull={false} items={summary.issues ?? []} partial={!!summary.issuesPartial} />
+      <Items repository={repository} pull items={summary.pullRequests ?? []} partial={!!summary.pullsPartial} busy={adding} onInvestigate={investigate} />
+      <Items repository={repository} pull={false} items={summary.issues ?? []} partial={!!summary.issuesPartial} busy={adding} onInvestigate={investigate} />
     </div>}
   </div>;
 }

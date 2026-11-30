@@ -1,0 +1,4 @@
+{
+  "requestId": "board-investigate",
+  "projectGithubInvestigate": { "projectId": "id:project", "repositoryId": "45678", "kind": "GIT_HUB_ITEM_KIND_ISSUE", "number": 3 }
+}

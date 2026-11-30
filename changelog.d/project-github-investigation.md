@@ -1,0 +1,1 @@
+- Project owners can add an open GitHub pull request or issue to the project’s task board and give it to an agent. Adding it again reuses the active task.

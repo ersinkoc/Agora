@@ -1234,6 +1234,7 @@ pub fn forwardable(req: &v1::CommandRequest) -> Result<&str, Error> {
             | command_request::Command::AcknowledgeTaskHandoff(_)
             | command_request::Command::GithubPollNow(_)
             | command_request::Command::ProjectGithubGet(_)
+            | command_request::Command::ProjectGithubInvestigate(_)
             // ADR-0061: answered or carried by the hub itself, never forwarded as a client's command.
             | command_request::Command::DeviceRegister(_)
             | command_request::Command::DeviceList(_)

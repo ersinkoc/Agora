@@ -2604,6 +2604,10 @@ github-stale = Son alınan sonuçlar gösteriliyor.
 github-check-now = Şimdi kontrol et
 github-check-queued = Kontrol istendi.
 github-check-failed = Kontrol istenemedi. Yeniden deneyin.
+github-investigate = Görev panosuna ekle
+github-investigate-number = #{ $id } numaralı kaydı görev panosuna ekle
+github-investigate-failed = Bu kayıt görev panosuna eklenemedi. Yeniden deneyin.
+
 ## ADR-0096: Yardımcı, işlere hazır bir ajan (kodda "ready agent") ve panonun kendi işleri
 ready-helper = Yardımcı
 ready-start-title = { $name } başlat

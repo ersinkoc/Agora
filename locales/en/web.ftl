@@ -2740,6 +2740,10 @@ github-stale = Showing the last available results.
 github-check-now = Check now
 github-check-queued = Check requested.
 github-check-failed = Could not request a check. Try again.
+github-investigate = Add to task board
+github-investigate-number = Add #{ $id } to the task board
+github-investigate-failed = Could not add this item to the task board. Try again.
+
 ## ADR-0096: Helper, an agent ready for chores (a "ready agent" in code), and the board's own chores
 ready-helper = Helper
 ready-start-title = Start { $name }

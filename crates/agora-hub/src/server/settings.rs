@@ -577,6 +577,9 @@ pub(super) async fn github_project_command(
     who: &crate::users::Access,
     req: &v1::CommandRequest,
 ) -> Option<v1::CommandResponse> {
+    if let Some(command_request::Command::ProjectGithubInvestigate(investigation)) = &req.command {
+        return Some(github_investigation(hub, who, req, investigation));
+    }
     let Some(command_request::Command::ProjectGithubGet(read)) = &req.command else {
         return None;
     };
@@ -611,6 +614,10 @@ pub(super) async fn github_project_command(
             &result.node_id,
             agora_protocol::handshake::GITHUB_TRACKING_V1,
         );
+    result.can_investigate = who.role == crate::users::Role::Owner
+        && who.projects.is_none()
+        && result.summary.is_some()
+        && hub.github_investigation_ready(&project, now_ms());
     if read.refresh {
         let receipt = github_refresh(hub, who, &result, project.as_ref(), &req.request_id).await;
         if let Some(error) = receipt {
@@ -696,5 +703,49 @@ async fn github_refresh(
             Error::new(ErrorCode::NodeTimeout).with("node_id", binding.node_id.as_str()),
             true,
         )),
+    }
+}
+
+fn github_investigation(
+    hub: &Hub,
+    who: &crate::users::Access,
+    req: &v1::CommandRequest,
+    investigation: &v1::ProjectGitHubInvestigate,
+) -> v1::CommandResponse {
+    use crate::dispatch::Admit;
+    let action = "github.investigate";
+    let res = if !req.target_node.is_empty() {
+        Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "target_node"))
+    } else if who.role != crate::users::Role::Owner || who.projects.is_some() {
+        Err(Error::new(ErrorCode::AuthForbidden).with("action", action))
+    } else {
+        match hub.github_tasks.admit(&who.user, std::time::Instant::now()) {
+            Admit::Yes => hub.github_investigate(investigation, now_ms()),
+            Admit::First => Err(Error::new(ErrorCode::RateLimited).with("limit", 10_i64)),
+            Admit::Again => {
+                return error_response(
+                    &req.request_id,
+                    &Error::new(ErrorCode::RateLimited).with("limit", 10_i64),
+                )
+            }
+        }
+    };
+    audit(
+        hub,
+        who,
+        action,
+        "",
+        res.as_ref().map_or_else(|e| e.code.as_str(), |_| "ok"),
+    );
+    match res {
+        Ok(task_id) => v1::CommandResponse {
+            request_id: req.request_id.clone(),
+            result: Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(command_ok::Result::ProjectGithubInvestigation(
+                    v1::ProjectGitHubInvestigation { task_id },
+                )),
+            })),
+        },
+        Err(e) => error_response(&req.request_id, &e),
     }
 }

@@ -57,4 +57,23 @@ message ProjectGitHubResult {
   bool online = 3;
   bool conflicting_bindings = 4;
   bool can_refresh = 5;
+  bool can_investigate = 6;
+}
+
+// ADR-0141: a person's investigation task for an item in the bound repository.
+enum GitHubItemKind {
+  GIT_HUB_ITEM_KIND_UNSPECIFIED = 0;
+  GIT_HUB_ITEM_KIND_PULL_REQUEST = 1;
+  GIT_HUB_ITEM_KIND_ISSUE = 2;
+}
+
+message ProjectGitHubInvestigate {
+  string project_id = 1;
+  uint64 repository_id = 2;
+  GitHubItemKind kind = 3;
+  uint32 number = 4;
+}
+
+message ProjectGitHubInvestigation {
+  string task_id = 1;
 }

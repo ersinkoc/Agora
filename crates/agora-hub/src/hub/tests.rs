@@ -202,6 +202,130 @@ mod hub_tests {
     }
 
     #[test]
+    fn github_investigation_reuses_one_active_task_and_commits_its_reference_atomically() {
+        use agora_protocol::v1 as v;
+        let (hub, support) = (hub(), support());
+        let now = crate::server::now_ms() + crate::board::JOIN_WAIT_MS + 100;
+        let payload = |node: &str, seq, body| {
+            Event {
+                producer_id: node.into(),
+                seq,
+                at_ms: 0,
+                body: Some(body),
+            }
+            .encode_to_vec()
+        };
+        let checkout = |node: &str| {
+            payload(
+                node,
+                2,
+                Body::CheckoutDiscovered(v::CheckoutDiscovered {
+                    checkout_id: "c".into(),
+                    node_id: node.into(),
+                    project_id: "p".into(),
+                    path: "/project".into(),
+                }),
+            )
+        };
+        let mut bound = open_session(&hub, &support, "n1");
+        hub.ingest(&mut bound, &online("n1", 1)).unwrap();
+        hub.ingest(&mut bound, &checkout("n1")).unwrap();
+        hub.ingest(
+            &mut bound,
+            &payload(
+                "n1",
+                3,
+                Body::GithubStateReported(v::GitHubStateReported {
+                    project_id: "p".into(),
+                    repository_id: 33,
+                    repository: "owner/repo".into(),
+                    checked_at_ms: 10,
+                    state: v::GitHubPollState::Current.into(),
+                    issues: vec![v::GitHubItem {
+                        number: 7,
+                        title: "untrusted provider title".into(),
+                        ..Default::default()
+                    }],
+                    pull_requests: vec![v::GitHubItem {
+                        number: 8,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }),
+            ),
+        )
+        .unwrap();
+        let request = v::ProjectGitHubInvestigate {
+            project_id: "p".into(),
+            repository_id: 33,
+            number: 7,
+            kind: v::GitHubItemKind::Issue.into(),
+        };
+        assert_eq!(
+            hub.github_investigate(&request, now).unwrap_err().code,
+            agora_protocol::ErrorCode::BoardUnavailable
+        );
+        let mut other = open_session(&hub, &support, "n2");
+        hub.ingest(&mut other, &online("n2", 1)).unwrap();
+        hub.ingest(&mut other, &checkout("n2")).unwrap();
+        let wrong_kind = v::ProjectGitHubInvestigate {
+            number: 8,
+            ..request.clone()
+        };
+        assert_eq!(
+            hub.github_investigate(&wrong_kind, now).unwrap_err(),
+            agora_protocol::Error::new(agora_protocol::ErrorCode::ProtocolInvalidMessage)
+                .with("field", "number")
+        );
+        hub.store().lock().unwrap().execute_batch("CREATE TRIGGER fail_github BEFORE INSERT ON settings
+            WHEN NEW.key LIKE 'github.investigation.source.%' BEGIN SELECT RAISE(FAIL, 'test fault'); END;").unwrap();
+        assert_eq!(
+            hub.github_investigate(&request, now).unwrap_err().code,
+            agora_protocol::ErrorCode::Internal
+        );
+        assert!(hub.view().0.tasks.is_empty());
+        hub.store()
+            .lock()
+            .unwrap()
+            .execute_batch("DROP TRIGGER fail_github;")
+            .unwrap();
+        let id = hub.github_investigate(&request, now).unwrap();
+        assert_eq!(hub.github_investigate(&request, now).unwrap(), id);
+        let (view, _) = hub.view();
+        assert_eq!(view.tasks.len(), 1);
+        assert_eq!(view.tasks[&format!("p/{id}")].title, "owner/repo#7");
+        let source = hub
+            .store()
+            .setting(&format!("github.investigation.source.p/{id}"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            v::ProjectGitHubInvestigate::decode(&*source).unwrap(),
+            request
+        );
+        let snapshot = String::from_utf8(hub.boards.snapshot("p", now).unwrap()).unwrap();
+        assert!(snapshot.contains("https://github.com/owner/repo/issues/7"));
+        assert!(!snapshot.contains("untrusted provider title"));
+
+        hub.ingest(&mut other, &agent("n2", 3, "investigator"))
+            .unwrap();
+        let claim = v::BoardCall {
+            from_agent: "investigator".into(),
+            project_id: "p".into(),
+            tool: "task_claim".into(),
+            arguments_json: serde_json::json!({"task_id": id}).to_string(),
+            ..Default::default()
+        };
+        let result = board_result(hub.board_call("n2", &claim, now));
+        assert_eq!(result["ok"], true);
+        assert_eq!(
+            hub.view().0.tasks[&format!("p/{id}")].owner,
+            "n2/investigator"
+        );
+        assert_eq!(hub.github_investigate(&request, now).unwrap(), id);
+    }
+
+    #[test]
     fn ingest_updates_the_view_and_the_log_together() {
         let (hub, sup) = (hub(), support());
         let mut s = open_session(&hub, &sup, "n1");

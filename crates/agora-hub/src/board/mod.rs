@@ -1521,6 +1521,28 @@ impl Boards {
         }
     }
 
+    pub(crate) fn github_board_ready(&self, view: &View, project: &str, now_ms: u64) -> bool {
+        !self.joining(project, now_ms)
+            && (nodes_with(view, project).len() >= 2 || self.holds_unfinished_work(project, now_ms))
+    }
+
+    pub(crate) fn github_investigation(
+        &self,
+        project: &str,
+        reference: &str,
+        url: &str,
+    ) -> Result<(String, Vec<Body>), Error> {
+        let mut boards = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+        let mesh = boards
+            .entry(project.to_string())
+            .or_insert_with(|| Mesh::new(Limits::default()));
+        Self::board_agent(mesh, project);
+        let task = mesh
+            .task_create(&AgentId::new(BOARD_AGENT), reference, url, &[])
+            .map_err(|e| e.to_error(&mesh.limits()))?;
+        Ok((task.as_str().to_string(), mesh.take_events()))
+    }
+
     /// Registers [`BOARD_AGENT`] on a project's board so it can be named as a creator (the next sync removes it; tasks stay).
     fn board_agent(mesh: &mut Mesh, project: &str) {
         let id = AgentId::new(BOARD_AGENT);
