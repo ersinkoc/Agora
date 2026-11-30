@@ -229,6 +229,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - `preview::one_connection_over_the_cap_is_answered_then_ended_with_budget` (tests/preview.rs:684): the program observed 33
   connections against a cap of 32 once on Linux on 2026-11-27. The isolated retry and a second node integration run passed.
+  2026-11-30: neither preview count test failed in 48 runs of the file, 6 at a time. Not the hub re-probe after `REPROBE` (5 s): the
+  test node has no hub CA source, so `is_a_hub` never connects. Unproven candidate for both: the echo listens on an ephemeral port
+  that another test in the process freed, and that test's forward still dials it (one stray accept). If it is seen again, give the echo
+  a port outside the ephemeral range (as `panelcmd`'s `quiet_port`).
 
 - `mesh_bridge::while_disconnected_a_batch_gets_a_batch_of_errors_and_notifications_get_nothing` ("an array", 1 in 350 at 12 threads).
 - `mesh_bridge::the_bridge_ends_when_the_clients_output_is_gone` ("the bridge lingers", 1 in 350).
