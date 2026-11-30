@@ -1,11 +1,12 @@
 import {
-  Box3, CurvePath, DirectionalLight, Group, HemisphereLight, LineCurve3, PerspectiveCamera, QuadraticBezierCurve3, Scene, Vector3, WebGLRenderer, type Curve,
+  Box3, CurvePath, DirectionalLight, Group, HemisphereLight, LineCurve3, Mesh, MeshBasicMaterial, PerspectiveCamera, QuadraticBezierCurve3, Raycaster, Scene, TubeGeometry, Vector2, Vector3, WebGLRenderer, type Curve,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { OfficeActivity, OfficeAgent, OfficeBuilding, OfficeFloor, OfficeSelection } from './model';
 import { taskColumns } from './model';
+import { includePlaces } from './directory';
 import { buildingCore, courtyard, houseStyle, plaza, postalStation } from './campus';
-import { Blocks, LEVEL_H, avatar, capsule, desk, officeFloor, officePalette, paper, pet, tube } from './scenery';
+import { Blocks, FLOOR_D, FLOOR_W, LEVEL_H, avatar, capsule, desk, officeFloor, officePalette, paper, pet, tube } from './scenery';
 
 export const CAMPUS_LIMIT = 12;
 export const FLOOR_LIMIT = 4;
@@ -48,6 +49,12 @@ export class OfficeScene {
   private themeKey = '';
   private geometryKey = '';
   private layoutKey = '';
+  private targets: { location: OfficeSelection; bounds: Box3 }[] = [];
+  private press?: { id: number; x: number; y: number };
+  private ray = new Raycaster();
+  private cursor = new Vector2();
+  private route?: OfficeActivity;
+  private tracer?: Mesh<TubeGeometry, MeshBasicMaterial>;
   private cameraKey = '';
   private center = new Vector3();
   private hub = new Vector3();
@@ -56,6 +63,7 @@ export class OfficeScene {
   private agentPorts = new Map<string, Vector3>();
   private frame = new Box3();
   private atHome = true;
+  private plan = false;
   private labels = new Map<string, Vector3>();
   private agentLabels = new Map<string, Vector3>();
   private figures = new Map<string, Figure>();
@@ -80,7 +88,10 @@ export class OfficeScene {
   private buildings: readonly OfficeBuilding[] = [];
   private selection?: OfficeSelection;
 
-  constructor(private host: HTMLDivElement, private overlay: HTMLDivElement, private onUnavailable: () => void) {
+  constructor(
+    private host: HTMLDivElement, private overlay: HTMLDivElement, private onUnavailable: () => void,
+    private onVisit?: (location: OfficeSelection) => void,
+  ) {
     this.palette = officePalette(host);
     this.renderer = new WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
@@ -90,6 +101,10 @@ export class OfficeScene {
     canvas.setAttribute('role', 'group');
     canvas.setAttribute('aria-label', host.dataset.sceneLabel ?? '');
     canvas.addEventListener('webglcontextlost', this.onUnavailable);
+    canvas.addEventListener('pointerdown', this.beginPick);
+    canvas.addEventListener('pointermove', this.movePick);
+    canvas.addEventListener('pointerup', this.pick);
+    canvas.addEventListener('pointercancel', this.cancelPick);
     host.append(canvas);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.listenToKeyEvents(canvas);
@@ -118,20 +133,21 @@ export class OfficeScene {
     this.resizeToHost();
   }
 
-  update(buildings: readonly OfficeBuilding[], selection?: OfficeSelection) {
+  update(buildings: readonly OfficeBuilding[], selection?: OfficeSelection, route?: OfficeActivity) {
     this.buildings = buildings;
     this.selection = selection;
+    const routeChanged = route?.key !== this.route?.key;
+    this.route = route;
+    const isEndpoint = (agent: OfficeAgent) => !!route && (agent.id === route.from || agent.id === route.to);
     const active = buildings.find((building) => building.id === selection?.machine);
-    const visible = active ? [active] : buildings.slice(0, CAMPUS_LIMIT);
+    const visible = active ? [active] : includePlaces(buildings, CAMPUS_LIMIT,
+      (building) => building.id === route?.fromMachine || building.id === route?.toMachine);
     const floorsOf = (building: OfficeBuilding) => {
       const floor = building.floors.find((item) => item.id === selection?.floor);
-      return floor ? [floor] : building.floors.slice(0, FLOOR_LIMIT);
+      return floor ? [floor] : includePlaces(building.floors, FLOOR_LIMIT, (item) => item.agents.some(isEndpoint));
     };
     const desksOf = (floor: OfficeFloor) => {
-      const focus = floor.agents.find((agent) => agent.id === selection?.agent);
-      const slice = floor.agents.slice(0, active ? DESK_LIMIT : 3);
-      if (focus && !slice.includes(focus)) slice[DESK_LIMIT - 1] = focus;
-      return slice;
+      return includePlaces(floor.agents, active ? DESK_LIMIT : 3, (agent) => agent.id === selection?.agent || isEndpoint(agent));
     };
     const geometryKey = JSON.stringify([selection?.machine, selection?.floor, visible.map((building) => [
       building.id, building.online, floorsOf(building).map((floor) => [floor.id,
@@ -139,16 +155,19 @@ export class OfficeScene {
         taskColumns.map((status) => Math.min(4, floor.tasks.filter((task) => task.status === status).length)),
       ]),
     ])]);
-    const layoutKey = JSON.stringify([selection?.machine, selection?.floor, visible.map((b) => b.id)]);
+    const layoutKey = JSON.stringify([selection?.machine, selection?.floor, route?.key, visible.map((b) => b.id)]);
     if (layoutKey !== this.layoutKey) {
       this.layoutKey = layoutKey;
       for (const flight of this.flights) flight.model.visible = false;
       this.flights = [];
     }
-    const cameraKey = JSON.stringify([selection?.machine, selection?.floor, selection?.agent, visible.map((b) => b.id)]);
+    const cameraKey = JSON.stringify([layoutKey, selection?.agent]);
     if (geometryKey !== this.geometryKey) {
       this.geometryKey = geometryKey;
       this.rebuild(visible, floorsOf, desksOf);
+      this.drawRoute();
+    } else if (routeChanged) {
+      this.drawRoute();
     }
     if (cameraKey !== this.cameraKey) {
       this.cameraKey = cameraKey;
@@ -173,6 +192,7 @@ export class OfficeScene {
     this.blocks.dispose();
     this.blocks = new Blocks();
     this.model.clear();
+    this.targets.length = 0;
     this.labels.clear();
     this.agentLabels.clear();
     this.figures.clear();
@@ -226,6 +246,8 @@ export class OfficeScene {
         const origin = base.clone().add(new Vector3(0, 0.42 + level * LEVEL_H, -level * 0.9));
         const desks = floor ? desksOf(floor) : [];
         officeFloor(b, p, origin, floor, desks.length, building.online, showFloor, style.facade);
+        this.addTarget({ machine: building.id, floor: active ? floor?.id : undefined }, origin,
+          new Vector3(FLOOR_W, 0.65, FLOOR_D), -0.02);
         if (!floor) return;
         // Put floor pointers on the open front edge so every floor can be entered from the building view.
         this.labels.set(officeKey(building.id, floor.id), origin.clone().add(new Vector3(1.7, 0.35, 5.17)));
@@ -235,6 +257,8 @@ export class OfficeScene {
         desks.forEach((agent, deskIndex) => {
           const at = origin.clone().add(new Vector3(-4.58 + (deskIndex % 3) * 2.14, 0, 2.98 - Math.floor(deskIndex / 3) * 2.8));
           desk(b, p, at, agent, building.online, showFloor);
+          if (showFloor) this.addTarget({ machine: building.id, floor: floor.id, agent: agent.id },
+            at, new Vector3(1.76, 1.57, 1.67), 0.79, -0.37);
           const figure = avatar(b, p, agent, deskIndex, building.online);
           figure.human.position.copy(at);
           this.model.add(figure.human);
@@ -290,19 +314,9 @@ export class OfficeScene {
     if (this.paused || this.reduced.matches || !this.sceneVisible || document.hidden) return;
     const now = performance.now();
     for (const event of activity.slice(-MAX_FLIGHTS)) {
+      const path = this.flightPath(event);
       const to = this.figures.get(event.to);
-      const from = event.from ? this.figures.get(event.from) : undefined;
-      let path: Curve<Vector3> | undefined;
-      if (event.kind === 'capsule') {
-        path = this.tubeRoute(event);
-      } else if (to && (event.kind === 'task' || from)) {
-        const start = (from?.home ?? to.board).clone().add(new Vector3(0, 1.37, 0));
-        const end = to.home.clone().add(new Vector3(0, 1.42, 0));
-        const middle = start.clone().lerp(end, 0.5);
-        middle.y += Math.max(1.4, start.distanceTo(end) * 0.21);
-        path = new QuadraticBezierCurve3(start, middle, end);
-        if (event.kind === 'task') to.visit = now;
-      }
+      if (path && to && event.kind === 'task') to.visit = now;
       if (!path) continue;
       if (this.flights.length === MAX_FLIGHTS) this.flights.shift()!.model.visible = false;
       const model = this.flightModel(event.kind, this.flights);
@@ -311,6 +325,73 @@ export class OfficeScene {
     }
     this.invalidate();
   }
+
+  private flightPath(event: OfficeActivity) {
+    if (event.kind === 'capsule') return this.tubeRoute(event);
+    const to = this.figures.get(event.to);
+    const from = event.from ? this.figures.get(event.from) : undefined;
+    if (!to || (event.kind === 'message' && !from)) return undefined;
+    const start = (from?.home ?? to.board).clone().add(new Vector3(0, 1.37, 0));
+    const end = to.home.clone().add(new Vector3(0, 1.42, 0));
+    const middle = start.clone().lerp(end, 0.5);
+    middle.y += Math.max(1.4, start.distanceTo(end) * 0.21);
+    if (start.distanceToSquared(end) < 0.01) middle.x += 1.5;
+    return new QuadraticBezierCurve3(start, middle, end);
+  }
+
+  private drawRoute() {
+    this.clearRoute();
+    if (!this.route) return;
+    const path = this.flightPath(this.route);
+    if (!path) return;
+    const color = this.palette.accent.clone().lerp(this.palette.porcelain, this.palette.daylight ? 0.05 : 0.67);
+    this.tracer = new Mesh(new TubeGeometry(path, 96, 0.13, 6, false), new MeshBasicMaterial({ color }));
+    this.model.add(this.tracer);
+  }
+
+  private clearRoute() {
+    if (!this.tracer) return;
+    this.model.remove(this.tracer);
+    this.tracer.geometry.dispose();
+    this.tracer.material.dispose();
+    this.tracer = undefined;
+  }
+
+  private addTarget(location: OfficeSelection, at: Vector3, size: Vector3, y: number, z = 0) {
+    const center = at.clone().add(new Vector3(0, y, z));
+    this.targets.push({ location, bounds: new Box3().setFromCenterAndSize(center, size) });
+  }
+
+  private beginPick = (event: PointerEvent) => {
+    this.press = event.isPrimary && event.button === 0 ? { id: event.pointerId, x: event.clientX, y: event.clientY } : undefined;
+  };
+
+  private movePick = (event: PointerEvent) => {
+    if (this.press && event.pointerId === this.press.id && Math.hypot(event.clientX - this.press.x, event.clientY - this.press.y) > 6) this.cancelPick();
+  };
+
+  private cancelPick = () => { this.press = undefined; };
+
+  private pick = (event: PointerEvent) => {
+    this.movePick(event);
+    if (event.pointerId !== this.press?.id) return;
+    this.cancelPick();
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.cursor.set((event.clientX - rect.x) * 2 / rect.width - 1, 1 - (event.clientY - rect.y) * 2 / rect.height);
+    this.camera.updateMatrixWorld();
+    this.ray.setFromCamera(this.cursor, this.camera);
+    let winner: OfficeSelection | undefined;
+    let closest = Infinity;
+    for (const target of this.targets) {
+      if (!this.ray.ray.intersectBox(target.bounds, this.point)) continue;
+      const distance = this.ray.ray.origin.distanceToSquared(this.point);
+      if (distance < closest) {
+        closest = distance;
+        winner = target.location;
+      }
+    }
+    if (winner) this.onVisit?.(winner);
+  };
 
   private tubeRoute(event: OfficeActivity) {
     const branch = (agent?: string, machine?: string) => {
@@ -344,7 +425,7 @@ export class OfficeScene {
     this.atHome = true;
     const picked = this.selection?.agent ? this.figures.get(this.selection.agent)?.home : undefined;
     const target = picked ? picked.clone().add(new Vector3(0, 0.72, -0.07)) : this.center;
-    const view = this.view.set(0.64, 1.05, 1.16).normalize();
+    const view = (this.plan ? this.view.set(0, 1, 0.005) : this.view.set(0.64, 1.05, 1.16)).normalize();
     const right = new Vector3(0, 1, 0).cross(view).normalize();
     const up = new Vector3().crossVectors(view, right);
     const vertical = Math.tan(this.camera.fov * Math.PI / 360) * 0.79;
@@ -369,6 +450,12 @@ export class OfficeScene {
     this.invalidate();
   };
 
+  setPlan(plan: boolean) {
+    if (this.plan === plan) return;
+    this.plan = plan;
+    this.reset();
+  }
+
   private cameraMoved = () => { this.atHome = false; };
 
   setPaused(paused: boolean) {
@@ -392,7 +479,7 @@ export class OfficeScene {
     this.themeKey = key;
     this.palette = officePalette(this.host);
     this.geometryKey = '';
-    this.update(this.buildings, this.selection);
+    this.update(this.buildings, this.selection, this.route);
   };
 
   private resizeToHost = () => {
@@ -503,8 +590,13 @@ export class OfficeScene {
     this.reduced.removeEventListener('change', this.motionChanged);
     document.removeEventListener('visibilitychange', this.visibility);
     this.controls.dispose();
+    this.clearRoute();
     this.blocks.dispose();
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onUnavailable);
+    this.renderer.domElement.removeEventListener('pointerdown', this.beginPick);
+    this.renderer.domElement.removeEventListener('pointermove', this.movePick);
+    this.renderer.domElement.removeEventListener('pointerup', this.pick);
+    this.renderer.domElement.removeEventListener('pointercancel', this.cancelPick);
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     this.renderer.domElement.remove();

@@ -70,6 +70,17 @@ buildings, floors and desks beyond the ones displayed at first.
 The campus has cutaway buildings around a sorting pavilion and gardens. A building's roofline and
 materials help tell it apart from the others. Zoom into a floor to see its desk and room details.
 
+Use **Places** to search across the campus. Press Enter to visit the first result, or use
+**Needs you** to find agents waiting for you. Click a floor or desk in the scene to inspect
+it. The location bar returns to the floor, building, or campus. **Top view** looks straight
+down. An agent's desk shows its workspace, branch, model and current assignments when
+available. **Open project board** opens the shared board for the selected floor.
+
+**Traffic** shows recent messages. Filter to the current location, visit either endpoint,
+or select **Show route** to trace a direct message in the scene. The trace is an inspection
+of an existing message. It does not send anything. Close the route to return to the
+previous location.
+
 Motion can be paused and follows the system's reduced-motion preference. The directory, boards
 and recent messages also work with WebGL 2 unavailable.
 

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BoardView } from '../components/BoardView';
 import { Icon } from '../components/Icon';
 import { StateBadge } from '../components/StateBadge';
 import { t } from '../i18n';
@@ -6,6 +7,9 @@ import type { PanelState } from '../layout/panels';
 import { visible } from '../net/hidden';
 import { officeActivity, officePlan, taskColumns, type OfficeSelection } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, officeKey } from './scene';
+import { officePlaces } from './directory';
+import { PlaceSearch } from './PlaceSearch';
+import { Traffic } from './Traffic';
 import './office.css';
 
 type OfficeState = Pick<PanelState, 'fleet' | 'machines' | 'approvals' | 'boards' | 'messages' | 'link' | 'locations'>;
@@ -14,7 +18,14 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
   const { fleet, machines, approvals, boards, messages, link, locations } = state;
   const buildings = useMemo(() => officePlan(machines, fleet, boards, approvals, locations), [machines, fleet, boards, approvals, locations]);
   const activity = useMemo(() => officeActivity(buildings, messages, boards), [buildings, messages, boards]);
+  const places = useMemo(() => officePlaces(buildings), [buildings]);
+  const agents = useMemo(() => new Map(places.flatMap((place) => place.location.agent ? [[place.location.agent, place] as const] : [])), [places]);
+  const routes = useMemo(() => new Map(activity.filter((item) => item.kind !== 'task').map((item) => [item.key, item])), [activity]);
+  const [pane, setPane] = useState<'places' | 'traffic'>('places');
+  const [routeKey, setRouteKey] = useState<string>();
+  const [openedBoard, setOpenedBoard] = useState<{ id: string; trigger: HTMLElement }>();
   const [picked, setPicked] = useState<OfficeSelection>();
+  const [plan, setPlan] = useState(false);
   const [paused, setPaused] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -25,13 +36,31 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
   const previous = useRef(new Set<string>());
   const booted = useRef(false);
 
+  const visit = useCallback((location?: OfficeSelection) => {
+    setPicked(location);
+    setRouteKey(undefined);
+    setPane('places');
+  }, []);
+  const route = routeKey ? routes.get(routeKey) : undefined;
+  const board = boards.find((entry) => entry.projectId === openedBoard?.id);
   const building = buildings.find((entry) => entry.id === picked?.machine);
   const floor = building?.floors.find((entry) => entry.id === picked?.floor);
   const agent = floor?.agents.find((entry) => entry.id === picked?.agent);
   const selection = building ? { machine: building.id, floor: floor?.id, agent: agent?.id } : undefined;
+  const routeMachine = route?.fromMachine;
+  const sceneSelection = route ? (routeMachine && routeMachine === route.toMachine ? { machine: routeMachine } : undefined) : selection;
+  const endpoints = [...new Set([route?.from, route?.to])].flatMap((id) => {
+    const place = id ? agents.get(id) : undefined;
+    return place ? [place] : [];
+  });
+  const taskBoard = floor?.projectId ? boards.find((entry) => entry.projectId === floor.projectId) : undefined;
+  const tile = fleet.find((entry) => entry.id === agent?.id);
+  const assigned = agent ? floor?.tasks.filter((task) => task.ownerId === agent.id && task.status !== 'done') ?? [] : [];
   const hasBuildings = buildings.length > 0;
   const recent = (agent ? messages.filter((message) => message.fromId === agent.id || message.toId === agent.id) : messages).slice(0, 3);
   const spoken = agent && recent.find((message) => message.fromId === agent.id && !message.via)?.body.split('\n')[0];
+
+  useEffect(() => { if (routeKey && !route) setRouteKey(undefined); }, [routeKey, route]);
 
   useEffect(() => {
     const changed = () => setFullscreen(document.fullscreenElement === shell.current);
@@ -43,7 +72,7 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
     if (!host.current || !labels.current || unavailable) return;
     let scene: OfficeScene;
     try {
-      scene = new OfficeScene(host.current, labels.current, () => setUnavailable(true));
+      scene = new OfficeScene(host.current, labels.current, () => setUnavailable(true), visit);
     } catch {
       setUnavailable(true);
       return;
@@ -53,13 +82,14 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
       scene.dispose();
       engine.current = null;
     };
-  }, [hasBuildings, unavailable]);
+  }, [hasBuildings, unavailable, visit]);
 
   useEffect(() => {
     const scene = engine.current;
     if (!scene) return;
+    scene.setPlan(plan);
     scene.setPaused(paused || link !== 'live');
-    scene.update(buildings, selection);
+    scene.update(buildings, sceneSelection, route);
     const keys = new Set(activity.map((event) => event.key));
     if (booted.current && !paused && link === 'live') {
       scene.animate(activity.filter((event) => !previous.current.has(event.key)));
@@ -75,9 +105,17 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
     : building && !floor && building.floors.length > FLOOR_LIMIT ? 'office-more-floors'
       : floor && floor.agents.length > DESK_LIMIT ? 'office-more-agents' : undefined;
 
-  const selectMachine = (id: string) => setPicked(id ? { machine: id } : undefined);
-  const selectFloor = (id: string) => building && setPicked({ machine: building.id, floor: id || undefined });
-  const selectAgent = (id: string) => building && floor && setPicked({ machine: building.id, floor: floor.id, agent: id });
+  const selectMachine = (id: string) => visit(id ? { machine: id } : undefined);
+  const selectFloor = (id: string) => building && visit({ machine: building.id, floor: id || undefined });
+  const selectAgent = (id: string) => building && floor && visit({ machine: building.id, floor: floor.id, agent: id });
+  const openBoard = async (trigger: HTMLElement) => {
+    if (!taskBoard) return;
+    if (shell.current === document.fullscreenElement) {
+      // The shared board's dialog is a portal, so it needs the regular document to be visible.
+      try { await document.exitFullscreen(); } catch { return; }
+    }
+    setOpenedBoard({ id: taskBoard.projectId, trigger });
+  };
 
   return (
     <div className="office-shell" ref={shell}>
@@ -85,7 +123,14 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
         <div className="office-stage">
           <div className="office-viewport" ref={host} data-scene-label={t('office-scene')}>
             <div className="office-labels" ref={labels}>
-              {!unavailable && !building && <>
+              {!unavailable && route && endpoints.map((place) => (
+                <button key={place.location.agent} type="button" className="office-tag office-route-tag" hidden
+                  data-point={officeKey(place.location.machine, place.location.floor!, place.location.agent!)}
+                  onClick={() => visit(place.location)}>
+                  <Icon name="chat" /><span>{visible(place.name)}<small>{t(place.location.agent === route.from ? 'office-route-sender' : 'office-route-recipient')}</small></span>
+                </button>
+              ))}
+              {!unavailable && !route && !building && <>
                 <span className="office-tag office-hub" data-point="hub" hidden>{t('map-hub')}</span>
                 {buildings.slice(0, CAMPUS_LIMIT).map((entry) => (
                   <button key={entry.id} type="button" className="office-tag" data-point={officeKey(entry.id)} hidden onClick={() => selectMachine(entry.id)}>
@@ -94,12 +139,12 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
                   </button>
                 ))}
               </>}
-              {!unavailable && building && !floor && building.floors.slice(0, FLOOR_LIMIT).map((entry) => (
+              {!unavailable && !route && building && !floor && building.floors.slice(0, FLOOR_LIMIT).map((entry) => (
                 <button key={entry.id} type="button" className="office-tag" data-point={officeKey(building.id, entry.id)} hidden onClick={() => selectFloor(entry.id)}>
                   <Icon name="folder" />{visible(entry.name || t('office-workspace'))}
                 </button>
               ))}
-              {!unavailable && building && floor && (agent ? [agent] : floor.agents.slice(0, DESK_LIMIT)).map((entry) => (
+              {!unavailable && !route && building && floor && (agent ? [agent] : floor.agents.slice(0, DESK_LIMIT)).map((entry) => (
                 <button key={entry.id} type="button" className="office-tag office-agent-tag" data-state={building.online ? entry.state : 'unknown'}
                   data-point={officeKey(building.id, floor.id, entry.id)} hidden
                   onClick={() => agent ? onOpen(entry.id) : selectAgent(entry.id)}>
@@ -107,7 +152,7 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
                   <span>{visible(entry.name)}{agent && <small>{t(`state-${building.online ? entry.state : 'unknown'}`)}</small>}</span>
                 </button>
               ))}
-              {!unavailable && building && floor && agent && spoken && <span className="office-speech-anchor" data-point={officeKey(building.id, floor.id, agent.id)} hidden aria-hidden="true">
+              {!unavailable && !route && building && floor && agent && spoken && <span className="office-speech-anchor" data-point={officeKey(building.id, floor.id, agent.id)} hidden aria-hidden="true">
                 <span className="office-speech">{visible(spoken).slice(0, 72)}</span>
               </span>}
             </div>
@@ -118,10 +163,28 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
             <h2>{t('office-title')}</h2>
             <p>{t('office-count', { count: buildings.length, agents: total })}</p>
           </div>
+          {!unavailable && (building || route) && <nav className="office-breadcrumb" aria-label={t('office-breadcrumb')}>
+            {route ? <>
+              <span><Icon name="branch" />{t('office-route-caption')}</span>
+              <button type="button" className="kit-btn kit-btn--sm" onClick={() => setRouteKey(undefined)}>{t('office-close-route')}</button>
+            </> : building && <>
+              <button type="button" className="kit-btn kit-btn--sm" onClick={() => visit()}>{t('office-campus')}</button>
+              <button type="button" className="kit-btn kit-btn--sm" aria-current={!floor ? 'location' : undefined} onClick={() => selectMachine(building.id)}>
+                {visible(building.name)}
+              </button>
+              {floor && <button type="button" className="kit-btn kit-btn--sm" aria-current={!agent ? 'location' : undefined} onClick={() => selectFloor(floor.id)}>
+                {visible(floor.name || t('office-workspace'))}
+              </button>}
+              {agent && <span aria-current="location">{visible(agent.name)}</span>}
+            </>}
+          </nav>}
           {!unavailable && <div className="office-hud">
             <p>{t(hint ?? 'office-controls')}</p>
             <div className="office-actions">
               <button type="button" className="kit-btn kit-btn--sm office-button" onClick={() => engine.current?.reset()}>{t('office-reset')}</button>
+              <button type="button" className="kit-btn kit-btn--sm office-button" aria-pressed={plan} onClick={() => setPlan(!plan)}>
+                {t(plan ? 'office-camera-perspective' : 'office-camera-plan')}
+              </button>
               {document.fullscreenEnabled && <button type="button" className="kit-btn kit-btn--sm office-button" aria-pressed={fullscreen} onClick={() => {
                 const change = fullscreen ? document.exitFullscreen() : shell.current?.requestFullscreen();
                 void change?.catch(() => undefined);
@@ -132,86 +195,106 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
         </div>
 
         <aside className="office-inspector" aria-label={t('office-directory')}>
-          <div className="office-nav">
-            <label>
-              <span>{t('office-machine')}</span>
-              <select aria-label={t('office-machine')} value={building?.id ?? ''} onChange={(event) => selectMachine(event.target.value)}>
-                <option value="">{t('office-campus')}</option>
-                {buildings.map((item) => <option key={item.id} value={item.id}>{visible(item.name)}</option>)}
-              </select>
-            </label>
-            {building && building.floors.length > 0 && <label>
-              <span>{t('office-floor')}</span>
-              <select aria-label={t('office-floor')} value={floor?.id ?? ''} onChange={(event) => selectFloor(event.target.value)}>
-                <option value="">{t('office-all-floors')}</option>
-                {building.floors.map((item) => <option key={item.id} value={item.id}>{visible(item.name || t('office-workspace'))}</option>)}
-              </select>
-            </label>}
+          <div className="office-mode" role="group" aria-label={t('office-navigation')}>
+            <button type="button" className="kit-btn kit-btn--sm" aria-pressed={pane === 'places'} onClick={() => {
+              setPane('places');
+              setRouteKey(undefined);
+            }}><Icon name="folder" />{t('office-places')}</button>
+            <button type="button" className="kit-btn kit-btn--sm" aria-pressed={pane === 'traffic'} onClick={() => setPane('traffic')}>
+              <Icon name="chat" />{t('office-activity')}{messages.length > 0 && <span className="office-numeric">{messages.length}</span>}
+            </button>
           </div>
-
-          <section className="office-section">
-            <h3>{agent ? visible(agent.name) : floor ? visible(floor.name || t('office-workspace')) : building ? visible(building.name) : t('office-directory')}</h3>
-            {!building ? (
-              <ul className="office-list">
-                {buildings.map((item) => <li key={item.id}>
-                  <button className="office-row" type="button" onClick={() => selectMachine(item.id)}>
-                    <Icon name="machine" />
-                    <span>{visible(item.name)}<small>{t('office-floors', { count: item.floors.length })}</small></span>
-                    <span className="office-dot" data-online={item.online} title={t(item.online ? 'machine-online' : 'machine-offline')} />
-                  </button>
-                </li>)}
-              </ul>
-            ) : !floor ? <>
-              <a className="office-link" href={`#/machines/${encodeURIComponent(building.id)}`}>{t('office-open-machine')}</a>
-              {building.floors.length === 0 && <p className="office-muted">{t('office-empty-building')}</p>}
-              <ul className="office-list">
-                {building.floors.map((item) => <li key={item.id}>
-                  <button className="office-row" type="button" onClick={() => selectFloor(item.id)}>
-                    <Icon name="folder" /><span>{visible(item.name || t('office-workspace'))}</span><span className="office-numeric" aria-label={t('office-agents', { count: item.agents.length })}>{item.agents.length}</span>
-                  </button>
-                </li>)}
-              </ul>
-            </> : <>
-              {agent && <>
-                <div className="office-agent-meta"><StateBadge state={building.online ? agent.state : 'unknown'} />
-                  <button type="button" className="kit-btn kit-btn--sm office-button" onClick={() => onOpen(agent.id)}>{t('office-open-agent')}</button></div>
-                <button type="button" className="office-link" onClick={() => selectFloor(floor.id)}>{t('office-back-floor', { name: visible(floor.name || t('office-workspace')) })}</button>
-              </>}
-              {floor.agents.length === 0 && <p className="office-muted">{t('office-empty-floor')}</p>}
-              <ul className="office-list">
-                {floor.agents.map((entry) => <li key={entry.id}>
-                  <button className="office-row" type="button" aria-pressed={entry.id === agent?.id} onClick={() => selectAgent(entry.id)}>
-                    <span className="office-dot" data-state={building.online ? entry.state : 'unknown'} />
-                    <span>{visible(entry.name)}</span>
-                    <StateBadge state={building.online ? entry.state : 'unknown'} />
-                  </button>
-                </li>)}
-              </ul>
-            </>}
-          </section>
-
-          {floor && <section className="office-section">
-            <h3>{t('office-board')}</h3>
-            <div className="office-board">
-              {taskColumns.map((status) => {
-                const tasks = floor.tasks.filter((task) => task.status === status);
-                return <div key={status} className="office-column" data-status={status}>
-                  <h4>{t(`office-task-${status}`)} <span className="office-numeric">{tasks.length}</span></h4>
-                  {tasks.slice(0, 4).map((task) => <p key={task.id} title={visible(task.title)}>{visible(task.title)}</p>)}
-                </div>;
-              })}
+          {pane === 'traffic' ? <Traffic messages={messages} agents={agents} routes={unavailable ? new Map() : routes}
+            selection={selection} route={route} onVisit={visit} onRoute={(next) => setRouteKey(next?.key)} /> :
+          <PlaceSearch places={places} onVisit={visit}>
+            <div className="office-nav">
+              <label>
+                <span>{t('office-machine')}</span>
+                <select aria-label={t('office-machine')} value={building?.id ?? ''} onChange={(event) => selectMachine(event.target.value)}>
+                  <option value="">{t('office-campus')}</option>
+                  {buildings.map((item) => <option key={item.id} value={item.id}>{visible(item.name)}</option>)}
+                </select>
+              </label>
+              {building && building.floors.length > 0 && <label>
+                <span>{t('office-floor')}</span>
+                <select aria-label={t('office-floor')} value={floor?.id ?? ''} onChange={(event) => selectFloor(event.target.value)}>
+                  <option value="">{t('office-all-floors')}</option>
+                  {building.floors.map((item) => <option key={item.id} value={item.id}>{visible(item.name || t('office-workspace'))}</option>)}
+                </select>
+              </label>}
             </div>
-          </section>}
-          {recent.length > 0 && <section className="office-section">
-            <h3>{t('office-recent')}</h3>
-            <ul className="office-list">
-              {recent.map((message, index) => <li className="office-message" key={`${message.atMs}:${index}`}>
-                <strong>{t('office-message-route', { from: visible(message.from), to: visible(message.to) })}</strong>
-                {message.via && <small className="office-muted block">{t('message-via', { machine: visible(message.via) })}</small>}
-                <p>{visible(message.body).slice(0, 160)}</p>
-              </li>)}
-            </ul>
-          </section>}
+
+            <section className="office-section">
+              <h3>{agent ? visible(agent.name) : floor ? visible(floor.name || t('office-workspace')) : building ? visible(building.name) : t('office-directory')}</h3>
+              {!building ? (
+                <ul className="office-list">
+                  {buildings.map((item) => <li key={item.id}>
+                    <button className="office-row" type="button" onClick={() => selectMachine(item.id)}>
+                      <Icon name="machine" />
+                      <span>{visible(item.name)}<small>{t('office-floors', { count: item.floors.length })}</small></span>
+                      <span className="office-dot" data-online={item.online} title={t(item.online ? 'machine-online' : 'machine-offline')} />
+                    </button>
+                  </li>)}
+                </ul>
+              ) : !floor ? <>
+                <a className="office-link" href={`#/machines/${encodeURIComponent(building.id)}`}>{t('office-open-machine')}</a>
+                {building.floors.length === 0 && <p className="office-muted">{t('office-empty-building')}</p>}
+                <ul className="office-list">
+                  {building.floors.map((item) => <li key={item.id}>
+                    <button className="office-row" type="button" onClick={() => selectFloor(item.id)}>
+                      <Icon name="folder" /><span>{visible(item.name || t('office-workspace'))}</span><span className="office-numeric" aria-label={t('office-agents', { count: item.agents.length })}>{item.agents.length}</span>
+                    </button>
+                  </li>)}
+                </ul>
+              </> : <>
+                {agent && <>
+                  <div className="office-agent-meta"><StateBadge state={building.online ? agent.state : 'unknown'} />
+                    <button type="button" className="kit-btn kit-btn--sm office-button" onClick={() => onOpen(agent.id)}>{t('office-open-agent')}</button></div>
+                  <button type="button" className="office-link" onClick={() => selectFloor(floor.id)}>{t('office-back-floor', { name: visible(floor.name || t('office-workspace')) })}</button>
+                  {tile && <dl className="office-agent-details">
+                    {tile.workspace && <div><dt>{t('office-agent-workspace')}</dt><dd dir="auto">{visible(tile.workspace)}</dd></div>}
+                    {tile.branch && <div><dt>{t('office-agent-branch')}</dt><dd dir="auto">{visible(tile.branch)}</dd></div>}
+                    {tile.model && <div><dt>{t('office-agent-model')}</dt><dd dir="auto">{visible(tile.model)}</dd></div>}
+                    {tile.parentName && <div><dt>{t('office-agent-parent')}</dt><dd dir="auto">{visible(tile.parentName)}</dd></div>}
+                  </dl>}
+                  {assigned.length > 0 && <div className="office-assigned">
+                    <h4>{t('office-agent-tasks')}</h4>
+                    <ul>{assigned.map((task) => <li key={task.id} dir="auto">{visible(task.title || t('board-task-untitled'))}</li>)}</ul>
+                  </div>}
+                </>}
+                {floor.agents.length === 0 && <p className="office-muted">{t('office-empty-floor')}</p>}
+                <ul className="office-list">
+                  {floor.agents.map((entry) => <li key={entry.id}>
+                    <button className="office-row" type="button" aria-pressed={entry.id === agent?.id} onClick={() => selectAgent(entry.id)}>
+                      <span className="office-dot" data-state={building.online ? entry.state : 'unknown'} />
+                      <span>{visible(entry.name)}</span>
+                      <StateBadge state={building.online ? entry.state : 'unknown'} />
+                    </button>
+                  </li>)}
+                </ul>
+              </>}
+            </section>
+
+            {floor && <section className="office-section">
+              <div className="office-section-heading">
+                <h3>{t('office-board')}</h3>
+                {taskBoard && <button type="button" className="kit-btn kit-btn--sm" onClick={(event) => void openBoard(event.currentTarget)}>
+                  {t('office-open-board')}
+                </button>}
+              </div>
+              {!floor.tasks.length && <p className="office-muted">{t('office-tasks-empty')}</p>}
+              {floor.tasks.length > 0 && <div className="office-board">
+                {taskColumns.map((status) => {
+                  const tasks = floor.tasks.filter((task) => task.status === status);
+                  return <div key={status} className="office-column" data-status={status}>
+                    <h4>{t(`office-task-${status}`)} <span className="office-numeric">{tasks.length}</span></h4>
+                    {tasks.slice(0, 4).map((task) => <p key={task.id} title={visible(task.title)}>{visible(task.title)}</p>)}
+                  </div>;
+                })}
+              </div>}
+            </section>}
+          </PlaceSearch>}
+          {board && <BoardView key={board.projectId} board={board} onClose={() => setOpenedBoard(undefined)} returnFocus={openedBoard?.trigger} />}
         </aside>
       </div>
     </div>

@@ -1,0 +1,70 @@
+import { useState, type ReactNode } from 'react';
+import { Icon } from '../components/Icon';
+import { StateBadge } from '../components/StateBadge';
+import { t } from '../i18n';
+import { visible } from '../net/hidden';
+import { findPlaces, type OfficePlace } from './directory';
+import type { OfficeSelection } from './model';
+
+const PAGE = 16;
+
+export function PlaceSearch({ places, onVisit, children }: {
+  places: readonly OfficePlace[];
+  onVisit: (location: OfficeSelection) => void;
+  children: ReactNode;
+}) {
+  const [query, setQuery] = useState('');
+  const [waiting, setWaiting] = useState(false);
+  const [limit, setLimit] = useState(PAGE);
+  const count = places.filter((place) => place.state === 'needs-you').length;
+  const filtering = waiting || !!query.trim();
+  const matches = filtering ? findPlaces(places, query, waiting) : [];
+  const visit = (location: OfficeSelection) => {
+    setQuery('');
+    setWaiting(false);
+    setLimit(PAGE);
+    onVisit(location);
+  };
+
+  return <>
+    <div className="office-nav">
+      <form className="office-search" onSubmit={(event) => {
+        event.preventDefault();
+        const first = matches[0];
+        if (first) visit(first.location);
+      }}>
+        <Icon name="search" />
+        <input type="search" maxLength={128} aria-label={t('office-search')} placeholder={t('office-search')} value={query} onChange={(event) => {
+          setQuery(event.target.value);
+          setLimit(PAGE);
+        }} />
+      </form>
+      <button type="button" className="kit-btn kit-btn--sm office-filter" aria-pressed={waiting} onClick={() => {
+        setWaiting(!waiting);
+        setLimit(PAGE);
+      }}>{t('office-waiting', { count })}</button>
+    </div>
+    {!filtering ? children : <section className="office-section">
+      {!matches.length && <p className="office-muted" role="status">{t('office-search-empty')}</p>}
+      <ul className="office-list">
+        {matches.slice(0, limit).map((place) => {
+          const label = place.kind === 'machine' ? t('office-machine')
+            : place.kind === 'floor' ? t('office-floor') : t('office-agent');
+          const context = [label, place.kind !== 'machine' && place.machine, place.kind === 'agent' && place.floor]
+            .filter(Boolean).join(' · ');
+          return <li key={JSON.stringify(place.location)}>
+            <button type="button" className="office-row" onClick={() => visit(place.location)}>
+              {place.state ? <span className="office-dot" data-state={place.state} /> : <Icon name={place.kind === 'machine' ? 'machine' : 'folder'} />}
+              <span>{visible(place.name || t('office-workspace'))}<small>{visible(context)}</small></span>
+              {place.state && <StateBadge state={place.state} />}
+            </button>
+          </li>;
+        })}
+      </ul>
+      {matches.length > limit && <div className="office-search-more">
+        <p className="office-muted">{t('office-result-count', { count: limit, total: matches.length })}</p>
+        <button type="button" className="kit-btn kit-btn--sm" onClick={() => setLimit(limit + PAGE)}>{t('office-show-more')}</button>
+      </div>}
+    </section>}
+  </>;
+}

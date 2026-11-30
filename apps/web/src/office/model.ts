@@ -86,6 +86,10 @@ export function officePlan(
   return buildings.sort(byName);
 }
 
+export function officeMessageKey(message: MessageModel) {
+  return JSON.stringify(['message', message.atMs, message.fromId, message.toId, message.body]);
+}
+
 export function officeActivity(buildings: readonly OfficeBuilding[], messages: readonly MessageModel[], boards: readonly BoardModel[]): OfficeActivity[] {
   const agents = new Map<string, { machine: string; project?: string }>();
   const local = new Map<string, string | undefined>();
@@ -107,7 +111,7 @@ export function officeActivity(buildings: readonly OfficeBuilding[], messages: r
     const target = to ? agents.get(to) : undefined;
     // The receiver's copy alone cannot establish that the sender launched a delivery.
     if (!message.via && from && to && source && target) {
-      out.push({ key: JSON.stringify(['message', message.atMs, from, to, message.body]), from, to,
+      out.push({ key: officeMessageKey(message), from, to,
         fromMachine: source.machine, toMachine: target.machine,
         kind: source.machine === target.machine ? 'message' : 'capsule' });
     }
