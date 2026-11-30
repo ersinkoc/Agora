@@ -38,7 +38,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Machine figures, the rest** (ADR-0136): ADR-0064's clean-up buttons in the window. On a Mac, `/` and `/System/Volumes/Data` share one APFS container and report the same free space, so one disk
   running low shows twice; decide whether the card or Needs you folds them.
 - **Shared MCP servers at a URL whose headers need a secret** (ADR-0122 Amendment A point 4): still refused (`secret_needs_launcher`);
-  the launcher could become a small stdio-to-HTTP bridge that adds the headers. Also a `share.launch` audit row on the node.
+  the launcher could become a small stdio-to-HTTP bridge that adds the headers.
 - **Shared items of a take-up without a ledger entry, residual:** its restart prunes by name (no hashes are known), so a name whose
   newer version is already in use, even as another kind, keeps the old version until the agent is launched again.
 - **Shared server launcher, residuals** (review of 36ded6a8): a launcher killed outright takes its server with it on Linux
@@ -123,9 +123,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - The hub relay carries `Origin` unchanged and rewrites `Host` to `localhost:<port>` (the maintainer, ADR-0088 Amendment A point 8).
   A TLS-terminating reverse proxy on the loopback in front of a hub is not recognised by the node's probe (it shows its own
-  certificate); the per-port deny list below would cover it.
-- The owner's policy naming ports below 1024 that may be forwarded, and a per-port deny list (decision 3 says "unless the owner names
-  them in policy"; today every port below 1024 is refused and nothing else can be denied by policy).
+  certificate); its owner can deny that port (`preview.denied_ports`), but nothing refuses it by itself.
 - If members ever get preview commands (today `command_allowed` refuses every `Preview*` command to a member), the node's
   `PreviewList` and `PreviewClose { all }` must filter by the signing device: their answers name every forward (review of 7f16c518).
 - A local client that reads its control connection slowly still holds that connection's other streams while a preview send waits; the

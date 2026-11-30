@@ -50,6 +50,7 @@ describe('previews', () => {
     expect(r).toEqual({ ok: false, code: 'preview.unavailable', reason: 'no_origin' });
     expect(previewErrorKey('preview.unavailable', 'no_origin')).toBe('preview-error-no-origin');
     expect(previewErrorKey('preview.port_refused', 'not_loopback')).toBe('preview-error-not-listening');
+    expect(previewErrorKey('preview.port_refused', 'denied')).toBe('preview-error-denied');
     expect(previewErrorKey('something.new')).toBe('preview-error-other');
   });
 });

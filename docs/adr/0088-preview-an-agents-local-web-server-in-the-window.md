@@ -133,7 +133,8 @@ the head parser (bounded, rejects malformed heads, never reads bodies).
    2 and 3 add it); node and hub refuse the commands with `protocol.capability_missing`.
 2. Node forwarder and policy checks: done. The forward table (`crates/agora-node/src/preview.rs`, tests in
    `crates/agora-node/tests/preview.rs`): open, close and list on the control socket and, signed under `preview-action-v1`, through the
-   hub; the port rules (1024 and up, never the node's own ports, the port must answer on `127.0.0.1` or `::1`), at most 8, expiry
+   hub; the port rules (1024 and up unless the owner's `preview.privileged_ports` names one below, never one the owner's
+   `preview.denied_ports` names, never the node's own ports, the port must answer on `127.0.0.1` or `::1`), at most 8, expiry
    (default 8 hours, at most 24), `PreviewChanged` on every open and end, every forward ended when the node stops. A port that shows a
    known hub's certificate, or a desktop app's recorded tunnel port, is refused too (review of 96786517). The relay is done on the
    control socket (`crates/agora-node/src/preview_relay.rs`): frames 20..22 under credit, chunk, rate and total budgets, at most 32

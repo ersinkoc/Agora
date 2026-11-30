@@ -943,6 +943,7 @@ preview-other-device = başka bir cihazdan açıldı
 preview-error-no-origin = Bu pencere hub'a bir vekil sunucu ya da başka bir port üzerinden ulaştı; bu yüzden önizlemenin kendi portuna ulaşamıyor. Hub'ı kendi adresi ve portuyla açın.
 preview-error-node-port = O port makinenin kendisine ait (hub'ın ya da Agora'nın); asla önizlenmez.
 preview-error-privileged = 1024'ün altındaki portlar yalnızca makinenin sahibi izin verirse önizlenir.
+preview-error-denied = Makinenin sahibi o portun önizlenmesine izin vermiyor.
 preview-error-not-listening = Makinede o portu dinleyen bir şey yok.
 preview-error-port = O port önizlenemez.
 preview-error-unknown = O önizleme sona erdi.

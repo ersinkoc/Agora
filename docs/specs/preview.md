@@ -32,8 +32,14 @@ The probe starts the handshake, takes the certificate and closes; it trusts noth
 hub on this machine trusts a peer on its loopback more than a remote one (proxy headers, ADR-0067's local exemptions), so a forward to
 it would hand the window that trust; that is why those ports are refused even for the owner.
 
-- Port 1..65535 on the node's loopback only: `127.0.0.1` or `::1`, tried in the order `localhost` resolves on that machine (development servers such as Vite and Node on Windows often listen only on `[::1]`); below 1024 only when the owner's policy names it; never one of the node's own ports (control,
-  hub link, holder, any port it knows it owns): `preview.port_refused` with `reason` `invalid`, `privileged`, `node_port` or `not_loopback` (the port answers on neither `127.0.0.1` nor `::1`).
+- Port 1..65535 on the node's loopback only: `127.0.0.1` or `::1`, tried in the order `localhost` resolves on that machine (development servers such as Vite and Node on Windows often listen only on `[::1]`); below 1024 only when the owner's policy names it (`preview.privileged_ports = 80, 443` in `<data>/policy`); never a port the owner's
+  policy denies (`preview.denied_ports = 5432, 9000-9100`, ports and ranges, whoever asks); never one of the node's own ports (control,
+  hub link, holder, any port it knows it owns): `preview.port_refused` with `reason` `invalid`, `privileged`, `node_port`, `denied` or `not_loopback` (the port answers on neither `127.0.0.1` nor `::1`).
+  The two policy lines are read when the node starts; entries may be quoted. An entry the node does not understand is a line not
+  understood (`agora doctor`; like any such line it also forbids launch options that skip permissions): in `preview.privileged_ports`
+  (a port of 1024 or more, a word) it adds nothing, and in `preview.denied_ports` (a range that runs downwards, ports without commas,
+  a word) it denies every port, as does a policy file the node cannot read: a typo never leaves open a port the owner meant to deny.
+  A denied port is refused before the node contacts it at all. The hub cannot set either.
 - At most 8 open forwards per node (`preview.limit`). Expiry default 28800 s, cap 86400 s. A forward ends at expiry, when closed, or
   when the node restarts; it is never restored (`preview.expired`, `preview.unknown`).
 - Through the hub, `PreviewClose` and `PreviewList` need no signature, whoever opened the forward: closing only removes access, and the

@@ -1786,6 +1786,9 @@ pub struct Policy {
     /// ADR-0064: the workspace clean-up (`workspaces.clean = auto | off`, `workspaces.grace_hours`, `workspaces.max_gb`,
     /// `workspaces.min_free_gb`, `workspaces.build_output`).
     pub workspaces: crate::workspaces::Settings,
+    /// ADR-0088 decision 3: the preview ports below 1024 the owner allows and the ones never forwarded (`preview.privileged_ports`,
+    /// `preview.denied_ports`).
+    pub preview_ports: crate::preview::PortPolicy,
 }
 
 /// ADR-0060: `resume = ask | auto`. `ask` (the default, and any other value) offers Resume in the window and does nothing by itself;
@@ -1853,6 +1856,7 @@ impl Default for Policy {
             self_report: true,
             history: crate::transcript::Limits::default(),
             workspaces: crate::workspaces::Settings::default(),
+            preview_ports: crate::preview::PortPolicy::default(),
         }
     }
 }
@@ -1931,6 +1935,8 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
             // ...and may switch the registry's kinds off (#1133), and the agents' own state reports (ADR-0118).
             p.registry.off = true;
             p.self_report = false;
+            // ...and may deny preview ports (ADR-0088 decision 3).
+            p.preview_ports.deny_all = true;
             return p;
         }
     };
@@ -2006,6 +2012,13 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
                     );
                 }
                 "files.show_secret" => p.show_secret = v.trim() == "true",
+                // ADR-0088 decision 3: an entry not understood adds nothing (a typo never opens a privileged port) and is a line not
+                // understood.
+                "preview.privileged_ports" | "preview.denied_ports" => {
+                    if !p.preview_ports.take(k.trim(), unquote(v)) {
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                }
                 // ADR-0064: a value it does not understand keeps the default (and `workspaces.clean` off) and is a line not understood.
                 key if key.starts_with("workspaces.") => {
                     if p.workspaces.take(key, v) != Some(true) {
@@ -2750,6 +2763,7 @@ impl Node {
                 .map(crate::preview::default_sources)
                 .unwrap_or_default(),
         ));
+        previews.set_port_policy(policy.preview_ports.clone());
         let mut ctx = ControlContext::new(
             Arc::clone(&supervisor),
             projects,
@@ -5321,6 +5335,53 @@ chat.history_days = 365
         let p = read_policy(&file);
         assert_eq!(p.history.days, crate::transcript::DEFAULT_DAYS);
         assert_eq!(p.problems.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0088 decision 3: the owner names privileged preview ports and ports never forwarded; an entry not understood adds nothing
+    /// and is a line not understood.
+    #[test]
+    fn read_policy_reads_the_preview_ports() {
+        let dir =
+            std::env::temp_dir().join(format!("agora-test-preview-policy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("policy");
+        assert_eq!(read_policy(&file).preview_ports, Default::default());
+        std::fs::write(
+            &file,
+            "preview.privileged_ports = 80, 443\npreview.denied_ports = \"5432, 9000-9100\"\n",
+        )
+        .unwrap();
+        let p = read_policy(&file);
+        assert_eq!(
+            p.preview_ports
+                .privileged
+                .iter()
+                .copied()
+                .collect::<Vec<_>>(),
+            [80, 443]
+        );
+        assert_eq!(p.preview_ports.denied, [(5432, 5432), (9000, 9100)]);
+        assert!(p.problems.is_empty(), "{:?}", p.problems);
+        // 8080 is not privileged, 0 is no port, a range must run upwards, and words are no ports: each adds nothing.
+        std::fs::write(
+            &file,
+            "preview.privileged_ports = 8080, 0, http, '443'\npreview.denied_ports = 9100-9000, 70000, 22\n",
+        )
+        .unwrap();
+        let p = read_policy(&file);
+        // What is not understood adds nothing to the privileged ports (the rest still count) and denies every port.
+        assert_eq!(
+            p.preview_ports
+                .privileged
+                .iter()
+                .copied()
+                .collect::<Vec<_>>(),
+            [443]
+        );
+        assert_eq!(p.preview_ports.denied, [(22, 22)]);
+        assert!(p.preview_ports.deny_all);
+        assert_eq!(p.problems.len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

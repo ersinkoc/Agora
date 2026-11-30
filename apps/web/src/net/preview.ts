@@ -87,7 +87,7 @@ export async function askEntry(token: string, node: string, forward: string, fet
 /** The locale key of an entry's or an open's refusal. */
 export function previewErrorKey(code: string, reason = ''): string {
   if (code === 'preview.unavailable' && reason === 'no_origin') return 'preview-error-no-origin';
-  if (code === 'preview.port_refused') return reason === 'node_port' ? 'preview-error-node-port' : reason === 'privileged' ? 'preview-error-privileged' : reason === 'not_loopback' ? 'preview-error-not-listening' : 'preview-error-port';
+  if (code === 'preview.port_refused') return reason === 'node_port' ? 'preview-error-node-port' : reason === 'privileged' ? 'preview-error-privileged' : reason === 'denied' ? 'preview-error-denied' : reason === 'not_loopback' ? 'preview-error-not-listening' : 'preview-error-port';
   const known: Record<string, string> = {
     'preview.unknown': 'preview-error-unknown', 'preview.expired': 'preview-error-unknown', 'preview.limit': 'preview-error-limit',
     'auth.forbidden': 'preview-error-forbidden', 'approval.signature_invalid': 'preview-error-untrusted', 'node.policy_denied': 'preview-error-untrusted',

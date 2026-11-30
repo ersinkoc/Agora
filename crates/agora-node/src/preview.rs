@@ -24,8 +24,69 @@ pub const MAX_FORWARDS: usize = 8;
 pub const DEFAULT_SECONDS: u32 = 28_800;
 /// The longest a forward lasts, whatever the open asked for: 24 hours.
 pub const MAX_SECONDS: u32 = 86_400;
-/// Ports below this are refused (`privileged`); the owner's policy may name some later (ADR-0088 decision 3, not built).
+/// Ports below this are refused (`privileged`) unless the owner's policy names them ([`PortPolicy`], ADR-0088 decision 3).
 pub const FIRST_UNPRIVILEGED_PORT: u32 = 1024;
+
+/// ADR-0088 decision 3: what the owner's policy file says about preview ports. It only moves the node's own rules where the owner
+/// says so, and never the node's own ports, which stay refused; the hub cannot set it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PortPolicy {
+    /// Ports below 1024 that may be forwarded (`preview.privileged_ports = 80, 443`).
+    pub privileged: std::collections::BTreeSet<u16>,
+    /// Ports and ranges never forwarded, whoever asks (`preview.denied_ports = 5432, 6379, 9000-9100`): `denied`.
+    pub denied: Vec<(u16, u16)>,
+    /// A deny the node could not read (an entry not understood, or a policy file it cannot read) denies every port: a typo in a
+    /// rule that refuses must never leave the port it meant open.
+    pub deny_all: bool,
+}
+
+impl PortPolicy {
+    /// One policy line's value, as a list of ports (`privileged`) or of ports and ranges (`denied`), each entry with or without
+    /// quotes; `false` when an entry is not understood. Such an entry of `privileged` adds nothing (the rest still count); one of
+    /// `denied` denies every port ([`Self::deny_all`]).
+    pub fn take(&mut self, key: &str, value: &str) -> bool {
+        let mut ok = true;
+        let unquoted = |e: &str| {
+            let e = e.trim();
+            e.strip_prefix('"')
+                .and_then(|x| x.strip_suffix('"'))
+                .or_else(|| e.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')))
+                .unwrap_or(e)
+                .trim()
+                .to_string()
+        };
+        for entry in value.split(',').map(unquoted).filter(|e| !e.is_empty()) {
+            let entry = entry.as_str();
+            let port = |s: &str| s.trim().parse::<u16>().ok().filter(|p| *p != 0);
+            match key {
+                "preview.privileged_ports" => match port(entry) {
+                    Some(p) if u32::from(p) < FIRST_UNPRIVILEGED_PORT => {
+                        self.privileged.insert(p);
+                    }
+                    _ => ok = false,
+                },
+                _ => {
+                    let range = match entry.split_once('-') {
+                        Some((a, b)) => port(a).zip(port(b)).filter(|(a, b)| a <= b),
+                        None => port(entry).map(|p| (p, p)),
+                    };
+                    match range {
+                        Some(r) => self.denied.push(r),
+                        None => {
+                            ok = false;
+                            self.deny_all = true;
+                        }
+                    }
+                }
+            }
+        }
+        ok
+    }
+
+    fn denies(&self, port: u16) -> bool {
+        self.deny_all || self.denied.iter().any(|(a, b)| (*a..=*b).contains(&port))
+    }
+}
 /// How long the open waits for the port to answer on each loopback address.
 const PROBE: Duration = Duration::from_millis(500);
 /// How many ended forwards are remembered, so a late connect hears `preview.expired` rather than `preview.unknown`.
@@ -209,6 +270,7 @@ pub struct Previews {
     table: Mutex<Table>,
     sources: Mutex<Vec<PortSource>>,
     budgets: Mutex<Budgets>,
+    ports: Mutex<PortPolicy>,
     /// Connections relayed now, all forwards together.
     connections: Arc<std::sync::atomic::AtomicUsize>,
 }
@@ -219,8 +281,14 @@ impl Previews {
             table: Mutex::new(Table::default()),
             sources: Mutex::new(sources),
             budgets: Mutex::new(Budgets::default()),
+            ports: Mutex::new(PortPolicy::default()),
             connections: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }
+    }
+
+    /// The owner's port rules (read from the policy file when the node starts).
+    pub fn set_port_policy(&self, ports: PortPolicy) {
+        *self.ports.lock().unwrap_or_else(|e| e.into_inner()) = ports;
     }
 
     /// How many connections are relayed now, all forwards together.
@@ -319,10 +387,21 @@ impl Previews {
         let Some(p) = u16::try_from(port).ok().filter(|p| *p != 0) else {
             return Err(refused("invalid"));
         };
-        if port < FIRST_UNPRIVILEGED_PORT {
+        let (privileged_ok, denied) = {
+            let ports = self.ports.lock().unwrap_or_else(|e| e.into_inner());
+            (ports.privileged.contains(&p), ports.denies(p))
+        };
+        if port < FIRST_UNPRIVILEGED_PORT && !privileged_ok {
             return Err(refused("privileged"));
         }
-        if self.own_ports().contains(&p) || self.is_a_hub(p) {
+        if self.own_ports().contains(&p) {
+            return Err(refused("node_port"));
+        }
+        // Before the hub probe, which connects to the port: a port the owner denies is not contacted at all.
+        if denied {
+            return Err(refused("denied"));
+        }
+        if self.is_a_hub(p) {
             return Err(refused("node_port"));
         }
         // Before the table's lock: a probe waits up to a second, and a list or a close must not wait for it.
@@ -920,6 +999,72 @@ mod tests {
         assert_ne!(g.forward_id, f.forward_id);
         assert_eq!(g.expires_at_ms, 2_000 + 86_400_000, "capped at a day");
         assert_eq!(p.list(3_000).0.len(), 2);
+    }
+
+    /// ADR-0088 decision 3: a privileged port the owner names passes that rule (and then needs a listener, as any port), and a port
+    /// the owner denies is refused whoever asks, alone or in a range; the node's own ports stay refused either way.
+    #[test]
+    fn the_owners_policy_allows_named_privileged_ports_and_denies_others() {
+        let (_l, port) = listener();
+        let p = Previews::new(Vec::new());
+        let mut ports = PortPolicy::default();
+        assert!(ports.take("preview.privileged_ports", "80"));
+        p.set_port_policy(ports.clone());
+        // Past the privileged rule: what decides now is whether something listens on 80 (on most machines nothing does).
+        if let Err(e) = p.open(80, 0, "owner", 1) {
+            assert_eq!(reason(&e), Some("not_loopback"));
+        }
+        assert_eq!(
+            reason(&p.open(81, 0, "owner", 1).unwrap_err()),
+            Some("privileged")
+        );
+        assert!(p.open(u32::from(port), 0, "owner", 1).is_ok());
+        for denied in [
+            format!("{port}"),
+            format!("{}-{}", port - 1, port.saturating_add(1)),
+            format!("\"{port}\""),
+        ] {
+            let mut ports = ports.clone();
+            assert!(ports.take("preview.denied_ports", &denied));
+            p.set_port_policy(ports);
+            let e = p.open(u32::from(port), 0, "dev-1", 2).unwrap_err();
+            assert_eq!(code(&e), "preview.port_refused");
+            assert_eq!(reason(&e), Some("denied"), "{denied}");
+        }
+        // Denied before anything is asked of the port: a silent one says `denied`, not `not_loopback`; so does a privileged one
+        // the owner both names and denies.
+        let (l, silent) = listener();
+        drop(l);
+        let mut both = ports.clone();
+        assert!(both.take("preview.denied_ports", &format!("{silent}, 80")));
+        p.set_port_policy(both);
+        assert_eq!(
+            reason(&p.open(u32::from(silent), 0, "owner", 3).unwrap_err()),
+            Some("denied")
+        );
+        assert_eq!(
+            reason(&p.open(80, 0, "owner", 3).unwrap_err()),
+            Some("denied")
+        );
+        // A deny entry the node cannot read denies every port.
+        let mut typo = PortPolicy::default();
+        assert!(!typo.take("preview.denied_ports", "8443 9443"));
+        p.set_port_policy(typo);
+        assert_eq!(
+            reason(&p.open(u32::from(port), 0, "owner", 4).unwrap_err()),
+            Some("denied")
+        );
+        // The node's own ports stay refused even when the owner names one as privileged.
+        let dir = std::env::temp_dir().join(format!("agora-preview-own-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("panel-port"), "80").unwrap();
+        let own = Previews::new(vec![PortSource::Port(dir.join("panel-port"))]);
+        own.set_port_policy(ports);
+        assert_eq!(
+            reason(&own.open(80, 0, "owner", 5).unwrap_err()),
+            Some("node_port")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

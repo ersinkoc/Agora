@@ -971,6 +971,7 @@ preview-other-device = opened on another device
 preview-error-no-origin = This window reached the hub through a proxy or another port, so it cannot reach the preview's own port. Open the hub at its own address and port.
 preview-error-node-port = That port is one of the machine's own (the hub's or Agora's); it is never previewed.
 preview-error-privileged = Ports below 1024 are previewed only when the machine's owner allows them.
+preview-error-denied = The machine's owner does not allow previews of that port.
 preview-error-not-listening = Nothing listens on that port on the machine.
 preview-error-port = That port cannot be previewed.
 preview-error-unknown = That preview has ended.
