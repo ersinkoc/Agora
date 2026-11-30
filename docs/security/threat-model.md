@@ -136,6 +136,25 @@ audit trail and failure delay in T17 apply to admitted attempts.
 Every client exposes "stop all agents" globally, per project, and per node. The node honors it even when
 the instruction arrives without hub connectivity (local CLI).
 
+## Project GitHub tracking (ADR-0141)
+
+The node operator binds a project and numeric repository id in the node's private data directory.
+Only that directory holds the GitHub App key. The operator restricts the key file to the node's OS
+user, and the node never adds the key or its tokens to agent environments. On Unix, `agora doctor`
+warns when a configured key has group or other read bits. An unconfined agent
+with the same OS identity can read files that user can access, including the key (T11). Use an
+OS-managed credential location for the original key when available and limit the installation to
+the intended repository. API calls use HTTPS to GitHub's fixed API origin,
+with no redirects or environment proxy. The installation token is limited to the bound repository
+and read permissions, and the node validates the installation repository before querying it by
+GitHub's stable node id. The hub never receives the key or token. It derives the reporting machine
+from the authenticated connection and answers reads only for users who can see that machine's
+project. Summary events stay out of client streams and replay. A person granted access later can
+read the currently bound summary. Older reports remain in the append-only hub database after
+unbinding and are readable by a database operator or from a backup. Titles are plain text. Both
+the hub and node limit manual checks per person and binding. The node keeps its provider backoff,
+and the hub audits each admitted request and the first repeated rate-limit refusal.
+
 ## Implementation status: approvals (T1, T4)
 `agora-node::approvals` enforces on the node: signature verified against keys the node already trusts, signed message bound to
 node id, approval id and verdict (no replay on another node or request, no flipping deny to allow), 128-bit random single-use

@@ -14,6 +14,7 @@ import { BoardReview } from './BoardReview';
 import { BoardPickup, BoardPickupContext, PickupMark } from './BoardPickup';
 import { BoardNotices, BoardNoticesContext } from './BoardNotices';
 import { ProjectWorkspaces } from './ProjectBoard';
+import { ProjectGitHub, ProjectGitHubContext } from './ProjectGitHub';
 import { visible } from '../net/hidden';
 
 // Each column's mark and hue (the kit's tones): Backlog is a neutral fact, Doing is working blue, Done is finished green. The word and the
@@ -80,7 +81,7 @@ export function BoardColumns({ board }: { board: BoardModel }) {
   );
 }
 
-const PROJECT_TABS = { tasks: 'projects-tab-tasks', workspaces: 'projects-tab-workspaces', settings: 'projects-tab-settings' } as const;
+const PROJECT_TABS = { tasks: 'projects-tab-tasks', workspaces: 'projects-tab-workspaces', github: 'projects-tab-github', settings: 'projects-tab-settings' } as const;
 type ProjectTab = keyof typeof PROJECT_TABS;
 
 export function BoardView({ board, machines = board.folders.map(f => ({ id: f.nodeId, name: f.machine })), onClose, returnFocus }: {
@@ -94,6 +95,7 @@ export function BoardView({ board, machines = board.folders.map(f => ({ id: f.no
   const notices = useContext(BoardNoticesContext);
   const pickup = useContext(BoardPickupContext);
   const tabs: ProjectTab[] = ['tasks', 'workspaces'];
+  if (useContext(ProjectGitHubContext)) tabs.push('github');
   if (board.reviewEnabled && (notices || pickup)) tabs.push('settings');
   const [selected, setSelected] = useState<ProjectTab>('tasks');
   const active = tabs.includes(selected) ? selected : 'tasks';
@@ -146,6 +148,7 @@ export function BoardView({ board, machines = board.folders.map(f => ({ id: f.no
             className={tab === active ? 'flex min-h-0 flex-1 flex-col overflow-y-auto' : 'hidden'}>
             {tab === 'tasks' && <BoardColumns board={board} />}
             {tab === 'workspaces' && tab === active && <ProjectWorkspaces board={board} machines={machines} />}
+            {tab === 'github' && tab === active && <ProjectGitHub projectId={board.projectId} />}
             {tab === 'settings' && tab === active && <div className="mx-auto grid w-full max-w-3xl content-start gap-4 p-4">
               <BoardNotices projectId={board.projectId} />
               <BoardPickup projectId={board.projectId} />

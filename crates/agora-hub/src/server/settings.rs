@@ -570,3 +570,131 @@ pub(crate) fn error_response(request_id: &str, e: &Error) -> v1::CommandResponse
         result: Some(command_response::Result::Err(e.to_info())),
     }
 }
+
+/// ADR-0141: GitHub summaries are read against the caller's current project grants, never streamed or replayed to clients.
+pub(super) async fn github_project_command(
+    hub: &Hub,
+    who: &crate::users::Access,
+    req: &v1::CommandRequest,
+) -> Option<v1::CommandResponse> {
+    let Some(command_request::Command::ProjectGithubGet(read)) = &req.command else {
+        return None;
+    };
+    if !req.target_node.is_empty() || read.project_id.is_empty() || read.project_id.len() > 512 {
+        return Some(error_response(
+            &req.request_id,
+            &Error::new(ErrorCode::ProtocolInvalidMessage).with(
+                "field",
+                if req.target_node.is_empty() {
+                    "project_id"
+                } else {
+                    "target_node"
+                },
+            ),
+        ));
+    }
+    let project = agora_core::fold_project_id(&read.project_id);
+    let allowed = |node: &str| {
+        who.projects.as_ref().is_none_or(|projects| {
+            projects.iter().any(|key| {
+                crate::projection::split_key(key).is_some_and(|(host, id)| {
+                    host == node && agora_core::fold_project_id(id) == project
+                })
+            })
+        })
+    };
+    let mut result = hub.project_github(&project, allowed);
+    result.can_refresh = who.role != crate::users::Role::Viewer
+        && result.online
+        && result.summary.is_some()
+        && hub.router().has_capability(
+            &result.node_id,
+            agora_protocol::handshake::GITHUB_TRACKING_V1,
+        );
+    if read.refresh {
+        let receipt = github_refresh(hub, who, &result, project.as_ref(), &req.request_id).await;
+        if let Some(error) = receipt {
+            return Some(error);
+        }
+    }
+    Some(v1::CommandResponse {
+        request_id: req.request_id.clone(),
+        result: Some(command_response::Result::Ok(v1::CommandOk {
+            result: Some(command_ok::Result::ProjectGithub(result)),
+        })),
+    })
+}
+
+async fn github_refresh(
+    hub: &Hub,
+    who: &crate::users::Access,
+    binding: &v1::ProjectGitHubResult,
+    project: &str,
+    request_id: &str,
+) -> Option<v1::CommandResponse> {
+    use crate::dispatch::Admit;
+    let action = "github.refresh";
+    let refuse = |error: Error, log: bool| {
+        if log {
+            audit(hub, who, action, &binding.node_id, error.code.as_str());
+        }
+        error_response(request_id, &error)
+    };
+    let Some(summary) = binding.summary.as_ref().filter(|_| binding.can_refresh) else {
+        return Some(refuse(
+            Error::new(ErrorCode::AuthForbidden).with("action", action),
+            true,
+        ));
+    };
+    let now = std::time::Instant::now();
+    let user = hub.github_people.admit(&who.user, now);
+    let allowed = if user == Admit::Yes {
+        hub.github_bindings
+            .admit(&format!("{}/{}", binding.node_id, project), now)
+    } else {
+        user
+    };
+    if allowed != Admit::Yes {
+        return Some(refuse(
+            Error::new(ErrorCode::RateLimited).with("limit", 1_i64),
+            allowed == Admit::First,
+        ));
+    }
+    let poll = v1::CommandRequest {
+        command: Some(command_request::Command::GithubPollNow(v1::GitHubPollNow {
+            project_id: project.into(),
+            repository_id: summary.repository_id,
+            requested_by: who.user.clone(),
+        })),
+        ..Default::default()
+    };
+    let wait = match hub.router().send(&binding.node_id, poll) {
+        Ok(wait) => wait,
+        Err(e) => return Some(refuse(e, true)),
+    };
+    match tokio::time::timeout(std::time::Duration::from_secs(2), wait).await {
+        Ok(Ok(response)) => match response.result {
+            Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(command_ok::Result::Empty(_)),
+            })) => {
+                audit(hub, who, action, &binding.node_id, "ok");
+                None
+            }
+            Some(command_response::Result::Err(error)) => {
+                audit(hub, who, action, &binding.node_id, &error.code);
+                Some(v1::CommandResponse {
+                    request_id: request_id.into(),
+                    result: Some(command_response::Result::Err(error)),
+                })
+            }
+            _ => Some(refuse(
+                Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "result"),
+                true,
+            )),
+        },
+        _ => Some(refuse(
+            Error::new(ErrorCode::NodeTimeout).with("node_id", binding.node_id.as_str()),
+            true,
+        )),
+    }
+}

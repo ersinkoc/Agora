@@ -216,6 +216,10 @@ pub struct EventSink {
     /// F2041: the devices this node last said it trusts, said again by every announcement. Held while that is recorded, so an
     /// announcement never records an older set after a newer one; `log` is taken under it, never the other way round.
     trusted: Mutex<Option<v1::NodeTrustedDevices>>,
+    /// GitHub summaries for reannouncements. The event log is only ever taken under this lock.
+    github: Mutex<std::collections::BTreeMap<String, v1::GitHubStateReported>>,
+    github_thread: std::sync::OnceLock<std::thread::Thread>,
+    github_pending: Mutex<crate::github::Refreshes>,
 }
 
 impl Drop for EventSink {
@@ -643,6 +647,7 @@ pub struct Node {
     /// ADR-0062 item 4: brings back, a round at a time, the agents still waiting after the first round.
     resume_wait: Option<JoinHandle<()>>,
     git_watch: Option<JoinHandle<()>>,
+    github_watch: Option<JoinHandle<()>>,
     /// ADR-0064: the workspace clean-up.
     workspace_clean: Option<JoinHandle<()>>,
     pub supervisor: Arc<Mutex<Supervisor>>,

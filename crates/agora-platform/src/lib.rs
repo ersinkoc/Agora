@@ -702,6 +702,19 @@ pub fn others_can_write(meta: &std::fs::Metadata) -> bool {
     }
 }
 
+/// Whether the Unix mode lets a file's group or other users read it. The check is unavailable on other platforms.
+pub fn others_can_read(meta: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        unix::others_can_read(meta)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
 /// Whether a file's owner may run it, as git records it (`100755`): the owner's execute bit on Unix; elsewhere never.
 pub fn is_executable(meta: &std::fs::Metadata) -> bool {
     #[cfg(unix)]

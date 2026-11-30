@@ -1,0 +1,41 @@
+# GitHub in Projects
+
+Open **Projects**, choose a project and select **GitHub**. The tab lists open pull requests and
+issues, links to them on GitHub, and shows drafts, check results and the last successful check.
+A count with `+` means more results exist in that list. When GitHub or the tracking machine is
+unreachable, the last successful result remains visible with its status. A project owner or member
+with access to the tracking machine can select **Check now**. The machine coalesces requests and
+honors GitHub's rate limit. The regular check runs every five minutes with the window closed.
+
+## Connect a repository
+
+1. Choose one machine that has a folder for the project. In **Projects → Workspaces** copy the
+   project identity. The machine will use its own GitHub credential.
+2. Install a GitHub App on the target repository. Give it repository **Issues**, **Pull requests**,
+   **Checks** and **Commit statuses** read permission. Note the app ID, installation ID and the
+   repository's numeric ID. Use a GitHub App that is allowed to see the selected repository only.
+3. In the tracking machine's node data directory, put the app's private key in `github-APP_ID.pem`
+   with access limited to the node's user (`0600` on Unix or an owner-only ACL on Windows). On Unix, `agora doctor`
+   flags configured keys readable by the file’s group or other users. Add a binding to `github.toml` in that directory. The
+   app, installation and repository IDs below are examples.
+
+   ```toml
+   [[bindings]]
+   project_id = "id:your-project-id"
+   repository_id = 12345678
+   app_id = 234567
+   installation_id = 345678
+   ```
+
+4. Restart the node. Its first check appears in the project's GitHub tab. Other users who can
+   read this project on that machine can also read the bound repository's PR and issue titles,
+   including those of a private repository. Review those grants before adding the binding.
+
+The configured machine holds the app key and short-lived read tokens locally. The hub stores
+bounded summaries in its event history, including titles for private repositories. Removing the
+binding and restarting the node removes the current project feed. Earlier reports remain in the
+hub database and its backups. Before
+moving tracking to a different machine, remove the old binding and let that node reconnect so the
+hub sees the change.
+
+[GitHub App installation authentication](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation)

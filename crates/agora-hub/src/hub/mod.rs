@@ -214,6 +214,8 @@ pub struct Hub {
     /// ADR-0113 step 4 and ADR-0114: each person's writes of their settings value and of their plugin grants.
     settings_writes: crate::dispatch::WriteRates,
     grant_writes: crate::dispatch::WriteRates,
+    pub(crate) github_people: crate::dispatch::WriteRates,
+    pub(crate) github_bindings: crate::dispatch::WriteRates,
     /// ADR-0065: pairing sessions, in memory only.
     pairing: crate::pairing_net::Shared,
     prices: std::sync::RwLock<(std::sync::Arc<crate::usage::Catalog>, u64)>,
@@ -376,6 +378,11 @@ impl Hub {
                 crate::dispatch::WRITE_WINDOW,
             ),
             boards: crate::board::Boards::new(),
+            github_people: crate::dispatch::WriteRates::new(1, std::time::Duration::from_secs(10)),
+            github_bindings: crate::dispatch::WriteRates::new(
+                1,
+                std::time::Duration::from_secs(30),
+            ),
             pairing: crate::pairing_net::Shared::new(),
             prices: std::sync::RwLock::new((crate::usage::Catalog::bundled(), 0)),
             forgets: Arc::new(crate::forgets::Forgets::new(Arc::clone(&store))),
@@ -711,6 +718,14 @@ impl Hub {
     pub fn view(&self) -> (View, u64) {
         let g = self.lock();
         (g.view.clone(), g.pos)
+    }
+
+    pub(crate) fn project_github(
+        &self,
+        project: &str,
+        allowed: impl Fn(&str) -> bool,
+    ) -> agora_protocol::v1::ProjectGitHubResult {
+        self.lock().view.github_project(project, allowed)
     }
 
     pub(crate) fn shadows_local_task(&self, event: &Event) -> bool {

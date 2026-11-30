@@ -190,7 +190,7 @@ fn node_startup_with_retained_agent_run_matches_fixture() {
 }
 
 #[test]
-fn shared_board_metadata_matches_additive_fixtures() {
+fn project_metadata_matches_additive_fixtures() {
     let pool = pool();
     for (folder, ty, case) in [
         ("task-review", "Event", "pending"),
@@ -200,6 +200,10 @@ fn shared_board_metadata_matches_additive_fixtures() {
         ("task-subtasks", "Snapshot", "family"),
         ("task-acceptance-notice", "CommandRequest", "notice"),
         ("task-acceptance-notice", "CommandResponse", "receipt"),
+        ("project-github", "Event", "summary"),
+        ("project-github", "CommandRequest", "refresh"),
+        ("project-github", "CommandRequest", "node-poll"),
+        ("project-github", "CommandResponse", "project"),
     ] {
         let path = dir().join("..").join(folder);
         let name = format!("agora.v1.{ty}");

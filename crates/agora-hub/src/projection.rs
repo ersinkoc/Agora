@@ -256,6 +256,7 @@ pub struct TaskView {
 pub struct View {
     /// Shared-board tasks (ADR-0040), keyed `<project>/<task id>`.
     pub tasks: BTreeMap<String, TaskView>,
+    pub(crate) github: Arc<BTreeMap<(String, String), agora_protocol::v1::GitHubStateReported>>,
     /// ADR-0125: metadata only. Completion reports stay with the board.
     pub(crate) task_reviews: BTreeMap<String, agora_protocol::v1::TaskReview>,
     pub(crate) review_projects: BTreeSet<String>,
@@ -601,6 +602,7 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         | Body::AgentStartRefused(_)
         | Body::PreviewSuggested(_)
         | Body::PreviewChanged(_)
+        | Body::GithubStateReported(_)
         | Body::FilesChanged(_) => return Ok(None),
     }))
 }
@@ -919,6 +921,9 @@ impl View {
             // the session refused such events is read the same way.
             Body::NodeOnline(e) => {
                 self.node_starts.insert(producer.to_string(), pos);
+                if self.github.keys().any(|(node, _)| node == producer) {
+                    Arc::make_mut(&mut self.github).retain(|(node, _), _| node != producer);
+                }
                 // A node announces itself when its process starts, never when only the link to the hub comes back. A resync
                 // announcement (ADR-0054) leads with it only when the hub missed that start (ADR-0055).
                 let mut retained = BTreeMap::new();
@@ -1454,6 +1459,10 @@ impl View {
             Body::TaskReviewEnabled(_) | Body::TaskReviewChanged(_) => {}
             // ADR-0130: a hint for windows to read the notices again; the view keeps nothing of it.
             Body::ProjectNoticesChanged(_) | Body::PersonalNoticesChanged(_) => {}
+            Body::GithubStateReported(report) if producer != RESERVED_HUB_ID => {
+                self.remember_github(producer, report);
+            }
+            Body::GithubStateReported(_) => {}
             Body::TaskParentLinked(e) if producer == RESERVED_HUB_ID => {
                 if let Some(child) = self.tasks.get_mut(&format!("{}/{}", e.project_id, e.task_id)) {
                     child.parent_task_id = Some(e.parent_task_id.clone());

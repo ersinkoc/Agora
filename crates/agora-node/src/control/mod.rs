@@ -431,6 +431,8 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         Cmd::ProjectNoticesSettingsGet(_) => "project_notices.settings_get",
         Cmd::ProjectNoticesPage(_) => "project_notices.page",
         Cmd::PersonalNoticesPage(_) => "personal_notices.page",
+        Cmd::ProjectGithubGet(_) => "github.project_get",
+        Cmd::GithubPollNow(_) => "github.poll_now",
         Cmd::TaskPickupSettingsSet(_) => "task_pickup.settings_set",
         Cmd::TaskPickupSettingsGet(_) => "task_pickup.settings_get",
         Cmd::TaskPickupEligibleSet(_) => "task_pickup.eligible_set",

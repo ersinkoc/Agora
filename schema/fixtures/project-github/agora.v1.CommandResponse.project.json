@@ -1,0 +1,11 @@
+{
+  "requestId": "github-read",
+  "ok": { "projectGithub": {
+    "summary": {
+      "projectId": "id:project", "repositoryId": "45678", "repository": "owner/repo",
+      "checkedAtMs": "1700000000000", "state": "GIT_HUB_POLL_STATE_CURRENT",
+      "issues": [{ "number": 3, "title": "Document setup" }]
+    },
+    "nodeId": "machine-1", "online": true, "canRefresh": true
+  } }
+}

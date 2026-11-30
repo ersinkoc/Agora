@@ -809,6 +809,7 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
             ("env-scrubbed", _) => key!("doctor-env-scrubbed"),
             ("env-passed", _) => key!("doctor-env-passed"),
             ("git-identity-missing", _) => key!("doctor-git-identity-missing"),
+            ("github-key-readable", _) => key!("doctor-github-key-readable"),
             ("control-token-reachable", _) => key!("doctor-control-token-reachable"),
             ("protected-path-reachable", _) => key!("doctor-protected-path-reachable"),
             ("git", Status::Ok) => key!("doctor-git"),

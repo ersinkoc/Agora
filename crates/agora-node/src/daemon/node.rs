@@ -1230,6 +1230,12 @@ impl Node {
                     })?,
             )
         };
+        let github_watch =
+            crate::github::start(cfg.data_dir.clone(), Arc::clone(&events), Arc::clone(&stop))
+                .unwrap_or_else(|_| {
+                    crate::log_line!("github.worker_unavailable");
+                    None
+                });
         let events_set_aside = events.set_aside().cloned();
         Ok(Self {
             server: Some(server),
@@ -1237,6 +1243,7 @@ impl Node {
             ticker: Some(ticker),
             resume_wait,
             git_watch: Some(git_watch),
+            github_watch,
             workspace_clean: Some(workspace_clean),
             supervisor,
             events,

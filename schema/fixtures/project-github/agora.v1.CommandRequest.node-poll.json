@@ -1,0 +1,4 @@
+{
+  "requestId": "hub-check",
+  "githubPollNow": { "projectId": "id:project", "repositoryId": "45678", "requestedBy": "member-1" }
+}

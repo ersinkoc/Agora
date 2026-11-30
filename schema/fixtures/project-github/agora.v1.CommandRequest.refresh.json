@@ -1,0 +1,4 @@
+{
+  "requestId": "github-refresh",
+  "projectGithubGet": { "projectId": "id:project", "refresh": true }
+}

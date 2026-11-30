@@ -1,0 +1,14 @@
+{
+  "producerId": "machine-1",
+  "seq": "18",
+  "atMs": "1700000000000",
+  "githubStateReported": {
+    "projectId": "id:project",
+    "repositoryId": "45678",
+    "repository": "owner/repo",
+    "checkedAtMs": "1700000000000",
+    "state": "GIT_HUB_POLL_STATE_CURRENT",
+    "pullRequests": [{ "number": 8, "title": "Improve diagnostics", "draft": true, "checks": "GIT_HUB_CHECKS_PASSING" }],
+    "issues": [{ "number": 3, "title": "Document setup" }]
+  }
+}

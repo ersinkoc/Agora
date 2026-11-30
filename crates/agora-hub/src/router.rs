@@ -923,6 +923,9 @@ impl Router {
             Some(command_request::Command::AgentCancelTurn(_)) => Some("agent.cancel_turn"),
             // ADR-0095: a node that cannot dispatch a task is never sent the command.
             Some(command_request::Command::TaskDispatch(_)) => Some("task.dispatch"),
+            Some(command_request::Command::GithubPollNow(_)) => {
+                Some(agora_protocol::handshake::GITHUB_TRACKING_V1)
+            }
             // ADR-0108: only the hub passes a forget on, and only to a node that removes what it keeps of the agent.
             Some(command_request::Command::AgentForget(_)) => Some("agent.forget.local"),
             _ => None,
@@ -1224,6 +1227,8 @@ pub fn forwardable(req: &v1::CommandRequest) -> Result<&str, Error> {
             | command_request::Command::DeliverTaskHandoff(_)
             | command_request::Command::DeliverTaskAcceptanceNotice(_)
             | command_request::Command::AcknowledgeTaskHandoff(_)
+            | command_request::Command::GithubPollNow(_)
+            | command_request::Command::ProjectGithubGet(_)
             // ADR-0061: answered or carried by the hub itself, never forwarded as a client's command.
             | command_request::Command::DeviceRegister(_)
             | command_request::Command::DeviceList(_)

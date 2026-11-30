@@ -1,4 +1,5 @@
 import { BoardReviewContext } from './components/BoardReview';
+import { ProjectGitHubContext } from './components/ProjectGitHub';
 import { ShowAcceptedTasks } from './components/SharedBoards';
 import { AcknowledgeHandoffContext } from './components/BoardHandoffs';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -798,6 +799,7 @@ export function App() {
     <ShowAcceptedTasks.Provider value={role === 'owner'}>
     <BoardNoticesContext.Provider value={boardNotices}>
     <BoardPickupContext.Provider value={boardPickup}>
+    <ProjectGitHubContext.Provider value={api ? { command: api.command, live: link === 'live' } : undefined}>
     <ChannelNotices.Provider value={noticeRowList}>
     <GiveContext.Provider value={giveApi}>
       {/* The Start window is drawn by Home only: My machines goes to the window first, as the palette does, so it opens at once. */}
@@ -841,6 +843,7 @@ export function App() {
         onLater={() => setLater((l) => new Set(l).add(waiting[0]?.deviceId ?? ''))} />}
     </GiveContext.Provider>
     </ChannelNotices.Provider>
+    </ProjectGitHubContext.Provider>
     </BoardPickupContext.Provider>
     </BoardNoticesContext.Provider>
     </ShowAcceptedTasks.Provider>

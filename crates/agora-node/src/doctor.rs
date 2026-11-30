@@ -154,6 +154,18 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
         check("local-sockets", Status::Warn, std::env::consts::OS)
     });
 
+    out.extend(
+        crate::github::exposed_keys(&inputs.data_dir)
+            .into_iter()
+            .map(|path| {
+                check(
+                    "github-key-readable",
+                    Status::Warn,
+                    path.display().to_string(),
+                )
+            }),
+    );
+
     // What the node's policy asks for, and whether this machine can do it (ADR-0047).
     let policy_file = inputs.data_dir.join(crate::daemon::POLICY_FILE);
     let policy = crate::daemon::read_policy(&policy_file);

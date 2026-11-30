@@ -157,6 +157,7 @@ doctor-sandbox-line = The node's policy raises the confinement of some agents: {
 doctor-sandbox-unsupported = Agents cannot be confined on this machine (the node's policy: { $detail }). Anything but "off" means agents will not start here.
 doctor-git = Git is available ({ $detail }).
 doctor-git-missing = Git was not found. Agora needs it to give each agent its own workspace.
+doctor-github-key-readable = The file mode for the GitHub App key at { $detail } grants read access to its group or other users. Restrict its mode to 0600.
 doctor-git-identity-missing = Agents here have no git identity, so they cannot commit. Set "user.name" and "user.email" with "git config --global".
 doctor-control-token-reachable = Agents here could read the node's control token ({ $detail }), because the node's folder lies inside a folder agents may read or write (a node folder under /tmp). Agents will not start. Move the node's folder (--data) outside the folders in the policy.
 doctor-protected-path-reachable = Agents here could read this node's own files ({ $detail }), because they lie inside a folder agents may read or write (under /tmp, /var, /opt, /etc or /run, or a folder in the policy), and this system cannot keep them closed there. Agents will not start. Move the node's data folder (--data) or its agent types folder (--manifests) outside those folders, for example under your home folder.

@@ -1,0 +1,133 @@
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { agora } from '../gen/agora.js';
+import { getLanguage, t } from '../i18n';
+import { CommandError, type CommandBody } from '../net/live';
+import { num } from '../net/view';
+import { plain } from './boardColumns';
+import { EmptyState, Tag } from './kit';
+
+export const ProjectGitHubContext = createContext<{
+  command: (node: string, body: CommandBody) => Promise<agora.v1.CommandOk.$Properties>;
+  live: boolean;
+} | undefined>(undefined);
+
+const State = agora.v1.GitHubPollState;
+const Check = agora.v1.GitHubChecks;
+const CHECK_LABEL = {
+  [Check.GIT_HUB_CHECKS_PASSING]: 'github-checks-passing',
+  [Check.GIT_HUB_CHECKS_PENDING]: 'github-checks-pending',
+  [Check.GIT_HUB_CHECKS_FAILING]: 'github-checks-failing',
+};
+
+// Repo and item URLs are constructed from validated identifiers. External titles are just text.
+function repositoryUrl(name: string | null | undefined): string | undefined {
+  const parts = name?.split('/');
+  return parts?.length === 2 && parts.every(p => /^[A-Za-z0-9._-]+$/.test(p) && p !== '.' && p !== '..')
+    ? `https://github.com/${parts.join('/')}` : undefined;
+}
+
+function Items({ repository, pull, items, partial }: {
+  repository: string;
+  pull: boolean;
+  items: readonly agora.v1.GitHubItem.$Properties[];
+  partial: boolean;
+}) {
+  return <section className="kit-card min-w-0 content-start gap-2">
+    <h3 className="m-0 flex items-center justify-between gap-2 text-sm font-semibold normal-case tracking-normal">
+      {t(pull ? 'github-pull-requests' : 'github-issues')}
+      <Tag>{partial ? t('github-count-partial', { count: items.length }) : items.length}</Tag>
+    </h3>
+    {items.length === 0 ? <p className="m-0 text-xs text-muted">{t(pull ? 'github-no-pulls' : 'github-no-issues')}</p> :
+      <ul className="m-0 grid list-none gap-1 p-0">
+        {items.map(item => {
+          const number = item.number ?? 0;
+          if (!Number.isInteger(number) || number <= 0) return null;
+          const check = CHECK_LABEL[item.checks as keyof typeof CHECK_LABEL];
+          return <li key={number} className="min-w-0 border-t border-line pt-1.5">
+            <a className="ide-row items-start px-2 py-1.5 text-sm" href={`${repository}/${pull ? 'pull' : 'issues'}/${number}`}
+              target="_blank" rel="noreferrer noopener">
+              <span dir="ltr" className="shrink-0 font-mono text-xs leading-5 text-muted">#{number}</span>
+              <span dir="auto" className="min-w-0 flex-1 break-words">{plain(item.title ?? '', 240) || t('github-untitled')}</span>
+            </a>
+            {(item.draft || check) && <div className="flex flex-wrap gap-1 px-2 pb-1">
+              {item.draft && <Tag>{t('github-draft')}</Tag>}
+              {check && <Tag>{t(check)}</Tag>}
+            </div>}
+          </li>;
+        })}
+      </ul>}
+  </section>;
+}
+
+export function ProjectGitHub({ projectId }: { projectId: string }) {
+  const source = useContext(ProjectGitHubContext);
+  const command = source?.command;
+  const live = source?.live;
+  const [result, setResult] = useState<agora.v1.ProjectGitHubResult.$Properties>();
+  const [failed, setFailed] = useState(false);
+  const [refresh, setRefresh] = useState<'idle' | 'pending' | 'queued' | 'failed'>('idle');
+  const refreshBusy = useRef(false);
+  const generation = useRef(0);
+  useEffect(() => {
+    const token = ++generation.current;
+    if (!command || !live) return;
+    let next: ReturnType<typeof setTimeout> | undefined;
+    const read = async () => {
+      try {
+        const page = (await command('', { projectGithubGet: { projectId } })).projectGithub;
+        if (generation.current !== token) return;
+        if (!page) throw new Error();
+        setResult(page);
+        setFailed(false);
+        next = setTimeout(read, 15_000);
+      } catch (error) {
+        if (generation.current !== token) return;
+        setResult(undefined);
+        setFailed(true);
+        if (!(error instanceof CommandError) || error.code === 'node.offline' || error.code === 'node.timeout') {
+          next = setTimeout(read, 15_000);
+        }
+      }
+    };
+    void read();
+    return () => { generation.current++; clearTimeout(next); refreshBusy.current = false; setRefresh('idle'); };
+  }, [command, live, projectId]);
+  const summary = result?.summary;
+  const checkedAt = num(summary?.checkedAtMs);
+  useEffect(() => { setRefresh(state => state === 'queued' ? 'idle' : state); }, [checkedAt, summary?.state]);
+  const request = async () => {
+    if (!command || !live || !result?.canRefresh || refreshBusy.current) return;
+    const token = generation.current;
+    refreshBusy.current = true;
+    setRefresh('pending');
+    try {
+      await command('', { projectGithubGet: { projectId, refresh: true } });
+      if (token === generation.current) setRefresh('queued');
+    } catch { if (token === generation.current) setRefresh('failed'); }
+    finally { if (token === generation.current) refreshBusy.current = false; }
+  };
+  const empty = failed ? 'github-unavailable' : !live ? 'github-offline' : !result ? 'github-loading'
+    : result.conflictingBindings ? 'github-conflict' : 'github-unbound';
+  if (!summary) return <div className="grid flex-1 place-content-center p-4"><EmptyState icon="folder" title={t(empty)} line={empty === 'github-unbound' ? t('github-unbound-hint') : undefined} /></div>;
+  const repository = repositoryUrl(summary.repository);
+  const time = checkedAt > 0 && checkedAt < 8.64e15 ? new Date(checkedAt) : undefined;
+  const status = !live || !result.online ? 'github-offline' : summary.state === State.GIT_HUB_POLL_STATE_RATE_LIMITED ? 'github-rate-limited'
+    : summary.state === State.GIT_HUB_POLL_STATE_UNAVAILABLE ? 'github-unavailable' : !checkedAt ? 'github-first-check'
+    : summary.state === State.GIT_HUB_POLL_STATE_WAITING || Date.now() - checkedAt > 6 * 60_000 || checkedAt - Date.now() > 2 * 60_000 ? 'github-stale' : undefined;
+  return <div className="mx-auto grid w-full max-w-5xl content-start gap-4 p-4">
+    <header className="flex flex-wrap items-start justify-between gap-2">
+      <div className="grid min-w-0 gap-1">
+        {repository && <a className="break-all font-semibold text-accent" href={repository} target="_blank" rel="noreferrer noopener">{summary.repository}</a>}
+        {time && <p className="m-0 text-xs text-muted">{t('github-checked-at', { time: new Intl.DateTimeFormat(getLanguage(), { dateStyle: 'medium', timeStyle: 'short' }).format(time) })}</p>}
+        {status && <p className="m-0 text-xs text-muted" role="status">{t(status)}</p>}
+      </div>
+      {result.canRefresh && live && <button className="kit-btn kit-btn--sm" type="button" disabled={refresh === 'pending'} onClick={() => void request()}>{t('github-check-now')}</button>}
+    </header>
+    {refresh === 'queued' && <p className="m-0 text-xs text-muted" role="status">{t('github-check-queued')}</p>}
+    {refresh === 'failed' && <p className="m-0 text-xs text-danger" role="alert">{t('github-check-failed')}</p>}
+    {repository && checkedAt > 0 && <div className="grid gap-3 lg:grid-cols-2">
+      <Items repository={repository} pull items={summary.pullRequests ?? []} partial={!!summary.pullsPartial} />
+      <Items repository={repository} pull={false} items={summary.issues ?? []} partial={!!summary.issuesPartial} />
+    </div>}
+  </div>;
+}

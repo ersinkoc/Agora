@@ -1,0 +1,60 @@
+syntax = "proto3";
+
+package agora.v1;
+
+// ADR-0141. Only the bound machine reports summaries. These records are internal to the hub.
+message GitHubStateReported {
+  string project_id = 1;
+  uint64 repository_id = 2;
+  string repository = 3; // Validated owner/name from GitHub.
+  uint64 checked_at_ms = 4; // Last complete successful poll, or zero before one.
+  GitHubPollState state = 5;
+  repeated GitHubItem pull_requests = 6;
+  repeated GitHubItem issues = 7;
+  bool pulls_partial = 8;
+  bool issues_partial = 9;
+}
+
+enum GitHubPollState {
+  GIT_HUB_POLL_STATE_UNSPECIFIED = 0;
+  GIT_HUB_POLL_STATE_WAITING = 1;
+  GIT_HUB_POLL_STATE_CURRENT = 2;
+  GIT_HUB_POLL_STATE_UNAVAILABLE = 3;
+  GIT_HUB_POLL_STATE_RATE_LIMITED = 4;
+  GIT_HUB_POLL_STATE_REMOVED = 5;
+}
+
+message GitHubItem {
+  uint32 number = 1;
+  string title = 2;
+  bool draft = 3;
+  GitHubChecks checks = 4;
+}
+
+enum GitHubChecks {
+  GIT_HUB_CHECKS_UNSPECIFIED = 0;
+  GIT_HUB_CHECKS_PASSING = 1;
+  GIT_HUB_CHECKS_PENDING = 2;
+  GIT_HUB_CHECKS_FAILING = 3;
+}
+
+// A project-scoped read from the hub. No target node is supplied by the window.
+message ProjectGitHubGet {
+  string project_id = 1;
+  bool refresh = 2; // Request another read, subject to the node's rate limit. Owner and members only.
+}
+
+// Hub to the bound machine. A newer repository binding cannot take up an older poll request.
+message GitHubPollNow {
+  string project_id = 1;
+  uint64 repository_id = 2;
+  string requested_by = 3; // Stamped by the hub from the authenticated session.
+}
+
+message ProjectGitHubResult {
+  GitHubStateReported summary = 1;
+  string node_id = 2;
+  bool online = 3;
+  bool conflicting_bindings = 4;
+  bool can_refresh = 5;
+}

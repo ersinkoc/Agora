@@ -22,6 +22,7 @@ pub mod dispatch;
 pub mod dispatch_ref;
 pub mod enroll;
 pub mod forgets;
+mod github;
 mod handoff;
 pub mod helpers;
 pub mod hub;

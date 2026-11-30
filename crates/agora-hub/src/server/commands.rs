@@ -98,6 +98,11 @@ where
             .await?;
         return Ok(());
     }
+    if let Some(resp) = github_project_command(hub, who, &req).await {
+        conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
+            .await?;
+        return Ok(());
+    }
     // Who may do what is decided apart from the transport (R9, `dispatch.rs`); here only what the answer says is done.
     let ok_empty = |request_id: String| v1::CommandResponse {
         request_id,
@@ -642,6 +647,9 @@ pub(super) async fn send_shown<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    if matches!(d.event.body, Some(v1::event::Body::GithubStateReported(_))) {
+        return Ok(());
+    }
     if !preview_visible(hub, &d.event, owner, user) {
         return Ok(());
     }

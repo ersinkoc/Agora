@@ -59,6 +59,9 @@ impl EventSink {
             usage: Mutex::new(crate::usage_merge::UsageMerge::default()),
             secrets: std::sync::OnceLock::new(),
             trusted: Mutex::new(None),
+            github: Mutex::new(Default::default()),
+            github_thread: std::sync::OnceLock::new(),
+            github_pending: Mutex::new(Default::default()),
         })
     }
 
@@ -237,6 +240,12 @@ impl EventSink {
             let last = self.trusted.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(t) = &*last {
                 self.restate(Body::NodeTrustedDevices(t.clone()));
+            }
+        }
+        {
+            let github = self.github.lock().unwrap_or_else(|e| e.into_inner());
+            for report in github.values() {
+                self.restate(Body::GithubStateReported(report.clone()));
             }
         }
         for v in views {
@@ -801,6 +810,63 @@ impl EventSink {
         for b in bodies {
             self.record(b);
         }
+    }
+
+    pub(crate) fn github_state(&self, report: v1::GitHubStateReported) {
+        let mut github = self.github.lock().unwrap_or_else(|e| e.into_inner());
+        let key = report.project_id.clone();
+        self.record(Body::GithubStateReported(report.clone()));
+        github.insert(key, report);
+    }
+
+    pub(crate) fn github_poller(&self, thread: std::thread::Thread) {
+        let _ = self.github_thread.set(thread);
+    }
+
+    pub(crate) fn github_refresh(
+        &self,
+        poll: &v1::GitHubPollNow,
+    ) -> Result<(), agora_protocol::Error> {
+        use agora_protocol::{Error, ErrorCode};
+        let invalid =
+            |field: &str| Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field);
+        if poll.project_id.len() > 512 || poll.repository_id == 0 {
+            return Err(invalid("project_id"));
+        }
+        if poll.requested_by.is_empty()
+            || poll.requested_by.len() > 128
+            || poll.requested_by.chars().any(char::is_control)
+        {
+            return Err(invalid("requested_by"));
+        }
+        let worker = self.github_thread.get().ok_or_else(|| {
+            Error::new(ErrorCode::ProtocolCapabilityMissing)
+                .with("capability", agora_protocol::handshake::GITHUB_TRACKING_V1)
+        })?;
+        let project = agora_core::fold_project_id(&poll.project_id);
+        let bound = self.github.lock().unwrap_or_else(|e| e.into_inner());
+        if !bound
+            .get(project.as_ref())
+            .is_some_and(|state| state.repository_id == poll.repository_id)
+        {
+            return Err(invalid("project_id"));
+        }
+        let mut pending = self
+            .github_pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if !pending.admit(&poll.requested_by, &project, Instant::now()) {
+            return Err(Error::new(ErrorCode::RateLimited).with("limit", 1_i64));
+        }
+        worker.unpark();
+        Ok(())
+    }
+
+    pub(crate) fn github_pending(&self) -> std::collections::BTreeSet<String> {
+        self.github_pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
     }
 
     /// The node announces itself; the hub marks it online.

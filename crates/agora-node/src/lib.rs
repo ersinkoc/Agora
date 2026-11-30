@@ -27,6 +27,7 @@ pub mod event_buffer;
 pub mod files;
 pub mod git;
 pub mod gitconfig;
+mod github;
 pub mod grants;
 mod handoff_store;
 pub mod history;

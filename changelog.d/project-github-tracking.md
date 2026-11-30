@@ -1,0 +1,1 @@
+- A project's GitHub tab tracks open pull requests and issues, including draft and check status, on a configured machine. Check results stay available when that machine is offline.

@@ -1890,3 +1890,18 @@ command restrictions and checks the addressed project and run. Its `TaskAcceptan
 identifies the delivery ID and run after the durable inbox write. Identical retries return the receipt and keep
 the original inbox number. Older peers receive no fallback message. The hub database version is 23 to protect
 the stored report binding during downgrade.
+
+### Project GitHub tracking (ADR-0141)
+
+`GitHubStateReported` is a node fact scoped to a project of that node. Each list has at most
+100 items. The hub derives the binding machine from the authenticated event producer, clears its
+binding reports on `NodeOnline` and excludes the reports from both live streams and replay to
+clients. A hub predating this event decodes an empty body and advances the producer's sequence.
+It cannot decode report fields for a client. `ProjectGitHubGet` reads the latest report from the hub
+under the caller's current machine/project grant. A cache from an offline bound machine is still a
+valid read. Only an owner or member can request `refresh`. The hub sends `GitHubPollNow` to the
+bound machine when the link negotiated `github.tracking.v1` and stamps the session’s person.
+The hub and node each limit refreshes to one per person per ten seconds and one per binding per
+thirty seconds (`rate.limited`). The hub audits the request and its outcome. The node checks the
+project and numeric repository id against its local binding and honors provider backoff. The
+refresh answer confirms that the node queued the check. A later read reports its result.

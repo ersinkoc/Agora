@@ -1056,3 +1056,107 @@ mod opening_tests {
         assert_eq!(cert_not_after_ms("not a cert", 1_000, 5_000), 6_000);
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod github_access_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn github_reads_use_the_binding_machine_grant_and_viewers_cannot_refresh() {
+        use crate::users::{Access, Role};
+        use v1::event::Body;
+        let hub = Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap();
+        let support = Support {
+            generations: vec![1],
+            capabilities: vec![],
+            required: vec![],
+        };
+        let mut session = crate::session::NodeSession::new(hub.store(), "n", &support);
+        session
+            .hello(
+                &v1::Hello {
+                    role: v1::Role::Node.into(),
+                    protocol_generations: vec![1],
+                    ..Default::default()
+                },
+                0,
+            )
+            .unwrap();
+        session.resume(&v1::Resume::default()).unwrap();
+        let events = [
+            Body::NodeOnline(v1::NodeOnline {
+                node_id: "n".into(),
+                ..Default::default()
+            }),
+            Body::CheckoutDiscovered(v1::CheckoutDiscovered {
+                checkout_id: "c".into(),
+                node_id: "n".into(),
+                project_id: "github.com/owner/repo#root".into(),
+                path: "/work".into(),
+            }),
+            Body::GithubStateReported(v1::GitHubStateReported {
+                project_id: "github.com/owner/repo#root".into(),
+                repository_id: 14,
+                repository: "owner/repo".into(),
+                state: v1::GitHubPollState::Current.into(),
+                checked_at_ms: 20,
+                issues: vec![v1::GitHubItem {
+                    number: 1,
+                    title: "Private issue".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+        ];
+        for (index, body) in events.into_iter().enumerate() {
+            hub.ingest(
+                &mut session,
+                &v1::Event {
+                    producer_id: "n".into(),
+                    seq: index as u64 + 1,
+                    body: Some(body),
+                    ..Default::default()
+                }
+                .encode_to_vec(),
+            )
+            .unwrap();
+        }
+        let read = |grant: &str, refresh: bool| {
+            let who = Access {
+                role: Role::Viewer,
+                user: "viewer".into(),
+                projects: Some([grant.into()].into()),
+                session: String::new(),
+            };
+            let request = v1::CommandRequest {
+                command: Some(command_request::Command::ProjectGithubGet(
+                    v1::ProjectGitHubGet {
+                        project_id: "github.com/owner/repo#root".into(),
+                        refresh,
+                    },
+                )),
+                ..Default::default()
+            };
+            let hub = &hub;
+            async move {
+                settings::github_project_command(hub, &who, &request)
+                    .await
+                    .unwrap()
+                    .result
+                    .unwrap()
+            }
+        };
+        let allowed = read("n/github.com/Owner/Repo#root", false).await;
+        assert!(
+            matches!(allowed, command_response::Result::Ok(v1::CommandOk { result: Some(command_ok::Result::ProjectGithub(page)) })
+            if page.summary.as_ref().is_some_and(|s| s.issues[0].title == "Private issue") && !page.can_refresh)
+        );
+        assert!(
+            matches!(read("another/github.com/owner/repo#root", false).await, command_response::Result::Ok(v1::CommandOk { result: Some(command_ok::Result::ProjectGithub(page)) }) if page.summary.is_none())
+        );
+        assert!(
+            matches!(read("n/github.com/owner/repo#root", true).await, command_response::Result::Err(e) if e.code == "auth.forbidden")
+        );
+    }
+}

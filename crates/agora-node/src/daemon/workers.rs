@@ -151,6 +151,9 @@ impl Drop for Node {
     fn drop(&mut self) {
         // Before the control server ends (it can take up to its poll time): a command that comes meanwhile is refused, not run.
         self.stop.store(true, Ordering::Release);
+        if let Some(worker) = &self.github_watch {
+            worker.thread().unpark();
+        }
         // Shutdown safety: an agent's end seen from here on is the stop's doing, never an end in the ledger.
         self.ledger.stopping();
         drop(self.server.take());
@@ -271,6 +274,7 @@ impl Node {
             self.ticker.take(),
             self.resume_wait.take(),
             self.git_watch.take(),
+            self.github_watch.take(),
             self.workspace_clean.take(),
             self.devices_watch.take(),
             self.preview_watch.take(),

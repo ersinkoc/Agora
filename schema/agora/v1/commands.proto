@@ -3,6 +3,7 @@ syntax = "proto3";
 package agora.v1;
 
 import "agora/v1/common.proto";
+import "agora/v1/github.proto";
 import "agora/v1/devices.proto";
 import "agora/v1/enroll.proto";
 import "agora/v1/events.proto";
@@ -155,6 +156,8 @@ message CommandRequest {
     TaskPickupSettingsGet task_pickup_settings_get = 138;
     TaskPickupEligibleSet task_pickup_eligible_set = 139;
     PersonalNoticesPage personal_notices_page = 140; // ADR-0130 Amendment B.
+    ProjectGitHubGet project_github_get = 151; // ADR-0141, hub only.
+    GitHubPollNow github_poll_now = 152; // ADR-0141, only the hub sends this.
   }
 }
 
@@ -233,6 +236,7 @@ message CommandOk {
     ProjectNoticesPageResult project_notices_page = 48; // ADR-0130.
     TaskPickupSettings task_pickup_settings = 49; // ADR-0131.
     PersonalNoticesPageResult personal_notices_page = 50; // ADR-0130 Amendment B.
+    ProjectGitHubResult project_github = 61; // ADR-0141.
   }
 }
 

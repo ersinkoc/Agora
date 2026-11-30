@@ -29,6 +29,15 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
             })),
         }),
         Cmd::TaskDispatch(d) => task_dispatch(ctx, d),
+        Cmd::GithubPollNow(poll) => {
+            ctx.events
+                .as_ref()
+                .ok_or_else(|| capability_missing(agora_protocol::handshake::GITHUB_TRACKING_V1))?
+                .github_refresh(poll)?;
+            Ok(v1::CommandOk {
+                result: Some(Ok_::Empty(v1::Empty {})),
+            })
+        }
         // A mesh message another node's agent sent, routed here by the hub with `origin` set by the hub (ADR-0031).
         Cmd::MeshPost(p) => {
             if p.origin.is_empty() {

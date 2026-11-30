@@ -944,6 +944,11 @@ fn catch_one(sig: libc::c_int) -> io::Result<()> {
     Ok(())
 }
 
+pub(crate) fn others_can_read(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    meta.permissions().mode() & 0o044 != 0
+}
+
 /// For [`crate::open_append_owner_created`]: a file these options create is the user's only (0600).
 pub(crate) fn owner_only_on_create(options: &mut std::fs::OpenOptions) {
     std::os::unix::fs::OpenOptionsExt::mode(options, 0o600);
