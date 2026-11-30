@@ -6,7 +6,9 @@ import type { OfficeActivity, OfficeAgent, OfficeBuilding, OfficeFloor, OfficeSe
 import { taskColumns } from './model';
 import { includePlaces } from './directory';
 import { buildingCore, courtyard, houseStyle, plaza, postalStation } from './campus';
-import { Blocks, FLOOR_D, FLOOR_W, LEVEL_H, avatar, capsule, desk, officeFloor, officePalette, paper, pet, tube } from './scenery';
+import { WalkControls, type WalkInput } from './walk';
+import { BASE_FLOOR_Y, FLOOR_D, FLOOR_W, deskPosition, floorObstacles } from './floorPlan';
+import { Blocks, LEVEL_H, avatar, capsule, desk, officeFloor, officePalette, paper, pet, roomInterior, tube } from './scenery';
 
 export const CAMPUS_LIMIT = 12;
 export const FLOOR_LIMIT = 4;
@@ -35,6 +37,9 @@ interface Flight {
   start: number;
 }
 
+interface SceneTarget { location: OfficeSelection; bounds: Box3; board?: string }
+export type WalkTarget = { kind: 'board' } | { kind: 'agent'; id: string };
+
 export class OfficeScene {
   private scene = new Scene();
   private ambient = new HemisphereLight(0xffffff, 0x9295af);
@@ -44,12 +49,15 @@ export class OfficeScene {
   private renderer: WebGLRenderer;
   private controls: OrbitControls;
   private model = new Group();
+  private walkRoom = new Group();
   private blocks = new Blocks();
   private palette: ReturnType<typeof officePalette>;
   private themeKey = '';
   private geometryKey = '';
   private layoutKey = '';
-  private targets: { location: OfficeSelection; bounds: Box3 }[] = [];
+  private targets: SceneTarget[] = [];
+  private walker: WalkControls;
+  private aimed?: WalkTarget;
   private press?: { id: number; x: number; y: number };
   private ray = new Raycaster();
   private cursor = new Vector2();
@@ -91,6 +99,9 @@ export class OfficeScene {
   constructor(
     private host: HTMLDivElement, private overlay: HTMLDivElement, private onUnavailable: () => void,
     private onVisit?: (location: OfficeSelection) => void,
+    private onWalkTarget?: (target?: WalkTarget) => void,
+    private onWalkExit?: () => void,
+    private onBoard?: (projectId: string) => void,
   ) {
     this.palette = officePalette(host);
     this.renderer = new WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' });
@@ -114,6 +125,7 @@ export class OfficeScene {
     this.controls.zoomToCursor = true;
     this.controls.addEventListener('change', this.invalidate);
     this.controls.addEventListener('start', this.cameraMoved);
+    this.walker = new WalkControls(canvas, this.invalidate, this.inspect, () => this.onWalkExit?.());
 
     this.sun.position.set(-7, 17, 7);
     this.fill.position.set(13, 4, -11);
@@ -150,7 +162,7 @@ export class OfficeScene {
       return includePlaces(floor.agents, active ? DESK_LIMIT : 3, (agent) => agent.id === selection?.agent || isEndpoint(agent));
     };
     const geometryKey = JSON.stringify([selection?.machine, selection?.floor, visible.map((building) => [
-      building.id, building.online, floorsOf(building).map((floor) => [floor.id,
+      building.id, building.online, floorsOf(building).map((floor) => [floor.id, floor.hasBoard,
         desksOf(floor).map((a) => [a.id, a.state, a.parentId]),
         taskColumns.map((status) => Math.min(4, floor.tasks.filter((task) => task.status === status).length)),
       ]),
@@ -171,7 +183,7 @@ export class OfficeScene {
     }
     if (cameraKey !== this.cameraKey) {
       this.cameraKey = cameraKey;
-      this.reset();
+      if (!this.walker.active) this.reset();
     }
     this.invalidate();
   }
@@ -192,6 +204,7 @@ export class OfficeScene {
     this.blocks.dispose();
     this.blocks = new Blocks();
     this.model.clear();
+    this.walkRoom.clear();
     this.targets.length = 0;
     this.labels.clear();
     this.agentLabels.clear();
@@ -243,19 +256,27 @@ export class OfficeScene {
       const topPort = port.clone().setY(1.33 + (levels.length - 1) * LEVEL_H);
       tube(b, p, port, topPort);
       levels.forEach((floor, level) => {
-        const origin = base.clone().add(new Vector3(0, 0.42 + level * LEVEL_H, -level * 0.9));
+        const origin = base.clone().add(new Vector3(0, BASE_FLOOR_Y + level * LEVEL_H, -level * 0.9));
         const desks = floor ? desksOf(floor) : [];
         officeFloor(b, p, origin, floor, desks.length, building.online, showFloor, style.facade);
         this.addTarget({ machine: building.id, floor: active ? floor?.id : undefined }, origin,
           new Vector3(FLOOR_W, 0.65, FLOOR_D), -0.02);
         if (!floor) return;
+        if (showFloor) {
+          this.walker.setObstacles(floorObstacles(desks.length));
+          if (floor.hasBoard && floor.projectId) {
+            const boardCenter = origin.clone().add(new Vector3(3.42, 0, -4.43));
+            this.addTarget({ machine: building.id, floor: floor.id }, boardCenter, new Vector3(4.46, 1.7, 0.24), 0.94, 0, floor.projectId);
+          }
+        }
         // Put floor pointers on the open front edge so every floor can be entered from the building view.
         this.labels.set(officeKey(building.id, floor.id), origin.clone().add(new Vector3(1.7, 0.35, 5.17)));
         const mail = port.clone().setY(origin.y + 0.91);
         postalStation(b, p, mail, origin.z + 4.65, style.facade, building.online);
         const board = origin.clone().add(new Vector3(3.4, 0, -3.55));
         desks.forEach((agent, deskIndex) => {
-          const at = origin.clone().add(new Vector3(-4.58 + (deskIndex % 3) * 2.14, 0, 2.98 - Math.floor(deskIndex / 3) * 2.8));
+          const { x, z } = deskPosition(deskIndex);
+          const at = origin.clone().add(new Vector3(x, 0, z));
           desk(b, p, at, agent, building.online, showFloor);
           if (showFloor) this.addTarget({ machine: building.id, floor: floor.id, agent: agent.id },
             at, new Vector3(1.76, 1.57, 1.67), 0.79, -0.37);
@@ -295,6 +316,12 @@ export class OfficeScene {
     this.cat = pet(b, p, 'cat');
     this.model.add(this.cat);
     b.flush(this.model);
+    if (showFloor) {
+      roomInterior(b, p);
+      b.flush(this.walkRoom);
+      this.walkRoom.visible = this.walker.active;
+      this.model.add(this.walkRoom);
+    }
 
     this.frame.makeEmpty();
     for (const origin of origins) {
@@ -357,13 +384,13 @@ export class OfficeScene {
     this.tracer = undefined;
   }
 
-  private addTarget(location: OfficeSelection, at: Vector3, size: Vector3, y: number, z = 0) {
+  private addTarget(location: OfficeSelection, at: Vector3, size: Vector3, y: number, z = 0, board?: string) {
     const center = at.clone().add(new Vector3(0, y, z));
-    this.targets.push({ location, bounds: new Box3().setFromCenterAndSize(center, size) });
+    this.targets.push({ location, board, bounds: new Box3().setFromCenterAndSize(center, size) });
   }
 
   private beginPick = (event: PointerEvent) => {
-    this.press = event.isPrimary && event.button === 0 ? { id: event.pointerId, x: event.clientX, y: event.clientY } : undefined;
+    this.press = !this.walker.active && event.isPrimary && event.button === 0 ? { id: event.pointerId, x: event.clientX, y: event.clientY } : undefined;
   };
 
   private movePick = (event: PointerEvent) => {
@@ -378,20 +405,73 @@ export class OfficeScene {
     this.cancelPick();
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.cursor.set((event.clientX - rect.x) * 2 / rect.width - 1, 1 - (event.clientY - rect.y) * 2 / rect.height);
+    this.activate(this.hit(this.cursor, Infinity, false));
+  };
+
+  private hit(cursor: Vector2, range: number, walk: boolean) {
     this.camera.updateMatrixWorld();
-    this.ray.setFromCamera(this.cursor, this.camera);
-    let winner: OfficeSelection | undefined;
-    let closest = Infinity;
+    this.ray.setFromCamera(cursor, this.camera);
+    let winner: SceneTarget | undefined;
+    let closest = range * range;
     for (const target of this.targets) {
+      if (walk && !target.board && !target.location.agent) continue;
       if (!this.ray.ray.intersectBox(target.bounds, this.point)) continue;
       const distance = this.ray.ray.origin.distanceToSquared(this.point);
       if (distance < closest) {
         closest = distance;
-        winner = target.location;
+        winner = target;
       }
     }
-    if (winner) this.onVisit?.(winner);
+    return winner;
+  }
+
+  private activate(target?: SceneTarget) {
+    if (target?.board) this.onBoard?.(target.board);
+    else if (target) this.onVisit?.(target.location);
+  }
+
+  inspect = () => {
+    if (!this.walker.active) return;
+    this.activate(this.hit(this.cursor.set(0, 0), 3.25, true));
   };
+
+  private updateWalkView() {
+    const { x, z, yaw, pitch } = this.walker.pose;
+    const eye = BASE_FLOOR_Y + 1.50;
+    this.camera.position.set(x, eye, z);
+    this.camera.lookAt(this.direction.set(x + Math.sin(yaw) * Math.cos(pitch),
+      eye + Math.sin(pitch), z - Math.cos(yaw) * Math.cos(pitch)));
+    const hit = this.hit(this.cursor.set(0, 0), 3.25, true);
+    const id = hit?.location.agent;
+    const kind = hit?.board ? 'board' : id ? 'agent' : undefined;
+    const aimedId = this.aimed?.kind === 'agent' ? this.aimed.id : undefined;
+    if (kind === this.aimed?.kind && aimedId === id) return;
+    this.aimed = kind === 'board' ? { kind } : id ? { kind: 'agent', id } : undefined;
+    this.onWalkTarget?.(this.aimed);
+  }
+
+  setWalk(active: boolean) {
+    if (active && !this.selection?.floor) return;
+    if (this.walker.active === active) return;
+    this.controls.enabled = !active;
+    this.walkRoom.visible = active;
+    this.renderer.domElement.setAttribute('aria-label', this.host.dataset.sceneLabel ?? '');
+    this.camera.fov = active ? 60 : 35;
+    this.camera.updateProjectionMatrix();
+    if (active) {
+      this.atHome = false;
+      this.walker.start();
+      this.updateWalkView();
+    } else {
+      this.walker.end();
+      this.aimed = undefined;
+      this.onWalkTarget?.(undefined);
+      this.reset();
+    }
+  }
+
+  walkPad(input: WalkInput, pressed: boolean) { this.walker.press(input, pressed); }
+  walkNudge(input: WalkInput) { this.walker.nudge(input); }
 
   private tubeRoute(event: OfficeActivity) {
     const branch = (agent?: string, machine?: string) => {
@@ -422,6 +502,7 @@ export class OfficeScene {
   }
 
   reset = () => {
+    if (this.walker.active) { this.walker.reset(); return; }
     this.atHome = true;
     const picked = this.selection?.agent ? this.figures.get(this.selection.agent)?.home : undefined;
     const target = picked ? picked.clone().add(new Vector3(0, 0.72, -0.07)) : this.center;
@@ -494,6 +575,7 @@ export class OfficeScene {
 
   private visibility = () => {
     if (!this.sceneVisible || document.hidden) {
+      this.walker.stop();
       cancelAnimationFrame(this.raf);
       this.raf = 0;
       return;
@@ -509,14 +591,16 @@ export class OfficeScene {
   private tick = (now: number) => {
     this.raf = 0;
     const animate = !this.paused && !this.reduced.matches;
-    if (this.dirty || (animate && now - this.lastFrame >= 1000 / 30)) {
+    const changed = (this.walker.active && this.walker.advance(now)) || this.dirty;
+    if (changed || (animate && now - this.lastFrame >= 1000 / 30)) {
       this.dirty = false;
       this.lastFrame = now;
       this.drawActors(now);
+      if (this.walker.active && changed) this.updateWalkView();
       this.renderer.render(this.scene, this.camera);
       this.placeLabels();
     }
-    if (animate && this.cat) this.raf = requestAnimationFrame(this.tick);
+    if ((animate && this.cat) || this.walker.moving) this.raf = requestAnimationFrame(this.tick);
   };
 
   private drawActors(now: number) {
@@ -590,6 +674,7 @@ export class OfficeScene {
     this.reduced.removeEventListener('change', this.motionChanged);
     document.removeEventListener('visibilitychange', this.visibility);
     this.controls.dispose();
+    this.walker.dispose();
     this.clearRoute();
     this.blocks.dispose();
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onUnavailable);

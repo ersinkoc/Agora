@@ -13,6 +13,7 @@ export interface OfficeFloor {
   id: string;
   name: string;
   projectId?: string;
+  hasBoard?: boolean;
   agents: OfficeAgent[];
   tasks: readonly BoardTaskModel[];
 }
@@ -51,7 +52,8 @@ export function officePlan(
   const addFloor = (building: OfficeBuilding, id: string, name: string, projectId?: string) => {
     let floor = building.floors.find((entry) => entry.id === id);
     if (!floor) {
-      floor = { id, name, projectId, agents: [], tasks: (projectId && boardsByProject.get(projectId)?.tasks) || [] };
+      const board = projectId ? boardsByProject.get(projectId) : undefined;
+      floor = { id, name, projectId, hasBoard: !!board, agents: [], tasks: board?.tasks ?? [] };
       building.floors.push(floor);
     }
     return floor;

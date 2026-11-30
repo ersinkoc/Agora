@@ -76,6 +76,12 @@ it. The location bar returns to the floor, building, or campus. **Top view** loo
 down. An agent's desk shows its workspace, branch, model and current assignments when
 available. **Open project board** opens the shared board for the selected floor.
 
+Select a floor and choose **Walk inside** to visit at eye level. Use WASD to move, use the
+arrow keys to walk or turn, or hold the direction buttons. Drag the scene to look around.
+Aim at a nearby desk or task board and press **E** or **Enter**, or click the interaction
+prompt. Press **Esc** while the scene is focused or use **Leave walk** to return to the
+overview. Walking uses deliberate input and also works when ambient motion is paused.
+
 **Traffic** shows recent messages. Filter to the current location, visit either endpoint,
 or select **Show route** to trace a direct message in the scene. The trace is an inspection
 of an existing message. It does not send anything. Close the route to return to the

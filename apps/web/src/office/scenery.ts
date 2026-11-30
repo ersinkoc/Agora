@@ -4,6 +4,8 @@ import {
 } from 'three';
 import type { UiState } from '../model';
 import { taskColumns, type OfficeAgent, type OfficeFloor } from './model';
+import { BASE_FLOOR_Y, FLOOR_D, FLOOR_W } from './floorPlan';
+export { FLOOR_D, FLOOR_W } from './floorPlan';
 
 export type Palette = ReturnType<typeof officePalette>;
 
@@ -156,8 +158,6 @@ export class Blocks {
   }
 }
 
-export const FLOOR_W = 12.4;
-export const FLOOR_D = 10.1;
 export const LEVEL_H = 3.65;
 
 export function plants(b: Blocks, p: Palette, x: number, y: number, z: number, scale = 1) {
@@ -306,6 +306,29 @@ export function officeFloor(b: Blocks, p: Palette, origin: Vector3, floor: Offic
   }
   plants(b, p, x + 5.57, y + 0.09, z + 2.91, 0.83);
   plants(b, p, x - 5.53, y + 0.08, z + 4.32, 0.72);
+}
+
+/** The cutaway closes overhead only when the visitor is inside it. */
+export function roomInterior(b: Blocks, p: Palette) {
+  const ceiling = p.stone.clone().lerp(p.panel, 0.21);
+  const frame = p.stone.clone().lerp(p.lane, 0.31);
+  const y = BASE_FLOOR_Y;
+  b.add(0, y + 2.92, 0, FLOOR_W, 0.25, FLOOR_D, ceiling);
+  b.add(0, y + 2.54, -4.92, FLOOR_W - 0.08, 0.70, 0.16, frame);
+  for (const x of [-4.56, 0.90, 4.12]) {
+    b.add(x, y + 2.77, -0.02, 0.33, 0.14, 8.92, frame);
+    for (const z of [-3.23, -0.99, 1.24, 3.47]) {
+      b.add(x, y + 2.688, z, 0.18, 0.047, 1.48, p.porcelain, true);
+    }
+  }
+  for (const side of [-1, 1]) {
+    const x = side * (FLOOR_W / 2 - 0.14);
+    b.add(x, y + 0.31, 0, 0.15, 0.55, FLOOR_D - 0.14, frame);
+    b.add(x, y + 2.48, 0, 0.16, 0.74, FLOOR_D - 0.14, frame);
+    b.add(x, y + 1.36, 0, 0.09, 1.52, FLOOR_D - 0.20, p.back.clone().lerp(p.lane, 0.38));
+    for (const z of [-4.77, -2.35, 0.02, 2.37, 4.76]) b.add(x, y + 1.38, z, 0.16, 1.65, 0.12, frame);
+  }
+  b.add(0, y + 2.65, 4.87, FLOOR_W - 0.19, 0.24, 0.21, frame);
 }
 
 export function desk(b: Blocks, p: Palette, at: Vector3, agent: OfficeAgent, online: boolean, detail: boolean) {

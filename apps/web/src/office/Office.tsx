@@ -6,10 +6,11 @@ import { t } from '../i18n';
 import type { PanelState } from '../layout/panels';
 import { visible } from '../net/hidden';
 import { officeActivity, officePlan, taskColumns, type OfficeSelection } from './model';
-import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, officeKey } from './scene';
+import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, officeKey, type WalkTarget } from './scene';
 import { officePlaces } from './directory';
 import { PlaceSearch } from './PlaceSearch';
 import { Traffic } from './Traffic';
+import { WalkHud } from './WalkHud';
 import './office.css';
 
 type OfficeState = Pick<PanelState, 'fleet' | 'machines' | 'approvals' | 'boards' | 'messages' | 'link' | 'locations'>;
@@ -25,6 +26,8 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
   const [routeKey, setRouteKey] = useState<string>();
   const [openedBoard, setOpenedBoard] = useState<{ id: string; trigger: HTMLElement }>();
   const [picked, setPicked] = useState<OfficeSelection>();
+  const [walkKey, setWalkKey] = useState<string>();
+  const [walkTarget, setWalkTarget] = useState<WalkTarget>();
   const [plan, setPlan] = useState(false);
   const [paused, setPaused] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
@@ -38,6 +41,7 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
 
   const visit = useCallback((location?: OfficeSelection) => {
     setPicked(location);
+    setWalkKey((key) => location?.floor && key === officeKey(location.machine, location.floor) ? key : undefined);
     setRouteKey(undefined);
     setPane('places');
   }, []);
@@ -55,10 +59,28 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
   });
   const taskBoard = floor?.projectId ? boards.find((entry) => entry.projectId === floor.projectId) : undefined;
   const tile = fleet.find((entry) => entry.id === agent?.id);
+  const currentFloorKey = building && floor ? officeKey(building.id, floor.id) : undefined;
+  const walking = !!currentFloorKey && currentFloorKey === walkKey && !route && !unavailable;
+  const aimedAgent = walkTarget?.kind === 'agent' ? agents.get(walkTarget.id) : undefined;
+  const prompt = walkTarget?.kind === 'board' ? t('office-open-board')
+    : aimedAgent ? t('office-walk-inspect-agent', { name: visible(aimedAgent.name) }) : undefined;
   const assigned = agent ? floor?.tasks.filter((task) => task.ownerId === agent.id && task.status !== 'done') ?? [] : [];
   const hasBuildings = buildings.length > 0;
   const recent = (agent ? messages.filter((message) => message.fromId === agent.id || message.toId === agent.id) : messages).slice(0, 3);
   const spoken = agent && recent.find((message) => message.fromId === agent.id && !message.via)?.body.split('\n')[0];
+
+  const openBoard = useCallback(async (id: string, trigger: HTMLElement) => {
+    if (shell.current === document.fullscreenElement) {
+      // The shared board uses a document portal, outside the fullscreen stage.
+      try { await document.exitFullscreen(); } catch { return; }
+    }
+    setOpenedBoard({ id, trigger });
+  }, []);
+  const openSceneBoard = useCallback((id: string) => {
+    const canvas = host.current?.querySelector('canvas');
+    if (canvas) void openBoard(id, canvas);
+  }, [openBoard]);
+  const leaveWalk = useCallback(() => setWalkKey(undefined), []);
 
   useEffect(() => { if (routeKey && !route) setRouteKey(undefined); }, [routeKey, route]);
 
@@ -72,7 +94,7 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
     if (!host.current || !labels.current || unavailable) return;
     let scene: OfficeScene;
     try {
-      scene = new OfficeScene(host.current, labels.current, () => setUnavailable(true), visit);
+      scene = new OfficeScene(host.current, labels.current, () => setUnavailable(true), visit, setWalkTarget, leaveWalk, openSceneBoard);
     } catch {
       setUnavailable(true);
       return;
@@ -82,7 +104,7 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
       scene.dispose();
       engine.current = null;
     };
-  }, [hasBuildings, unavailable, visit]);
+  }, [hasBuildings, unavailable, visit, leaveWalk, openSceneBoard]);
 
   useEffect(() => {
     const scene = engine.current;
@@ -90,6 +112,7 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
     scene.setPlan(plan);
     scene.setPaused(paused || link !== 'live');
     scene.update(buildings, sceneSelection, route);
+    scene.setWalk(walking);
     const keys = new Set(activity.map((event) => event.key));
     if (booted.current && !paused && link === 'live') {
       scene.animate(activity.filter((event) => !previous.current.has(event.key)));
@@ -108,20 +131,12 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
   const selectMachine = (id: string) => visit(id ? { machine: id } : undefined);
   const selectFloor = (id: string) => building && visit({ machine: building.id, floor: id || undefined });
   const selectAgent = (id: string) => building && floor && visit({ machine: building.id, floor: floor.id, agent: id });
-  const openBoard = async (trigger: HTMLElement) => {
-    if (!taskBoard) return;
-    if (shell.current === document.fullscreenElement) {
-      // The shared board's dialog is a portal, so it needs the regular document to be visible.
-      try { await document.exitFullscreen(); } catch { return; }
-    }
-    setOpenedBoard({ id: taskBoard.projectId, trigger });
-  };
 
   return (
     <div className="office-shell" ref={shell}>
       <div className="office">
         <div className="office-stage">
-          <div className="office-viewport" ref={host} data-scene-label={t('office-scene')}>
+          <div className="office-viewport" ref={host} data-scene-label={t(walking ? 'office-walk-scene' : 'office-scene')}>
             <div className="office-labels" ref={labels}>
               {!unavailable && route && endpoints.map((place) => (
                 <button key={place.location.agent} type="button" className="office-tag office-route-tag" hidden
@@ -130,7 +145,7 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
                   <Icon name="chat" /><span>{visible(place.name)}<small>{t(place.location.agent === route.from ? 'office-route-sender' : 'office-route-recipient')}</small></span>
                 </button>
               ))}
-              {!unavailable && !route && !building && <>
+              {!unavailable && !walking && !route && !building && <>
                 <span className="office-tag office-hub" data-point="hub" hidden>{t('map-hub')}</span>
                 {buildings.slice(0, CAMPUS_LIMIT).map((entry) => (
                   <button key={entry.id} type="button" className="office-tag" data-point={officeKey(entry.id)} hidden onClick={() => selectMachine(entry.id)}>
@@ -139,12 +154,12 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
                   </button>
                 ))}
               </>}
-              {!unavailable && !route && building && !floor && building.floors.slice(0, FLOOR_LIMIT).map((entry) => (
+              {!unavailable && !walking && !route && building && !floor && building.floors.slice(0, FLOOR_LIMIT).map((entry) => (
                 <button key={entry.id} type="button" className="office-tag" data-point={officeKey(building.id, entry.id)} hidden onClick={() => selectFloor(entry.id)}>
                   <Icon name="folder" />{visible(entry.name || t('office-workspace'))}
                 </button>
               ))}
-              {!unavailable && !route && building && floor && (agent ? [agent] : floor.agents.slice(0, DESK_LIMIT)).map((entry) => (
+              {!unavailable && !walking && !route && building && floor && (agent ? [agent] : floor.agents.slice(0, DESK_LIMIT)).map((entry) => (
                 <button key={entry.id} type="button" className="office-tag office-agent-tag" data-state={building.online ? entry.state : 'unknown'}
                   data-point={officeKey(building.id, floor.id, entry.id)} hidden
                   onClick={() => agent ? onOpen(entry.id) : selectAgent(entry.id)}>
@@ -152,7 +167,7 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
                   <span>{visible(entry.name)}{agent && <small>{t(`state-${building.online ? entry.state : 'unknown'}`)}</small>}</span>
                 </button>
               ))}
-              {!unavailable && !route && building && floor && agent && spoken && <span className="office-speech-anchor" data-point={officeKey(building.id, floor.id, agent.id)} hidden aria-hidden="true">
+              {!unavailable && !walking && !route && building && floor && agent && spoken && <span className="office-speech-anchor" data-point={officeKey(building.id, floor.id, agent.id)} hidden aria-hidden="true">
                 <span className="office-speech">{visible(spoken).slice(0, 72)}</span>
               </span>}
             </div>
@@ -178,13 +193,17 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
               {agent && <span aria-current="location">{visible(agent.name)}</span>}
             </>}
           </nav>}
+          {walking && <WalkHud label={prompt} press={(input, active) => engine.current?.walkPad(input, active)}
+            nudge={(input) => engine.current?.walkNudge(input)} inspect={() => engine.current?.inspect()} />}
           {!unavailable && <div className="office-hud">
-            <p>{t(hint ?? 'office-controls')}</p>
+            <p>{t(walking ? 'office-walk-help' : hint ?? 'office-controls')}</p>
             <div className="office-actions">
-              <button type="button" className="kit-btn kit-btn--sm office-button" onClick={() => engine.current?.reset()}>{t('office-reset')}</button>
-              <button type="button" className="kit-btn kit-btn--sm office-button" aria-pressed={plan} onClick={() => setPlan(!plan)}>
+              <button type="button" className="kit-btn kit-btn--sm office-button" onClick={() => engine.current?.reset()}>{t(walking ? 'office-walk-reset' : 'office-reset')}</button>
+              {!walking && <button type="button" className="kit-btn kit-btn--sm office-button" aria-pressed={plan} onClick={() => setPlan(!plan)}>
                 {t(plan ? 'office-camera-perspective' : 'office-camera-plan')}
-              </button>
+              </button>}
+              {currentFloorKey && !route && <button type="button" className="kit-btn kit-btn--sm office-button" aria-pressed={walking}
+                onClick={() => setWalkKey(walking ? undefined : currentFloorKey)}>{t(walking ? 'office-walk-exit' : 'office-walk-enter')}</button>}
               {document.fullscreenEnabled && <button type="button" className="kit-btn kit-btn--sm office-button" aria-pressed={fullscreen} onClick={() => {
                 const change = fullscreen ? document.exitFullscreen() : shell.current?.requestFullscreen();
                 void change?.catch(() => undefined);
@@ -205,7 +224,10 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
             </button>
           </div>
           {pane === 'traffic' ? <Traffic messages={messages} agents={agents} routes={unavailable ? new Map() : routes}
-            selection={selection} route={route} onVisit={visit} onRoute={(next) => setRouteKey(next?.key)} /> :
+            selection={selection} route={route} onVisit={visit} onRoute={(next) => {
+              if (next) setWalkKey(undefined);
+              setRouteKey(next?.key);
+            }} /> :
           <PlaceSearch places={places} onVisit={visit}>
             <div className="office-nav">
               <label>
@@ -278,7 +300,7 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
             {floor && <section className="office-section">
               <div className="office-section-heading">
                 <h3>{t('office-board')}</h3>
-                {taskBoard && <button type="button" className="kit-btn kit-btn--sm" onClick={(event) => void openBoard(event.currentTarget)}>
+                {taskBoard && <button type="button" className="kit-btn kit-btn--sm" onClick={(event) => void openBoard(taskBoard.projectId, event.currentTarget)}>
                   {t('office-open-board')}
                 </button>}
               </div>
