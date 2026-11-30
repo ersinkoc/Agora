@@ -1315,6 +1315,15 @@ mod tests {
         );
         // Anything about a whole machine is the owner's.
         assert!(!s.command_allowed("n1", &Command::NodePolicyGet(v1::NodePolicyGet::default())));
+        // ADR-0064 decision 3: so is its workspace clean-up.
+        assert!(!s.command_allowed(
+            "n1",
+            &Command::WorkspacesList(v1::WorkspacesList::default())
+        ));
+        assert!(!s.command_allowed(
+            "n1",
+            &Command::WorkspacesClean(v1::WorkspacesClean::default())
+        ));
         assert!(!s.command_allowed("n1", &Command::ProjectList(v1::ProjectList::default())));
         assert!(!s.command_allowed("n1", &Command::TerminalOpen(v1::TerminalOpen::default())));
     }

@@ -928,6 +928,11 @@ impl Router {
             }
             // ADR-0108: only the hub passes a forget on, and only to a node that removes what it keeps of the agent.
             Some(command_request::Command::AgentForget(_)) => Some("agent.forget.local"),
+            // ADR-0064 decision 3: the window's clean-up goes only to a node that answers it.
+            Some(
+                command_request::Command::WorkspacesList(_)
+                | command_request::Command::WorkspacesClean(_),
+            ) => Some("workspaces.v1"),
             _ => None,
         };
         if let Some(cap) = switch.filter(|cap| !link.capabilities.iter().any(|c| c == cap)) {
@@ -1307,6 +1312,31 @@ mod tests {
         assert!(old_rx.try_recv().is_err());
         assert!(r.send("new", request).is_ok());
         assert!(matches!(new_rx.try_recv(), Ok(ToNode::Command { .. })));
+    }
+
+    #[test]
+    fn a_workspace_clean_up_goes_only_to_a_node_that_offers_it() {
+        let r = Router::new();
+        let (_old, mut old_rx) = r.register("old");
+        let (_new, mut new_rx) = r.register_with_capabilities("new", vec!["workspaces.v1".into()]);
+        for c in [
+            command_request::Command::WorkspacesList(v1::WorkspacesList::default()),
+            command_request::Command::WorkspacesClean(v1::WorkspacesClean::default()),
+        ] {
+            let mut request = req("old");
+            request.command = Some(c.clone());
+            let refused = r.send("old", request).err().unwrap();
+            assert_eq!(refused.code, ErrorCode::ProtocolCapabilityMissing);
+            assert!(
+                format!("{refused:?}").contains("workspaces.v1"),
+                "{refused:?}"
+            );
+            assert!(old_rx.try_recv().is_err());
+            let mut request = req("new");
+            request.command = Some(c);
+            assert!(r.send("new", request).is_ok());
+            assert!(matches!(new_rx.try_recv(), Ok(ToNode::Command { .. })));
+        }
     }
 
     #[test]

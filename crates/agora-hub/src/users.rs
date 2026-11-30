@@ -635,6 +635,13 @@ mod tests {
         use agora_protocol::v1::{self, command_request::Command as C};
         assert!(viewer_may(&C::ProjectList(v1::ProjectList::default())));
         assert!(!viewer_may(&C::AgentStop(v1::AgentStop::default())));
+        // ADR-0064 decision 3: a viewer neither lists nor cleans a machine's workspaces.
+        assert!(!viewer_may(&C::WorkspacesList(
+            v1::WorkspacesList::default()
+        )));
+        assert!(!viewer_may(&C::WorkspacesClean(
+            v1::WorkspacesClean::default()
+        )));
         // ADR-0090: a viewer may neither change an agent's options nor cancel its turn.
         assert!(!viewer_may(&C::AgentSetConfig(
             v1::AgentSetConfig::default()
