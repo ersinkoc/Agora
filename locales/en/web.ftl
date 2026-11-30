@@ -2314,6 +2314,7 @@ shared-check-description = Say in one line, up to 512 bytes, when an agent shoul
 shared-check-instructions = Write what an agent should do when it uses this skill.
 shared-check-size = A skill holds up to 1 MiB of text in all.
 shared-check-files = A skill holds up to 64 files.
+shared-check-skill-name = Windows keeps this name for a device, so a skill cannot use it.
 shared-error-device = The hub did not accept this device's signature. Check that this browser is one of your devices (This device, above).
 shared-error-older = A newer change to this name was shared meanwhile. Reload the page and try again.
 shared-error-limit = Up to 64 items can be shared. Remove one first.

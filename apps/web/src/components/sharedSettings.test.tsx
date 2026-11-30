@@ -136,6 +136,11 @@ describe('draftItem', () => {
     expect(draftItem({ ...base, env: 'A=x\ty' })).toBe('shared-check-hidden');
     expect(draftItem({ ...base, runs: 'address', url: 'https://a.example', headers: 'H: v\tX' })).toBe('shared-check-hidden');
     expect(draftItem({ ...base, env: 'NO_SEPARATOR' })).toBe('shared-check-env');
+    const skill = { ...base, runs: 'skill' as const, description: 'd', instructions: 'i' };
+    expect(draftItem({ ...skill, name: 'nul' })).toBe('shared-check-skill-name');
+    expect(draftItem({ ...skill, name: 'com1' })).toBe('shared-check-skill-name');
+    expect(draftItem({ ...skill, name: 'console' })).toMatchObject({ name: 'console' });
+    expect(draftItem({ ...base, name: 'nul' })).toMatchObject({ name: 'nul' });
     expect(draftItem({ ...base, runs: 'address', url: 'http://plain.example' })).toBe('shared-check-url');
     expect(draftItem({ ...base, runs: 'address', url: 'https://ok.example/mcp', headers: 'A: 1\nA: 2' })).toBe('shared-check-headers');
     expect(draftItem({ ...base, runs: 'address', url: 'https://ok.example/mcp', command: 'ignored' })).toEqual({

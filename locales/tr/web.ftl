@@ -2208,6 +2208,7 @@ shared-check-description = Bir ajanın onu ne zaman kullanacağını tek satırd
 shared-check-instructions = Bir ajanın bu beceriyi kullanırken ne yapacağını yazın.
 shared-check-size = Bir beceri toplamda en fazla 1 MiB metin tutar.
 shared-check-files = Bir beceri en fazla 64 dosya tutar.
+shared-check-skill-name = Windows bu adı bir aygıta ayırır; bir beceri bu adı kullanamaz.
 shared-error-device = Hub bu cihazın imzasını kabul etmedi. Bu tarayıcının cihazlarınızdan biri olduğunu kontrol edin (yukarıda, Bu cihaz).
 shared-error-older = Bu ada daha yeni bir değişiklik bu arada paylaşıldı. Sayfayı yenileyip yeniden deneyin.
 shared-error-limit = En fazla 64 öge paylaşılabilir. Önce birini kaldırın.

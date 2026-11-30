@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { hasHidden } from '../net/hidden';
-import { namesSecret, parseValues, publishErrorKey, refusalWords, validShareName, type ShareItemDef, type SharedItem, type SharedSource, type SkillFileDef } from '../net/share';
+import { namesSecret, parseValues, publishErrorKey, refusalWords, validShareName, deviceName, type ShareItemDef, type SharedItem, type SharedSource, type SkillFileDef } from '../net/share';
 import { Icon } from './Icon';
 import { Button, Callout, ConfirmDialog, Pill, SegmentedControl } from './kit';
 import { SettingsBlock, SettingsCard } from './SettingsCard';
@@ -36,6 +36,7 @@ export function skillInstructions(file: string): string {
 export function draftItem(d: Draft): ShareItemDef | string {
   if (!validShareName(d.name)) return 'shared-check-name';
   if (d.runs === 'skill') {
+    if (deviceName(d.name)) return 'shared-check-skill-name';
     const description = d.description.trim();
     const instructions = d.instructions.replace(/\r\n?/g, '\n');
     if (!description || bytes(description) > MAX_DESCRIPTION || /[\u0000-\u001f\u007f-\u009f]/.test(description)) return 'shared-check-description';

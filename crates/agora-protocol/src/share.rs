@@ -164,6 +164,10 @@ pub fn check_item(item: &ShareItem) -> Result<(), &'static str> {
             check_mcp(item.mcp.as_ref().ok_or("mcp")?)
         }
         Ok(ShareItemKind::Skill) if item.mcp.is_none() => {
+            // A skill's name is its folder on every machine.
+            if !portable_part(&item.name) {
+                return Err("name");
+            }
             check_skill(item.skill.as_ref().ok_or("skill")?)
         }
         _ => Err("kind"),
@@ -278,6 +282,22 @@ pub fn valid_skill_path(p: &str) -> bool {
         })
 }
 
+/// A file or folder name every machine writes as itself. Windows treats a device name (`con`, `prn`, `aux`, `nul`, `com0`-`com9`,
+/// `lpt0`-`lpt9`) as the device whatever its case or extension (Windows 10; Windows 11 still does for a bare `nul`), and drops a
+/// trailing `.`, so `readme.` would land on `readme`. Such a skill would reach a Windows node only to fail there.
+fn portable_part(part: &str) -> bool {
+    if part.ends_with('.') {
+        return false;
+    }
+    let stem = part.split('.').next().unwrap_or(part).to_ascii_lowercase();
+    let device = match stem.as_bytes() {
+        b"con" | b"prn" | b"aux" | b"nul" => true,
+        [b'c', b'o', b'm', d] | [b'l', b'p', b't', d] => d.is_ascii_digit(),
+        _ => false,
+    };
+    !device
+}
+
 fn check_skill(s: &SkillDef) -> Result<(), &'static str> {
     if s.description.len() > MAX_DESCRIPTION || !plain(&s.description) {
         return Err("description");
@@ -289,6 +309,7 @@ fn check_skill(s: &SkillDef) -> Result<(), &'static str> {
     let mut seen = std::collections::HashSet::new();
     for f in &s.files {
         if !valid_skill_path(&f.path)
+            || !f.path.split('/').all(portable_part)
             || !seen.insert(f.path.to_ascii_lowercase())
             || std::str::from_utf8(&f.content).is_err()
         {
@@ -495,6 +516,45 @@ mod tests {
             "two paths a case-blind disk takes for one"
         );
         assert_eq!(check_item(&skill(&[])), Err("files"));
+        for p in [
+            "nul",
+            "NUL.md",
+            "Con.md",
+            "aux.tar.gz",
+            "prn",
+            "com0",
+            "COM9.txt",
+            "lpt1",
+            "notes/lpt9.md",
+            "con/SKILL.md",
+            "readme.",
+            "notes./a.md",
+        ] {
+            assert_eq!(
+                check_item(&skill(&["SKILL.md", p])),
+                Err("files"),
+                "a name Windows does not write as itself: {p:?}"
+            );
+        }
+        for p in [
+            "console.md",
+            "nul-check.md",
+            "com10.md",
+            "lptx",
+            "auxiliary/a.md",
+            "a.con",
+            ".nul",
+        ] {
+            assert_eq!(check_item(&skill(&["SKILL.md", p])), Ok(()), "{p:?}");
+        }
+        for name in ["con", "nul", "com1", "lpt0"] {
+            let mut k = skill(&["SKILL.md"]);
+            k.name = name.into();
+            assert_eq!(check_item(&k), Err("name"), "a skill folder named {name}");
+            let mut m = mcp("npx", "");
+            m.name = name.into();
+            assert_eq!(check_item(&m), Ok(()), "a server's name is no file: {name}");
+        }
         let mut both = skill(&["SKILL.md"]);
         both.mcp = Some(McpServerDef::default());
         assert_eq!(check_item(&both), Err("kind"));

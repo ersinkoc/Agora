@@ -173,6 +173,8 @@ export function publishErrorKey(r: { code: string; reason?: string }): string {
 
 /** A name the rules allow: `[a-z0-9-]`, 1 to 64. */
 export const validShareName = (s: string) => /^[a-z0-9-]{1,64}$/.test(s);
+/** A skill's name is its folder on every machine, so never one Windows keeps for a device (`agora_protocol::share` refuses it too). */
+export const deviceName = (s: string) => /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(s);
 /** `NAME=value` lines (environment) or `Name: value` lines (headers) as values; `undefined` when a line has no separator or a name
  *  breaks the rules (`[A-Za-z0-9_-]`) or repeats. */
 export function parseValues(text: string, sep: '=' | ':'): ShareValue[] | undefined {

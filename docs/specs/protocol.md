@@ -1724,7 +1724,10 @@ items) and keeps the newest word per name (a removal too); `ShareItemGet` answer
 it is: the hub and every node refuse an item with a hidden character (`agora_core::text::is_hidden`: invisible and
 direction-changing characters) or a control character in any one-line text (a program, an argument, a name or value, an address,
 a path: a line break or a tab too), or one other than a line break or a tab in a description or a skill's file
-(`agora_protocol::share::check_item_shown`), and the window refuses it before signing.
+(`agora_protocol::share::check_item_shown`), and the window refuses it before signing. A skill's name and each part of its file
+paths must be written as themselves on every machine: never a Windows device name (`con`, `prn`, `aux`, `nul`, `com0`-`com9`,
+`lpt0`-`lpt9`, any case, with or without an extension) and never ending in `.`; the hub refuses such a publish (`name`, `files`) and
+a node refuses such an item it is given.
 
 - **Messages** (`schema/agora/v1/share.proto`): `ShareItem { name, kind, mcp | skill }` (an MCP server is a program `command`/`args`/`env`
   or a remote `url`/`headers`; secrets as `{secret:NAME}`; a skill is a description and its text files), `ShareScope { project_id,
