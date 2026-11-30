@@ -5,7 +5,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncE
 import { t } from '../i18n';
 import { type AgentTileModel, machineKey, needsAttention, sortFleet, type ResumeAction } from '../model';
 import type { UsageSummary } from '../net/usage';
-import type { ApprovalModel, BoardModel, MachineModel, MessageModel, ProjectCost } from '../net/view';
+import type { ApprovalModel, BoardModel, MachineModel, MessageModel, ProjectCost, ProjectLocation } from '../net/view';
 import type { TerminalSource } from '../terminal/source';
 import { DiffDialog } from './DiffDialog';
 import type { PromptSend } from './chatActions';
@@ -66,7 +66,7 @@ const isNarrow = () => typeof window !== 'undefined' && !!window.matchMedia?.(NA
 
 // The one window, laid out like an editor: the agents on the left as a tree, the terminals you are watching as tabs in the
 // middle (or side by side), details on the right, and a status bar. Everything is derived from props.
-export function Console({ agents, machines, usage, projects = [], approvals, messages, boards = [], terminalFor, chatOf, sendPrompt, chooseOption, loadDiff, loadHistory, filesOf, onOpen, onStart, onNewTerminal, onCommand, onForget, onResume, start, onResolve, helperGrants, revokeGrant, notice, link, onLock, onRetry, pairing, guest, watching, previews }: {
+export function Console({ agents, machines, usage, projects = [], approvals, messages, boards = [], locations, terminalFor, chatOf, sendPrompt, chooseOption, loadDiff, loadHistory, filesOf, onOpen, onStart, onNewTerminal, onCommand, onForget, onResume, start, onResolve, helperGrants, revokeGrant, notice, link, onLock, onRetry, pairing, guest, watching, previews }: {
   agents: readonly AgentTileModel[];
   machines: readonly MachineModel[];
   usage?: UsageSummary;
@@ -74,6 +74,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   approvals: readonly ApprovalModel[];
   messages: readonly MessageModel[];
   boards?: readonly BoardModel[];
+  locations?: readonly ProjectLocation[];
   terminalFor: (agentId: string) => TerminalSource;
   chatOf?: (agent: AgentTileModel) => ChatSource | undefined;
   sendPrompt?: PromptSend;
@@ -348,7 +349,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   };
   // What the panes' panels may see and do (ADR-0068 rung 3, layout/panels.ts): read-only slices of this window's state, the reads the
   // window can make, and its own paths for every command (those the app installs as context included). The panels get nothing else.
-  const panelState: PanelState = Object.freeze({ fleet, machines, approvals, attention, changed, messages, boards, usage, projects, now, link, notice, guest, watching, forgetError, resumeError, resuming, previews: previews?.state });
+  const panelState: PanelState = Object.freeze({ fleet, machines, approvals, attention, changed, messages, boards, locations, usage, projects, now, link, notice, guest, watching, forgetError, resumeError, resuming, previews: previews?.state });
   const panelSources: PanelSources = Object.freeze({ chatOf, filesOf, loadDiff, loadHistory, helperGrants });
   const panelActions: HostActions = Object.freeze({
     openAgent: onOpen, openFromHome: openFromFleet, openTool, review: setReviewing, history: setHistory, browse: setBrowsing,

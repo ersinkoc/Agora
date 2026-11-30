@@ -89,12 +89,15 @@ export function fromHub(map: FleetMap, id: string): MapPoint[] | undefined {
 export interface MapTaskSignal { key: string; to: string; words: string }
 
 /** What the boards say was given to whom: each claimed task once per owner, each delivered handoff once. */
-export function taskSignals(boards: readonly { tasks: readonly { id: string; title: string; ownerId?: string; handoffs?: readonly { id: string; receiver: string; state: string }[] }[] }[]): MapTaskSignal[] {
+export function taskSignals(boards: readonly { tasks: readonly { id: string; title: string; ownerId?: string; handoffs?: readonly { id: string; receiver: string; receiverId?: string; state: string }[] }[] }[]): MapTaskSignal[] {
   const out: MapTaskSignal[] = [];
   for (const b of boards) {
     for (const t of b.tasks) {
       if (t.ownerId) out.push({ key: `task\u0000${t.id}\u0000${t.ownerId}`, to: t.ownerId, words: t.title });
-      for (const h of t.handoffs ?? []) if (h.state === 'delivered' && h.receiver) out.push({ key: `handoff\u0000${h.id}`, to: h.receiver, words: t.title });
+      for (const h of t.handoffs ?? []) {
+        const to = h.receiverId ?? h.receiver;
+        if (h.state === 'delivered' && to) out.push({ key: `handoff\u0000${h.id}`, to, words: t.title });
+      }
     }
   }
   return out;

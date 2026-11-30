@@ -1,0 +1,500 @@
+import {
+  Box3, CurvePath, DirectionalLight, Group, HemisphereLight, LineCurve3, PerspectiveCamera, QuadraticBezierCurve3, Scene, Vector3, WebGLRenderer, type Curve,
+} from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import type { OfficeActivity, OfficeAgent, OfficeBuilding, OfficeFloor, OfficeSelection } from './model';
+import { taskColumns } from './model';
+import { Blocks, LEVEL_H, avatar, capsule, courtyard, desk, officeFloor, officePalette, paper, pet, plaza, tube } from './scenery';
+
+export const CAMPUS_LIMIT = 12;
+export const FLOOR_LIMIT = 4;
+export const DESK_LIMIT = 9;
+const MAX_FLIGHTS = 12;
+const FLIGHT_MS = 2200;
+
+export const officeKey = (...parts: string[]) => JSON.stringify(parts);
+
+interface Figure {
+  home: Vector3;
+  board: Vector3;
+  human: Group;
+  marker: ReturnType<typeof avatar>['marker'];
+  agent: OfficeAgent;
+  live: boolean;
+  visit?: number;
+}
+
+interface Flight {
+  model: Group;
+  path: Curve<Vector3>;
+  kind: OfficeActivity['kind'];
+  duration: number;
+  start: number;
+}
+
+export class OfficeScene {
+  private scene = new Scene();
+  private ambient = new HemisphereLight(0xffffff, 0x9295af);
+  private sun = new DirectionalLight(0xffffff);
+  private camera = new PerspectiveCamera(35, 1, 0.1, 750);
+  private renderer: WebGLRenderer;
+  private controls: OrbitControls;
+  private model = new Group();
+  private blocks = new Blocks();
+  private palette: ReturnType<typeof officePalette>;
+  private themeKey = '';
+  private geometryKey = '';
+  private layoutKey = '';
+  private cameraKey = '';
+  private center = new Vector3();
+  private hub = new Vector3();
+  private post = new Vector3();
+  private buildingPorts = new Map<string, Vector3>();
+  private agentPorts = new Map<string, Vector3>();
+  private frame = new Box3();
+  private atHome = true;
+  private labels = new Map<string, Vector3>();
+  private agentLabels = new Map<string, Vector3>();
+  private figures = new Map<string, Figure>();
+  private flights: Flight[] = [];
+  private trafficModels: Record<OfficeActivity['kind'], Group[]> = { message: [], capsule: [], task: [] };
+  private cat?: ReturnType<typeof pet>;
+  private point = new Vector3();
+  private direction = new Vector3();
+  private nose = new Vector3(0, 0, -1);
+  private view = new Vector3();
+  private sceneVisible = true;
+  private reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  private paused = false;
+  private raf = 0;
+  private lastFrame = 0;
+  private dirty = true;
+  private width = 1;
+  private height = 1;
+  private resize: ResizeObserver;
+  private intersection: IntersectionObserver;
+  private theme: MutationObserver;
+  private buildings: readonly OfficeBuilding[] = [];
+  private selection?: OfficeSelection;
+
+  constructor(private host: HTMLDivElement, private overlay: HTMLDivElement, private onUnavailable: () => void) {
+    this.palette = officePalette(host);
+    this.renderer = new WebGLRenderer({ antialias: true, powerPreference: 'low-power' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    const canvas = this.renderer.domElement;
+    canvas.className = 'office-canvas';
+    canvas.tabIndex = 0;
+    canvas.setAttribute('role', 'group');
+    canvas.setAttribute('aria-label', host.dataset.sceneLabel ?? '');
+    canvas.addEventListener('webglcontextlost', this.onUnavailable);
+    host.append(canvas);
+    this.controls = new OrbitControls(this.camera, canvas);
+    this.controls.listenToKeyEvents(canvas);
+    this.controls.minDistance = 2.4;
+    this.controls.maxDistance = 260;
+    this.controls.maxPolarAngle = Math.PI / 2 - 0.025;
+    this.controls.zoomToCursor = true;
+    this.controls.addEventListener('change', this.invalidate);
+    this.controls.addEventListener('start', this.cameraMoved);
+
+    this.sun.position.set(-7, 17, 7);
+    this.scene.add(this.ambient, this.sun, this.model);
+
+    this.resize = new ResizeObserver(this.resizeToHost);
+    this.resize.observe(host);
+    this.intersection = new IntersectionObserver(([entry]) => {
+      this.sceneVisible = !!entry?.isIntersecting;
+      this.visibility();
+    });
+    this.intersection.observe(host);
+    this.theme = new MutationObserver(this.refreshTheme);
+    this.theme.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
+    this.reduced.addEventListener('change', this.motionChanged);
+    document.addEventListener('visibilitychange', this.visibility);
+    this.resizeToHost();
+  }
+
+  update(buildings: readonly OfficeBuilding[], selection?: OfficeSelection) {
+    this.buildings = buildings;
+    this.selection = selection;
+    const active = buildings.find((building) => building.id === selection?.machine);
+    const visible = active ? [active] : buildings.slice(0, CAMPUS_LIMIT);
+    const floorsOf = (building: OfficeBuilding) => {
+      const floor = building.floors.find((item) => item.id === selection?.floor);
+      return floor ? [floor] : building.floors.slice(0, FLOOR_LIMIT);
+    };
+    const desksOf = (floor: OfficeFloor) => {
+      const focus = floor.agents.find((agent) => agent.id === selection?.agent);
+      const slice = floor.agents.slice(0, active ? DESK_LIMIT : 3);
+      if (focus && !slice.includes(focus)) slice[DESK_LIMIT - 1] = focus;
+      return slice;
+    };
+    const geometryKey = JSON.stringify([selection?.machine, selection?.floor, visible.map((building) => [
+      building.id, building.online, floorsOf(building).map((floor) => [floor.id,
+        desksOf(floor).map((a) => [a.id, a.state, a.parentId]),
+        taskColumns.map((status) => Math.min(4, floor.tasks.filter((task) => task.status === status).length)),
+      ]),
+    ])]);
+    const layoutKey = JSON.stringify([selection?.machine, selection?.floor, visible.map((b) => b.id)]);
+    if (layoutKey !== this.layoutKey) {
+      this.layoutKey = layoutKey;
+      for (const flight of this.flights) flight.model.visible = false;
+      this.flights = [];
+    }
+    const cameraKey = JSON.stringify([selection?.machine, selection?.floor, selection?.agent, visible.map((b) => b.id)]);
+    if (geometryKey !== this.geometryKey) {
+      this.geometryKey = geometryKey;
+      this.rebuild(visible, floorsOf, desksOf);
+    }
+    if (cameraKey !== this.cameraKey) {
+      this.cameraKey = cameraKey;
+      this.reset();
+    }
+    this.invalidate();
+  }
+
+  private rebuild(
+    buildings: readonly OfficeBuilding[], floorsOf: (building: OfficeBuilding) => OfficeFloor[], desksOf: (floor: OfficeFloor) => OfficeAgent[],
+  ) {
+    const p = this.palette;
+    const active = !!this.selection;
+    const showFloor = !!this.selection?.floor;
+    const priorVisits = new Map([...this.figures].map(([id, figure]) => [id, figure.visit]));
+    // Flight models own resources from the previous geometry. Preserve routes across live state changes.
+    const activeFlights = this.flights;
+    this.scene.background = p.back;
+    const daylight = p.back.r * 0.2126 + p.back.g * 0.7152 + p.back.b * 0.0722 > 0.4;
+    this.ambient.intensity = daylight ? 1.32 : 2;
+    this.sun.intensity = daylight ? 1.15 : 2.25;
+    this.blocks.dispose();
+    this.blocks = new Blocks();
+    this.model.clear();
+    this.labels.clear();
+    this.agentLabels.clear();
+    this.figures.clear();
+    this.buildingPorts.clear();
+    this.agentPorts.clear();
+    this.flights = [];
+    this.trafficModels = { message: [], capsule: [], task: [] };
+    const b = this.blocks;
+    const columns = Math.min(4, Math.ceil(Math.sqrt(buildings.length + 0.5)));
+    const rows = Math.max(1, Math.ceil(buildings.length / columns));
+    const origins = buildings.map((_, i) => {
+      const row = Math.floor(i / columns);
+      const rowLength = Math.min(columns, buildings.length - row * columns);
+      return new Vector3((i % columns - (rowLength - 1) / 2) * 18, 0, (row - (rows - 1) / 2) * 17);
+    });
+    const courtZ = active ? 9.2 : (rows - 1) * 8.5 + 9.2;
+    this.hub.set(0, 0.5, courtZ);
+    plaza(b, p, origins, active ? 36 : Math.max(37, columns * 18 + 1, rows * 17 + 17), new Vector3(0, 0, 2.5));
+    this.post.set(0, 0.62, courtZ - 3.2);
+    if (!showFloor) {
+      courtyard(b, p, this.hub);
+      this.labels.set('hub', this.hub.clone().add(new Vector3(0, 1.65, 0.2)));
+    }
+    const runs = new Map<number, number>();
+    for (const origin of origins) {
+      const x = origin.x + 7.55;
+      const z = origin.z + 4.65;
+      runs.set(x, Math.min(z, runs.get(x) ?? z));
+    }
+    const ends = [...runs.keys(), 0];
+    const alongTrunk = (x: number) => new Vector3(x, this.post.y, this.post.z);
+    tube(b, p, alongTrunk(Math.min(...ends)), alongTrunk(Math.max(...ends)));
+    for (const [x, z] of runs) tube(b, p, new Vector3(x, this.post.y, z), alongTrunk(x));
+    b.add(this.post.x, this.post.y - 0.19, this.post.z, 1.42, 0.9, 0.87, p.lane);
+    for (const side of [-1, 1]) b.add(side * 0.45, this.post.y + 0.28, this.post.z, 0.08, 0.07, 0.69, p.accent, true);
+
+    let tallest = 0;
+    buildings.forEach((building, index) => {
+      const base = origins[index]!;
+      const floors = floorsOf(building);
+      const levels = floors.length ? floors : [undefined];
+      const port = new Vector3(base.x + 7.55, this.post.y, base.z + 4.65);
+      this.buildingPorts.set(building.id, port);
+      const topPort = port.clone().setY(1.33 + (levels.length - 1) * LEVEL_H);
+      tube(b, p, port, topPort);
+      levels.forEach((floor, level) => {
+        const origin = base.clone().add(new Vector3(0, 0.42 + level * LEVEL_H, -level * 0.9));
+        officeFloor(b, p, origin, floor, building.online, showFloor);
+        if (!floor) return;
+        // Put floor pointers on the open front edge so every floor can be entered from the building view.
+        this.labels.set(officeKey(building.id, floor.id), origin.clone().add(new Vector3(1.7, 0.35, 5.17)));
+        const mail = port.clone().setY(origin.y + 0.91);
+        b.add(mail.x - 0.29, mail.y - 0.23, mail.z + 0.32, 0.68, 0.62, 0.72, p.lane);
+        b.add(mail.x - 0.35, mail.y, mail.z + 0.695, 0.32, 0.083, 0.05, p.accent, building.online);
+        const board = origin.clone().add(new Vector3(3.4, 0, -3.55));
+        desksOf(floor).forEach((agent, deskIndex) => {
+          const at = origin.clone().add(new Vector3(-4.58 + (deskIndex % 3) * 2.14, 0, 2.98 - Math.floor(deskIndex / 3) * 2.8));
+          desk(b, p, at, agent, building.online);
+          const figure = avatar(b, p, agent, deskIndex, building.online);
+          figure.human.position.copy(at);
+          this.model.add(figure.human);
+          this.figures.set(agent.id, { ...figure, home: at, board, agent, live: building.online, visit: priorVisits.get(agent.id) });
+          const tag = at.clone().add(new Vector3(0, 2.15, 0.2));
+          this.labels.set(officeKey(building.id, floor.id, agent.id), tag);
+          this.agentLabels.set(agent.id, tag);
+          this.agentPorts.set(agent.id, mail);
+        });
+        if (active && level === levels.length - 1) {
+          const lizard = pet(b, p, 'iguana');
+          lizard.position.copy(origin).add(new Vector3(4.44, 0.78, 0.15));
+          lizard.rotation.y = Math.PI / 2;
+          this.model.add(lizard);
+        }
+      });
+      const top = 0.42 + (levels.length - 1) * LEVEL_H;
+      tallest = Math.max(top, tallest);
+      this.labels.set(officeKey(building.id), base.clone().add(new Vector3(0, top + 2.84, -(levels.length - 1) * 0.9)));
+    });
+
+    // Helper relationships are local to the same visible floor, even if a remote helper was started elsewhere.
+    for (const figure of this.figures.values()) {
+      const parent = figure.agent.parentId ? this.figures.get(figure.agent.parentId) : undefined;
+      if (!parent || parent.board !== figure.board) continue;
+      const from = figure.home;
+      const to = parent.home;
+      for (let i = 1; i < 9; i++) {
+        this.point.lerpVectors(from, to, i / 9);
+        b.add(this.point.x, this.point.y + 0.062, this.point.z, 0.085, 0.018, 0.085, p.accent, true);
+      }
+    }
+    this.cat = pet(b, p, 'cat');
+    this.model.add(this.cat);
+    b.flush(this.model);
+
+    this.frame.makeEmpty();
+    for (const origin of origins) {
+      this.frame.expandByPoint(new Vector3(origin.x - 7.8, 0, origin.z - 5.2 - (tallest / LEVEL_H) * 0.9));
+      this.frame.expandByPoint(new Vector3(origin.x + 8.5, tallest + 2.8, origin.z + 5.4));
+    }
+    if (!showFloor) this.frame.expandByPoint(new Vector3(0, 0, courtZ + 3));
+    this.frame.getCenter(this.center);
+    for (const flight of activeFlights) this.flights.push({ ...flight, model: this.flightModel(flight.kind, this.flights) });
+    this.drawActors(performance.now());
+  }
+
+  animate(activity: readonly OfficeActivity[]) {
+    if (this.paused || this.reduced.matches || !this.sceneVisible || document.hidden) return;
+    const now = performance.now();
+    for (const event of activity.slice(-MAX_FLIGHTS)) {
+      const to = this.figures.get(event.to);
+      const from = event.from ? this.figures.get(event.from) : undefined;
+      let path: Curve<Vector3> | undefined;
+      if (event.kind === 'capsule') {
+        path = this.tubeRoute(event);
+      } else if (to && (event.kind === 'task' || from)) {
+        const start = (from?.home ?? to.board).clone().add(new Vector3(0, 1.37, 0));
+        const end = to.home.clone().add(new Vector3(0, 1.42, 0));
+        const middle = start.clone().lerp(end, 0.5);
+        middle.y += Math.max(1.4, start.distanceTo(end) * 0.21);
+        path = new QuadraticBezierCurve3(start, middle, end);
+        if (event.kind === 'task') to.visit = now;
+      }
+      if (!path) continue;
+      if (this.flights.length === MAX_FLIGHTS) this.flights.shift()!.model.visible = false;
+      const model = this.flightModel(event.kind, this.flights);
+      const duration = event.kind === 'capsule' ? Math.min(5200, 1250 + path.getLength() * 62) : FLIGHT_MS;
+      this.flights.push({ start: now, path, model, kind: event.kind, duration });
+    }
+    this.invalidate();
+  }
+
+  private tubeRoute(event: OfficeActivity) {
+    const branch = (agent?: string, machine?: string) => {
+      const port = machine ? this.buildingPorts.get(machine) : undefined;
+      if (!port) return [];
+      const mail = agent ? this.agentPorts.get(agent) ?? port : port;
+      return [mail, port, new Vector3(port.x, this.post.y, this.post.z)];
+    };
+    const source = branch(event.from, event.fromMachine);
+    const target = branch(event.to, event.toMachine);
+    if (!source.length && !target.length) return undefined;
+    const points = [...source, this.post, ...target.reverse()];
+    const path = new CurvePath<Vector3>();
+    for (let i = 1; i < points.length; i++) {
+      if (!points[i - 1]!.equals(points[i]!)) path.add(new LineCurve3(points[i - 1]!, points[i]!));
+    }
+    return path.curves.length ? path : undefined;
+  }
+
+  private flightModel(kind: OfficeActivity['kind'], flights: readonly Flight[]): Group {
+    const pool = this.trafficModels[kind];
+    const idle = pool.find((model) => !flights.some((flight) => flight.model === model));
+    if (idle) return idle;
+    const model = kind === 'capsule' ? capsule(this.blocks, this.palette) : paper(this.blocks, this.palette, kind);
+    this.model.add(model);
+    pool.push(model);
+    return model;
+  }
+
+  reset = () => {
+    this.atHome = true;
+    const picked = this.selection?.agent ? this.figures.get(this.selection.agent)?.home : undefined;
+    const target = picked ? picked.clone().add(new Vector3(0, 0.72, -0.07)) : this.center;
+    const view = this.view.set(0.64, 1.05, 1.16).normalize();
+    const right = new Vector3(0, 1, 0).cross(view).normalize();
+    const up = new Vector3().crossVectors(view, right);
+    const vertical = Math.tan(this.camera.fov * Math.PI / 360) * 0.79;
+    let distance = 10;
+    if (!picked && !this.frame.isEmpty()) {
+      // Fit the architecture and labels to the actual pane, including a narrow pane beside other panels.
+      for (const x of [this.frame.min.x, this.frame.max.x]) {
+        for (const y of [this.frame.min.y, this.frame.max.y]) {
+          for (const z of [this.frame.min.z, this.frame.max.z]) {
+            const point = this.point.set(x, y, z).sub(target);
+            distance = Math.max(distance, point.dot(view) + Math.max(Math.abs(point.dot(right)) / (vertical * this.camera.aspect), Math.abs(point.dot(up)) / vertical));
+          }
+        }
+      }
+    }
+    this.controls.target.copy(target);
+    this.controls.cursor.copy(this.center);
+    this.controls.maxDistance = Math.max(260, distance * 1.2);
+    this.controls.maxTargetRadius = Math.max(15, distance);
+    this.camera.position.copy(target).addScaledVector(view, distance);
+    this.controls.update();
+    this.invalidate();
+  };
+
+  private cameraMoved = () => { this.atHome = false; };
+
+  setPaused(paused: boolean) {
+    if (paused === this.paused) return;
+    this.paused = paused;
+    this.motionChanged();
+  }
+
+  private motionChanged = () => {
+    if (this.paused || this.reduced.matches) {
+      for (const flight of this.flights) flight.model.visible = false;
+      this.flights = [];
+      for (const figure of this.figures.values()) figure.visit = undefined;
+    }
+    this.invalidate();
+  };
+
+  private refreshTheme = () => {
+    const key = JSON.stringify([document.documentElement.getAttribute('style'), document.documentElement.dataset.theme]);
+    if (key === this.themeKey) return;
+    this.themeKey = key;
+    this.palette = officePalette(this.host);
+    this.geometryKey = '';
+    this.update(this.buildings, this.selection);
+  };
+
+  private resizeToHost = () => {
+    this.width = Math.max(1, this.host.clientWidth);
+    this.height = Math.max(1, this.host.clientHeight);
+    this.camera.aspect = this.width / this.height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(this.width, this.height, false);
+    if (this.atHome) this.reset();
+    this.invalidate();
+  };
+
+  private visibility = () => {
+    if (!this.sceneVisible || document.hidden) {
+      cancelAnimationFrame(this.raf);
+      this.raf = 0;
+      return;
+    }
+    this.invalidate();
+  };
+
+  private invalidate = () => {
+    this.dirty = true;
+    if (!this.raf && this.sceneVisible && !document.hidden) this.raf = requestAnimationFrame(this.tick);
+  };
+
+  private tick = (now: number) => {
+    this.raf = 0;
+    const animate = !this.paused && !this.reduced.matches;
+    if (this.dirty || (animate && now - this.lastFrame >= 1000 / 30)) {
+      this.dirty = false;
+      this.lastFrame = now;
+      this.drawActors(now);
+      this.renderer.render(this.scene, this.camera);
+      this.placeLabels();
+    }
+    if (animate && this.cat) this.raf = requestAnimationFrame(this.tick);
+  };
+
+  private drawActors(now: number) {
+    const moving = !this.paused && !this.reduced.matches;
+    const time = moving ? now / 1000 : 0;
+    if (this.cat) {
+      const floorCat = !!this.selection?.floor;
+      const angle = time * 0.42;
+      this.cat.position.set((floorCat ? 1.5 : this.hub.x) + Math.cos(angle) * (floorCat ? 0.85 : 2.9),
+        floorCat ? 0.48 : 0.17, (floorCat ? 3.28 : this.hub.z) + Math.sin(angle) * (floorCat ? 0.7 : 1.95));
+      this.cat.rotation.y = Math.atan2(Math.sin(angle), -Math.cos(angle));
+    }
+    for (const [id, figure] of this.figures) {
+      const { home, human, agent, live, marker } = figure;
+      const walking = moving && figure.visit !== undefined ? (now - figure.visit) / 4800 : 1;
+      human.position.copy(home);
+      human.rotation.set(0, 0, 0);
+      if (walking < 1) {
+        const progress = Math.max(0, Math.min(1, walking * 3, (1 - walking) * 3));
+        human.position.lerp(figure.board, progress);
+        human.rotation.y = Math.atan2(home.x - figure.board.x, home.z - figure.board.z) + (walking > 0.65 ? Math.PI : 0);
+        human.position.y += Math.abs(Math.sin(time * 17)) * 0.08;
+      } else if (live) {
+        if (agent.state === 'idle') {
+          human.rotation.x = -0.25;
+          human.position.y -= 0.1 + Math.sin(time * 1.7) * 0.022;
+        } else if (agent.state === 'working') {
+          human.rotation.x = 0.13 + Math.sin(time * 8 + home.x) * 0.055;
+        } else if (agent.state === 'finished') {
+          human.rotation.y = 0.65;
+        }
+      }
+      marker.position.y = live && agent.state === 'needs-you' ? Math.sin(time * 3) * 0.13 : 0;
+      this.agentLabels.get(id)?.set(human.position.x, human.position.y + 2.15 + (home.x % 2) * 0.11, human.position.z + 0.2);
+    }
+    for (let i = this.flights.length - 1; i >= 0; i--) {
+      const flight = this.flights[i]!;
+      const progress = (now - flight.start) / flight.duration;
+      flight.model.visible = progress < 1;
+      if (progress >= 1) {
+        this.flights.splice(i, 1);
+        continue;
+      }
+      flight.path.getPoint(progress, flight.model.position);
+      flight.path.getTangent(progress, this.direction);
+      if (flight.kind === 'capsule') {
+        flight.model.quaternion.setFromUnitVectors(this.nose, this.direction);
+      } else {
+        flight.model.rotation.y = Math.atan2(-this.direction.x, -this.direction.z);
+        flight.model.rotation.z = Math.sin(progress * Math.PI * 2) * 0.26;
+      }
+    }
+  }
+
+  private placeLabels() {
+    for (const element of this.overlay.children) {
+      if (!(element instanceof HTMLElement)) continue;
+      const at = this.labels.get(element.dataset.point ?? '');
+      if (at) this.point.copy(at).project(this.camera);
+      const inside = !!at && Math.abs(this.point.x) < 0.96 && Math.abs(this.point.y) < 0.94 && Math.abs(this.point.z) < 1;
+      element.hidden = !inside;
+      if (inside) element.style.transform = `translate(${((this.point.x + 1) * this.width / 2).toFixed(1)}px,${((1 - this.point.y) * this.height / 2).toFixed(1)}px) translate(-50%, -50%)`;
+    }
+  }
+
+  dispose() {
+    cancelAnimationFrame(this.raf);
+    this.resize.disconnect();
+    this.intersection.disconnect();
+    this.theme.disconnect();
+    this.reduced.removeEventListener('change', this.motionChanged);
+    document.removeEventListener('visibilitychange', this.visibility);
+    this.controls.dispose();
+    this.blocks.dispose();
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.onUnavailable);
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
+    this.renderer.domElement.remove();
+  }
+}

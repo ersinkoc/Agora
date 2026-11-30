@@ -145,6 +145,7 @@ type HandoffState = typeof HANDOFF_STATES[number];
 export interface HandoffDeliveryModel {
   id: string;
   receiver: string;
+  receiverId?: string;
   state: HandoffState;
   errorCode: string;
   acknowledged: boolean;
@@ -997,6 +998,23 @@ export function machines(v: View): MachineModel[] {
 
 export interface ProjectChoice { node: string; projectId: string; label: string; path?: string }
 
+export interface ProjectLocation { node: string; projectId: string; name: string }
+
+/** A project can have a floor even before anything starts there. One location per project and machine. */
+export function projectLocations(v: Pick<View, 'checkouts' | 'workspaces'>): ProjectLocation[] {
+  const locations = new Map<string, ProjectLocation>();
+  const add = (node: string, projectId: string, path: string) => {
+    if (!node || !projectId) return;
+    const key = JSON.stringify([node, projectId]);
+    if (!locations.has(key)) locations.set(key, { node, projectId, name: lastSegment(path) || projectId });
+  };
+  for (const checkout of v.checkouts.values()) add(checkout.nodeId, checkout.projectId, checkout.path);
+  for (const workspace of v.workspaces.values()) {
+    if (!workspace.managed) add(workspace.nodeId, workspace.projectId, workspace.gitRoot || workspace.path);
+  }
+  return [...locations.values()];
+}
+
 /** ADR-0136: a disk of an online machine that runs low, most urgent first (critical, then the least free). */
 export interface DiskAlert { machine: string; machineName: string; mount: string; free: number; total: number; level: 'low' | 'critical' }
 export function diskAlerts(list: readonly MachineModel[]): DiskAlert[] {
@@ -1094,7 +1112,7 @@ export function boards(v: View): BoardModel[] {
   for (const l of v.leases.values()) { const list = heldBy.get(l.agentId); if (list) list.push(l.path); else heldBy.set(l.agentId, [l.path]); }
   const handoffsByTask = new Map<string, HandoffDeliveryModel[]>();
   for (const delivery of v.handoffDeliveries.values()) {
-    const row = { ...delivery, receiver: label(delivery.receiver) };
+    const row = { ...delivery, receiverId: delivery.receiver, receiver: label(delivery.receiver) };
     const list = handoffsByTask.get(delivery.taskKey);
     if (list) list.push(row);
     else handoffsByTask.set(delivery.taskKey, [row]);

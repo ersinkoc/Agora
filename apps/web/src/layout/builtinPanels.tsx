@@ -1,6 +1,6 @@
 // The built-in panels (ADR-0068 rung 3): the registry's facts (panels.ts) with each panel's drawing. A drawing sees only the context
 // the window gives its pane and acts only through that context's actions; the window draws the pane bar around it.
-import { Fragment, Suspense, lazy, type ReactNode } from 'react';
+import { Fragment, Suspense, lazy, useState, type ReactNode } from 'react';
 import { visible } from '../net/hidden';
 import { t } from '../i18n';
 import { type AgentTileModel, endedWithError } from '../model';
@@ -32,6 +32,7 @@ import { PreviewPane } from '../components/PreviewPane';
 import { FleetMap } from '../components/FleetMap';
 import { BUILTIN_PANELS, PANEL_INFO, TOOL_PANELS, type BuiltinPanel, type PanelActions, type PanelContext, type PanelDef, type PanelRender, type PanelState, type ToolPanel, panelRegistry } from './panels';
 
+const Office = lazy(() => import('../office/Office'));
 const TerminalView = lazy(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
 
 /** The window's actions before they are given to one pane (which adds its own `rebind`). */
@@ -150,6 +151,22 @@ function tool(panel: ToolPanel): PanelRender {
   };
 }
 
+// The map can open an optional, separately loaded view of the same fleet.
+function Topology({ state, onOpen }: { state: PanelState; onOpen: PanelActions['openAgent'] }) {
+  const [office, setOffice] = useState(false);
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="flex shrink-0 gap-1 border-b border-line bg-surface-1 px-2 py-1" role="group" aria-label={t('map-panel')}>
+        <button type="button" className={`kit-btn kit-btn--sm ${office ? '' : 'kit-btn--primary'}`} aria-pressed={!office} onClick={() => setOffice(false)}>{t('map-panel')}</button>
+        <button type="button" className={`kit-btn kit-btn--sm ${office ? 'kit-btn--primary' : ''}`} aria-pressed={office} onClick={() => setOffice(true)}>{t('office-view')}</button>
+      </div>
+      {office ? <Suspense fallback={<div className="fleet-map fleet-map--empty" role="status">{t('office-loading')}</div>}>
+        <Office state={state} onOpen={onOpen} />
+      </Suspense> : <FleetMap machines={state.machines} fleet={state.fleet} messages={state.messages} boards={state.boards} onOpen={onOpen} />}
+    </div>
+  );
+}
+
 // Each built-in panel's drawing. Every panel the registry lists has one (the empty pane's chooser is the window's own).
 const RENDERS: Record<Exclude<BuiltinPanel, 'empty'>, PanelRender> = {
   fleet: ({ state, actions }) => homeView(state, actions),
@@ -157,7 +174,7 @@ const RENDERS: Record<Exclude<BuiltinPanel, 'empty'>, PanelRender> = {
   tasks: details('board'),
   messages: details('messages'),
   usage: details('usage'),
-  map: ({ state, actions }) => <FleetMap machines={state.machines} fleet={state.fleet} messages={state.messages} boards={state.boards} onOpen={actions.openAgent} />,
+  map: ({ state, actions }) => <Topology state={state} onOpen={actions.openAgent} />,
   preview: ({ state, actions }) => <PreviewPane state={state.previews} actions={actions.previews} machines={state.machines} fleet={state.fleet} />,
   theme: () => <div className="min-h-0 flex-1 overflow-y-auto"><ThemeEditor /></div>,
   terminal: tool('terminal'),

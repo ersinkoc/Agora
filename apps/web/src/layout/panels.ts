@@ -12,7 +12,7 @@ import type { CommitItem } from '../net/history';
 import type { DiffSource } from '../net/diff';
 import type { WorkspaceFiles } from '../net/files';
 import type { UsageSummary } from '../net/usage';
-import type { ApprovalModel, BoardModel, MachineModel, MessageModel, ProjectCost } from '../net/view';
+import type { ApprovalModel, BoardModel, MachineModel, MessageModel, ProjectCost, ProjectLocation } from '../net/view';
 import type { TerminalSource } from '../terminal/source';
 import type { ChatActions, PromptSend } from '../components/chatActions';
 import type { GiveApi } from '../components/GiveTask';
@@ -86,6 +86,7 @@ export interface PanelState {
   readonly changed: readonly AgentTileModel[];
   readonly messages: readonly MessageModel[];
   readonly boards: readonly BoardModel[];
+  readonly locations?: readonly ProjectLocation[];
   readonly usage?: UsageSummary;
   readonly projects: readonly ProjectCost[];
   readonly now: number;

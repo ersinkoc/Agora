@@ -44,7 +44,7 @@ Panels:
 | `tasks` | the shared tasks |
 | `messages` | messages between agents |
 | `usage` | tokens, context and time |
-| `map` | a live map of the hub, the machines and their agents, with the messages between them |
+| `map` | a live map of the hub, the machines and their agents, with the messages between them, plus the 3D Office in the web and desktop window |
 | `preview` | an agent's local web app (a port you opened on one of your machines), in a frame of its own |
 | `theme` | the theme editor (web window) |
 | `empty` | a chooser |
@@ -52,6 +52,23 @@ Panels:
 A panel this client does not know is kept and shown as a placeholder; it never fails the layout. The terminal client draws
 `terminal`, `agent`, `approvals`, `fleet`, `messages`, `map`, `usage`, `tasks`, `changes`, `conversation`, `files`, `manager` and
 `empty` (the eight before `empty` as text, read-only), and shows the others as "open in the window to see it".
+
+## 3D Office
+
+Open **Map → 3D Office** in the window. Machines are buildings, projects are floors, and each
+running agent gets a desk. Choose a building, floor or agent from the scene or the directory.
+Drag to orbit, scroll or pinch to zoom, or right-drag to pan. With the scene focused, arrow keys
+also pan. Use **Full screen** to explore the campus at the size of your screen. Open an agent from its desk to use its normal controls and answer requests.
+
+The board mirrors the project's shared tasks. New direct messages fly as paper planes within
+a building or travel in pneumatic capsules through the hub between buildings. New task assignments
+and delivered handoffs move as cards. A task delivery brings the recipient
+to the board. The approval marker comes from the same state as **Needs you**. The cat and iguana
+are scenery. Offline machines stay in the directory. In dense scenes, use the directory to visit
+buildings, floors and desks beyond the ones displayed at first.
+
+Motion can be paused and follows the system's reduced-motion preference. The directory, boards
+and recent messages also work with WebGL 2 unavailable.
 
 ## Rules when it is read
 

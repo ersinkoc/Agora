@@ -2,6 +2,7 @@
 
 | Component | Use | License | Source |
 | --- | --- | --- | --- |
+| Three.js | WebGL renderer and camera controls for the optional 3D Office | MIT, Copyright © 2010–2026 three.js authors | https://github.com/mrdoob/three.js |
 | models.dev | Model metadata and per-token prices (ADR-0021); a trimmed snapshot is embedded in the hub (`crates/agora-hub/data/prices.json`) | MIT | https://github.com/sst/models.dev |
 | Catppuccin palette | Colour values of Catppuccin Mocha in the starter theme `apps/web/src/themes/starter/catppuccin-mocha.json` | MIT, Copyright (c) 2021 Catppuccin | https://github.com/catppuccin/palette |
 | Dracula | Colour values of Dracula (its palette, and its terminal colours from the official Alacritty port) in `apps/web/src/themes/starter/dracula.json` | MIT, Copyright (c) 2023 Dracula Theme (`dracula-theme`), Copyright (c) 2018 Dracula Theme (`alacritty`) | https://github.com/dracula/dracula-theme, https://github.com/dracula/alacritty |

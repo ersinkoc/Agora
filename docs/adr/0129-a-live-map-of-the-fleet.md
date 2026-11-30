@@ -60,3 +60,9 @@ between them, in the web window and the desktop app"; **decision**: an ADR and a
    dim with when it was last seen), each machine's agents with their helpers under them (ADR-0057), and how many of the recent messages
    each agent wrote or got, where the window moves a dot. Nothing moves in a terminal; the counts change as the snapshot does.
 
+
+4. The separately loaded **3D Office** (2026-11-30, requested by the maintainer with Three.js) opens from the web map's toolbar.
+   The SVG map remains the default. The office uses the same window projections for machines, projects, agents, approvals and mesh
+   traffic. Its Three.js dependency is confined to the optional view. Machines are buildings with project floors, and confirmed
+   direct messages use paper planes on one machine or pneumatic capsules via the hub between machines. See
+   [3D Office controls](../manual/layouts.md#3d-office).

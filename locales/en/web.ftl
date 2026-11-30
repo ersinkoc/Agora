@@ -2586,3 +2586,43 @@ board-review-return = Return to Backlog
 board-review-accept = Accept
 board-review-read-failed = Could not load this report. Try again.
 board-review-decision-failed = Could not save this decision. Check the task and try again.
+
+# Live 3D office
+office-view = 3D Office
+office-title = Live Office
+office-campus = Campus
+office-machine = Building
+office-floor = Floor
+office-all-floors = All floors
+office-reset = Reset camera
+office-fullscreen = Full screen
+office-exit-fullscreen = Exit full screen
+office-loading = Opening the office…
+office-unavailable = 3D is unavailable on this device. You can still browse the office directory.
+office-scene = 3D office. Drag to orbit, scroll or pinch to zoom, and use arrow keys to move.
+office-controls = Drag to orbit · Scroll or pinch to zoom · Right-drag or arrow keys to move
+office-pause = Pause motion
+office-play = Resume motion
+office-count = { $count } buildings · { $agents } agents
+office-floors = { $count ->
+    [one] One floor
+   *[other] { $count } floors
+}
+office-empty-floor = No agents on this floor
+office-empty-building = No project floors on this machine
+office-directory = Directory
+office-open-machine = Open machine
+office-open-agent = Open agent
+office-board = Project board
+office-recent = Recent messages
+office-task-open = Backlog
+office-task-claimed = In progress
+office-task-review = Review
+office-task-done = Done
+office-more-buildings = Choose a building to see the rest of the campus.
+office-more-floors = Choose a floor to see the rest of this building.
+office-more-agents = Choose an agent in the directory to visit their desk.
+office-agents = { $count } agents
+office-back-floor = Back to { $name }
+office-message-route = { $from } → { $to }
+office-workspace = Workspace
