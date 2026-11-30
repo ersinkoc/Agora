@@ -174,6 +174,10 @@ Constraints:
      `idle`. `--settings` is checked on 2.1.332. Verify the events, the stdin shape and the matcher on that
      version (a scratch folder, a one-word prompt and a refused `touch probe.txt`) before the manifest declares them. Record the
      version in a comment, as for launch flags. A start with `--bare` runs no hooks and falls back to the screen.
+     **Amendment A** (2026-11-30, the maintainer: "evet", after the macOS check of 2.1.332,
+     `docs/reviews/2026-11-30-claude-code-hooks-macos.md`): `PermissionRequest` → `blocked` as well. It fires as the question appears,
+     where `Notification` with `permission_prompt` comes about 6 s later; both stay, so an older version without `PermissionRequest`
+     is still read. The check on that version is done on macOS (events, stdin with `session_id`, the matcher); Windows is not checked.
    - **Codex**: a format for `-c` overrides is added only once a real 0.172 (or later) run shows the hook keys, the events, and that a
      hook passed this way does not stop every start at the review dialog. If it does, no Codex hook ships and Codex stays on screen
      and title rules (PR #1204). Its `notify` program (turn finished) is the fallback to check.
