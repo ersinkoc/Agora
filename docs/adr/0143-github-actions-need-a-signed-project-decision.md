@@ -1,6 +1,7 @@
 # 0143. GitHub actions need a signed project decision
-Status: Proposed
+Status: Accepted
 Date: 2026-12-01
+Accepted: 2026-12-01
 
 ## Context
 
