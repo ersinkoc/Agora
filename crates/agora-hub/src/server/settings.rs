@@ -1,0 +1,572 @@
+//! Commands the hub answers itself (devices, plugins, notices, settings), node queries, certificate renewal and the audit log.
+
+use super::*;
+
+/// ADR-0061: the device commands a client sends, answered here; `None` for any other command. Registering and listing are open to
+/// every signed-in person for their own devices; a viewer, who cannot act on a machine, cannot endorse or revoke.
+pub(super) fn device_command(
+    hub: &Hub,
+    who: &crate::users::Access,
+    req: &v1::CommandRequest,
+) -> Option<v1::CommandResponse> {
+    use command_request::Command as C;
+    let devices = crate::devices::Devices::new(hub.store());
+    let now = now_ms();
+    let empty = || command_ok::Result::Empty(v1::Empty {});
+    let viewer = who.role == crate::users::Role::Viewer;
+    let aimed = !req.target_node.is_empty();
+    let (action, result): (&str, Result<command_ok::Result, Error>) = match &req.command {
+        // Nothing is registered, kept or carried for a request that names a node: device commands are the hub's.
+        Some(
+            C::DeviceRegister(_)
+            | C::DeviceList(_)
+            | C::DeviceAskApproval(_)
+            | C::DeviceEndorse(_)
+            | C::DeviceRevoke(_),
+        ) if aimed => (
+            "",
+            Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "target_node")),
+        ),
+        Some(C::DeviceRegister(r)) => ("", devices.register(&who.user, r, now).map(|()| empty())),
+        Some(C::DeviceList(_)) => (
+            "",
+            devices
+                .list_for(&who.user)
+                .map(|devices| command_ok::Result::DeviceList(v1::DeviceListResult { devices })),
+        ),
+        Some(C::DeviceAskApproval(a)) => (
+            "device.ask_approval",
+            devices.ask_approval(&who.user, a, now).map(|()| empty()),
+        ),
+        Some(C::DeviceEndorse(_) | C::DeviceRevoke(_)) if viewer => (
+            match req.command.as_ref() {
+                Some(C::DeviceRevoke(_)) => "device.revoke",
+                _ => "device.endorse",
+            },
+            Err(Error::new(ErrorCode::AuthForbidden).with("action", command_name(req).as_str())),
+        ),
+        Some(C::DeviceEndorse(d)) => (
+            "device.endorse",
+            match &d.endorsement {
+                None => {
+                    Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "endorsement"))
+                }
+                Some(e) => devices.record_endorsement(&who.user, e, now).map(|()| {
+                    carry_device_change(hub, C::DeviceEndorse(d.clone()), &e.nodes);
+                    empty()
+                }),
+            },
+        ),
+        Some(C::DeviceRevoke(d)) => (
+            "device.revoke",
+            match &d.revocation {
+                None => {
+                    Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "revocation"))
+                }
+                Some(r) => devices.record_revocation(&who.user, r, now).map(|()| {
+                    carry_device_change(hub, C::DeviceRevoke(d.clone()), &[]);
+                    // A preview its device opened ends now (ADR-0088 Amendment A).
+                    hub.previews().recheck();
+                    empty()
+                }),
+            },
+        ),
+        _ => return None,
+    };
+    if !action.is_empty() {
+        let outcome = match &result {
+            Ok(_) => "ok",
+            Err(e) => e.code.as_str(),
+        };
+        audit(hub, who, action, "", outcome);
+    }
+    Some(match result {
+        Ok(ok) => v1::CommandResponse {
+            request_id: req.request_id.clone(),
+            result: Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(ok),
+            })),
+        },
+        Err(e) => error_response(&req.request_id, &e),
+    })
+}
+
+/// ADR-0114 decisions 6 and 7: the plugin commands a window sends, answered here; `None` for any other command. Every signed-in person,
+/// owner, member or viewer, may list the installed plugins and the catalog's entries, fetch the installed packages and set or read their
+/// own grants: a plugin only reads what its
+/// person can already see in the window, and choosing what it may see is the person's own (a viewer could use no plugin otherwise). No
+/// message installs or removes a plugin: that is the owner's, on the hub's machine (`agora hub plugin`). A request that names a node is
+/// refused, as for the device commands.
+pub(crate) fn plugin_command(
+    hub: &Hub,
+    who: &crate::users::Access,
+    req: &v1::CommandRequest,
+) -> Option<v1::CommandResponse> {
+    use command_request::Command as C;
+    let plugins = crate::plugins::Plugins::new(hub.store());
+    let internal = |_| Error::new(ErrorCode::Internal).with("incident_id", "plugins");
+    let empty = || command_ok::Result::Empty(v1::Empty {});
+    // Each person's grant changes are limited (one refusal row per span, `crate::dispatch::Admit`); nothing changes when refused.
+    let admit = match &req.command {
+        Some(C::PluginGrantSet(_) | C::PluginGrantRemove(_)) if req.target_node.is_empty() => hub
+            .grant_writes()
+            .admit(&who.user, std::time::Instant::now()),
+        _ => crate::dispatch::Admit::Yes,
+    };
+    let (action, result): (&str, Result<command_ok::Result, Error>) = match &req.command {
+        Some(
+            C::PluginList(_)
+            | C::PluginFetch(_)
+            | C::PluginGrantList(_)
+            | C::PluginGrantSet(_)
+            | C::PluginGrantRemove(_)
+            | C::PluginCatalogList(_)
+            | C::PluginCatalogScreenshot(_),
+        ) if !req.target_node.is_empty() => (
+            "",
+            Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "target_node")),
+        ),
+        Some(C::PluginList(_)) => (
+            "",
+            plugins
+                .list()
+                .map(|plugins| command_ok::Result::PluginList(v1::PluginListResult { plugins }))
+                .map_err(internal),
+        ),
+        // ADR-0114 decision 7: the catalog's entries, read only (installing from it is the owner's, on the hub's machine).
+        Some(C::PluginCatalogList(_)) => (
+            "",
+            crate::plugin_catalog::list(hub.store())
+                .map(command_ok::Result::PluginCatalogList)
+                .map_err(internal),
+        ),
+        // ADR-0120: one screenshot of a catalog plugin, as the hub fetched and checked it.
+        Some(C::PluginCatalogScreenshot(c)) => (
+            "",
+            crate::plugin_catalog::screenshot(hub.store(), &c.plugin_id, c.index)
+                .map(command_ok::Result::PluginCatalogScreenshot),
+        ),
+        Some(C::PluginFetch(f)) => (
+            "",
+            plugins
+                .piece(&f.plugin_id, &f.sha256, f.offset)
+                .map(command_ok::Result::PluginFetch),
+        ),
+        Some(C::PluginGrantList(_)) => (
+            "",
+            plugins
+                .grants_of(&who.user)
+                .map(|grants| {
+                    command_ok::Result::PluginGrantList(v1::PluginGrantListResult { grants })
+                })
+                .map_err(internal),
+        ),
+        Some(C::PluginGrantSet(_) | C::PluginGrantRemove(_))
+            if admit != crate::dispatch::Admit::Yes =>
+        {
+            (
+                if admit == crate::dispatch::Admit::First {
+                    if matches!(req.command, Some(C::PluginGrantSet(_))) {
+                        "plugin.grant"
+                    } else {
+                        "plugin.ungrant"
+                    }
+                } else {
+                    ""
+                },
+                Err(Error::new(ErrorCode::RateLimited)
+                    .with("limit", hub.grant_writes().max() as i64)),
+            )
+        }
+        Some(C::PluginGrantSet(g)) => (
+            "plugin.grant",
+            plugins.set_grant(&who.user, g, now_ms()).map(|()| empty()),
+        ),
+        Some(C::PluginGrantRemove(g)) => (
+            "plugin.ungrant",
+            plugins
+                .remove_grant(&who.user, &g.plugin_id)
+                .map(|()| empty())
+                .map_err(internal),
+        ),
+        _ => return None,
+    };
+    if !action.is_empty() {
+        // Which plugin, when the id is one a manifest could have (anything else a window sent is not written into the trail).
+        let id = match &req.command {
+            Some(C::PluginGrantSet(g)) => g.plugin_id.as_str(),
+            Some(C::PluginGrantRemove(g)) => g.plugin_id.as_str(),
+            _ => "",
+        };
+        let plain = !id.is_empty()
+            && id.len() <= 40
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+        // The row's place names the plugin, as for the owner's `plugin.add` and `plugin.remove`.
+        let outcome = match &result {
+            Ok(_) => "ok",
+            Err(e) => e.code.as_str(),
+        };
+        audit(hub, who, action, if plain { id } else { "" }, outcome);
+    }
+    Some(match result {
+        Ok(ok) => v1::CommandResponse {
+            request_id: req.request_id.clone(),
+            result: Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(ok),
+            })),
+        },
+        Err(e) => error_response(&req.request_id, &e),
+    })
+}
+
+/// ADR-0130 Amendment B: a page of the signed-in person's own notices (the tasks they gave that were accepted), answered here; `None` for
+/// any other command. Nothing in the request names a person: the page is the session's person's (`who.user`), and a notice of a project
+/// they can no longer read is left out of every page. A request that names a node is refused.
+pub(crate) fn personal_notices_command(
+    hub: &Hub,
+    who: &crate::users::Access,
+    req: &v1::CommandRequest,
+) -> Option<v1::CommandResponse> {
+    let Some(command_request::Command::PersonalNoticesPage(page)) = &req.command else {
+        return None;
+    };
+    let result = if req.target_node.is_empty() {
+        hub.personal_notices_page(&who.user, who.projects.as_ref(), page, now_ms())
+    } else {
+        Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "target_node"))
+    };
+    Some(match result {
+        Ok(page) => v1::CommandResponse {
+            request_id: req.request_id.clone(),
+            result: Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(command_ok::Result::PersonalNoticesPage(page)),
+            })),
+        },
+        Err(e) => error_response(&req.request_id, &e),
+    })
+}
+
+/// ADR-0113 decision 6 (step 4): a person's own settings value, answered here; `None` for any other command. Every signed-in person,
+/// owner, member or viewer, reads and writes only their own: the value is keyed by the session's person (`who.user`), and nothing in
+/// the request names a person. The hub keeps the value as opaque bytes and never reads it. A write is an audit row of the person
+/// (`settings.set`, its `node` the key) with its outcome, and nothing of the value; a read and a stale write write none. A request that names a node
+/// is refused, as for the device and plugin commands.
+pub(crate) fn settings_command(
+    hub: &Hub,
+    who: &crate::users::Access,
+    req: &v1::CommandRequest,
+) -> Option<v1::CommandResponse> {
+    use command_request::Command as C;
+    let settings = crate::user_settings::UserSettings::new(hub.store());
+    let result = match &req.command {
+        Some(C::UserSettingsGet(_) | C::UserSettingsSet(_)) if !req.target_node.is_empty() => {
+            Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "target_node"))
+        }
+        Some(C::UserSettingsGet(g)) => settings.get(&who.user, &g.key),
+        Some(C::UserSettingsSet(s)) => {
+            // The key when it is one the hub keeps (anything else a window sent is not written into the trail).
+            let key = crate::user_settings::known_key(&s.key).unwrap_or("");
+            // Each person's writes are limited; past the limit nothing changes, and only the first refusal of a span is a row.
+            let admit = hub
+                .settings_writes()
+                .admit(&who.user, std::time::Instant::now());
+            let r = if admit == crate::dispatch::Admit::Yes {
+                settings.set(&who.user, s, now_ms())
+            } else {
+                Err(Error::new(ErrorCode::RateLimited)
+                    .with("limit", hub.settings_writes().max() as i64))
+            };
+            // A stale write is routine (two windows of one person writing after the same edit, the second reads, merges and writes
+            // again) and changed nothing: it writes no row, so the person's Activity holds one row per change.
+            match &r {
+                Ok(_) => {
+                    audit(hub, who, "settings.set", key, "ok");
+                }
+                Err(e) if e.code == ErrorCode::SettingsStale => {}
+                Err(_) if admit == crate::dispatch::Admit::Again => {}
+                Err(e) => {
+                    audit(hub, who, "settings.set", key, e.code.as_str());
+                }
+            }
+            r
+        }
+        _ => return None,
+    };
+    Some(match result {
+        Ok(value) => v1::CommandResponse {
+            request_id: req.request_id.clone(),
+            result: Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(command_ok::Result::UserSettings(value)),
+            })),
+        },
+        Err(e) => error_response(&req.request_id, &e),
+    })
+}
+
+/// ADR-0061: hands an endorsement or revocation to every connected node that verifies them (for an endorsement that names machines,
+/// only those). A node that is not connected gets it when it connects ([`give_device_changes`]). The answers are not waited for: what
+/// a node did shows in its next `NodeTrustedDevices`, and the node keeps its own record of every one it refused.
+pub(super) fn carry_device_change(hub: &Hub, command: command_request::Command, nodes: &[String]) {
+    let devices = crate::devices::Devices::new(hub.store());
+    for node in hub.router().nodes_with("device.trust") {
+        // An endorsement goes only to machines its device's person may act on (as the device list does); a revocation, which can
+        // only narrow, goes everywhere.
+        let relevant = match &command {
+            command_request::Command::DeviceEndorse(d) => d.endorsement.as_ref().is_some_and(|e| {
+                devices
+                    .list_for_node(&node)
+                    .is_ok_and(|l| l.iter().any(|x| x.device_id == e.device_id))
+            }),
+            _ => true,
+        };
+        if relevant && (nodes.is_empty() || nodes.contains(&node)) {
+            let req = v1::CommandRequest {
+                request_id: String::new(),
+                idempotency_key: String::new(),
+                target_node: String::new(),
+                command: Some(command.clone()),
+            };
+            let _ = hub.router().send(&node, req);
+        }
+    }
+}
+
+/// ADR-0061: everything a node that just connected may have missed: endorsements that have not expired (for it), then revocations.
+/// Applying one twice changes nothing on the node.
+pub(super) fn give_device_changes(hub: &Hub, node_id: &str) {
+    let Ok((endorsements, revocations)) =
+        crate::devices::Devices::new(hub.store()).for_machines(now_ms())
+    else {
+        return;
+    };
+    let relevant: Vec<String> = crate::devices::Devices::new(hub.store())
+        .list_for_node(node_id)
+        .map(|l| l.into_iter().map(|d| d.device_id).collect())
+        .unwrap_or_default();
+    let commands = endorsements
+        .into_iter()
+        .filter(|e| e.nodes.is_empty() || e.nodes.iter().any(|n| n == node_id))
+        .filter(|e| relevant.contains(&e.device_id))
+        .map(|e| {
+            command_request::Command::DeviceEndorse(v1::DeviceEndorse {
+                endorsement: Some(e),
+            })
+        })
+        .chain(revocations.into_iter().map(|r| {
+            command_request::Command::DeviceRevoke(v1::DeviceRevoke {
+                revocation: Some(r),
+            })
+        }));
+    for command in commands {
+        let req = v1::CommandRequest {
+            request_id: String::new(),
+            idempotency_key: String::new(),
+            target_node: String::new(),
+            command: Some(command),
+        };
+        let _ = hub.router().send(node_id, req);
+    }
+}
+
+/// ADR-0061: a node's one question on a connection of its own (made with its certificate, before any `Hello`): `DeviceList`, so the
+/// owner at the machine can choose which registered devices it trusts (`agora node trust --from-hub`) while the node's own connection
+/// stays as it is. One answer, then the connection ends; nothing else is accepted this way.
+pub(super) async fn serve_node_query<S>(
+    mut conn: Conn<S>,
+    hub: &Hub,
+    ca: Option<&Ca>,
+    id: &crate::tls::NodeIdentity,
+    first: Frame,
+) -> Result<(), ServeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let node_id = id.node_id.as_str();
+    let req =
+        v1::CommandRequest::decode(first.payload.as_slice()).map_err(|_| invalid("request"))?;
+    let resp = match req.command {
+        Some(command_request::Command::DeviceList(_)) => {
+            match crate::devices::Devices::new(hub.store()).list_for_node(node_id) {
+                Ok(devices) => v1::CommandResponse {
+                    request_id: req.request_id.clone(),
+                    result: Some(command_response::Result::Ok(v1::CommandOk {
+                        result: Some(command_ok::Result::DeviceList(v1::DeviceListResult {
+                            devices,
+                        })),
+                    })),
+                },
+                Err(e) => error_response(&req.request_id, &e),
+            }
+        }
+        // ADR-0085: renewal, only here (the connection's certificate verified and was found active before this function ran).
+        Some(command_request::Command::Renew(r)) => match ca {
+            Some(ca) => renew_certificate(hub, ca, id, &r, &req.request_id),
+            // A hub without a CA issues nothing.
+            None => error_response(
+                &req.request_id,
+                &Error::new(ErrorCode::ProtocolCapabilityMissing)
+                    .with("capability", "enroll.renew"),
+            ),
+        },
+        _ => error_response(
+            &req.request_id,
+            &Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "command"),
+        ),
+    };
+    conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
+        .await?;
+    conn.close().await;
+    Ok(())
+}
+
+/// When a certificate just signed stops being valid, in ms: read from the certificate itself, so enrolment and renewal report the same
+/// end (audit F345); `now + lifetime` only if it cannot be read.
+pub(super) fn cert_not_after_ms(cert_pem: &str, now_ms: u64, lifetime_ms: u64) -> u64 {
+    crate::ca::cert_not_after_secs(cert_pem)
+        .ok()
+        .and_then(|s| u64::try_from(s).ok())
+        .map_or_else(
+            || now_ms.saturating_add(lifetime_ms),
+            |s| s.saturating_mul(1000),
+        )
+}
+
+/// ADR-0085: answers a machine's `RenewRequest`. The refusal reasons are `enroll.renew_refused`'s; a CSR that does not parse is an invalid
+/// message; a store that cannot be read or written is `internal` (the machine keeps its certificate and asks again).
+pub(super) fn renew_certificate(
+    hub: &Hub,
+    ca: &Ca,
+    id: &crate::tls::NodeIdentity,
+    r: &v1::RenewRequest,
+    request_id: &str,
+) -> v1::CommandResponse {
+    use crate::enroll::{RenewError, RenewFrom};
+    let now = now_ms();
+    let from = RenewFrom {
+        serial_hex: &id.serial_hex,
+        node_id: &id.node_id,
+        not_after_secs: id.not_after_secs,
+    };
+    match Enrollment::new(hub.store()).renew(ca, &from, &r.csr_pem, now) {
+        Ok(issued) => {
+            // From the certificate itself: a certificate sent again keeps its own end.
+            let not_after_ms = cert_not_after_ms(&issued.cert_pem, now, ca.lifetime_ms());
+            v1::CommandResponse {
+                request_id: request_id.to_string(),
+                result: Some(command_response::Result::Ok(v1::CommandOk {
+                    result: Some(command_ok::Result::Renew(v1::RenewResponse {
+                        cert_pem: issued.cert_pem,
+                        not_after_ms,
+                    })),
+                })),
+            }
+        }
+        Err(RenewError::Refused(why)) => error_response(
+            request_id,
+            &Error::new(ErrorCode::EnrollRenewRefused).with("reason", why.reason()),
+        ),
+        Err(RenewError::Ca(_)) => error_response(
+            request_id,
+            &Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "csr_pem"),
+        ),
+        Err(RenewError::Store(_)) => error_response(
+            request_id,
+            &Error::new(ErrorCode::Internal).with("incident_id", "enroll.renew"),
+        ),
+    }
+}
+
+/// Appends a row to the audit trail. A failure to write is not allowed to take the hub down with it.
+pub(super) fn audit(
+    hub: &Hub,
+    who: &crate::users::Access,
+    action: &str,
+    node: &str,
+    outcome: &str,
+) -> Option<i64> {
+    crate::audit::Audit::new(hub.store())
+        .record_in(&who.session, now_ms(), &who.user, action, node, outcome)
+        .ok()
+}
+
+pub(super) fn audit_command(
+    hub: &Hub,
+    who: &crate::users::Access,
+    req: &v1::CommandRequest,
+    action: &str,
+    outcome: &str,
+) {
+    let (target, _) = hub.audit_target(req);
+    let _ = crate::audit::Audit::new(hub.store()).record_target(
+        &who.session,
+        now_ms(),
+        &who.user,
+        action,
+        outcome,
+        &target,
+    );
+}
+
+/// The audit row's action: the command's schema name, with the launch options a start chose (ADR-0059: `AgentLaunch[skip-permissions]`).
+pub(super) fn audit_action(req: &v1::CommandRequest) -> String {
+    let options = match &req.command {
+        Some(command_request::Command::AgentLaunch(a)) => a.launch_options.as_slice(),
+        Some(command_request::Command::AgentStart(a)) => a.launch_options.as_slice(),
+        _ => &[],
+    };
+    // ADR-0066: and the settings, `AgentLaunch[model=x,effort=high]`, so the audit trail shows what an agent was asked to run with.
+    let settings = match &req.command {
+        Some(command_request::Command::AgentLaunch(a)) => a.settings.as_slice(),
+        Some(command_request::Command::AgentStart(a)) => a.settings.as_slice(),
+        _ => &[],
+    };
+    let name = command_name(req);
+    // The audit text is bounded here, before the node validates anything (what is sent to the node is not touched): at most
+    // `AUDIT_MAX_CHOSEN` entries, each cut to `AUDIT_MAX_ENTRY` bytes, with a mark where something was left out.
+    let mut chosen: Vec<String> = options
+        .iter()
+        .map(String::as_str)
+        .map(clip_for_audit)
+        .chain(
+            settings
+                .iter()
+                .map(|st| format!("{}={}", clip_for_audit(&st.id), clip_for_audit(&st.value))),
+        )
+        .take(AUDIT_MAX_CHOSEN)
+        .collect();
+    let total = options.len() + settings.len();
+    if total > AUDIT_MAX_CHOSEN {
+        chosen.push(format!("+{}", total - AUDIT_MAX_CHOSEN));
+    }
+    if chosen.is_empty() {
+        name
+    } else {
+        format!("{name}[{}]", chosen.join(","))
+    }
+}
+
+/// Most launch options and settings written into one audit row (the manifest's own maximum of settings is 8; this is generous).
+pub(super) const AUDIT_MAX_CHOSEN: usize = 16;
+/// Longest one id, value or option written into an audit row, in bytes.
+pub(super) const AUDIT_MAX_ENTRY: usize = 128;
+
+/// `text` cut to [`AUDIT_MAX_ENTRY`] bytes at a character boundary, with `~` where it was cut.
+pub(super) fn clip_for_audit(text: &str) -> String {
+    if text.len() <= AUDIT_MAX_ENTRY {
+        return text.to_string();
+    }
+    let mut end = AUDIT_MAX_ENTRY;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}~", &text[..end])
+}
+
+pub(crate) fn error_response(request_id: &str, e: &Error) -> v1::CommandResponse {
+    v1::CommandResponse {
+        request_id: request_id.to_string(),
+        result: Some(command_response::Result::Err(e.to_info())),
+    }
+}

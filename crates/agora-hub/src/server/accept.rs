@@ -1,0 +1,443 @@
+//! Accepting connections: enrollment, unauthenticated peers, the WebSocket upgrade and the listen loop.
+
+use super::*;
+
+/// An unauthenticated peer: one `EnrollRequest`, one answer. The code is single use, short lived and rate limited
+/// ([`Lockout`], shared by all connections); a refusal never says whether the code was wrong or expired.
+pub async fn serve_enroll<S>(
+    mut conn: Conn<S>,
+    hub: &Hub,
+    ca: &Ca,
+    lockout: &Arc<Lockout>,
+    first: Frame,
+) -> Result<(), ServeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    if (first.stream_id, first.kind) != (STREAM_COMMANDS, 0) {
+        return Err(invalid("frame"));
+    }
+    let req =
+        v1::CommandRequest::decode(first.payload.as_slice()).map_err(|_| invalid("request"))?;
+    let Some(command_request::Command::Enroll(e)) = req.command else {
+        // Nothing but enrollment is available without a certificate.
+        let resp = error_response(&req.request_id, &Error::new(ErrorCode::AuthUnauthenticated));
+        conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
+            .await?;
+        return Err(ServeError::Refused);
+    };
+    let now = now_ms();
+    let mut enrollment = Enrollment::with_lockout(hub.store(), Arc::clone(lockout));
+    let result = enrollment.redeem(ca, &e.code, &e.node_id, &e.csr_pem, now);
+    let resp = match result {
+        Ok(issued) => {
+            let not_after_ms = cert_not_after_ms(&issued.cert_pem, now, ca.lifetime_ms());
+            v1::CommandResponse {
+                request_id: req.request_id.clone(),
+                result: Some(command_response::Result::Ok(v1::CommandOk {
+                    result: Some(command_ok::Result::Enroll(v1::EnrollResponse {
+                        cert_pem: issued.cert_pem,
+                        ca_pem: ca.cert_pem().to_string(),
+                        not_after_ms,
+                        // ADR-0061: candidates only; the owner at the machine says which ones it trusts.
+                        devices: crate::devices::Devices::new(hub.store())
+                            .list_for_node(&e.node_id)
+                            .unwrap_or_default(),
+                    })),
+                })),
+            }
+        }
+        Err(EnrollError::LockedOut { .. }) => error_response(
+            &req.request_id,
+            &Error::new(ErrorCode::AuthForbidden).with("action", "enroll"),
+        ),
+        // Wrong, expired, used, or a request the CA refused: the same answer.
+        Err(_) => error_response(&req.request_id, &Error::new(ErrorCode::AuthUnauthenticated)),
+    };
+    conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
+        .await?;
+    conn.close().await;
+    Ok(())
+}
+
+/// Everything the connection handler needs.
+pub struct ServerState {
+    pub hub: Arc<Hub>,
+    pub support: Support,
+    /// Present when this hub enrolls nodes.
+    pub ca: Option<Ca>,
+    pub lockout: Arc<Lockout>,
+    pub auth: Box<dyn ClientAuth + Send + Sync>,
+    /// The web app, served over HTTP on the same port when present.
+    pub assets: Option<Arc<dyn crate::web::Assets>>,
+    /// Answers `POST /api/session` (sign-in with a one-time code) when present.
+    pub sessions: Option<Arc<dyn crate::web::SessionApi>>,
+}
+
+/// A peer with no certificate: its first frame says what it wants, and the answer is yes only for what it proved.
+/// An enrollment needs nothing but the code; a subscription needs a bearer token the hub accepts.
+pub async fn serve_unauthenticated<S>(
+    conn: Conn<S>,
+    token: Option<&str>,
+    state: &ServerState,
+) -> Result<(), ServeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    serve_unauthenticated_with(conn, token, state, None).await
+}
+
+/// [`serve_unauthenticated`] for a connection whose TLS layer also knows where it came from and its pairing exporter (TLS 1.3 only):
+/// only such a connection can pair (ADR-0065).
+pub async fn serve_unauthenticated_with<S>(
+    conn: Conn<S>,
+    token: Option<&str>,
+    state: &ServerState,
+    pairing: Option<crate::pairing_net::PairPeer>,
+) -> Result<(), ServeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    serve_unauthenticated_within(conn, token, state, pairing, NODE_SILENCE).await
+}
+
+/// [`serve_unauthenticated_with`] where the first frame must arrive within `first_frame`: a peer that says nothing is dropped as a
+/// silent node is (ADR-0070, audit F880).
+pub(super) async fn serve_unauthenticated_within<S>(
+    mut conn: Conn<S>,
+    token: Option<&str>,
+    state: &ServerState,
+    pairing: Option<crate::pairing_net::PairPeer>,
+    first_frame: Duration,
+) -> Result<(), ServeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let first = match tokio::time::timeout(first_frame, conn.recv()).await {
+        Ok(r) => r?,
+        Err(_) => return Err(ServeError::Silent),
+    };
+    let Some(first) = first else {
+        return Ok(());
+    };
+    match (first.stream_id, first.kind) {
+        (STREAM_COMMANDS, 0) => {
+            // A pairing request is told apart from an enrollment by its first command, nothing else.
+            let pairs = matches!(
+                v1::CommandRequest::decode(first.payload.as_slice())
+                    .ok()
+                    .and_then(|r| r.command),
+                Some(
+                    command_request::Command::PairRequest(_)
+                        | command_request::Command::PairReveal(_)
+                )
+            );
+            if pairs {
+                return match pairing {
+                    Some(peer) => {
+                        crate::pairing_net::serve_pairing(
+                            conn,
+                            &state.hub,
+                            state.ca.as_ref(),
+                            first,
+                            peer,
+                        )
+                        .await
+                    }
+                    // No TLS 1.3 binding to bring: pairing is not possible on this connection.
+                    None => Err(ServeError::Refused),
+                };
+            }
+            match &state.ca {
+                Some(ca) => serve_enroll(conn, &state.hub, ca, &state.lockout, first).await,
+                None => Err(ServeError::Refused),
+            }
+        }
+        (STREAM_EVENTS, kinds::SUBSCRIBE) if token.is_some_and(|t| state.auth.check(t)) => {
+            // The token was good when the connection opened; an expired or revoked session must not keep a live one.
+            let token = token.unwrap_or_default();
+            let role = || state.auth.access(token);
+            serve_client_while(conn, &state.hub, first, &role, &|| state.auth.check(token)).await
+        }
+        _ => Err(ServeError::Refused),
+    }
+}
+
+/// One accepted TCP connection, with TLS when `tls` is given. A client certificate that verifies and is not revoked
+/// makes it a node (the certificate names it); no certificate makes it an unauthenticated peer.
+pub async fn handle_connection(
+    state: Arc<ServerState>,
+    tcp: tokio::net::TcpStream,
+    tls: Option<tokio_rustls::TlsAcceptor>,
+) {
+    let _ = handle(&state, tcp, tls, None).await;
+}
+
+/// `leaf_hash` is the hash of the certificate `tls` presents, when the caller knows it (a [`crate::tls::TlsSlot`] does).
+pub(super) async fn handle(
+    state: &ServerState,
+    tcp: tokio::net::TcpStream,
+    tls: Option<tokio_rustls::TlsAcceptor>,
+    leaf_hash: Option<[u8; 32]>,
+) -> Result<(), ServeError> {
+    handle_within(state, tcp, tls, leaf_hash, NODE_SILENCE).await
+}
+
+/// [`handle`] where each step of opening a connection (the TLS handshake, the request head, the WebSocket upgrade, an
+/// unauthenticated peer's first frame) must be done within `opening`; a peer that stalls in any of them is dropped as a silent
+/// node is (ADR-0070, audit F880). The conversation after that keeps its own deadlines.
+pub(super) async fn handle_within(
+    state: &ServerState,
+    tcp: tokio::net::TcpStream,
+    tls: Option<tokio_rustls::TlsAcceptor>,
+    leaf_hash: Option<[u8; 32]>,
+    opening: Duration,
+) -> Result<(), ServeError> {
+    // Who is on the other end: a sign-in from another machine needs the screen password (ADR-0067), the hub's own does not.
+    let peer = tcp.peer_addr().ok().map(|a| a.ip());
+    let Some(acceptor) = tls else {
+        // Without TLS nothing can prove it is a node: only the token path exists (development and tests).
+        let Some(tcp) = websocket_only(tcp, peer, state, opening).await? else {
+            return Ok(());
+        };
+        let (conn, token) = upgrade(tcp, opening).await?;
+        return serve_unauthenticated_within(conn, token.as_deref(), state, None, opening).await;
+    };
+    let stream = tokio::time::timeout(opening, acceptor.accept(tcp))
+        .await
+        .map_err(|_| ServeError::Silent)?
+        .map_err(|e| ServeError::Transport(TransportError::Ws(e.to_string())))?;
+    let identity = crate::tls::identity(stream.get_ref().1.peer_certificates());
+    // ADR-0065: a pairing machine presents no certificate; what binds its number to this TLS session is read here.
+    let pairing = match (&identity, peer) {
+        (None, Some(addr)) => crate::tls::pairing_exporter(stream.get_ref().1).map(|exporter| {
+            crate::pairing_net::PairPeer {
+                addr,
+                exporter,
+                leaf_hash,
+            }
+        }),
+        _ => None,
+    };
+    let Some(stream) = websocket_only(stream, peer, state, opening).await? else {
+        return Ok(());
+    };
+    let (conn, token) = upgrade(stream, opening).await?;
+    match identity {
+        Some(id) => {
+            let active = Enrollment::new(state.hub.store())
+                .is_active(&id.serial_hex)
+                .unwrap_or(false);
+            if !active {
+                return Err(ServeError::Protocol(
+                    Error::new(ErrorCode::AuthDeviceRevoked).with("device_id", id.node_id.as_str()),
+                ));
+            }
+            // ADR-0085: the first connection with a certificate starts the week after which the machine's older certificates are revoked.
+            // Failing to record it must not stop a machine that is allowed in.
+            if let Err(e) = Enrollment::new(state.hub.store()).note_connected(
+                &id.node_id,
+                &id.serial_hex,
+                now_ms(),
+            ) {
+                crate::log_line!("node {}: could not note its certificate: {e:?}", id.node_id);
+            }
+            let mut conn = conn;
+            // The first frame decides; a peer that says nothing is dropped like a silent node (ADR-0070).
+            let first = match tokio::time::timeout(NODE_SILENCE, conn.recv()).await {
+                Ok(r) => r?,
+                Err(_) => return Err(ServeError::Silent),
+            };
+            let Some(first) = first else {
+                return Ok(());
+            };
+            // ADR-0061: a one-shot question on a connection of its own.
+            if (first.stream_id, first.kind) == (STREAM_COMMANDS, 0) {
+                return serve_node_query(conn, &state.hub, state.ca.as_ref(), &id, first).await;
+            }
+            // Revoking a node ends its connection, not only its next one (checked inside the conversation, so it ends as any other).
+            // While the connection is open, only a record that says "revoked" ends it: a store that cannot be read right now is
+            // logged and the connection kept (#558 review), where the check at connect time above refuses on any doubt.
+            let active = || match Enrollment::new(state.hub.store()).is_active(&id.serial_hex) {
+                Ok(active) => active,
+                Err(_) => {
+                    crate::log_line!(
+                        "node {}: enrollment record unreadable; connection kept",
+                        id.node_id
+                    );
+                    true
+                }
+            };
+            serve_node_from(
+                conn,
+                Some(first),
+                &id.node_id,
+                &state.hub,
+                &state.support,
+                NODE_SILENCE,
+                &active,
+            )
+            .await
+        }
+        None => serve_unauthenticated_within(conn, token.as_deref(), state, pairing, opening).await,
+    }
+}
+
+/// The WebSocket upgrade of `stream`, done within `opening` (audit F880).
+pub(super) async fn upgrade<S>(
+    stream: S,
+    opening: Duration,
+) -> Result<(Conn<S>, Option<String>), ServeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    tokio::time::timeout(opening, agora_protocol::ws::accept_with_token(stream))
+        .await
+        .map_err(|_| ServeError::Silent)?
+        .map_err(ServeError::from)
+}
+
+/// How often a live connection is checked against its credential (10 s; `AGORA_RECHECK_MS` shortens it for tests).
+pub(super) fn recheck() -> Duration {
+    std::env::var("AGORA_RECHECK_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .map_or(Duration::from_secs(10), Duration::from_millis)
+}
+
+/// Completes when `valid` first says no. Checked every [`RECHECK`].
+pub(super) async fn still(valid: impl Fn() -> bool) {
+    loop {
+        tokio::time::sleep(recheck()).await;
+        if !valid() {
+            return;
+        }
+    }
+}
+
+/// Answers plain HTTP requests from the assets; returns the stream (replaying what was read) when it is a WebSocket.
+pub(super) async fn websocket_only<S>(
+    stream: S,
+    peer: Option<std::net::IpAddr>,
+    state: &ServerState,
+    read: Duration,
+) -> Result<Option<crate::web::Rewind<S>>, ServeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    match crate::web::route_within(
+        stream,
+        peer,
+        state.assets.as_deref(),
+        state.sessions.as_deref(),
+        read,
+    )
+    .await
+    .map_err(|e| ServeError::Transport(TransportError::Ws(e.to_string())))?
+    {
+        crate::web::First::WebSocket(s) => Ok(Some(s)),
+        crate::web::First::Answered => Ok(None),
+    }
+}
+
+/// Accepts connections for as long as the hub runs; each runs on its own task. A failed accept is waited out, never the end (see
+/// [`run_with`]).
+pub async fn run(
+    listener: tokio::net::TcpListener,
+    state: Arc<ServerState>,
+    tls: Option<tokio_rustls::TlsAcceptor>,
+) {
+    run_with(listener, state, move || tls.clone().map(|a| (a, None))).await;
+}
+
+/// Like [`run`], with a TLS acceptor that can be replaced while the hub runs (a new leaf from the same CA, spec section 5b). Each
+/// connection takes the slot's current acceptor when it is accepted and keeps it.
+pub async fn run_slot(
+    listener: tokio::net::TcpListener,
+    state: Arc<ServerState>,
+    slot: crate::tls::TlsSlot,
+) {
+    run_with(listener, state, move || {
+        let (acceptor, hash) = slot.current();
+        Some((acceptor, Some(hash)))
+    })
+    .await;
+}
+
+pub(super) type Chosen = Option<(tokio_rustls::TlsAcceptor, Option<[u8; 32]>)>;
+
+/// The first and the longest wait after a failed accept.
+pub(super) const ACCEPT_RETRY_FIRST: Duration = Duration::from_millis(10);
+pub(super) const ACCEPT_RETRY_MAX: Duration = Duration::from_secs(1);
+
+pub(super) async fn run_with(
+    listener: tokio::net::TcpListener,
+    state: Arc<ServerState>,
+    tls: impl Fn() -> Chosen,
+) {
+    tokio::select! {
+        () = crate::handoff::run(&state.hub) => {}
+        () = crate::task_notice::run(&state.hub) => {}
+        () = refresh_review_projects(&state.hub) => {}
+        () = accept_connections(listener, Arc::clone(&state), tls) => {}
+    }
+}
+
+pub(super) async fn refresh_review_projects(hub: &Hub) {
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        if let Err(e) = hub.refresh_task_review_projects(now_ms()) {
+            crate::log_line!("task review projects: {e}");
+        }
+    }
+}
+
+pub(super) async fn accept_connections(
+    listener: tokio::net::TcpListener,
+    state: Arc<ServerState>,
+    tls: impl Fn() -> Chosen,
+) {
+    let mut retry = ACCEPT_RETRY_FIRST;
+    loop {
+        // Audit F2061: a failed accept is not the listener's end: the process out of file descriptors for a moment (a flood of
+        // connections), or a connection that failed before it was taken (accept(2) says to retry those). Ending here dropped the
+        // listener and `agora hub` exited 0, which nothing restarts (ADR-0062). The wait keeps a connection that cannot be taken
+        // yet from spinning this loop; it doubles while accepts keep failing and starts again after one that works.
+        let tcp = match listener.accept().await {
+            Ok((tcp, _)) => {
+                retry = ACCEPT_RETRY_FIRST;
+                tcp
+            }
+            // One connection that failed before it was taken: the next is taken at once (no wait, so a burst of them holds nobody).
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::ConnectionAborted
+                        | std::io::ErrorKind::ConnectionReset
+                        | std::io::ErrorKind::Interrupted
+                ) =>
+            {
+                continue
+            }
+            Err(e) => {
+                crate::log_line!("hub accept failed: {e}");
+                tokio::time::sleep(retry).await;
+                retry = (retry * 2).min(ACCEPT_RETRY_MAX);
+                continue;
+            }
+        };
+        // Small frames (a keystroke, an echo) must leave at once: without this, Nagle's algorithm plus the peer's delayed
+        // ACK holds one back for up to 40 ms.
+        let _ = tcp.set_nodelay(true);
+        let (acceptor, leaf_hash) = match tls() {
+            Some((a, h)) => (Some(a), h),
+            None => (None, None),
+        };
+        let state = Arc::clone(&state);
+        tokio::spawn(async move {
+            let _ = handle(&state, tcp, acceptor, leaf_hash).await;
+        });
+    }
+}

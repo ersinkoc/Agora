@@ -1,0 +1,1058 @@
+use super::*;
+
+#[cfg(test)]
+mod snapshot_budget_tests {
+    use super::*;
+    use crate::scope::Scope;
+    use v1::event::Body;
+
+    const SNAPSHOT_POS: u64 = 500;
+
+    fn record(view: &mut View, pos: u64, node: &str, body: Body) -> v1::PositionedEvent {
+        let event = v1::Event {
+            producer_id: node.into(),
+            body: Some(body),
+            ..Default::default()
+        };
+        view.apply_at(pos, &event);
+        v1::PositionedEvent {
+            pos,
+            event: Some(event),
+        }
+    }
+
+    fn fixture(binary: &str) -> View {
+        let mut view = View::default();
+        record(
+            &mut view,
+            1,
+            "n1",
+            Body::NodeOnline(v1::NodeOnline {
+                node_id: "n1".into(),
+                binary: binary.into(),
+                ..Default::default()
+            }),
+        );
+        record(
+            &mut view,
+            2,
+            "n1",
+            Body::AgentStarted(v1::AgentStarted {
+                node_id: "n1".into(),
+                agent_id: "sender".into(),
+                project_id: "p".into(),
+                ..Default::default()
+            }),
+        );
+        record(
+            &mut view,
+            3,
+            "n1",
+            Body::ApprovalRequested(v1::ApprovalRequested {
+                approval_id: "pad".into(),
+                agent_id: "sender".into(),
+                // Keep the padding in the same protobuf length-varint range through the 1 MiB boundary.
+                detail: "x".repeat(512 * 1024),
+                ..Default::default()
+            }),
+        );
+        view
+    }
+
+    fn say(view: &mut View, pos: u64, node: &str, from: &str, body: &str) -> v1::PositionedEvent {
+        record(
+            view,
+            pos,
+            node,
+            Body::MessagePosted(v1::MessagePosted {
+                message_id: format!("m-{pos}"),
+                from_agent_id: from.into(),
+                to: "sender".into(),
+                body: body.into(),
+            }),
+        )
+    }
+
+    fn wire_size(message: &v1::PositionedEvent) -> usize {
+        v1::Snapshot {
+            recent_messages: vec![message.clone()],
+            ..Default::default()
+        }
+        .encoded_len()
+    }
+
+    fn padding(view: &mut View) -> &mut String {
+        let Some(approval) = view.approvals.get_mut("n1/pad") else {
+            panic!("fixture approval is missing");
+        };
+        &mut approval.detail
+    }
+
+    fn leave_space(view: &mut View, bytes: usize, snapshot: impl Fn(&View) -> v1::Snapshot) {
+        let mut base = View {
+            messages: Arc::default(),
+            ..view.clone()
+        };
+        let additional = DEFAULT_MAX_PAYLOAD - bytes - snapshot(&base).encoded_len();
+        let detail = "x".repeat(additional);
+        padding(view).push_str(&detail);
+        padding(&mut base).push_str(&detail);
+        assert_eq!(snapshot(&base).encoded_len(), DEFAULT_MAX_PAYLOAD - bytes);
+    }
+
+    #[test]
+    fn a_full_snapshot_leaves_task_metadata_for_positioned_replay() {
+        let mut view = fixture("");
+        view.messages = Arc::default();
+        record(
+            &mut view,
+            5,
+            crate::ca::RESERVED_HUB_ID,
+            Body::TaskChanged(v1::TaskChanged {
+                task_id: "t-1".into(),
+                project_id: "p".into(),
+                title: "Review this".into(),
+                claimed_by_agent_id: "n1/a".into(),
+                done: false,
+            }),
+        );
+        let snapshot = |view: &View| snapshot_of(view, SNAPSHOT_POS);
+        leave_space(&mut view, 0, snapshot);
+        view.review_projects.insert("p".into());
+        view.task_reviews.insert(
+            "p/t-1".into(),
+            v1::TaskReview {
+                report_revision: 1,
+                state: v1::TaskReviewState::Pending as i32,
+                reporting_agent_id: "n1/a".into(),
+                ..Default::default()
+            },
+        );
+        record(
+            &mut view,
+            6,
+            crate::ca::RESERVED_HUB_ID,
+            Body::TaskParentLinked(v1::TaskParentLinked {
+                project_id: "p".into(),
+                task_id: "t-1".into(),
+                parent_task_id: "t-2".into(),
+            }),
+        );
+        let result = snapshot(&view);
+        assert_eq!(result.encoded_len(), DEFAULT_MAX_PAYLOAD);
+        assert!(result.review_enabled_project_ids.is_empty());
+        assert!(result.tasks[0].review.is_none());
+        assert!(!result.tasks[0].done);
+        assert!(result.tasks[0].parent_task_id.is_none());
+        assert!(matches!(task_metadata_overflow(&view, &result).last(),
+            Some(Body::TaskParentLinked(link)) if link.task_id == "t-1" && link.parent_task_id == "t-2"
+        ));
+    }
+
+    #[test]
+    fn snapshot_history_counts_the_complete_protobuf_element_at_the_boundary() {
+        let mut view = fixture("");
+        let message = say(&mut view, 128, "n1", "sender", &"a".repeat(256));
+        let snapshot = |view: &View| snapshot_of(view, SNAPSHOT_POS);
+        leave_space(&mut view, wire_size(&message), snapshot);
+
+        let exact = snapshot(&view);
+        assert_eq!(exact.encoded_len(), DEFAULT_MAX_PAYLOAD);
+        assert_eq!(exact.recent_messages, [message]);
+
+        padding(&mut view).push('x');
+        let short = snapshot(&view);
+        assert!(short.recent_messages.is_empty());
+        assert!(short.encoded_len() <= DEFAULT_MAX_PAYLOAD);
+    }
+
+    #[test]
+    fn snapshot_history_stops_at_the_first_message_that_does_not_fit() {
+        let mut view = fixture("");
+        let old = say(&mut view, 128, "n1", "sender", "older");
+        say(&mut view, 129, "n1", "sender", &"x".repeat(16 * 1024));
+        let newest = say(&mut view, 130, "n1", "sender", "newest");
+        let snapshot = |view: &View| snapshot_of(view, SNAPSHOT_POS);
+        leave_space(&mut view, wire_size(&old) + wire_size(&newest), snapshot);
+
+        let result = snapshot(&view);
+        assert!(result.encoded_len() <= DEFAULT_MAX_PAYLOAD);
+        assert_eq!(result.recent_messages, [newest]);
+    }
+
+    #[test]
+    fn a_member_budgets_only_its_project_and_sender_copies() {
+        let mut view = fixture("/opt/releases/agora");
+        record(
+            &mut view,
+            4,
+            "n1",
+            Body::AgentStarted(v1::AgentStarted {
+                node_id: "n1".into(),
+                agent_id: "other".into(),
+                project_id: "private".into(),
+                ..Default::default()
+            }),
+        );
+        let visible = say(
+            &mut view,
+            128,
+            "n1",
+            "sender",
+            &"shared project ".repeat(10),
+        );
+        say(&mut view, 129, "n1", "other", &"p".repeat(1024));
+        say(&mut view, 130, "n1", "n2/remote", &"r".repeat(1024));
+        let member = |view: &View| {
+            let scope = Scope::from_view(["n1/p".into()].into(), view);
+            snapshot_of(&scope.filter_view(view), SNAPSHOT_POS)
+        };
+        leave_space(&mut view, wire_size(&visible), member);
+        assert!(snapshot_of(&view, SNAPSHOT_POS).recent_messages.is_empty());
+
+        let result = member(&view);
+        assert_eq!(result.encoded_len(), DEFAULT_MAX_PAYLOAD);
+        assert_eq!(result.recent_messages, [visible]);
+        assert_eq!(result.nodes[0].binary, "agora");
+        assert_eq!(result.agents.len(), 1);
+        assert_eq!(result.agents[0].agent_id, "n1/sender");
+    }
+
+    #[test]
+    fn the_shortened_binary_path_frees_budget_for_a_non_owner() {
+        let mut view = fixture("/opt/a-machine-specific-installation-directory/agora");
+        let message = say(&mut view, 128, "n1", "sender", &"hello ".repeat(40));
+        let non_owner = |view: &View| snapshot_for_client(view, SNAPSHOT_POS, false);
+        leave_space(&mut view, wire_size(&message), non_owner);
+
+        let result = non_owner(&view);
+        assert_eq!(result.encoded_len(), DEFAULT_MAX_PAYLOAD);
+        assert_eq!(result.nodes[0].binary, "agora");
+        assert_eq!(result.recent_messages, [message]);
+        let owner = snapshot_of(&view, SNAPSHOT_POS);
+        assert!(owner.encoded_len() <= DEFAULT_MAX_PAYLOAD);
+        assert!(owner.recent_messages.is_empty());
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod event_writer_tests {
+    use super::*;
+    use crate::store::EventStore;
+    use tokio::io::DuplexStream;
+    use tokio::sync::oneshot;
+
+    fn support() -> Support {
+        Support {
+            generations: vec![1],
+            capabilities: vec![],
+            required: vec![],
+        }
+    }
+
+    fn hello() -> v1::Hello {
+        v1::Hello {
+            role: v1::Role::Node as i32,
+            protocol_generations: vec![1],
+            ..Default::default()
+        }
+    }
+
+    fn online(node: &str, seq: u64) -> Vec<u8> {
+        v1::Event {
+            producer_id: node.into(),
+            seq,
+            at_ms: 1,
+            body: Some(v1::event::Body::NodeOnline(v1::NodeOnline {
+                node_id: node.into(),
+                ..Default::default()
+            })),
+        }
+        .encode_to_vec()
+    }
+
+    async fn recv(node: &mut Conn<DuplexStream>) -> Frame {
+        tokio::time::timeout(Duration::from_secs(2), node.recv())
+            .await
+            .expect("node reply")
+            .unwrap()
+            .expect("open node link")
+    }
+
+    async fn ping(node: &mut Conn<DuplexStream>) {
+        let payload = b"ping".to_vec();
+        node.send(&frame(STREAM_CONTROL, kinds::PING, payload.clone()))
+            .await
+            .unwrap();
+        let reply = recv(node).await;
+        assert_eq!((reply.stream_id, reply.kind), (STREAM_CONTROL, kinds::PONG));
+        assert_eq!(reply.payload, payload);
+    }
+
+    async fn connect(
+        hub: &Arc<Hub>,
+        node_id: &'static str,
+    ) -> (
+        Conn<DuplexStream>,
+        tokio::task::JoinHandle<Result<(), ServeError>>,
+    ) {
+        let (mut node, link) = open_link(hub, node_id, &[]).await;
+        // This comes after the hub has recorded the link open, which also writes to SQLite.
+        ping(&mut node).await;
+        (node, link)
+    }
+
+    /// A node connection through `Hello` and an empty `Resume` (the node has nothing to send), both sides offering `caps`.
+    async fn open_link(
+        hub: &Arc<Hub>,
+        node_id: &'static str,
+        caps: &[&str],
+    ) -> (
+        Conn<DuplexStream>,
+        tokio::task::JoinHandle<Result<(), ServeError>>,
+    ) {
+        let caps: Vec<String> = caps.iter().map(|c| (*c).to_string()).collect();
+        let (client, server) = tokio::io::duplex(8192);
+        let hub = Arc::clone(hub);
+        let offered = caps.clone();
+        let link = tokio::spawn(async move {
+            let (conn, _) = agora_protocol::ws::accept_with_token(server).await.unwrap();
+            let support = Support {
+                capabilities: offered,
+                ..support()
+            };
+            serve_node(conn, node_id, &hub, &support).await
+        });
+        let mut node = agora_protocol::ws::connect(client, "ws://localhost/")
+            .await
+            .unwrap();
+        let hello = v1::Hello {
+            capabilities: caps,
+            ..hello()
+        };
+        node.send(&frame(STREAM_CONTROL, kinds::HELLO, hello.encode_to_vec()))
+            .await
+            .unwrap();
+        assert_eq!(recv(&mut node).await.kind, kinds::WELCOME);
+        node.send(&frame(STREAM_CONTROL, kinds::RESUME, Vec::new()))
+            .await
+            .unwrap();
+        assert_eq!(recv(&mut node).await.kind, kinds::RESUME_OK);
+        (node, link)
+    }
+
+    async fn hold_store(
+        hub: &Arc<Hub>,
+    ) -> (std::sync::mpsc::Sender<()>, std::thread::JoinHandle<()>) {
+        let (release, held) = std::sync::mpsc::channel();
+        let (locked, ready) = oneshot::channel();
+        let hub = Arc::clone(hub);
+        let holder = std::thread::spawn(move || {
+            let _store = hub.store().lock().unwrap();
+            locked.send(()).unwrap();
+            // A test failure must release the connection mutex.
+            let _ = held.recv_timeout(Duration::from_secs(5));
+        });
+        ready.await.unwrap();
+        (release, holder)
+    }
+
+    #[tokio::test]
+    async fn a_node_waiting_for_sqlite_does_not_delay_another_nodes_ping() {
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let (mut sender, sending) = connect(&hub, "sender").await;
+        let (mut peer, peering) = connect(&hub, "peer").await;
+        let (release, holder) = hold_store(&hub).await;
+
+        sender
+            .send(&frame(STREAM_EVENTS, kinds::EVENT, online("sender", 1)))
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while hub.event_writer.available_permits() != 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("event write admitted");
+
+        ping(&mut peer).await;
+        // The write is still queued on the store while the other connection serves its ping.
+        assert_eq!(hub.event_writer.available_permits(), 0);
+        release.send(()).expect("store still held");
+        let ack = recv(&mut sender).await;
+        assert_eq!(ack.kind, kinds::EVENT_ACK);
+        assert_eq!(
+            v1::EventAck::decode(ack.payload.as_slice())
+                .unwrap()
+                .up_to_seq,
+            1
+        );
+        holder.join().unwrap();
+        sender.close().await;
+        peer.close().await;
+        sending.await.unwrap().unwrap();
+        peering.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_batch_preserves_gap_replies_and_resync_control_frames() {
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let (mut node, link) = connect(&hub, "n").await;
+        // The gap has to be reported before the later valid events in the same burst are processed.
+        for seq in [2, 1, 2, 4] {
+            node.send(&frame(STREAM_EVENTS, kinds::EVENT, online("n", seq)))
+                .await
+                .unwrap();
+        }
+        node.send(&frame(STREAM_CONTROL, kinds::SNAPSHOT_REQUIRED, Vec::new()))
+            .await
+            .unwrap();
+        node.send(&frame(STREAM_EVENTS, kinds::EVENT, online("n", 4)))
+            .await
+            .unwrap();
+
+        for expected in [1, 3] {
+            let reply = recv(&mut node).await;
+            assert_eq!(reply.kind, kinds::RESUME_OK);
+            assert_eq!(
+                v1::ResumeOk::decode(reply.payload.as_slice())
+                    .unwrap()
+                    .from_seq,
+                expected
+            );
+        }
+        let reply = recv(&mut node).await;
+        assert_eq!(reply.kind, kinds::EVENT_ACK);
+        assert_eq!(
+            v1::EventAck::decode(reply.payload.as_slice())
+                .unwrap()
+                .up_to_seq,
+            4
+        );
+        let seqs: Vec<_> = hub
+            .store()
+            .events_after(0, 20)
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.producer == "n")
+            .map(|event| event.seq)
+            .collect();
+        assert_eq!(seqs, [1, 2, 4]);
+        assert_eq!(hub.store().resync_count().unwrap(), 1);
+        node.close().await;
+        link.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_wait_can_still_settle_its_admitted_event_before_link_cleanup() {
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let mut session = NodeSession::new(hub.shared_store(), "n", &support());
+        session.hello(&hello(), 1).unwrap();
+        session.resume(&v1::Resume::default()).unwrap();
+        let (registration, _, generation) = hub.node_link_opened("n", vec![], 1).unwrap();
+        let (release, holder) = hold_store(&hub).await;
+        let mut events = NodeEvents {
+            session: Some(session),
+            writing: None,
+        };
+        let mut waiting = Box::pin(events.write(&hub, VecDeque::from([online("n", 1)])));
+        tokio::select! {
+            biased;
+            _ = &mut waiting => panic!("write returned while the store is held"),
+            () = std::future::ready(()) => {}
+        }
+        drop(waiting);
+
+        assert!(events.writing.is_some());
+        assert_eq!(hub.event_writer.available_permits(), 0);
+        release.send(()).unwrap();
+        assert_eq!(events.settle().await.unwrap().acked, Some(1));
+        holder.join().unwrap();
+        assert!(hub.node_link_closed(registration, generation, false, 1, 2));
+        assert_eq!(hub.store().acked("n").unwrap(), 1);
+        assert!(!hub.view().0.nodes["n"].online);
+    }
+
+    #[tokio::test]
+    async fn handoff_reverts_when_giver_disconnects_before_receiver_rejects() {
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let (mut alpha, alpha_link) = connect(&hub, "alpha").await;
+        let (mut beta, beta_link) = connect(&hub, "beta").await;
+
+        let register = |node: &str, seq: u64, body| {
+            v1::Event {
+                producer_id: node.into(),
+                seq,
+                at_ms: 1000 + seq,
+                body: Some(body),
+            }
+            .encode_to_vec()
+        };
+        for (conn, node) in [(&mut alpha, "alpha"), (&mut beta, "beta")] {
+            for (seq, body) in [
+                (
+                    1,
+                    v1::event::Body::NodeOnline(v1::NodeOnline {
+                        node_id: node.into(),
+                        hostname: node.into(),
+                        ..Default::default()
+                    }),
+                ),
+                (
+                    2,
+                    v1::event::Body::WorkspaceRegistered(v1::WorkspaceRegistered {
+                        workspace_id: "w".into(),
+                        node_id: node.into(),
+                        project_id: "p".into(),
+                        path: "/proj".into(),
+                        ..Default::default()
+                    }),
+                ),
+                (
+                    3,
+                    v1::event::Body::AgentStarted(v1::AgentStarted {
+                        agent_id: "a".into(),
+                        node_id: node.into(),
+                        project_id: "p".into(),
+                        kind: "shell".into(),
+                        ..Default::default()
+                    }),
+                ),
+            ] {
+                conn.send(&frame(
+                    STREAM_EVENTS,
+                    kinds::EVENT,
+                    register(node, seq, body),
+                ))
+                .await
+                .unwrap();
+            }
+            loop {
+                let ack = recv(conn).await;
+                if ack.kind == kinds::EVENT_ACK
+                    && v1::EventAck::decode(ack.payload.as_slice())
+                        .unwrap()
+                        .up_to_seq
+                        >= 3
+                {
+                    break;
+                }
+            }
+        }
+
+        let board = |node: &str, tool: &str, args: serde_json::Value| -> serde_json::Value {
+            let call = v1::BoardCall {
+                origin: node.into(),
+                from_agent: "a".into(),
+                project_id: "p".into(),
+                tool: tool.into(),
+                arguments_json: args.to_string(),
+                ..Default::default()
+            };
+            match hub.board_call(node, &call, 2000).verdict {
+                crate::board::Verdict::Done { result, is_error } => {
+                    assert!(!is_error);
+                    serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap()
+                }
+                other => panic!("unexpected verdict: {other:?}"),
+            }
+        };
+        let task_id = board(
+            "alpha",
+            "task_create",
+            serde_json::json!({"title": "t1", "depends_on": []}),
+        )["task_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        board(
+            "alpha",
+            "task_claim",
+            serde_json::json!({"task_id": task_id}),
+        );
+
+        let req = v1::CommandRequest {
+            request_id: "handoff-1".into(),
+            idempotency_key: String::new(),
+            target_node: String::new(),
+            command: Some(command_request::Command::BoardCall(v1::BoardCall {
+                origin: "alpha".into(),
+                from_agent: "a".into(),
+                project_id: "p".into(),
+                tool: "handoff".into(),
+                arguments_json: serde_json::json!({
+                    "to": "beta/a",
+                    "task_id": task_id,
+                    "summary": "s",
+                    "refs": []
+                })
+                .to_string(),
+                ..Default::default()
+            })),
+        };
+        alpha
+            .send(&frame(STREAM_COMMANDS, 0, req.encode_to_vec()))
+            .await
+            .unwrap();
+        let forwarded = loop {
+            let f = recv(&mut beta).await;
+            if f.stream_id == STREAM_COMMANDS && f.kind == 0 {
+                break v1::CommandRequest::decode(f.payload.as_slice()).unwrap();
+            }
+        };
+
+        // Giver disconnects before receiver replies with delivery failure.
+        alpha.close().await;
+        let _ = alpha_link.await;
+
+        let err_resp = v1::CommandResponse {
+            request_id: forwarded.request_id,
+            result: Some(command_response::Result::Err(v1::ErrorInfo {
+                code: "agent.not_found".into(),
+                ..Default::default()
+            })),
+        };
+        beta.send(&frame(STREAM_COMMANDS, 1, err_resp.encode_to_vec()))
+            .await
+            .unwrap();
+
+        let mut reverted = false;
+        for _ in 0..50 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            let tasks = board("beta", "task_list", serde_json::json!({}));
+            if tasks[0]["owner"] == "alpha/a" {
+                reverted = true;
+                break;
+            }
+        }
+        beta.close().await;
+        let _ = beta_link.await;
+        assert!(reverted, "handoff must revert after giver disconnects");
+    }
+
+    /// #996: a machine whose connection ends while the store refuses writes is recorded offline once the store works again, with
+    /// no reconnect, no restart and nothing else happening on the hub. Before, the failed `NodeLink { up: false }` was dropped and
+    /// the machine that had left stayed online in every view until it came back or the hub restarted.
+    #[tokio::test]
+    async fn a_machine_that_leaves_while_the_store_refuses_writes_is_shown_offline_once_it_works() {
+        let path = std::env::temp_dir().join(format!("agora-996-{}.db", std::process::id()));
+        let remove = |path: &std::path::Path| {
+            for ext in ["", "-wal", "-shm"] {
+                let _ = std::fs::remove_file(format!("{}{ext}", path.display()));
+            }
+        };
+        remove(&path);
+        let hub = Arc::new(Hub::open(SqliteStore::open(&path).unwrap()).unwrap());
+        let (mut node, link) = connect(&hub, "n").await;
+        assert!(hub.view().0.nodes["n"].online);
+        let other = rusqlite::Connection::open(&path).unwrap();
+        other
+            .execute_batch("CREATE TRIGGER no_events BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'full'); END;")
+            .unwrap();
+        node.close().await;
+        link.await.unwrap().unwrap();
+        assert!(!hub.router().is_connected("n"));
+        assert!(hub.has_unrecorded());
+        // The retry fails at least once while the store still refuses.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(hub.has_unrecorded());
+        other.execute_batch("DROP TRIGGER no_events;").unwrap();
+        let offline = tokio::time::timeout(Duration::from_secs(10), async {
+            while hub.view().0.nodes["n"].online {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        // The retry task lets go once it is done, so a later close can start another.
+        let released = tokio::time::timeout(Duration::from_secs(5), async {
+            while hub
+                .recording_later
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        let rebuilt = crate::projection::View::rebuild(hub.store()).unwrap().0;
+        drop(hub);
+        remove(&path);
+        assert!(offline.is_ok(), "the machine that left stayed online");
+        assert!(released.is_ok(), "the retry task kept its claim");
+        assert!(!rebuilt.nodes["n"].online);
+    }
+    /// #1036 (Codex review): a machine whose end the store refused, and whose redial then writes that end and its new `up`
+    /// together, is asked to hand over its local board work (`BoardJoin`) by the redial itself, even when it sends no event (an
+    /// idle node that is caught up only resumes and answers pings, ADR-0054) and no retry task is left to look at membership
+    /// (the redial wrote the end before the closing connection checked for one). Before, the ask waited for the node's next event.
+    #[tokio::test]
+    async fn an_idle_machine_whose_redial_writes_its_end_is_asked_to_rejoin_the_board() {
+        let path = std::env::temp_dir().join(format!("agora-1036-{}.db", std::process::id()));
+        let remove = |path: &std::path::Path| {
+            for ext in ["", "-wal", "-shm"] {
+                let _ = std::fs::remove_file(format!("{}{ext}", path.display()));
+            }
+        };
+        remove(&path);
+        let hub = Arc::new(Hub::open(SqliteStore::open(&path).unwrap()).unwrap());
+        let mut links = Vec::new();
+        for node in ["alpha", "beta", "gamma"] {
+            let (mut conn, link) = open_link(&hub, node, &["board.join"]).await;
+            for (seq, body) in [
+                (
+                    1,
+                    v1::event::Body::NodeOnline(v1::NodeOnline {
+                        node_id: node.into(),
+                        ..Default::default()
+                    }),
+                ),
+                (
+                    2,
+                    v1::event::Body::AgentStarted(v1::AgentStarted {
+                        agent_id: "a".into(),
+                        node_id: node.into(),
+                        project_id: "p".into(),
+                        kind: "shell".into(),
+                        ..Default::default()
+                    }),
+                ),
+            ] {
+                let event = v1::Event {
+                    producer_id: node.into(),
+                    seq,
+                    at_ms: seq,
+                    body: Some(body),
+                };
+                conn.send(&frame(STREAM_EVENTS, kinds::EVENT, event.encode_to_vec()))
+                    .await
+                    .unwrap();
+            }
+            // Other frames (the `BoardJoin` asks of the project becoming shared) are left unanswered.
+            loop {
+                let f = recv(&mut conn).await;
+                if f.kind == kinds::EVENT_ACK
+                    && v1::EventAck::decode(f.payload.as_slice())
+                        .unwrap()
+                        .up_to_seq
+                        >= 2
+                {
+                    break;
+                }
+            }
+            links.push((conn, link));
+        }
+        assert!(hub.board_membership(now_ms()).is_empty());
+        for node in ["alpha", "beta", "gamma"] {
+            hub.board_join_settled(node, "p");
+        }
+
+        // No retry task will look at membership: as when the redial wrote the end before the closing connection checked.
+        hub.recording_later
+            .store(true, std::sync::atomic::Ordering::Release);
+        let other = rusqlite::Connection::open(&path).unwrap();
+        other
+            .execute_batch("CREATE TRIGGER no_events BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'full'); END;")
+            .unwrap();
+        let (mut alpha, alpha_link) = links.remove(0);
+        alpha.close().await;
+        alpha_link.await.unwrap().unwrap();
+        assert!(hub.has_unrecorded());
+        assert!(hub.view().0.nodes["alpha"].online);
+        other.execute_batch("DROP TRIGGER no_events;").unwrap();
+
+        // The redial: resume and a ping, no event.
+        let (mut alpha, alpha_link) = open_link(&hub, "alpha", &["board.join"]).await;
+        assert!(!hub.has_unrecorded());
+        alpha
+            .send(&frame(STREAM_CONTROL, kinds::PING, b"ping".to_vec()))
+            .await
+            .unwrap();
+        let (mut ponged, mut asked) = (false, Vec::new());
+        let seen = tokio::time::timeout(Duration::from_secs(2), async {
+            while !(ponged && !asked.is_empty()) {
+                let f = alpha.recv().await.unwrap().expect("open node link");
+                if (f.stream_id, f.kind) == (STREAM_CONTROL, kinds::PONG) {
+                    ponged = true;
+                } else if (f.stream_id, f.kind) == (STREAM_COMMANDS, 0) {
+                    if let Some(command_request::Command::BoardJoin(j)) =
+                        v1::CommandRequest::decode(f.payload.as_slice())
+                            .unwrap()
+                            .command
+                    {
+                        asked.push(j.project_id);
+                    }
+                }
+            }
+        })
+        .await;
+        let left_over = hub.board_membership(now_ms());
+        hub.recording_later
+            .store(false, std::sync::atomic::Ordering::Release);
+        alpha.close().await;
+        let _ = alpha_link.await;
+        for (mut conn, link) in links {
+            conn.close().await;
+            let _ = link.await;
+        }
+        drop(hub);
+        remove(&path);
+        assert!(ponged, "the redialled node got no pong");
+        assert!(
+            seen.is_ok(),
+            "the redialled node was not asked to rejoin the board"
+        );
+        assert_eq!(asked, ["p"]);
+        assert!(left_over.is_empty(), "{left_over:?}");
+    }
+}
+
+#[cfg(test)]
+mod audit_cleanup_tests {
+    use super::*;
+
+    /// Codex review of #883: a board answer too big for one frame (a large board's whole `task_list`) becomes a tool error instead of a
+    /// frame that would end the node's connection.
+    #[test]
+    fn a_board_answer_too_big_for_a_frame_becomes_a_tool_error() {
+        let small = "[]".to_string();
+        assert_eq!(bounded_board_result(small.clone(), false), (small, false));
+        let (text, is_error) = bounded_board_result("x".repeat(MAX_BOARD_RESULT + 1), false);
+        assert!(is_error);
+        assert!(text.len() < 1024, "{}", text.len());
+        assert!(text.contains("mesh.body_too_large"), "{text}");
+        let ok = "y".repeat(MAX_BOARD_RESULT);
+        assert_eq!(bounded_board_result(ok.clone(), false), (ok, false));
+    }
+
+    /// Review F7: the audit text is bounded in count and in the length of each entry, with a mark, and the request is not touched.
+    #[test]
+    fn the_audit_text_of_a_launch_is_bounded_and_marked() {
+        let many = |n: usize, id: &str, value: &str| v1::CommandRequest {
+            command: Some(command_request::Command::AgentLaunch(v1::AgentLaunch {
+                settings: (0..n)
+                    .map(|_| v1::LaunchSetting {
+                        id: id.into(),
+                        value: value.into(),
+                    })
+                    .collect(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let req = many(40, &"i".repeat(500), &"\u{e9}".repeat(300));
+        let text = audit_action(&req);
+        assert!(text.len() < 16 * (2 * 129 + 3) + 64, "{}", text.len());
+        assert!(text.contains(&format!("{}~=", "i".repeat(128))), "{text}");
+        assert!(text.ends_with(",+24]"), "{text}");
+        assert_eq!(text.matches('~').count(), 32, "{text}");
+        // Nothing of the request itself was cut.
+        let Some(command_request::Command::AgentLaunch(a)) = &req.command else {
+            unreachable!()
+        };
+        assert_eq!((a.settings.len(), a.settings[0].id.len()), (40, 500));
+        // A small one is written as it is.
+        assert_eq!(audit_action(&many(1, "model", "x")), "AgentLaunch[model=x]");
+    }
+
+    #[tokio::test]
+    async fn an_older_command_must_time_out_while_cleanup_waits_for_a_newer_one(
+    ) -> Result<(), crate::store::StoreError> {
+        let hub = Hub::open(crate::store::SqliteStore::open_in_memory()?)?;
+        let audit = crate::audit::Audit::new(hub.store());
+        let older_id = audit.record(0, "owner", "AgentList", "n", "sent")?;
+        let newer_id = audit.record(1, "owner", "AgentList", "n", "sent")?;
+        let now = tokio::time::Instant::now();
+        let older_deadline = now + Duration::from_millis(10);
+        let (older_send, older_reply) = tokio::sync::oneshot::channel();
+        let (newer_send, newer_reply) = tokio::sync::oneshot::channel();
+        let pending = |audit, reply, deadline| Inflight {
+            client_request_id: String::new(),
+            node: "n".into(),
+            relay: None,
+            audit: Some(audit),
+            fresh_command: true,
+            reply,
+            answered: None,
+            deadline,
+            confined: None,
+            dispatch_ref: None,
+        };
+        // answer_ready uses swap_remove: a completed first request moves the newest one in front of an older pending request.
+        let inflight = vec![
+            pending(newer_id, newer_reply, now + Duration::from_secs(1)),
+            pending(older_id, older_reply, older_deadline),
+        ];
+        let send_late = async {
+            tokio::time::sleep_until(older_deadline + Duration::from_millis(50)).await;
+            assert!(tokio::time::Instant::now() > older_deadline);
+            let ok = || v1::CommandResponse {
+                request_id: String::new(),
+                result: Some(command_response::Result::Ok(v1::CommandOk::default())),
+            };
+            let _ = older_send.send(ok());
+            let _ = newer_send.send(ok());
+        };
+        // Poll cleanup first even if a busy test runner wakes after both timers: the timely timeout must precede the late reply.
+        tokio::join!(biased; finish_unanswered(&hub, inflight), send_late);
+        assert_eq!(audit.outcome(newer_id).as_deref(), Some("ok"));
+        assert_eq!(audit.outcome(older_id).as_deref(), Some("node.timeout"));
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod opening_tests {
+    use super::*;
+    use agora_protocol::frame::{kinds, STREAM_EVENTS};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    const OPENING: Duration = Duration::from_millis(300);
+    const BOUND: Duration = Duration::from_secs(5);
+
+    struct Tokens;
+    impl ClientAuth for Tokens {
+        fn check(&self, token: &str) -> bool {
+            token == "good-token"
+        }
+    }
+
+    async fn serve() -> std::net::SocketAddr {
+        let state = Arc::new(ServerState {
+            hub: Arc::new(
+                crate::hub::Hub::open(crate::store::SqliteStore::open_in_memory().unwrap())
+                    .unwrap(),
+            ),
+            support: Support {
+                generations: vec![1],
+                capabilities: vec![],
+                required: vec![],
+            },
+            ca: None,
+            lockout: Arc::new(crate::enroll::Lockout::new()),
+            auth: Box::new(Tokens),
+            assets: None,
+            sessions: None,
+        });
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((tcp, _)) = l.accept().await {
+                let st = Arc::clone(&state);
+                tokio::spawn(async move {
+                    let _ = handle_within(&st, tcp, None, None, OPENING).await;
+                });
+            }
+        });
+        addr
+    }
+
+    async fn ended(mut s: TcpStream) -> bool {
+        let mut buf = [0u8; 64];
+        matches!(
+            tokio::time::timeout(BOUND, s.read(&mut buf)).await,
+            Ok(Ok(0)) | Ok(Err(_))
+        )
+    }
+
+    /// Audit F880: a peer that opens a connection and then says nothing, or drips its request head a byte at a time, was held
+    /// with no deadline; now each step of the opening has one. A client that is prompt keeps its conversation past it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_stalled_opening_is_dropped_and_a_prompt_client_is_kept() {
+        let addr = serve().await;
+        assert!(ended(TcpStream::connect(addr).await.unwrap()).await);
+        let s = TcpStream::connect(addr).await.unwrap();
+        let mut ws = agora_protocol::ws::connect(s, &format!("ws://{addr}/"))
+            .await
+            .unwrap();
+        assert!(matches!(
+            tokio::time::timeout(BOUND, ws.recv()).await,
+            Ok(Ok(None)) | Ok(Err(_))
+        ));
+        let (mut r, mut w) = TcpStream::connect(addr).await.unwrap().into_split();
+        let drip = tokio::spawn(async move {
+            for byte in
+                b"GET / HTTP/1.1\r\nHost: a-name-long-enough-to-outlast-the-deadline-xxxxxxxx"
+            {
+                if w.write_all(&[*byte]).await.is_err() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        });
+        let mut buf = [0u8; 64];
+        assert!(matches!(
+            tokio::time::timeout(BOUND, r.read(&mut buf)).await,
+            Ok(Ok(0)) | Ok(Err(_))
+        ));
+        assert!(!drip.is_finished());
+        drip.abort();
+
+        let s = TcpStream::connect(addr).await.unwrap();
+        let mut good =
+            agora_protocol::ws::connect_with_token(s, &format!("ws://{addr}/"), "good-token")
+                .await
+                .unwrap();
+        good.send(&agora_protocol::Frame {
+            stream_id: STREAM_EVENTS,
+            kind: kinds::SUBSCRIBE,
+            seq: None,
+            payload: v1::Subscribe::default().encode_to_vec(),
+        })
+        .await
+        .unwrap();
+        // ADR-0106: the role first, then the snapshot.
+        let welcome = tokio::time::timeout(BOUND, good.recv()).await;
+        assert!(matches!(welcome, Ok(Ok(Some(f))) if f.kind == kinds::WELCOME));
+        let snap = tokio::time::timeout(BOUND, good.recv()).await;
+        assert!(matches!(snap, Ok(Ok(Some(f))) if f.kind == kinds::SNAPSHOT));
+        assert!(tokio::time::timeout(OPENING * 4, good.recv())
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn finish_unanswered_uses_already_polled_answer_without_repolling_oneshot() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let hub = Hub::open(store).unwrap();
+        let audit = crate::audit::Audit::new(hub.store());
+        let audit_id = audit
+            .record(1, "owner", "command.ping", "node-1", "sent")
+            .unwrap();
+        let (tx, mut rx) = tokio::sync::oneshot::channel::<v1::CommandResponse>();
+        let resp = v1::CommandResponse {
+            request_id: "r1".into(),
+            result: None,
+        };
+        tx.send(resp).unwrap();
+        let polled = rx.try_recv().map_err(|_| unreachable!());
+        let item = Inflight {
+            client_request_id: "r1".into(),
+            node: "node-1".into(),
+            relay: None,
+            reply: rx,
+            answered: Some(polled),
+            deadline: tokio::time::Instant::now() + Duration::from_secs(5),
+            audit: Some(audit_id),
+            fresh_command: false,
+            confined: None,
+            dispatch_ref: None,
+        };
+        finish_unanswered(&hub, vec![item]).await;
+        // The answer taken off the channel already is the outcome; awaiting the spent channel again would record `node.offline`.
+        assert_eq!(
+            crate::audit::Audit::new(hub.store())
+                .outcome(audit_id)
+                .as_deref(),
+            Some("ok")
+        );
+    }
+
+    #[test]
+    fn f345_cert_not_after_ms_saturating_and_parsed() {
+        assert_eq!(cert_not_after_ms("not a cert", u64::MAX - 5, 100), u64::MAX);
+        assert_eq!(cert_not_after_ms("not a cert", 1_000, 5_000), 6_000);
+    }
+}

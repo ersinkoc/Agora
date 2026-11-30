@@ -1,0 +1,141 @@
+//! The hub's network service: turns connections into protocol conversations (ADR-0011, ADR-0026, ADR-0027).
+//!
+//! Three kinds of peer, decided by what the connection proved, never by what it says:
+//! - a **node** (TLS client certificate from the hub CA, not revoked): handshake, resume, then events. The producer id
+//!   is the certificate's node id. The hub acknowledges what it has stored ([`EventAck`]) after each batch and when idle;
+//! - a **client** (a bearer token the [`ClientAuth`] accepts): subscribes and gets a snapshot or the backlog, then live
+//!   events;
+//! - an **unauthenticated peer on TLS**: may do exactly one thing, enroll (`EnrollRequest` with a one-time code).
+//!
+//! Anything else is closed. The functions here take an established [`Conn`], so they are tested over plain WebSocket and
+//! run over TLS in production.
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use agora_protocol::frame::{
+    kinds, DEFAULT_MAX_PAYLOAD, FIRST_DYNAMIC_STREAM, STREAM_CLOSE, STREAM_COMMANDS,
+    STREAM_CONTROL, STREAM_EVENTS,
+};
+use agora_protocol::handshake::Support;
+use agora_protocol::v1::{self, command_ok, command_request, command_response};
+use agora_protocol::ws::{Conn, TransportError};
+use agora_protocol::{Error, ErrorCode, Frame};
+use futures_util::FutureExt;
+use prost::Message;
+use tokio::io::{AsyncRead, AsyncWrite};
+
+use crate::ca::Ca;
+use crate::enroll::{EnrollError, Enrollment, Lockout};
+use crate::hub::Hub;
+use crate::projection::View;
+use crate::session::{Ingest, NodeSession, SessionError};
+use crate::store::{SqliteStore, StoreError};
+
+mod accept;
+mod client;
+mod commands;
+mod node;
+mod node_calls;
+mod settings;
+
+use crate::dispatch::command_name;
+use accept::*;
+pub use accept::{
+    handle_connection, run, run_slot, serve_enroll, serve_unauthenticated,
+    serve_unauthenticated_with, ServerState,
+};
+use client::*;
+pub use client::{serve_client, serve_client_as, snapshot_of, ClientAuth};
+use commands::*;
+use node::*;
+pub use node::{serve_node, serve_node_while, serve_node_within};
+use node_calls::*;
+pub(crate) use node_calls::{board_notice, MAX_BOARD_RESULT};
+use settings::*;
+pub(crate) use settings::{
+    error_response, personal_notices_command, plugin_command, settings_command,
+};
+
+/// Idle time after which pending acknowledgements are sent, and the longest an event waits for its ack.
+const ACK_IDLE: Duration = Duration::from_millis(50);
+/// Acknowledge at least every this many events while a node streams without pause.
+const ACK_BATCH: u32 = 64;
+/// Amortize dispatch when frames are already available, with a bounded turn on the writer.
+const WRITE_BATCH: usize = 16;
+const WRITE_BATCH_BYTES: usize = 64 << 10;
+/// How often live events are pushed to a client.
+const PUSH: Duration = Duration::from_millis(20);
+/// A node connection on which nothing at all arrived for this long is closed and the node recorded offline (`NodeLink { up: false,
+/// reason: silent }`, ADR-0070), although the operating system may still call the connection open (a frozen node, a laptop that
+/// slept, a NAT that forgot the connection). When the node dials again, the new connection records it online by itself.
+/// A node pings every 10 s (`agora_node::uplink_client::PING_EVERY`), so an idle but healthy node is never dropped; the node
+/// uses the same deadline for the hub (`SILENCE_DEADLINE`). Two and a half pings: one late ping is not enough.
+pub const NODE_SILENCE: Duration = Duration::from_millis(25_000);
+
+#[derive(Debug)]
+pub enum ServeError {
+    Transport(TransportError),
+    Protocol(Error),
+    Store(StoreError),
+    EventWriter(tokio::task::JoinError),
+    /// The peer did something this role may not do.
+    Refused,
+    /// Nothing arrived from the peer for its deadline, or a frame could not be sent for as long (see [`NODE_SILENCE`]).
+    Silent,
+}
+
+impl From<TransportError> for ServeError {
+    fn from(e: TransportError) -> Self {
+        Self::Transport(e)
+    }
+}
+
+impl From<SessionError> for ServeError {
+    fn from(e: SessionError) -> Self {
+        match e {
+            SessionError::Protocol(e) => Self::Protocol(e),
+            SessionError::Store(e) => Self::Store(e),
+        }
+    }
+}
+
+impl From<StoreError> for ServeError {
+    fn from(e: StoreError) -> Self {
+        Self::Store(e)
+    }
+}
+
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+fn frame(stream_id: u32, kind: u8, payload: Vec<u8>) -> Frame {
+    Frame {
+        stream_id,
+        kind,
+        seq: None,
+        payload,
+    }
+}
+
+fn invalid(field: &str) -> ServeError {
+    ServeError::Protocol(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field))
+}
+
+async fn expect<S>(conn: &mut Conn<S>, stream: u32, kind: u8) -> Result<Frame, ServeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    match conn.recv().await? {
+        Some(f) if f.stream_id == stream && f.kind == kind => Ok(f),
+        Some(_) => Err(invalid("frame")),
+        None => Err(ServeError::Refused),
+    }
+}
+
+#[cfg(test)]
+mod tests;

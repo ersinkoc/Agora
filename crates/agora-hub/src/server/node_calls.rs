@@ -1,0 +1,720 @@
+//! What a node asks of the hub for its agents: mesh posts and helpers across machines, board joins, forgets and board calls.
+
+use super::*;
+
+/// A node's `MeshPost` for an agent on another node: forwarded to that node like a client command (ADR-0029) with `origin`
+/// set from the connection, whatever the node wrote. The answer (or an error) is sent on `answers`.
+pub(super) fn post_for_node(
+    hub: &Arc<Hub>,
+    node_id: &str,
+    req: v1::CommandRequest,
+    open: &Arc<std::sync::atomic::AtomicUsize>,
+    answers: tokio::sync::mpsc::UnboundedSender<v1::CommandResponse>,
+    subtasks_agreed: bool,
+) {
+    use std::sync::atomic::Ordering;
+    let rid = req.request_id.clone();
+    let refuse = |e: Error| {
+        let _ = answers.send(error_response(&rid, &e));
+    };
+    let post = match req.command {
+        Some(command_request::Command::MeshPost(post)) => post,
+        Some(command_request::Command::BoardCall(call)) => {
+            return board_for_node(hub, node_id, &rid, &call, open, answers, subtasks_agreed);
+        }
+        // ADR-0119: a helper started on another machine, its result, following it and releasing it.
+        Some(
+            command_request::Command::HelperStart(_)
+            | command_request::Command::HelperStartResult(_)
+            | command_request::Command::HelperFollow(_)
+            | command_request::Command::HelperRelease(_),
+        ) => {
+            return helper_for_node(hub, node_id, req, open, answers);
+        }
+        // ADR-0122: a node asks for the list (names, versions and scopes, never content) to see what changed, once both agreed on it.
+        Some(command_request::Command::ShareItemList(_)) => {
+            use agora_protocol::handshake::SHARE_ITEMS;
+            if !hub
+                .router()
+                .nodes_with(SHARE_ITEMS)
+                .iter()
+                .any(|n| n == node_id)
+            {
+                return refuse(
+                    Error::new(ErrorCode::ProtocolCapabilityMissing)
+                        .with("capability", SHARE_ITEMS),
+                );
+            }
+            let _ = answers.send(match crate::shares::Shares::new(hub.store()).list(false) {
+                Ok(mut items) => {
+                    // What other machines refused is the owner's to see, not another machine's.
+                    for i in &mut items {
+                        i.refused.clear();
+                    }
+                    v1::CommandResponse {
+                        request_id: rid.clone(),
+                        result: Some(command_response::Result::Ok(v1::CommandOk {
+                            result: Some(command_ok::Result::ShareItemList(
+                                v1::ShareItemListResult { items },
+                            )),
+                        })),
+                    }
+                }
+                Err(e) => error_response(&rid, &e),
+            });
+            return;
+        }
+        // ADR-0122: a node fetches a shared item's newest signed word (it checks the signature itself), once both agreed on it.
+        Some(command_request::Command::ShareItemGet(g)) => {
+            use agora_protocol::handshake::SHARE_ITEMS;
+            if !hub
+                .router()
+                .nodes_with(SHARE_ITEMS)
+                .iter()
+                .any(|n| n == node_id)
+            {
+                return refuse(
+                    Error::new(ErrorCode::ProtocolCapabilityMissing)
+                        .with("capability", SHARE_ITEMS),
+                );
+            }
+            let _ = answers.send(
+                match crate::shares::Shares::new(hub.store()).get(&g.name, &g.item_hash) {
+                    Ok(signed) => v1::CommandResponse {
+                        request_id: rid.clone(),
+                        result: Some(command_response::Result::Ok(v1::CommandOk {
+                            result: Some(command_ok::Result::ShareItemGet(
+                                v1::ShareItemGetResult {
+                                    signed: Some(signed),
+                                },
+                            )),
+                        })),
+                    },
+                    Err(e) => error_response(&rid, &e),
+                },
+            );
+            return;
+        }
+        _ => {
+            return refuse(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "command"));
+        }
+    };
+    let target = post
+        .to
+        .split_once('/')
+        .filter(|(n, a)| !n.is_empty() && !a.is_empty() && !a.contains('/') && *n != node_id);
+    let Some((target, agent)) = target else {
+        return refuse(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "to"));
+    };
+    // ADR-0074: the hub forwards a post's own id and the message it answers as written, never longer than an id may be.
+    for (field, value) in [
+        ("message_id", &post.message_id),
+        ("reply_to", &post.reply_to),
+        ("reply_to_node", &post.reply_to_node),
+    ] {
+        if value.len() > agora_protocol::MAX_MESH_MESSAGE_ID_BYTES {
+            return refuse(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field));
+        }
+    }
+    if !hub.node_known(target) {
+        return refuse(Error::new(ErrorCode::NodeUnknown).with("node_id", target));
+    }
+    if open.load(Ordering::Relaxed) >= MAX_NODE_POSTS {
+        return refuse(
+            Error::new(ErrorCode::NodeResourceLimit)
+                .with("resource", "requests")
+                .with("limit", MAX_NODE_POSTS as i64),
+        );
+    }
+    let forwarded = v1::CommandRequest {
+        request_id: String::new(),
+        idempotency_key: String::new(),
+        target_node: String::new(),
+        command: Some(command_request::Command::MeshPost(v1::MeshPost {
+            to: agent.to_string(),
+            body: post.body.clone(),
+            // The hub's word, not the node's: a node cannot speak for another node.
+            origin: node_id.to_string(),
+            from_agent: post.from_agent.clone(),
+            refs: post.refs.clone(),
+            message_id: post.message_id.clone(),
+            reply_to: post.reply_to.clone(),
+            reply_to_node: post.reply_to_node.clone(),
+        })),
+    };
+    let reply = match hub.router().send(target, forwarded) {
+        Ok(r) => r,
+        Err(e) => return refuse(e),
+    };
+    open.fetch_add(1, Ordering::Relaxed);
+    let open = Arc::clone(open);
+    let target = target.to_string();
+    tokio::spawn(async move {
+        let resp = match tokio::time::timeout(COMMAND_DEADLINE, reply).await {
+            Ok(Ok(mut r)) => {
+                r.request_id.clone_from(&rid);
+                r
+            }
+            Ok(Err(_)) => error_response(
+                &rid,
+                &Error::new(ErrorCode::NodeOffline).with("node_id", target.as_str()),
+            ),
+            Err(_) => error_response(
+                &rid,
+                &Error::new(ErrorCode::NodeTimeout).with("node_id", target.as_str()),
+            ),
+        };
+        open.fetch_sub(1, Ordering::Relaxed);
+        let _ = answers.send(resp);
+    });
+}
+
+/// ADR-0119 decision 2: carries a node's helper request to another machine and its answer back. The hub writes what it vouches for,
+/// whatever the node sent: `origin` on every request, the chain's depth and root on a start (from its own record of the starts it
+/// carried), `from_node` on a result. It approves nothing and widens nothing: the target decides from its own policy.
+pub(super) fn helper_for_node(
+    hub: &Arc<Hub>,
+    node_id: &str,
+    req: v1::CommandRequest,
+    open: &Arc<std::sync::atomic::AtomicUsize>,
+    answers: tokio::sync::mpsc::UnboundedSender<v1::CommandResponse>,
+) {
+    use agora_protocol::handshake::MESH_SPAWN_REMOTE;
+    use std::sync::atomic::Ordering;
+    let rid = req.request_id.clone();
+    let refuse = |e: Error| {
+        let _ = answers.send(error_response(&rid, &e));
+    };
+    let missing =
+        || Error::new(ErrorCode::ProtocolCapabilityMissing).with("capability", MESH_SPAWN_REMOTE);
+    let agreed = hub.router().nodes_with(MESH_SPAWN_REMOTE);
+    if !agreed.iter().any(|n| n == node_id) {
+        return refuse(missing());
+    }
+    if !crate::users::remote_helpers_allowed(hub.store()) {
+        return refuse(Error::new(ErrorCode::MeshRemoteHelpersOff));
+    }
+    let audit = |action: &str, target: &str, outcome: &str| {
+        let _ = crate::audit::Audit::new(hub.store()).record(
+            now_ms(),
+            node_id,
+            action,
+            target,
+            outcome,
+        );
+    };
+    let mut start_of: Option<Vec<u8>> = None;
+    let (target, command) = match req.command {
+        Some(command_request::Command::HelperStart(mut h)) => {
+            let target = h.target_node.clone();
+            if target.is_empty() || target == node_id {
+                return refuse(
+                    Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "target_node"),
+                );
+            }
+            h.origin = node_id.to_string();
+            let parent = hub.helper_notice_parent(node_id, &h.from_agent, &h.from_run_id);
+            let chain = hub
+                .helpers()
+                .chain_of(node_id, &h.from_agent, &h.from_run_id);
+            h.depth = chain.depth;
+            h.root_node.clone_from(&chain.root_node);
+            h.root_agent.clone_from(&chain.root_agent);
+            h.root_run_id.clone_from(&chain.root_run);
+            if let Err(_refused) = hub.helpers().carry(
+                node_id,
+                &h.from_agent,
+                &target,
+                &h.start_id,
+                (chain, parent),
+                now_ms(),
+            ) {
+                audit("agent.start.remote.asked", &target, "rate_limited");
+                return refuse(Error::new(ErrorCode::MeshRateLimited));
+            }
+            audit("agent.start.remote.asked", &target, "carried");
+            start_of = Some(h.start_id.clone());
+            (target, command_request::Command::HelperStart(h))
+        }
+        Some(command_request::Command::HelperStartResult(mut r)) => {
+            r.from_node = node_id.to_string();
+            // Only the result of a start this hub carried to this machine goes on; anything else is dropped (and audited).
+            // The destination is the machine that asked, as the hub recorded it: a result for any other is dropped.
+            if !hub.helpers().awaits(node_id, &r.to_node, &r.start_id) {
+                audit("agent.start.remote.result", &r.to_node, "dropped");
+                let _ = answers.send(v1::CommandResponse {
+                    request_id: rid.clone(),
+                    result: Some(command_response::Result::Ok(v1::CommandOk {
+                        result: Some(command_ok::Result::Empty(v1::Empty {})),
+                    })),
+                });
+                return;
+            }
+            let agent = if r.error.is_none() {
+                r.agent_id.as_str()
+            } else {
+                ""
+            };
+            let verified = hub
+                .helpers()
+                .result(node_id, &r.to_node, &r.start_id, agent, now_ms());
+            hub.remember_task_notice_parent(verified);
+            audit(
+                "agent.start.remote.result",
+                &r.to_node,
+                if r.error.is_some() {
+                    "refused"
+                } else {
+                    "started"
+                },
+            );
+            (
+                r.to_node.clone(),
+                command_request::Command::HelperStartResult(r),
+            )
+        }
+        Some(command_request::Command::HelperFollow(mut f)) => {
+            f.origin = node_id.to_string();
+            (
+                req.target_node.clone(),
+                command_request::Command::HelperFollow(f),
+            )
+        }
+        Some(command_request::Command::HelperRelease(mut r)) => {
+            r.origin = node_id.to_string();
+            audit("agent.start.remote.released", &req.target_node, "carried");
+            (
+                req.target_node.clone(),
+                command_request::Command::HelperRelease(r),
+            )
+        }
+        _ => return refuse(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "command")),
+    };
+    // A carried start that never reaches its target: its first answer is in and nothing waits for its result.
+    let first_answer = |hub: &Hub| {
+        if let Some(start_id) = &start_of {
+            hub.helpers().abandon(node_id, &target, start_id);
+        }
+    };
+    if target.is_empty() || target == node_id {
+        first_answer(hub);
+        return refuse(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "target_node"));
+    }
+    if !hub.node_known(&target) {
+        first_answer(hub);
+        return refuse(Error::new(ErrorCode::NodeUnknown).with("node_id", target.as_str()));
+    }
+    if !agreed.contains(&target) {
+        first_answer(hub);
+        return refuse(missing());
+    }
+    if open.load(Ordering::Relaxed) >= MAX_NODE_POSTS {
+        first_answer(hub);
+        return refuse(
+            Error::new(ErrorCode::NodeResourceLimit)
+                .with("resource", "requests")
+                .with("limit", MAX_NODE_POSTS as i64),
+        );
+    }
+    let forwarded = v1::CommandRequest {
+        request_id: String::new(),
+        idempotency_key: String::new(),
+        target_node: String::new(),
+        command: Some(command),
+    };
+    let reply = match hub.router().send(&target, forwarded) {
+        Ok(r) => r,
+        Err(e) => {
+            first_answer(hub);
+            return refuse(e);
+        }
+    };
+    open.fetch_add(1, Ordering::Relaxed);
+    let open = Arc::clone(open);
+    let hub = Arc::clone(hub);
+    let asker = node_id.to_string();
+    let carried_start = start_of.is_some();
+    tokio::spawn(async move {
+        let resp = match tokio::time::timeout(COMMAND_DEADLINE, reply).await {
+            Ok(Ok(mut r)) => {
+                r.request_id.clone_from(&rid);
+                r
+            }
+            Ok(Err(_)) => error_response(
+                &rid,
+                &Error::new(ErrorCode::NodeOffline).with("node_id", target.as_str()),
+            ),
+            Err(_) => error_response(
+                &rid,
+                &Error::new(ErrorCode::NodeTimeout).with("node_id", target.as_str()),
+            ),
+        };
+        if carried_start {
+            hub.helpers().first_answer(&asker);
+        }
+        open.fetch_sub(1, Ordering::Relaxed);
+        let _ = answers.send(resp);
+    });
+}
+
+/// ADR-0039 amendment B: asks `node` to hand over its local work for `project`, which just became shared, and puts the answer on
+/// the board whenever it comes: the node let the work go when it answered, so a late answer is still applied (only the hold on
+/// grants ends after `JOIN_WAIT_MS`). A node that is gone or too old to know `BoardJoin` is simply not waited for.
+pub(super) fn ask_board_join(hub: &Arc<Hub>, node: String, project: String) {
+    let req = v1::CommandRequest {
+        request_id: String::new(),
+        idempotency_key: String::new(),
+        target_node: String::new(),
+        command: Some(command_request::Command::BoardJoin(v1::BoardJoin {
+            project_id: project.clone(),
+        })),
+    };
+    // ADR-0115: an older node hands over the work it holds under its own spelling of the project.
+    let req = hub.spelled_for(&node, req);
+    let reply = match hub.router().send(&node, req) {
+        Ok(r) => r,
+        Err(_) => {
+            hub.board_join_settled(&node, &project);
+            return;
+        }
+    };
+    let hub = Arc::clone(hub);
+    tokio::spawn(async move {
+        // No deadline: the reply ends when the node answers or its connection goes (the router drops the sender).
+        match reply.await {
+            Ok(v1::CommandResponse {
+                result:
+                    Some(command_response::Result::Ok(v1::CommandOk {
+                        result: Some(v1::command_ok::Result::BoardJoin(work)),
+                    })),
+                ..
+            }) => {
+                for n in hub.board_joined(&node, &project, &work, now_ms()) {
+                    board_notice(&hub, &n);
+                }
+            }
+            _ => hub.board_join_settled(&node, &project),
+        }
+    });
+}
+
+/// ADR-0108: passes the person's forgets of `agents` (the node's own ids) on to `node`, one after another in one task, each after the
+/// node answered the one before: the node's queue is never filled with them. An answer that says the node decided settles that
+/// forget (`ok`: removed or unknown; `agent.running`; refused by its grants or policy; an invalid id). Amendment A: one that says it
+/// could not decide now ([`forget_failed_for_now`]) keeps it, counted, for the node's next connection (dropped at the bound,
+/// `forgets::MAX_TRANSIENT`); after a stopping node's `node.offline` the rest wait for that connection too. A node that is not
+/// connected, does not offer `agent.forget.local`, or whose connection ends first is sent the rest when it next connects. Each answer
+/// is audited under the hub's own id with its code as the outcome, and the agent and its project in their own columns.
+pub(super) fn give_forgets(hub: &Hub, node: &str, mut agents: Vec<String>) {
+    agents.retain(|a| !a.is_empty());
+    if agents.is_empty() || !hub.router().is_connected(node) {
+        return;
+    }
+    let (router, forgets, store) = (
+        Arc::clone(hub.router()),
+        Arc::clone(hub.forgets()),
+        hub.shared_store(),
+    );
+    let node = node.to_string();
+    // Each agent with its project, for its audit row (read now: the task does not hold the hub).
+    let agents: Vec<(String, String)> = agents
+        .into_iter()
+        .map(|a| {
+            let project = hub.agent_project(&node, &a);
+            (a, project)
+        })
+        .collect();
+    tokio::spawn(async move {
+        for (agent, project) in agents {
+            let req = v1::CommandRequest {
+                request_id: String::new(),
+                idempotency_key: String::new(),
+                target_node: String::new(),
+                command: Some(command_request::Command::AgentForget(v1::AgentForget {
+                    agent_id: agent.clone(),
+                })),
+            };
+            let Ok(reply) = router.send(&node, req) else {
+                return;
+            };
+            // No deadline: the reply ends when the node answers or its connection goes (the router drops the sender).
+            let Ok(resp) = reply.await else {
+                return;
+            };
+            let outcome = match &resp.result {
+                Some(command_response::Result::Err(e)) => e.code.clone(),
+                _ => "ok".to_string(),
+            };
+            let passing = forget_failed_for_now(&outcome);
+            if passing {
+                let _ = forgets.failed_for_now(&node, &agent);
+            } else {
+                let _ = forgets.answered(&node, &agent);
+            }
+            // The outcome column holds the code alone; the agent and its project have columns of their own.
+            let _ = crate::audit::Audit::new(&store).record_target(
+                "",
+                now_ms(),
+                crate::ca::RESERVED_HUB_ID,
+                "agent.forget.local",
+                &outcome,
+                &crate::audit::Target::of_agent(&node, &agent, &project),
+            );
+            // The node is stopping: it would answer the rest the same way.
+            if outcome == ErrorCode::NodeOffline.as_str() {
+                return;
+            }
+        }
+    });
+}
+
+/// ADR-0108 amendment A: the codes a node answers a forget with when it could not decide now: it is stopping (`node.offline`), the
+/// removal or the uplink's own wait ran out (`node.timeout`), or something failed (`internal`). Every other answer is a decision.
+pub(super) fn forget_failed_for_now(code: &str) -> bool {
+    [
+        ErrorCode::NodeOffline,
+        ErrorCode::NodeTimeout,
+        ErrorCode::Internal,
+    ]
+    .iter()
+    .any(|c| c.as_str() == code)
+}
+
+/// Sends one board notice to its agent as a mesh message from the hub (best effort, like any mesh post).
+pub(crate) fn board_notice(hub: &Hub, n: &crate::board::Notice) {
+    let post = v1::CommandRequest {
+        request_id: String::new(),
+        idempotency_key: String::new(),
+        target_node: String::new(),
+        command: Some(command_request::Command::MeshPost(v1::MeshPost {
+            to: n.to_agent.clone(),
+            body: n.body.clone(),
+            origin: crate::ca::RESERVED_HUB_ID.to_string(),
+            from_agent: "board".to_string(),
+            refs: Vec::new(),
+            ..Default::default()
+        })),
+    };
+    let _ = hub.router().send(&n.to_node, post);
+}
+
+/// A node's `BoardCall` (ADR-0039): the board decides, the answer goes back to the node. A handoff is also passed to the
+/// receiving agent's node, as a mesh message from the giver, and the node's answer waits for that.
+pub(super) fn board_for_node(
+    hub: &Arc<Hub>,
+    node_id: &str,
+    rid: &str,
+    call: &v1::BoardCall,
+    open: &Arc<std::sync::atomic::AtomicUsize>,
+    answers: tokio::sync::mpsc::UnboundedSender<v1::CommandResponse>,
+    subtasks_agreed: bool,
+) {
+    use crate::board::Verdict;
+    use std::sync::atomic::Ordering;
+    // A handoff waits for the receiving node, so it counts against the same cap as a mesh post.
+    if call.tool == "handoff" && open.load(Ordering::Relaxed) >= MAX_NODE_POSTS {
+        let e = Error::new(ErrorCode::NodeResourceLimit)
+            .with("resource", "requests")
+            .with("limit", MAX_NODE_POSTS as i64);
+        let _ = answers.send(error_response(rid, &e));
+        return;
+    }
+    let a = if call.tool == agora_mesh::mcp::SUBTASK_TOOL && !subtasks_agreed {
+        crate::board::subtasks_unavailable(agora_core::fold_project_id(&call.project_id).as_ref())
+    } else {
+        hub.board_call(node_id, call, now_ms())
+    };
+    // ADR-0115 (#1150): what restoring the board owes agents (a task of an older board given a new id), whatever the call's answer.
+    for n in &a.notices {
+        board_notice(hub, n);
+    }
+    let ok = |shared: bool, result: String, is_error: bool| v1::CommandResponse {
+        request_id: rid.to_string(),
+        result: Some(command_response::Result::Ok(v1::CommandOk {
+            result: Some(v1::command_ok::Result::BoardResult(v1::BoardResult {
+                shared,
+                result_json: result,
+                is_error,
+            })),
+        })),
+    };
+    let (result, is_error) = match a.verdict {
+        Verdict::NotShared => {
+            let _ = answers.send(ok(false, String::new(), false));
+            return;
+        }
+        Verdict::Invalid(e) => {
+            let _ = answers.send(error_response(rid, &e));
+            return;
+        }
+        Verdict::Done { result, is_error } => bounded_board_result(result.to_string(), is_error),
+    };
+    if let Some(f) = a.fanout {
+        // Best effort, like any mesh post: a receiver that is gone just does not get its copy.
+        for (to_node, to_agent) in f.targets {
+            let post = v1::CommandRequest {
+                request_id: String::new(),
+                idempotency_key: String::new(),
+                target_node: String::new(),
+                command: Some(command_request::Command::MeshPost(v1::MeshPost {
+                    to: to_agent,
+                    body: f.body.clone(),
+                    origin: f.from_node.clone(),
+                    from_agent: f.from_agent.clone(),
+                    refs: f.refs.clone(),
+                    ..Default::default()
+                })),
+            };
+            let _ = hub.router().send(&to_node, post);
+        }
+        let _ = answers.send(ok(true, result, is_error));
+        return;
+    }
+    let Some(handoff) = a.handoff else {
+        let _ = answers.send(ok(true, result, is_error));
+        return;
+    };
+    let h = &handoff;
+    // The message for the receiver: sent like a node's own `MeshPost`, with `origin` from the hub.
+    let forwarded = v1::CommandRequest {
+        request_id: String::new(),
+        idempotency_key: String::new(),
+        target_node: String::new(),
+        command: Some(command_request::Command::MeshPost(v1::MeshPost {
+            to: h.to_agent.clone(),
+            body: h.body.clone(),
+            origin: h.from_node.clone(),
+            from_agent: h.from_agent.clone(),
+            refs: h.refs.clone(),
+            ..Default::default()
+        })),
+    };
+    let reply = match hub.router().send(&h.to_node, forwarded) {
+        Ok(r) => r,
+        Err(e) => {
+            hub.board_revert(&handoff, now_ms());
+            let _ = answers.send(error_response(rid, &e));
+            return;
+        }
+    };
+    open.fetch_add(1, Ordering::Relaxed);
+    let (hub, open, rid, node) = (
+        Arc::clone(hub),
+        Arc::clone(open),
+        rid.to_string(),
+        handoff.to_node.clone(),
+    );
+    tokio::spawn(async move {
+        // The board has accepted the handoff; whether the message arrived only changes what the giver is told.
+        let delivered = matches!(
+            tokio::time::timeout(COMMAND_DEADLINE, reply).await,
+            Ok(Ok(v1::CommandResponse {
+                result: Some(command_response::Result::Ok(_)),
+                ..
+            }))
+        );
+        open.fetch_sub(1, Ordering::Relaxed);
+        if !delivered {
+            hub.board_revert(&handoff, now_ms());
+        }
+        let resp = if delivered {
+            v1::CommandResponse {
+                request_id: rid,
+                result: Some(command_response::Result::Ok(v1::CommandOk {
+                    result: Some(v1::command_ok::Result::BoardResult(v1::BoardResult {
+                        shared: true,
+                        result_json: result,
+                        is_error,
+                    })),
+                })),
+            }
+        } else {
+            error_response(
+                &rid,
+                &Error::new(ErrorCode::NodeOffline).with("node_id", node.as_str()),
+            )
+        };
+        let _ = answers.send(resp);
+    });
+}
+
+/// The largest board tool result the hub sends a node (well inside one frame, `DEFAULT_MAX_PAYLOAD`, with room for the envelope).
+pub(crate) const MAX_BOARD_RESULT: usize = agora_protocol::frame::DEFAULT_MAX_PAYLOAD - 64 * 1024;
+
+/// A board tool result as it may be sent: one too big for a frame (a large board's whole `task_list`) becomes the tool error
+/// `mesh.body_too_large` (`limit`), so the answer never ends the node's connection.
+pub(super) fn bounded_board_result(result: String, is_error: bool) -> (String, bool) {
+    if result.len() <= MAX_BOARD_RESULT {
+        return (result, is_error);
+    }
+    let e = Error::new(ErrorCode::MeshBodyTooLarge).with("limit", MAX_BOARD_RESULT as i64);
+    (agora_mesh::mcp::protocol_error_result(&e).to_string(), true)
+}
+
+/// ADR-0058: the snapshot fields that come from an agent's reported session (options, context, its own cost).
+pub(super) fn session_snapshot(s: &crate::projection::SessionView) -> v1::AgentSnapshot {
+    let o = s.options.clone().unwrap_or_default();
+    v1::AgentSnapshot {
+        modes: o.modes,
+        models: o.models,
+        current_mode: o.current_mode,
+        current_model: o.current_model,
+        context_tokens: s.context_tokens,
+        context_window: s.context_window,
+        cost_micros: s.cost_micros,
+        currency: s.currency.clone(),
+        // ADR-0123: the options with their current values, so a window that connects later has them.
+        config: s
+            .config
+            .as_ref()
+            .map(|c| {
+                c.options
+                    .iter()
+                    .take(MAX_SNAPSHOT_CONFIG)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default(),
+        ..v1::AgentSnapshot::default()
+    }
+}
+
+/// ADR-0123: the most config options an agent's snapshot carries.
+pub(super) const MAX_SNAPSHOT_CONFIG: usize = 16;
+
+/// ADR-0123: a launch setting's value, empty when the agent was not started with it.
+pub(super) fn launch_setting<'a>(a: &'a crate::projection::AgentView, id: &str) -> &'a str {
+    a.launch_settings
+        .iter()
+        .find(|(i, _)| i == id)
+        .map_or("", |(_, v)| v.as_str())
+}
+
+/// ADR-0123: the model the agent runs on, from the first that is known: its adapter's current model, the launch setting `model`, the
+/// model it last reported with its usage.
+pub(super) fn agent_model(a: &crate::projection::AgentView) -> String {
+    let current = a
+        .session
+        .options
+        .as_ref()
+        .map_or("", |o| o.current_model.as_str());
+    [current, launch_setting(a, "model"), a.model.as_str()]
+        .into_iter()
+        .find(|m| !m.is_empty())
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// ADR-0123: the reasoning effort, from the adapter's THOUGHT_LEVEL option's current value, else the launch setting `effort`.
+pub(super) fn agent_effort(a: &crate::projection::AgentView) -> String {
+    let reported = a.session.config.as_ref().and_then(|c| {
+        c.options
+            .iter()
+            .find(|o| o.category == v1::SessionConfigCategory::ThoughtLevel as i32)
+            .map(|o| o.current.as_str())
+    });
+    reported
+        .filter(|e| !e.is_empty())
+        .unwrap_or_else(|| launch_setting(a, "effort"))
+        .to_string()
+}

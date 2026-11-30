@@ -1,0 +1,710 @@
+//! Commands a client sends: routing them to nodes, waiting for answers, and what a client is shown.
+
+use super::*;
+
+/// A routed command whose answer has not come back yet.
+pub(super) struct Inflight {
+    pub(super) client_request_id: String,
+    pub(super) node: String,
+    /// A terminal subscription: the stream on the node's connection that was reserved for it.
+    pub(super) relay: Option<u32>,
+    pub(super) reply: tokio::sync::oneshot::Receiver<v1::CommandResponse>,
+    /// The answer [`an_answer`] already took from `reply` (a oneshot gives it once), for [`answer_ready`] to send.
+    pub(super) answered:
+        Option<Result<v1::CommandResponse, tokio::sync::oneshot::error::RecvError>>,
+    pub(super) deadline: tokio::time::Instant,
+    /// The audit row that says this command is on its way (ADR-0049); finished when the answer comes.
+    pub(super) audit: Option<i64>,
+    /// A cached reply to a caller-supplied idempotency key cannot vouch for the current request's signer.
+    pub(super) fresh_command: bool,
+    /// ADR-0049 Amendment A: a member's folder listing or folder details, by the command's schema name. The answer reaches them only
+    /// when the folder the machine opened is inside their projects (`Scope::confine_answer`), otherwise `auth.forbidden` naming it.
+    pub(super) confined: Option<String>,
+    /// ADR-0130 Amendment B: the reference this dispatch carries, settled by the node's answer (or its absence).
+    pub(super) dispatch_ref: Option<Vec<u8>>,
+}
+
+/// Resolves when a command on its way has its answer (or lost its node), keeping it in [`Inflight::answered`]: a client gets an
+/// answer as soon as the node gives it. Before, answers waited for the loop's next tick ([`PUSH`]): every command's round trip was
+/// at least 20 ms (architecture review R5 measurement, `tests/flood_latency.rs`).
+pub(super) fn an_answer(inflight: &mut [Inflight]) -> impl std::future::Future<Output = ()> + '_ {
+    std::future::poll_fn(move |cx| {
+        let mut any = false;
+        for i in inflight.iter_mut().filter(|i| i.answered.is_none()) {
+            if let std::task::Poll::Ready(r) =
+                std::future::Future::poll(std::pin::Pin::new(&mut i.reply), cx)
+            {
+                i.answered = Some(r);
+                any = true;
+            }
+        }
+        if any {
+            std::task::Poll::Ready(())
+        } else {
+            std::task::Poll::Pending
+        }
+    })
+}
+
+/// Who is asking and what they may reach (ADR-0049).
+pub(super) struct Caller<'a> {
+    pub(super) who: &'a crate::users::Access,
+    pub(super) scope: Option<&'a crate::scope::Scope>,
+}
+
+pub(super) async fn forward_command<S>(
+    conn: &mut Conn<S>,
+    hub: &Hub,
+    relays: &crate::router::ClientRelays,
+    inflight: &mut Vec<Inflight>,
+    stream_id: u32,
+    payload: &[u8],
+    caller: Caller<'_>,
+) -> Result<(), ServeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut req = v1::CommandRequest::decode(payload).map_err(|_| invalid("request"))?;
+    let client_request_id = req.request_id.clone();
+    let refuse = |e: Error| error_response(&client_request_id, &e);
+    let Caller { who, scope } = caller;
+    // ADR-0065: the owner's pairing commands are the hub's own; a machine's pairing messages are not a window's to send.
+    if let Some(resp) = crate::pairing_net::owner_command(hub, who, &req) {
+        conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
+            .await?;
+        return Ok(());
+    }
+    // ADR-0061: a person's own devices, answered (or carried) by the hub; a node decides for itself what it trusts.
+    if let Some(resp) = device_command(hub, who, &req) {
+        conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
+            .await?;
+        return Ok(());
+    }
+    // ADR-0114: the hub's plugins and each person's own grants, answered by the hub for owner, member and viewer alike.
+    if let Some(resp) = plugin_command(hub, who, &req) {
+        conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
+            .await?;
+        return Ok(());
+    }
+    // ADR-0113 decision 6 (step 4): each person's own settings value, answered by the hub for owner, member and viewer alike.
+    if let Some(resp) = settings_command(hub, who, &req) {
+        conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
+            .await?;
+        return Ok(());
+    }
+    // ADR-0130 Amendment B: each person's own notices, answered by the hub for everyone, each page with their access now.
+    if let Some(resp) = personal_notices_command(hub, who, &req) {
+        conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
+            .await?;
+        return Ok(());
+    }
+    // Who may do what is decided apart from the transport (R9, `dispatch.rs`); here only what the answer says is done.
+    let ok_empty = |request_id: String| v1::CommandResponse {
+        request_id,
+        result: Some(command_response::Result::Ok(v1::CommandOk {
+            result: Some(command_ok::Result::Empty(v1::Empty {})),
+        })),
+    };
+    let resp = match crate::dispatch::route(who, scope, &req) {
+        crate::dispatch::Route::Forward => None,
+        crate::dispatch::Route::Forbidden { action } => {
+            audit_command(hub, who, &req, &action, "auth.forbidden");
+            Some(refuse(
+                Error::new(ErrorCode::AuthForbidden).with("action", action.as_str()),
+            ))
+        }
+        crate::dispatch::Route::TargetNotAllowed => Some(refuse(
+            Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "target_node"),
+        )),
+        // ADR-0053: the hub forgets a closed agent. It names the agent by its hub-wide key, so it names no node.
+        crate::dispatch::Route::ForgetAgent { agent_id, .. } => {
+            let (target, _) = hub.audit_target(&req);
+            let result = hub.forget_agent(&agent_id, now_ms());
+            let outcome = result.as_ref().map_or_else(|e| e.code.as_str(), |_| "ok");
+            let _ = crate::audit::Audit::new(hub.store()).record_target(
+                &who.session,
+                now_ms(),
+                &who.user,
+                "agent.forget",
+                outcome,
+                &target,
+            );
+            Some(match result {
+                Ok((node, local)) => {
+                    // ADR-0108: passed on to its node now when it is connected and able; otherwise when it next connects. A key with
+                    // no node's own id (no `/`) names nothing a node keeps.
+                    if !local.is_empty() {
+                        give_forgets(hub, &node, vec![local]);
+                    }
+                    ok_empty(client_request_id.clone())
+                }
+                Err(e) => refuse(e),
+            })
+        }
+        // ADR-0073: the hub forgets an offline machine (owner only, decided in `dispatch`).
+        crate::dispatch::Route::ForgetNodeForbidden { node_id } => {
+            audit(hub, who, "node.forget", &node_id, "auth.forbidden");
+            Some(refuse(
+                Error::new(ErrorCode::AuthForbidden).with("action", "node.forget"),
+            ))
+        }
+        crate::dispatch::Route::ForgetNode {
+            node_id,
+            refuse_return,
+        } => Some(match hub.forget_node(&node_id, refuse_return, now_ms()) {
+            Ok(()) => {
+                let outcome = if refuse_return {
+                    "ok refused_return"
+                } else {
+                    "ok"
+                };
+                audit(hub, who, "node.forget", &node_id, outcome);
+                ok_empty(client_request_id.clone())
+            }
+            Err(e) => {
+                audit(hub, who, "node.forget", &node_id, e.code.as_str());
+                refuse(e)
+            }
+        }),
+        crate::dispatch::Route::AcknowledgeTaskHandoff { delivery_id } => {
+            let result = hub.acknowledge_task_handoff(&delivery_id, now_ms());
+            let outcome = result.as_ref().map_or_else(|e| e.code.as_str(), |()| "ok");
+            audit(hub, who, "task_handoff.acknowledge", "", outcome);
+            Some(match result {
+                Ok(()) => ok_empty(client_request_id.clone()),
+                Err(e) => refuse(e),
+            })
+        }
+        crate::dispatch::Route::TaskReviewRead(req) => {
+            Some(match hub.task_review_read(&req, now_ms()) {
+                Ok(report) => v1::CommandResponse {
+                    request_id: client_request_id.clone(),
+                    result: Some(command_response::Result::Ok(v1::CommandOk {
+                        result: Some(command_ok::Result::TaskReviewReport(report)),
+                    })),
+                },
+                Err(e) => refuse(e),
+            })
+        }
+        crate::dispatch::Route::TaskReviewDecide(req) => {
+            Some(match hub.task_review_decide(&who.user, &req, now_ms()) {
+                Ok(()) => ok_empty(client_request_id.clone()),
+                Err(e) => refuse(e),
+            })
+        }
+        // Answered by the hub itself from its own view and prices (ADR-0033); it names no node.
+        crate::dispatch::Route::UsageReport => Some(v1::CommandResponse {
+            request_id: client_request_id.clone(),
+            result: Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(command_ok::Result::UsageReport(hub.usage_report())),
+            })),
+        }),
+        // ADR-0113 decision 6: answered by the hub itself from the theme catalog it keeps; it names no node.
+        crate::dispatch::Route::ThemeCatalogList => {
+            Some(match crate::theme_catalog::list(hub.store()) {
+                Ok(list) => v1::CommandResponse {
+                    request_id: client_request_id.clone(),
+                    result: Some(command_response::Result::Ok(v1::CommandOk {
+                        result: Some(command_ok::Result::ThemeCatalogList(list)),
+                    })),
+                },
+                Err(_) => refuse(Error::new(ErrorCode::Internal)),
+            })
+        }
+        // ADR-0122: the owner's signed word on a shared item, checked and kept by the hub, then announced (no content).
+        crate::dispatch::Route::ShareApply { signed, remove } => {
+            let signed = <v1::ShareItemSigned as prost::Message>::decode(signed.as_slice())
+                .unwrap_or_default();
+            let result = if remove == signed.item.is_some() {
+                Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "item"))
+            } else {
+                crate::shares::Shares::new(hub.store())
+                    .apply(&who.user, &signed, now_ms())
+                    .and_then(|changed| hub.share_item_changed(changed, now_ms()))
+            };
+            let outcome = result.as_ref().map_or_else(|e| e.code.as_str(), |()| "ok");
+            let action = if remove {
+                "share_item.remove"
+            } else {
+                "share_item.publish"
+            };
+            audit(hub, who, action, "", outcome);
+            Some(match result {
+                Ok(()) => ok_empty(client_request_id.clone()),
+                Err(e) => refuse(e),
+            })
+        }
+        crate::dispatch::Route::ProjectNoticesSettingsSet(req) => {
+            Some(match hub.project_notices_set(&req) {
+                Ok(()) => ok_empty(client_request_id.clone()),
+                Err(e) => refuse(e),
+            })
+        }
+        crate::dispatch::Route::ProjectNoticesSettingsGet(req) => {
+            Some(match hub.project_notices_get(&req.project_id) {
+                Ok(settings) => v1::CommandResponse {
+                    request_id: client_request_id.clone(),
+                    result: Some(command_response::Result::Ok(v1::CommandOk {
+                        result: Some(command_ok::Result::ProjectNoticesSettings(settings)),
+                    })),
+                },
+                Err(e) => refuse(e),
+            })
+        }
+        crate::dispatch::Route::ProjectNoticesPage(req) => {
+            Some(match hub.project_notices_page(&req, now_ms()) {
+                Ok(page) => v1::CommandResponse {
+                    request_id: client_request_id.clone(),
+                    result: Some(command_response::Result::Ok(v1::CommandOk {
+                        result: Some(command_ok::Result::ProjectNoticesPage(page)),
+                    })),
+                },
+                Err(e) => refuse(e),
+            })
+        }
+        crate::dispatch::Route::TaskPickupSettingsSet(req) => {
+            Some(match hub.task_pickup_set(&req) {
+                Ok(()) => ok_empty(client_request_id.clone()),
+                Err(e) => refuse(e),
+            })
+        }
+        crate::dispatch::Route::TaskPickupSettingsGet(req) => {
+            Some(match hub.task_pickup_get(&req.project_id) {
+                Ok(settings) => v1::CommandResponse {
+                    request_id: client_request_id.clone(),
+                    result: Some(command_response::Result::Ok(v1::CommandOk {
+                        result: Some(command_ok::Result::TaskPickupSettings(settings)),
+                    })),
+                },
+                Err(e) => refuse(e),
+            })
+        }
+        crate::dispatch::Route::TaskPickupEligibleSet(req) => {
+            Some(match hub.task_pickup_eligible_set(&req, now_ms()) {
+                Ok(()) => ok_empty(client_request_id.clone()),
+                Err(e) => refuse(e),
+            })
+        }
+        crate::dispatch::Route::ShareList { with_content } => Some(
+            match crate::shares::Shares::new(hub.store()).list(with_content) {
+                Ok(items) => v1::CommandResponse {
+                    request_id: client_request_id.clone(),
+                    result: Some(command_response::Result::Ok(v1::CommandOk {
+                        result: Some(command_ok::Result::ShareItemList(v1::ShareItemListResult {
+                            items,
+                        })),
+                    })),
+                },
+                Err(e) => refuse(e),
+            },
+        ),
+        crate::dispatch::Route::ThemeCatalogGet { id } => {
+            Some(match crate::theme_catalog::get(hub.store(), &id) {
+                Ok(theme) => v1::CommandResponse {
+                    request_id: client_request_id.clone(),
+                    result: Some(command_response::Result::Ok(v1::CommandOk {
+                        result: Some(command_ok::Result::ThemeCatalogTheme(theme)),
+                    })),
+                },
+                Err(e) => refuse(e),
+            })
+        }
+    };
+    if let Some(resp) = resp {
+        conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
+            .await?;
+        return Ok(());
+    }
+    // ADR-0095: a dispatch names the person who asks, and a person gives at most a few a minute.
+    if let Err(e) = crate::dispatch::prepare_dispatch(
+        who,
+        &mut req,
+        hub.dispatches(),
+        std::time::Instant::now(),
+    ) {
+        audit_command(hub, who, &req, &audit_action(&req), e.code.as_str());
+        conn.send(&frame(STREAM_COMMANDS, 1, refuse(e).encode_to_vec()))
+            .await?;
+        return Ok(());
+    }
+    // ADR-0130 Amendment B: a dispatch to a node that carries references gets one, settled when the node answers.
+    let dispatch_ref = hub.issue_dispatch_ref(&who.user, &mut req);
+    // Shared terminal size: the node gets the smallest size of the windows watching the terminal, and only when it changes.
+    if let Some(command_request::Command::TerminalResize(t)) = req.command.as_mut() {
+        if !req.target_node.is_empty() {
+            use crate::router::Resize;
+            match hub
+                .router()
+                .resize(relays, &req.target_node, &t.terminal_id, t.cols, t.rows)
+            {
+                Resize::Forward((cols, rows)) => {
+                    t.cols = cols.into();
+                    t.rows = rows.into();
+                }
+                Resize::Unchanged => {
+                    audit_command(hub, who, &req, &audit_action(&req), "ok");
+                    let resp = v1::CommandResponse {
+                        request_id: client_request_id,
+                        result: Some(command_response::Result::Ok(v1::CommandOk {
+                            result: Some(command_ok::Result::Empty(v1::Empty {})),
+                        })),
+                    };
+                    conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
+                        .await?;
+                    return Ok(());
+                }
+                Resize::PassThrough => {}
+            }
+        }
+    }
+    // An answer may remove its approval from the hub projection. Capture the target before forwarding.
+    let (audit_target, known) = hub.audit_target(&req);
+    let outcome = (|| {
+        let node = crate::router::forwardable(&req)?.to_string();
+        if !known {
+            return Err(Error::new(ErrorCode::NodeUnknown).with("node_id", node.as_str()));
+        }
+        if inflight.len() >= MAX_INFLIGHT {
+            return Err(Error::new(ErrorCode::NodeResourceLimit)
+                .with("resource", "requests")
+                .with("limit", 256_i64));
+        }
+        // ADR-0088 (schema only): the hub has no preview relay yet, so a stream-opening preview command is refused as a missing
+        // capability, not as a misplaced command.
+        if matches!(
+            req.command,
+            Some(command_request::Command::PreviewConnect(_))
+        ) {
+            return Err(
+                Error::new(ErrorCode::ProtocolCapabilityMissing).with("capability", "preview.v1")
+            );
+        }
+        let subscribing = matches!(
+            req.command,
+            Some(
+                command_request::Command::TerminalSubscribe(_)
+                    | command_request::Command::ChatSubscribe(_)
+            )
+        );
+        if subscribing != (stream_id >= FIRST_DYNAMIC_STREAM) {
+            // A terminal stream needs a stream of its own, and nothing else may use one.
+            return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "stream_id"));
+        }
+        let (reply, relay) = if subscribing {
+            let terminal = match &req.command {
+                Some(command_request::Command::TerminalSubscribe(t)) => {
+                    Some(t.terminal_id.as_str())
+                }
+                _ => None,
+            };
+            let node_stream = hub.router().open_relay(&node, relays, stream_id, terminal);
+            match hub
+                .router()
+                .send_on(&node, hub.spelled_for(&node, req.clone()), node_stream)
+            {
+                Ok(r) => (r, Some(node_stream)),
+                Err(e) => {
+                    hub.router().drop_relay(&node, node_stream);
+                    return Err(e);
+                }
+            }
+        } else {
+            // ADR-0115: a project in the spelling that node knows it by.
+            (
+                hub.router()
+                    .send(&node, hub.spelled_for(&node, req.clone()))?,
+                None,
+            )
+        };
+        Ok(Inflight {
+            client_request_id: client_request_id.clone(),
+            node,
+            relay,
+            reply,
+            answered: None,
+            deadline: tokio::time::Instant::now() + COMMAND_DEADLINE,
+            audit: None,
+            fresh_command: req.idempotency_key.is_empty(),
+            confined: scope
+                .is_some()
+                .then_some(req.command.as_ref())
+                .flatten()
+                .filter(|c| crate::scope::Scope::answers_confined(c))
+                .map(|_| command_name(&req)),
+            dispatch_ref: dispatch_ref.clone(),
+        })
+    })();
+    match outcome {
+        Ok(mut i) => {
+            i.audit = crate::audit::Audit::new(hub.store())
+                .record_target(
+                    &who.session,
+                    now_ms(),
+                    &who.user,
+                    &audit_action(&req),
+                    "sent",
+                    &audit_target,
+                )
+                .ok();
+            inflight.push(i);
+        }
+        Err(e) => {
+            if let Some(reference) = &dispatch_ref {
+                hub.dispatch_answered(reference, false);
+            }
+            let _ = crate::audit::Audit::new(hub.store()).record_target(
+                &who.session,
+                now_ms(),
+                &who.user,
+                &audit_action(&req),
+                e.code.as_str(),
+                &audit_target,
+            );
+            conn.send(&frame(STREAM_COMMANDS, 1, refuse(e).encode_to_vec()))
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+/// Sends the answers that have arrived (or timed out) to the client, under the request ids the client chose.
+pub(super) async fn answer_ready<S>(
+    conn: &mut Conn<S>,
+    inflight: &mut Vec<Inflight>,
+    hub: &Hub,
+    scope: Option<&crate::scope::Scope>,
+) -> Result<(), ServeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    use tokio::sync::oneshot::error::TryRecvError;
+    let mut i = 0;
+    while i < inflight.len() {
+        let item = &mut inflight[i];
+        let got = match item.answered.take() {
+            Some(Ok(r)) => Ok(r),
+            Some(Err(_)) => Err(TryRecvError::Closed),
+            None => item.reply.try_recv(),
+        };
+        let resp = match got {
+            Ok(mut r) => {
+                r.request_id.clone_from(&item.client_request_id);
+                // A member's folder answer: only a folder inside their projects (a scope is always there when this is set).
+                if let Some(action) = &item.confined {
+                    if !scope.is_some_and(|s| s.confine_answer(&item.node, &mut r)) {
+                        r = error_response(
+                            &item.client_request_id,
+                            &Error::new(ErrorCode::AuthForbidden).with("action", action.as_str()),
+                        );
+                    }
+                }
+                Some(r)
+            }
+            // The node's connection ended before it answered.
+            Err(TryRecvError::Closed) => Some(error_response(
+                &item.client_request_id,
+                &Error::new(ErrorCode::NodeOffline).with("node_id", item.node.as_str()),
+            )),
+            Err(TryRecvError::Empty) if tokio::time::Instant::now() >= item.deadline => {
+                Some(error_response(
+                    &item.client_request_id,
+                    &Error::new(ErrorCode::NodeTimeout).with("node_id", item.node.as_str()),
+                ))
+            }
+            Err(TryRecvError::Empty) => None,
+        };
+        match resp {
+            Some(r) => {
+                let done = inflight.swap_remove(i);
+                if let Some(id) = done.audit {
+                    let _ = crate::audit::Audit::new(hub.store()).finish_response(
+                        id,
+                        &r,
+                        done.fresh_command,
+                    );
+                }
+                // ADR-0130 Amendment B: the dispatch happened only when the node says so with its result (a refusal, a lost node or a
+                // timeout is not one).
+                if let Some(reference) = &done.dispatch_ref {
+                    let dispatched = matches!(
+                        &r.result,
+                        Some(command_response::Result::Ok(v1::CommandOk {
+                            result: Some(command_ok::Result::TaskDispatch(_))
+                        }))
+                    );
+                    hub.dispatch_answered(reference, dispatched);
+                }
+                // A subscription the node refused (or never answered) leaves no relay behind.
+                if let (Some(stream), true) = (
+                    done.relay,
+                    !matches!(r.result, Some(command_response::Result::Ok(_))),
+                ) {
+                    hub.router().drop_relay(&done.node, stream);
+                }
+                conn.send(&frame(STREAM_COMMANDS, 1, r.encode_to_vec()))
+                    .await?;
+            }
+            None => i += 1,
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn task_metadata_overflow(view: &View, snapshot: &v1::Snapshot) -> Vec<v1::event::Body> {
+    use v1::event::Body;
+    let mut omitted = Vec::new();
+    for project in &view.review_projects {
+        if snapshot
+            .review_enabled_project_ids
+            .binary_search(project)
+            .is_err()
+        {
+            omitted.push(Body::TaskReviewEnabled(v1::TaskReviewEnabled {
+                project_id: project.clone(),
+            }));
+        }
+    }
+    for task in &snapshot.tasks {
+        let key = format!("{}/{}", task.project_id, task.task_id);
+        if task.review.is_none() {
+            if let Some(review) = view.task_reviews.get(&key) {
+                omitted.push(Body::TaskReviewChanged(v1::TaskReviewChanged {
+                    project_id: task.project_id.clone(),
+                    task_id: task.task_id.clone(),
+                    review: Some(review.clone()),
+                }));
+            }
+        }
+        if let Some(t) = view.tasks.get(&key) {
+            if t.pickup_eligible && !task.pickup_eligible {
+                omitted.push(Body::TaskPickupEligible(v1::TaskPickupEligible {
+                    project_id: task.project_id.clone(),
+                    task_id: task.task_id.clone(),
+                    eligible: true,
+                }));
+            }
+            if task.picked_up.is_none() {
+                if let Some(picked) = &t.picked_up {
+                    omitted.push(Body::TaskPickedUp(picked.clone()));
+                }
+            }
+        }
+        if task.parent_task_id.is_none() {
+            if let Some(parent) = view
+                .tasks
+                .get(&key)
+                .and_then(|task| task.parent_task_id.as_ref())
+            {
+                omitted.push(Body::TaskParentLinked(v1::TaskParentLinked {
+                    project_id: task.project_id.clone(),
+                    task_id: task.task_id.clone(),
+                    parent_task_id: parent.clone(),
+                }));
+            }
+        }
+    }
+    omitted
+}
+
+pub(super) async fn send_task_metadata_overflow<S>(
+    conn: &mut Conn<S>,
+    view: &View,
+    snapshot: &v1::Snapshot,
+    pos: u64,
+) -> Result<(), ServeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    for body in task_metadata_overflow(view, snapshot) {
+        send_positioned(
+            conn,
+            &crate::hub::Delivered {
+                pos,
+                event: v1::Event {
+                    producer_id: crate::ca::RESERVED_HUB_ID.to_string(),
+                    body: Some(body),
+                    ..Default::default()
+                },
+            },
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+pub(super) async fn send_shown<S>(
+    conn: &mut Conn<S>,
+    hub: &Hub,
+    d: &crate::hub::Delivered,
+    owner: bool,
+    user: &str,
+) -> Result<(), ServeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    if !preview_visible(hub, &d.event, owner, user) {
+        return Ok(());
+    }
+    if !owner
+        && matches!(
+            d.event.body,
+            Some(v1::event::Body::TaskHandoffDeliveryChanged(_))
+        )
+    {
+        return Ok(());
+    }
+    if hub.shadows_local_task(&d.event) {
+        return Ok(());
+    }
+    // ADR-0115: a window gets an older node's project id folded, as the snapshot has it.
+    let shown = crate::scope::redact_startup(&d.event, owner)
+        .or_else(|| crate::projection::fold_event(&d.event));
+    match shown {
+        Some(event) => send_positioned(conn, &crate::hub::Delivered { pos: d.pos, event }).await,
+        None => send_positioned(conn, d).await,
+    }
+}
+
+/// ADR-0088 Amendment A point 7: a forward's opening and end go to the person whose device opened it (one opened on the node's
+/// control socket, to the owner); a suggestion ("my app is on port N") to the owner, until a wider rule is decided.
+pub(super) fn preview_visible(hub: &Hub, event: &v1::Event, owner: bool, user: &str) -> bool {
+    match &event.body {
+        Some(v1::event::Body::PreviewChanged(c)) => {
+            let creator = c.forward.as_ref().map_or("", |f| f.creator.as_str());
+            if creator.is_empty() || creator == "owner" {
+                return owner;
+            }
+            let Ok(conn) = hub.store().lock() else {
+                return false;
+            };
+            conn.query_row(
+                "SELECT 1 FROM user_devices WHERE device_id = ?1 AND user_id = ?2",
+                [creator, user],
+                |_| Ok(()),
+            )
+            .is_ok()
+        }
+        Some(v1::event::Body::PreviewSuggested(_)) => owner,
+        _ => true,
+    }
+}
+
+pub(super) async fn send_positioned<S>(
+    conn: &mut Conn<S>,
+    d: &crate::hub::Delivered,
+) -> Result<(), ServeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let p = v1::PositionedEvent {
+        pos: d.pos,
+        event: Some(d.event.clone()),
+    };
+    conn.send(&frame(
+        STREAM_EVENTS,
+        kinds::POSITIONED_EVENT,
+        p.encode_to_vec(),
+    ))
+    .await?;
+    Ok(())
+}

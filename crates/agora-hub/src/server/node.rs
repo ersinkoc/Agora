@@ -1,0 +1,615 @@
+//! Serving a node's connection: the handshake, its conversation, and persisting and streaming its events.
+
+use super::*;
+
+/// The conversation with one authenticated node, until it ends. `node_id` comes from the certificate. When the
+/// connection opened, the hub records the node online, and at the end offline (ADR-0070). When the node broke the protocol, the connection ends with the
+/// error's stable code as the close reason, so the node can say why instead of seeing a bare reset; the hub's log says it too.
+pub async fn serve_node<S>(
+    conn: Conn<S>,
+    node_id: &str,
+    hub: &Arc<Hub>,
+    support: &Support,
+) -> Result<(), ServeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    serve_node_within(conn, node_id, hub, support, NODE_SILENCE).await
+}
+
+/// [`serve_node`] with another silence deadline than [`NODE_SILENCE`] (tests use a short one).
+pub async fn serve_node_within<S>(
+    conn: Conn<S>,
+    node_id: &str,
+    hub: &Arc<Hub>,
+    support: &Support,
+    silence: Duration,
+) -> Result<(), ServeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    serve_node_from(conn, None, node_id, hub, support, silence, &|| true).await
+}
+
+/// [`serve_node_within`] for as long as `valid` holds: when it stops holding (a revoked certificate), the conversation ends with
+/// `auth.device_revoked` and the node is recorded offline, the handshake included. The certificate path uses it with the enrollment
+/// record; tests with a switch.
+pub async fn serve_node_while<S>(
+    conn: Conn<S>,
+    node_id: &str,
+    hub: &Arc<Hub>,
+    support: &Support,
+    silence: Duration,
+    valid: &(dyn Fn() -> bool + Sync),
+) -> Result<(), ServeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    serve_node_from(conn, None, node_id, hub, support, silence, valid).await
+}
+
+/// [`serve_node_within`] when the connection's first frame was already read (it must be the node's `Hello`; ADR-0061 reads it to
+/// tell a one-shot question from a node's conversation).
+pub(super) async fn serve_node_from<S>(
+    mut conn: Conn<S>,
+    first: Option<Frame>,
+    node_id: &str,
+    hub: &Arc<Hub>,
+    support: &Support,
+    silence: Duration,
+    valid: &(dyn Fn() -> bool + Sync),
+) -> Result<(), ServeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let result = converse_node(&mut conn, first, node_id, hub, support, silence, valid).await;
+    match &result {
+        Err(ServeError::Protocol(e)) => {
+            // Codes and parameters only: this is the hub's log, not a user's screen.
+            crate::log_line!("node refused: {node_id} {} {:?}", e.code.as_str(), e.params);
+            conn.close_with(e.code.as_str()).await;
+        }
+        // Closed, so a node that was only frozen or asleep reads the end of the stream as soon as it runs again and dials at once.
+        // Bounded: a peer that reads nothing must not hold this task. It is recorded offline as `silent` (see `converse_node`).
+        Err(ServeError::Silent) => {
+            crate::log_line!("node silent: {node_id}");
+            let _ = tokio::time::timeout(Duration::from_secs(1), conn.close()).await;
+        }
+        // Said in the hub's log: the node sees only a dropped connection (#935: "database is locked" here went unlogged).
+        Err(ServeError::Store(e)) => crate::log_line!("node link ended: {node_id} store: {}", e.0),
+        _ => {}
+    }
+    result
+}
+
+pub(super) async fn converse_node<S>(
+    conn: &mut Conn<S>,
+    first: Option<Frame>,
+    node_id: &str,
+    hub: &Arc<Hub>,
+    support: &Support,
+    silence: Duration,
+    valid: &(dyn Fn() -> bool + Sync),
+) -> Result<(), ServeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut session = NodeSession::new(hub.shared_store(), node_id, support);
+    let revoked = || {
+        ServeError::Protocol(Error::new(ErrorCode::AuthDeviceRevoked).with("device_id", node_id))
+    };
+
+    // The handshake is watched as the conversation is (#558 review): a certificate revoked between Hello and Resume ends it, and a
+    // node that stops in the middle is dropped after `silence` instead of holding the connection forever.
+    let welcome = {
+        let handshake = async {
+            let hello_frame = match first {
+                Some(f) if (f.stream_id, f.kind) == (STREAM_CONTROL, kinds::HELLO) => f,
+                Some(_) => return Err(invalid("frame")),
+                None => expect(conn, STREAM_CONTROL, kinds::HELLO).await?,
+            };
+            let hello =
+                v1::Hello::decode(hello_frame.payload.as_slice()).map_err(|_| invalid("hello"))?;
+            let welcome = session.hello(&hello, now_ms())?;
+            conn.send(&frame(
+                STREAM_CONTROL,
+                kinds::WELCOME,
+                welcome.encode_to_vec(),
+            ))
+            .await?;
+            let resume = v1::Resume::decode(
+                expect(conn, STREAM_CONTROL, kinds::RESUME)
+                    .await?
+                    .payload
+                    .as_slice(),
+            )
+            .map_err(|_| invalid("resume"))?;
+            let ok = session.resume(&resume)?;
+            conn.send(&frame(STREAM_CONTROL, kinds::RESUME_OK, ok.encode_to_vec()))
+                .await?;
+            Ok::<_, ServeError>(welcome)
+        };
+        tokio::select! {
+            r = tokio::time::timeout(silence, handshake) => r.map_err(|_| ServeError::Silent)??,
+            () = still(valid) => return Err(revoked()),
+        }
+    };
+    // Checked once more right before the node is recorded online.
+    if !valid() {
+        return Err(revoked());
+    }
+
+    // ADR-0070: the connection is open, so the hub records the node online (a first connect or a reconnect alike: nothing the node
+    // runs is reset) and, when it ends, offline with why. Both come from this certificate-authenticated connection only.
+    let verifies_devices = welcome.capabilities.iter().any(|c| c == "device.trust");
+    let subtasks_agreed = welcome
+        .capabilities
+        .iter()
+        .any(|c| c == agora_protocol::handshake::BOARD_SUBTASKS_V1);
+    // #957: a connection whose opening the hub cannot record is ended (the node dials again and is recorded then), never kept live
+    // while every view shows the machine offline.
+    let (registration, commands, generation) =
+        hub.node_link_opened(node_id, welcome.capabilities, now_ms())?;
+    let load = registration.load();
+    // ADR-0088 Amendment A: the frames of the hub's own preview connections to this node, written only while no command waits.
+    let previews = registration.preview_queue();
+    // ADR-0061: a node that verifies endorsements gets every one it may have missed while it was away, and every revocation.
+    if verifies_devices {
+        give_device_changes(hub, node_id);
+    }
+    // ADR-0108: the forgets owed to it, oldest first (a node without `agent.forget.local` is never sent one; they wait).
+    give_forgets(hub, node_id, hub.forgets().pending(node_id));
+    // #1150: board notices made while it was away (a merge of an older hub's boards that renamed its agent's task or dropped its lease).
+    for n in hub.take_owed_notices(node_id) {
+        board_notice(hub, &n);
+    }
+    // ADR-0039 amendment B, #1036: board membership looks now, not only at the node's next event. A redial that wrote the node's
+    // late end together with its `up` makes it due to hand over its local work, and an idle node that is caught up may send no
+    // event for a long time (ADR-0054). The asks go out after the device changes, before anything the connection carries.
+    for (node, project) in hub.board_membership(now_ms()) {
+        ask_board_join(hub, node, project);
+    }
+    let mut last_heard = tokio::time::Instant::now();
+    let mut events = NodeEvents {
+        session: Some(session),
+        writing: None,
+    };
+    // A certificate revoked while the connection is open ends it here, inside the conversation, so the end below still records the
+    // node offline (it used to be cancelled from outside, and a revoked machine stayed online in every view).
+    let result = tokio::select! {
+        r = stream_events(conn, &mut events, hub, node_id, (commands, &load, subtasks_agreed, previews), silence, &mut last_heard) => r,
+        () = still(valid) => Err(revoked()),
+    };
+    // The certificate check can cancel the stream while a write is running. Wait for that event before recording the link closed.
+    if events.writing.is_some() {
+        let _ = events.settle().await;
+    }
+    // However it ended, the router now knows this node is not connected (commands to it fail with `node.offline` at once), unless
+    // a newer connection of the node replaced this one: that one is live, and the node is not offline.
+    let now = now_ms();
+    let heard_ms = now.saturating_sub(last_heard.elapsed().as_millis() as u64);
+    let silent = matches!(result, Err(ServeError::Silent));
+    if hub.node_link_closed(registration, generation, silent, heard_ms, now) {
+        // Forget it as a member of its projects, so it is asked to hand over its local work when it is back (ADR-0039 amendment
+        // B); anyone the change makes due is asked now.
+        for (node, project) in hub.board_membership(now) {
+            ask_board_join(hub, node, project);
+        }
+    }
+    // #996: the store refused the end: it is written as soon as the store works, even if nothing else happens on the hub.
+    if hub.has_unrecorded() {
+        record_later(hub);
+    }
+    result
+}
+
+/// #996: retries the presence facts the store refused until they are written, waiting longer each time (up to 5 s), at most one
+/// task per hub. Once they are, the board's membership is worked out again, as when a connection's end is recorded at once. The
+/// task holds the hub only during an attempt (a hub dropped meanwhile ends it), and however it ends, a panic included, it lets
+/// the next close start another.
+pub(super) fn record_later(hub: &Arc<Hub>) {
+    use std::sync::atomic::Ordering;
+    /// Clears `recording_later` when the task ends while it still owns it.
+    struct Owner {
+        hub: std::sync::Weak<Hub>,
+        owns: bool,
+    }
+    impl Drop for Owner {
+        fn drop(&mut self) {
+            if let (true, Some(hub)) = (self.owns, self.hub.upgrade()) {
+                hub.recording_later.store(false, Ordering::Release);
+            }
+        }
+    }
+    if hub.recording_later.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let mut owner = Owner {
+        hub: Arc::downgrade(hub),
+        owns: true,
+    };
+    tokio::spawn(async move {
+        let mut wait = Duration::from_millis(100);
+        loop {
+            tokio::time::sleep(wait).await;
+            let Some(hub) = owner.hub.upgrade() else {
+                return;
+            };
+            let recorded = {
+                let hub = Arc::clone(&hub);
+                tokio::task::spawn_blocking(move || hub.record_unrecorded().is_ok())
+                    .await
+                    .unwrap_or(false)
+            };
+            if recorded {
+                for (node, project) in hub.board_membership(now_ms()) {
+                    ask_board_join(&hub, node, project);
+                }
+                owner.owns = false;
+                hub.recording_later.store(false, Ordering::Release);
+                // A connection that ended between the write and the line above found this task still running and left its
+                // facts to it.
+                if !hub.has_unrecorded() || hub.recording_later.swap(true, Ordering::AcqRel) {
+                    return;
+                }
+                owner.owns = true;
+                wait = Duration::from_millis(100);
+            } else {
+                wait = (wait * 2).min(Duration::from_secs(5));
+            }
+        }
+    });
+}
+
+/// Sends one frame to a node, but never waits longer than `limit` for it: a node that stopped reading fills the socket's buffer,
+/// and a send that waits forever would keep its connection from ever being found dead.
+pub(super) async fn put<S>(conn: &mut Conn<S>, f: &Frame, limit: Duration) -> Result<(), ServeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    match tokio::time::timeout(limit, conn.send(f)).await {
+        Ok(r) => Ok(r?),
+        Err(_) => Err(ServeError::Silent),
+    }
+}
+
+#[derive(Default)]
+pub(super) struct PersistedEvents {
+    pub(super) acked: Option<u64>,
+    pub(super) count: u32,
+    pub(super) gap: Option<(u64, VecDeque<Vec<u8>>)>,
+}
+
+pub(super) type WriteResult = (
+    NodeSession<Arc<SqliteStore>>,
+    Result<PersistedEvents, ServeError>,
+);
+
+/// A node waits for its current batch to finish before processing later frames. The session moves into the blocking job
+/// with its resync state. A hub-wide permit bounds the jobs sent to Tokio's blocking pool.
+pub(super) struct NodeEvents {
+    pub(super) session: Option<NodeSession<Arc<SqliteStore>>>,
+    pub(super) writing: Option<tokio::task::JoinHandle<WriteResult>>,
+}
+
+impl NodeEvents {
+    pub(super) async fn write(
+        &mut self,
+        hub: &Arc<Hub>,
+        batch: VecDeque<Vec<u8>>,
+    ) -> Result<PersistedEvents, ServeError> {
+        let slot = Arc::clone(&hub.event_writer)
+            .acquire_owned()
+            .await
+            .map_err(|_| StoreError("node event writer is closed".into()))?;
+        let mut session = self
+            .session
+            .take()
+            .ok_or_else(|| StoreError("node event session is unavailable".into()))?;
+        let hub = Arc::clone(hub);
+        self.writing = Some(tokio::task::spawn_blocking(move || {
+            let _slot = slot;
+            let result = persist_events(&hub, &mut session, batch);
+            (session, result)
+        }));
+        self.settle().await
+    }
+
+    pub(super) async fn settle(&mut self) -> Result<PersistedEvents, ServeError> {
+        let writing = self
+            .writing
+            .as_mut()
+            .ok_or_else(|| StoreError("no node event write is pending".into()))?;
+        let finished = writing.await;
+        self.writing = None;
+        let (session, result) = finished.map_err(ServeError::EventWriter)?;
+        self.session = Some(session);
+        result
+    }
+
+    pub(super) fn snapshot_required(&mut self, at_ms: u64) -> Result<(), ServeError> {
+        self.session
+            .as_mut()
+            .ok_or_else(|| StoreError("node event session is unavailable".into()))?
+            .snapshot_required(at_ms)?;
+        Ok(())
+    }
+}
+
+pub(super) fn persist_events(
+    hub: &Arc<Hub>,
+    session: &mut NodeSession<Arc<SqliteStore>>,
+    mut batch: VecDeque<Vec<u8>>,
+) -> Result<PersistedEvents, ServeError> {
+    let mut persisted = PersistedEvents::default();
+    while let Some(payload) = batch.pop_front() {
+        match persist_event(hub, session, &payload)? {
+            Ingest::Applied { acked, .. }
+            | Ingest::Resynced { acked, .. }
+            | Ingest::Duplicate { acked } => {
+                persisted.acked = Some(acked);
+                persisted.count += 1;
+            }
+            Ingest::Gap { expected } => {
+                // The link must send ResumeOk before processing subsequent frames.
+                persisted.gap = Some((expected, batch));
+                break;
+            }
+        }
+    }
+    Ok(persisted)
+}
+
+pub(super) fn persist_event(
+    hub: &Arc<Hub>,
+    session: &mut NodeSession<Arc<SqliteStore>>,
+    payload: &[u8],
+) -> Result<Ingest, ServeError> {
+    let outcome = hub.ingest(session, payload)?;
+    // ADR-0054: the skipped range is in the event store. Record it in the audit trail as well before acknowledging the event.
+    if let Ingest::Resynced {
+        from_seq, to_seq, ..
+    } = outcome
+    {
+        let node_id = session.producer();
+        crate::log_line!("node resync: {node_id} skipped {from_seq}..={to_seq}");
+        let _ = crate::audit::Audit::new(hub.store()).record(
+            now_ms(),
+            crate::ca::RESERVED_HUB_ID,
+            "node.resynced",
+            node_id,
+            &format!("{from_seq}..={to_seq}"),
+        );
+    }
+    if matches!(outcome, Ingest::Applied { .. } | Ingest::Resynced { .. }) {
+        for (node, project) in hub.board_membership(now_ms()) {
+            ask_board_join(hub, node, project);
+        }
+    }
+    Ok(outcome)
+}
+
+pub(super) type ReceivedFrame = Result<Option<Frame>, TransportError>;
+
+#[derive(Default)]
+pub(super) struct NodeFrames {
+    pub(super) events: VecDeque<Vec<u8>>,
+    pub(super) next: Option<ReceivedFrame>,
+}
+
+impl NodeFrames {
+    pub(super) async fn recv<S: AsyncRead + AsyncWrite + Unpin>(
+        &mut self,
+        conn: &mut Conn<S>,
+    ) -> ReceivedFrame {
+        if let Some(payload) = self.events.pop_front() {
+            Ok(Some(frame(STREAM_EVENTS, kinds::EVENT, payload)))
+        } else if let Some(next) = self.next.take() {
+            next
+        } else {
+            conn.recv().await
+        }
+    }
+
+    /// Collect a bounded run of events that can be read immediately. Keep any following control or data frame for the
+    /// next iteration, in order. One event above the byte target is still accepted on its own.
+    pub(super) fn batch<S: AsyncRead + AsyncWrite + Unpin>(
+        &mut self,
+        conn: &mut Conn<S>,
+        first: Vec<u8>,
+        limit: usize,
+    ) -> VecDeque<Vec<u8>> {
+        let mut bytes = first.len();
+        let mut batch = VecDeque::from([first]);
+        while batch.len() < limit && bytes < WRITE_BATCH_BYTES {
+            let payload = if let Some(payload) = self.events.pop_front() {
+                payload
+            } else {
+                if self.next.is_some() {
+                    break;
+                }
+                match conn.recv().now_or_never() {
+                    Some(Ok(Some(f))) if (f.stream_id, f.kind) == (STREAM_EVENTS, kinds::EVENT) => {
+                        f.payload
+                    }
+                    Some(next) => {
+                        self.next = Some(next);
+                        break;
+                    }
+                    None => break,
+                }
+            };
+            if bytes + payload.len() > WRITE_BATCH_BYTES {
+                self.events.push_front(payload);
+                break;
+            }
+            bytes += payload.len();
+            batch.push_back(payload);
+        }
+        batch
+    }
+}
+
+pub(super) async fn stream_events<S>(
+    conn: &mut Conn<S>,
+    events: &mut NodeEvents,
+    hub: &Arc<Hub>,
+    node_id: &str,
+    // The commands queued for this node, and the connection's count of them (`GET /api/metrics`).
+    (mut commands, load, subtasks_agreed, mut previews): (
+        tokio::sync::mpsc::UnboundedReceiver<crate::router::ToNode>,
+        &crate::router::LinkLoad,
+        bool,
+        Option<tokio::sync::mpsc::Receiver<crate::router::PreviewOut>>,
+    ),
+    silence: Duration,
+    last_heard: &mut tokio::time::Instant,
+) -> Result<(), ServeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    // Every frame from the node counts as a sign of life; an idle node sends its pings (every 10 s; 15 s before ADR-0070).
+    let mut acked: Option<u64> = None; // highest contiguous seq not yet acknowledged
+    let mut since_ack = 0u32;
+    let mut frames = NodeFrames::default();
+    // Commands sent to this node and not yet answered, by the request id the hub chose.
+    let mut waiting: std::collections::HashMap<
+        String,
+        tokio::sync::oneshot::Sender<v1::CommandResponse>,
+    > = std::collections::HashMap::new();
+    // Mesh posts this node sent for another node (ADR-0031): answers come back here from tasks that wait on the target.
+    let (posted_tx, mut posted) = tokio::sync::mpsc::unbounded_channel::<v1::CommandResponse>();
+    let posts_open = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    loop {
+        if last_heard.elapsed() >= silence {
+            return Err(ServeError::Silent);
+        }
+        let idle;
+        let received = tokio::select! {
+            r = tokio::time::timeout(ACK_IDLE, frames.recv(conn)) => r,
+            Some(answer) = posted.recv() => {
+                put(conn, &frame(STREAM_COMMANDS, 1, answer.encode_to_vec()), silence).await?;
+                continue;
+            }
+            Some(to_node) = commands.recv() => {
+                match to_node {
+                    crate::router::ToNode::Command { request, reply, stream } => {
+                        load.queued.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                        waiting.retain(|_, s| !s.is_closed());
+                        let payload = request.encode_to_vec();
+                        // Audit F2060: what the hub added on the way (its request id, a post's `origin`) can take a request that
+                        // arrived at the frame limit over it. Refused to whoever asked; it is no reason to end this node's link.
+                        if payload.len() > DEFAULT_MAX_PAYLOAD {
+                            let too_big = Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "payload");
+                            let _ = reply.send(error_response(&request.request_id, &too_big));
+                            continue;
+                        }
+                        waiting.insert(request.request_id.clone(), reply);
+                        load.unanswered.store(waiting.len(), std::sync::atomic::Ordering::Relaxed);
+                        put(conn, &frame(stream, 0, payload), silence).await?;
+                    }
+                    crate::router::ToNode::Close { stream } => {
+                        put(conn, &frame(stream, STREAM_CLOSE, Vec::new()), silence).await?;
+                    }
+                }
+                continue;
+            }
+            // ADR-0088 Amendment A: preview bytes are the lowest priority and never delay a command (a keystroke is one).
+            Some(p) = async { match previews.as_mut() { Some(q) => q.recv().await, None => None } }, if commands.is_empty() => {
+                put(conn, &frame(p.stream, p.kind, p.payload), silence).await?;
+                continue;
+            }
+        };
+        match received {
+            Ok(Ok(Some(f))) => {
+                idle = false;
+                *last_heard = tokio::time::Instant::now();
+                match (f.stream_id, f.kind) {
+                    (STREAM_EVENTS, kinds::EVENT) => {
+                        let limit = WRITE_BATCH.min((ACK_BATCH - since_ack) as usize);
+                        let batch = frames.batch(conn, f.payload, limit);
+                        let persisted = events.write(hub, batch).await?;
+                        if persisted.acked.is_some() {
+                            acked = persisted.acked;
+                            since_ack += persisted.count;
+                        }
+                        // Not the next event: tell the node where to start again (nothing was stored).
+                        if let Some((expected, mut remaining)) = persisted.gap {
+                            if !remaining.is_empty() {
+                                remaining.append(&mut frames.events);
+                                frames.events = remaining;
+                            }
+                            let ok = v1::ResumeOk { from_seq: expected };
+                            put(
+                                conn,
+                                &frame(STREAM_CONTROL, kinds::RESUME_OK, ok.encode_to_vec()),
+                                silence,
+                            )
+                            .await?;
+                        }
+                    }
+                    // The node cannot replay from where the hub asked (ADR-0054): its next new event is the new base.
+                    (STREAM_CONTROL, kinds::SNAPSHOT_REQUIRED) => {
+                        events.snapshot_required(now_ms())?
+                    }
+                    (STREAM_CONTROL, kinds::PING) => {
+                        put(
+                            conn,
+                            &frame(STREAM_CONTROL, kinds::PONG, f.payload),
+                            silence,
+                        )
+                        .await?;
+                    }
+                    // A node asks the hub to carry one mesh message to an agent on another node (ADR-0031). Nothing else
+                    // is accepted from a node on this stream.
+                    (STREAM_COMMANDS, 0) => {
+                        let posted_tx = posted_tx.clone();
+                        let answer = v1::CommandRequest::decode(f.payload.as_slice())
+                            .map_err(|_| invalid("request"))?;
+                        post_for_node(
+                            hub,
+                            node_id,
+                            answer,
+                            &posts_open,
+                            posted_tx,
+                            subtasks_agreed,
+                        );
+                    }
+                    // An answer to a routed command: hand it to whoever asked. A garbled answer is dropped, and
+                    // the asker's deadline turns it into `node.timeout`.
+                    (STREAM_COMMANDS, 1) => {
+                        if let Ok(resp) = v1::CommandResponse::decode(f.payload.as_slice()) {
+                            if let Some(reply) = waiting.remove(&resp.request_id) {
+                                let _ = reply.send(resp);
+                            }
+                            load.unanswered
+                                .store(waiting.len(), std::sync::atomic::Ordering::Relaxed);
+                        }
+                    }
+                    // Terminal frames of a relayed subscription: passed to the client, never stored or decoded.
+                    (stream, kind) if stream >= FIRST_DYNAMIC_STREAM => {
+                        hub.router().relay_frame(node_id, stream, kind, f.payload);
+                    }
+                    // Unknown frames are ignored (newer peers may send more).
+                    _ => {}
+                }
+            }
+            Ok(Ok(None)) => return Ok(()),
+            Ok(Err(e)) => return Err(e.into()),
+            Err(_) => idle = true,
+        }
+        if let Some(a) = acked {
+            if idle || since_ack >= ACK_BATCH {
+                let ack = v1::EventAck { up_to_seq: a };
+                put(
+                    conn,
+                    &frame(STREAM_EVENTS, kinds::EVENT_ACK, ack.encode_to_vec()),
+                    silence,
+                )
+                .await?;
+                acked = None;
+                since_ack = 0;
+            }
+        }
+    }
+}
