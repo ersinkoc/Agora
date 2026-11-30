@@ -634,9 +634,17 @@ fn a_decision_as_the_request_is_made_finds_it_and_frees_the_caller() {
     for approved in [false, true] {
         let (reached, go) = e.node().spawner.pause_next_filing();
         let call = m.call("agent_start", json!({"kind": "probe", "prompt": "a"}));
-        let id = reached
-            .recv_timeout(Duration::from_secs(30))
-            .expect("the start did not reach the approval queue");
+        // A start refused before the queue (its slot, its rate, its asker gone) answers the call at once: said with the failure, as
+        // the one Ubuntu CI run that timed out here (on 0fbbe5ab) could not say why.
+        let id = match reached.recv_timeout(Duration::from_secs(30)) {
+            Ok(id) => id,
+            Err(why) => panic!(
+                "the start ({}) did not reach the approval queue: {why:?}; the parent runs: {}; the call said: {}",
+                if approved { "second" } else { "first" },
+                e.running(&parent),
+                m.reply()
+            ),
+        };
         // As listed by the queue (what the node would announce now); it is not filed or announced by the spawner yet.
         let p = e
             .node()
