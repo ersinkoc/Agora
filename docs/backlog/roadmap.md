@@ -65,13 +65,13 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   started-with list in its pane, skills for Claude Code (a plugin folder per agent, shared from the window's form), and
   [ADR-0133](../adr/0133-shared-mcp-servers-can-restart-within-an-agent-run.md)'s restarts and URL bridge (its server stream and session end
   too, 2026-11-29), and a held run's bindings taken back after a node restart (2026-11-29); left: skills for other kinds (a real check per kind).
-- [ ] **M8.5 Agents never stop, also through updates**: the Windows holder (M2.6, **win**); the node's exec handoff (M2.7, closed 2026-11-30: the holder is the one mechanism); the hub
+- [ ] **M8.5 Agents never stop, also through updates**: the Windows holder (M2.6, done 2026-11-30); the node's exec handoff (M2.7, closed 2026-11-30: the holder is the one mechanism); the hub
   hands out signed node builds after approval (M7.8); a whole-fleet update from the window that keeps every agent and its state
   Recovery (the maintainer, 2026-11-27): a whole-machine power loss (hub, node, supervisors, holder and agents killed at once) brings
   everything back by itself with `resume = "auto"`, a terminal and a structured agent each in its own session: proven by
   `crates/agora/tests/front_door.rs` `a_power_loss_takes_hub_node_and_agents_at_once_and_all_come_back_by_themselves` (it fails with
   `resume = "ask"`). Each terminal agent now runs in a systemd scope of its own on Linux (`agora_platform::in_own_scope`), so memory pressure ends
-  that agent, never the node, the holder and the others. Left: the Windows holder (M2.6, asked of the Windows session)
+  that agent, never the node, the holder and the others. Left: the hub's signed node builds (M7.8) and a whole-fleet update from the window
 - [ ] **M8.6 Everything about every agent is visible**: provider, model and effort per agent in the snapshot (ADR-0123 Accepted 2026-11-27, schema with it); plan limits
   for Claude Code (ADR-0091 step 4, **decision**) and the other tools; each agent's folder and worktree, and the machine's workspaces,
   sizes and free disk in the window (M3.7's schema part). Built: ADR-0123 in the window end to end (snapshot, pane, tile,
@@ -170,7 +170,9 @@ checkpoint and retention decision.
   - [ ] the desktop stays the Tauri shell, held to native-app quality (ADR-0099 closed 2026-11-22): a terminal that feels native, the
     OS's conventions, performance gates, an embedded browser, and checks on real devices (the terminal fixes of #950 were measured in
     three browser engines in a lab, not on real devices)
-- [ ] **M2.6 Agents survive the node on Windows** (ADR-0079, ADR-0093): the Windows holder (**win** measurements first)
+- [x] **M2.6 Agents survive the node on Windows** (ADR-0079, ADR-0093): done 2026-11-30. The Windows holder (measured in ADR-0079,
+  on since 0.3.45) keeps unconfined agents through a node stop or update, `agora down` stops the node and the holder cleanly (the
+  stop request), and a kept agent started again confined keeps its mesh endpoint; checked live on 0.3.47 (RM-63, 2026-11-30)
 - [x] **M2.7 The node updates in place** (ADR-0075): closed 2026-11-30 without the exec handoff: the terminal holder (ADR-0079) keeps
   agents through an update on every system, so one mechanism stays
 - [ ] **M2.8 Plan limits for more tools** (ADR-0091): Claude Code's windows through the status line reporter (step 4, accepted 2026-11-30)
