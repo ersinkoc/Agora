@@ -26,6 +26,10 @@ serde_json = "1"
 # Registry signatures are Ed25519 (ADR-0018): ring verifies them (already in the tree through rcgen and rustls); sha2 hashes packages.
 ring = { version = "0.17", default-features = false }
 sha2 = "0.11"
+# ADR-0087 (maintainer, 2026-11-30): an agent release that ships as a `.tar.gz` is unpacked by a bounded reader of our own over these
+# two: flate2 inflates (its pure-Rust backend, no C), tar walks the entries; no xattr support, nothing is extracted to disk by them.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+tar = { version = "0.4", default-features = false }
 
 [dev-dependencies]
 # The host tests run the fake adapter (a test-only crate) as the adapter process.

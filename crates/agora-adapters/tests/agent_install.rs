@@ -63,6 +63,8 @@ struct Opts {
     platform: &'static str,
     /// The one program the entry provides (the launcher's name).
     provides: &'static str,
+    /// Where the download is.
+    url: &'static str,
 }
 impl Opts {
     fn new(version: &'static str, body: &str) -> Self {
@@ -74,6 +76,7 @@ impl Opts {
             revoked: false,
             platform: PLATFORM,
             provides: "fake-agent",
+            url: "https://agents.example.com/fake-agent",
         }
     }
 }
@@ -88,7 +91,7 @@ fn list(o: &Opts) -> AgentList {
 fn signed_list(o: &Opts, version: u64) -> (String, String) {
     let root = Ed25519KeyPair::from_seed_unchecked(&[1; 32]).unwrap();
     let publisher = Ed25519KeyPair::from_seed_unchecked(&[2; 32]).unwrap();
-    let mut dl = json!({"url": "https://agents.example.com/fake-agent", "sha256": o.sha});
+    let mut dl = json!({"url": o.url, "sha256": o.sha});
     if let Some(c) = o.cmd {
         dl["cmd"] = json!(c);
     }
@@ -378,16 +381,125 @@ fn a_revoked_publisher_is_refused() {
     );
 }
 
+const TAR_GZ: &str = "https://agents.example.com/fake-agent-1.2.3-linux.tar.gz";
+
+/// A `.tar.gz` of `(raw name, content)` plain files, the names written into the headers as they are (so `..` gets through).
+fn tar_gz(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut raw = Vec::new();
+    for (name, data) in files {
+        let mut h = tar::Header::new_old();
+        h.as_old_mut().name[..name.len()].copy_from_slice(name.as_bytes());
+        h.set_entry_type(tar::EntryType::Regular);
+        h.set_mode(0o755);
+        h.set_size(data.len() as u64);
+        h.set_cksum();
+        raw.extend_from_slice(h.as_bytes());
+        raw.extend_from_slice(data);
+        raw.resize(raw.len().div_ceil(512) * 512, 0);
+    }
+    raw.extend_from_slice(&[0u8; 1024]);
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    gz.write_all(&raw).unwrap();
+    gz.finish().unwrap()
+}
+
+/// [`run`] for an entry whose download is the archive `body` at [`TAR_GZ`] with the program at `cmd`.
+fn run_archive(
+    home: &Home,
+    body: &[u8],
+    cmd: &'static str,
+) -> Result<agora_adapters::agent_install::Outcome, InstallError> {
+    let mut o = Opts::new("1.2.3", "");
+    o.sha = hex(digest::digest(&digest::SHA256, body).as_ref());
+    o.cmd = Some(cmd);
+    o.url = TAR_GZ;
+    let l = list(&o);
+    let p = plan(&l, "fake-agent", o.platform, &home.0)?;
+    let mut net = Net::serving("");
+    net.bodies.insert(TAR_GZ.into(), body.to_vec());
+    install(&p, &approval(&p), &home.0, &tools(&net, &Sig(true)))
+}
+
 #[test]
-fn an_archive_is_not_installable_yet() {
+fn only_a_tar_gz_archive_is_read_so_far() {
     let home = Home::new();
-    let mut o = Opts::new("1.2.3", GOOD);
-    o.cmd = Some("bin/fake-agent");
-    let e = run(&home, &o, GOOD).unwrap_err();
+    for (url, word) in [
+        ("https://agents.example.com/fake-agent.zip", "zip"),
+        ("https://agents.example.com/fake-agent.7z", "archive"),
+    ] {
+        let mut o = Opts::new("1.2.3", GOOD);
+        o.cmd = Some("bin/fake-agent");
+        o.url = url;
+        let e = run(&home, &o, GOOD).unwrap_err();
+        assert_eq!(
+            (e.code, e.detail.as_str()),
+            (Code::UnsupportedFormat, word),
+            "{url}"
+        );
+    }
+}
+
+#[test]
+fn the_program_a_tar_gz_names_is_installed_and_verified() {
+    if skip() {
+        return;
+    }
+    let home = Home::new();
+    let body = tar_gz(&[
+        ("README.md", b"read me"),
+        ("./fake-agent-1.2.3/bin/fake-agent", GOOD.as_bytes()),
+    ]);
+    let o = run_archive(&home, &body, "fake-agent-1.2.3/bin/fake-agent").unwrap();
+    assert_eq!(o.version, "1.2.3");
+    assert_eq!(
+        std::fs::read_to_string(o.dir.join("fake-agent")).unwrap(),
+        GOOD
+    );
+    // Only the program: nothing else of the archive, and not the archive itself.
+    assert_eq!(std::fs::read_dir(&o.dir).unwrap().count(), 1);
+    assert!(launcher(&home).exists());
+    assert!(released(&home));
+    nothing_live(&home, "none");
+}
+
+#[test]
+fn a_crafted_or_wrong_archive_installs_nothing() {
+    let home = Home::new();
+    for (files, cmd, word) in [
+        (
+            vec![
+                ("../fake-agent", GOOD.as_bytes()),
+                ("bin/fake-agent", GOOD.as_bytes()),
+            ],
+            "bin/fake-agent",
+            "archive_unsafe_path",
+        ),
+        (
+            vec![("bin/other", GOOD.as_bytes())],
+            "bin/fake-agent",
+            "archive_program_missing",
+        ),
+        (
+            vec![
+                ("bin/fake-agent", GOOD.as_bytes()),
+                ("bin/fake-agent", b"evil".as_slice()),
+            ],
+            "bin/fake-agent",
+            "archive_duplicate",
+        ),
+    ] {
+        let e = run_archive(&home, &tar_gz(&files), cmd).unwrap_err();
+        assert_eq!((e.code, e.detail.as_str()), (Code::UnsupportedFormat, word));
+        nothing_live(&home, "1.2.3");
+        assert!(!launcher(&home).exists());
+    }
+    // A download that is not a gzip stream at all, though its hash matches the list.
+    let e = run_archive(&home, b"not an archive", "bin/fake-agent").unwrap_err();
     assert_eq!(
         (e.code, e.detail.as_str()),
-        (Code::UnsupportedFormat, "archive")
+        (Code::UnsupportedFormat, "archive_unreadable")
     );
+    nothing_live(&home, "1.2.3");
 }
 
 #[test]

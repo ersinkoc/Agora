@@ -3,6 +3,7 @@
 pub mod acp;
 pub mod agent_install;
 pub mod agent_packages;
+pub mod archive;
 pub mod gate;
 pub mod host;
 pub mod inject;

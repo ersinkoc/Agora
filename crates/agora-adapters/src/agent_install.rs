@@ -4,8 +4,8 @@
 //! `<AGORA_HOME>/agents/bin/`. Nothing is written to the live place until every check passed, and a failure leaves the old launcher.
 //!
 //! What this is not: no hub, no protocol message, no signed device approval (rung 4: the owner types the agent name here), no
-//! other installer kind, and no archive: this tree has no inflate code, so an entry with `cmd` (a program inside an archive) is
-//! refused with `agent.install.unsupported_format` until a later rung adds a restrictive reader. The network and the signature
+//! other installer kind, and no `.zip`: an entry with `cmd` (a program inside an archive) is read from a `.tar.gz` by the bounded
+//! reader of [`crate::archive`], and any other archive is refused with `agent.install.unsupported_format`. The network and the signature
 //! tool are behind small traits so the tests run the real hash, signature, switch and rollback logic against a fake agent without
 //! a network; the command line always passes the strict implementations ([`SystemResolver`], [`CurlFetcher`], [`SshKeygen`]).
 //! The address rules apply to whatever resolver is passed, so a fake resolver cannot be used to skip them.
@@ -49,7 +49,8 @@ pub enum Code {
     Revoked,
     /// The entry's version is lower than the installed one and the owner did not confirm going back (ADR-0087 item 9).
     Downgrade,
-    /// The download is an archive (not supported yet) or the entry cannot be installed as one plain program.
+    /// The download is an archive this rung does not read (`zip`, `archive`) or refuses (`archive_*`, [`crate::archive`]), or the
+    /// entry cannot be installed as one plain program.
     UnsupportedFormat,
     /// The list has no `binary-download` entry of that name.
     NotOffered,
@@ -156,6 +157,8 @@ pub struct Plan {
     pub verify_pattern: String,
     pub installed: Option<String>,
     pub change: Change,
+    /// The program's path inside the downloaded `.tar.gz` (the entry's `cmd`), or `None` when the download is the program itself.
+    pub archive: Option<String>,
     verify: Verify,
 }
 
@@ -190,10 +193,22 @@ pub fn plan(
     let Some(download) = platforms.get(platform) else {
         return err(Code::UnsupportedPlatform, platform);
     };
-    // No archive reader yet (module docs): a program inside an archive is not installable here.
-    if download.cmd.is_some() {
-        return err(Code::UnsupportedFormat, "archive");
-    }
+    // A program inside an archive: only a `.tar.gz` is read so far (`crate::archive`); a `.zip` waits for its reader.
+    let archive = match &download.cmd {
+        None => None,
+        Some(cmd) if crate::archive::is_tar_gz(&download.url) => Some(cmd.clone()),
+        Some(_)
+            if download
+                .url
+                .to_ascii_lowercase()
+                .split(['?', '#'])
+                .next()
+                .is_some_and(|u| u.ends_with(".zip")) =>
+        {
+            return err(Code::UnsupportedFormat, "zip");
+        }
+        Some(_) => return err(Code::UnsupportedFormat, "archive"),
+    };
     let [program] = entry.provides.as_slice() else {
         return err(Code::UnsupportedFormat, "one_program_per_download");
     };
@@ -233,6 +248,7 @@ pub fn plan(
         verify_pattern: entry.verify.pattern().to_string(),
         installed,
         change,
+        archive,
         verify: entry.verify.clone(),
     })
 }
@@ -1310,14 +1326,21 @@ pub fn install(
     agora_platform::restrict_to_owner(&tmp.path).map_err(|e| io_err(&e))?;
     agora_platform::restrict_to_owner(&stage).map_err(|e| io_err(&e))?;
 
-    // Download and check.
-    let program = stage_dir
-        .create_new(OsStr::new(&plan.exe), 0o700)
-        .map_err(|e| io_err(&e))?;
-    let (count, sum) = download(&plan.url, tools, tools.max_download, program)?;
+    // Download and check: the program itself, or the archive holding it (beside the stage, never in it).
+    const ARCHIVE: &str = "download.tar.gz";
+    let fetched = match plan.archive {
+        None => stage_dir.create_new(OsStr::new(&plan.exe), 0o700),
+        Some(_) => tmp_dir.create_new(OsStr::new(ARCHIVE), 0o600),
+    }
+    .map_err(|e| io_err(&e))?;
+    let (count, sum) = download(&plan.url, tools, tools.max_download, fetched)?;
     if count == 0 || sum != plan.sha256 {
         return err(Code::ChecksumMismatch, "sha256");
     }
+    let signed_file = match plan.archive {
+        None => stage.join(&plan.exe),
+        Some(_) => tmp.path.join(ARCHIVE),
+    };
     if let (Some((sig_url, _)), Some(key_file)) = (&plan.signature, &key_file) {
         let sig = tmp_dir
             .create_new(OsStr::new("download.sig"), 0o600)
@@ -1328,11 +1351,32 @@ pub fn install(
             MAX_SIGNATURE_BYTES.min(tools.max_download),
             sig,
         )?;
-        tools.signatures.check(
-            key_file,
-            &stage.join(&plan.exe),
-            &tmp.path.join("download.sig"),
-        )?;
+        tools
+            .signatures
+            .check(key_file, &signed_file, &tmp.path.join("download.sig"))?;
+    }
+    // Only after the hash and the signature: the one program the entry names, out of the archive, by the bounded reader.
+    if let Some(cmd) = &plan.archive {
+        let archive = tmp_dir
+            .open_read(OsStr::new(ARCHIVE))
+            .map_err(|e| io_err(&e))?;
+        let mut program = stage_dir
+            .create_new(OsStr::new(&plan.exe), 0o700)
+            .map_err(|e| io_err(&e))?;
+        crate::archive::extract_program(
+            io::BufReader::new(archive),
+            cmd,
+            &mut program,
+            crate::archive::MAX_INFLATED_BYTES,
+        )
+        .map_err(|e| match e {
+            crate::archive::ArchiveError::Write(kind) => io_err(&io::Error::from(kind)),
+            other => InstallError {
+                code: Code::UnsupportedFormat,
+                detail: other.word().into(),
+            },
+        })?;
+        program.sync_all().map_err(|e| io_err(&e))?;
     }
     agora_platform::set_executable(&stage.join(&plan.exe), true).map_err(|e| io_err(&e))?;
 

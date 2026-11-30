@@ -126,9 +126,16 @@ typing at. Code: `crates/agora-adapters/src/agent_install.rs` (the logic, with t
    fetched the same way (64 KiB cap) and checked with `ssh-keygen -Y verify -I agora-agent -n file` against
    `<AGORA_HOME>/agent-keys/<signature_key>.pub` (an allowed-signers file naming the principal `agora-agent`); no such file refuses
    before any download (`signature_invalid`, detail `key_missing`).
-6. **Format.** Only a raw executable: the download is the program, named by the entry's single `provides` name (`.exe` added on
-   Windows). An entry with `cmd` (a program inside an archive) is refused: `agent.install.unsupported_format`. This tree has no
-   inflate code and the rung adds no dependency, so `.tar.gz` and `.zip` are a later rung, with the restrictive reader of ADR-0087 item 2.
+6. **Format.** The download is the program, named by the entry's single `provides` name (`.exe` added on Windows), or, for an
+   entry with `cmd`, a `.tar.gz` (its URL's path ends in `.tar.gz` or `.tgz`) holding it at `cmd`. After the hash and the signature,
+   which cover the archive as downloaded, only that one entry is written, as a plain file (`crates/agora-adapters/src/archive.rs`,
+   flate2 and tar, decided 2026-11-30): nothing else of the archive is created. The whole archive is refused
+   (`agent.install.unsupported_format`, with the detail) when any entry's path is absolute or has `..` (`archive_unsafe_path`), when
+   any link leads out of it (`archive_unsafe_path`), when the program is a link, a folder or a special file (`archive_not_a_file`),
+   appears twice (`archive_duplicate`), is missing (`archive_program_missing`) or larger than the reader's bound
+   (`archive_too_large`), when more than 100 000 entries or 800 MiB of inflated bytes would be walked (`archive_too_much`), and when
+   it is not a gzip-compressed tar (`archive_unreadable`). A leading `./` in the archive's names is no name. `cmd` with a `.zip` is
+   refused with the detail `zip` (its reader is a later step, for Windows), and with any other download with `archive`.
 7. **Layout.** `<AGORA_HOME>/agents/<name>/<version>/<exe>` (folders `0700`, program `0700` on Unix; a protected ACL on Windows),
    `<AGORA_HOME>/agents/<name>/current` (the installed version), and the launcher `<AGORA_HOME>/agents/bin/<exe>`: a relative symbolic
    link on Unix, a copy on Windows; `<name>/exe` records which launcher name an agent owns (another agent is refused that name, and
@@ -187,6 +194,6 @@ The node then starts the resolved real file by its full path. The agent's own `P
 adapter command still resolve their program through the user's `PATH`.
 
 ## Not here
-No archives (rung 3 follow-up), no other installer kind (`npm-global`, `package-manager` and `vendor-script` are rung 6), no signed
+No `.zip` (a later step, for Windows), no other installer kind (`npm-global`, `package-manager` and `vendor-script` are rung 6), no signed
 device approval, schema message, hub involvement or window (rungs 4 and 5), no `agora agent source add`, no refresh of the list. The
 node does not put `agents/bin` on an agent's `PATH`, and ACP and adapter commands are not looked up in `agents/bin` yet.
