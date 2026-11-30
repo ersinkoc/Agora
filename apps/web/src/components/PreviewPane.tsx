@@ -35,6 +35,7 @@ export function PreviewPane({ state, actions, machines, fleet }: {
   const [busy, setBusy] = useState(false);
   const mounted = useRef(true);
   const openBusy = useRef(false);
+  const closingBusy = useRef(false);
   // Set on every mount (StrictMode mounts, cleans up and mounts again in development), cleared when it goes.
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; openBusy.current = false; }; }, []);
   const online = machines.filter((m) => m.online);
@@ -111,7 +112,6 @@ export function PreviewPane({ state, actions, machines, fleet }: {
       if (mounted.current) setError('preview-unavailable');
     }
   };
-  const closingBusy = useRef(false);
   const close = async (f: Forward) => {
     if (closingBusy.current) return;
     closingBusy.current = true;

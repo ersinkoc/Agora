@@ -38,6 +38,13 @@ describe('the Preview pane', () => {
     expect(host.textContent).toContain('Previews are not available from this window.');
   });
 
+  it('draws the form once the previews arrive after a first draw without them', async () => {
+    // The window draws the pane before the hub's first answer: the same hooks must run on both draws (React #310 otherwise).
+    await render(undefined, undefined);
+    await render(state(), actions());
+    expect(host.querySelector('form[aria-label="Open a port"]')).not.toBeNull();
+  });
+
   it('opens the port the form names, for the hours chosen', async () => {
     const a = actions();
     await render(state(), a);

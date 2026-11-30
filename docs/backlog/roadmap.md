@@ -180,8 +180,9 @@ checkpoint and retention decision.
   agents through an update on every system, so one mechanism stays
 - [ ] **M2.8 Plan limits for more tools** (ADR-0091): Claude Code's windows through the status line reporter (step 4, accepted 2026-11-30)
 - [ ] **M2.9 ACP registry** (ADR-0092): the next steps after the conversion (the reviewed list in a release, "Add an agent" reads it)
-- [ ] **M2.10 Preview a local web server** (ADR-0088): node forwarder (done), hub relay, the Browser pane (schema is in); the hub's
-  part is ADR-0088 Amendment A (Accepted 2026-11-27)
+- [x] **M2.10 Preview a local web server** (ADR-0088): node forwarder, hub relay (Amendment A, Accepted 2026-11-27), the Preview
+  panel, suggestions; end to end in a real browser by `scripts/e2e-preview.mjs` (2026-12-01). Left in follow-ups: a measurement on a
+  real remote node before it is turned on in a release
 - [x] **M2.11 Layouts** (ADR-0068): panel registry (#1214), keybindings and the palette (#1224), the terminal client's layouts (#1230);
   the terminal client's keybindings file is in #1242; rung 6 is closed (ADR-0099 stages rejected)
 - [x] **M2.13 Clients know what each machine can do** (**schema**). [ADR-0132](../adr/0132-show-negotiated-node-capabilities-in-the-window.md):

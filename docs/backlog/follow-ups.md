@@ -8,6 +8,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A machine's name in the Agents sidebar is nearly invisible in the dark theme** (seen in `scripts/e2e-preview.mjs`'s screenshot,
+  2026-12-01): grouped by Machine, the online machine `laptop` is drawn dark on the dark sidebar; the light theme shows it muted.
+  Find the colour token it uses and check it against the visual-language contrast rule.
 - **Settings reads take the write lock** (review of the audit round of 2026-12-01): `user_settings::get` runs inside `write_tx` so a
   person's tag is made atomically with the read, which puts every window's settings read behind long board writes. A plain read first,
   and the write transaction only when the tag must be made, would avoid it; measure first (reads are rare today).

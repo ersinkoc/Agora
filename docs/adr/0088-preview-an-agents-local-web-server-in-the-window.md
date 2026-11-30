@@ -161,7 +161,9 @@ the head parser (bounded, rejects malformed heads, never reads bodies).
    (its own entry), full, tablet and phone widths, its end time and Close; a port opened on a machine with this device's
    `preview-action-v1` signature (vectors shared); the machines' suggestions as cards with Open; another device's forward listed with
    Close only; refusals in words (`no_origin` says to open the hub at its own address). The window asks each online machine for its
-   open forwards once (`PreviewList`) and follows `PreviewChanged` after that.
+   open forwards once (`PreviewList`) and follows `PreviewChanged` after that. End to end in a real browser (2026-12-01):
+   `scripts/e2e-preview.mjs` opens a port of a small HTTP server on the node from the panel and reads its page in the frame, loaded
+   from the hub's preview port; it found the panel blank (a hook after an early return, React #310) and is in the Linux web CI job.
 5. Suggestions: done (2026-11-27). The mesh tool `preview_suggest {port, note?}` (listed where the node takes it) raises
    `PreviewSuggested` for the asking agent, the note cut to 200 bytes and shown as text only, the same port once a minute per agent and
    at most 10 different an hour (`crates/agora-node/src/preview.rs` `Suggestions`); the window shows it as a card with Open.
