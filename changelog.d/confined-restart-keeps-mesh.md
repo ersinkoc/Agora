@@ -1,0 +1,1 @@
+- On Windows with confinement switched on, an agent kept through a node restart whose process later ends is started again confined and still reaches the mesh, instead of losing it.

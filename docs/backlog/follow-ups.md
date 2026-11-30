@@ -22,18 +22,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   copies already did (ADR-0103's both-ends rule, applied to the hub's keys the way leases were). The maintainer may still narrow it:
   `HandoffCreated.summary` is shared-board task text, and a member otherwise sees no board (`TaskChanged` stays hidden).
 
-- **A confined agent taken up from the holder leaves the mesh on Windows** (checked in the code 2026-11-30, **win**; only with
-  Windows confinement switched on, `AGORA_WINDOWS_CONFINEMENT=1`, as it is off by default). The take-up registers the agent's mesh
-  endpoint with no identity (`supervisor/config.rs` `adopt_held`, `identity: None`), so the pipe is owner-only (`listen_agent`). The
-  held process still runs with its restricted Low token and its own SID, and neither it nor its `agora mesh stdio` can open the pipe.
-  A later restart of its process is still confined: `Confinement::new` gives it a fresh SID. But the endpoint is still owner-only, so
-  the restart is off the mesh too. It fails closed: nothing runs unconfined and no other process gains access (the fear in the
-  earlier entry does not hold on Windows). Fix: at take-up, recover the agent's SID from the held process's restricted token (the one
-  `S-1-5-21-…` entry among its restricting SIDs; the others are Everyone, Users and the logon SID), read through the handle the
-  take-up already verified. Register the endpoint with it and keep it for restarts, as a relaunch keeps it today. Needs a
-  failing-first test (a confined fake agent held through a node restart reaches its endpoint before and after a restart of its
-  process) and a review (supervisor and mesh admission).
-
 - **ADR-0118: a confined agent's hooks file on Windows.** Linux and macOS give a confined agent its hooks file read only (decision 8).
   Windows: no hooks file until decision 9's check of how the tool runs a command hook.
 - **ADR-0118 step 4/5 (**human**): Claude Code's and Codex's hooks.** The writer, `flag` and the end-to-end path are built and tested with the fake agent; the shipped Claude Code manifest gets `[hooks]` only after a check on a real version (decision 9: events, stdin shape, `permission_prompt` matcher, and how it runs a hook command on Windows, whose quoting is POSIX today; no hooks file is written on Windows until then,

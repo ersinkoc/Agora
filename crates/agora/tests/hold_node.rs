@@ -1272,3 +1272,99 @@ fn a_held_agent_whose_worktree_branch_moved_is_taken_up_in_its_recorded_project(
         "taken up as another project's"
     );
 }
+
+/// Turns Windows confinement on (`AGORA_WINDOWS_CONFINEMENT=1`, off by default) for one test, and off again when dropped.
+struct ConfinementOn;
+
+impl ConfinementOn {
+    fn new() -> ConfinementOn {
+        std::env::set_var("AGORA_WINDOWS_CONFINEMENT", "1");
+        ConfinementOn
+    }
+}
+
+impl Drop for ConfinementOn {
+    fn drop(&mut self) {
+        std::env::remove_var("AGORA_WINDOWS_CONFINEMENT");
+    }
+}
+
+/// M2.6 with Windows confinement on (ADR-0050 Amendment B). The holder runs an agent only while it is not confined (a confined agent is
+/// always the node's own), so a kept agent is unconfined. When a later node confines its kind and its process ends, the node starts it
+/// again confined, and that process must still reach its mesh endpoint. Before, the take-up made the endpoint again for no identity
+/// (owner only), the restart ran under a fresh identity the endpoint did not name, and the agent was off the mesh. Windows only:
+/// elsewhere a confined agent reaches its endpoint through its profile, not an identity.
+#[test]
+fn a_kept_agent_started_again_confined_after_its_take_up_reaches_its_mesh_endpoint() {
+    if !cfg!(windows) || !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let _confinement = ConfinementOn::new();
+    if !agora_platform::sandbox_supported() {
+        return;
+    }
+    let rig = Rig::new("confined-restart", &up_and_wait());
+    // Every second the agent opens its mesh endpoint (its pipe name is given in `pipe.txt`) and writes how that went in `result.txt`.
+    let probe = rig.folder.join("probe.cmd");
+    std::fs::write(
+        &probe,
+        "@echo off\r\n:loop\r\nset P=\r\nif exist pipe.txt set /p P=<pipe.txt\r\nif defined P (\r\n  (echo x> \"%P%\") 2>nul && (echo REACHED>result.txt) || (echo REFUSED>result.txt)\r\n)\r\nping -n 2 127.0.0.1 >nul\r\ngoto loop\r\n",
+    )
+    .expect("probe");
+    let launch =
+        serde_json::to_string(&["cmd.exe", "/d", "/c", &probe.to_string_lossy()]).expect("launch");
+    std::fs::write(
+        rig.root.join("manifests/k.toml"),
+        format!("kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = {launch}\n"),
+    )
+    .expect("manifest");
+    let result = rig.folder.join("result.txt");
+    let reached = || std::fs::read_to_string(&result).is_ok_and(|r| r.trim() == "REACHED");
+
+    let node = rig.node();
+    let id = rig.launch(&node);
+    assert!(held(&node, &id), "the test agent must start in the holder");
+    let pid = pid_of(&node, &id);
+    let socket = rig.root.join("m").join(format!("{id}.sock"));
+    let pipe = agora_platform::local_endpoint_name(&socket).expect("the endpoint's pipe name");
+    std::fs::write(rig.folder.join("pipe.txt"), pipe).expect("pipe name");
+    wait_for("the kept agent to reach its endpoint", reached);
+    wait_for("the holder in the ledger", || {
+        node.ledger.get(&id).is_some_and(|e| e.holder_pid != 0)
+    });
+    // As in `a_kept_agent_is_on_the_mesh_again_and_shown_running_after_its_node_restarts`: the end of the node's process closes it.
+    node.mesh.unregister(&AgentId::new(id.clone()));
+    drop(node);
+    assert!(alive(pid), "the agent ended with its node");
+
+    // The next node confines agents in their folders.
+    std::fs::write(rig.root.join("data/policy"), "sandbox = worktree\n").expect("policy");
+    let node = rig.node();
+    assert_eq!(pid_of(&node, &id), pid, "the agent was not taken up");
+    let _ = std::fs::remove_file(&result);
+    wait_for("the kept agent to reach its endpoint again", reached);
+
+    // Its process ends; the node starts it again, confined, as its own.
+    let _ = agora_platform::terminate_process(pid);
+    let running = |node: &Node| {
+        node.supervisor
+            .lock()
+            .unwrap()
+            .agent_pids()
+            .into_iter()
+            .find(|(a, _)| a.as_str() == id)
+            .map(|(_, p)| p)
+    };
+    wait_for("the restart", || running(&node).is_some_and(|p| p != pid));
+    assert!(
+        !held(&node, &id),
+        "the restarted agent is confined, so the node runs it, not the holder"
+    );
+    let _ = std::fs::remove_file(&result);
+    wait_for("the restarted agent's first try", || result.is_file());
+    wait_for(
+        "the confined restart to reach its endpoint (REFUSED: the endpoint does not admit its identity)",
+        reached,
+    );
+}

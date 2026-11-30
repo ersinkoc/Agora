@@ -272,7 +272,15 @@ impl Supervisor {
         self.notify_run(&id, &project, run_id);
         // The agent's mesh endpoint was the old node's: made again at the same path, so its configuration keeps working. A
         // restart of its process launches with what a launch gets for that endpoint (`extras_for`), not bare: without them the
-        // restarted agent would leave the mesh. No confined identity: the endpoint admits the process the holder kept.
+        // restarted agent would leave the mesh. The process the holder kept is never confined (a confined agent is always the
+        // node's own, `launch.rs`), and the endpoint admits it as the user's. A restart of it is confined where this node confines
+        // its kind, so the identity that restart will run under is made now, as `inject` makes one for a launch, and the endpoint
+        // admits that identity too (ADR-0050 Amendment B on Windows). Without it a confined restart could not reach its endpoint.
+        let identity = if self.sandbox.level_for(&project, &kind) == crate::sandbox::Level::Off {
+            None
+        } else {
+            agora_platform::new_agent_identity()
+        };
         let extras = self.hook.as_ref().map(|hook| {
             let endpoint = hook(&Launching {
                 id: id.clone(),
@@ -280,7 +288,7 @@ impl Supervisor {
                 project: project.clone(),
                 node: self.cfg.node.as_str().to_string(),
                 worktree: worktree.clone(),
-                identity: None,
+                identity: identity.clone(),
             });
             let socket = endpoint.as_ref().map(|e| e.socket.clone());
             self.extras_for(
@@ -290,7 +298,7 @@ impl Supervisor {
                 &worktree,
                 private_config.as_deref(),
                 endpoint,
-                None,
+                identity.clone(),
                 false,
             )
             .unwrap_or_else(|e| {
@@ -301,6 +309,7 @@ impl Supervisor {
                 );
                 Extras {
                     socket,
+                    identity,
                     ..Extras::default()
                 }
             })
