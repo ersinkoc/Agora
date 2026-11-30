@@ -258,7 +258,7 @@ fn identity_missing_within(
     timeout: std::time::Duration,
 ) -> bool {
     crate::gitconfig::identity_missing_with(|key| {
-        let (status, out) = output_within(command(key)?, timeout, KEY_MAX)?;
+        let (status, out) = output_within(command(key)?, timeout, KEY_MAX).ok()?;
         crate::gitconfig::key_value(status, out)
     })
 }
@@ -266,13 +266,33 @@ fn identity_missing_within(
 /// `<program> --version`, trimmed, when it ends successfully within `timeout` (at most `VERSION_MAX` bytes of it). F68: one that does
 /// not end counts as not working ([`output_within`]).
 fn version_of(program: &str, timeout: std::time::Duration) -> Option<String> {
+    version_said(program, timeout).ok()
+}
+
+/// [`version_of`], or why there is none (for a test that must say which step missed).
+fn version_said(program: &str, timeout: std::time::Duration) -> Result<String, Missed> {
     let mut cmd = Command::new(program);
     agora_platform::no_console_window(&mut cmd);
     cmd.arg("--version");
     let (status, bytes) = output_within(cmd, timeout, VERSION_MAX)?;
-    status
-        .success()
-        .then(|| String::from_utf8_lossy(&bytes).trim().to_string())
+    if !status.success() {
+        return Err(Missed::Failed(status));
+    }
+    Ok(String::from_utf8_lossy(&bytes).trim().to_string())
+}
+
+/// Why [`output_within`] (or [`version_said`]) has no answer.
+#[derive(Debug)]
+#[allow(dead_code)] // its fields are read only through `Debug`, by a test that says why
+enum Missed {
+    /// The program could not be started.
+    Spawn(std::io::ErrorKind),
+    /// Its output did not end in time.
+    OutputOpen,
+    /// Its output ended but it did not exit in time.
+    NoExit,
+    /// It ended unsuccessfully.
+    Failed(std::process::ExitStatus),
 }
 
 /// Runs `cmd` (no input, no error output) and returns how it ended and the first `max` bytes of its output, when it ends within
@@ -284,7 +304,7 @@ fn output_within(
     mut cmd: Command,
     timeout: std::time::Duration,
     max: usize,
-) -> Option<(std::process::ExitStatus, Vec<u8>)> {
+) -> Result<(std::process::ExitStatus, Vec<u8>), Missed> {
     use std::process::Stdio;
     agora_platform::own_process_group(&mut cmd);
     cmd.stdin(Stdio::null())
@@ -300,7 +320,7 @@ fn output_within(
                 tries += 1;
                 std::thread::sleep(std::time::Duration::from_millis(25));
             }
-            Err(_) => return None,
+            Err(e) => return Err(Missed::Spawn(e.kind())),
         }
     };
     let deadline = std::time::Instant::now() + timeout;
@@ -325,16 +345,19 @@ fn output_within(
         });
     }
     // The output to its end first, then the exit; the child is reaped only once it has ended, so the kill below still names it.
-    let ended = rx.recv_timeout(timeout).ok().and_then(|bytes| loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Some((status, bytes)),
-            Ok(None) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_millis(10));
+    let ended = match rx.recv_timeout(timeout) {
+        Err(_) => Err(Missed::OutputOpen),
+        Ok(bytes) => loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break Ok((status, bytes)),
+                Ok(None) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                _ => break Err(Missed::NoExit),
             }
-            _ => return None,
-        }
-    });
-    if ended.is_none() {
+        },
+    };
+    if ended.is_err() {
         agora_platform::kill_process_tree(&mut child);
     }
     ended
@@ -1349,7 +1372,11 @@ mod tests {
         // it ends at once, so this costs nothing. Only the ones that never end get the short limit.
         let enough = std::time::Duration::from_secs(10);
         let good = script("good", "echo 'fake 1.0'");
-        assert_eq!(version_of(&good, enough).as_deref(), Some("fake 1.0"));
+        // Said with the step that missed: Ubuntu CI saw `None` here twice, with no way to tell a spawn error from a slow end.
+        match version_said(&good, enough) {
+            Ok(v) => assert_eq!(v, "fake 1.0"),
+            Err(why) => panic!("the answering program gave no version: {why:?}"),
+        }
         let failing = script("failing", "echo 'fake 1.0'; exit 3");
         assert_eq!(version_of(&failing, enough), None);
         for (name, body) in [
