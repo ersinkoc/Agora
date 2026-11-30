@@ -7,7 +7,8 @@ use serde::Deserialize;
 /// Highest manifest `min_engine` this engine can run. 2: `[[launch.option]]` (ADR-0059). 3: `[[launch.setting]]` (ADR-0066). 4: `[accounts] credential_env` (ADR-0084). 5: `[quota]` (ADR-0091).
 /// 6: `[structured] allow_always` (ADR-0101). 7: `[mcp] shared_flag` (ADR-0122). 8: `state = "hold"` rules (ADR-0117).
 /// 9: `[[anchor]]` and the anchored regions `below`, `above`, `between` (ADR-0117 decision 3). 10: `[status_line]` (ADR-0091 step 4).
-pub const ENGINE_VERSION: u32 = 10;
+/// 11: `[mcp] server_flag` and `server_url_flag` (ADR-0122 decision 5).
+pub const ENGINE_VERSION: u32 = 11;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -303,6 +304,16 @@ pub struct McpSpec {
     /// `{shared_config_file}`. A kind without it is given no shared MCP server.
     #[serde(default)]
     pub shared_flag: Vec<String>,
+    /// ADR-0122 decision 5 (engine 11): for a kind that takes MCP servers as flags (Codex's `-c mcp_servers.NAME...`), the arguments for
+    /// one more server that runs a program, repeated per shared server: `{server_name}`, `{server_command_toml}`, `{server_args_toml}`
+    /// and `{server_env_toml}` (TOML values). A server's values reach the command line only when they hold no secret (a server that
+    /// names one is given as the node's launcher, whose arguments name no secret, ADR-0122 Amendment A).
+    #[serde(default)]
+    pub server_flag: Vec<String>,
+    /// The same for a server at a URL: `{server_name}`, `{server_url_toml}`, `{server_headers_toml}`. A kind without it is given no
+    /// URL server (one whose headers name a secret goes through the node's bridge, a program, ADR-0133).
+    #[serde(default)]
+    pub server_url_flag: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -1060,6 +1071,23 @@ impl Manifest {
                 }
                 McpMethod::Env => !m.env.is_empty(),
             };
+            // ADR-0122 decision 5: per-server flags name the server, need engine 11, and replace the shared servers' file (one way).
+            let per_server = !m.server_flag.is_empty() || !m.server_url_flag.is_empty();
+            let named =
+                |f: &[String]| f.is_empty() || f.iter().any(|a| a.contains("{server_name}"));
+            if per_server
+                && (self.min_engine < 11
+                    || !m.shared_flag.is_empty()
+                    || m.server_flag.is_empty()
+                    || !named(&m.server_flag)
+                    || !named(&m.server_url_flag)
+                    || m.server_flag
+                        .iter()
+                        .chain(&m.server_url_flag)
+                        .any(|a| a.contains('\0')))
+            {
+                return Err(invalid("mcp.server_flag"));
+            }
             if !ok
                 || !m.shared_flag.iter().all(|arg| !arg.contains('\0'))
                 || !spawnable_env(&m.env)

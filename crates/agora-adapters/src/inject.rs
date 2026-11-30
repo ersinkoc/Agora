@@ -109,6 +109,116 @@ fn json_config(ep: &Endpoint) -> String {
     serde_json::to_string_pretty(&cfg).unwrap_or_default()
 }
 
+/// ADR-0122 decision 5: the arguments that give a kind that takes MCP servers as flags (`[mcp] server_flag`, `server_url_flag`) each
+/// shared server, in the order given: a program with `server_flag`, a server at a URL with `server_url_flag` (left out when the kind
+/// has none). The values are TOML (strings quoted, `args` an array, `env` and `headers` inline tables with quoted keys). A server
+/// that would replace the node's own mesh server, or whose name is not a plain `a-z0-9-` word (it becomes part of a config key), is
+/// left out, as from the file.
+pub fn server_args(spec: &McpSpec, servers: &[SharedServer]) -> Result<Vec<String>, InjectError> {
+    let table = |pairs: &[(String, String)]| {
+        let inner: Vec<String> = pairs
+            .iter()
+            .map(|(k, v)| format!("{} = {}", toml_string(k), toml_string(v)))
+            .collect();
+        if inner.is_empty() {
+            "{}".to_string()
+        } else {
+            format!("{{ {} }}", inner.join(", "))
+        }
+    };
+    let mut out = Vec::new();
+    for s in servers {
+        let plain = !s.name.is_empty()
+            && s.name.len() <= 64
+            && s.name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+        if !plain || s.name == "agora-mesh" {
+            continue;
+        }
+        let (template, vars): (&[String], Vec<(&str, String)>) = if s.url.is_empty() {
+            let args: Vec<String> = s.args.iter().map(|a| toml_string(a)).collect();
+            (
+                &spec.server_flag,
+                vec![
+                    ("server_name", s.name.clone()),
+                    ("server_command_toml", toml_string(&s.command)),
+                    ("server_args_toml", format!("[{}]", args.join(", "))),
+                    ("server_env_toml", table(&s.env)),
+                ],
+            )
+        } else {
+            (
+                &spec.server_url_flag,
+                vec![
+                    ("server_name", s.name.clone()),
+                    ("server_url_toml", toml_string(&s.url)),
+                    ("server_headers_toml", table(&s.headers)),
+                ],
+            )
+        };
+        for a in template {
+            out.push(expand(a, &vars)?);
+        }
+    }
+    Ok(out)
+}
+
+/// The shared servers a file written by [`shared_json`] holds, in name order: the node's own record of what an agent was given, read
+/// again at a restart (after the revoked ones were taken out) to give a kind that takes flags the same servers. Anything that is not
+/// such an entry is left out.
+pub fn servers_from_json(text: &str) -> Vec<SharedServer> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else {
+        return Vec::new();
+    };
+    let Some(map) = v.get("mcpServers").and_then(|m| m.as_object()) else {
+        return Vec::new();
+    };
+    let strings = |o: Option<&serde_json::Value>| -> Option<Vec<(String, String)>> {
+        match o {
+            None => Some(Vec::new()),
+            Some(v) => v
+                .as_object()?
+                .iter()
+                .map(|(k, x)| Some((k.clone(), x.as_str()?.to_string())))
+                .collect(),
+        }
+    };
+    let mut out = Vec::new();
+    for (name, e) in map {
+        let entry = if let Some(url) = e.get("url").and_then(|u| u.as_str()) {
+            strings(e.get("headers")).map(|headers| SharedServer {
+                name: name.clone(),
+                command: String::new(),
+                args: Vec::new(),
+                env: Vec::new(),
+                url: url.to_string(),
+                headers,
+            })
+        } else {
+            let command = e.get("command").and_then(|c| c.as_str());
+            // Every argument a string, or the entry is not one (an argument left out would change what runs).
+            let args: Option<Vec<String>> = e
+                .get("args")
+                .and_then(|a| a.as_array())
+                .and_then(|a| a.iter().map(|x| x.as_str().map(str::to_string)).collect());
+            match (command, args, strings(e.get("env"))) {
+                (Some(command), Some(args), Some(env)) => Some(SharedServer {
+                    name: name.clone(),
+                    command: command.to_string(),
+                    args,
+                    env,
+                    url: String::new(),
+                    headers: Vec::new(),
+                }),
+                _ => None,
+            }
+        };
+        out.extend(entry);
+    }
+    out
+}
+
 /// ADR-0122: one shared MCP server as the node gives it to an agent, its secrets already filled from the node's own store.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SharedServer {

@@ -27,6 +27,7 @@ impl Supervisor {
         }
         argv.extend(extras.options.iter().cloned());
         argv.extend(extras.argv.iter().cloned());
+        argv.extend(extras.servers.iter().cloned());
         let program = argv.first().cloned();
         let mut cfg = PtyConfig::new(argv);
         cfg.cwd = Some(worktree.to_path_buf());
@@ -518,6 +519,10 @@ impl Supervisor {
         if let Some(hook) = &self.restart_shared_hook {
             hook(id, &project, &kind);
         }
+        // A kind that takes the servers as flags is given them again from the file just pruned (never the first launch's flags).
+        if !extras.servers.is_empty() {
+            extras.servers = self.server_flags_from_file(id, &kind);
+        }
         // A restart of a process that died is never a resume by the node after its own stop: no "carry on" message here.
         let fresh_next = entry.fresh_next;
         let kept_launch = self.kept_launch.contains(id);
@@ -527,6 +532,7 @@ impl Supervisor {
             let (argv, read) = self.kept_shared_extras(id, &kind);
             extras.argv.extend(argv);
             extras.read.extend(read);
+            extras.servers = self.server_flags_from_file(id, &kind);
         }
         let (argv, native, fresh, _) =
             self.argv_for_resume(&kind, session.as_deref(), false, fresh_next);

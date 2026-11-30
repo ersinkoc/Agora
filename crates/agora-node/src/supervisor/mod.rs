@@ -158,6 +158,10 @@ struct Extras {
     /// ADR-0059: the arguments of the launch options chosen at start, put right after the launch (or resume) command at every
     /// (re)launch, before the injected ones.
     options: Vec<String>,
+    /// ADR-0122 decision 5: the shared MCP servers given as flags (`[mcp] server_flag`), after the injected arguments. Made from the
+    /// node's own record of what the agent was given (its servers' file), and made again from it before a restart, after what was
+    /// revoked since was taken out of it.
+    servers: Vec<String>,
 }
 
 /// What to start.

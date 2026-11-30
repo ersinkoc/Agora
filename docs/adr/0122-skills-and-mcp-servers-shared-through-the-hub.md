@@ -174,8 +174,12 @@ mesh tool, not a hub message): proposed as a mesh tool name only, no schema chan
    (`SharedItems::prune_for_restart`, test `a_restart_loses_the_items_revoked_since_its_launch_and_gains_none`); for a run taken up
    from the holder with no record of that list (its ledger entry gone) it takes out, by name, every server and skill no item in scope
    has any more, so a version replaced by one now in use stays until the next launch (test `a_restart_of_a_run_taken_up_without_its_list_loses_the_items_gone_since`). A kind without
-   `shared_flag` gets no shared server: Codex takes MCP servers only as `-c` overrides, which would put a secret on its command line
-   (visible to other processes), so it waits (follow-ups). The same test then starts an agent and checks its arguments, the file,
+   `shared_flag` gets no shared server, unless it takes servers as flags: `[mcp] server_flag` and `server_url_flag` (decision 5,
+   engine 11, 2026-12-01) give each server as flags, made from the servers' file, which stays the node's own record (not given to the
+   agent) and from which the flags are made again before a restart, so a revoked item never comes back through the first launch's
+   arguments. Codex gets them as `-c mcp_servers.NAME.…` overrides (checked on codex-cli 0.172.0 with `codex mcp get NAME --json`). A
+   secret never reaches a command line: a server that names one is given as the launcher (or bridge), whose arguments name the item
+   and a launch id only. The same test then starts an agent and checks its arguments, the file,
    its mode and its removal. **Secrets are not given yet** (agora-ac's review of afafe8f3): a secret must never sit in a file the
    agent can read, because whatever an agent reads may go to its model's provider. A server that names `{secret:NAME}` (in its
    environment or headers) is left out and said once (`share.refused`, `secret_needs_launcher`) until a node launcher puts the secret

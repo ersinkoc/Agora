@@ -184,6 +184,112 @@ mod adapter_option_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// ADR-0122 decision 5: a kind that takes MCP servers as flags (`[mcp] server_flag`) gets each shared server as flags, kept apart
+    /// from the injected arguments; the servers' file is the node's own record (not given to the agent), and the flags are made again
+    /// from it, as pruned, before a restart.
+    #[test]
+    fn a_kind_that_takes_servers_as_flags_gets_them_from_the_nodes_record() {
+        let root = std::env::temp_dir().join(format!("agora-sup-flags-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let worktree = root.join("work");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let file = root.join("shared/agent-1.json");
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"flaggy\"\ndisplay_name = \"F\"\nversion = \"1\"\nmin_engine = 11\n[process]\nlaunch = [\"codex\"]\n\
+                 [mcp]\nmethod = \"cli_flag\"\nflag = [\"-c\", \"mesh={socket_toml}\"]\n\
+                 server_flag = [\"-c\", \"s.{server_name}.command={server_command_toml}\", \"-c\", \"s.{server_name}.args={server_args_toml}\"]\n\
+                 server_url_flag = [\"-c\", \"s.{server_name}.url={server_url_toml}\"]\n",
+            )
+            .unwrap(),
+        );
+        let socket = worktree.join("mesh.sock");
+        sup.set_launch_hook(Box::new(move |_| {
+            Some(agora_adapters::inject::Endpoint {
+                command: PathBuf::from("/opt/agora"),
+                socket: socket.clone(),
+            })
+        }));
+        let program = |name: &str| agora_adapters::inject::SharedServer {
+            name: name.into(),
+            command: "npx".into(),
+            args: vec!["-y".into(), format!("{name}-server")],
+            env: vec![("MODE".into(), "ro".into())],
+            url: String::new(),
+            headers: Vec::new(),
+        };
+        let web = agora_adapters::inject::SharedServer {
+            name: "web".into(),
+            command: String::new(),
+            args: Vec::new(),
+            env: Vec::new(),
+            url: "https://mcp.example.com/mcp".into(),
+            headers: Vec::new(),
+        };
+        let given = vec![program("db"), program("docs"), web];
+        let for_hook = file.clone();
+        sup.set_shared_hook(Box::new(move |_, _, _, servers, _| {
+            assert!(servers, "a kind with server_flag takes servers");
+            Some(SharedGiven {
+                servers_file: for_hook.clone(),
+                servers: given.clone(),
+                skills_dir: PathBuf::new(),
+                skills: Vec::new(),
+            })
+        }));
+        let kept = file.clone();
+        sup.set_kept_shared_hook(Box::new(move |_| (kept.clone(), PathBuf::new())));
+        let id = AgentId::new("agent-1");
+        let extras = sup.inject(&id, "flaggy", "p", &worktree, None).unwrap();
+        let flags = |names: &[&str]| -> Vec<String> {
+            names
+                .iter()
+                .flat_map(|n| {
+                    if *n == "web" {
+                        vec![
+                            "-c".to_string(),
+                            "s.web.url=\"https://mcp.example.com/mcp\"".to_string(),
+                        ]
+                    } else {
+                        vec![
+                            "-c".to_string(),
+                            format!("s.{n}.command=\"npx\""),
+                            "-c".to_string(),
+                            format!("s.{n}.args=[\"-y\", \"{n}-server\"]"),
+                        ]
+                    }
+                })
+                .collect()
+        };
+        assert_eq!(extras.servers, flags(&["db", "docs", "web"]));
+        assert!(
+            extras.argv.iter().all(|a| !a.contains("s.db")),
+            "{:?}",
+            extras.argv
+        );
+        assert!(
+            !extras.read.contains(&file),
+            "the agent is not given the record"
+        );
+        assert!(file.is_file());
+        // What a restart's prune leaves in the record is what the restarted agent is given.
+        std::fs::write(
+            &file,
+            agora_adapters::inject::shared_json(&[program("docs")]),
+        )
+        .unwrap();
+        assert_eq!(sup.server_flags_from_file(&id, "flaggy"), flags(&["docs"]));
+        std::fs::remove_file(&file).unwrap();
+        assert!(sup.server_flags_from_file(&id, "flaggy").is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// #902: an adapter the node gave up on always ends as a failure: its own failing code is kept, a signal (a crash, or SIGKILL from
     /// an out-of-memory killer) becomes the positive code a shell reports (never the negative value a window reads as a stop), and a
     /// status that is not known or says success goes out as exit code 1 without being said as its code.

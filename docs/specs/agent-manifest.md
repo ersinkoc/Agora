@@ -45,7 +45,7 @@ kind = "example-agent"          # stable id, lowercase, used in protocol and UI
 display_name = "Example Agent"  # brand name, not translated
 provider = "example-provider"   # ADR-0123: who serves its models, [a-z0-9-] at most 32; omit when it can use many
 version = "2026.11.06.1"        # manifest version
-min_engine = 2                  # 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
+min_engine = 2                  # 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
 
 [process]
 names = ["example-agent", "exa"]        # foreground process names (ADR-0094): a plain terminal running one runs this kind
@@ -99,6 +99,16 @@ format = "json"                         # only json for now
 #                                              # owner's shared MCP servers, appended only when it gets any; the node writes that
 #                                              # file outside the worktree, readable by its user only (it may hold secrets), and
 #                                              # removes it when the agent ends. A kind without it gets no shared MCP server.
+# server_flag = ["-c", "mcp_servers.{server_name}.command={server_command_toml}", ...]   # ADR-0122 decision 5 (min_engine 11): for a
+#                                              # kind that takes servers as flags (Codex), the flags for one shared server that runs
+#                                              # a program, repeated per server: {server_name} (a-z0-9-), {server_command_toml},
+#                                              # {server_args_toml} (a TOML array), {server_env_toml} (an inline table). Instead of
+#                                              # shared_flag, never with it. The node still writes the servers' file as its own record
+#                                              # (not given to the agent) and makes the flags from it, again before a restart, after
+#                                              # what was revoked since was taken out. No secret is ever among the values: a server
+#                                              # that names one is given as the node's launcher or bridge.
+# server_url_flag = ["-c", "mcp_servers.{server_name}.url={server_url_toml}", ...]   # the same for a server at a URL:
+#                                              # {server_name}, {server_url_toml}, {server_headers_toml}; without it, no URL server.
 # [mcp.env]                                  # env: variables set for the agent
 # AGORA_MCP_SOCKET = "{socket}"
 

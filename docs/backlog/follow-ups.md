@@ -58,10 +58,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Shared server launcher, residual on Linux** (review of 36ded6a8): a launcher killed outright takes its server with it
   (`agora_platform::end_with_parent`: `PR_SET_PDEATHSIG` on Linux; on macOS a watcher forked before `exec` ends the server's whole
   group), but on Linux not what the server started (`npx`'s child, in its group): it runs until its input closes.
-- **Shared MCP servers for Codex and WrongStack** (ADR-0122 step 3b): Codex takes MCP servers only as `-c mcp_servers.NAME...` overrides,
-  which would put a filled secret on its command line (readable by other processes of the machine); find a way that keeps secrets off
-  the command line (its config file under a node-owned `CODEX_HOME` overlay, or an env var it reads) and check it on a real version
-  before its manifest gets a `shared_flag`. WrongStack's `--mcp-config` has not been checked for a second file either.
+- **Shared MCP servers for WrongStack** (ADR-0122 step 3b): its `--mcp-config` has not been checked for a second file. (Codex gets them
+  as `-c` overrides through `[mcp] server_flag` since 2026-12-01; no secret is on its command line.)
 - **Hub CA for browsers, if ever** (narrowed after the guides steer people away from trusting the CA, T85): name constraints on the
   hub's CA itself would cut machines off when the leaf's names move, so it stays unconstrained. A second, browser-only CA constrained
   to the names of the moment (re-made when they change) is the shape that would fit; build it only if people keep asking to drop the

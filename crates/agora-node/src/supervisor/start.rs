@@ -708,7 +708,9 @@ impl Supervisor {
         // only for a kind that says how it takes a second file. Step 5: the shared skills, in a folder of the node's own laid out as
         // the kind's `[skills]` says, only for a kind that says how it loads one.
         let skills_spec = self.kinds.get(kind).and_then(|k| k.manifest.skills.clone());
-        let takes_servers = !spec.shared_flag.is_empty();
+        // ADR-0122 decision 5: or, for a kind that takes them as flags, its `server_flag` (the file is then the node's record only).
+        let takes_servers = !spec.shared_flag.is_empty() || !spec.server_flag.is_empty();
+        let mut servers = Vec::new();
         if fresh_shared && (takes_servers || skills_spec.is_some()) {
             if let Some(given) = self.shared_hook.as_ref().and_then(|h| {
                 h(
@@ -730,11 +732,17 @@ impl Supervisor {
                         agora_adapters::inject::shared_json(&given.servers).as_bytes(),
                     )
                     .map_err(|e| SupervisorError::Spawn(e.to_string()))?;
-                    argv.extend(
-                        agora_adapters::inject::shared_args(&spec, &file)
-                            .map_err(|e| SupervisorError::Spawn(format!("mcp injection: {e}")))?,
-                    );
-                    read.push(file);
+                    if spec.shared_flag.is_empty() {
+                        servers = agora_adapters::inject::server_args(&spec, &given.servers)
+                            .map_err(|e| SupervisorError::Spawn(format!("mcp injection: {e}")))?;
+                    } else {
+                        argv.extend(
+                            agora_adapters::inject::shared_args(&spec, &file).map_err(|e| {
+                                SupervisorError::Spawn(format!("mcp injection: {e}"))
+                            })?,
+                        );
+                        read.push(file);
+                    }
                 }
                 // Written by the hook already; one it could not write gives no skill, and the agent starts without them.
                 if let (Some(sk), false) = (&skills_spec, given.skills.is_empty()) {
@@ -755,6 +763,7 @@ impl Supervisor {
             identity,
             socket,
             options: Vec::new(),
+            servers,
         })
     }
 

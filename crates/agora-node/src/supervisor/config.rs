@@ -865,7 +865,7 @@ impl Supervisor {
         }
     }
 
-    /// ADR-0122: where an agent's shared MCP servers come from (only a kind whose manifest says `[mcp] shared_flag` gets them).
+    /// ADR-0122: where an agent's shared MCP servers come from (only a kind whose manifest says `[mcp] shared_flag` or `server_flag` gets them).
     pub fn set_shared_hook(&mut self, hook: SharedHook) {
         self.shared_hook = Some(hook);
     }
@@ -915,6 +915,25 @@ impl Supervisor {
             }
         }
         (argv, read)
+    }
+
+    /// ADR-0122 decision 5: the flags that give a kind with `[mcp] server_flag` the servers its servers' file holds now (the node's own
+    /// record, which a restart's hook has pruned and a take-up's hook has kept); none when the kind has no such flag or no file.
+    pub(super) fn server_flags_from_file(&self, id: &AgentId, kind: &str) -> Vec<String> {
+        let (Some(hook), Some(spec)) = (
+            &self.kept_shared_hook,
+            self.kinds
+                .get(kind)
+                .and_then(|k| k.manifest.mcp.as_ref())
+                .filter(|m| !m.server_flag.is_empty()),
+        ) else {
+            return Vec::new();
+        };
+        let (file, _) = hook(id);
+        let servers = std::fs::read_to_string(&file)
+            .map(|t| agora_adapters::inject::servers_from_json(&t))
+            .unwrap_or_default();
+        agora_adapters::inject::server_args(spec, &servers).unwrap_or_default()
     }
 
     pub fn set_launch_hook(&mut self, hook: LaunchHook) {
