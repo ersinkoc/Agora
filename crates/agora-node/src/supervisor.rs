@@ -2357,7 +2357,8 @@ impl Supervisor {
     /// write, because Landlock cannot say "except" (`Sandbox::deny` is ignored there). ADR-0084: the same for the folder of stored
     /// secrets (only once it holds one): a grant that reaches it would hand a confined agent every secret in it. #1114: and, where
     /// `Sandbox::deny` is ignored, for every path the node keeps closed to agents. Refused, never started. #1150: the paths checked are
-    /// handed to the platform (`Sandbox::closed`), which checks each grant again as it opens it for the kernel.
+    /// handed to the platform (`Sandbox::closed`, with `link_ok` as `Sandbox::closed_links_ok`, #1146), which checks each grant again
+    /// as it opens it for the kernel.
     fn refuse_reachable(
         &self,
         kind: &str,
@@ -2393,6 +2394,10 @@ impl Supervisor {
                 self.sandbox.level.name(),
                 "protected_path_reachable",
             ));
+        }
+        // #1146: and the folders below them a user's own link may lead into, as the node's check allows.
+        if !closed.is_empty() {
+            profile.closed_links_ok = self.sandbox.link_ok.clone();
         }
         profile.closed = closed;
         Ok(())
@@ -8855,8 +8860,9 @@ mod adapter_option_tests {
     }
 
     /// #1150: the paths the start check keeps out of every grant (the control token, the node's own paths, its data folder and, once
-    /// it holds a secret, its folder of secrets) go to the platform with the profile, which checks each grant again as it opens it.
-    /// Only where a refusal is what keeps them closed (Linux); elsewhere nothing is added.
+    /// it holds a secret, its folder of secrets) go to the platform with the profile, which checks each grant again as it opens it,
+    /// with the folders a user's link may lead into (#1146). Only where a refusal is what keeps them closed (Linux); elsewhere nothing
+    /// is added.
     #[test]
     fn the_paths_the_start_check_keeps_closed_go_to_the_platform() {
         let base = std::env::temp_dir().join(format!("agora-1150-closed-{}", std::process::id()));
@@ -8875,6 +8881,7 @@ mod adapter_option_tests {
             protect: vec![home.clone()],
             data_dir: Some(data.clone()),
             control_token: Some(token.clone()),
+            link_ok: vec![home.join("worktrees")],
             ..Default::default()
         });
         let store = crate::credentials::SecretStore::in_data(&data);
@@ -8886,6 +8893,13 @@ mod adapter_option_tests {
         let closed = |sup: &Supervisor| {
             let mut profile = agora_platform::Sandbox::new(vec![], vec![work.clone()]);
             sup.refuse_reachable("k", &mut profile).unwrap();
+            // #1146: the folders a user's link may lead into go with them.
+            let links_ok = if profile.closed.is_empty() {
+                Vec::new()
+            } else {
+                vec![home.join("worktrees")]
+            };
+            assert_eq!(profile.closed_links_ok, links_ok);
             profile.closed
         };
         let checked = vec![token.clone(), home.clone(), data.clone()];

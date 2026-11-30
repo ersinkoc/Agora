@@ -184,7 +184,7 @@ pub(crate) fn ruleset(
     }
     // SAFETY: the kernel returned a fresh descriptor that nothing else owns.
     let set = unsafe { OwnedFd::from_raw_fd(fd as i32) };
-    let closed = closed_places(&sb.closed)?;
+    let closed = closed_places(&sb.closed, &sb.closed_links_ok)?;
     let git_config = sb.git_config_file();
     let mut granted_git_config = None;
     for (paths, rights) in [
@@ -233,13 +233,15 @@ pub(crate) fn ruleset(
             // #1150: what is checked is the descriptor the rule is made from, wherever its path led when it was opened.
             {
                 use std::os::unix::fs::MetadataExt;
-                if closed.contains(&(metadata.dev(), metadata.ino())) {
+                if closed.around.contains(&(metadata.dev(), metadata.ino())) {
                     return Err(io::Error::new(
                         io::ErrorKind::PermissionDenied,
                         crate::SandboxRefusal::ProtectedPathReachable,
                     ));
                 }
             }
+            // #1146: and one below a closed folder must be spelled there (or lie where a user may link to).
+            led_below(&f, metadata.is_dir(), p, &closed)?;
             if file_only {
                 use std::os::unix::fs::MetadataExt;
                 if !metadata.is_file() || metadata.nlink() != 1 {
@@ -289,7 +291,10 @@ pub(crate) fn ruleset(
 /// (into the node's folder) refuses the start instead of granting where the link leads. Folders are climbed with `..` from an opened
 /// folder; only a file's own folder is opened again, by the path its descriptor names (`/proc/self/fd`). Anything but a missing
 /// component (no access, a loop of links, a file on the way, a climb that does not end) refuses the start: it fails closed.
-fn closed_places(closed: &[PathBuf]) -> io::Result<Vec<(u64, u64)>> {
+/// Also each closed folder where it leads now with its two spellings (as given and where it really is), and where each of
+/// `links_ok` leads now (one that cannot be opened, or that is a closed path or a folder above one, is no exception), for
+/// [`led_below`].
+fn closed_places(closed: &[PathBuf], links_ok: &[PathBuf]) -> io::Result<Closed> {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let unresolved = || {
         io::Error::new(
@@ -314,6 +319,7 @@ fn closed_places(closed: &[PathBuf]) -> io::Result<Vec<(u64, u64)>> {
         Ok((m.dev(), m.ino(), m.is_dir()))
     };
     let mut out: Vec<(u64, u64)> = Vec::new();
+    let mut folders: Vec<((u64, u64), [PathBuf; 2])> = Vec::new();
     let record = |out: &mut Vec<(u64, u64)>, place: (u64, u64)| {
         if !out.contains(&place) {
             out.push(place);
@@ -327,6 +333,14 @@ fn closed_places(closed: &[PathBuf]) -> io::Result<Vec<(u64, u64)>> {
             if let Some(f) = open(a)? {
                 let (dev, ino, _) = id(&f)?;
                 record(&mut out, (dev, ino));
+            }
+        }
+        // A folder: what lies below it must be spelled there (#1146).
+        if let Some(f) = open(&p)? {
+            let (dev, ino, dir) = id(&f)?;
+            if dir {
+                let real = opened_path(&f).map_err(|_| unresolved())?;
+                folders.push(((dev, ino), [p.clone(), real]));
             }
         }
         // Where it leads: from the path, and from its name's folder, climbed to `/`.
@@ -365,7 +379,98 @@ fn closed_places(closed: &[PathBuf]) -> io::Result<Vec<(u64, u64)>> {
             }
         }
     }
-    Ok(out)
+    let links_ok = links_ok
+        .iter()
+        .filter_map(|p| {
+            let f = std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC)
+                .open(p)
+                .ok()?;
+            let m = f.metadata().ok()?;
+            // One that is a closed path or a folder above one (`--worktrees` set to the node's home) is no exception: it would
+            // open the whole closed folder to a link.
+            Some((m.dev(), m.ino())).filter(|place| !out.contains(place))
+        })
+        .collect();
+    Ok(Closed {
+        around: out,
+        folders,
+        links_ok,
+    })
+}
+
+/// See [`closed_places`].
+struct Closed {
+    /// Each closed path and every folder above it: no grant may be one of these.
+    around: Vec<(u64, u64)>,
+    /// Each closed folder, with its path as given and where it really is.
+    folders: Vec<((u64, u64), [PathBuf; 2])>,
+    /// The folders below a closed one a grant may lead into through a link (`Sandbox::closed_links_ok`).
+    links_ok: Vec<(u64, u64)>,
+}
+
+/// #1146: refuses a grant whose opened file or folder lies below one of the closed folders unless its path (`spelled`) is spelled
+/// below that folder, as given or where it really is (the node names its own openings there by their own path), or what was opened
+/// lies in one of the folders a user may link into. The node checked the same by name before the start; this compares what was
+/// opened, so a grant swapped for a link into the node's folders in between refuses the start. Climbed with `..` from the opened
+/// folder (a file: from the folder it really is in, `/proc/self/fd`); a climb that fails or does not end refuses: it fails closed.
+/// Spellings are compared as written (a `..` in a grant's path is not folded), so a grant spelled `<data>/../worktrees/x` counts
+/// as spelled elsewhere: refused, never let through. A file outside that is a second name (hard link) of one below a closed folder
+/// is judged by the name `/proc` gives; a confined agent cannot make one (Landlock's refer right is missing there).
+fn led_below(
+    f: &std::fs::File,
+    dir: bool,
+    spelled: &std::path::Path,
+    closed: &Closed,
+) -> io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    if closed.folders.is_empty() {
+        return Ok(());
+    }
+    let unresolved = || {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            crate::SandboxRefusal::ProtectedPathUnresolved,
+        )
+    };
+    let id = |f: &std::fs::File| -> io::Result<(u64, u64)> {
+        let m = f.metadata().map_err(|_| unresolved())?;
+        Ok((m.dev(), m.ino()))
+    };
+    let spelled = std::path::absolute(spelled).map_err(|_| unresolved())?;
+    let mut at = if dir {
+        f.try_clone().map_err(|_| unresolved())?
+    } else {
+        let real = opened_path(f).map_err(|_| unresolved())?;
+        let parent = real.parent().ok_or_else(unresolved)?;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC)
+            .open(parent)
+            .map_err(|_| unresolved())?
+    };
+    // Bounded as in `closed_places`.
+    for _ in 0..libc::PATH_MAX {
+        let here = id(&at)?;
+        if closed.links_ok.contains(&here) {
+            return Ok(());
+        }
+        if let Some((_, names)) = closed.folders.iter().find(|(place, _)| *place == here) {
+            if !names.iter().any(|name| spelled.starts_with(name)) {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    crate::SandboxRefusal::ProtectedPathReachable,
+                ));
+            }
+        }
+        let up = open_dotdot(&at).map_err(|_| unresolved())?;
+        if id(&up)? == here {
+            return Ok(());
+        }
+        at = up;
+    }
+    Err(unresolved())
 }
 
 /// The folder above `dir` (`..` opened from its descriptor, as a place only).
@@ -2292,7 +2397,8 @@ mod closed_grant_tests {
 
     /// #1150: the node checks the grants by name before the start, then Landlock opens them again. A grant that is a link by then
     /// (swapped in a place another agent may write) into the node's folder, to its data folder or to its control token is refused
-    /// on what was opened; a link elsewhere, a real folder and a folder below a closed one (the agent's worktree) are granted.
+    /// on what was opened; a link elsewhere, a real folder and a folder below a closed one (the agent's worktree) are granted. #1146:
+    /// a link below a closed folder is refused too, but where a user may link to (`closed_links_ok`).
     #[test]
     fn a_grant_that_leads_to_or_above_a_closed_path_when_opened_is_refused() {
         if !super::sandbox_supported() {
@@ -2376,6 +2482,53 @@ mod closed_grant_tests {
             refusal(&grant(&link, &[ring.join("data")]), None),
             Some("protected_path_unresolved".to_string())
         );
+        // #1146: a grant spelled elsewhere that leads below a closed folder (swapped after the node's check) is refused on what was
+        // opened, a folder or a file, and through the held folder too; one that leads where a user may link to (the worktrees) is
+        // granted, and so is one spelled below the closed folder where it really is.
+        let secrets = data.join("secrets");
+        std::fs::create_dir_all(&secrets).unwrap();
+        std::fs::write(secrets.join("key"), "k").unwrap();
+        let mut ok = grant(&link, &closed);
+        ok.closed_links_ok = vec![base.join("node/worktrees"), base.join("node/missing")];
+        for to in [&secrets, &secrets.join("key"), &worktree] {
+            point(to);
+            assert_eq!(refusal(&grant(&link, &closed), None), refused, "{to:?}");
+            assert_eq!(
+                refusal(&grant(&link, &closed), Some(&held)),
+                refused,
+                "{to:?}"
+            );
+        }
+        point(&secrets);
+        assert_eq!(refusal(&ok, None), refused, "not where a user may link to");
+        point(&worktree);
+        assert_eq!(refusal(&ok, None), None, "where a user may link to");
+        assert_eq!(refusal(&ok, Some(&held)), None);
+        let mut read = crate::Sandbox::new(vec![link.clone()], vec![]);
+        read.closed = closed.clone();
+        point(&secrets);
+        assert_eq!(refusal(&read, None), refused, "a read grant the same");
+        // The closed folder named through a link of the node's own (`alias` -> `node`): a grant spelled below either spelling is the
+        // node's opening; spelled elsewhere it is refused.
+        let alias = base.join("alias");
+        std::os::unix::fs::symlink(&home, &alias).unwrap();
+        let aliased = vec![alias.clone()];
+        assert_eq!(refusal(&grant(&worktree, &aliased), None), None);
+        assert_eq!(
+            refusal(&grant(&alias.join("worktrees/w"), &aliased), None),
+            None
+        );
+        point(&worktree);
+        assert_eq!(refusal(&grant(&link, &aliased), None), refused);
+        // A place a user may link to that is a closed folder or above one (`--worktrees` set to the node's home) is no exception.
+        let keys = home.join("link");
+        std::fs::create_dir_all(&keys).unwrap();
+        for wide in [&home, &base] {
+            let mut sb = grant(&link, &closed);
+            sb.closed_links_ok = vec![wide.clone()];
+            point(&keys);
+            assert_eq!(refusal(&sb, None), refused, "{wide:?}");
+        }
         // The node's generated Git file (an exact file below its data folder) is still read.
         let git = data.join("gitconfig");
         std::fs::write(&git, "").unwrap();

@@ -1764,8 +1764,14 @@ pub struct Sandbox {
     /// start (its control token, its folder of stored secrets, the paths it keeps closed and its data folder). Checked again on each
     /// grant as it is opened for the kernel (#1150): a grant whose opened file or folder is one of them, or a folder above one, refuses
     /// the start ([`SandboxRefusal::ProtectedPathReachable`]), so a grant swapped for a link after the node's check cannot reach them.
-    /// Ignored elsewhere.
+    /// Ignored elsewhere. A grant whose opened file or folder lies below one of these folders refuses the start too, unless its own
+    /// path is spelled below that folder (the node's openings there: the agent's worktree, its runner folder, its hooks file) or what
+    /// was opened lies in one of [`Self::closed_links_ok`] (#1146): a grant spelled elsewhere and swapped for a link into the node's
+    /// folders after the node's check is refused on what was opened.
     pub closed: Vec<PathBuf>,
+    /// The folders below `closed` a grant spelled elsewhere may lead into through a user's own link (the node's installed agents and
+    /// its worktrees, #1146). Linux only, as `closed`.
+    pub closed_links_ok: Vec<PathBuf>,
     /// The folders below `deny` the agent may use after all (the worktree the node made for it). Each is reopened only while it is a
     /// real folder whose own name is not a symbolic link: an agent that swapped its worktree for a link to the node's home would
     /// otherwise have the home opened at its next start. A `read` or `write` entry that resolves below `deny` is never opened.
