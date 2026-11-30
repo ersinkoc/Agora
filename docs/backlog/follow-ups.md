@@ -153,6 +153,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- `crates/agora-node/tests/agent_spawn.rs:639` `a_decision_as_the_request_is_made_finds_it_and_frees_the_caller`: "the start did not
+  reach the approval queue: Timeout" (its 30 s wait on `pause_next_filing`) once on Ubuntu CI (run on 0fbbe5ab, a test-only change in
+  the agora crate). Not looked into yet.
+
 - `agora-node` `doctor::tests::a_version_probe_that_does_not_end_is_killed_and_counts_as_not_working`: the script that answers at once
   read `None` again on Ubuntu CI (run on 1b4e614d), now with the 10 s limit 634a3d8e gave it, so that commit's diagnosis (a slow `sh`
   start against 500 ms) was wrong. What is left: `version_of` gives `None` when the spawn fails (only `ETXTBSY` is retried, for 1 s:
