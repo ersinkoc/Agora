@@ -208,3 +208,36 @@ export function officeGarden(b: Blocks, p: Palette, lot: Vector3, facade: Color,
     b.add(lift, y - 0.12, (floorEntrance + entranceZ) / 2, 1.21, 0.21, entranceZ - floorEntrance + 0.67, p.stone);
   }
 }
+
+/** Separate deck outside the machine lots. Its dock connects to the central postal track. */
+export function repositoryBuilding(b: Blocks, p: Palette, x: number, z: number) {
+  const glass = p.accent.clone().lerp(p.panel, 0.29);
+  const canopy = p.houses[1]!.clone().lerp(p.back, 0.35);
+  b.add(x, 0.015, z, 8.82, 0.17, 5.85, p.line);
+  b.add(x, 0.125, z, 8.52, 0.075, 5.56, p.stone);
+  b.shade(x + 0.46, 0.171, z + 0.3, 10.1, 6.7, p.shadow);
+  b.add(x, 0.35, z, 6.54, 0.38, 4.1, p.stone);
+  b.add(x, 1.99, z, 5.92, 3.32, 3.32, p.back);
+  b.add(x, 3.73, z - 0.11, 6.18, 0.25, 3.76, canopy);
+  b.add(x, 3.93, z - 0.29, 4.2, 0.17, 2.45, p.stone);
+  b.roundProp(x, 4.1, z - 0.43, 2.1, 0.18, 1.55, canopy);
+  b.roundProp(x, 4.26, z - 0.43, 1.45, 0.14, 1.08, p.accent);
+  b.roundProp(x, 4.39, z - 0.43, 0.38, 0.22, 0.32, p.porcelain);
+  for (const level of [0.96, 1.92, 2.86]) {
+    b.add(x, level + 0.33, z + 1.695, 5.47, 0.09, 0.1, p.stone);
+    for (const bay of [-1, 0, 1]) {
+      b.add(x + bay * 1.72, level, z + 1.674, 1.47, 0.51, 0.07, glass, true);
+      b.add(x + bay * 1.72 + 0.35, level - 0.12, z + 1.72, 0.22, 0.05, 0.028, p.porcelain, true);
+    }
+    for (const side of [-1, 1]) b.add(x + side * 2.99, level, z, 0.07, 0.51, 2.74, glass, true);
+  }
+  b.add(x, 1.12, z - 1.96, 3.13, 1.41, 0.72, p.stone);
+  b.add(x, 1.22, z - 2.35, 2.72, 1.07, 0.065, p.panel);
+  for (const side of [-1, 1]) {
+    b.add(x + side * 1.11, 1.14, z - 2.4, 0.11, 0.78, 0.08, p.accent, true);
+    plants(b, p, x + side * 3.7, 0.17, z + 1.64, 1.7);
+    lantern(b, p, x + side * 3.63, 0.17, z - 1.41, 1.28);
+  }
+  b.add(x, 0.29, z - 2.48, 3.43, 0.28, 1.05, p.lane);
+  b.add(x, 0.243, z + 2.46, 2.3, 0.093, 1.11, p.lane);
+}

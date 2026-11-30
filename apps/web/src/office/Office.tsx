@@ -3,7 +3,7 @@ import { BoardView } from '../components/BoardView';
 import { Icon } from '../components/Icon';
 import { StateBadge } from '../components/StateBadge';
 import { t } from '../i18n';
-import type { PanelState } from '../layout/panels';
+import type { PanelSources, PanelState } from '../layout/panels';
 import { visible } from '../net/hidden';
 import { officeActivity, officePlan, taskColumns, type OfficeActivity, type OfficeSelection } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, officeKey, type WalkTarget } from './scene';
@@ -12,13 +12,15 @@ import { PlaceSearch } from './PlaceSearch';
 import { Traffic } from './Traffic';
 import { WalkHud } from './WalkHud';
 import { CampusOverview } from './CampusOverview';
+import { RepositoryOffice } from './RepositoryOffice';
+import type { RepositoryDelivery } from './repository';
 import { campusOverview, campusProjects } from './overview';
 import type { RecallCue } from './recall';
 import './office.css';
 
 type OfficeState = Pick<PanelState, 'fleet' | 'machines' | 'approvals' | 'boards' | 'messages' | 'link' | 'locations'>;
 
-export default function Office({ state, onOpen }: { state: OfficeState; onOpen: (agentId: string) => void }) {
+export default function Office({ state, onOpen, loadHistory }: { state: OfficeState; onOpen: (agentId: string) => void; loadHistory?: PanelSources['loadHistory'] }) {
   const { fleet, machines, approvals, boards, messages, link, locations } = state;
   const buildings = useMemo(() => officePlan(machines, fleet, boards, approvals, locations), [machines, fleet, boards, approvals, locations]);
   const activity = useMemo(() => officeActivity(buildings, messages, boards), [buildings, messages, boards]);
@@ -26,8 +28,9 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
   const agents = useMemo(() => new Map(places.flatMap((place) => place.location.agent ? [[place.location.agent, place] as const] : [])), [places]);
   const routes = useMemo(() => new Map(activity.filter((item) => item.kind !== 'task').map((item) => [item.key, item])), [activity]);
   const projects = useMemo(() => campusProjects(buildings, boards), [buildings, boards]);
-  const [pane, setPane] = useState<'campus' | 'places' | 'traffic'>('campus');
+  const [pane, setPane] = useState<'campus' | 'places' | 'traffic' | 'github'>('campus');
   const [projectId, setProjectId] = useState('');
+  const [repository, setRepository] = useState<{ projectId: string; node?: string }>();
   const project = projects.find((entry) => entry.id === projectId);
   const overview = useMemo(() => campusOverview(project?.buildings ?? buildings,
     project ? boards.filter((board) => board.projectId === project.id) : boards, messages, routes),
@@ -54,19 +57,31 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
     setWalkKey((key) => location?.floor && key === officeKey(location.machine, location.floor) ? key : undefined);
     setRouteKey(undefined);
     setPane('places');
+    setRepository(undefined);
   }, []);
   const showCampus = () => {
     setPicked(undefined);
     setWalkKey(undefined);
     setRouteKey(undefined);
     setPane('campus');
+    setRepository(undefined);
   };
+  const showRepository = useCallback(() => {
+    setPicked(undefined);
+    setRouteKey(undefined);
+    setWalkKey(undefined);
+    setPane('github');
+  }, []);
+  const reportRepository = useCallback((projectId: string, node?: string, deliveries?: RepositoryDelivery[]) => {
+    setRepository((old) => old?.projectId === projectId && old.node === node ? old : { projectId, node });
+    if (node && deliveries?.length) engine.current?.deliverRepository(node, deliveries.length);
+  }, []);
   const showRoute = (next?: OfficeActivity) => {
     if (next) setWalkKey(undefined);
     setRouteKey(next?.key);
   };
   const route = routeKey ? routes.get(routeKey) : undefined;
-  const scopedCampus = pane === 'campus' && !!project && !route;
+  const scopedCampus = (pane === 'campus' || pane === 'github') && !!project && !route;
   const sceneBuildings = scopedCampus ? project.buildings : buildings;
   const board = boards.find((entry) => entry.projectId === openedBoard?.id);
   const building = buildings.find((entry) => entry.id === picked?.machine);
@@ -120,7 +135,7 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
     if (!host.current || !labels.current || unavailable) return;
     let scene: OfficeScene;
     try {
-      scene = new OfficeScene(host.current, labels.current, () => setUnavailable(true), visit, setWalkTarget, leaveWalk, openSceneBoard, setRecallCues);
+      scene = new OfficeScene(host.current, labels.current, () => setUnavailable(true), visit, setWalkTarget, leaveWalk, openSceneBoard, setRecallCues, showRepository);
     } catch {
       setUnavailable(true);
       return;
@@ -130,7 +145,7 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
       scene.dispose();
       engine.current = null;
     };
-  }, [hasBuildings, unavailable, visit, leaveWalk, openSceneBoard]);
+  }, [hasBuildings, unavailable, visit, leaveWalk, openSceneBoard, showRepository]);
 
   useEffect(() => {
     const scene = engine.current;
@@ -138,6 +153,7 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
     scene.setPlan(plan);
     scene.setPaused(paused || link !== 'live');
     scene.update(sceneBuildings, sceneSelection, route);
+    scene.setRepositoryNode(pane === 'github' && repository?.projectId === project?.id ? repository?.node : undefined);
     scene.setWalk(walking);
     const keys = new Set(activity.map((event) => event.key));
     if (booted.current && !paused && link === 'live') {
@@ -173,6 +189,9 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
               ))}
               {!unavailable && !walking && !route && !building && <>
                 <span className="office-tag office-hub" data-point="hub" hidden>{t('map-hub')}</span>
+                <button className="office-tag office-repository-tag" data-point="repository" type="button" hidden onClick={showRepository}>
+                  <Icon name="branch" />GitHub
+                </button>
                 {sceneBuildings.slice(0, CAMPUS_LIMIT).map((entry) => {
                   const waiting = pane === 'campus' ? overview.attentionByMachine.get(entry.id) ?? 0 : 0;
                   return <button key={entry.id} type="button" className="office-tag" data-point={officeKey(entry.id)} hidden
@@ -259,13 +278,19 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
             </button>
             <button type="button" className="kit-btn kit-btn--sm" aria-pressed={pane === 'places'} onClick={() => {
               setPane('places');
+              setRepository(undefined);
               setRouteKey(undefined);
             }}><Icon name="folder" />{t('office-places')}</button>
-            <button type="button" className="kit-btn kit-btn--sm" aria-pressed={pane === 'traffic'} onClick={() => setPane('traffic')}>
+            <button type="button" className="kit-btn kit-btn--sm" aria-pressed={pane === 'traffic'} onClick={() => { setPane('traffic'); setRepository(undefined); }}>
               <Icon name="chat" />{t('office-activity')}{messages.length > 0 && <span className="office-numeric">{messages.length}</span>}
             </button>
           </div>
-          {!unavailable && pane !== 'traffic' && !route && <div aria-live="polite">
+          {(pane === 'campus' || pane === 'github') && <div className="office-section office-provider">
+            <button type="button" className="office-row" aria-pressed={pane === 'github'} onClick={showRepository}>
+              <Icon name="branch" /><span>GitHub<small>{t('github-pull-requests')} · {t('github-issues')}</small></span><Icon name="chevron" />
+            </button>
+          </div>}
+          {!unavailable && pane !== 'traffic' && pane !== 'github' && !route && <div aria-live="polite">
             {recalling.length > 0 && <section className="office-section office-recalls">
               <h3>{t('office-recalls')}</h3>
               <ul className="office-list">
@@ -285,7 +310,9 @@ export default function Office({ state, onOpen }: { state: OfficeState; onOpen: 
               </ul>
             </section>}
           </div>}
-          {pane === 'campus' ? <CampusOverview overview={overview} projects={projects} project={project}
+          {pane === 'github' ? <RepositoryOffice projects={projects} project={project} fleet={fleet}
+            live={link === 'live'} loadHistory={loadHistory} onReport={reportRepository} onProject={(id) => { setRepository(undefined); setProjectId(id); }} />
+          : pane === 'campus' ? <CampusOverview overview={overview} projects={projects} project={project}
             route={route} onProject={(id) => {
               setProjectId(id);
               setRouteKey(undefined);

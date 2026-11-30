@@ -5,7 +5,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { OfficeActivity, OfficeAgent, OfficeBuilding, OfficeFloor, OfficeSelection } from './model';
 import { onBreak, taskColumns } from './model';
 import { includePlaces } from './directory';
-import { buildingCore, courtyard, houseStyle, officeGarden, plaza, postalStation } from './campus';
+import { buildingCore, courtyard, houseStyle, officeGarden, plaza, postalStation, repositoryBuilding } from './campus';
 import { WalkControls, type WalkInput } from './walk';
 import { BASE_FLOOR_Y, FLOOR_D, FLOOR_W, deskPosition, floorObstacles } from './floorPlan';
 import { gardenPosition, gardenRoutes, moveInGarden, placeInGarden, placeOnBoardWalk, projectTrip, type GardenPosition, type GardenRoutes } from './garden';
@@ -45,7 +45,7 @@ interface Flight {
   start: number;
 }
 
-interface SceneTarget { location: OfficeSelection; bounds: Box3; board?: string; walker?: Figure }
+interface SceneTarget { location?: OfficeSelection; bounds: Box3; board?: string; walker?: Figure }
 export type WalkTarget = { kind: 'board' } | { kind: 'agent'; id: string };
 
 export class OfficeScene {
@@ -75,6 +75,9 @@ export class OfficeScene {
   private center = new Vector3();
   private hub = new Vector3();
   private post = new Vector3();
+  private repositoryDock = new Vector3();
+  private repositoryNode?: string;
+  private repositoryVisible = false;
   private buildingPorts = new Map<string, Vector3>();
   private agentPorts = new Map<string, Vector3>();
   private frame = new Box3();
@@ -117,6 +120,7 @@ export class OfficeScene {
     private onWalkExit?: () => void,
     private onBoard?: (projectId: string) => void,
     private onRecalls?: (cues: readonly RecallCue[]) => void,
+    private onRepository?: () => void,
   ) {
     this.palette = officePalette(host);
     this.renderer = new WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' });
@@ -239,12 +243,22 @@ export class OfficeScene {
     const courtZ = (rows - 1) * 8.5 + 12.7;
     this.hub.set(0, 0.5, courtZ);
     const width = showFloor ? 21 : active ? 29 : Math.max(29, columns * 18 + 2);
-    const depth = showFloor ? 18 : rows * 17 + 14;
+    this.repositoryVisible = !active;
+    const depth = showFloor ? 18 : rows * 17 + (this.repositoryVisible ? 22 : 14);
     plaza(b, p, origins, width, depth, showFloor ? 1.1 : 3.6, showFloor);
     this.post.set(0, 0.62, courtZ - 3.2);
     if (!showFloor) {
       courtyard(b, p, this.hub, this.post);
       this.labels.set('hub', this.hub.clone().add(new Vector3(0, 2.29, 0.2)));
+    }
+    if (this.repositoryVisible) {
+      const x = 9.45;
+      const z = courtZ + 5.1;
+      this.repositoryDock.set(x, 1.28, z - 2.42);
+      repositoryBuilding(b, p, x, z);
+      this.labels.set('repository', new Vector3(x, 4.96, z));
+      const bounds = new Box3().setFromCenterAndSize(new Vector3(x, 2.17, z), new Vector3(6.6, 4.34, 4.22));
+      this.targets.push({ bounds });
     }
     const runs = new Map<number, number>();
     for (const origin of origins) {
@@ -359,6 +373,7 @@ export class OfficeScene {
       this.frame.expandByPoint(new Vector3(-12.2, 0, courtZ + 2.7));
       this.frame.expandByPoint(new Vector3(12.2, 0, courtZ + 2.7));
     }
+    if (this.repositoryVisible) this.frame.expandByPoint(new Vector3(14, 5.2, courtZ + 8.2));
     this.frame.getCenter(this.center);
     for (const flight of activeFlights) this.flights.push({ ...flight, model: this.flightModel(flight.kind, this.flights) });
     this.drawActors(performance.now());
@@ -380,6 +395,37 @@ export class OfficeScene {
     this.invalidate();
   }
 
+  setRepositoryNode(node?: string) {
+    if (node === this.repositoryNode) return;
+    this.repositoryNode = node;
+    this.drawRoute();
+    this.invalidate();
+  }
+
+  deliverRepository(node: string, count: number) {
+    if (this.paused || this.reduced.matches || !this.sceneVisible || document.hidden) return;
+    const route = this.repositoryPath(node);
+    if (!route || count === 0) return;
+    const start = performance.now();
+    for (let i = 0; i < Math.min(3, count); i++) {
+      if (this.flights.length === MAX_FLIGHTS) this.flights.shift()!.model.visible = false;
+      const model = this.flightModel('task', this.flights);
+      model.visible = false;
+      this.flights.push({ start: start + i * 360, path: route, model, kind: 'task', duration: 3100 });
+    }
+    this.invalidate();
+  }
+
+  private repositoryPath(node?: string) {
+    const port = node ? this.buildingPorts.get(node) : undefined;
+    if (!port || !this.repositoryVisible) return;
+    const start = this.repositoryDock.clone();
+    const end = port.clone().add(new Vector3(0, 0.8, 0));
+    const middle = start.clone().lerp(end, 0.5);
+    middle.y += Math.max(4, start.distanceTo(end) * 0.32);
+    return new QuadraticBezierCurve3(start, middle, end);
+  }
+
   private flightPath(event: OfficeActivity) {
     if (event.kind === 'capsule') return this.tubeRoute(event);
     const to = this.figures.get(event.to);
@@ -396,11 +442,10 @@ export class OfficeScene {
 
   private drawRoute() {
     this.clearRoute();
-    if (!this.route) return;
-    const path = this.flightPath(this.route);
+    const path = this.route ? this.flightPath(this.route) : this.repositoryPath(this.repositoryNode);
     if (!path) return;
     const color = this.palette.accent.clone().lerp(this.palette.ink, this.palette.daylight ? 0.2 : 0.72);
-    const radius = this.route.kind === 'capsule' ? 0.23 : 0.13;
+    const radius = this.route?.kind === 'capsule' ? 0.23 : 0.13;
     this.tracer = new Mesh(new TubeGeometry(path, 96, radius, 6, false), new MeshBasicMaterial({ color }));
     this.model.add(this.tracer);
   }
@@ -443,7 +488,7 @@ export class OfficeScene {
     let winner: SceneTarget | undefined;
     let closest = range * range;
     for (const target of this.targets) {
-      if (walk && !target.board && !target.location.agent) continue;
+      if (walk && !target.board && !target.location?.agent) continue;
       if (target.walker) {
         if (target.walker.trip.commute <= 0) continue;
         const { x, y, z } = target.walker.human.position;
@@ -462,7 +507,8 @@ export class OfficeScene {
 
   private activate(target?: SceneTarget) {
     if (target?.board) this.onBoard?.(target.board);
-    else if (target) this.onVisit?.(target.location);
+    else if (target?.location) this.onVisit?.(target.location);
+    else if (target) this.onRepository?.();
   }
 
   inspect = () => {
@@ -477,7 +523,7 @@ export class OfficeScene {
     this.camera.lookAt(this.direction.set(x + Math.sin(yaw) * Math.cos(pitch),
       eye + Math.sin(pitch), z - Math.cos(yaw) * Math.cos(pitch)));
     const hit = this.hit(this.cursor.set(0, 0), 3.25, true);
-    const id = hit?.location.agent;
+    const id = hit?.location?.agent;
     const kind = hit?.board ? 'board' : id ? 'agent' : undefined;
     const aimedId = this.aimed?.kind === 'agent' ? this.aimed.id : undefined;
     if (kind === this.aimed?.kind && aimedId === id) return;
@@ -677,7 +723,8 @@ export class OfficeScene {
     for (let i = this.flights.length - 1; i >= 0; i--) {
       const flight = this.flights[i]!;
       const progress = (now - flight.start) / flight.duration;
-      flight.model.visible = progress < 1;
+      flight.model.visible = progress >= 0 && progress < 1;
+      if (progress < 0) continue;
       if (progress >= 1) {
         this.flights.splice(i, 1);
         continue;

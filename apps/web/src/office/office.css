@@ -431,3 +431,24 @@
 .office-work-counts dt { color: var(--text-muted); font-size: var(--text-12); }
 .office-work-counts dd { margin: 0; font-size: var(--text-14); font-weight: 650; font-variant-numeric: tabular-nums; }
 .office-campus-more { margin: var(--space-2) 0 0; }
+
+.office-repository-tag { border-color: var(--accent); }
+.office-provider { padding-block: var(--space-2); }
+.office-repository-view h3 { display: flex; align-items: center; gap: var(--space-2); }
+.office-repository-view h3 svg { width: 1rem; height: 1rem; color: var(--accent); }
+.office-repository-tracker > div { padding-inline: 0; }
+.office-repository-tracker > div > .grid { grid-template-columns: minmax(0, 1fr); }
+.office-repository-tracker { overflow-wrap: anywhere; }
+.office-repository-activity { display: grid; gap: var(--space-2); margin-block: var(--space-3); }
+.office-repository-activity h4 { margin: 0; font-size: var(--text-13); }
+.office-repository-entry {
+  display: grid;
+  padding: var(--space-2);
+  gap: var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  overflow-wrap: anywhere;
+  background: var(--surface-0);
+  font-size: var(--text-12);
+}
+.office-repository-entry :is(code, small) { color: var(--text-muted); }
