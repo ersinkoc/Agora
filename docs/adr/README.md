@@ -156,3 +156,4 @@ Date: YYYY-MM-DD
 | 0138 | Tool steps in a chat log are coloured by their kind | Accepted |
 | 0139 | A window's terminal output is paced by what it has read | Accepted |
 | 0140 | Agent names are kept the same on a person's devices | Accepted |
+| 0141 | Track GitHub work and approve actions from a project | Proposed |
