@@ -454,14 +454,25 @@ fn the_bridge_ends_when_the_clients_output_is_gone() {
     let path = socket("deaf");
     let _node = FakeNode::start(&path, Mode::Accept);
     let mut client = Client::spawn(&path, false);
-    // Its input stays open and idle; the answer to this has nowhere to go.
-    client.request("initialize", json!({"protocolVersion":"2025-03-26"}));
+    // Its input stays open and idle; the answers to these have nowhere to go. One request is not enough: a bridge another test thread
+    // is starting holds a copy of the closed read end from its fork until it runs its program (#1150), and an answer written in that
+    // moment goes into the pipe instead of failing. So a request goes every 100 ms until the bridge ends; once it has, writing to
+    // its input fails, which is ignored.
+    let stdin = client.stdin.as_mut().unwrap();
     let t = Instant::now();
+    let mut sent = Instant::now() - Duration::from_secs(1);
+    let mut id = 0;
     loop {
         if client.child.try_wait().unwrap().is_some() {
             break;
         }
         assert!(t.elapsed() < Duration::from_secs(3), "the bridge lingers");
+        if sent.elapsed() >= Duration::from_millis(100) {
+            id += 1;
+            let line = json!({"jsonrpc":"2.0","id":id,"method":"initialize","params":{"protocolVersion":"2025-03-26"}});
+            let _ = writeln!(stdin, "{line}").and_then(|()| stdin.flush());
+            sent = Instant::now();
+        }
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -473,7 +484,14 @@ fn while_disconnected_a_batch_gets_a_batch_of_errors_and_notifications_get_nothi
     let mut client = Client::start(&path);
     client.initialize();
     node.stop();
-    // Wait until the bridge knows it is disconnected.
+    // Wait until the bridge knows it is disconnected: its reader has seen the connection end (and answered what was in flight on it)
+    // once it tries again, here on a peer that takes the connection and never answers, so it stays disconnected for the handshake's
+    // wait (5 s). A failed answer to a call is not enough: a write to the ended connection fails before the reader has seen the end,
+    // and a batch sent in that moment is in flight on it, so the reader's ending answers its requests one line each.
+    let probe = FakeNode::start(&path, Mode::Withhold);
+    wait_for("the bridge tries again", || {
+        probe.seen.initializes.load(Ordering::SeqCst) >= 1
+    });
     let a = client.call("echo", Duration::from_secs(2));
     assert!(unavailable(&a), "{a}");
 
@@ -485,7 +503,7 @@ fn while_disconnected_a_batch_gets_a_batch_of_errors_and_notifications_get_nothi
     let a = client
         .answer(Duration::from_secs(2))
         .expect("a batch answer");
-    let items = a.as_array().expect("an array");
+    let items = a.as_array().unwrap_or_else(|| panic!("an array: {a}"));
     assert_eq!(items.len(), 2, "{a}");
     assert_eq!(items[0]["id"], 100);
     assert_eq!(items[1]["id"], 101);
