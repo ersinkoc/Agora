@@ -250,6 +250,20 @@ impl Supervisor {
         self.agents.get(id)?.terminal.as_ref()
     }
 
+    /// ADR-0050: the node stops and keeps its agents in the holder (ADR-0104 O2), which never runs a confined one: an agent confined on
+    /// Windows runs in the node and ends with its process, which then takes nothing back. Its terminal is ended here instead, so the
+    /// permissions it was given are taken back now and not left for the next start's recovery. Nothing is restarted; elsewhere (no
+    /// confinement identity) nothing changes.
+    pub fn end_confined(&mut self) {
+        for e in self.agents.values_mut() {
+            if e.extras.identity.is_some() && e.terminal.as_ref().is_some_and(|t| !t.is_held()) {
+                e.restart_at = None;
+                // Dropping the handle kills the process group and joins the actor; the confinement goes with it.
+                e.terminal = None;
+            }
+        }
+    }
+
     /// The node is stopping: every agent's process ends now (terminal process groups killed, adapters shut down; an agent in the holder
     /// is let go and runs on, ADR-0079), without an end
     /// recorded anywhere, so the session ledger finds them interrupted at the next start (ADR-0060). Nothing is restarted.

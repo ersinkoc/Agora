@@ -134,8 +134,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   shipped real kind works confined. Left besides the pipes above: the node grants a program named by bare name no folder (resolve it
   through `PATH` and grant its folder, as for a path); a tool's home under the profile must be opened by the owner, and Codex's is refused
   with `label_failed`; msys (Claude Code's shell tool) and Windows PowerShell 5.1 do not start at Low integrity; an ended confined agent's
-  view says only "Finished", with no reason. Also: a confined agent still running when the node stops keeps its entries until the next
-  node start (`agora down` could take them back as it ends the agent).
+  view says only "Finished", with no reason.
+- **A stop ends its confined agents: the wiring has no automated test** (t-513): `tests/confined_stop_takes_back.rs` calls
+  `Supervisor::end_confined` directly; the call in `Drop for Node` (the stop that keeps agents) was checked live only (`agora down
+  --agents` on WHITE, 2026-12-01). A daemon-level test on Windows (a confined agent, a stop that keeps agents, no ledger left) would pin it.
 - **Holder link G2:** widen `holder_link_write_bound`'s window if it ever flakes (none seen).
 - **Shutdown-safe state:** a real log-off / `shutdown /r` run of #1231's session-end window (on hold until the maintainer says go).
 - **Store PowerShell leaves the terminal's job:** `pwsh` installed from the Store (WindowsApps, the default install) started in a terminal,

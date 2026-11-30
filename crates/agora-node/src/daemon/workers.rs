@@ -230,6 +230,13 @@ impl Drop for Node {
             self.write_held();
         }
         if self.keep_agents {
+            // ADR-0050: a confined agent is the node's own and ends with it; ended here, it takes its permissions back now. After the
+            // writes above, as it can take a while (a large worktree); cut short by the stop's deadline, recovery takes them back.
+            if drain.is_some() {
+                if let Some(mut s) = lock_by(&supervisor, Instant::now() + LOCK_WAIT) {
+                    s.end_confined();
+                }
+            }
             // The process ends right after: the other threads (a Git or device watcher may wait on a slow command) are not waited for,
             // and as with `crash` the supervisor, which owns the agents' processes, is never dropped, so none is ended.
             std::mem::forget(supervisor);
