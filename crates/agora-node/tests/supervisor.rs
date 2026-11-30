@@ -619,6 +619,32 @@ fn terminal_limit_and_disk_usage() {
     sup.stop(&a).unwrap();
 }
 
+/// Waits until `program`, just copied, can be started: while a child forked elsewhere in this process during the copy still holds its
+/// write descriptor (until that child execs), starting it fails with ETXTBSY. A new fork cannot inherit the closed descriptor, so once
+/// a start succeeds, every later one does.
+fn runnable(program: &Path) {
+    for _ in 0..400 {
+        match std::process::Command::new(program)
+            .arg("--print-env")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        {
+            Ok(mut child) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(e) => panic!("{} does not start: {e}", program.display()),
+        }
+    }
+    panic!("{} stayed busy for 10 s", program.display());
+}
+
 /// ADR-0094: a program a person starts by hand in a plain terminal is recognised by its foreground program's name (a manifest's
 /// `[process] names`), never by its screen; while it runs its kind's screen rules read the terminal, and when it ends the mark ends.
 /// A renamed program is not recognised. On Windows the shell is `cmd.exe` and the program in front is its newest direct child
@@ -638,6 +664,11 @@ fn a_program_started_by_hand_in_a_plain_terminal_is_read_with_its_kinds_rules() 
     std::fs::copy(fake_agent(), &named).unwrap();
     let renamed = bin.join(format!("otherprog{exe}"));
     std::fs::copy(fake_agent(), &renamed).unwrap();
+    // The shell would print "Text file busy" and never run it (Ubuntu CI, run on 60ff6f5e: "never finished"): a child another test
+    // thread forked during the copy holds its write descriptor until it execs. One start that succeeds means none holds it any more.
+    for p in [&named, &renamed] {
+        runnable(p);
+    }
     let slow = e.dir.join("slow.toml");
     std::fs::write(
         &slow,
@@ -700,7 +731,11 @@ fn a_program_started_by_hand_in_a_plain_terminal_is_read_with_its_kinds_rules() 
         .iter()
         .any(|l| l.contains("Done."))
     {
-        assert!(Instant::now() < end, "the renamed program never finished");
+        assert!(
+            Instant::now() < end,
+            "the renamed program never finished: {:?}",
+            sup.terminal(&id).unwrap().snapshot().lines
+        );
         sup.tick(Instant::now());
         std::thread::sleep(Duration::from_millis(50));
     }

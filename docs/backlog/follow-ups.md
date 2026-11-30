@@ -158,9 +158,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   another test's fork can hold the just-written script open until it execs) or the script does not exit 0. The test now says which
   step missed (`Missed`: the spawn's error kind, output still open, no exit, or the exit status); read that on the next red run.
 
-- `crates/agora-node/tests/supervisor.rs:703` `a_program_started_by_hand_in_a_plain_terminal_is_read_with_its_kinds_rules`: "the
-  renamed program never finished" (its 20 s wait for "Done.") once on Ubuntu CI (run on 60ff6f5e, a web-test-only commit). Not looked
-  into yet.
+- `crates/agora-node/tests/supervisor.rs` `a_program_started_by_hand_in_a_plain_terminal_is_read_with_its_kinds_rules`: "the
+  renamed program never finished" (its 20 s wait for "Done.") once on Ubuntu CI (run on 60ff6f5e). Suspected, not proven: the program
+  copied just before was busy (ETXTBSY) when the shell ran it. The test now waits until both copies start and prints the screen when
+  it times out; remove this entry if it stays green, or read the screen if it fails again.
 
 - `crates/agora/tests/hold_node.rs` `a_reattached_idle_agent_is_idle_not_unknown_even_when_its_screen_says_nothing`: "timed out waiting
   for the idle state" (the 20 s `wait_for`) once on Windows CI (run on 1aa60f2e, a test-only change to another test), after passing on
