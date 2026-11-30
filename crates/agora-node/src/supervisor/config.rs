@@ -1,0 +1,969 @@
+//! The supervisor's settings and hooks: roots, policies, sandboxes, credentials and the callbacks the daemon installs.
+
+use super::*;
+
+impl Supervisor {
+    /// ADR-0118 step 4: where each agent's hooks file is written (`<root>/<agent>.json`, readable by this user only and by that agent).
+    pub fn set_hooks_root(&mut self, root: PathBuf) {
+        self.hooks_root = Some(std::path::absolute(&root).unwrap_or(root));
+    }
+
+    /// ADR-0118 step 4: the hooks file of a kind with `[hooks]`, written for this launch, the arguments that name it, and what a
+    /// confined agent must read for it (the file, and the node's own program its commands run); nothing when reports are off, the
+    /// agent has no mesh endpoint, or the node has no folder for them. Decision 8: a confined agent is given the file alone, read only,
+    /// where the system can open one file below the node's folders ([`agora_platform::NODE_FILE_GRANT_WHEN_CONFINED`]: Linux and macOS);
+    /// elsewhere a confined agent keeps to its screen.
+    pub(super) fn hooks_for(
+        &self,
+        id: &AgentId,
+        project: &str,
+        kind: &str,
+        endpoint: Option<&agora_adapters::inject::Endpoint>,
+    ) -> Result<(Vec<String>, Vec<PathBuf>), SupervisorError> {
+        let spec = self.kinds.get(kind).and_then(|k| k.manifest.hooks.as_ref());
+        let confined = (self.sandbox.level_for(project, kind) != crate::sandbox::Level::Off
+            && !agora_platform::NODE_FILE_GRANT_WHEN_CONFINED)
+            || !agora_platform::HOOK_COMMANDS_POSIX;
+        let (Some(endpoint), Some(spec), Some(root), false, false) = (
+            endpoint,
+            spec,
+            self.hooks_root.as_ref(),
+            self.self_report_off,
+            confined,
+        ) else {
+            return Ok((Vec::new(), Vec::new()));
+        };
+        let text = match spec.format.as_str() {
+            "claude_settings_json" => {
+                agora_adapters::inject::claude_settings_json(spec, &endpoint.command)
+            }
+            _ => return Ok((Vec::new(), Vec::new())),
+        };
+        let file = root.join(format!("{}.json", id.as_str()));
+        std::fs::create_dir_all(root).map_err(|e| SupervisorError::Spawn(e.to_string()))?;
+        agora_platform::write_private(&file, text.as_bytes())
+            .map_err(|e| SupervisorError::Spawn(e.to_string()))?;
+        // Written through a rename, so it is the file just written; checked again, since a confined agent's grant follows a link
+        // and must never open another agent's hooks file (agora-ac's review).
+        if !std::fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file()) {
+            return Err(SupervisorError::Spawn("hooks: not a plain file".into()));
+        }
+        let args = agora_adapters::inject::hooks_args(spec, &file)
+            .map_err(|e| SupervisorError::Spawn(format!("hooks: {e}")))?;
+        // A confined agent reads the file and runs the node's program its commands name (also for a kind without `[mcp]`, whose
+        // launch grants that program nowhere else); never a write: the file holds commands its tool runs.
+        Ok((args, vec![file, endpoint.command.clone()]))
+    }
+
+    /// ADR-0118: the owner's `agents.self_report` policy (on unless the policy file says `off`). Applies to launches after it; a report
+    /// is refused at once when it is off.
+    pub fn set_self_report(&mut self, on: bool) {
+        self.self_report_off = !on;
+    }
+
+    /// ADR-0064: records every worktree this node makes there, refuses a new one over the cap or the free-disk minimum, and refuses a
+    /// start or resume in a workspace a clean-up is removing.
+    pub fn set_workspaces(&mut self, w: Arc<crate::workspaces::Workspaces>) {
+        self.workspaces = Some(w);
+    }
+
+    /// ADR-0064: the folders of the agents that run or wait to be restarted, which a clean-up must leave alone.
+    pub fn busy_folders(&self) -> Vec<PathBuf> {
+        self.agents
+            .values()
+            .filter(|e| e.terminal.is_some() || e.restart_at.is_some())
+            .map(|e| e.worktree.clone())
+            .chain(
+                self.adapters
+                    .values()
+                    .filter(|a| a.running || a.restart_at.is_some())
+                    .map(|a| a.worktree.clone()),
+            )
+            .collect()
+    }
+
+    /// `Err` when a clean-up is removing the workspace `folder` is in (ADR-0064): nothing may start there.
+    pub(super) fn refuse_removing(&self, folder: &Path) -> Result<(), SupervisorError> {
+        if self.workspaces.as_ref().is_some_and(|w| w.removing(folder)) {
+            return Err(SupervisorError::FolderMoved);
+        }
+        Ok(())
+    }
+
+    /// Makes a start's own worktree (ADR-0003) and records it as the node's (ADR-0064): refused first when the node's worktrees hold
+    /// their cap or the disk is nearly full.
+    pub(super) fn make_worktree(
+        &self,
+        checkout: &Path,
+        worktree: &Path,
+        branch: &str,
+        base: Option<&str>,
+    ) -> Result<git::StartWorktree, SupervisorError> {
+        if let Some(w) = &self.workspaces {
+            w.room()
+                .map_err(|(resource, limit)| SupervisorError::ResourceLimit { resource, limit })?;
+        }
+        let created = git::create_start_worktree(checkout, worktree, branch, base)?;
+        if let Some(w) = &self.workspaces {
+            w.record_made(worktree, checkout, branch, crate::grants::now_ms());
+        }
+        Ok(created)
+    }
+
+    /// Gives back a start's worktree after the start failed, and its record.
+    pub(super) fn give_back(&self, created: git::StartWorktree) {
+        let path = created.path().to_path_buf();
+        let _ = created.rollback();
+        if let Some(w) = &self.workspaces {
+            w.forget(&path);
+        }
+    }
+
+    /// ADR-0079: starts agents through this holder (and falls back to running them here when it cannot be had). A confined agent is
+    /// always run by the node: the holder does not carry a confinement yet.
+    pub fn set_holder(&mut self, holder: std::sync::Arc<HolderHub>) {
+        self.holder = Some(holder);
+    }
+
+    /// The holder this node uses, if any (tests).
+    #[doc(hidden)]
+    pub fn holder_hub(&self) -> Option<std::sync::Arc<HolderHub>> {
+        self.holder.clone()
+    }
+
+    /// ADR-0079 decision 9: the agents whose process is the holder's, and the holder's process (pid and start time), for the ledger.
+    pub fn held_agents(&self) -> (Vec<AgentId>, Option<(u32, u64)>) {
+        let ids = self
+            .agents
+            .iter()
+            .filter(|(_, e)| e.terminal.as_ref().is_some_and(TerminalHandle::is_held))
+            .map(|(id, _)| id.clone())
+            // ADR-0093: an adapter's process the holder runs.
+            .chain(
+                self.adapters
+                    .iter()
+                    .filter(|(_, e)| e.running && e.adapter.as_ref().is_some_and(Adapter::is_held))
+                    .map(|(id, _)| id.clone()),
+            )
+            .collect();
+        (ids, self.holder.as_ref().and_then(|h| h.identity()))
+    }
+
+    /// ADR-0093: for each adapter agent that runs in the holder, what a later node needs to take it up and cannot ask: the adapter's
+    /// own session id and the capabilities it declared. The node writes them to the ledger.
+    pub fn held_adapter_states(&self) -> Vec<(AgentId, String, Vec<String>)> {
+        self.adapters
+            .iter()
+            .filter(|(_, e)| e.running && e.adapter.as_ref().is_some_and(Adapter::is_held))
+            .map(|(id, e)| (id.clone(), e.session_id.clone(), e.capabilities.clone()))
+            .collect()
+    }
+
+    /// ADR-0093 decisions 1 and 3: takes an adapter agent the holder kept running while the node was away. Nothing is started and the
+    /// adapter is not initialised again (it still has its session): the node talks to the process it left, through the holder.
+    /// `pipe` is what the holder kept of its output: lines an earlier node was given (what was still waiting on a person is asked again,
+    /// never answered), then lines no node had, which are read as if they had just arrived. On failure nothing is left behind and the
+    /// agent stays in the holder (the caller ends it).
+    pub fn adopt_held_pipe(
+        &mut self,
+        r: Restore,
+        mut reattach: Reattach,
+        pipe: HeldPipe,
+        session: &Arc<HolderSession>,
+        now: Instant,
+    ) -> Result<(), SupervisorError> {
+        let _ = now;
+        if reattach.session_id.is_empty() {
+            return Err(SupervisorError::Spawn("no session".into()));
+        }
+        let id = r.id.clone();
+        let (kind, project, worktree) = (r.kind.clone(), r.project.to_string(), r.folder.clone());
+        self.restore(r)?;
+        if !self.adapters.contains_key(&id) {
+            // A kind that is not hosted by an adapter was not started on pipes.
+            self.unrestore(&id);
+            return Err(SupervisorError::UnknownKind(kind));
+        }
+        // ADR-0093 decision 3 and ADR-0104 decision 1: the waiting requests and the newest reports from what the earlier node had.
+        let replay = newest_reported(&mut reattach, &pipe.seen);
+        let io = session.pipe_io(id.as_str(), pipe.fresh, pipe.dropped, pipe.info.pid);
+        let adapter = match Adapter::attach_held(io, replay) {
+            Ok(a) => a,
+            Err(e) => {
+                self.unrestore(&id);
+                return Err(SupervisorError::Spawn(e.to_string()));
+            }
+        };
+        // The agent's mesh endpoint was the old node's: made again at the same path, so its configuration keeps working.
+        let run_id = process_run_id(adapter.pid(), adapter.is_held());
+        self.notify_run(&id, &project, run_id);
+        let mesh = self.adapter_mesh(&id, &kind, &project, &worktree);
+        let skip_policy = self.skip_permissions;
+        let Some(e) = self.adapters.get_mut(&id) else {
+            return Err(SupervisorError::NotFound(id));
+        };
+        e.run_id = run_id;
+        e.adapter = Some(adapter);
+        // ADR-0101 (Codex review of PR #1007): the holder runs only adapters without a sandbox (`launch_held_adapter`), whatever this
+        // node's confinement policy says now.
+        e.confinement = Confinement::Unconfined;
+        e.session_id = reattach.session_id;
+        e.capabilities = reattach.capabilities;
+        // P2-16: what it was recorded using is judged as a report is, on the record as kept (the bounded copy may have dropped an id
+        // in use, F2); a refusal stops it at the next tick, and no prompt reaches it meanwhile (`prompt_gate`).
+        e.verdict = skip_in_use_refused(
+            skip_policy,
+            Confinement::Unconfined,
+            &reattach.options,
+            &reattach.config,
+        );
+        e.refusal = Arc::default();
+        e.awaiting = (false, false);
+        // Bounded and judged again as a report is (`perm`): the file is the node's own and the replay the holder's, the words in both are
+        // the adapter's.
+        e.options = bounded_options(reattach.options);
+        e.rich.config = bounded_config(reattach.config);
+        e.rich.commands = bounded_commands(reattach.commands);
+        e.mesh = mesh;
+        e.running = true;
+        if let Some(state) = reattach.state {
+            e.agent.observe(state, StateSource::Reported);
+            e.state_reported = held_state_reported(state);
+        }
+        Ok(())
+    }
+
+    /// ADR-0079 decision 4: takes an agent the holder kept running while the node was away: it is put back as `r.id` with its terminal,
+    /// which first shows what it printed meanwhile (`held.info.buffer`) and then gets a resize nudge, so full-screen agents redraw.
+    /// Nothing is started. On failure nothing is left behind, and the agent stays in the holder.
+    pub fn adopt_held(
+        &mut self,
+        r: Restore,
+        held: Held,
+        session: &std::sync::Arc<HolderSession>,
+        started: Option<SystemTime>,
+        now: Instant,
+    ) -> Result<(), SupervisorError> {
+        let id = r.id.clone();
+        let (kind, project, worktree) = (r.kind.clone(), r.project.to_string(), r.folder.clone());
+        let private_config = r.private_config.clone();
+        let Held { info, terminal } = held;
+        let Some(master) = terminal else {
+            return Err(SupervisorError::Spawn("no terminal".into()));
+        };
+        let size = self.cfg.terminal.size;
+        self.restore(r)?;
+        let made = agora_platform::held_pty(master, info.info.pid, session.control_of(id.as_str()))
+            .and_then(|pty| TerminalHandle::start_with_output(pty, self.cfg.terminal, &info.buffer))
+            // #925: the process started under the earlier node; files it wrote then are still its own.
+            .map(|t| match started {
+                Some(bound) => t.started_after(bound),
+                None => t,
+            })
+            .map(TerminalHandle::into_held);
+        let terminal = match made {
+            Ok(t) => t,
+            Err(e) => {
+                self.unrestore(&id);
+                return Err(SupervisorError::Spawn(e.to_string()));
+            }
+        };
+        let run_id = process_run_id(terminal.pid(), terminal.is_held());
+        self.notify_run(&id, &project, run_id);
+        // The agent's mesh endpoint was the old node's: made again at the same path, so its configuration keeps working. A
+        // restart of its process launches with what a launch gets for that endpoint (`extras_for`), not bare: without them the
+        // restarted agent would leave the mesh. No confined identity: the endpoint admits the process the holder kept.
+        let extras = self.hook.as_ref().map(|hook| {
+            let endpoint = hook(&Launching {
+                id: id.clone(),
+                kind: kind.clone(),
+                project: project.clone(),
+                node: self.cfg.node.as_str().to_string(),
+                worktree: worktree.clone(),
+                identity: None,
+            });
+            let socket = endpoint.as_ref().map(|e| e.socket.clone());
+            self.extras_for(
+                &id,
+                &kind,
+                &project,
+                &worktree,
+                private_config.as_deref(),
+                endpoint,
+                None,
+                false,
+            )
+            .unwrap_or_else(|e| {
+                // Operational log, not UI text: the agent keeps running; a restart of it starts outside the mesh.
+                crate::log_line!(
+                    "mesh: {} keeps no launch configuration after its take-up: {e}",
+                    id.as_str()
+                );
+                Extras {
+                    socket,
+                    ..Extras::default()
+                }
+            })
+        });
+        // Two resizes so the program gets a window change even when the size did not differ.
+        if let Ok(ctl) = terminal.input_handle() {
+            let _ = ctl.resize(size.cols, size.rows.saturating_sub(1).max(1));
+            let _ = ctl.resize(size.cols, size.rows);
+        }
+        if let Some(e) = self.agents.get_mut(&id) {
+            if let Some(extras) = extras {
+                e.extras = extras;
+            }
+            self.kept_shared.insert(id.clone());
+            e.run_id = run_id;
+            e.terminal = Some(terminal);
+            e.pacer = Pacer::default();
+            // ADR-0117: a new process has a new terminal: its input count starts again, and nothing of the old screen waits.
+            e.inputs_seen = 0;
+            e.gate.clear();
+            e.next_check = now;
+            // ADR-0094: a new process; its `AgentStarted` clears the hub's mark, and the lookup starts again.
+            e.inside = None;
+            e.next_look = now;
+        }
+        Ok(())
+    }
+
+    /// ADR-0079 decision 4: an agent taken up from the holder starts at `Unknown`, and an idle program writes nothing for screen detection
+    /// to read afresh (a terminal agent that waits for its next prompt may stay silent for hours). Until a screen rule speaks, it shows the
+    /// state the ledger last knew. The source stays `Screen`, so a real detection (and any reported state) replaces it on the next check,
+    /// and nothing is made up: `Unknown` stays when the ledger knew no state.
+    pub fn seed_reattached_state(&mut self, id: &AgentId, last: Option<AgentState>) {
+        let Some(state) = last.filter(|s| *s != AgentState::Unknown) else {
+            return;
+        };
+        if let Some(e) = self.agents.get_mut(id) {
+            if e.agent.state() == AgentState::Unknown {
+                e.agent.observe(state, StateSource::Screen);
+            }
+        }
+    }
+
+    /// ADR-0079/0093 with ADR-0059: an agent taken up from the holder is the process that was started with these launch options (the
+    /// ledger's record of its `AgentStarted`), so it is shown with them, and acting without asking when it does (#907). It skips when
+    /// the launch said so (`recorded_skips`), when this node's manifest says one of the options does, and when an option is no longer
+    /// in the manifest (it cannot be told, so it is shown as skipping). Their arguments are not known again: a restart after a crash
+    /// runs without them, as a resume does, and then the agent is shown without them (see `restart`).
+    pub fn set_kept_launch(
+        &mut self,
+        id: &AgentId,
+        ids: &[String],
+        recorded_skips: bool,
+        settings: &[(String, String)],
+    ) {
+        let kind = self
+            .agents
+            .get(id)
+            .map(|e| e.agent.kind.clone())
+            .or_else(|| self.adapters.get(id).map(|e| e.agent.kind.clone()));
+        let Some(kind) = kind else {
+            return;
+        };
+        let manifest = self.kinds.get(&kind).map(|k| &k.manifest);
+        let skips = recorded_skips
+            || ids.iter().any(|o| {
+                manifest
+                    .and_then(|m| m.launch_option(o))
+                    .is_none_or(|o| o.skips_permissions)
+            });
+        let launch = LaunchChoice {
+            ids: ids.to_vec(),
+            args: Vec::new(),
+            skips_permissions: skips,
+            settings: settings.to_vec(),
+        };
+        if let Some(e) = self.agents.get_mut(id) {
+            e.launch = launch;
+        } else if let Some(e) = self.adapters.get_mut(id) {
+            e.launch = launch;
+        }
+        if !ids.is_empty() {
+            self.kept_launch.insert(id.clone());
+        }
+    }
+
+    /// #932: what an adapter agent reported of its session, as this node holds it now (bounded and judged, also when it was put back
+    /// from the ledger at a take-up), as the events a report gives. Nothing for an agent that is not hosted by an adapter, and nothing
+    /// for a part it never reported.
+    pub fn session_events(&self, id: &AgentId) -> Vec<SupervisorEvent> {
+        let Some(e) = self.adapters.get(id) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let event = |event| SupervisorEvent::Adapter {
+            agent: id.clone(),
+            event,
+        };
+        if e.options != SessionOptions::default() {
+            out.push(event(AdapterEvent::Options {
+                session_id: e.session_id.clone(),
+                options: e.options.clone(),
+            }));
+        }
+        if !e.rich.config.is_empty() {
+            out.push(event(AdapterEvent::Config {
+                session_id: e.session_id.clone(),
+                options: e.rich.config.clone(),
+            }));
+        }
+        if !e.rich.commands.is_empty() {
+            out.push(event(AdapterEvent::Commands {
+                session_id: e.session_id.clone(),
+                commands: e.rich.commands.clone(),
+            }));
+        }
+        out
+    }
+
+    /// ADR-0060: agent ids start at `next` (the session ledger's), so an id is never given twice across the node's restarts.
+    pub fn reserve_ids(&mut self, next: u64) {
+        self.next_id = self.next_id.max(next);
+    }
+
+    /// ADR-0059: the owner's `skip_permissions` policy (from the node's policy file; the default allows).
+    pub fn set_skip_permissions(&mut self, policy: SkipPermissions) {
+        self.skip_permissions = policy;
+    }
+
+    /// ADR-0092 (#1133): the owner's `agents.registry` policy (from the node's policy file; the default offers them all).
+    pub fn set_registry_policy(&mut self, policy: crate::manifests::RegistryPolicy) {
+        self.registry = policy;
+    }
+
+    /// #1150: where registry kinds that start through a package runner get their empty working folders (the node's `<data>/runner`).
+    pub fn set_runner_root(&mut self, root: PathBuf) {
+        self.runner_root = Some(std::path::absolute(&root).unwrap_or(root));
+    }
+
+    /// #1150 (ADR-0092): the folder the package runner of `kind` is started in, for an ACP registry kind (by origin) that starts
+    /// through one (`npx`, `uvx`: [`crate::manifests::fetches_at_start`]); `None` for every other kind, which starts in its worktree
+    /// as before. A runner reads package-manager configuration from the folder it starts in and the folders above it (a project's
+    /// `.npmrc`, `package.json` and `node_modules`; uv's `uv.toml`, `pyproject.toml` and `.python-version`), which could change what
+    /// the pinned package resolves to; from this folder (inside the node's data folder) it reads only the owner's own user and global
+    /// configuration. The agent still works in its worktree: ACP gives it the session's folder (`cwd`), which an agent must use
+    /// wherever its process was started. Every start gets a new folder ([`crate::runner_folders::new_folder`]); the agent's earlier
+    /// ones are removed on another thread, bounded, outside this lock ([`crate::runner_folders::remove_in_background`]). Only a kind
+    /// run behind the ACP bridge (no `[adapter]` of its own) and an agent with a plain id are started this way; anything else is
+    /// refused.
+    pub(super) fn runner_folder(
+        &self,
+        kind: &str,
+        id: &AgentId,
+    ) -> Result<Option<PathBuf>, SupervisorError> {
+        let Some(k) = self.kinds.get(kind) else {
+            return Ok(None);
+        };
+        if !(self.registry_kinds.contains(kind) && crate::manifests::fetches_at_start(&k.manifest))
+        {
+            return Ok(None);
+        }
+        if k.manifest.adapter.is_some() {
+            return Err(SupervisorError::Spawn(
+                "a package runner of a registry kind runs only behind the ACP bridge".into(),
+            ));
+        }
+        if !crate::transcript::plain_id(id.as_str()) {
+            return Err(SupervisorError::Spawn(
+                "package runner folder: not a plain agent id".into(),
+            ));
+        }
+        let root = self
+            .runner_root
+            .as_ref()
+            .ok_or_else(|| SupervisorError::Spawn("no folder for package runners".into()))?;
+        let dir = crate::runner_folders::new_folder(root, id.as_str())
+            .map_err(|e| SupervisorError::Spawn(format!("package runner folder: {e}")))?;
+        if let Some(name) = dir.file_name() {
+            let earlier = crate::runner_folders::earlier_folders(root, id.as_str(), name);
+            crate::runner_folders::remove_in_background(root.clone(), earlier);
+        }
+        Ok(Some(dir))
+    }
+
+    /// #1133: whether a start of `kind` must be signed by a person's device: a kind from the ACP registry started through a package
+    /// runner. Read where the hub's commands enter the node. A kind not known yet whose name says it is a registry one (`registry-*`, a
+    /// manifest added after the node read its folder) is held to it too: its description is read only after this check (review F6).
+    pub fn start_needs_signature(&self, kind: &str) -> bool {
+        match self.kinds.get(kind) {
+            Some(k) => {
+                self.registry_kinds.contains(kind)
+                    && crate::manifests::fetches_at_start(&k.manifest)
+            }
+            None => kind.starts_with(crate::manifests::REGISTRY_PREFIX),
+        }
+    }
+
+    /// The owner's registry policy for `kind`: why it is switched off, for a kind from the registry only.
+    pub(super) fn registry_refusal(&self, kind: &str) -> Option<&'static str> {
+        if self.registry_kinds.contains(kind) {
+            self.registry.refusal(kind)
+        } else {
+            None
+        }
+    }
+
+    /// #1133: a registry kind the owner's policy switches off is not started, by any path.
+    pub(super) fn refuse_registry(&self, kind: &str) -> Result<(), SupervisorError> {
+        match self.registry_refusal(kind) {
+            Some(rule) => Err(SupervisorError::RegistryRefused(kind.to_string(), rule)),
+            None => Ok(()),
+        }
+    }
+
+    /// ADR-0059: resolves a start's launch options and checks them against the owner's policy, before anything is created.
+    /// `confined_only` needs this agent's confinement to be active (the node confines agents and can here: a start that cannot be
+    /// confined is refused on its own before this).
+    pub(super) fn launch_choice(
+        &self,
+        project: &str,
+        kind: &str,
+        req: &Requested,
+    ) -> Result<LaunchChoice, SupervisorError> {
+        if req.is_empty() {
+            return Ok(LaunchChoice::default());
+        }
+        let k = self
+            .kinds
+            .get(kind)
+            .ok_or_else(|| SupervisorError::UnknownKind(kind.to_string()))?;
+        // ADR-0047 decision 1: this agent's own level, by its project and kind.
+        let sb = self.sandbox.for_agent(project, kind);
+        let confined = sb.level != crate::sandbox::Level::Off && sb.enforceable();
+        crate::launch_options::choose(&k.manifest, req, self.skip_permissions, confined).map_err(
+            |r| match r {
+                Refusal::Invalid { option } => {
+                    SupervisorError::OptionInvalid(kind.to_string(), option)
+                }
+                Refusal::Unconfirmed { option } => {
+                    SupervisorError::OptionUnconfirmed(kind.to_string(), option)
+                }
+                Refusal::Forbidden { option, policy } => {
+                    SupervisorError::OptionForbidden(kind.to_string(), option, policy)
+                }
+                Refusal::SettingUnknown { setting } => {
+                    SupervisorError::SettingUnknown(kind.to_string(), setting)
+                }
+                Refusal::SettingInvalid { setting } => {
+                    SupervisorError::SettingInvalid(kind.to_string(), setting)
+                }
+            },
+        )
+    }
+
+    /// ADR-0066: the settings an agent's `agent_start` asks for, checked against this node's manifest for `kind` (unknown, repeated or
+    /// invalid ones are refused, so nothing is asked about nor started) and returned as `(id, label, value)` in the manifest's order,
+    /// which is the order the approval card shows, the signature covers and the launch applies. Empty in, empty out.
+    pub fn checked_settings(
+        &self,
+        project: &str,
+        kind: &str,
+        settings: &[(String, String)],
+    ) -> Result<Vec<(String, String, String)>, SupervisorError> {
+        if settings.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.launch_choice(
+            project,
+            kind,
+            &Requested {
+                settings: settings.to_vec(),
+                ..Requested::default()
+            },
+        )?;
+        let k = self
+            .kinds
+            .get(kind)
+            .ok_or_else(|| SupervisorError::UnknownKind(kind.to_string()))?;
+        Ok(k.manifest
+            .launch
+            .setting
+            .iter()
+            .filter_map(|st| {
+                settings
+                    .iter()
+                    .find(|(id, _)| *id == st.id)
+                    .map(|(id, value)| (id.clone(), st.label.clone(), value.clone()))
+            })
+            .collect())
+    }
+
+    /// ADR-0059 decision 5: the launch options an agent's `agent_start` asks for, checked against this node's manifest for `kind` and
+    /// the owner's `skip_permissions` policy before anyone is asked (an undeclared, repeated or malformed id is `agent.option_invalid`,
+    /// a policy refusal `agent.option_forbidden`), and returned as `(id, label, skips_permissions)` in the manifest's order: what the
+    /// approval card shows and the signature covers. Which options skip permissions is this manifest's word. The user's signed
+    /// decision naming them is their confirmation. Empty in, empty out.
+    pub fn checked_options(
+        &self,
+        project: &str,
+        kind: &str,
+        ids: &[String],
+    ) -> Result<Vec<(String, String, bool)>, SupervisorError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.launch_choice(
+            project,
+            kind,
+            &Requested {
+                ids: ids.to_vec(),
+                confirmed: ids.to_vec(),
+                ..Requested::default()
+            },
+        )?;
+        let k = self
+            .kinds
+            .get(kind)
+            .ok_or_else(|| SupervisorError::UnknownKind(kind.to_string()))?;
+        Ok(k.manifest
+            .launch
+            .option
+            .iter()
+            .filter(|o| ids.contains(&o.id))
+            .map(|o| (o.id.clone(), o.label.clone(), o.skips_permissions))
+            .collect())
+    }
+
+    /// ADR-0057: `child` was started by `parent` (an agent's `agent_start`). Carried in every view of `child`.
+    pub fn set_parent(&mut self, child: &AgentId, parent: &AgentId) {
+        self.parents.insert(child.clone(), parent.clone());
+    }
+
+    /// ADR-0057: a fresh look at a terminal agent's live screen, run on its bottom lines now (never the paced detection's last result):
+    /// what its rules detect, whether its `[[ready]]` rules match, and whether its input box holds exactly `text` (`[[typed]]` and
+    /// `input_box`). `None` for an agent without a terminal.
+    pub fn screen_check(&self, id: &AgentId, text: &str) -> Option<ScreenCheck> {
+        let e = self.agents.get(id)?;
+        let term = e.terminal.as_ref()?;
+        let kind = self.kinds.get(&e.agent.kind)?;
+        let squash = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+        let needle = squash(text);
+        Some(term.inspect(|t| {
+            ScreenCheck {
+                state: kind.detector.detect(t).map(|d| d.state),
+                ready: kind.ready.detect(t).is_some(),
+                shows: !needle.is_empty()
+                    && kind.typed.detect(t).is_some()
+                    && kind
+                        .manifest
+                        .input_box
+                        .as_deref()
+                        .and_then(|p| Detector::input_box(p, t))
+                        .is_some_and(|in_box| squash(&in_box) == needle),
+            }
+        }))
+    }
+
+    /// ADR-0057: whether a scoped grant ("up to N more without asking") may cover `kind`: only a kind with an agent integration (a
+    /// mesh section, an adapter or a structured mode) whose program (`process.launch`, else `structured.acp.argv`, else
+    /// `adapter.command`) is not a shell, a wrapper or an interpreter, however many screen rules it has: a grant there would mean "run
+    /// any N programs without asking". Unknown kinds are not grantable.
+    pub fn grantable(&self, kind: &str) -> bool {
+        let Some(k) = self.kinds.get(kind) else {
+            return false;
+        };
+        let m = &k.manifest;
+        let integrated = m.mcp.is_some() || m.adapter.is_some() || m.structured.is_some();
+        let program = m
+            .process
+            .launch
+            .first()
+            .or_else(|| {
+                m.structured
+                    .as_ref()
+                    .and_then(|s| s.acp.as_ref())
+                    .and_then(|a| a.argv.first())
+            })
+            .or_else(|| m.adapter.as_ref().and_then(|a| a.command.first()));
+        kind != "shell" && integrated && program.is_some_and(|p| !runs_anything(p))
+    }
+
+    /// ADR-0057: the footer and marker texts the kind's `[[typed]]` rules require on screen. A prompt that contains one could stand in
+    /// for the real footer, so such a prompt is never typed.
+    pub fn typed_markers(&self, kind: &str) -> Vec<String> {
+        let Some(k) = self.kinds.get(kind) else {
+            return Vec::new();
+        };
+        k.manifest
+            .typed
+            .iter()
+            .flat_map(|r| {
+                r.contains.iter().cloned().chain(
+                    r.all
+                        .iter()
+                        .chain(&r.any)
+                        .filter_map(|c| c.contains.clone()),
+                )
+            })
+            .collect()
+    }
+
+    /// The node's confinement (ADR-0047), for checks made before a start: each agent's by its project and kind (decision 1).
+    pub fn sandboxes(&self) -> &crate::sandbox::Sandboxes {
+        &self.sandbox
+    }
+
+    /// ADR-0084: sets the secrets this node holds and the policy's `credentials.<kind>` lines.
+    pub fn set_credentials(&mut self, credentials: crate::credentials::Credentials) {
+        self.credentials = credentials;
+    }
+
+    /// ADR-0084: every kind's `credential_env`, from the manifests registered.
+    pub fn declared_credentials(&self) -> BTreeMap<String, Vec<String>> {
+        self.kinds
+            .iter()
+            .filter_map(|(k, e)| {
+                let names = &e.manifest.accounts.as_ref()?.credential_env;
+                (!names.is_empty()).then(|| (k.clone(), names.clone()))
+            })
+            .collect()
+    }
+
+    /// ADR-0084: what an agent of `kind` gets and loses in its environment.
+    pub(super) fn credential_plan(&self, kind: &str) -> crate::credentials::Plan {
+        self.credentials
+            .plan(kind, &self.declared_credentials(), |n| {
+                std::env::var(n).ok()
+            })
+    }
+
+    /// ADR-0084: the variables an adapter of `kind` is given (an adapter starts from a clean environment, so nothing is scrubbed).
+    pub(super) fn credential_vars(&self, kind: &str) -> Vec<(String, String)> {
+        self.credential_plan(kind)
+            .set
+            .into_iter()
+            .map(|(n, v)| (n, v.expose().to_string()))
+            .collect()
+    }
+
+    /// Installs the hook that gives each launching agent a mesh endpoint.
+    pub(crate) fn set_run_hook(&mut self, hook: RunHook) {
+        self.run_hook = Some(hook);
+    }
+
+    pub(super) fn notify_run(&self, id: &AgentId, project: &str, run: Option<[u8; 16]>) {
+        if let Some(hook) = &self.run_hook {
+            hook(id, project, run);
+        }
+    }
+
+    pub(super) fn publish_run(&self, id: &AgentId) {
+        if let Some(e) = self.agents.get(id).filter(|e| e.terminal.is_some()) {
+            self.notify_run(id, &e.agent.project.to_string(), e.run_id);
+        } else if let Some(e) = self.adapters.get(id).filter(|e| e.running) {
+            self.notify_run(id, &e.agent.project.to_string(), e.run_id);
+        } else {
+            self.notify_run(id, "", None);
+        }
+    }
+
+    /// ADR-0122: where an agent's shared MCP servers come from (only a kind whose manifest says `[mcp] shared_flag` gets them).
+    pub fn set_shared_hook(&mut self, hook: SharedHook) {
+        self.shared_hook = Some(hook);
+    }
+
+    /// ADR-0133 decision 2: where an agent's kept shared servers and skills are, for a restart after a take-up (`KeptSharedHook`).
+    pub fn set_kept_shared_hook(&mut self, hook: KeptSharedHook) {
+        self.kept_shared_hook = Some(hook);
+    }
+
+    /// ADR-0122: what is taken out of an agent's shared items before its process is started again (`RestartSharedHook`).
+    pub fn set_restart_shared_hook(&mut self, hook: RestartSharedHook) {
+        self.restart_shared_hook = Some(hook);
+    }
+
+    /// The arguments (and the files a confined process may read) that give a restarted agent taken up from the holder the shared
+    /// servers' file and skills' folder kept for it, when its kind takes them and they are there; nothing is written or given anew.
+    pub(super) fn kept_shared_extras(
+        &self,
+        id: &AgentId,
+        kind: &str,
+    ) -> (Vec<String>, Vec<PathBuf>) {
+        let (Some(hook), Some(k)) = (&self.kept_shared_hook, self.kinds.get(kind)) else {
+            return (Vec::new(), Vec::new());
+        };
+        let (servers_file, skills_dir) = hook(id);
+        let (mut argv, mut read) = (Vec::new(), Vec::new());
+        if let Some(spec) = k
+            .manifest
+            .mcp
+            .as_ref()
+            .filter(|m| !m.shared_flag.is_empty())
+        {
+            if servers_file.is_file() {
+                if let Ok(args) = agora_adapters::inject::shared_args(spec, &servers_file) {
+                    argv.extend(args);
+                    read.push(servers_file);
+                }
+            }
+        }
+        if let Some(sk) = &k.manifest.skills {
+            let filled = std::fs::read_dir(&skills_dir).is_ok_and(|mut d| d.next().is_some());
+            if filled {
+                if let Ok(args) = agora_adapters::inject::skills_args(sk, &skills_dir) {
+                    argv.extend(args);
+                    read.push(skills_dir);
+                }
+            }
+        }
+        (argv, read)
+    }
+
+    pub fn set_launch_hook(&mut self, hook: LaunchHook) {
+        self.hook = Some(hook);
+    }
+
+    /// The confinement of one agent of `kind`: the node's policy plus what the kind's manifest asks, if the owner trusts that kind.
+    pub(super) fn sandbox_for(
+        &self,
+        project: &str,
+        kind: &str,
+        worktree: &Path,
+        program: &str,
+    ) -> Option<agora_platform::Sandbox> {
+        let needs = self
+            .kinds
+            .get(kind)
+            .and_then(|k| k.manifest.sandbox.as_ref());
+        self.sandbox
+            .for_agent(project, kind)
+            .profile(kind, needs, worktree, program)
+    }
+
+    /// The confinement of one adapter agent of `kind` ([`Self::sandbox_for`]), refused as a terminal agent's is
+    /// ([`Self::refuse_reachable`]): an adapter and the agent below it run with exactly this profile. #933: with the launch's generated
+    /// Git file, which the caller keeps for as long as the adapter it starts runs (dropping it, as a failed start does, removes it).
+    pub(super) fn adapter_sandbox(
+        &self,
+        project: &str,
+        kind: &str,
+        worktree: &Path,
+        program: &str,
+    ) -> Result<
+        (
+            Option<agora_platform::Sandbox>,
+            Option<crate::gitconfig::LaunchFile>,
+        ),
+        SupervisorError,
+    > {
+        let mut profile = self.sandbox_for(project, kind, worktree, program);
+        let mut file = None;
+        if let Some(p) = &mut profile {
+            self.refuse_reachable(project, kind, p)?;
+            p.git_config = self.sandbox.for_agent(project, kind).git_config(p);
+            file = p.git_config.clone().map(crate::gitconfig::LaunchFile::new);
+        }
+        Ok((profile, file))
+    }
+
+    /// ADR-0082, decision 4: where the node requires its control token, the file must lie outside every folder the agent may read or
+    /// write, because Landlock cannot say "except" (`Sandbox::deny` is ignored there). ADR-0084: the same for the folder of stored
+    /// secrets (only once it holds one): a grant that reaches it would hand a confined agent every secret in it. #1114: and, where
+    /// `Sandbox::deny` is ignored, for every path the node keeps closed to agents. Refused, never started. #1150: the paths checked are
+    /// handed to the platform (`Sandbox::closed`, with `link_ok` as `Sandbox::closed_links_ok`, #1146), which checks each grant again
+    /// as it opens it for the kernel.
+    pub(super) fn refuse_reachable(
+        &self,
+        project: &str,
+        kind: &str,
+        profile: &mut agora_platform::Sandbox,
+    ) -> Result<(), SupervisorError> {
+        let sb = self.sandbox.for_agent(project, kind);
+        let mut closed = sb.closed_paths();
+        if sb.token_reachable(profile) {
+            return Err(SupervisorError::SandboxRefused(
+                kind.to_string(),
+                sb.level.name(),
+                "control_token_reachable",
+            ));
+        }
+        if let Some(store) = self.credentials.store() {
+            if !store.list().is_empty() {
+                if sb.path_reachable(store.dir(), profile) {
+                    return Err(SupervisorError::SandboxRefused(
+                        kind.to_string(),
+                        sb.level.name(),
+                        "secrets_reachable",
+                    ));
+                }
+                if agora_platform::PROTECTED_PATHS_BY_REFUSAL {
+                    closed.push(store.dir().to_path_buf());
+                }
+            }
+        }
+        // #1114: the same for every path of the node's own (its data folder with the secrets, the ledger and the transcripts, its
+        // manifests, its socket folder) where only a refusal keeps them closed (Linux). Checked last, so the two above keep their reason.
+        if sb.protected_reachable(profile).is_some() {
+            return Err(SupervisorError::SandboxRefused(
+                kind.to_string(),
+                sb.level.name(),
+                "protected_path_reachable",
+            ));
+        }
+        // #1146: and the folders below them a user's own link may lead into, as the node's check allows.
+        if !closed.is_empty() {
+            profile.closed_links_ok = sb.link_ok.clone();
+        }
+        profile.closed = closed;
+        Ok(())
+    }
+
+    /// With confinement on, a launch in a folder that would make the confinement meaningless is refused before anything starts.
+    pub(crate) fn refuse_protected(
+        &self,
+        project: &str,
+        kind: &str,
+        selected: &Path,
+        worktree_root: &Path,
+    ) -> Result<(), SupervisorError> {
+        if self.sandbox.level_for(project, kind) == crate::sandbox::Level::Off {
+            return Ok(());
+        }
+        let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let worktrees = canon(worktree_root);
+        let node_home = worktrees
+            .parent()
+            .map_or_else(|| worktrees.clone(), Path::to_path_buf);
+        let home = crate::usage_files::home_dir().map(|h| canon(&h));
+        if crate::sandbox::refused_directory(
+            &canon(selected),
+            home.as_deref(),
+            &node_home,
+            &worktrees,
+        ) {
+            return Err(SupervisorError::ProtectedDirectory);
+        }
+        Ok(())
+    }
+
+    /// Sets how agents are confined (ADR-0047); the default is not at all.
+    pub fn set_sandbox(&mut self, sandbox: impl Into<crate::sandbox::Sandboxes>) {
+        self.sandbox = sandbox.into();
+    }
+
+    /// Installs the hook that undoes the launch hook when a start fails after it ran.
+    pub fn set_abort_hook(&mut self, hook: AbortHook) {
+        self.abort_hook = Some(hook);
+    }
+
+    /// Lets go of the launch and abort hooks, for a node that has stopped: they hold the node's mesh, which holds what holds this
+    /// supervisor, so in a process that goes on (a test, an embedding) the mesh, and the agents' endpoints it locks, would never be
+    /// let go otherwise.
+    pub fn clear_hooks(&mut self) {
+        self.hook = None;
+        self.abort_hook = None;
+        self.run_hook = None;
+    }
+
+    /// A start that failed after the worktree and the mesh endpoint were made: give both back, so repeated failures cannot pile up.
+    pub(super) fn abandon(&self, id: &AgentId, worktree: git::StartWorktree) {
+        if let Some(h) = &self.abort_hook {
+            h(id);
+        }
+        self.give_back(worktree);
+    }
+}

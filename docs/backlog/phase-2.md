@@ -155,7 +155,7 @@ cross-review by Codex of all Phase 2 PRs (AGENTS.md).
 - **Done when:** under `forbid` such an agent is stopped or switched to a safe mode with a notice, and a test with the fake ACP agent
   starting in a bypass mode proves it.
 - **Status: done for a refusing policy.** Under `forbid`, and `confined_only` for an agent not launched confined, the node judges what
-  an adapter agent has in use with the rule a switch is judged by (`skip_in_use_refused` in `supervisor.rs`): its current mode or model,
+  an adapter agent has in use with the rule a switch is judged by (`skip_in_use_refused` in `supervisor/mod.rs`): its current mode or model,
   or a config option's value (a boolean by its value: one whose words do not say which value protects counts at either value). Each
   report is judged as sent, before it is bounded, so an id in use that is not in its list is judged on the id alone. After a start, a
   resume or a restart the agent is being judged, and takes no prompt, until the tick read and judged its first reports (no wait under the

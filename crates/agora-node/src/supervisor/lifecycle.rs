@@ -1,0 +1,1099 @@
+//! An agent's life: spawning terminals, held agents, the tick, restart, stop, restore and resume.
+
+use super::*;
+
+impl Supervisor {
+    #[allow(clippy::too_many_arguments)] // each is one part of the launch
+    pub(super) fn spawn_terminal(
+        &self,
+        id: &AgentId,
+        project: &str,
+        kind: &str,
+        argv: &[String],
+        worktree: &std::path::Path,
+        extras: &Extras,
+        folder: Option<&agora_platform::HeldFolder>,
+    ) -> Result<TerminalHandle, SupervisorError> {
+        let mut argv = argv.to_vec();
+        // ADR-0087 item 3: a program `agora agent install` made is found first, then the user's PATH (the node's own, as before).
+        if let Some(first) = argv.first_mut() {
+            *first = crate::doctor::start_program(&agora_adapters::package::agora_home(), first);
+        }
+        argv.extend(extras.options.iter().cloned());
+        argv.extend(extras.argv.iter().cloned());
+        let program = argv.first().cloned();
+        let mut cfg = PtyConfig::new(argv);
+        cfg.cwd = Some(worktree.to_path_buf());
+        cfg.cols = self.cfg.terminal.size.cols;
+        cfg.rows = self.cfg.terminal.size.rows;
+        cfg.limits = self.cfg.limits.process;
+        // ADR-0047 decision 1: this agent's confinement, by its project and kind.
+        let sb = self.sandbox.for_agent(project, kind);
+        cfg.sandbox = program.and_then(|p| self.sandbox_for(project, kind, worktree, &p));
+        cfg.identity = extras.identity.clone();
+        cfg.env_remove = inherited_session_markers(std::env::vars_os().map(|(k, _)| k));
+        // ADR-0118: a report token is this run's only; one the node itself inherited is never handed on.
+        cfg.env_remove
+            .extend([REPORT_SOCKET_ENV, REPORT_TOKEN_ENV].map(String::from));
+        // Memory pressure ends this agent alone, never the node and the others (its own scope where the system offers one). Not for a
+        // confined agent: its confinement would keep the scope's helper from the user manager it needs.
+        if cfg.sandbox.is_none() {
+            let nanos = SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos());
+            cfg.argv = agora_platform::in_own_scope(
+                std::mem::take(&mut cfg.argv),
+                &format!("agora-{}-{nanos}", id.as_str()),
+            );
+        }
+        let scoped = cfg
+            .argv
+            .first()
+            .is_some_and(|p| agora_platform::is_scope_helper(p));
+        if let Some(profile) = &mut cfg.sandbox {
+            profile.read.extend(extras.read.iter().cloned());
+            // Every one is the node's own choice for this launch (its files for the agent, its program), never the agent's: macOS
+            // reopens those below the node's closed folders (`Sandbox::node_reads`).
+            profile.node_reads.extend(extras.read.iter().cloned());
+            own_socket(profile, extras.socket.as_deref());
+            // ADR-0083: what points at a socket the user's session offers is not inherited by a confined agent.
+            cfg.env_remove.extend(sb.scrubbed_env());
+        }
+        // Check the final ordinary grants before writing the file for this launch (ADR-0098). #933: the file lives exactly as long as
+        // the launch: a start that fails below drops (removes) it, a started one hands it to the terminal's handle.
+        let mut launch_file = None;
+        if let Some(profile) = &mut cfg.sandbox {
+            self.refuse_reachable(project, kind, profile)?;
+            profile.git_config = sb.git_config(profile);
+            launch_file = profile
+                .git_config
+                .clone()
+                .map(crate::gitconfig::LaunchFile::new);
+        }
+        if let Some(k) = self.kinds.get(kind) {
+            cfg.env = k
+                .manifest
+                .process
+                .env
+                .iter()
+                .map(|(a, b)| (a.clone(), b.clone()))
+                .collect();
+        }
+        cfg.env.extend(extras.env.iter().cloned());
+        // ADR-0084: this kind's listed secrets are set (last, so nothing else sets them), and the other kinds' credential names
+        // are left out of what the node inherited. Environment only: never an argument, never a file in the worktree.
+        let plan = self.credential_plan(kind);
+        cfg.env_remove.extend(plan.scrub);
+        for (name, value) in plan.set {
+            cfg.env.retain(|(k, _)| k != &name);
+            cfg.env.push((name, value.expose().to_string()));
+        }
+        // ADR-0118 decision 2: a kind with hooks reports its own state over the agent's mesh socket, with a token of this run only.
+        let hooks = self
+            .kinds
+            .get(kind)
+            .is_some_and(|k| k.manifest.hooks.is_some());
+        let report_token = match extras.socket.as_deref() {
+            Some(socket) if hooks && !self.self_report_off => {
+                new_report_token().ok().inspect(|token| {
+                    cfg.env
+                        .retain(|(k, _)| k != REPORT_SOCKET_ENV && k != REPORT_TOKEN_ENV);
+                    cfg.env
+                        .push((REPORT_SOCKET_ENV.into(), socket.display().to_string()));
+                    cfg.env.push((REPORT_TOKEN_ENV.into(), token.clone()));
+                })
+            }
+            _ => None,
+        };
+        if cfg.sandbox.is_some() && agora_platform::PRIVATE_TEMP {
+            let temp = crate::sandbox::agent_temp(worktree).display().to_string();
+            cfg.env.push(("TMPDIR".into(), temp.clone()));
+            cfg.env.push(("TEMP".into(), temp.clone()));
+            cfg.env.push(("TMP".into(), temp));
+        }
+        // ADR-0079: an agent the node does not confine is started through the holder when this node has one, and run here when it
+        // cannot be (no holder built, it cannot start, the link fails): exactly as before.
+        if cfg.sandbox.is_none() {
+            if let Some(started) = self.launch_held(id, &cfg, folder) {
+                return started.map(|t| t.scoped(scoped).with_report_token(report_token));
+            }
+        }
+        let started = match folder {
+            Some(f) => agora_platform::spawn_in(&cfg, f),
+            None => spawn(&cfg),
+        };
+        let pty = started.map_err(|e| {
+            if agora_platform::folder_moved(&e) {
+                return SupervisorError::FolderMoved;
+            }
+            if agora_platform::batch_argument_refused(&e) {
+                return SupervisorError::BatchArgumentRefused;
+            }
+            // A folder the confinement cannot keep closed (a broad write grant, ADR-0050 Amendment B, 4) or whose label cannot be set
+            // (2) is refused before the agent starts: `agent.sandbox_unavailable` with the reason, not an internal error.
+            match agora_platform::sandbox_refusal(&e) {
+                Some(why) => {
+                    SupervisorError::SandboxRefused(kind.to_string(), sb.level.name(), why.token())
+                }
+                None => self.program_missing(kind, SupervisorError::Spawn(e.to_string())),
+            }
+        })?;
+        TerminalHandle::start(pty, self.cfg.terminal)
+            .map(|t| {
+                t.with_launch_file(launch_file)
+                    .scoped(scoped)
+                    .with_report_token(report_token)
+            })
+            .map_err(|e| SupervisorError::Spawn(e.to_string()))
+    }
+
+    /// Starts `cfg` through the holder (ADR-0079). `None` means "not through the holder": the caller runs it itself. The environment is
+    /// complete (the holder passes nothing of its own); a selected folder is checked to be in place right before and right after the
+    /// start (the holder changes into the path, not into the handle the node holds: weaker than the node's own start, see
+    /// `docs/specs/holder-link.md`).
+    pub(super) fn launch_held(
+        &self,
+        id: &AgentId,
+        cfg: &PtyConfig,
+        folder: Option<&agora_platform::HeldFolder>,
+    ) -> Option<Result<TerminalHandle, SupervisorError>> {
+        let hub = self.holder.as_ref()?;
+        // An id the holder would refuse (longer than the link carries, #929) is run by the node, never refused: the node's own ids
+        // always fit, an id from an older ledger may not.
+        if !crate::holder_link::agent_id_fits(id.as_str()) {
+            return None;
+        }
+        let cwd = cfg.cwd.as_ref()?.to_str()?.to_string();
+        // A folder that moved is the node path's to report (`FolderMoved`).
+        if folder.is_some_and(|f| !f.in_place()) {
+            return None;
+        }
+        // The link carries text. A variable that is not UTF-8 cannot travel, and leaving it out would start the agent with a smaller
+        // environment than the node's own start gives it: such an agent is run by the node (`None`).
+        let mut env: Vec<(String, String)> = Vec::new();
+        for (k, v) in std::env::vars_os() {
+            if agora_platform::env_removed(&k, &cfg.env_remove) {
+                continue;
+            }
+            env.push((k.into_string().ok()?, v.into_string().ok()?));
+        }
+        for (k, v) in &cfg.env {
+            env.retain(|(a, _)| a != k);
+            env.push((k.clone(), v.clone()));
+        }
+        let request = crate::holder::StartRequest {
+            agent: id.as_str().to_string(),
+            argv: cfg.argv.clone(),
+            cwd: Some(cwd),
+            env,
+            env_remove: Vec::new(),
+            cols: cfg.cols,
+            rows: cfg.rows,
+            cpu_seconds: cfg.limits.cpu_seconds,
+            memory_bytes: cfg.limits.memory_bytes,
+        };
+        // A second try with a fresh session: the holder may have ended between the check and the start (it ends with its last agent).
+        for _ in 0..2 {
+            let session = hub.session()?;
+            let (pid, master) = match session.start(&request) {
+                Ok(started) => started,
+                // It does not know how to start this (a program that is not there, an id in use) or keeps all the agents it can
+                // (`MAX_HELD_AGENTS`, #983): the node's own start runs it or says why.
+                Err(LinkError::Refused(HolderRefusal::Failed | HolderRefusal::AgentExists, _)) => {
+                    return None
+                }
+                // Refused for another reason: nothing was started.
+                Err(LinkError::Refused(..)) => continue,
+                // The link failed: the holder may have started the agent all the same. Ask before anything else is done: an agent it
+                // has is ended (the node never got its terminal) and only then is another start made, so two copies never run. When
+                // that cannot be settled the start fails rather than run a second copy, unless the holder itself is gone.
+                Err(e) => {
+                    if session.end_agent(id.as_str()).is_ok() || session.ended_after(&e) {
+                        continue;
+                    }
+                    return Some(Err(SupervisorError::Spawn("holder link failed".into())));
+                }
+            };
+            let made = agora_platform::held_pty(master, pid, session.control_of(id.as_str()))
+                .and_then(|pty| TerminalHandle::start(pty, self.cfg.terminal))
+                .map(TerminalHandle::into_held);
+            let terminal = match made {
+                Ok(t) => t,
+                Err(_) => {
+                    // The agent runs in the holder but the node cannot hold its terminal: ended, and the node runs it itself.
+                    let _ = session.stop(id.as_str(), true);
+                    return None;
+                }
+            };
+            if folder.is_some_and(|f| !f.in_place()) {
+                // Dropping the terminal ends the agent (a swapped folder is never the agent's).
+                drop(terminal);
+                return Some(Err(SupervisorError::FolderMoved));
+            }
+            return Some(Ok(terminal));
+        }
+        None
+    }
+
+    /// Drive detection, exits, and restarts. Call regularly (a few times per second is plenty); the
+    /// per-agent pacer decides when a screen is actually inspected. Returns the events since the last call.
+    pub fn tick(&mut self, now: Instant) -> Vec<SupervisorEvent> {
+        let mut events = Vec::new();
+        let ids: Vec<AgentId> = self.agents.keys().cloned().collect();
+        for id in ids {
+            self.tick_agent(&id, now, &mut events);
+        }
+        self.poll_adapters(now, &mut events, false);
+        for event in &events {
+            if let SupervisorEvent::Exited { agent, .. }
+            | SupervisorEvent::Restarting { agent, .. } = event
+            {
+                self.publish_run(agent);
+            }
+        }
+        events
+    }
+
+    /// ADR-0104 O2: the node is stopping cleanly. Every adapter the holder runs is let go (it runs on for the next node), each reader
+    /// is waited for until `until` at most, and what they had read and the node had not taken yet is taken as a tick takes it (states,
+    /// options, config and commands applied; chat, usage and the rest passed on), for the node to record before it ends. Nothing is
+    /// restarted and no queued prompt is sent. A reader still running at `until` is left (a holder that does not answer): lines the
+    /// holder hands it after that are counted as given and lost, as with a kill, and the next node rebuilds only waiting requests and the
+    /// newest options, config and commands from them (ADR-0093, ADR-0104 O1). Adapters the node runs itself are left as they are.
+    pub fn let_go_held(&mut self, until: Instant) -> Vec<SupervisorEvent> {
+        for e in self.adapters.values_mut() {
+            e.restart_at = None;
+            if let Some(a) = e.adapter.as_mut().filter(|a| a.is_held()) {
+                a.let_go();
+            }
+        }
+        for e in self.adapters.values_mut() {
+            if let Some(a) = e.adapter.as_mut().filter(|a| a.is_held()) {
+                a.reader_ended_by(until);
+            }
+        }
+        // A queued prompt whose send was waiting for its answer has just been told it was given (`HostError::Detached`): its result
+        // is taken below with the rest. Each send's thread holds a handle on the results until it has put its own there.
+        while Arc::strong_count(&self.sent) > 1 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let mut events = Vec::new();
+        self.poll_adapters(Instant::now(), &mut events, true);
+        events
+    }
+
+    /// ADR-0104 O2: how many events the reader of `id`'s adapter has handed over (0 for none), so a test can tell a line was read.
+    pub fn adapter_events_read(&self, id: &AgentId) -> usize {
+        self.adapters
+            .get(id)
+            .and_then(|e| e.adapter.as_ref())
+            .map_or(0, Adapter::events_read)
+    }
+
+    /// #1150: how many lines the writer of `id`'s adapter has written to its input (0 for none), so a test can tell a call's line was
+    /// given before the node stops.
+    pub fn adapter_lines_written(&self, id: &AgentId) -> usize {
+        self.adapters
+            .get(id)
+            .and_then(|e| e.adapter.as_ref())
+            .map_or(0, Adapter::lines_written)
+    }
+
+    pub(super) fn tick_agent(
+        &mut self,
+        id: &AgentId,
+        now: Instant,
+        events: &mut Vec<SupervisorEvent>,
+    ) {
+        // Pending restart.
+        let due = self
+            .agents
+            .get(id)
+            .is_some_and(|e| e.restart_at.is_some_and(|t| now >= t));
+        if due {
+            self.restart(id, now, events);
+            return;
+        }
+        let Some(entry) = self.agents.get_mut(id) else {
+            return;
+        };
+        let Some(term) = entry.terminal.as_ref() else {
+            return;
+        };
+
+        let exit = term.exit_status();
+        if let Some(status) = exit {
+            // A start through systemd-run that ends at once and in failure may be systemd-run failing before it ran the agent (the
+            // user manager went away since the node checked): the scopes are checked again, and the restart below runs as before
+            // until the check says yes.
+            let at_once = term.scoped_at().is_some_and(|t| {
+                Instant::now().saturating_duration_since(t) < SCOPED_FAILS_AT_ONCE
+            });
+            if at_once && !status.success() && agora_platform::recheck_own_scopes() {
+                crate::log_line!(
+                    "agent {} ended at once in its own scope; checking the user manager again",
+                    id.as_str()
+                );
+            }
+            events.push(SupervisorEvent::Exited {
+                agent: id.clone(),
+                status,
+            });
+            entry.terminal = None;
+            self.ended_usage.push(id.clone());
+            // A resume that fails within moments, for a kind that can start its session from nothing: there was nothing to resume
+            // (the tool writes no session until it is spoken to), so the next start is a fresh one under the same id.
+            let quick = entry.native_since.take().is_some_and(|t| {
+                now.saturating_duration_since(t)
+                    < Duration::from_secs(agora_adapters::manifest::FRESH_WINDOW_SECS)
+            });
+            entry.fresh_next = quick
+                && !status.success()
+                && self
+                    .kinds
+                    .get(&entry.agent.kind)
+                    .and_then(|k| k.manifest.resume.as_ref())
+                    .is_some_and(|r| !r.fresh_argv.is_empty());
+            if status.success() {
+                set_state(entry, AgentState::Done, Origin::Node, events);
+            } else if entry.restarts < self.cfg.restart.max_restarts {
+                let after = self.cfg.restart.delay(entry.restarts);
+                set_state(entry, AgentState::Unknown, Origin::Node, events);
+                entry.restart_at = Some(now + after);
+                events.push(SupervisorEvent::Restarting {
+                    agent: id.clone(),
+                    attempt: entry.restarts + 1,
+                    after,
+                });
+            } else {
+                entry.gave_up = true;
+                set_state(entry, AgentState::Unknown, Origin::Node, events);
+                events.push(SupervisorEvent::GaveUp {
+                    agent: id.clone(),
+                    exit_code: status.code.or_else(|| status.signal.map(|s| -s)),
+                });
+            }
+            return;
+        }
+
+        // ADR-0094: what a person runs by hand in a plain terminal, from the terminal's foreground process group (never its screen).
+        // Every few seconds while someone watches it, it is not idle or something runs inside; otherwise less often, never not at all,
+        // so an agent started in a terminal nobody looks at is still listed as itself (the macOS check of 0.3.41). A program a manifest
+        // names marks the terminal as running that kind, whose screen rules then read it; when the program ends the mark ends and so does
+        // what its rules said.
+        if entry.agent.kind == crate::manifests::SHELL_KIND && now >= entry.next_look {
+            let lively =
+                entry.visible || entry.agent.state() != AgentState::Idle || entry.inside.is_some();
+            entry.next_look = now
+                + if lively {
+                    FOREGROUND_EVERY
+                } else {
+                    FOREGROUND_IDLE_EVERY
+                };
+            let front = entry
+                .terminal
+                .as_ref()
+                .and_then(|t| t.foreground_program().ok().flatten());
+            let inside = front.as_deref().and_then(|name| {
+                self.kinds
+                    .iter()
+                    .find(|(kind, k)| {
+                        kind.as_str() != crate::manifests::SHELL_KIND
+                            && k.names
+                                .iter()
+                                .any(|n| agora_platform::same_program_name(name, n))
+                    })
+                    .map(|(kind, _)| kind.clone())
+            });
+            if inside != entry.inside {
+                let ended = entry.inside.is_some();
+                events.push(SupervisorEvent::RunsInside {
+                    agent: entry.agent.id.clone(),
+                    kind: inside.clone(),
+                });
+                entry.inside = inside;
+                entry.next_check = now;
+                if ended && !entry.state_reported {
+                    set_state(entry, AgentState::Unknown, Origin::Node, events);
+                }
+            }
+        }
+        if now < entry.next_check {
+            return;
+        }
+        let Some(kind) = self
+            .kinds
+            .get(entry.inside.as_ref().unwrap_or(&entry.agent.kind))
+        else {
+            return;
+        };
+        let Some(term) = entry.terminal.as_ref() else {
+            return;
+        };
+        let detected = term.inspect(|t| kind.detector.detect(t)).map(|d| d.state);
+        // ADR-0117: the person's input since the last check ends a blocked hold; the gate decides when a reading changes the state.
+        let inputs = term.inputs();
+        // ADR-0118: the state is the agent's hook report; the screen corrects it by the rules of `Agent::observe_at`, outside the gate.
+        let hooked = entry.agent.state_source() == StateSource::Hook;
+        if inputs != entry.inputs_seen {
+            entry.inputs_seen = inputs;
+            // When the key was pressed, not when this check saw it: the grace of a release means what it says.
+            entry.gate.input(term.last_input().unwrap_or(now).min(now));
+            entry.agent.input_written();
+        }
+        let current = entry.agent.state();
+        // While the state is the agent's own report, a screen reading changes nothing (`Agent::observe`): the gate is not asked, so
+        // nothing waits and the pacer backs off as before.
+        let applied = match detected {
+            // A check with no opinion is a reading too: it breaks the screen's run of one other state.
+            _ if hooked => Some(detected.unwrap_or(AgentState::Unknown)),
+            _ if entry.state_reported => detected,
+            Some(r) => entry.gate.offer(current, r, now, &kind.timing),
+            None => {
+                entry.gate.no_opinion();
+                None
+            }
+        };
+        let changed = applied.is_some_and(|state| set_state(entry, state, Origin::Screen, events));
+        entry.pacer.record(changed);
+        // While a change waits, the next check is due at the visible floor, visible or not, without the back-off.
+        entry.next_check = now
+            + if entry.gate.waiting() {
+                entry.pacer.visible_min
+            } else {
+                entry.pacer.interval(entry.visible)
+            };
+    }
+
+    pub(super) fn restart(
+        &mut self,
+        id: &AgentId,
+        now: Instant,
+        events: &mut Vec<SupervisorEvent>,
+    ) {
+        let Some(entry) = self.agents.get(id) else {
+            return;
+        };
+        let (kind, worktree, session, mut extras, folder) = (
+            entry.agent.kind.clone(),
+            entry.worktree.clone(),
+            entry.agent.session.clone(),
+            entry.extras.clone(),
+            entry.folder.clone(),
+        );
+        // ADR-0122: the restart is handed the first launch's shared servers' file and skills; what was removed, replaced or no longer
+        // allowed since is taken out of them first (a restart is not a launch: nothing new is added).
+        let project = entry.agent.project.to_string();
+        if let Some(hook) = &self.restart_shared_hook {
+            hook(id, &project, &kind);
+        }
+        // A restart of a process that died is never a resume by the node after its own stop: no "carry on" message here.
+        let fresh_next = entry.fresh_next;
+        let kept_launch = self.kept_launch.contains(id);
+        // Taken up from the holder: the first restart gets the shared items kept for it; later restarts reuse what it got.
+        let kept_shared = self.kept_shared.contains(id);
+        if kept_shared {
+            let (argv, read) = self.kept_shared_extras(id, &kind);
+            extras.argv.extend(argv);
+            extras.read.extend(read);
+        }
+        let (argv, native, fresh, _) =
+            self.argv_for_resume(&kind, session.as_deref(), false, fresh_next);
+        self.notify_run(id, "", None);
+        // F1020: a selected folder is held again, so a restart never follows a link swapped in for it since the agent started.
+        let result = folder
+            .as_deref()
+            .map(|p| held_again(None, p))
+            .transpose()
+            .and_then(|f| {
+                self.launch_in(id, &project, &kind, &argv, &worktree, &extras, f.as_ref())
+            });
+        let Some(entry) = self.agents.get_mut(id) else {
+            return;
+        };
+        entry.restart_at = None;
+        entry.restarts += 1;
+        let from_nothing = std::mem::take(&mut entry.fresh_next);
+        match result {
+            Ok(t) => {
+                entry.run_id = process_run_id(t.pid(), t.is_held());
+                entry.terminal = Some(t);
+                entry.native_since = (native && !from_nothing).then_some(now);
+                entry.pacer = Pacer::default();
+                // ADR-0117: a new process has a new terminal: its input count starts again, and nothing of the old screen waits.
+                entry.inputs_seen = 0;
+                entry.gate.clear();
+                entry.next_check = now;
+                // ADR-0094: a new process; its `AgentStarted` clears the hub's mark, and the lookup starts again.
+                entry.inside = None;
+                entry.next_look = now;
+                entry.agent.process_restarted();
+                entry.state_reported = false;
+                // An agent taken up from the holder knows its launch options but not their arguments (`set_kept_launch`): the
+                // restarted process runs without them, so it is not shown with them any more.
+                if kept_launch {
+                    entry.launch = LaunchChoice::default();
+                    self.kept_launch.remove(id);
+                }
+                if kept_shared {
+                    entry.extras = extras;
+                    self.kept_shared.remove(id);
+                }
+                // A new session when its own could not be continued (ADR-0060): that one is its session now.
+                if !native {
+                    entry.agent.session = fresh;
+                }
+                events.push(SupervisorEvent::Started { agent: id.clone() });
+                events.extend(session_report(&entry.agent));
+                self.publish_run(id);
+            }
+            Err(_) => {
+                // Could not even start: count it as a failed attempt and back off again.
+                if entry.restarts < self.cfg.restart.max_restarts {
+                    let after = self.cfg.restart.delay(entry.restarts);
+                    entry.restart_at = Some(now + after);
+                    events.push(SupervisorEvent::Restarting {
+                        agent: id.clone(),
+                        attempt: entry.restarts + 1,
+                        after,
+                    });
+                } else {
+                    entry.gave_up = true;
+                    events.push(SupervisorEvent::GaveUp {
+                        agent: id.clone(),
+                        exit_code: None,
+                    });
+                }
+            }
+        }
+    }
+
+    /// Native resume when the manifest has a resume command and the agent reported a session id; otherwise
+    /// the plain launch command (layout-only fallback). The bool is true for the native case.
+    ///
+    /// ADR-0060: only an id [`argv_safe`](crate::session_files::argv_safe) allows goes on the command line (whatever reported it, an id
+    /// that could be read as an option never does). Without one, a kind with `[session] id_args` gets a new id the node chooses, as at a
+    /// first launch, so it can be resumed later; that new id is the third value (the agent's session from then on).
+    pub(super) fn argv_for_resume(
+        &self,
+        kind: &str,
+        session: Option<&str>,
+        carry_on: bool,
+        fresh_start: bool,
+    ) -> (Vec<String>, bool, Option<String>, bool) {
+        let Some(k) = self.kinds.get(kind) else {
+            return (Vec::new(), false, None, false);
+        };
+        let safe = session.filter(|s| crate::session_files::argv_safe(s));
+        if let (Some(r), Some(sid)) = (&k.manifest.resume, safe) {
+            // `[resume] fresh_argv`: the session did not exist yet; it is started under the id it was meant to have (still native).
+            if fresh_start && !r.fresh_argv.is_empty() {
+                let argv = r
+                    .fresh_argv
+                    .iter()
+                    .map(|a| a.replace("{session_id}", sid))
+                    .collect();
+                return (argv, true, None, false);
+            }
+            // ADR-0060 Amendment A: the node's own resume of a working agent uses the resume command that carries the kind's "carry on"
+            // sentence (from its manifest, which checked it: one plain line, no placeholder, not an option) as one argument.
+            if let (true, false, Some(text)) = (
+                carry_on,
+                r.continue_argv.is_empty(),
+                r.continue_text.as_deref(),
+            ) {
+                let argv = r
+                    .continue_argv
+                    .iter()
+                    .map(|a| a.replace("{session_id}", sid).replace("{continue}", text))
+                    .collect();
+                return (argv, true, None, true);
+            }
+            let argv = r
+                .argv
+                .iter()
+                .map(|a| a.replace("{session_id}", sid))
+                .collect();
+            return (argv, true, None, false);
+        }
+        let mut argv = k.manifest.process.launch.clone();
+        let id_args = k
+            .manifest
+            .session
+            .as_ref()
+            .map(|s| s.id_args.clone())
+            .unwrap_or_default();
+        if id_args.is_empty() {
+            return (argv, false, None, false);
+        }
+        match new_session_id() {
+            Ok(new) => {
+                argv.extend(id_args.iter().map(|a| a.replace("{session_id}", &new)));
+                (argv, false, Some(new), false)
+            }
+            Err(_) => (argv, false, None, false),
+        }
+    }
+
+    /// Stop an agent for good: kill its process group and cancel any pending restart. The worktree and its
+    /// branch are kept (the work is the user's).
+    pub fn stop(&mut self, id: &AgentId) -> Result<Vec<SupervisorEvent>, SupervisorError> {
+        self.notify_run(id, "", None);
+        if let Some(e) = self.adapters.get_mut(id) {
+            let mut events = Vec::new();
+            e.restart_at = None;
+            let already_ended = !e.running;
+            if e.running {
+                // A stop ends the adapter process too (`shutdown`, then kill), as it ends a terminal agent's process.
+                if let Some(adapter) = e.adapter.take() {
+                    let _ = adapter.stop_session(&e.session_id, "stop", Duration::from_secs(5));
+                    adapter.shutdown(Duration::from_secs(1));
+                }
+                e.running = false;
+            }
+            // #933: once its process is ended and collected, so is this launch's Git file. An adapter whose output ended earlier but
+            // whose process has not been collected keeps it until a later poll sees the process gone.
+            if e.adapter
+                .as_mut()
+                .is_none_or(|a| a.exit_status(Duration::ZERO).is_some())
+            {
+                e.git_config = None;
+            }
+            apply_state(
+                &mut e.agent,
+                &mut e.state_reported,
+                AgentState::Done,
+                Origin::Node,
+                &mut events,
+            );
+            // ADR-0090: the prompts that waited for its turn will never be sent.
+            let dropped = e.forget_turns();
+            if !dropped.is_empty() {
+                events.push(SupervisorEvent::PromptsDropped {
+                    agent: id.clone(),
+                    tags: dropped,
+                });
+            }
+            events.push(SupervisorEvent::Stopped {
+                agent: id.clone(),
+                already_ended,
+            });
+            return Ok(events);
+        }
+        let entry = self
+            .agents
+            .get_mut(id)
+            .ok_or_else(|| SupervisorError::NotFound(id.clone()))?;
+        let mut events = Vec::new();
+        entry.restart_at = None;
+        // No terminal: its process exited and a restart was pending (the exit and the terminal's close were said then).
+        let already_ended = entry.terminal.is_none();
+        // Dropping the handle kills the process and joins the actor.
+        entry.terminal = None;
+        self.ended_usage.push(id.clone());
+        set_state(entry, AgentState::Done, Origin::Node, &mut events);
+        events.push(SupervisorEvent::Stopped {
+            agent: id.clone(),
+            already_ended,
+        });
+        Ok(events)
+    }
+
+    /// ADR-0060: whether an agent of `kind` can continue its own session: its manifest has a `[resume]` argv, or it runs through an
+    /// adapter (an ACP bridge loads the session when the agent offers `loadSession`, and opens a new one otherwise).
+    pub fn resumable(&self, kind: &str) -> bool {
+        self.kinds.get(kind).is_some_and(|k| {
+            k.manifest.resume.is_some() || k.manifest.driver(&bridge_program()).is_some()
+        })
+    }
+
+    /// ADR-0060: whether Resume is offered for an agent the ledger holds as interrupted: the node has the agent's own session id and
+    /// its kind can continue one. What `AgentInterrupted.resumable` says, wherever the node says it (ADR-0107: also `agent.list`).
+    pub fn offers_resume(&self, e: &crate::ledger::Entry) -> bool {
+        !e.session_id.is_empty() && self.resumable(&e.kind)
+    }
+
+    /// ADR-0060: puts an agent the node's session ledger holds as interrupted back as a stopped agent, so [`resume`](Self::resume)
+    /// starts it under the same id, in the same folder and project. Nothing runs yet. `session` is the agent's own session id to
+    /// continue, `None` for a new session.
+    pub fn restore(&mut self, r: Restore) -> Result<(), SupervisorError> {
+        if self.agents.contains_key(&r.id) || self.adapters.contains_key(&r.id) {
+            return Err(SupervisorError::StillRunning(r.id));
+        }
+        let kind = self
+            .kinds
+            .get(&r.kind)
+            .ok_or_else(|| SupervisorError::UnknownKind(r.kind.clone()))?;
+        let worktree = (!r.directory).then(|| WorktreeId::new(r.folder.to_string_lossy()));
+        if let Some(spec) = kind.manifest.driver(&bridge_program()) {
+            let mut agent = Agent::new(
+                r.id.clone(),
+                r.project,
+                self.cfg.node.clone(),
+                worktree,
+                r.kind.clone(),
+                IntegrationLevel::L3Adapter,
+            );
+            agent.session = r.session;
+            let checkout_root =
+                git::discover_checkout(&r.folder).map_or_else(|_| r.folder.clone(), |c| c.root);
+            self.adapters.insert(
+                r.id,
+                AdapterEntry {
+                    agent,
+                    state_reported: false,
+                    run_id: None,
+                    folder: r.directory.then(|| r.folder.clone()),
+                    adapter: None,
+                    session_id: String::new(),
+                    worktree: r.folder,
+                    branch: r.branch,
+                    running: false,
+                    spec,
+                    checkout_root,
+                    restarts: 0,
+                    restart_at: None,
+                    capabilities: Vec::new(),
+                    options: SessionOptions::default(),
+                    rich: AdapterRich::default(),
+                    cuts_logged: false,
+                    mesh: None,
+                    // ADR-0060: a resumed agent gets none of its launch options back (a resumed agent asks before acting again).
+                    launch: LaunchChoice::default(),
+                    git_config: None,
+                    // ADR-0101: no process yet; the launch (or the take-up) that follows records how it runs.
+                    confinement: Confinement::Unknown,
+                    replayed: Vec::new(),
+                    awaiting: (false, false),
+                    verdict: None,
+                    refusal: Arc::default(),
+                    settling: None,
+                },
+            );
+            return Ok(());
+        }
+        if kind.manifest.process.launch.is_empty() {
+            return Err(SupervisorError::UnknownKind(r.kind));
+        }
+        let mut agent = Agent::new(
+            r.id.clone(),
+            r.project,
+            self.cfg.node.clone(),
+            worktree,
+            r.kind,
+            IntegrationLevel::L1Manifest,
+        );
+        agent.session = r.session;
+        self.agents.insert(
+            r.id,
+            Entry {
+                agent,
+                state_reported: false,
+                run_id: None,
+                folder: r.directory.then(|| r.folder.clone()),
+                worktree: r.folder,
+                branch: r.branch,
+                terminal: None,
+                pacer: Pacer::default(),
+                gate: agora_adapters::Gate::default(),
+                inputs_seen: 0,
+                report_run: ReportRun::default(),
+                next_check: Instant::now(),
+                inside: None,
+                next_look: Instant::now(),
+                visible: true,
+                restarts: 0,
+                restart_at: None,
+                gave_up: false,
+                extras: Extras::default(),
+                private_config: r.private_config,
+                carry_on: r.carry_on,
+                carried_on: false,
+                native_since: None,
+                fresh_next: false,
+                // ADR-0060: no launch option comes back with a resume.
+                launch: LaunchChoice::default(),
+            },
+        );
+        Ok(())
+    }
+
+    /// ADR-0060 Amendment A: whether the agent's last resume carried the kind's "carry on" message.
+    pub fn carried_on(&self, id: &AgentId) -> bool {
+        self.agents.get(id).is_some_and(|e| e.carried_on)
+    }
+
+    /// ADR-0060: takes back a [`restore`](Self::restore) whose resume failed, so the agent stays only in the ledger.
+    pub fn unrestore(&mut self, id: &AgentId) {
+        if self.agents.get(id).is_some_and(|e| e.terminal.is_none()) {
+            self.agents.remove(id);
+        }
+        if self.adapters.get(id).is_some_and(|e| !e.running) {
+            self.adapters.remove(id);
+        }
+        self.parents.remove(id);
+        self.kept_shared.remove(id);
+    }
+
+    /// RM-19 (#903): a start that failed without a stable reason of its own (its process could not be started, or an adapter or the
+    /// ACP bridge ended before it answered) for a kind whose program this machine cannot find is said as that
+    /// (`agent.program_missing`), by the same check that marks the kind "not installed" ([`Self::kinds`]), instead of as an internal
+    /// error. The cause still goes to the node's log.
+    pub(super) fn program_missing(&self, kind: &str, e: SupervisorError) -> SupervisorError {
+        let SupervisorError::Spawn(text) = &e else {
+            return e;
+        };
+        let Some(program) = self
+            .kinds
+            .get(kind)
+            .and_then(|k| crate::manifests::program(&k.manifest))
+        else {
+            return e;
+        };
+        if crate::doctor::locate_in(&agora_adapters::package::agora_home(), program).is_some() {
+            return e;
+        }
+        crate::log_line!("agent start failed: {text:?}");
+        SupervisorError::ProgramMissing(kind.to_string(), program.to_string())
+    }
+
+    /// Start a stopped (or given-up) agent again in its worktree.
+    pub fn resume(
+        &mut self,
+        id: &AgentId,
+        now: Instant,
+    ) -> Result<Vec<SupervisorEvent>, SupervisorError> {
+        self.resume_in(id, now, None)
+    }
+
+    /// [`Self::resume`]; `checked` is the agent's selected folder, held by the caller from before it checked that folder (F1021). A
+    /// selected folder is held here when not given. A terminal agent starts in that folder, never in whatever the path names by then.
+    pub fn resume_in(
+        &mut self,
+        id: &AgentId,
+        now: Instant,
+        checked: Option<agora_platform::HeldFolder>,
+    ) -> Result<Vec<SupervisorEvent>, SupervisorError> {
+        // ADR-0064: never into a workspace a clean-up is removing.
+        if let Some(folder) = self
+            .adapters
+            .get(id)
+            .map(|a| a.worktree.clone())
+            .or_else(|| self.agents.get(id).map(|e| e.worktree.clone()))
+        {
+            self.refuse_removing(&folder)?;
+        }
+        if let Some(entry) = self.adapters.get(id) {
+            if entry.running || entry.restart_at.is_some() {
+                return Err(SupervisorError::StillRunning(id.clone()));
+            }
+            self.check_limits()?;
+            self.refuse_registry(&entry.agent.kind)?;
+            // An adapter is a plain process: it needs the platform to confine a command (#897).
+            let sb = self
+                .sandbox
+                .for_agent(&entry.agent.project.to_string(), &entry.agent.kind);
+            if !sb.enforceable_for_commands() {
+                return Err(SupervisorError::SandboxUnavailable(
+                    entry.agent.kind.clone(),
+                    sb.level.name(),
+                ));
+            }
+            if let Some(p) = entry.spec.command.first().and_then(|p| {
+                agora_adapters::package::revoked_publisher_of(
+                    &agora_adapters::package::agora_home(),
+                    p,
+                )
+            }) {
+                return Err(SupervisorError::PublisherRevoked(
+                    entry.agent.kind.clone(),
+                    p,
+                ));
+            }
+            // F1021 for adapters (Codex review): a selected folder is held before anything is started for it (the mesh endpoint
+            // included) and must be where it was held right before the adapter starts and after (`launch_adapter`).
+            let folder = entry
+                .folder
+                .as_deref()
+                .map(|p| held_again(checked, p))
+                .transpose()?;
+            // #933: the launch's Git file goes with a resume that fails (dropped below), and stays with the adapter it starts.
+            let (profile, git_config) = match entry.spec.command.first() {
+                Some(p) => self.adapter_sandbox(
+                    &entry.agent.project.to_string(),
+                    &entry.agent.kind,
+                    &entry.worktree,
+                    p,
+                )?,
+                None => (None, None),
+            };
+            let runner = self.runner_folder(&entry.agent.kind, id)?;
+            let native = entry.agent.session.is_some();
+            // A stopped (or given-up) agent left the mesh; resuming joins again with a fresh endpoint, given back if the start fails.
+            let mesh = self.adapter_mesh(
+                id,
+                &entry.agent.kind,
+                &entry.agent.project.to_string(),
+                &entry.worktree,
+            );
+            let launched = launch_adapter(
+                id,
+                self.holder.as_ref(),
+                &entry.spec,
+                &entry.checkout_root,
+                &entry.worktree,
+                entry.agent.session.as_deref(),
+                profile,
+                mesh.as_ref(),
+                self.credential_vars(&entry.agent.kind),
+                folder.as_ref(),
+                git_config,
+                runner.as_deref(),
+                sb.enforceable(),
+            )
+            .map_err(|e| self.program_missing(&entry.agent.kind, e));
+            let (adapter, session_id, capabilities, git_config, confinement, replayed) =
+                match launched {
+                    Ok(l) => l,
+                    Err(e) => {
+                        if let Some(hook) = &self.abort_hook {
+                            hook(id);
+                        }
+                        return Err(e);
+                    }
+                };
+            // P2-16 (security review of #1244, F1): judged by its first reports before it takes a prompt (by the tick; the caller
+            // waits for that off the lock). What the last run reported does not stand for this one.
+            let awaiting = first_awaited(&capabilities, self.skip_permissions, confinement);
+            let entry = self
+                .adapters
+                .get_mut(id)
+                .ok_or_else(|| SupervisorError::NotFound(id.clone()))?;
+            entry.run_id = process_run_id(adapter.pid(), adapter.is_held());
+            entry.adapter = Some(adapter);
+            entry.replayed = replayed;
+            entry.options = SessionOptions::default();
+            entry.rich.config.clear();
+            entry.awaiting = awaiting;
+            entry.verdict = None;
+            entry.refusal = Arc::default();
+            entry.confinement = confinement;
+            entry.git_config = git_config;
+            entry.session_id = session_id;
+            entry.capabilities = capabilities;
+            entry.mesh = mesh;
+            entry.running = true;
+            entry.restart_at = None;
+            entry.restarts = 0;
+            // A resume is a new run: nothing approved for the last one carries over (ADR-0090 Amendment A).
+            entry.rich.epoch += 1;
+            entry.agent.process_restarted();
+            entry.state_reported = false;
+            let mut events = vec![SupervisorEvent::Resumed {
+                agent: id.clone(),
+                native,
+            }];
+            events.extend(session_report(&entry.agent));
+            self.publish_run(id);
+            return Ok(events);
+        }
+        let entry = self
+            .agents
+            .get(id)
+            .ok_or_else(|| SupervisorError::NotFound(id.clone()))?;
+        if entry.terminal.is_some() || entry.restart_at.is_some() {
+            return Err(SupervisorError::StillRunning(id.clone()));
+        }
+        self.check_limits()?;
+        self.refuse_registry(&entry.agent.kind)?;
+        let (kind, worktree, session, project) = (
+            entry.agent.kind.clone(),
+            entry.worktree.clone(),
+            entry.agent.session.clone(),
+            entry.agent.project.to_string(),
+        );
+        // F1021: held before anything is started for it (the mesh endpoint included).
+        let folder = entry
+            .folder
+            .as_deref()
+            .map(|p| held_again(checked, p))
+            .transpose()?;
+        let carry = self.agents.get(id).is_some_and(|e| e.carry_on);
+        let (argv, native, fresh, carried) =
+            self.argv_for_resume(&kind, session.as_deref(), carry, false);
+        // A stopped agent left the mesh and its endpoint closed; resuming joins again with a fresh one.
+        let config = self.agents.get(id).and_then(|e| e.private_config.clone());
+        // ADR-0059: a resumed agent keeps the options it was started with.
+        let options = self
+            .agents
+            .get(id)
+            .map(|e| e.extras.options.clone())
+            .unwrap_or_default();
+        // A resume that fails after the hook ran gives the endpoint back, as a failed start does.
+        let launched = self
+            .inject(id, &kind, &project, &worktree, config.as_deref())
+            .map(|extras| Extras { options, ..extras })
+            .and_then(|extras| {
+                let t = self.launch_in(
+                    id,
+                    &project,
+                    &kind,
+                    &argv,
+                    &worktree,
+                    &extras,
+                    folder.as_ref(),
+                )?;
+                Ok((t, extras))
+            });
+        let (terminal, extras) = match launched {
+            Ok(t) => t,
+            Err(e) => {
+                if let Some(hook) = &self.abort_hook {
+                    hook(id);
+                }
+                return Err(e);
+            }
+        };
+        let Some(entry) = self.agents.get_mut(id) else {
+            return Err(SupervisorError::NotFound(id.clone()));
+        };
+        entry.extras = extras;
+        // A resume gives it its shared items anew (`inject`); nothing kept from a take-up is added after it.
+        self.kept_shared.remove(id);
+        entry.run_id = process_run_id(terminal.pid(), terminal.is_held());
+        entry.terminal = Some(terminal);
+        entry.pacer = Pacer::default();
+        // ADR-0117: a new process has a new terminal: its input count starts again, and nothing of the old screen waits.
+        entry.inputs_seen = 0;
+        entry.gate.clear();
+        entry.next_check = now;
+        // ADR-0094: a new process; its `AgentStarted` clears the hub's mark, and the lookup starts again.
+        entry.inside = None;
+        entry.next_look = now;
+        entry.restarts = 0;
+        entry.gave_up = false;
+        // Used once: a later restart of its process (a crash) never carries the message again.
+        entry.carry_on = false;
+        entry.carried_on = carried;
+        entry.native_since = native.then_some(now);
+        if !native {
+            entry.agent.session = fresh;
+        }
+        let mut events = vec![SupervisorEvent::Resumed {
+            agent: id.clone(),
+            native,
+        }];
+        // A resumed agent starts from an unknown screen; clear the "done" left by the stop.
+        let was_reported = std::mem::take(&mut entry.state_reported);
+        if entry.agent.process_restarted() || was_reported {
+            events.push(SupervisorEvent::StateChanged {
+                agent: id.clone(),
+                state: AgentState::Unknown,
+                reported: false,
+            });
+        }
+        events.extend(session_report(&entry.agent));
+        self.publish_run(id);
+        Ok(events)
+    }
+}

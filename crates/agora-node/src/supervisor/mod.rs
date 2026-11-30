@@ -1,0 +1,1541 @@
+//! Agent supervision: start, stop, resume, and restart agents on this node.
+//!
+//! The supervisor owns the runtime of every agent (worktree, terminal actor, detector, restart state) and
+//! produces plain [`SupervisorEvent`]s. It never talks to a hub and never waits for one: agents keep running
+//! when the hub is unreachable and the caller buffers the events (AGENTS.md, nodes are autonomous). Time is
+//! passed in, so restart and detection timing is testable without sleeping.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+
+use crate::approvals::{SkipAsk, SkipKind};
+use agora_adapters::host::{
+    Adapter, AdapterCommand, AdapterConfig, AdapterEvent, Caller, ConfigOption, HostError,
+    McpServer, OptionKind, ReportedCut, SessionOption, SessionOptions, CHAT_CUTS,
+};
+use agora_adapters::perm::{self, Category};
+use agora_adapters::{Detector, Manifest, Pacer};
+use agora_core::{Agent, AgentId, AgentState, IntegrationLevel, NodeId, StateSource, WorktreeId};
+use agora_platform::{spawn, ExitStatus, ProcessLimits, PtyConfig};
+use agora_protocol::{Error, ErrorCode};
+use agora_vt::Size;
+
+use crate::git::{self, GitError};
+use crate::holder::{HolderHub, HolderSession};
+use crate::holder_link::{Held, HeldPipe, LinkError, Refusal as HolderRefusal};
+use crate::launch_options::{LaunchChoice, Refusal, Requested, SkipPermissions};
+use crate::terminal::{TerminalHandle, TerminalOptions};
+
+mod adapter;
+mod config;
+mod helpers;
+mod launch;
+mod lifecycle;
+mod report;
+mod start;
+
+pub(crate) use helpers::log_call_failure;
+use helpers::*;
+pub use helpers::{
+    await_first_reports, FirstReport, HookReport, FIRST_REPORT_WAIT, REPORT_RATE,
+    REPORT_SOCKET_ENV, REPORT_TOKEN_ENV,
+};
+use launch::*;
+
+/// Restart policy for agents that die on their own (crash, non-zero exit, signal). A user stop is never
+/// restarted, and a clean exit (code 0) is a finished agent, not a crash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RestartPolicy {
+    pub max_restarts: u32,
+    pub base_delay: Duration,
+    pub max_delay: Duration,
+}
+
+impl Default for RestartPolicy {
+    fn default() -> Self {
+        Self {
+            max_restarts: 5,
+            base_delay: Duration::from_secs(1),
+            max_delay: Duration::from_secs(60),
+        }
+    }
+}
+
+impl RestartPolicy {
+    /// Delay before restart number `attempt` (0-based): exponential from `base_delay`, capped.
+    pub fn delay(&self, attempt: u32) -> Duration {
+        self.base_delay
+            .saturating_mul(1u32.checked_shl(attempt.min(30)).unwrap_or(u32::MAX))
+            .min(self.max_delay)
+    }
+}
+
+/// Limits a node enforces on itself (docs/design/resource-limits.md). `None` means no limit.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NodeLimits {
+    /// Agents running (or waiting for a restart) at once.
+    pub max_agents: Option<usize>,
+    /// Open terminals. Every agent has one terminal; shell terminals will count here too.
+    pub max_terminals: Option<usize>,
+    /// OS limits applied to every agent process.
+    pub process: ProcessLimits,
+}
+
+#[derive(Debug, Clone)]
+pub struct SupervisorConfig {
+    pub node: NodeId,
+    pub restart: RestartPolicy,
+    pub terminal: TerminalOptions,
+    pub limits: NodeLimits,
+}
+
+/// What the supervisor tells the node about an agent that is about to launch, so the node can give it a mesh
+/// endpoint first.
+#[derive(Debug, Clone)]
+pub struct Launching {
+    pub id: AgentId,
+    pub kind: String,
+    pub project: String,
+    pub node: String,
+    pub worktree: PathBuf,
+    /// The confined agent's own identity (ADR-0050 Amendment B on Windows), made before its endpoint: the endpoint must admit exactly
+    /// this agent. `None` where agents are not confined that way.
+    pub identity: Option<String>,
+}
+
+/// Called before an agent's process starts. Returns the endpoint to inject into its MCP configuration, or `None`
+/// to start it without one (the mesh is an addition; an agent never fails to start because of it).
+pub type LaunchHook = Box<dyn Fn(&Launching) -> Option<agora_adapters::inject::Endpoint> + Send>;
+
+/// ADR-0122: what of the owner's shared items an agent gets at its launch, and where the node writes them (outside its worktree).
+#[derive(Default)]
+pub struct SharedGiven {
+    /// Step 3b: the MCP servers, and their file (readable by this user only).
+    pub servers_file: PathBuf,
+    pub servers: Vec<agora_adapters::inject::SharedServer>,
+    /// Step 5: the skills already written to their folder (empty when none was).
+    pub skills_dir: PathBuf,
+    pub skills: Vec<(String, agora_protocol::v1::SkillDef)>,
+}
+
+/// ADR-0133 decision 2: where the node keeps an agent's shared servers' file and shared skills' folder `(servers file, skills folder)`,
+/// for an agent taken up from the holder, whose launch ids came back with it (`SharedItems::recover`) and are not given anew.
+pub type KeptSharedHook = Box<dyn Fn(&AgentId) -> (PathBuf, PathBuf) + Send>;
+
+/// ADR-0122: before a terminal agent's process is started again with its first launch's arguments `(agent, project, kind)`: what it
+/// was given and may no longer have is taken out of its shared servers' file and skills.
+pub type RestartSharedHook = Box<dyn Fn(&AgentId, &str, &str) + Send>;
+
+/// ADR-0122: the shared items an agent gets at its launch `(agent, project, kind, takes servers, how it takes skills)`.
+pub type SharedHook = Box<
+    dyn Fn(
+            &AgentId,
+            &str,
+            &str,
+            bool,
+            Option<agora_adapters::manifest::SkillsLayout>,
+        ) -> Option<SharedGiven>
+        + Send,
+>;
+
+/// Undoes the launch hook for an agent whose start then failed (its mesh endpoint would otherwise stay registered).
+pub type AbortHook = Box<dyn Fn(&AgentId) + Send>;
+
+type RunHook = Box<dyn Fn(&AgentId, &str, Option<[u8; 16]>) + Send>;
+
+/// What injection adds to every (re)launch of one agent.
+#[derive(Debug, Clone, Default)]
+struct Extras {
+    read: Vec<PathBuf>,
+    argv: Vec<String>,
+    env: Vec<(String, String)>,
+    /// The agent's identity under confinement, kept for every relaunch so the process and its mesh endpoint stay matched.
+    identity: Option<String>,
+    /// The agent's own mesh socket: the only unix socket outside its private temp folder it may reach when offline.
+    socket: Option<PathBuf>,
+    /// ADR-0059: the arguments of the launch options chosen at start, put right after the launch (or resume) command at every
+    /// (re)launch, before the injected ones.
+    options: Vec<String>,
+}
+
+/// What to start.
+#[derive(Debug, Clone)]
+pub struct StartRequest {
+    /// Manifest kind, e.g. `claude-code`.
+    pub kind: String,
+    /// A git checkout of the project.
+    pub checkout: PathBuf,
+    /// Directory under which the agent's own worktree is created.
+    pub worktree_root: PathBuf,
+    /// Short name used for the worktree directory and the `agent/<name>` branch.
+    pub name: String,
+    pub base: Option<String>,
+}
+
+/// ADR-0060: an interrupted agent as the node's session ledger holds it, for [`Supervisor::restore`].
+#[derive(Debug, Clone)]
+pub struct Restore {
+    pub id: AgentId,
+    pub kind: String,
+    pub project: agora_core::ProjectId,
+    pub folder: PathBuf,
+    /// A selected folder (ADR-0052) rather than a worktree the node made for it.
+    pub directory: bool,
+    pub branch: String,
+    /// The agent's own session to continue; `None` starts a new one.
+    pub session: Option<String>,
+    /// ADR-0060 Amendment A: this resume is the node's own, of an agent that was working: it carries the kind's one "carry on" message
+    /// when the kind's manifest has one (`[resume] continue_argv`).
+    pub carry_on: bool,
+    /// Where its injected configuration goes when it may not be written into the folder (a directory agent in the user's own folder).
+    pub private_config: Option<PathBuf>,
+}
+
+/// Something that happened to an agent. Plain data, ready to become protocol events.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SupervisorEvent {
+    Started {
+        agent: AgentId,
+    },
+    /// Review of #1103 (B1): the chat items a resumed session replayed before it answered its start (ACP `session/load`), in order.
+    /// The node keeps them only for an agent whose transcript is empty (it holds the conversation already otherwise).
+    ReplayedChat {
+        agent: AgentId,
+        /// Each item with the places its adapter reported it cut it (ADR-0111; empty from an adapter without `chat.cuts`).
+        items: Vec<(
+            agora_adapters::host::ChatItem,
+            Vec<agora_adapters::host::ReportedCut>,
+        )>,
+    },
+    /// Native session retained across a resumed/restarted process; copied only on a lifecycle transition.
+    SessionReported {
+        agent: AgentId,
+        session: String,
+    },
+    StateChanged {
+        agent: AgentId,
+        state: AgentState,
+        /// True when the agent itself said this state ([`Supervisor::report_state`], its ACP bridge, its adapter); false when it was
+        /// read from the screen or is the node's own fact about the process (a start, a stop, an end, a crash). `AgentStateChanged.reported`.
+        reported: bool,
+    },
+    Exited {
+        agent: AgentId,
+        status: ExitStatus,
+    },
+    Restarting {
+        agent: AgentId,
+        attempt: u32,
+        after: Duration,
+    },
+    /// The node stopped restarting the agent. `exit_code` (#902): how its last process ended, as reported (`AgentExited`), when the
+    /// node knows it; `None` when it does not (its status could not be read, or the last restart did not start).
+    GaveUp {
+        agent: AgentId,
+        exit_code: Option<i32>,
+    },
+    Stopped {
+        agent: AgentId,
+        /// Its process had ended already (it exited and a restart was pending): the exit was said then, so nothing ends now.
+        already_ended: bool,
+    },
+    /// ADR-0094: what a person runs by hand in a plain terminal changed: the kind of the program in its foreground now, or `None`
+    /// when no program a manifest names is (it ended). Only the node's process lookup says it.
+    RunsInside {
+        agent: AgentId,
+        kind: Option<String>,
+    },
+    /// P2-16 (ADR-0090): the node stopped an adapter agent because the mode or a config option it reported in use makes it act without
+    /// asking and the node's `skip_permissions` policy refuses that ([`skip_in_use_refused`]). `policy` is the refusing policy
+    /// (`forbid`, `confined_only`), `setting` what skipped (`mode`, `model` or `config`). A [`Self::Stopped`] follows.
+    SkipRefused {
+        agent: AgentId,
+        policy: &'static str,
+        setting: &'static str,
+    },
+    /// `native` is true when the agent's own session was resumed, false for the layout-only fallback
+    /// (a fresh process in the same worktree).
+    Resumed {
+        agent: AgentId,
+        native: bool,
+    },
+    /// Something an L3 adapter reported that is not a state change: chat items, an approval request, usage, a
+    /// log line. The node turns these into events and the approvals queue.
+    Adapter {
+        agent: AgentId,
+        event: AdapterEvent,
+    },
+    /// An adapter process died. Its agent is `unknown` until it is started again.
+    AdapterCrashed {
+        agent: AgentId,
+    },
+    /// ADR-0090, #908: a prompt that waited behind a turn became the turn and is being sent now, before anything the agent says in
+    /// answer can arrive. `tag` is what the caller gave when it queued it (the id of its chat entry); [`Self::PromptDequeued`]
+    /// follows with the outcome.
+    PromptSending {
+        agent: AgentId,
+        tag: u64,
+    },
+    /// ADR-0090: a prompt that waited behind a turn was sent (`sent`), or could not be (the adapter refused it). `tag` is what the
+    /// caller gave when it queued it (the id of its chat entry).
+    PromptDequeued {
+        agent: AgentId,
+        tag: u64,
+        sent: bool,
+    },
+    /// ADR-0110 decision 6: a prompt that waited behind a turn was sent and its adapter did not answer within the wait
+    /// (`adapter.no_answer`): it may hold the prompt, so the prompt stays in the conversation, marked as not confirmed. Counts as
+    /// not sent for the turn (as [`Self::PromptDequeued`] with `sent` false does). `kind` and `waited_ms` as in the error.
+    PromptUnconfirmed {
+        agent: AgentId,
+        tag: u64,
+        kind: String,
+        waited_ms: u64,
+    },
+    /// ADR-0090: queued prompts that will never be sent, because their adapter ended (the user dropped them through
+    /// `AgentCancelTurn` is answered to the caller instead).
+    PromptsDropped {
+        agent: AgentId,
+        tags: Vec<u64>,
+    },
+    /// ADR-0093: the holder kept only the newest 1 MiB of what an adapter wrote while no node read it; `bytes` were dropped.
+    OutputDropped {
+        agent: AgentId,
+        bytes: u64,
+    },
+}
+
+/// ADR-0093: what a node needs to take up an adapter agent the holder kept, beyond what [`Restore`] says: what the adapter told the
+/// node when it started (the node cannot ask again), and the agent's last state.
+#[derive(Debug, Clone, Default)]
+pub struct Reattach {
+    /// The adapter's own session id (`session/start`'s answer).
+    pub session_id: String,
+    /// The capabilities it declared in `initialize`.
+    pub capabilities: Vec<String>,
+    /// The state the ledger last saw it in.
+    pub state: Option<AgentState>,
+    /// #932: what it last reported of its session (modes and models, config options, commands), as the last node recorded it. The
+    /// adapter is not initialised again and does not report them again by itself, so they are the agent's until it reports new ones:
+    /// a mode or option in use that makes it act without asking keeps it shown so, and checked so (`skips_permissions_now`). A newer
+    /// report among the lines the last node had already read replaces its kind on take-up (ADR-0104, `adopt_held_pipe`).
+    pub options: SessionOptions,
+    pub config: Vec<ConfigOption>,
+    pub commands: Vec<AdapterCommand>,
+}
+
+/// ADR-0090: the most prompts that wait behind a turn, per agent (`agent.queue_full`).
+pub const MAX_PROMPT_QUEUE: usize = 8;
+
+/// ADR-0090: the longest prompt that is queued behind a turn (a longer one is refused with `protocol.invalid_message`, field `text`).
+/// A prompt sent at once is not bounded here, as before.
+pub const MAX_QUEUED_PROMPT_BYTES: usize = 64 * 1024;
+
+/// How long after a cancelled turn the node waits for the adapter to say it ended before it reads the turn as over (an adapter that
+/// ignores `session/cancel` must not hold the agent, and what waits behind its turn, for good).
+pub const CANCEL_GRACE: Duration = Duration::from_secs(5);
+
+/// ADR-0110 decision 6 (security review of PR #1190, N1): the most threads that follow an approval answer's adapter call after the
+/// node's wait ran out, node-wide; past it a timed-out answer is handled as before decision 6.
+pub const LATE_WATCHERS_MAX: usize = 32;
+static LATE_WATCHERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// How long [`AdapterCall::run`] waits for an adapter's answer. A prompt or an approval answer that runs it out is answered
+/// `adapter.no_answer` with this wait (ADR-0110).
+const ADAPTER_CALL_WAIT: Duration = Duration::from_secs(10);
+
+/// A request to an adapter that is made AFTER the supervisor's lock is let go: [`AdapterCall::run`] waits for the adapter's answer
+/// (up to ten seconds), so an adapter that does not answer stalls only its own caller, never the node's tick or another agent's
+/// command. Taken under the lock (which checks everything that can be checked without the adapter), run without it.
+pub struct AdapterCall {
+    caller: Caller,
+    /// ADR-0110: the agent's kind, named in `adapter.no_answer`.
+    kind: String,
+    session: String,
+    op: CallOp,
+    generation: u64,
+    /// ADR-0101 (Codex review of PR #1007): the run of the adapter process this call was made to (`AdapterRich::epoch`).
+    epoch: u64,
+    /// P2-16: set when the node stops that run for what it has in use; a prompt cut off by that stop is answered with it.
+    refusal: Arc<std::sync::OnceLock<SkipVerdict>>,
+}
+
+/// What preparing a switch of a running agent's mode or config option came to (ADR-0090 Amendment A).
+pub enum Prepared {
+    /// Nothing to ask: make this call after the lock is let go.
+    Call(AdapterCall),
+    /// The choice makes the agent act without asking and the policy allows it: it is NOT applied; the owner's signed decision is.
+    Ask(SkipAsk),
+}
+
+enum CallOp {
+    Prompt {
+        text: String,
+        from_mesh: bool,
+    },
+    Cancel,
+    SetConfig {
+        id: String,
+        value: String,
+    },
+    SetOption {
+        kind: OptionKind,
+        value: String,
+    },
+    /// ADR-0101: `scope` only for an adapter that declared `approval_scopes` (`None`: left out, as before).
+    Resolve {
+        approval: String,
+        approved: bool,
+        scope: Option<agora_protocol::v1::ApprovalScope>,
+    },
+}
+
+impl AdapterCall {
+    /// The turn (or restart) this call was made in: what the caller reports back about it names this, so a late report is ignored.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// The run of the adapter process this call was made to (a restart, a resume, an exit and a stop each begin another): a result
+    /// recorded about the agent's process names this, so one that comes back after the process was replaced is not applied to the
+    /// replacement ([`Supervisor::runs`]).
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    /// Makes the request and waits for the answer. A request whose answer the node will not read because it let the adapter go while
+    /// waiting (it is stopping, ADR-0104 O2: [`HostError::Detached`]) was given to the adapter and counts as made: the caller records
+    /// it as sent, as it would after an answer, and never as failed.
+    ///
+    /// ADR-0110: a prompt or an approval answer the adapter did not answer within the wait is [`SupervisorError::NoAnswer`]; one it
+    /// refused with `adapter.agent_exited` passes that reason on; any other failure of them is internal with the call's reference.
+    pub fn run(self) -> Result<(), SupervisorError> {
+        self.run_for(ADAPTER_CALL_WAIT)
+    }
+
+    /// ADR-0110 decision 6: [`run`](Self::run) for the answer to an approval request, whose adapter may answer after the node's wait.
+    /// The call is made on a thread of its own that waits up to `late_wait` (at least twice the node's wait); the caller waits the
+    /// node's wait for it. When that runs out, `give_up` runs (the caller keeps the request pending) and the caller gets
+    /// [`SupervisorError::NoAnswer`]; the call's own result, when it comes, then goes to `late` instead. `give_up` runs before
+    /// `late` can, so a late answer always finds what `give_up` kept. When no thread can be started, or [`LATE_WATCHERS_MAX`] already
+    /// wait, the call is made as by [`run`](Self::run) and `give_up` never runs (security review of PR #1190, N1: the threads are
+    /// bounded). A request that was never given to the adapter ([`SupervisorError::NoAnswer`] with `given` false) comes back at
+    /// once, without `give_up` either.
+    pub fn run_keeping_late(
+        self,
+        late_wait: Duration,
+        give_up: impl FnOnce(),
+        late: impl FnOnce(Result<(), SupervisorError>) + Send + 'static,
+    ) -> Result<(), SupervisorError> {
+        #[derive(Default)]
+        struct Slot {
+            result: Option<Result<(), SupervisorError>>,
+            gave_up: bool,
+        }
+        /// Holds one of the [`LATE_WATCHERS_MAX`] places while a watching thread lives.
+        struct Place;
+        impl Drop for Place {
+            fn drop(&mut self) {
+                LATE_WATCHERS.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+            }
+        }
+        let taken = LATE_WATCHERS.try_update(
+            std::sync::atomic::Ordering::AcqRel,
+            std::sync::atomic::Ordering::Acquire,
+            |n| (n < LATE_WATCHERS_MAX).then_some(n + 1),
+        );
+        if taken.is_err() {
+            return self.run();
+        }
+        let place = Place;
+        let (kind, call) = (self.kind.clone(), self.call_name());
+        let shared = Arc::new((Mutex::new(Slot::default()), std::sync::Condvar::new()));
+        let theirs = Arc::clone(&shared);
+        let wait = late_wait.max(ADAPTER_CALL_WAIT * 2);
+        // The call travels to the thread through this cell, so it is still here to make at once if no thread can be started.
+        let cell = Arc::new(Mutex::new(Some(self)));
+        let their_cell = Arc::clone(&cell);
+        let spawned = std::thread::Builder::new()
+            .name("agora-approval-answer".into())
+            .spawn(move || {
+                let _place = place;
+                let taken = their_cell.lock().unwrap_or_else(|e| e.into_inner()).take();
+                let Some(call) = taken else { return };
+                let r = call.run_for(wait);
+                let (slot, ready) = &*theirs;
+                let mut s = slot.lock().unwrap_or_else(|e| e.into_inner());
+                if s.gave_up {
+                    drop(s);
+                    late(r);
+                } else {
+                    s.result = Some(r);
+                    ready.notify_all();
+                }
+            });
+        if spawned.is_err() {
+            let taken = cell.lock().unwrap_or_else(|e| e.into_inner()).take();
+            return match taken {
+                Some(call) => call.run(),
+                None => Err(SupervisorError::Approval("no thread".into())),
+            };
+        }
+        let (slot, ready) = &*shared;
+        let s = slot.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut s, _) = ready
+            .wait_timeout_while(s, ADAPTER_CALL_WAIT, |s| s.result.is_none())
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(r) = s.result.take() {
+            return r;
+        }
+        // Kept under the slot's lock: the thread hands a late result over only after this.
+        s.gave_up = true;
+        give_up();
+        drop(s);
+        Err(SupervisorError::NoAnswer {
+            kind,
+            call,
+            waited_ms: u64::try_from(ADAPTER_CALL_WAIT.as_millis()).unwrap_or(u64::MAX),
+            given: true,
+        })
+    }
+
+    /// The name of this call in `adapter.no_answer` (`prompt` or `approval`; the others are not made for a client's answer).
+    fn call_name(&self) -> &'static str {
+        match self.op {
+            CallOp::Prompt { .. } => "prompt",
+            CallOp::Resolve { .. } => "approval",
+            CallOp::Cancel => "cancel",
+            CallOp::SetConfig { .. } => "set_config",
+            CallOp::SetOption { .. } => "set_option",
+        }
+    }
+
+    fn run_for(self, wait: Duration) -> Result<(), SupervisorError> {
+        let given = |r: Result<(), HostError>| match r {
+            Err(HostError::Detached) => Ok(()),
+            other => other,
+        };
+        let session = self.session.as_str();
+        match &self.op {
+            CallOp::Prompt { text, from_mesh } => {
+                given(self.caller.prompt(session, text, *from_mesh, wait)).map_err(|e| {
+                    // P2-16: the node stopped the agent for what it has in use while this prompt waited: said as that refusal.
+                    match (&e, self.refusal.get()) {
+                        (HostError::Exited | HostError::Io(_), Some(v)) => {
+                            SupervisorError::OptionForbidden(
+                                self.kind.clone(),
+                                v.option.clone(),
+                                v.policy,
+                            )
+                        }
+                        _ => client_call_error(&self.kind, "prompt", wait)(e),
+                    }
+                })
+            }
+            CallOp::Cancel => {
+                given(self.caller.cancel(session, wait)).map_err(call_error("cancel"))
+            }
+            CallOp::SetConfig { id, value } => {
+                given(self.caller.set_config(session, id, value, wait))
+                    .map_err(call_error("set_config"))
+            }
+            CallOp::SetOption { kind, value } => {
+                given(self.caller.set_option(session, *kind, value, wait))
+                    .map_err(call_error("set_option"))
+            }
+            CallOp::Resolve {
+                approval,
+                approved,
+                scope,
+            } => given(
+                self.caller
+                    .resolve_approval_scoped(session, approval, *approved, *scope, wait),
+            )
+            .map_err(client_call_error(&self.kind, "approval", wait)),
+        }
+    }
+}
+
+/// What [`Supervisor::adapter_submit`] decided about a prompt.
+pub enum Submit {
+    /// The agent is free: make this call now (outside the lock). If it fails, tell [`Supervisor::adapter_send_failed`].
+    Send(AdapterCall),
+    /// A turn runs: it waits, with this many waiting in all (this one included).
+    Queued { queue_len: usize },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SupervisorError {
+    UnknownKind(String),
+    DirectoryUnsupported(String),
+    /// The adapter of this kind came from a registry publisher that was revoked (ADR-0044): `(kind, publisher)`.
+    PublisherRevoked(String, String),
+    /// The node confines agents and this one cannot be confined here: `(kind, level)`. Nothing was started.
+    SandboxUnavailable(String, &'static str),
+    /// The node confines agents and a folder this agent would be given cannot be kept closed (ADR-0050 Amendment B): `(kind, level,
+    /// reason)`, the reason a stable token (`broad_write_grant`, `label_failed`). Nothing was started.
+    SandboxRefused(String, &'static str, &'static str),
+    /// The node confines agents and the selected folder is one they may never be launched in (a root, the home folder, a secret
+    /// folder, the node's own folder).
+    ProtectedDirectory,
+    /// F1012: the selected folder is no longer at the path that was checked (it, or a folder above it, was moved or swapped for a link
+    /// between the check and the start). Nothing was started.
+    FolderMoved,
+    /// Windows: an argument to a `.bat`/`.cmd` agent holds a line break or NUL, which `cmd.exe` cannot carry safely. Nothing was started.
+    BatchArgumentRefused,
+    NotFound(AgentId),
+    /// The agent is still running (resume applies to stopped agents).
+    StillRunning(AgentId),
+    Git(GitError),
+    /// Starting the process failed; the text is for logs only.
+    Spawn(String),
+    /// #1150: an adapter was not given a prompt (it exited, or it answered with an error without a reason the node passes on); the
+    /// text is for logs only. Not a failed start: the node's log says a prompt failed, and the caller gets `internal` with the
+    /// reference `agent.prompt`. ADR-0110: no answer in time is [`Self::NoAnswer`], `adapter.agent_exited` is [`Self::Adapter`].
+    Prompt(String),
+    /// #1150: an adapter was not given the answer to one of its approval requests (as for [`Self::Prompt`]); the text is for logs
+    /// only. The caller gets `internal` with the reference `approval.resolve`.
+    Approval(String),
+    /// ADR-0110: the adapter of an agent of `kind` did not answer a call made for a client (`call`: `prompt` or `approval`) within
+    /// `waited_ms`. The caller gets `adapter.no_answer`. `given` (security review of PR #1190, B1): the request was written to the
+    /// adapter, which may act on it; false when its input was full ([`HostError::Busy`]), so it was never given (`waited_ms` 0).
+    NoAnswer {
+        kind: String,
+        call: &'static str,
+        waited_ms: u64,
+        given: bool,
+    },
+    /// #1150: a cancel or a switch (`call`: `cancel`, `set_config`, `set_option`) failed without one of the adapter's stable reasons;
+    /// the text is for logs only. The node's log names the call; the caller gets `internal`, as before.
+    AdapterCall(&'static str, String),
+    /// RM-19 (#903): the start failed and this machine cannot find the kind's program: `(kind, program)`. Nothing was started.
+    ProgramMissing(String, String),
+    /// ADR-0058: the adapter answered with one of the stable reasons the node passes on (`adapter.agent_exited`,
+    /// `adapter.agent_refused`, `adapter.option_refused`), with its parameters already checked and bounded.
+    Adapter {
+        code: &'static str,
+        params: Vec<(&'static str, String)>,
+    },
+    /// ADR-0058: the agent has no such switch (a terminal agent, or an adapter that did not declare it). The capability's name.
+    OptionUnsupported(&'static str),
+    /// ADR-0058: the agent did not offer this id; the field (`mode`, `model`).
+    OptionUnknown(&'static str),
+    /// ADR-0090: the agent did not report this config option or this value of it (`agent.option_unknown`); the id that is not known.
+    ConfigUnknown(String),
+    /// ADR-0090: eight prompts already wait behind the agent's turn (`agent.queue_full`).
+    QueueFull(usize),
+    /// ADR-0059: a launch option the node's policy refuses: `(kind, option, policy)`. Nothing was started.
+    OptionForbidden(String, String, &'static str),
+    /// ADR-0059: a launch option id that is malformed, unknown, repeated or too many: `(kind, option)`.
+    OptionInvalid(String, String),
+    /// ADR-0059: an option that skips permissions without the user's signed confirmation: `(kind, option)`.
+    OptionUnconfirmed(String, String),
+    /// ADR-0066: a setting the kind does not declare (or named twice): `(kind, setting)`.
+    SettingUnknown(String, String),
+    /// ADR-0066: a value the setting does not take: `(kind, setting)`.
+    SettingInvalid(String, String),
+    /// #1133: the owner's `agents.registry` policy switches this registry kind off: `(kind, rule)`, the rule `registry_off` or
+    /// `registry_denied`. Nothing was started.
+    RegistryRefused(String, &'static str),
+    /// The node is at one of its limits; `resource` is `agents` or `terminals`.
+    ResourceLimit {
+        resource: &'static str,
+        limit: u64,
+    },
+}
+
+impl SupervisorError {
+    pub fn to_protocol(&self) -> Error {
+        match self {
+            Self::DirectoryUnsupported(k) => Error::new(ErrorCode::AgentModeUnsupported)
+                .with("kind", k.as_str())
+                .with("mode", "directory"),
+            Self::UnknownKind(k) => {
+                Error::new(ErrorCode::AgentKindUnknown).with("kind", k.as_str())
+            }
+            Self::RegistryRefused(k, rule) => Error::new(ErrorCode::NodePolicyDenied)
+                .with("node_id", "")
+                .with("rule", *rule)
+                .with("kind", k.as_str()),
+            Self::PublisherRevoked(k, p) => Error::new(ErrorCode::AgentPublisherRevoked)
+                .with("kind", k.as_str())
+                .with("publisher", p.as_str()),
+            Self::SandboxUnavailable(k, l) => Error::new(ErrorCode::AgentSandboxUnavailable)
+                .with("kind", k.as_str())
+                .with("level", *l)
+                .with("reason", "unsupported"),
+            Self::SandboxRefused(k, l, r) => Error::new(ErrorCode::AgentSandboxUnavailable)
+                .with("kind", k.as_str())
+                .with("level", *l)
+                .with("reason", *r),
+            Self::ProtectedDirectory => {
+                Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "directory.protected")
+            }
+            Self::FolderMoved => {
+                Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "directory.path")
+            }
+            Self::BatchArgumentRefused => {
+                Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "argv")
+            }
+            Self::NotFound(id) => {
+                Error::new(ErrorCode::AgentNotFound).with("agent_id", id.as_str())
+            }
+            Self::StillRunning(id) => {
+                Error::new(ErrorCode::AgentBlocked).with("agent_id", id.as_str())
+            }
+            Self::Git(e) => e.to_protocol(),
+            Self::Spawn(text) => {
+                // The client gets only the stable code; the cause (an OS error text, never a secret) goes to the node's stderr, which
+                // the supervisor's log keeps, so a start that failed is not silent. `{:?}` escapes control characters.
+                crate::log_line!("agent start failed: {text:?}");
+                Error::new(ErrorCode::Internal).with("incident_id", "unassigned")
+            }
+            Self::Prompt(text) => {
+                // As for a failed start: only the reference goes to the caller, the cause to the node's log (`{:?}` escapes it).
+                crate::log_line!("agent prompt failed: {text:?}");
+                Error::new(ErrorCode::Internal).with("incident_id", "agent.prompt")
+            }
+            Self::Approval(text) => {
+                crate::log_line!("agent approval answer failed: {text:?}");
+                Error::new(ErrorCode::Internal).with("incident_id", "approval.resolve")
+            }
+            Self::NoAnswer {
+                kind,
+                call,
+                waited_ms,
+                ..
+            } => {
+                // The node's log names the call, as for the failures above.
+                crate::log_line!(
+                    "agent {} failed: the adapter did not answer in {waited_ms} ms",
+                    call_name(call)
+                );
+                Error::new(ErrorCode::AdapterNoAnswer)
+                    .with("kind", kind.as_str())
+                    .with("call", *call)
+                    .with("waited_ms", i64::try_from(*waited_ms).unwrap_or(i64::MAX))
+            }
+            Self::AdapterCall(call, text) => {
+                crate::log_line!("agent {call} failed: {text:?}");
+                Error::new(ErrorCode::Internal).with("incident_id", "unassigned")
+            }
+            Self::ProgramMissing(k, p) => Error::new(ErrorCode::AgentProgramMissing)
+                .with("kind", k.as_str())
+                .with("program", p.as_str()),
+            Self::Adapter { code, params } => params
+                .iter()
+                .fold(Error::new(ErrorCode::parse(code)), |e, (k, v)| {
+                    e.with(k, v.as_str())
+                }),
+            Self::OptionUnsupported(c) => {
+                Error::new(ErrorCode::ProtocolCapabilityMissing).with("capability", *c)
+            }
+            Self::OptionUnknown(f) => {
+                Error::new(ErrorCode::ProtocolInvalidMessage).with("field", *f)
+            }
+            Self::ConfigUnknown(id) => {
+                Error::new(ErrorCode::AgentOptionUnknown).with("id", id.as_str())
+            }
+            Self::QueueFull(limit) => Error::new(ErrorCode::AgentQueueFull)
+                .with("limit", i64::try_from(*limit).unwrap_or(i64::MAX)),
+            Self::OptionInvalid(k, o) => Error::new(ErrorCode::AgentOptionInvalid)
+                .with("kind", k.as_str())
+                .with("option", o.as_str()),
+            Self::OptionUnconfirmed(k, o) => Error::new(ErrorCode::AgentOptionUnconfirmed)
+                .with("kind", k.as_str())
+                .with("option", o.as_str()),
+            Self::SettingUnknown(k, st) => Error::new(ErrorCode::AgentSettingUnknown)
+                .with("kind", k.as_str())
+                .with("setting", st.as_str()),
+            Self::SettingInvalid(k, st) => Error::new(ErrorCode::AgentSettingInvalid)
+                .with("kind", k.as_str())
+                .with("setting", st.as_str()),
+            Self::OptionForbidden(k, o, p) => Error::new(ErrorCode::AgentOptionForbidden)
+                .with("kind", k.as_str())
+                .with("option", o.as_str())
+                .with("policy", *p),
+            Self::ResourceLimit { resource, limit } => Error::new(ErrorCode::NodeResourceLimit)
+                .with("resource", *resource)
+                .with("limit", i64::try_from(*limit).unwrap_or(i64::MAX)),
+        }
+    }
+}
+
+impl std::fmt::Display for SupervisorError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.to_protocol())
+    }
+}
+
+impl std::error::Error for SupervisorError {}
+
+impl From<GitError> for SupervisorError {
+    fn from(e: GitError) -> Self {
+        Self::Git(e)
+    }
+}
+
+/// A read-only view of one agent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentView {
+    pub directory: bool,
+    pub terminal: bool,
+    pub level: IntegrationLevel,
+    pub id: AgentId,
+    pub kind: String,
+    pub state: AgentState,
+    /// Where `state` came from, as [`SupervisorEvent::StateChanged`] last said it: true when the agent itself reported it.
+    pub reported: bool,
+    pub worktree: PathBuf,
+    pub branch: String,
+    pub project: String,
+    pub running: bool,
+    pub restarts: u32,
+    /// ADR-0109: the identity of the process currently running, when available.
+    pub run_id: Option<[u8; 16]>,
+    /// ADR-0057: the agent on this node that started this one through the mesh.
+    pub parent: Option<AgentId>,
+    /// ADR-0059: the launch options it was started with, and whether one of them skips permissions.
+    pub launch_options: Vec<String>,
+    pub skips_permissions: bool,
+    /// ADR-0123: the launch settings it was started with, `(id, value)` (kept for its whole life, as the options are).
+    pub launch_settings: Vec<(String, String)>,
+    /// ADR-0094: the kind of the program a person runs by hand in this plain terminal, found by its foreground program.
+    pub runs_inside: Option<String>,
+}
+
+/// ADR-0095: whether an agent started with `launch_skips` (a launch option that skips permissions) and with these options in use acts
+/// without asking now: the launch option, the current mode when it skips, or a config option in use that skips (a boolean that is on,
+/// or a select whose current choice skips).
+pub fn skips_now(launch_skips: bool, options: &SessionOptions, config: &[ConfigOption]) -> bool {
+    launch_skips || mode_skips(options) || config_skips(config)
+}
+
+/// The current mode is one that makes the agent act without asking.
+fn mode_skips(options: &SessionOptions) -> bool {
+    options
+        .modes
+        .iter()
+        .any(|m| m.id == options.current_mode && m.skips_permissions)
+}
+
+/// A config option in use makes the agent act without asking: a boolean that is on, or a select whose current choice skips.
+fn config_skips(config: &[ConfigOption]) -> bool {
+    config.iter().any(|o| {
+        if o.boolean {
+            o.skips_permissions && o.current == "true"
+        } else {
+            o.choices
+                .iter()
+                .any(|c| c.id == o.current && c.skips_permissions)
+        }
+    })
+}
+
+/// P2-16 (ADR-0090): what the node's `skip_permissions` policy refuses an adapter agent for: the mode, model or config option in use
+/// (`setting` `mode`, `model` or `config`, `option` its id: the mode or model id, or the config option's id) that makes it act without
+/// asking, and the refusing policy (`forbid`, `confined_only`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkipVerdict {
+    pub policy: &'static str,
+    pub setting: &'static str,
+    pub option: String,
+}
+
+/// P2-16: the mode or model in use, as reported, that a switch to would be held to the policy for (`adapter_set_option`): `(setting,
+/// id)`. Judged on the report as it came, not as bounded (security review of #1244, F2): an id in use that is not in the list (or not
+/// kept of it: past the caps, a duplicate, too long) is judged on the id alone, and the node's rule (`perm`) is applied to a listed
+/// one's words as well as the adapter's flag. A mode id the rule cannot place counts as skipping; a model counts only by the strong
+/// words, as a model switch does.
+fn options_in_use_skip(o: &SessionOptions) -> Option<(&'static str, String)> {
+    let judged = |current: &str, list: &[SessionOption], category, option| {
+        if current.is_empty() {
+            return false;
+        }
+        match list.iter().find(|m| m.id == current) {
+            Some(m) => {
+                m.skips_permissions
+                    || perm::value_skips(category, option, (&m.id, &m.name, &m.description))
+            }
+            None => perm::value_skips(category, option, (current, "", "")),
+        }
+    };
+    if judged(&o.current_mode, &o.modes, Category::Mode, ("mode", "mode")) {
+        return Some(("mode", o.current_mode.clone()));
+    }
+    if judged(
+        &o.current_model,
+        &o.models,
+        Category::Model,
+        ("model", "model"),
+    ) {
+        return Some(("model", o.current_model.clone()));
+    }
+    None
+}
+
+/// P2-16: the config option whose value in use a switch to would be held to the policy for (`adapter_set_config`), by its id: a
+/// select's choice that skips (a value that is not one of its choices is judged on the value alone, F2), or a boolean's value that
+/// `perm::boolean_value_skips` judges risky. A boolean whose words say which value protects is judged by that (`ask_for_approval` off
+/// skips, on does not); one whose words do not say counts as skipping at either value, as a switch of it does. Judged on the report as
+/// it came, so an option past the caps or repeated is judged too.
+fn config_in_use_skip(config: &[ConfigOption]) -> Option<String> {
+    config.iter().find_map(|o| {
+        let category = Category::from_acp(Some(o.category.as_str()));
+        let skips = if o.boolean {
+            let flagged = o.skips_permissions
+                || perm::boolean_skips(category, (&o.id, &o.name), &o.description);
+            perm::boolean_value_skips(
+                category,
+                (&o.id, &o.name),
+                &o.description,
+                flagged,
+                o.current == "true",
+            )
+        } else if o.current.is_empty() {
+            false
+        } else {
+            match o.choices.iter().find(|c| c.id == o.current) {
+                Some(c) => {
+                    c.skips_permissions
+                        || perm::value_skips(
+                            category,
+                            (&o.id, &o.name),
+                            (&c.id, &c.name, &c.description),
+                        )
+                }
+                None => perm::value_skips(category, (&o.id, &o.name), (&o.current, "", "")),
+            }
+        };
+        skips.then(|| o.id.clone())
+    })
+}
+
+/// P2-16 (ADR-0090): whether the node's `skip_permissions` policy refuses an adapter agent for what it reported in use: its current
+/// mode or model, or a config option's value, that a switch to would be held to the policy for (`adapter_set_option`,
+/// `adapter_set_model`, `adapter_set_config`; [`policy_refusal`] by how its process was launched). `None` when the policy allows it
+/// or nothing in use skips. A launch option is not judged here: a start is decided before any process exists (`launch_choice`).
+pub fn skip_in_use_refused(
+    policy: SkipPermissions,
+    confinement: Confinement,
+    options: &SessionOptions,
+    config: &[ConfigOption],
+) -> Option<SkipVerdict> {
+    let policy = policy_refusal(policy, confinement)?;
+    let (setting, option) = options_in_use_skip(options)
+        .or_else(|| config_in_use_skip(config).map(|id| ("config", id)))?;
+    Some(SkipVerdict {
+        policy,
+        setting,
+        option,
+    })
+}
+
+/// ADR-0057: whether `program` is a shell, a wrapper or an interpreter, which runs whatever it is given. Compared by its file name,
+/// lower-cased, without `.exe`, `.cmd`, `.bat` or `.com` and without a version (`python3.12` is `python`, `pypy3` is `pypy`).
+fn runs_anything(program: &str) -> bool {
+    const ANY: &[&str] = &[
+        "sh",
+        "bash",
+        "zsh",
+        "fish",
+        "dash",
+        "ksh",
+        "csh",
+        "tcsh",
+        "nu",
+        "pwsh",
+        "powershell",
+        "cmd",
+        "busybox",
+        "wsl",
+        "env",
+        "nice",
+        "nohup",
+        "setsid",
+        "timeout",
+        "stdbuf",
+        "xargs",
+        "sudo",
+        "doas",
+        "su",
+        "ssh",
+        "docker",
+        "podman",
+        "python",
+        "pypy",
+        "perl",
+        "ruby",
+        "node",
+        "deno",
+        "bun",
+        "npx",
+        "uvx",
+        "bunx",
+        "php",
+        "lua",
+    ];
+    let base = program
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(program)
+        .to_ascii_lowercase();
+    let base = [".exe", ".cmd", ".bat", ".com"]
+        .iter()
+        .find_map(|x| base.strip_suffix(x))
+        .unwrap_or(&base);
+    let name =
+        base.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.' || c == '-' || c == '_');
+    ANY.contains(&name) || ANY.contains(&base)
+}
+
+/// One startable agent kind, as reported by [`Supervisor::kinds`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KindInfo {
+    pub kind: String,
+    pub display_name: String,
+    pub level: IntegrationLevel,
+    pub installed: bool,
+    /// The program looked for in the node's `PATH` (or the path the manifest names); empty when the manifest names none. Only the
+    /// name: never the node's `PATH` itself.
+    pub program: String,
+    /// ADR-0059: the kind's `[[launch.option]]`s, in the manifest's order.
+    pub launch_options: Vec<agora_adapters::manifest::LaunchOption>,
+    /// ADR-0066: the kind's `[[launch.setting]]`s, in the manifest's order.
+    pub settings: Vec<agora_adapters::manifest::LaunchSetting>,
+    /// ADR-0123: who serves the kind's models (the manifest's `provider`); empty when it does not say.
+    pub provider: String,
+}
+
+struct KindEntry {
+    manifest: Manifest,
+    /// ADR-0094: [`Manifest::program_names`], worked out once.
+    names: Vec<String>,
+    detector: Detector,
+    /// ADR-0057: the manifest's `[[ready]]` rules (an empty input box).
+    ready: Detector,
+    /// ADR-0057: the manifest's `[[typed]]` rules and `input_box` pattern (typed text in the box, nothing else on screen).
+    typed: Detector,
+    /// ADR-0117: the manifest's `[detection]` timings (none: every reading applies at once).
+    timing: agora_adapters::Timing,
+}
+
+/// What a terminal agent's live screen shows right now (ADR-0057), read when asked rather than from the paced detection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScreenCheck {
+    /// What the kind's rules detect on the live bottom of the screen now (`None`: no rule matches).
+    pub state: Option<AgentState>,
+    /// The `[[ready]]` rules match: the input box is empty and waiting.
+    pub ready: bool,
+    /// The `[[typed]]` rules match and the input box (`input_box`) holds exactly the text asked about and nothing else (whitespace
+    /// ignored, so a wrapped line still counts). Keys someone else typed into the box make it false.
+    pub shows: bool,
+}
+
+/// An agent driven through an L3 adapter process instead of a terminal.
+/// A prompt waiting behind a turn (ADR-0090). `tag` is the caller's, the id of its chat entry.
+struct Queued {
+    text: String,
+    tag: u64,
+}
+
+/// ADR-0090: the outcomes of sends of queued prompts, `(agent, tag, outcome, generation)`, written by the threads that made them.
+type SentResults = Arc<Mutex<Vec<(AgentId, u64, SendOutcome, u64)>>>;
+
+/// How the send of a queued prompt ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SendOutcome {
+    Sent,
+    NotSent,
+    /// ADR-0110: its adapter did not answer within the wait; it may hold the prompt.
+    NoAnswer {
+        kind: String,
+        waited_ms: u64,
+    },
+}
+
+/// ADR-0090: how long an adapter that reports `idle` but never `working` may take before its `idle` counts as the end of the turn
+/// (an `idle` sooner than this after a prompt is the stray one of the turn before).
+pub const IDLE_ONLY_GRACE: Duration = Duration::from_secs(3);
+
+/// ADR-0090: whether an adapter agent that reports its turns has one open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Turn {
+    #[default]
+    Idle,
+    /// A prompt was sent (or the adapter began a turn by itself) at `since`. `seen_working`: the adapter has said `working` or
+    /// `blocked` since, so an `idle` now ends this turn. `idle_seen`: it said `idle` without that (a stray one, or an adapter that
+    /// never says `working`): it counts as the end once [`IDLE_ONLY_GRACE`] has passed. `cancel_by`: the turn was cancelled and is
+    /// read as over at that time if the adapter has not said so.
+    Busy {
+        since: Instant,
+        seen_working: bool,
+        idle_seen: bool,
+        cancel_by: Option<Instant>,
+    },
+}
+
+/// What [`AdapterRich::route`] decided. The number is the turn's generation.
+#[derive(Debug, PartialEq, Eq)]
+enum Route {
+    Send(u64),
+    Queued(usize),
+}
+
+/// A prompt that became the turn, with the generation of that turn.
+type Next = (Queued, u64);
+
+#[derive(Default)]
+struct AdapterRich {
+    config: Vec<ConfigOption>,
+    commands: Vec<AdapterCommand>,
+    turn: Turn,
+    /// Counts the turns and the restarts of this adapter. Everything that was started in one turn (a send, a cancel) carries the
+    /// generation it began in and is ignored when it comes back to another: a late answer cannot touch a newer turn.
+    generation: u64,
+    /// ADR-0090 Amendment A: counts the runs of this adapter (a restart, a resume): a switch the user approved for one run is never
+    /// applied to another.
+    epoch: u64,
+    queue: VecDeque<Queued>,
+    /// Audit F2020: a waiting prompt that became the turn when a prompt sent at once failed ([`Supervisor::adapter_send_failed`],
+    /// outside the tick); the next poll sends it.
+    due: Option<Next>,
+}
+
+impl AdapterRich {
+    fn busy(&mut self, now: Instant, seen_working: bool) {
+        self.generation += 1;
+        self.turn = Turn::Busy {
+            since: now,
+            seen_working,
+            idle_seen: false,
+            cancel_by: None,
+        };
+    }
+
+    /// A user's prompt: sent now (the turn becomes busy), or queued behind the turn (also while others wait, to keep their order).
+    /// `turns`: the adapter reports its turns; one that does not is never queued for. `tag` runs only for a queued prompt.
+    fn route(
+        &mut self,
+        turns: bool,
+        text: &str,
+        now: Instant,
+        tag: impl FnOnce(usize) -> u64,
+    ) -> Result<Route, SupervisorError> {
+        if turns && (self.turn != Turn::Idle || !self.queue.is_empty()) {
+            if text.len() > MAX_QUEUED_PROMPT_BYTES {
+                return Err(SupervisorError::OptionUnknown("text"));
+            }
+            if self.queue.len() >= MAX_PROMPT_QUEUE {
+                return Err(SupervisorError::QueueFull(MAX_PROMPT_QUEUE));
+            }
+            let len = self.queue.len() + 1;
+            self.queue.push_back(Queued {
+                text: text.to_string(),
+                tag: tag(len),
+            });
+            return Ok(Route::Queued(len));
+        }
+        if turns {
+            self.busy(now, false);
+        }
+        Ok(Route::Send(self.generation))
+    }
+
+    /// The adapter reported a state. Returns the prompt to send next when this ended the turn. `working` or `blocked` marks the
+    /// turn as really running; `idle` ends it after that, and without it only once [`IDLE_ONLY_GRACE`] has passed since the prompt
+    /// (a stray or repeated `idle` ends nothing and never sends a prompt into a running turn); `done` and `unknown` end it
+    /// whatever came before.
+    fn observe(&mut self, state: AgentState, now: Instant) -> Option<Next> {
+        match state {
+            AgentState::Working | AgentState::Blocked => {
+                match &mut self.turn {
+                    Turn::Busy { seen_working, .. } => *seen_working = true,
+                    // The adapter began a turn of its own (a mesh prompt).
+                    Turn::Idle => self.busy(now, true),
+                }
+                None
+            }
+            AgentState::Idle => match &mut self.turn {
+                Turn::Busy {
+                    seen_working: true, ..
+                } => self.finish(now),
+                Turn::Busy {
+                    since, idle_seen, ..
+                } => {
+                    *idle_seen = true;
+                    if now.saturating_duration_since(*since) >= IDLE_ONLY_GRACE {
+                        self.finish(now)
+                    } else {
+                        None
+                    }
+                }
+                Turn::Idle => None,
+            },
+            _ => self.finish(now),
+        }
+    }
+
+    /// The turn is over: the next waiting prompt, if any, becomes the turn.
+    fn finish(&mut self, now: Instant) -> Option<Next> {
+        self.turn = Turn::Idle;
+        let next = self.queue.pop_front()?;
+        self.busy(now, false);
+        Some((next, self.generation))
+    }
+
+    /// The outcome of the send of a prompt that became the turn at `generation`. Returns whether it was sent (what its entry shows)
+    /// and the prompt to send next. A failed send ends its turn, and only that one: when the generation is no longer the current one
+    /// (the adapter restarted, another turn began) the failure changes nothing here.
+    fn send_result(&mut self, ok: bool, generation: u64, now: Instant) -> (bool, Option<Next>) {
+        if ok {
+            return (true, None);
+        }
+        if generation != self.generation {
+            return (false, None);
+        }
+        let next = match self.turn {
+            Turn::Busy {
+                seen_working: false,
+                ..
+            } => self.finish(now),
+            _ => None,
+        };
+        (false, next)
+    }
+
+    /// The adapter took `session/cancel` for the turn of `generation`: that turn is read as over at `now + CANCEL_GRACE` if the
+    /// adapter has not said so. With `drop_queue` the waiting prompts are returned (their tags) and forgotten. A cancel that comes
+    /// back to another turn, or to a restarted adapter, does nothing.
+    fn cancelled(&mut self, generation: u64, now: Instant, drop_queue: bool) -> Vec<u64> {
+        if generation != self.generation {
+            return Vec::new();
+        }
+        if let Turn::Busy { cancel_by, .. } = &mut self.turn {
+            *cancel_by = Some(now + CANCEL_GRACE);
+        }
+        if drop_queue {
+            // Audit F2020 review: a prompt that became the turn after a failed send but is not sent yet still waits: it goes too, and
+            // the turn it would have been is free at once (nothing of it reached the adapter).
+            let due = self.due.take().map(|(q, _)| q.tag);
+            if due.is_some() {
+                self.turn = Turn::Idle;
+            }
+            due.into_iter()
+                .chain(self.queue.drain(..).map(|q| q.tag))
+                .collect()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// A turn that ends by a clock: a cancelled one the adapter did not end in time, or one whose adapter only ever says `idle`.
+    /// Returns the prompt to send next.
+    fn expire(&mut self, now: Instant) -> Option<Next> {
+        match self.turn {
+            Turn::Busy {
+                cancel_by: Some(t), ..
+            } if now >= t => self.finish(now),
+            Turn::Busy {
+                since,
+                seen_working: false,
+                idle_seen: true,
+                ..
+            } if now.saturating_duration_since(since) >= IDLE_ONLY_GRACE => self.finish(now),
+            _ => None,
+        }
+    }
+
+    /// The report of a restarted adapter is the only truth: what the old process said is forgotten, so a choice it offered cannot be
+    /// used against the new one, and no prompt waits for a turn that ended with the process. Anything still in flight from the old
+    /// process is stale from now on (the generation changed).
+    fn forget(&mut self) -> Vec<u64> {
+        self.config.clear();
+        self.commands.clear();
+        self.turn = Turn::Idle;
+        self.generation += 1;
+        self.epoch += 1;
+        let due = self.due.take().map(|(q, _)| q.tag);
+        due.into_iter()
+            .chain(self.queue.drain(..).map(|q| q.tag))
+            .collect()
+    }
+}
+
+/// ADR-0101 (Codex review of PR #1007): how the adapter process that runs now was launched, recorded on every launch path. A decision
+/// that depends on confinement (`skip_permissions = confined_only`) reads this, never the node's current sandbox setting: an adapter
+/// the holder runs is unconfined by design (`launch_held_adapter` takes none with a sandbox), also after a node that confines agents
+/// took it up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Confinement {
+    /// Started by the node under a sandbox the platform enforces in full.
+    Confined,
+    /// Started without a sandbox (or with one the platform cannot enforce in full), or run by the holder.
+    Unconfined,
+    /// Nothing recorded (no process launched yet): read as not confined.
+    #[default]
+    Unknown,
+}
+
+impl Confinement {
+    /// Only a launch recorded as confined counts as confined (an unknown one fails closed).
+    pub fn confined(self) -> bool {
+        self == Self::Confined
+    }
+}
+
+/// ADR-0101 and #1009: why the `skip_permissions` policy refuses something that makes a RUNNING agent act without asking, judged by
+/// how its process was launched (`forbid`: always, `confined_only`: unless the launch was recorded as confined, an unknown one
+/// included), or `None` when it allows it. The one rule for "always" ([`always_by_policy`]) and for a switch of its mode, config
+/// option or model (and the approved switch applied later); a start is decided before any process exists, by the confinement it
+/// will get (`launch_choice`).
+pub fn policy_refusal(policy: SkipPermissions, confinement: Confinement) -> Option<&'static str> {
+    policy.refusal(confinement.confined())
+}
+
+/// ADR-0101: whether the `skip_permissions` policy lets an agent launched with `confinement` be allowed always (`forbid`: never,
+/// `confined_only`: only a launch recorded as confined, `allow`: always), [`policy_refusal`].
+pub fn always_by_policy(policy: SkipPermissions, confinement: Confinement) -> bool {
+    policy_refusal(policy, confinement).is_none()
+}
+
+impl AdapterEntry {
+    /// [`RichState::forget`] for this entry, and the prompt held for its settle (P2-16, [`TURN_SETTLE`]) with it: none of them goes to a
+    /// restarted process. Their tags, for the notice.
+    fn forget_turns(&mut self) -> Vec<u64> {
+        let mut dropped = self.rich.forget();
+        dropped.extend(self.settling.take().map(|(next, _)| next.0.tag));
+        dropped
+    }
+
+    /// ADR-0101: the adapter declared `approval_scopes`: its requests' `scopes` are read, and it never answers a single Allow with a
+    /// remembered option.
+    fn strict_scopes(&self) -> bool {
+        self.capabilities.iter().any(|c| c == "approval_scopes")
+    }
+
+    /// ADR-0111: the places the adapter reported it cut an item's text, kept only when it declared `chat.cuts` (an adapter without
+    /// it is read as before ADR-0111). Ignored entries are logged once per agent: a stable code and the count, never the text.
+    /// Takes the fields it reads (`capabilities`, `cuts_logged`) apart, so it can run while the adapter is borrowed.
+    fn reported_cuts(
+        capabilities: &[String],
+        cuts_logged: &mut bool,
+        id: &AgentId,
+        cuts: Vec<ReportedCut>,
+        ignored: usize,
+    ) -> Vec<ReportedCut> {
+        if !capabilities.iter().any(|c| c == CHAT_CUTS) {
+            return Vec::new();
+        }
+        if ignored > 0 && !std::mem::replace(cuts_logged, true) {
+            crate::log_line!(
+                "adapter.cuts_ignored: agent={} ignored={ignored}",
+                id.as_str()
+            );
+        }
+        cuts
+    }
+
+    /// ADR-0101: the process runs the node's ACP bridge (`<agora> acp-bridge -- <agent>`, [`Manifest::driver`]). Read from the command
+    /// it was started with, since every adapter agent's `agent.level` is `L3Adapter`.
+    fn behind_acp_bridge(&self) -> bool {
+        self.spec.command.get(1).map(String::as_str) == Some("acp-bridge")
+            && self.spec.command.get(2).map(String::as_str) == Some("--")
+    }
+}
+
+struct AdapterEntry {
+    agent: Agent,
+    /// The agent's current state is one it reported itself (see [`Origin`]).
+    state_reported: bool,
+    run_id: Option<[u8; 16]>,
+    /// `None` once a user stop has ended the adapter process.
+    adapter: Option<Adapter>,
+    session_id: String,
+    worktree: PathBuf,
+    branch: String,
+    running: bool,
+    /// What starts the adapter process again, and the checkout its session belongs to.
+    spec: agora_adapters::manifest::AdapterSpec,
+    checkout_root: PathBuf,
+    restarts: u32,
+    restart_at: Option<Instant>,
+    /// What the adapter declared in `initialize` (ADR-0058: `set_mode`, `set_model`).
+    capabilities: Vec<String>,
+    /// The modes and models the adapter last reported (ADR-0058), checked and bounded.
+    options: SessionOptions,
+    /// ADR-0090: what the adapter reports beyond modes and models, and the prompts waiting behind its turn.
+    rich: AdapterRich,
+    /// ADR-0111: the node's log already says this agent's adapter sent `cuts` entries that were ignored (said once per agent).
+    cuts_logged: bool,
+    /// The agent's own mesh endpoint, passed in `session/start` (`mcp_servers`). Kept across restarts after a crash, as a terminal
+    /// agent's is; a stopped agent left the mesh and gets a fresh one when resumed.
+    mesh: Option<agora_adapters::inject::Endpoint>,
+    /// ADR-0059: the options it was started with (their arguments are already in `spec.command`).
+    launch: LaunchChoice,
+    /// A selected folder (ADR-0052): its path as its start held it; a restart after a crash holds it again (F1023). `None` for a
+    /// worktree the node made.
+    folder: Option<PathBuf>,
+    /// #933: the generated Git configuration of the adapter process that runs now (ADR-0098), removed when it ends, is stopped or is
+    /// replaced by a restart (which writes its own). `None` when it is not confined or nothing runs.
+    git_config: Option<crate::gitconfig::LaunchFile>,
+    /// ADR-0101: how the adapter process that runs now (or ran last) was launched; set by every launch path.
+    confinement: Confinement,
+    /// Review of #1103 (B1): what a resumed session said before it answered its start (see `open_session`), read by the next tick
+    /// before anything newer.
+    replayed: Vec<AdapterEvent>,
+    /// P2-16: under a policy that refuses skipping, the first report of the mode (`.0`) or the config options (`.1`) after this launch
+    /// has not been judged yet: the agent is being judged, and no prompt is sent to it until it has been ([`first_awaited`]).
+    awaiting: (bool, bool),
+    /// P2-16: what the node holds in use is refused by its policy and the agent is to be stopped by the next tick (an agent taken up from
+    /// the holder, whose recorded mode no report repeats). No prompt is sent meanwhile.
+    verdict: Option<SkipVerdict>,
+    /// P2-16 (security review of #1244, F1): set when the node stops this run for what it has in use, before its process is ended, so
+    /// a prompt call cut off by that end is answered with the refusal (`agent.option_forbidden`), not as a failure.
+    refusal: Arc<std::sync::OnceLock<SkipVerdict>>,
+    /// P2-16: the queued prompt that became due when a turn ended, held until [`TURN_SETTLE`] has passed, so a report the agent sent in
+    /// the same burst as the turn's end (the mode it switched to) is judged first even when it is read by a later tick.
+    settling: Option<(Next, Instant)>,
+}
+
+/// P2-16: how long a queued prompt waits after the turn that frees it ends. An adapter writes a turn's end and a report of what it now
+/// has in use one line after the other, and the node may read them in two ticks (a pipe hands them over apart); the prompt goes out only
+/// after the reports of at least one more tick were judged. A report sent later than this is judged after the prompt went, as any report
+/// is judged when it comes.
+const TURN_SETTLE: Duration = Duration::from_millis(250);
+
+/// ADR-0094: how often a plain terminal's foreground program is looked at.
+const FOREGROUND_EVERY: Duration = Duration::from_secs(2);
+/// ADR-0094: how often a plain terminal nobody watches and that is idle is looked at, so the list still learns of an agent started in it
+/// without a window open (typed by `agora agent prompt`, the mesh, or in a tab in the background). One `tcgetpgrp` and one short read of
+/// the process's name on Unix; on Windows the snapshot is shared by every terminal of the tick.
+const FOREGROUND_IDLE_EVERY: Duration = Duration::from_secs(10);
+
+struct Entry {
+    agent: Agent,
+    /// The agent's current state is one it reported itself (see [`Origin`]).
+    state_reported: bool,
+    run_id: Option<[u8; 16]>,
+    worktree: PathBuf,
+    branch: String,
+    terminal: Option<TerminalHandle>,
+    pacer: Pacer,
+    /// ADR-0117: what a screen reading waits for before it changes the state, and the terminal's input count at the last check.
+    gate: agora_adapters::Gate,
+    inputs_seen: u64,
+    /// ADR-0118: the order and rate of the current process's own state reports.
+    report_run: ReportRun,
+    next_check: Instant,
+    visible: bool,
+    /// ADR-0094: the kind of the program a person runs by hand in this plain terminal (a `shell` agent), found by its foreground
+    /// program's name; its screen rules read the terminal while it runs. Only the node's process lookup sets it.
+    inside: Option<String>,
+    /// When the foreground program is looked at next ([`FOREGROUND_EVERY`]).
+    next_look: Instant,
+    restarts: u32,
+    restart_at: Option<Instant>,
+    gave_up: bool,
+    extras: Extras,
+    private_config: Option<PathBuf>,
+    /// ADR-0060 Amendment A: the next resume carries the kind's "carry on" message ([`Restore::carry_on`]); said by `restore`, used once.
+    carry_on: bool,
+    /// The last resume did carry it (read by [`carried_on`](Supervisor::carried_on)).
+    carried_on: bool,
+    /// When a native resume of this agent's own session last started, until it ended (see `[resume] fresh_argv`).
+    native_since: Option<Instant>,
+    /// A resume failed at once and the kind has `[resume] fresh_argv`: the next restart starts the session from nothing.
+    fresh_next: bool,
+    /// ADR-0059: the options it was started with (their arguments are in `extras.options`).
+    launch: LaunchChoice,
+    /// A selected folder (ADR-0052): its path as its start held it. A restart or resume holds it again and starts in it, or not at all
+    /// when the path no longer leads to a folder there (F1020, F1021). `None` for a worktree the node made.
+    folder: Option<PathBuf>,
+}
+
+pub struct Supervisor {
+    cfg: SupervisorConfig,
+    kinds: BTreeMap<String, KindEntry>,
+    agents: BTreeMap<AgentId, Entry>,
+    /// Terminal agents that ended and still owe one last usage read.
+    ended_usage: Vec<AgentId>,
+    next_id: u64,
+    hook: Option<LaunchHook>,
+    shared_hook: Option<SharedHook>,
+    abort_hook: Option<AbortHook>,
+    run_hook: Option<RunHook>,
+    /// ADR-0047: reached only per agent ([`crate::sandbox::Sandboxes::for_agent`]): an agent's level depends on its project and kind.
+    sandbox: crate::sandbox::Sandboxes,
+    /// ADR-0084: the secrets this node holds and which kind may receive which.
+    credentials: crate::credentials::Credentials,
+    adapters: BTreeMap<AgentId, AdapterEntry>,
+    /// ADR-0090: the outcome of sends of queued prompts, made on threads of their own (a hung adapter must not stall the tick): `(agent,
+    /// tag, sent)`. The next poll reads them.
+    sent: SentResults,
+    /// ADR-0057: helper -> the agent that started it.
+    parents: BTreeMap<AgentId, AgentId>,
+    /// ADR-0059: the owner's `skip_permissions` policy.
+    skip_permissions: SkipPermissions,
+    /// ADR-0092 (#1133): the owner's `agents.registry` policy; a registry kind it switches off is neither listed nor started.
+    registry: crate::manifests::RegistryPolicy,
+    /// The kinds registered from the ACP registry's converted manifests (by origin, not by name).
+    registry_kinds: BTreeSet<String>,
+    /// #1150: the folder below which a registry kind that starts through a package runner gets an empty working folder of its own
+    /// (`runner_folder`); set by the node (`<data>/runner`). `None` refuses such a start.
+    runner_root: Option<PathBuf>,
+    /// ADR-0079: the terminal holder agents are started through, when this node has one (Unix); `None` runs every agent in the node.
+    holder: Option<std::sync::Arc<HolderHub>>,
+    /// Agents taken up from the holder whose launch options came from the ledger without their arguments (`set_kept_launch`): their
+    /// next process (a restart after a crash) runs without them, so it is not shown with them.
+    kept_launch: BTreeSet<AgentId>,
+    /// Agents taken up from the holder whose next process (a restart) is given the shared servers and skills kept for them on disk
+    /// (`kept_shared_hook`), not new ones: the process the holder kept was given those, and their launch ids came back with it.
+    kept_shared: BTreeSet<AgentId>,
+    kept_shared_hook: Option<KeptSharedHook>,
+    restart_shared_hook: Option<RestartSharedHook>,
+    /// ADR-0064: the record of the worktrees this node makes, and the clean-up's claims; `None` records nothing (tests).
+    workspaces: Option<Arc<crate::workspaces::Workspaces>>,
+    /// ADR-0118: the owner's `agents.self_report = off`: no report token is given and every report is refused.
+    self_report_off: bool,
+    /// ADR-0118 step 4: the folder of the agents' hooks files (`<data>/hooks`); `None` writes none (tests).
+    hooks_root: Option<PathBuf>,
+}
+
+impl Supervisor {
+    pub fn new(cfg: SupervisorConfig) -> Self {
+        // Whether agents can have scopes of their own is learned off the start path, before the first start.
+        agora_platform::prepare_own_scopes();
+        Self {
+            shared_hook: None,
+            cfg,
+            kinds: BTreeMap::new(),
+            agents: BTreeMap::new(),
+            ended_usage: Vec::new(),
+            next_id: 1,
+            hook: None,
+            abort_hook: None,
+            run_hook: None,
+            sandbox: Default::default(),
+            credentials: Default::default(),
+            adapters: BTreeMap::new(),
+            sent: Arc::default(),
+            parents: BTreeMap::new(),
+            skip_permissions: SkipPermissions::default(),
+            registry: crate::manifests::RegistryPolicy::default(),
+            registry_kinds: BTreeSet::new(),
+            runner_root: None,
+            holder: None,
+            kept_launch: BTreeSet::new(),
+            kept_shared: BTreeSet::new(),
+            kept_shared_hook: None,
+            restart_shared_hook: None,
+            workspaces: None,
+            self_report_off: false,
+            hooks_root: None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

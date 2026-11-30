@@ -239,7 +239,7 @@ next frame's.
 ## Pipe agents (ADR-0093, link version 2)
 
 Appended, as the spec is: nothing above changes. Status: built for Unix in ADR-0093 build-order steps 1 and 2 (`crates/agora/src/hold.rs`,
-`crates/agora-platform/src/held.rs` and `unixhold.rs`, `crates/agora-node/src/holder_link.rs`, `holder.rs`, `supervisor.rs`,
+`crates/agora-platform/src/held.rs` and `unixhold.rs`, `crates/agora-node/src/holder_link.rs`, `holder.rs`, `supervisor/`,
 `crates/agora-adapters/src/host.rs`). Windows joins in step 3 with the same frames over the named pipe.
 
 A **pipe agent** is a structured agent: an adapter or an ACP bridge, a program with a pair of pipes (stdin and stdout) and no terminal. The holder

@@ -1,0 +1,852 @@
+//! Registering kinds and starting agents: checks, worktrees, the mesh, injected configuration and adapters.
+
+use super::*;
+
+impl Supervisor {
+    /// Make an agent kind available. Replaces a previous manifest of the same kind.
+    pub fn register(&mut self, manifest: Manifest) {
+        // A hand-made description of a kind replaces a registry one of the same name: it is no longer the registry's (#1133 F5).
+        self.registry_kinds.remove(&manifest.kind);
+        self.register_kind(manifest);
+    }
+
+    /// [`Self::register`] for a kind converted from the ACP registry (ADR-0092, `manifests::Source::Registry`): the owner's
+    /// `agents.registry` policy and the signed-start rule apply to it, by its origin, never by its name alone.
+    pub fn register_from_registry(&mut self, manifest: Manifest) {
+        self.registry_kinds.insert(manifest.kind.clone());
+        self.register_kind(manifest);
+    }
+
+    /// [`Self::register`] or [`Self::register_from_registry`], by where the description came from.
+    pub fn register_loaded(&mut self, loaded: crate::manifests::Loaded) {
+        if loaded.source == crate::manifests::Source::Registry {
+            self.register_from_registry(loaded.manifest);
+        } else {
+            self.register(loaded.manifest);
+        }
+    }
+
+    pub(super) fn register_kind(&mut self, manifest: Manifest) {
+        let detector = Detector::new(&manifest);
+        let ready = Detector::ready(&manifest);
+        let typed = Detector::typed(&manifest);
+        let timing = manifest.detection.map(|d| d.timing()).unwrap_or_default();
+        self.kinds.insert(
+            manifest.kind.clone(),
+            KindEntry {
+                names: manifest.program_names(),
+                manifest,
+                detector,
+                ready,
+                typed,
+                timing,
+            },
+        );
+    }
+
+    /// ADR-0108: whether the agent runs (in this node or in the holder) or waits for a restart: what a forget must not touch.
+    pub fn live(&self, id: &AgentId) -> bool {
+        self.agents
+            .get(id)
+            .is_some_and(|e| e.terminal.is_some() || e.restart_at.is_some())
+            || self
+                .adapters
+                .get(id)
+                .is_some_and(|a| a.running || a.restart_at.is_some())
+    }
+
+    /// Agents that are running or waiting for a restart.
+    pub(super) fn active(&self) -> usize {
+        self.agents
+            .values()
+            .filter(|e| e.terminal.is_some() || e.restart_at.is_some())
+            .count()
+    }
+
+    pub(super) fn check_limits(&self) -> Result<(), SupervisorError> {
+        let active = self.active()
+            + self
+                .adapters
+                .values()
+                .filter(|a| a.running || a.restart_at.is_some())
+                .count();
+        for (resource, max) in [
+            ("agents", self.cfg.limits.max_agents),
+            ("terminals", self.cfg.limits.max_terminals),
+        ] {
+            if let Some(max) = max {
+                if active >= max {
+                    return Err(SupervisorError::ResourceLimit {
+                        resource,
+                        limit: max as u64,
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Disk used by an agent's worktree.
+    pub fn disk_usage(&self, id: &AgentId) -> Result<crate::files::DiskUsage, SupervisorError> {
+        let e = self
+            .agents
+            .get(id)
+            .ok_or_else(|| SupervisorError::NotFound(id.clone()))?;
+        crate::files::disk_usage(&e.worktree).map_err(|e| SupervisorError::Spawn(e.to_string()))
+    }
+
+    /// An agent that cannot be confined is not started unconfined (ADR-0047), and is refused before anything (a worktree) is created.
+    /// #897: an agent of a kind started as a plain process (an adapter or ACP bridge) also needs the platform to confine a command,
+    /// which Windows cannot yet; before, it failed only at spawn, after its worktree was made, as an internal error.
+    pub(super) fn refuse_unconfinable(
+        &self,
+        project: &str,
+        kind: &str,
+    ) -> Result<(), SupervisorError> {
+        // Every start path checks this first, so the owner's registry policy is checked with it.
+        self.refuse_registry(kind)?;
+        let structured = self
+            .kinds
+            .get(kind)
+            .is_some_and(|k| k.manifest.driver(&bridge_program()).is_some());
+        let sb = self.sandbox.for_agent(project, kind);
+        let confinable = if structured {
+            sb.enforceable_for_commands()
+        } else {
+            sb.enforceable()
+        };
+        if confinable {
+            Ok(())
+        } else {
+            Err(SupervisorError::SandboxUnavailable(
+                kind.to_string(),
+                sb.level.name(),
+            ))
+        }
+    }
+
+    /// Create the agent's own worktree and start it there.
+    pub fn start(&mut self, req: &StartRequest, now: Instant) -> Result<AgentId, SupervisorError> {
+        self.start_with_options(req, &Requested::default(), now)
+    }
+
+    /// [`Self::start`] with the launch options a person chose (ADR-0059). Only the person's own start passes options: a helper an agent
+    /// starts (ADR-0057) goes through [`Self::start`] and never gets one.
+    pub fn start_with_options(
+        &mut self,
+        req: &StartRequest,
+        options: &Requested,
+        now: Instant,
+    ) -> Result<AgentId, SupervisorError> {
+        // Checked first: a refused start must not leave a worktree behind.
+        self.check_limits()?;
+        // ADR-0047 decision 1: the project decides the agent's level with its kind, so it is known before anything is judged. A folder
+        // that is no checkout fails the start below, as before; until then it is judged without a project, which lines only raise, so
+        // never less strictly than with one.
+        let checkout = git::discover_checkout(&req.checkout);
+        let pid = checkout
+            .as_ref()
+            .map(|c| c.project.to_string())
+            .unwrap_or_default();
+        let choice = self.launch_choice(&pid, &req.kind, options)?;
+        let kind = self
+            .kinds
+            .get(&req.kind)
+            .ok_or_else(|| SupervisorError::UnknownKind(req.kind.clone()))?;
+        let driver = kind.manifest.driver(&bridge_program());
+        self.refuse_unconfinable(&pid, &req.kind)?;
+        if let Some(spec) = driver {
+            if let Some(p) = spec.command.first().and_then(|c| {
+                agora_adapters::package::revoked_publisher_of(
+                    &agora_adapters::package::agora_home(),
+                    c,
+                )
+            }) {
+                return Err(SupervisorError::PublisherRevoked(req.kind.clone(), p));
+            }
+            let mut spec = spec;
+            spec.command.extend(choice.args.iter().cloned());
+            return self.start_adapter(req, &spec, choice);
+        }
+        let argv = kind.manifest.process.launch.clone();
+        if argv.is_empty() {
+            return Err(SupervisorError::UnknownKind(req.kind.clone()));
+        }
+        let checkout = checkout?;
+        let worktree = req.worktree_root.join(&req.name);
+        let branch = format!("agent/{}", req.name);
+        let created =
+            self.make_worktree(&checkout.root, &worktree, &branch, req.base.as_deref())?;
+
+        let id = AgentId::new(format!("agent-{}", self.next_id));
+        self.next_id += 1;
+        let extras = match self.inject(
+            &id,
+            &req.kind,
+            &checkout.project.to_string(),
+            &worktree,
+            None,
+        ) {
+            Ok(x) => Extras {
+                options: choice.args.clone(),
+                ..x
+            },
+            Err(e) => {
+                self.abandon(&id, created);
+                return Err(e);
+            }
+        };
+        let mut agent = Agent::new(
+            id.clone(),
+            checkout.project,
+            self.cfg.node.clone(),
+            Some(WorktreeId::new(worktree.to_string_lossy())),
+            req.kind.clone(),
+            IntegrationLevel::L1Manifest,
+        );
+        let terminal =
+            match self.first_launch(&id, &pid, &req.kind, &argv, &worktree, &extras, None) {
+                Ok((t, session)) => {
+                    agent.session = session;
+                    t
+                }
+                Err(e) => {
+                    self.abandon(&id, created);
+                    return Err(e);
+                }
+            };
+        self.agents.insert(
+            id.clone(),
+            Entry {
+                agent,
+                state_reported: false,
+                run_id: process_run_id(terminal.pid(), terminal.is_held()),
+                worktree,
+                branch,
+                terminal: Some(terminal),
+                pacer: Pacer::default(),
+                gate: agora_adapters::Gate::default(),
+                inputs_seen: 0,
+                report_run: ReportRun::default(),
+                next_check: now,
+                inside: None,
+                next_look: now,
+                visible: true,
+                restarts: 0,
+                restart_at: None,
+                gave_up: false,
+                extras,
+                private_config: None,
+                carry_on: false,
+                carried_on: false,
+                native_since: None,
+                fresh_next: false,
+                launch: choice,
+                folder: None,
+            },
+        );
+        self.publish_run(&id);
+        Ok(id)
+    }
+
+    /// Explicit directory/worktree launch. Only a worktree created here is rolled back after a failed start.
+    pub fn start_selected(
+        &mut self,
+        req: &StartRequest,
+        project: agora_core::ProjectId,
+        git_root: &Path,
+        separate: bool,
+        now: Instant,
+    ) -> Result<AgentId, SupervisorError> {
+        self.start_selected_with_options(
+            req,
+            project,
+            git_root,
+            separate,
+            &Requested::default(),
+            now,
+            None,
+        )
+    }
+
+    /// [`Self::start_selected`] with the launch options a person chose (ADR-0059); see [`Self::start_with_options`]. `checked` is
+    /// the folder `req.checkout` names, held by the caller from before it checked that folder until after (F1012); it is held here
+    /// when not given. The agent starts in that folder, never in whatever the path names by then.
+    #[allow(clippy::too_many_arguments)] // each is one part of the launch the caller checked
+    pub fn start_selected_with_options(
+        &mut self,
+        req: &StartRequest,
+        project: agora_core::ProjectId,
+        git_root: &Path,
+        separate: bool,
+        options: &Requested,
+        now: Instant,
+        checked: Option<agora_platform::HeldFolder>,
+    ) -> Result<AgentId, SupervisorError> {
+        // Refused before anything is created.
+        let pid = project.to_string();
+        self.launch_choice(&pid, &req.kind, options)?;
+        if !separate {
+            self.refuse_protected(&pid, &req.kind, &req.checkout, &req.worktree_root)?;
+            let folder = held(checked, &req.checkout)?;
+            return self.start_directory_impl(req, project, now, true, options, Some(&folder));
+        }
+        self.check_limits()?;
+        self.refuse_unconfinable(&pid, &req.kind)?;
+        let target = req.worktree_root.join(&req.name);
+        let relative = req
+            .checkout
+            .strip_prefix(git_root)
+            .map_err(|e| SupervisorError::Spawn(e.to_string()))?;
+        let branch = format!("agent/{}", req.name);
+        let folder = held(checked, &req.checkout)?;
+        if !folder.in_place() {
+            return Err(SupervisorError::FolderMoved);
+        }
+        let created = self.make_worktree(git_root, &target, &branch, None)?;
+        let mut direct = req.clone();
+        // F1012: the new worktree is made from the checkout by its path; one that moved meanwhile may have been another project's.
+        let result = (if folder.in_place() {
+            selected_worktree_directory(&target, relative)
+                .map_err(|e| SupervisorError::Spawn(e.to_string()))
+        } else {
+            Err(SupervisorError::FolderMoved)
+        })
+        .and_then(|cwd| {
+            direct.checkout = cwd;
+            self.start_directory_impl(&direct, project, now, false, options, None)
+        });
+        match result {
+            Ok(id) => Ok(id),
+            Err(e) => {
+                self.give_back(created);
+                Err(e)
+            }
+        }
+    }
+
+    /// Start in a user-owned directory, without creating, resetting or removing Git state.
+    pub fn start_in_directory(
+        &mut self,
+        req: &StartRequest,
+        project: agora_core::ProjectId,
+        now: Instant,
+    ) -> Result<AgentId, SupervisorError> {
+        self.start_directory_impl(req, project, now, true, &Requested::default(), None)
+    }
+
+    /// `folder`: the selected folder, held since it was checked (F1012); the agent is started in it.
+    pub(super) fn start_directory_impl(
+        &mut self,
+        req: &StartRequest,
+        project: agora_core::ProjectId,
+        now: Instant,
+        private: bool,
+        options: &Requested,
+        folder: Option<&agora_platform::HeldFolder>,
+    ) -> Result<AgentId, SupervisorError> {
+        self.check_limits()?;
+        self.refuse_removing(&req.checkout)?;
+        let choice = self.launch_choice(&project.to_string(), &req.kind, options)?;
+        self.refuse_unconfinable(&project.to_string(), &req.kind)?;
+        let kind = self
+            .kinds
+            .get(&req.kind)
+            .ok_or_else(|| SupervisorError::UnknownKind(req.kind.clone()))?;
+        let driver = kind.manifest.driver(&bridge_program()).map(|mut spec| {
+            spec.command.extend(choice.args.iter().cloned());
+            spec
+        });
+        let argv = kind.manifest.process.launch.clone();
+        let id = AgentId::new(format!("agent-{}", self.next_id));
+        self.next_id += 1;
+        let worktree = req.checkout.clone();
+        if let Some(spec) = driver {
+            if spec.command.is_empty() {
+                return Err(SupervisorError::UnknownKind(req.kind.clone()));
+            }
+            if let Some(p) = agora_adapters::package::revoked_publisher_of(
+                &agora_adapters::package::agora_home(),
+                &spec.command[0],
+            ) {
+                return Err(SupervisorError::PublisherRevoked(req.kind.clone(), p));
+            }
+            let root =
+                git::discover_checkout(&worktree).map_or_else(|_| worktree.clone(), |c| c.root);
+            let mesh = self.adapter_mesh(&id, &req.kind, &project.to_string(), &worktree);
+            let enforceable = self
+                .sandbox
+                .for_agent(&project.to_string(), &req.kind)
+                .enforceable();
+            // F1012: an adapter is started, and given its folder, by path; the folder must be where it was held before and after.
+            let launched = self
+                .adapter_sandbox(&project.to_string(), &req.kind, &worktree, &spec.command[0])
+                .and_then(|(profile, file)| {
+                    let runner = self.runner_folder(&req.kind, &id)?;
+                    launch_adapter(
+                        &id,
+                        self.holder.as_ref(),
+                        &spec,
+                        &root,
+                        &worktree,
+                        None,
+                        profile,
+                        mesh.as_ref(),
+                        self.credential_vars(&req.kind),
+                        folder,
+                        file,
+                        runner.as_deref(),
+                        enforceable,
+                    )
+                })
+                .map_err(|e| self.program_missing(&req.kind, e));
+            let (adapter, session_id, capabilities, git_config, confinement, _) = match launched {
+                Ok(l) => l,
+                Err(e) => {
+                    if let Some(hook) = &self.abort_hook {
+                        hook(&id);
+                    }
+                    return Err(e);
+                }
+            };
+            // P2-16: judged by its first reports before it takes a prompt (by the tick; the caller waits for that off the lock).
+            let awaiting = first_awaited(&capabilities, self.skip_permissions, confinement);
+            let mut agent = Agent::new(
+                id.clone(),
+                project,
+                self.cfg.node.clone(),
+                None,
+                req.kind.clone(),
+                IntegrationLevel::L3Adapter,
+            );
+            agent.session = Some(session_id.clone());
+            self.adapters.insert(
+                id.clone(),
+                AdapterEntry {
+                    agent,
+                    state_reported: false,
+                    run_id: process_run_id(adapter.pid(), adapter.is_held()),
+                    adapter: Some(adapter),
+                    session_id,
+                    worktree,
+                    branch: String::new(),
+                    running: true,
+                    spec,
+                    checkout_root: root,
+                    restarts: 0,
+                    restart_at: None,
+                    capabilities,
+                    options: SessionOptions::default(),
+                    rich: AdapterRich::default(),
+                    cuts_logged: false,
+                    mesh,
+                    launch: choice,
+                    folder: folder.map(|f| f.path().to_path_buf()),
+                    git_config,
+                    confinement,
+                    replayed: Vec::new(),
+                    awaiting,
+                    verdict: None,
+                    refusal: Arc::default(),
+                    settling: None,
+                },
+            );
+        } else {
+            if argv.is_empty() {
+                return Err(SupervisorError::UnknownKind(req.kind.clone()));
+            }
+            let private_config =
+                private.then(|| req.worktree_root.join(".sessions").join(&req.name));
+            let extras = match self.inject(
+                &id,
+                &req.kind,
+                &project.to_string(),
+                &worktree,
+                private_config.as_deref(),
+            ) {
+                Ok(e) => Extras {
+                    options: choice.args.clone(),
+                    ..e
+                },
+                Err(e) => {
+                    if let Some(hook) = &self.abort_hook {
+                        hook(&id);
+                    }
+                    return Err(e);
+                }
+            };
+            let (terminal, session) = match self.first_launch(
+                &id,
+                &project.to_string(),
+                &req.kind,
+                &argv,
+                &worktree,
+                &extras,
+                folder,
+            ) {
+                Ok(t) => t,
+                Err(e) => {
+                    if let Some(hook) = &self.abort_hook {
+                        hook(&id);
+                    }
+                    return Err(e);
+                }
+            };
+            let mut agent = Agent::new(
+                id.clone(),
+                project,
+                self.cfg.node.clone(),
+                None,
+                req.kind.clone(),
+                IntegrationLevel::L1Manifest,
+            );
+            agent.session = session;
+            self.agents.insert(
+                id.clone(),
+                Entry {
+                    agent,
+                    state_reported: false,
+                    run_id: process_run_id(terminal.pid(), terminal.is_held()),
+                    worktree,
+                    branch: String::new(),
+                    terminal: Some(terminal),
+                    pacer: Pacer::default(),
+                    gate: agora_adapters::Gate::default(),
+                    inputs_seen: 0,
+                    report_run: ReportRun::default(),
+                    next_check: now,
+                    inside: None,
+                    next_look: now,
+                    visible: true,
+                    restarts: 0,
+                    restart_at: None,
+                    gave_up: false,
+                    extras,
+                    private_config,
+                    carry_on: false,
+                    carried_on: false,
+                    native_since: None,
+                    fresh_next: false,
+                    launch: choice,
+                    folder: folder.map(|f| f.path().to_path_buf()),
+                },
+            );
+        }
+        self.publish_run(&id);
+        Ok(id)
+    }
+
+    /// Registers the agent with the mesh through the launch hook and returns the endpoint it is to be given; `None` without a hook or
+    /// when the mesh could not serve it (the mesh is an addition: an agent never fails to start because of it).
+    pub(super) fn join_mesh(
+        &self,
+        id: &AgentId,
+        kind: &str,
+        project: &str,
+        worktree: &Path,
+        identity: Option<String>,
+    ) -> Option<agora_adapters::inject::Endpoint> {
+        let hook = self.hook.as_ref()?;
+        hook(&Launching {
+            id: id.clone(),
+            kind: kind.to_string(),
+            project: project.to_string(),
+            node: self.cfg.node.as_str().to_string(),
+            worktree: worktree.to_path_buf(),
+            identity,
+        })
+    }
+
+    /// The mesh endpoint of an adapter agent, passed to it in `session/start`. No confined identity: the adapter process is not
+    /// started with one (on Windows, the only system that has them, a confined adapter cannot be started at all yet).
+    pub(super) fn adapter_mesh(
+        &self,
+        id: &AgentId,
+        kind: &str,
+        project: &str,
+        worktree: &Path,
+    ) -> Option<agora_adapters::inject::Endpoint> {
+        self.join_mesh(id, kind, project, worktree, None)
+    }
+
+    /// Gives the agent its mesh MCP server as its manifest says (`[mcp]`): asks the hook for an endpoint, writes
+    /// the config file inside the worktree, and returns the arguments and variables to add at every launch.
+    pub(super) fn inject(
+        &self,
+        id: &AgentId,
+        kind: &str,
+        project: &str,
+        worktree: &std::path::Path,
+        private_config: Option<&Path>,
+    ) -> Result<Extras, SupervisorError> {
+        // Made before the endpoint, so the endpoint can admit exactly the process that will hold it.
+        let identity = if self.sandbox.level_for(project, kind) == crate::sandbox::Level::Off {
+            None
+        } else {
+            agora_platform::new_agent_identity()
+        };
+        if self.hook.is_none() {
+            return Ok(Extras {
+                identity,
+                ..Extras::default()
+            });
+        }
+        // The hook registers the agent with the mesh even when its manifest has no `[mcp]` (it may reach the mesh
+        // some other way); only a manifest with `[mcp]` gets anything injected.
+        let endpoint = self.join_mesh(id, kind, project, worktree, identity.clone());
+        self.extras_for(
+            id,
+            kind,
+            project,
+            worktree,
+            private_config,
+            endpoint,
+            identity,
+            true,
+        )
+    }
+
+    /// What [`Self::inject`] gives a launch for an `endpoint` the mesh already serves for the agent: the `[mcp]` configuration (its
+    /// files written), the hooks file, and the owner's shared servers and skills. An agent taken up from the holder gets these for
+    /// the endpoint made again for it, so a restart of its process launches with them as its first launch did. `fresh_shared`: the
+    /// owner's shared servers and skills are given anew (new launch ids); never for a take-up, whose kept ones come back instead
+    /// (`kept_shared_extras`).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn extras_for(
+        &self,
+        id: &AgentId,
+        kind: &str,
+        project: &str,
+        worktree: &std::path::Path,
+        private_config: Option<&Path>,
+        endpoint: Option<agora_adapters::inject::Endpoint>,
+        identity: Option<String>,
+        fresh_shared: bool,
+    ) -> Result<Extras, SupervisorError> {
+        let none = || Extras {
+            identity: identity.clone(),
+            ..Extras::default()
+        };
+        let socket = endpoint.as_ref().map(|e| e.socket.clone());
+        // ADR-0118 step 4: the hooks that report the agent's state, for a kind with `[hooks]`, with or without `[mcp]`.
+        let (hook_args, hook_reads) = self.hooks_for(id, project, kind, endpoint.as_ref())?;
+        let (Some(endpoint), Some(spec)) = (
+            endpoint,
+            self.kinds.get(kind).and_then(|k| k.manifest.mcp.clone()),
+        ) else {
+            // ADR-0122 step 5: skills need no mesh, so a kind with `[skills]` and no `[mcp]` (or no endpoint) gets them too.
+            let (mut argv, mut read) = (Vec::new(), Vec::new());
+            if fresh_shared {
+                let skills_spec = self.kinds.get(kind).and_then(|k| k.manifest.skills.clone());
+                if let Some(sk) = skills_spec {
+                    if let Some(given) = self
+                        .shared_hook
+                        .as_ref()
+                        .and_then(|h| h(id, project, kind, false, Some(sk.layout)))
+                    {
+                        if !given.skills.is_empty() {
+                            argv.extend(
+                                agora_adapters::inject::skills_args(&sk, &given.skills_dir)
+                                    .map_err(|e| SupervisorError::Spawn(format!("skills: {e}")))?,
+                            );
+                            read.push(given.skills_dir);
+                        }
+                    }
+                }
+            }
+            argv.extend(hook_args);
+            read.extend(hook_reads);
+            return Ok(Extras {
+                socket,
+                argv,
+                read,
+                ..none()
+            });
+        };
+        let mut plan = agora_adapters::inject::plan(&spec, worktree, &endpoint)
+            .map_err(|e| SupervisorError::Spawn(format!("mcp injection: {e}")))?;
+        if let Some(config_root) = private_config {
+            if !plan.files.is_empty()
+                && spec.method == agora_adapters::manifest::McpMethod::ConfigFile
+            {
+                return Err(SupervisorError::DirectoryUnsupported(kind.to_string()));
+            }
+            std::fs::create_dir_all(config_root)
+                .map_err(|e| SupervisorError::Spawn(e.to_string()))?;
+            for (path, contents) in &plan.files {
+                let relative = path
+                    .strip_prefix(worktree)
+                    .map_err(|e| SupervisorError::Spawn(e.to_string()))?;
+                let target = config_root.join(relative);
+                write_in_worktree(config_root, &target, contents)
+                    .map_err(|e| SupervisorError::Spawn(e.to_string()))?;
+                let (old, new) = (path.to_string_lossy(), target.to_string_lossy());
+                for arg in &mut plan.argv_extra {
+                    *arg = arg.replace(old.as_ref(), new.as_ref());
+                }
+                for (_, value) in &mut plan.env {
+                    *value = value.replace(old.as_ref(), new.as_ref());
+                }
+            }
+        } else {
+            for (path, contents) in &plan.files {
+                write_in_worktree(worktree, path, contents)
+                    .map_err(|e| SupervisorError::Spawn(e.to_string()))?;
+            }
+        }
+        // #896: the mesh bridge the agent is told to run is the node's own executable, which may sit in a folder only the user may
+        // open (on Windows `%LOCALAPPDATA%\Programs\Agora`). A confined agent may read and run that one file, nothing beside it.
+        let mut read: Vec<PathBuf> = private_config
+            .map(Path::to_path_buf)
+            .into_iter()
+            .chain(std::iter::once(endpoint.command.clone()))
+            .collect();
+        let mut argv = plan.argv_extra;
+        // ADR-0122 step 3b: the owner's shared MCP servers, in a file of the node's own outside the worktree (they may hold secrets),
+        // only for a kind that says how it takes a second file. Step 5: the shared skills, in a folder of the node's own laid out as
+        // the kind's `[skills]` says, only for a kind that says how it loads one.
+        let skills_spec = self.kinds.get(kind).and_then(|k| k.manifest.skills.clone());
+        let takes_servers = !spec.shared_flag.is_empty();
+        if fresh_shared && (takes_servers || skills_spec.is_some()) {
+            if let Some(given) = self.shared_hook.as_ref().and_then(|h| {
+                h(
+                    id,
+                    project,
+                    kind,
+                    takes_servers,
+                    skills_spec.as_ref().map(|sk| sk.layout),
+                )
+            }) {
+                if !given.servers.is_empty() {
+                    let file = given.servers_file;
+                    if let Some(dir) = file.parent() {
+                        std::fs::create_dir_all(dir)
+                            .map_err(|e| SupervisorError::Spawn(e.to_string()))?;
+                    }
+                    agora_platform::write_private(
+                        &file,
+                        agora_adapters::inject::shared_json(&given.servers).as_bytes(),
+                    )
+                    .map_err(|e| SupervisorError::Spawn(e.to_string()))?;
+                    argv.extend(
+                        agora_adapters::inject::shared_args(&spec, &file)
+                            .map_err(|e| SupervisorError::Spawn(format!("mcp injection: {e}")))?,
+                    );
+                    read.push(file);
+                }
+                // Written by the hook already; one it could not write gives no skill, and the agent starts without them.
+                if let (Some(sk), false) = (&skills_spec, given.skills.is_empty()) {
+                    argv.extend(
+                        agora_adapters::inject::skills_args(sk, &given.skills_dir)
+                            .map_err(|e| SupervisorError::Spawn(format!("skills: {e}")))?,
+                    );
+                    read.push(given.skills_dir);
+                }
+            }
+        }
+        argv.extend(hook_args);
+        read.extend(hook_reads);
+        Ok(Extras {
+            read,
+            argv,
+            env: plan.env,
+            identity,
+            socket,
+            options: Vec::new(),
+        })
+    }
+
+    /// Starts an agent through its L3 adapter: own worktree, adapter process, `initialize`, `session/start`.
+    pub(super) fn start_adapter(
+        &mut self,
+        req: &StartRequest,
+        spec: &agora_adapters::manifest::AdapterSpec,
+        launch: LaunchChoice,
+    ) -> Result<AgentId, SupervisorError> {
+        let checkout = git::discover_checkout(&req.checkout)?;
+        let worktree = req.worktree_root.join(&req.name);
+        let branch = format!("agent/{}", req.name);
+        if spec.command.is_empty() {
+            return Err(SupervisorError::UnknownKind(req.kind.clone()));
+        }
+        let created =
+            self.make_worktree(&checkout.root, &worktree, &branch, req.base.as_deref())?;
+        let id = AgentId::new(format!("agent-{}", self.next_id));
+        self.next_id += 1;
+        let project = checkout.project.to_string();
+        let mesh = self.adapter_mesh(&id, &req.kind, &project, &worktree);
+        let enforceable = self.sandbox.for_agent(&project, &req.kind).enforceable();
+        let result = self
+            .adapter_sandbox(&project, &req.kind, &worktree, &spec.command[0])
+            .and_then(|(profile, file)| {
+                let runner = self.runner_folder(&req.kind, &id)?;
+                launch_adapter(
+                    &id,
+                    self.holder.as_ref(),
+                    spec,
+                    &checkout.root,
+                    &worktree,
+                    None,
+                    profile,
+                    mesh.as_ref(),
+                    self.credential_vars(&req.kind),
+                    None,
+                    file,
+                    runner.as_deref(),
+                    enforceable,
+                )
+            })
+            .map_err(|e| self.program_missing(&req.kind, e));
+        let (adapter, session_id, capabilities, git_config, confinement, _) = match result {
+            Ok(started) => started,
+            Err(error) => {
+                self.abandon(&id, created);
+                return Err(error);
+            }
+        };
+        // P2-16: judged by its first reports before it takes a prompt (by the tick; the caller waits for that off the lock).
+        let awaiting = first_awaited(&capabilities, self.skip_permissions, confinement);
+        let mut agent = Agent::new(
+            id.clone(),
+            checkout.project,
+            self.cfg.node.clone(),
+            Some(WorktreeId::new(worktree.to_string_lossy())),
+            req.kind.clone(),
+            IntegrationLevel::L3Adapter,
+        );
+        agent.session = Some(session_id.clone());
+        self.adapters.insert(
+            id.clone(),
+            AdapterEntry {
+                agent,
+                state_reported: false,
+                run_id: process_run_id(adapter.pid(), adapter.is_held()),
+                adapter: Some(adapter),
+                session_id,
+                worktree,
+                branch,
+                running: true,
+                spec: spec.clone(),
+                checkout_root: checkout.root,
+                restarts: 0,
+                restart_at: None,
+                capabilities,
+                options: SessionOptions::default(),
+                rich: AdapterRich::default(),
+                cuts_logged: false,
+                mesh,
+                launch,
+                folder: None,
+                git_config,
+                confinement,
+                replayed: Vec::new(),
+                awaiting,
+                verdict: None,
+                refusal: Arc::default(),
+                settling: None,
+            },
+        );
+        self.publish_run(&id);
+        Ok(id)
+    }
+}

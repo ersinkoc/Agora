@@ -77,7 +77,7 @@ fn the_new_codes_round_trip_and_decode_in_the_typed_message() {
         })
         .collect();
     assert_eq!(errors.len(), 3, "one fixture per new shape");
-    // What the node builds for each (crates/agora-node/src/supervisor.rs) is exactly what the fixtures hold.
+    // What the node builds for each (crates/agora-node/src/supervisor/) is exactly what the fixtures hold.
     let no_answer = |call: &str| {
         Error::new(ErrorCode::AdapterNoAnswer)
             .with("kind", "fake-adapter")

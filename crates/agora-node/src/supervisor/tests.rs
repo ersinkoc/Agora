@@ -1,0 +1,1856 @@
+use super::*;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod hold_rest_tests {
+    use super::*;
+
+    /// ADR-0117 (agora-ac's read of 0b2eb1f5): a kind whose only rest-like rule is a hold still "detects", so a dispatch waiting for it
+    /// is never pasted into the view the hold keeps (`between_turns(Unknown, true)` holds it).
+    #[test]
+    fn a_kind_with_a_hold_rule_detects_rest() {
+        let manifest = |rules: &str| {
+            Manifest::parse(&format!(
+                "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 8\n[process]\nlaunch = [\"k\"]\n{rules}"
+            ))
+            .unwrap()
+        };
+        let working = "[[rules]]\nid = \"w\"\nstate = \"working\"\npriority = 800\nregion = \"bottom_lines(3)\"\ncontains = \"busy\"\n";
+        let hold = "[[rules]]\nid = \"pager\"\nstate = \"hold\"\npriority = 850\nregion = \"bottom_lines(3)\"\ncontains = \"(END)\"\n";
+        assert!(!detects_rest(&manifest(working)));
+        assert!(detects_rest(&manifest(&format!("{working}{hold}"))));
+        assert!(!crate::task_dispatch::between_turns(
+            AgentState::Unknown,
+            true
+        ));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod adapter_option_tests {
+    use super::*;
+
+    /// A held adapter agent taken up: the ledger's state is the adapter's own word unless it is `Unknown`.
+    #[test]
+    fn a_taken_up_adapter_agents_state_is_its_own_unless_unknown() {
+        use AgentState::*;
+        for (state, reported) in [
+            (Working, true),
+            (Blocked, true),
+            (Idle, true),
+            (Done, true),
+            (Unknown, false),
+        ] {
+            assert_eq!(held_state_reported(state), reported, "{state:?}");
+        }
+    }
+
+    /// `AgentStateChanged.reported` follows where the state came from: the agent's own report sets it (also for the state the screen
+    /// already showed), a screen reading never changes it, and a fact of the node's own clears it only when it changes the state
+    /// or leaves it `Unknown`.
+    #[test]
+    fn the_reported_flag_follows_where_the_state_came_from() {
+        let mut agent = Agent::new(
+            AgentId::new("agent-1"),
+            agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap(),
+            NodeId::new("n"),
+            None,
+            "fake",
+            IntegrationLevel::L1Manifest,
+        );
+        let mut reported = false;
+        let mut step = |state, origin| {
+            let mut events = Vec::new();
+            apply_state(&mut agent, &mut reported, state, origin, &mut events);
+            let said = events
+                .into_iter()
+                .map(|e| match e {
+                    SupervisorEvent::StateChanged {
+                        state, reported, ..
+                    } => (state, reported),
+                    other => panic!("{other:?}"),
+                })
+                .collect::<Vec<_>>();
+            (said, reported)
+        };
+        use AgentState::{Blocked, Done, Unknown, Working};
+        assert_eq!(
+            step(Working, Origin::Screen),
+            (vec![(Working, false)], false)
+        );
+        assert_eq!(step(Working, Origin::Screen), (vec![], false));
+        // The agent says what the screen showed: only where it came from changed.
+        assert_eq!(step(Working, Origin::Agent), (vec![(Working, true)], true));
+        assert_eq!(step(Working, Origin::Agent), (vec![], true));
+        // The screen does not outrank it, and does not take the flag away.
+        assert_eq!(step(Blocked, Origin::Screen), (vec![], true));
+        assert_eq!(step(Done, Origin::Agent).0, [(Done, true)]);
+        // A stop of an agent that said it was done: nothing new, the state is still its word.
+        assert_eq!(step(Done, Origin::Node), (vec![], true));
+        // An end that changes the state is the node's fact.
+        assert_eq!(step(Blocked, Origin::Agent).0, [(Blocked, true)]);
+        assert_eq!(step(Done, Origin::Node), (vec![(Done, false)], false));
+        // The agent says it does not know, then its process crashes: the state is the same, but no longer its own word.
+        assert_eq!(step(Unknown, Origin::Agent), (vec![(Unknown, true)], true));
+        assert_eq!(step(Unknown, Origin::Node), (vec![(Unknown, false)], false));
+        assert_eq!(step(Unknown, Origin::Node), (vec![], false));
+    }
+
+    /// #896: an agent given the mesh may read (and so run) the mesh bridge it is told to start, the node's own executable, which may
+    /// sit in a folder only the user may open; that file is added to what it may read, not its folder.
+    #[test]
+    fn an_agent_with_the_mesh_may_read_the_bridge_program_and_only_that_file() {
+        let root = std::env::temp_dir().join(format!("agora-sup-bridge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (worktree, programs) = (root.join("work"), root.join("programs"));
+        std::fs::create_dir_all(&worktree).unwrap();
+        std::fs::create_dir_all(&programs).unwrap();
+        let bridge = programs.join("agora-bridge");
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"meshy\"\ndisplay_name = \"M\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"claude\"]\n\
+                 [mcp]\nmethod = \"env\"\n[mcp.env]\nAGORA_MCP = \"{mcp_command} mesh stdio\"\n",
+            )
+            .unwrap(),
+        );
+        let (command, socket) = (bridge.clone(), worktree.join("mesh.sock"));
+        sup.set_launch_hook(Box::new(move |_| {
+            Some(agora_adapters::inject::Endpoint {
+                command: command.clone(),
+                socket: socket.clone(),
+            })
+        }));
+        let extras = sup
+            .inject(&AgentId::new("agent-1"), "meshy", "p", &worktree, None)
+            .unwrap();
+        assert_eq!(
+            extras.read,
+            vec![bridge],
+            "the bridge file itself, not its folder"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// ADR-0122 step 5 (review of 5c7c1410): a kind with `[skills]` and no `[mcp]` gets the shared skills too; they need no mesh.
+    #[test]
+    fn a_kind_with_skills_and_no_mesh_gets_its_shared_skills() {
+        let root = std::env::temp_dir().join(format!("agora-sup-skills-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (worktree, skills) = (root.join("work"), root.join("skills"));
+        std::fs::create_dir_all(&worktree).unwrap();
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"skilled\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 7\n[process]\nlaunch = [\"claude\"]\n\
+                 [skills]\nlayout = \"claude_plugin\"\nflag = [\"--plugin-dir\", \"{skills_dir}\"]\n",
+            )
+            .unwrap(),
+        );
+        sup.set_launch_hook(Box::new(|_| None));
+        let dir = skills.clone();
+        sup.set_shared_hook(Box::new(move |_, _, _, servers, layout| {
+            assert!(!servers, "no servers without the mesh");
+            assert!(layout.is_some());
+            Some(SharedGiven {
+                servers_file: PathBuf::new(),
+                servers: Vec::new(),
+                skills_dir: dir.clone(),
+                skills: vec![("review".into(), agora_protocol::v1::SkillDef::default())],
+            })
+        }));
+        let extras = sup
+            .inject(&AgentId::new("agent-1"), "skilled", "p", &worktree, None)
+            .unwrap();
+        assert_eq!(
+            extras.argv,
+            [
+                "--plugin-dir".to_string(),
+                skills.to_string_lossy().into_owned()
+            ]
+        );
+        assert_eq!(extras.read, vec![skills]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #902: an adapter the node gave up on always ends as a failure: its own failing code is kept, a signal (a crash, or SIGKILL from
+    /// an out-of-memory killer) becomes the positive code a shell reports (never the negative value a window reads as a stop), and a
+    /// status that is not known or says success goes out as exit code 1 without being said as its code.
+    #[test]
+    fn an_adapter_given_up_on_ends_as_a_failure() {
+        let st = |code, signal| ExitStatus { code, signal };
+        let wire = |code| st(Some(code), None);
+        assert_eq!(gave_up_status(Some(st(Some(3), None))), (wire(3), Some(3)));
+        assert_eq!(
+            gave_up_status(Some(st(None, Some(9)))),
+            (wire(137), Some(137))
+        );
+        assert_eq!(
+            gave_up_status(Some(st(None, Some(15)))),
+            (wire(143), Some(143))
+        );
+        assert_eq!(
+            gave_up_status(Some(st(None, Some(11)))),
+            (wire(139), Some(139))
+        );
+        assert_eq!(gave_up_status(Some(st(Some(0), None))), (wire(1), None));
+        assert_eq!(gave_up_status(Some(st(None, None))), (wire(1), None));
+        assert_eq!(gave_up_status(None), (wire(1), None));
+        for (status, _) in [
+            gave_up_status(Some(st(None, Some(9)))),
+            gave_up_status(None),
+        ] {
+            assert!(!status.success() && status.code.is_some_and(|c| c > 0));
+        }
+    }
+
+    /// ADR-0095: `TaskDispatched.agent_skips_permissions` is true for a launch option that skips, the current mode that skips, a boolean
+    /// option that skips and is on, or a select whose current choice skips; never for one that is offered but not in use.
+    #[test]
+    fn an_agent_skips_permissions_by_its_launch_its_mode_or_an_option_in_use() {
+        let opt = |id: &str, skips: bool| SessionOption {
+            id: id.into(),
+            skips_permissions: skips,
+            ..SessionOption::default()
+        };
+        let mut options = SessionOptions {
+            modes: vec![opt("build", false), opt("bypass", true)],
+            current_mode: "build".into(),
+            ..SessionOptions::default()
+        };
+        let boolean = |current: &str| ConfigOption {
+            id: "auto_approve".into(),
+            boolean: true,
+            current: current.into(),
+            skips_permissions: true,
+            ..ConfigOption::default()
+        };
+        let select = |current: &str| ConfigOption {
+            id: "approvals".into(),
+            current: current.into(),
+            choices: vec![opt("ask", false), opt("turbo", true)],
+            ..ConfigOption::default()
+        };
+        assert!(!skips_now(false, &options, &[]));
+        assert!(skips_now(true, &options, &[]));
+        assert!(!skips_now(
+            false,
+            &options,
+            &[boolean("false"), select("ask")]
+        ));
+        assert!(skips_now(false, &options, &[boolean("true")]));
+        assert!(skips_now(false, &options, &[select("turbo")]));
+        options.current_mode = "bypass".into();
+        assert!(skips_now(false, &options, &[]));
+        // A mode no longer offered (the id does not match one of the list) does not count.
+        options.current_mode = String::new();
+        assert!(!skips_now(false, &options, &[]));
+    }
+
+    /// P2-16: what an adapter agent has in use is judged against the `skip_permissions` policy as a switch is: `forbid` refuses a
+    /// mode or a config option in use that skips (a boolean on, a select's choice), `confined_only` unless the launch was recorded
+    /// as confined (an unknown one is refused), `allow` never; nothing in use that skips is never refused, nor an option offered and
+    /// not in use. The judge takes the bounded report, so the node's own rule (`perm`) counts as well as the adapter's word.
+    #[test]
+    fn what_an_agent_has_in_use_is_refused_as_a_switch_to_it_would_be() {
+        fn judge(
+            p: SkipPermissions,
+            c: Confinement,
+            o: &SessionOptions,
+            cfg: &[ConfigOption],
+        ) -> Option<(&'static str, &'static str)> {
+            skip_in_use_refused(p, c, o, cfg).map(|v| (v.policy, v.setting))
+        }
+        use Confinement::{Confined, Unconfined, Unknown};
+        use SkipPermissions::{Allow, ConfinedOnly, Forbid};
+        let opt = |id: &str, skips: bool| SessionOption {
+            id: id.into(),
+            name: id.into(),
+            skips_permissions: skips,
+            ..SessionOption::default()
+        };
+        let modes = |current: &str| SessionOptions {
+            modes: vec![opt("default", false), opt("bypassPermissions", true)],
+            current_mode: current.into(),
+            ..SessionOptions::default()
+        };
+        let boolean = |current: &str| ConfigOption {
+            id: "auto_approve".into(),
+            boolean: true,
+            current: current.into(),
+            skips_permissions: true,
+            ..ConfigOption::default()
+        };
+        let asks = modes("default");
+        let skips = modes("bypassPermissions");
+        for c in [Confined, Unconfined, Unknown] {
+            assert_eq!(judge(Forbid, c, &skips, &[]), Some(("forbid", "mode")));
+            assert_eq!(judge(Allow, c, &skips, &[]), None);
+            assert_eq!(judge(Forbid, c, &asks, &[]), None);
+        }
+        assert_eq!(judge(ConfinedOnly, Confined, &skips, &[]), None);
+        for c in [Unconfined, Unknown] {
+            assert_eq!(
+                judge(ConfinedOnly, c, &skips, &[]),
+                Some(("confined_only", "mode"))
+            );
+        }
+        // A config option in use: a boolean that is on, a select whose choice skips (flagged by the node's rule, not the adapter's).
+        assert_eq!(
+            judge(Forbid, Unknown, &asks, &[boolean("true")]),
+            Some(("forbid", "config"))
+        );
+        assert_eq!(judge(Forbid, Unknown, &asks, &[boolean("false")]), None);
+        // A boolean whose protective value is ON (`ask_for_approval`): off skips, on does not, as a switch to either is judged; one
+        // whose words do not say which value protects counts as skipping at both, as a switch does.
+        let named = |id: &str, current: &str| {
+            bounded_config(vec![ConfigOption {
+                id: id.into(),
+                name: id.into(),
+                category: "mode".into(),
+                boolean: true,
+                current: current.into(),
+                ..ConfigOption::default()
+            }])
+        };
+        assert_eq!(
+            judge(Forbid, Unknown, &asks, &named("ask_for_approval", "false")),
+            Some(("forbid", "config"))
+        );
+        assert_eq!(
+            judge(Forbid, Unknown, &asks, &named("ask_for_approval", "true")),
+            None
+        );
+        for v in ["true", "false"] {
+            assert_eq!(
+                judge(Forbid, Unknown, &asks, &named("permissions", v)),
+                Some(("forbid", "config")),
+                "{v}"
+            );
+        }
+        // A plain boolean that is not about permissions is never refused.
+        let plain = bounded_config(vec![ConfigOption {
+            id: "extended".into(),
+            name: "Extended thinking".into(),
+            category: "thought_level".into(),
+            boolean: true,
+            current: "true".into(),
+            ..ConfigOption::default()
+        }]);
+        assert_eq!(judge(Forbid, Unknown, &asks, &plain), None);
+        let select = |current: &str| {
+            bounded_config(vec![config("approvals", "mode", current, &["ask", "yolo"])])
+        };
+        assert_eq!(
+            judge(Forbid, Unknown, &asks, &select("yolo")),
+            Some(("forbid", "config"))
+        );
+        assert_eq!(judge(Forbid, Unknown, &asks, &select("ask")), None);
+        // A mode the adapter did not flag, read by the node's own rule once bounded as a report is.
+        let reported = bounded_options(SessionOptions {
+            modes: vec![opt("default", false), opt("yolo", false)],
+            current_mode: "yolo".into(),
+            ..SessionOptions::default()
+        });
+        assert_eq!(
+            judge(Forbid, Unknown, &reported, &[]),
+            Some(("forbid", "mode"))
+        );
+        // The mode comes first when both skip.
+        assert_eq!(
+            judge(Forbid, Unknown, &skips, &[boolean("true")]),
+            Some(("forbid", "mode"))
+        );
+        // Security review of #1244, F2: an id in use that is not in the report's list is judged on the id alone (never dropped as
+        // unknown), as is a select's value that is not one of its choices; the model in use as a model switch is; the verdict names
+        // the id.
+        let unlisted = |current: &str| SessionOptions {
+            modes: vec![opt("default", false)],
+            current_mode: current.into(),
+            ..SessionOptions::default()
+        };
+        assert_eq!(
+            judge(Forbid, Unknown, &unlisted("yolo"), &[]),
+            Some(("forbid", "mode"))
+        );
+        assert_eq!(
+            judge(Forbid, Unknown, &unlisted("turbo"), &[]),
+            Some(("forbid", "mode"))
+        );
+        assert_eq!(judge(Forbid, Unknown, &unlisted("plan"), &[]), None);
+        let off_list = vec![config("approvals", "mode", "yolo", &["ask"])];
+        assert_eq!(
+            judge(Forbid, Unknown, &asks, &off_list),
+            Some(("forbid", "config"))
+        );
+        let model = SessionOptions {
+            models: vec![opt("claude-x", false), opt("yolo-fast", false)],
+            current_model: "yolo-fast".into(),
+            ..asks.clone()
+        };
+        assert_eq!(
+            judge(Forbid, Unknown, &model, &[]),
+            Some(("forbid", "model"))
+        );
+        let plain_model = SessionOptions {
+            current_model: "auto".into(),
+            ..model.clone()
+        };
+        assert_eq!(judge(Forbid, Unknown, &plain_model, &[]), None);
+        assert_eq!(
+            skip_in_use_refused(Forbid, Unknown, &unlisted("yolo"), &[]).map(|v| v.option),
+            Some("yolo".to_string())
+        );
+    }
+
+    #[test]
+    fn claude_code_session_markers_are_left_out_only_when_the_node_runs_inside_a_session() {
+        let names = |l: &[&str]| {
+            l.iter()
+                .map(std::ffi::OsString::from)
+                .collect::<Vec<_>>()
+                .into_iter()
+        };
+        assert!(inherited_session_markers(names(&["PATH", "CLAUDE_CODE_USE_BEDROCK"])).is_empty());
+        for marker in ["CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION"] {
+            let removed = inherited_session_markers(names(&["PATH", marker]));
+            assert!(agora_platform::env_removed("CLAUDECODE".as_ref(), &removed));
+            assert!(agora_platform::env_removed(
+                "CLAUDE_CODE_CHILD_SESSION".as_ref(),
+                &removed
+            ));
+            assert!(agora_platform::env_removed(
+                "CLAUDE_CODE_ENTRYPOINT".as_ref(),
+                &removed
+            ));
+            assert!(!agora_platform::env_removed("PATH".as_ref(), &removed));
+            assert!(!agora_platform::env_removed(
+                "CLAUDE_CONFIG_DIR".as_ref(),
+                &removed
+            ));
+        }
+    }
+
+    #[test]
+    fn a_grant_needs_an_agent_program_from_launch_acp_or_adapter() {
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        let head = |k: &str| {
+            format!("kind = \"{k}\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 1\n")
+        };
+        let mcp = "[mcp]\nmethod = \"cli_flag\"\nflag = [\"--mcp\", \"{config_file}\"]\n";
+        let cases = [
+            (
+                "agent",
+                format!("{}[process]\nlaunch = [\"claude\"]\n{mcp}", head("agent")),
+                true,
+            ),
+            (
+                "bare",
+                format!("{}[process]\nlaunch = [\"claude\"]\n", head("bare")),
+                false,
+            ),
+            (
+                "pyl",
+                format!(
+                    "{}[process]\nlaunch = [\"/usr/bin/python3.12\", \"x.py\"]\n{mcp}",
+                    head("pyl")
+                ),
+                false,
+            ),
+            (
+                "acp-ok",
+                format!(
+                    "{}[structured]\nacp = {{ argv = [\"opencode\", \"acp\"] }}\n",
+                    head("acp-ok")
+                ),
+                true,
+            ),
+            (
+                "acp-py",
+                format!(
+                    "{}[structured]\nacp = {{ argv = [\"python3\", \"a.py\"] }}\n",
+                    head("acp-py")
+                ),
+                false,
+            ),
+            (
+                "acp-env",
+                format!(
+                    "{}[structured]\nacp = {{ argv = [\"env\", \"-S\", \"x\"] }}\n",
+                    head("acp-env")
+                ),
+                false,
+            ),
+            (
+                "ad-ok",
+                format!(
+                    "{}[adapter]\ncommand = [\"agora-adapter-x\"]\n",
+                    head("ad-ok")
+                ),
+                true,
+            ),
+            (
+                "ad-bash",
+                format!(
+                    "{}[adapter]\ncommand = [\"C:\\\\Tools\\\\BASH.EXE\", \"-c\"]\n",
+                    head("ad-bash")
+                ),
+                false,
+            ),
+            (
+                "ad-npx",
+                format!(
+                    "{}[adapter]\ncommand = [\"npx\", \"pkg\"]\n",
+                    head("ad-npx")
+                ),
+                false,
+            ),
+        ];
+        for (kind, src, _) in &cases {
+            sup.register(Manifest::parse(src).unwrap_or_else(|e| panic!("{kind}: {e:?}")));
+        }
+        for (kind, _, want) in &cases {
+            assert_eq!(sup.grantable(kind), *want, "{kind}");
+        }
+        for p in [
+            "pypy3", "PWSH.exe", "wsl.exe", "uvx", "bunx", "nohup", "setsid", "xargs", "stdbuf",
+            "cmd.cmd", "node22",
+        ] {
+            assert!(runs_anything(p), "{p}");
+        }
+        for p in ["claude", "codex", "wstack", "opencode"] {
+            assert!(!runs_anything(p), "{p}");
+        }
+    }
+
+    /// ADR-0101, Codex review of PR #1007: "always" (and, behind an ACP bridge that did not declare `approval_scopes`, a single Allow)
+    /// under `skip_permissions = confined_only` follows how the agent's own process was launched, never the node's sandbox setting
+    /// now: an adapter the holder runs is unconfined (also once a node that confines took it up), and a launch with nothing recorded
+    /// fails closed.
+    #[test]
+    fn always_follows_the_agents_own_launch_never_the_nodes_sandbox_setting() {
+        use crate::launch_options::SkipPermissions as S;
+        use Confinement as C;
+        for (policy, confinement, want) in [
+            (S::Allow, C::Confined, true),
+            (S::Allow, C::Unconfined, true),
+            (S::Allow, C::Unknown, true),
+            (S::ConfinedOnly, C::Confined, true),
+            (S::ConfinedOnly, C::Unconfined, false),
+            (S::ConfinedOnly, C::Unknown, false),
+            (S::Forbid, C::Confined, false),
+            (S::Forbid, C::Unconfined, false),
+            (S::Forbid, C::Unknown, false),
+        ] {
+            assert_eq!(
+                always_by_policy(policy, confinement),
+                want,
+                "{policy:?} {confinement:?}"
+            );
+        }
+
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        sup.register(
+            Manifest::parse(
+                "kind = \"acp\"\ndisplay_name = \"A\"\nversion = \"1\"\nmin_engine = 1\n[structured]\nacp = { argv = [\"opencode\", \"acp\"] }\n",
+            )
+            .unwrap(),
+        );
+        // The node confines agents now (the old check read only this), and its policy allows "always" only for a confined agent.
+        sup.set_sandbox(crate::sandbox::SandboxPolicy {
+            level: crate::sandbox::Level::Worktree,
+            ..Default::default()
+        });
+        sup.set_skip_permissions(S::ConfinedOnly);
+        let id = AgentId::new("agent-1");
+        sup.restore(Restore {
+            id: id.clone(),
+            kind: "acp".into(),
+            project: agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap(),
+            folder: std::env::temp_dir(),
+            directory: true,
+            branch: String::new(),
+            session: None,
+            carry_on: false,
+            private_config: None,
+        })
+        .unwrap();
+        assert!(sup.adapters[&id].behind_acp_bridge());
+        let terms = |sup: &Supervisor| {
+            let decide = sup.approval_decide(&id);
+            (sup.approval_raise_terms(&id), decide.always, decide.once)
+        };
+        // Restored, nothing launched yet: unknown, refused.
+        assert_eq!(sup.confinement(&id), Some(C::Unknown));
+        assert_eq!(terms(&sup), (Some((false, false)), false, false));
+        // Taken up from the holder (unconfined by design) by this confining node: neither "always" nor, behind a bridge from before
+        // ADR-0101, a single Allow.
+        sup.adapters.get_mut(&id).unwrap().confinement = C::Unconfined;
+        assert_eq!(terms(&sup), (Some((false, false)), false, false));
+        sup.adapters.get_mut(&id).unwrap().capabilities = vec!["approval_scopes".into()];
+        assert_eq!(terms(&sup), (Some((true, false)), false, true));
+        // Launched confined by this node: allowed.
+        sup.adapters.get_mut(&id).unwrap().confinement = C::Confined;
+        assert_eq!(terms(&sup), (Some((true, true)), true, true));
+        sup.adapters.get_mut(&id).unwrap().capabilities.clear();
+        assert_eq!(terms(&sup), (Some((false, true)), false, true));
+    }
+
+    /// ADR-0047 decision 1: `confined_only` judges a launch option by the starting agent's own level (its kind's and its project's
+    /// lines), never the node's default: allowed for a kind or project confined by a line, refused for another kind with none.
+    #[test]
+    fn confined_only_follows_the_agents_own_level_by_project_and_kind() {
+        use crate::sandbox::{Level, Sandboxes};
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        for kind in ["k", "j"] {
+            sup.register(
+                Manifest::parse(&format!(
+                    "kind = \"{kind}\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 2\n[process]\nlaunch = [\"k\"]\n\
+                     [[launch.option]]\nid = \"skip\"\nlabel = \"option-skip\"\nargs = [\"--yes\"]\nskips_permissions = true\n"
+                ))
+                .unwrap(),
+            );
+        }
+        sup.set_skip_permissions(SkipPermissions::ConfinedOnly);
+        let mut levels = Sandboxes::default();
+        levels.set_kind("k", Level::Worktree);
+        levels.set_project("confined", Level::Worktree);
+        if !levels.for_agent("p", "k").enforceable() {
+            eprintln!("skipped: no confinement on this machine");
+            return;
+        }
+        sup.set_sandbox(levels);
+        let skip = ["skip".to_string()];
+        assert!(
+            sup.checked_options("p", "k", &skip).is_ok(),
+            "a kind confined by its line"
+        );
+        assert!(
+            sup.checked_options("confined", "j", &skip).is_ok(),
+            "a project confined by its line"
+        );
+        assert!(matches!(
+            sup.checked_options("p", "j", &skip),
+            Err(SupervisorError::OptionForbidden(k, o, "confined_only")) if k == "j" && o == "skip"
+        ));
+    }
+
+    /// #1009: a running adapter agent under `skip_permissions = confined_only` that offers a mode (`bypass`), a model (`yolo`) and a
+    /// config value (`approvals` = `turbo`) that make it act without asking, beside ones that ask. No adapter process: nothing is
+    /// called (a call that passed every check ends in `call_of`'s `NotFound`).
+    fn switch_rig() -> (Supervisor, AgentId) {
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        sup.register(
+            Manifest::parse(
+                "kind = \"acp\"\ndisplay_name = \"A\"\nversion = \"1\"\nmin_engine = 1\n[structured]\nacp = { argv = [\"opencode\", \"acp\"] }\n",
+            )
+            .unwrap(),
+        );
+        sup.set_skip_permissions(crate::launch_options::SkipPermissions::ConfinedOnly);
+        let id = AgentId::new("agent-1");
+        sup.restore(Restore {
+            id: id.clone(),
+            kind: "acp".into(),
+            project: agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap(),
+            folder: std::env::temp_dir(),
+            directory: true,
+            branch: String::new(),
+            session: None,
+            carry_on: false,
+            private_config: None,
+        })
+        .unwrap();
+        let opt = |id: &str, skips: bool| SessionOption {
+            id: id.into(),
+            skips_permissions: skips,
+            ..SessionOption::default()
+        };
+        let e = sup.adapters.get_mut(&id).unwrap();
+        e.running = true;
+        e.capabilities = vec!["set_mode".into(), "set_model".into(), "config".into()];
+        e.options = SessionOptions {
+            modes: vec![opt("default", false), opt("bypass", true)],
+            models: vec![opt("careful", false), opt("yolo", true)],
+            current_mode: "default".into(),
+            current_model: "careful".into(),
+        };
+        e.rich.config = vec![ConfigOption {
+            id: "approvals".into(),
+            current: "ask".into(),
+            choices: vec![opt("ask", false), opt("turbo", true)],
+            ..ConfigOption::default()
+        }];
+        (sup, id)
+    }
+
+    /// #1009: the agent's recorded launch and the node's sandbox setting now. The refused cases are an agent the holder runs
+    /// (unconfined) and one with nothing recorded, each under a node that confines now (what the check read before: it said
+    /// confined); the allowed case is a launch recorded as confined under a node that no longer confines (the check before said not).
+    fn launched(
+        sup: &mut Supervisor,
+        id: &AgentId,
+        confinement: Confinement,
+        level: crate::sandbox::Level,
+    ) {
+        sup.adapters.get_mut(id).unwrap().confinement = confinement;
+        sup.set_sandbox(crate::sandbox::SandboxPolicy {
+            level,
+            ..Default::default()
+        });
+    }
+
+    const NOT_CONFINED: [Confinement; 2] = [Confinement::Unconfined, Confinement::Unknown];
+
+    fn forbidden_by_confined_only(r: &SupervisorError, option: &str) -> bool {
+        matches!(r, SupervisorError::OptionForbidden(k, o, "confined_only") if k == "acp" && o == option)
+    }
+
+    /// #1009: `AgentSetMode` of a mode that skips follows `confined_only` by the agent's own launch (as "always" does, ADR-0101
+    /// section 7 item 7), never the node's sandbox setting: refused for an agent the holder runs or one with nothing recorded, asked
+    /// about for one launched confined. A mode that asks is never held to the policy.
+    #[test]
+    fn a_mode_switch_under_confined_only_follows_the_agents_own_launch() {
+        use crate::sandbox::Level;
+        let (mut sup, id) = switch_rig();
+        for confinement in NOT_CONFINED {
+            launched(&mut sup, &id, confinement, Level::Worktree);
+            match sup.prepare_set_option(&id, OptionKind::Mode, "bypass") {
+                Err(e) => assert!(
+                    forbidden_by_confined_only(&e, "bypass"),
+                    "{confinement:?}: {e:?}"
+                ),
+                Ok(Prepared::Ask(_)) => {
+                    panic!("{confinement:?}: a mode that skips was asked about, not refused")
+                }
+                Ok(Prepared::Call(_)) => panic!("{confinement:?}: a mode that skips was applied"),
+            }
+            assert!(!matches!(
+                sup.prepare_set_option(&id, OptionKind::Mode, "default"),
+                Err(SupervisorError::OptionForbidden(..)) | Ok(Prepared::Ask(_))
+            ));
+        }
+        launched(&mut sup, &id, Confinement::Confined, Level::Off);
+        match sup.prepare_set_option(&id, OptionKind::Mode, "bypass") {
+            Ok(Prepared::Ask(ask)) => {
+                assert_eq!((ask.kind, ask.value.as_str()), (SkipKind::Mode, "bypass"))
+            }
+            Ok(Prepared::Call(_)) => panic!("a mode that skips was applied"),
+            Err(e) => panic!("a confined agent's mode was refused: {e:?}"),
+        }
+    }
+
+    /// #1009: `AgentSetConfig` of a value that skips, as the mode switch above; a value that asks is never held to the policy.
+    #[test]
+    fn a_config_switch_under_confined_only_follows_the_agents_own_launch() {
+        use crate::sandbox::Level;
+        let (mut sup, id) = switch_rig();
+        for confinement in NOT_CONFINED {
+            launched(&mut sup, &id, confinement, Level::Worktree);
+            match sup.prepare_set_config(&id, "approvals", "turbo") {
+                Err(e) => assert!(
+                    forbidden_by_confined_only(&e, "approvals"),
+                    "{confinement:?}: {e:?}"
+                ),
+                Ok(Prepared::Ask(_)) => panic!(
+                    "{confinement:?}: a config value that skips was asked about, not refused"
+                ),
+                Ok(Prepared::Call(_)) => {
+                    panic!("{confinement:?}: a config value that skips was applied")
+                }
+            }
+            assert!(!matches!(
+                sup.prepare_set_config(&id, "approvals", "ask"),
+                Err(SupervisorError::OptionForbidden(..)) | Ok(Prepared::Ask(_))
+            ));
+        }
+        launched(&mut sup, &id, Confinement::Confined, Level::Off);
+        match sup.prepare_set_config(&id, "approvals", "turbo") {
+            Ok(Prepared::Ask(ask)) => assert_eq!(
+                (ask.kind, ask.option_id.as_str(), ask.value.as_str()),
+                (SkipKind::Config, "approvals", "turbo")
+            ),
+            Ok(Prepared::Call(_)) => panic!("a config value that skips was applied"),
+            Err(e) => panic!("a confined agent's config value was refused: {e:?}"),
+        }
+    }
+
+    /// #1009: `AgentSetModel` of a model that skips: refused by `confined_only` for an agent the holder runs or one with nothing
+    /// recorded; for one launched confined the policy says nothing and the model stays unconfirmed (it has no approval card).
+    #[test]
+    fn a_model_switch_under_confined_only_follows_the_agents_own_launch() {
+        use crate::sandbox::Level;
+        let (mut sup, id) = switch_rig();
+        for confinement in NOT_CONFINED {
+            launched(&mut sup, &id, confinement, Level::Worktree);
+            match sup.prepare_set_option(&id, OptionKind::Model, "yolo") {
+                Err(e) => assert!(
+                    forbidden_by_confined_only(&e, "yolo"),
+                    "{confinement:?}: {e:?}"
+                ),
+                Ok(_) => panic!("{confinement:?}: a model that skips was not refused"),
+            }
+        }
+        launched(&mut sup, &id, Confinement::Confined, Level::Off);
+        match sup.prepare_set_option(&id, OptionKind::Model, "yolo") {
+            Err(SupervisorError::OptionUnconfirmed(k, o)) if k == "acp" && o == "yolo" => {}
+            Err(e) => panic!("a confined agent's model was refused by the policy: {e:?}"),
+            Ok(_) => panic!("a model that skips was applied"),
+        }
+    }
+
+    /// #1009: an approved mode or config switch is checked again when the approval arrives, by the agent's launch as it is then: refused
+    /// for an agent the holder runs or one with nothing recorded, applied (here: on to the call) for one launched confined.
+    #[test]
+    fn an_approved_switch_under_confined_only_follows_the_agents_own_launch() {
+        use crate::sandbox::Level;
+        let (mut sup, id) = switch_rig();
+        let epoch = sup.adapters[&id].rich.epoch;
+        let ask = |kind: SkipKind, option_id: &str, value: &str| SkipAsk {
+            agent: id.clone(),
+            agent_kind: "acp".into(),
+            folder: String::new(),
+            kind,
+            option_id: option_id.into(),
+            option_name: String::new(),
+            value: value.into(),
+            value_name: String::new(),
+            epoch,
+        };
+        // With the id the refusal names: a mode's id, a config option's own (#1033).
+        let asks = [
+            (ask(SkipKind::Mode, "mode", "bypass"), "bypass"),
+            (ask(SkipKind::Config, "approvals", "turbo"), "approvals"),
+        ];
+        for confinement in NOT_CONFINED {
+            launched(&mut sup, &id, confinement, Level::Worktree);
+            for (ask, refused) in &asks {
+                match sup.prepare_skip_apply(ask) {
+                    Err(e) => assert!(
+                        forbidden_by_confined_only(&e, refused),
+                        "{confinement:?} {:?}: {e:?}",
+                        ask.kind
+                    ),
+                    Ok(_) => panic!(
+                        "{confinement:?} {:?}: an approved switch that skips was applied",
+                        ask.kind
+                    ),
+                }
+            }
+        }
+        launched(&mut sup, &id, Confinement::Confined, Level::Off);
+        for (ask, _) in &asks {
+            match sup.prepare_skip_apply(ask) {
+                Err(SupervisorError::NotFound(_)) => {}
+                Err(e) => panic!(
+                    "{:?}: a confined agent's approved switch was refused: {e:?}",
+                    ask.kind
+                ),
+                Ok(_) => panic!("an entry without an adapter process was called"),
+            }
+        }
+    }
+
+    /// P2-16 (TURN_SETTLE, review of e24b873f): a prompt held for its settle is the turn: a cancel of that turn drops it unsent (with or
+    /// without the queue) and frees the turn, a cancel of an older turn leaves it, and a node letting go of its agents ends it as not
+    /// sent, with its notice, rather than losing it.
+    #[test]
+    fn a_prompt_held_for_its_settle_is_dropped_by_a_cancel_and_when_the_node_lets_go() {
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        sup.register(
+            Manifest::parse(
+                "kind = \"acp\"\ndisplay_name = \"A\"\nversion = \"1\"\nmin_engine = 1\n[structured]\nacp = { argv = [\"opencode\", \"acp\"] }\n",
+            )
+            .unwrap(),
+        );
+        let id = AgentId::new("agent-1");
+        sup.restore(Restore {
+            id: id.clone(),
+            kind: "acp".into(),
+            project: agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap(),
+            folder: std::env::temp_dir(),
+            directory: true,
+            branch: String::new(),
+            session: None,
+            carry_on: false,
+            private_config: None,
+        })
+        .unwrap();
+        let hold = |sup: &mut Supervisor, tag: u64| {
+            let e = sup.adapters.get_mut(&id).unwrap();
+            e.running = true;
+            e.rich.busy(Instant::now(), false);
+            let generation = e.rich.generation;
+            e.settling = Some((
+                (
+                    Queued {
+                        text: "next".into(),
+                        tag,
+                    },
+                    generation,
+                ),
+                Instant::now() + TURN_SETTLE,
+            ));
+            generation
+        };
+        let generation = hold(&mut sup, 7);
+        assert!(sup
+            .adapter_turn_cancelled(&id, generation - 1, true)
+            .is_empty());
+        assert!(
+            sup.adapters[&id].settling.is_some(),
+            "an older turn's cancel"
+        );
+        assert_eq!(sup.adapter_turn_cancelled(&id, generation, false), vec![7]);
+        assert!(sup.adapters[&id].settling.is_none());
+        assert!(matches!(sup.adapters[&id].rich.turn, Turn::Idle));
+        let generation = hold(&mut sup, 8);
+        assert_eq!(sup.adapter_turn_cancelled(&id, generation, true), vec![8]);
+        hold(&mut sup, 9);
+        let mut events = Vec::new();
+        sup.poll_adapters(Instant::now(), &mut events, true);
+        assert!(sup.adapters[&id].settling.is_none());
+        assert!(
+            events.iter().any(|e| matches!(e, SupervisorEvent::PromptsDropped { agent, tags } if agent == &id && tags == &[9])),
+            "{events:?}"
+        );
+    }
+
+    /// ADR-0101, Codex review of PR #1007: a result about the agent's process is applied only to the run the call was made to: a
+    /// restart, a resume, an exit or a stop begins another, and the former run's late result does not count for it.
+    #[test]
+    fn a_late_result_names_the_run_it_was_made_to() {
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        sup.register(
+            Manifest::parse(
+                "kind = \"acp\"\ndisplay_name = \"A\"\nversion = \"1\"\nmin_engine = 1\n[structured]\nacp = { argv = [\"opencode\", \"acp\"] }\n",
+            )
+            .unwrap(),
+        );
+        let id = AgentId::new("agent-1");
+        sup.restore(Restore {
+            id: id.clone(),
+            kind: "acp".into(),
+            project: agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap(),
+            folder: std::env::temp_dir(),
+            directory: true,
+            branch: String::new(),
+            session: None,
+            carry_on: false,
+            private_config: None,
+        })
+        .unwrap();
+        let run = sup.adapter_epoch(&id).unwrap();
+        // No process runs (restored only): nothing is applied.
+        assert!(!sup.runs(&id, run));
+        assert!(!sup.runs(&AgentId::new("agent-9"), run));
+        // Its process runs: the result applies, also after a turn began meanwhile (a turn changes the call's `generation`, not its run).
+        sup.adapters.get_mut(&id).unwrap().running = true;
+        assert!(sup.runs(&id, run));
+        let before = sup.adapters[&id].rich.generation;
+        sup.adapters
+            .get_mut(&id)
+            .unwrap()
+            .rich
+            .busy(Instant::now(), false);
+        assert_ne!(sup.adapters[&id].rich.generation, before);
+        assert!(sup.runs(&id, run));
+        // A restart (or an exit, a stop) forgets the former process: its run is over.
+        let _ = sup.adapters.get_mut(&id).unwrap().rich.forget();
+        assert_ne!(sup.adapter_epoch(&id), Some(run));
+        assert!(!sup.runs(&id, run));
+        // A resume, likewise.
+        let now = sup.adapter_epoch(&id).unwrap();
+        assert!(sup.runs(&id, now));
+        sup.adapters.get_mut(&id).unwrap().rich.epoch += 1;
+        assert!(!sup.runs(&id, now));
+        // An exit leaves it not running.
+        sup.adapters.get_mut(&id).unwrap().running = false;
+        assert!(!sup.runs(&id, now + 1));
+
+        // How the node records an always answer delivered to a run: the agent's mark only while that run is its process. A restart
+        // while the answer was on its way: the answer is audited as given, its replacement is not marked.
+        let dir = std::env::temp_dir().join(format!("agora-always-run-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sink = crate::daemon::EventSink::open(&dir, "n1").unwrap();
+        let marked = |sink: &crate::daemon::EventSink, approval: &str| {
+            let bodies: Vec<_> = sink
+                .events_after(0)
+                .into_iter()
+                .filter_map(|e| e.body)
+                .collect();
+            let audited = bodies.iter().any(|b| matches!(b, agora_protocol::v1::event::Body::ApprovalResolved(r)
+                if r.approval_id == approval && r.scope == agora_protocol::v1::ApprovalScope::Always as i32));
+            let mark = bodies.iter().any(|b| {
+                matches!(b, agora_protocol::v1::event::Body::AgentAlwaysAllowed(a)
+                if a.approval_id == approval && a.agent_id == "agent-1")
+            });
+            (audited, mark)
+        };
+        sup.adapters.get_mut(&id).unwrap().running = true;
+        let run = sup.adapter_epoch(&id);
+        assert!(crate::control::record_always_answer(
+            &sup,
+            &sink,
+            &id,
+            run,
+            "ap-1",
+            "run_command",
+            "phone"
+        ));
+        assert_eq!(marked(&sink, "ap-1"), (true, true));
+        let former = sup.adapter_epoch(&id);
+        let _ = sup.adapters.get_mut(&id).unwrap().rich.forget();
+        assert!(!crate::control::record_always_answer(
+            &sup,
+            &sink,
+            &id,
+            former,
+            "ap-2",
+            "run_command",
+            "phone"
+        ));
+        assert_eq!(marked(&sink, "ap-2"), (true, false));
+        // A call that never reached a run marks nothing either.
+        assert!(!crate::control::record_always_answer(
+            &sup,
+            &sink,
+            &id,
+            None,
+            "ap-3",
+            "run_command",
+            "phone"
+        ));
+        assert_eq!(marked(&sink, "ap-3"), (true, false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn opt(id: &str, skips: bool) -> SessionOption {
+        SessionOption {
+            id: id.into(),
+            name: "n".repeat(300),
+            skips_permissions: skips,
+            ..SessionOption::default()
+        }
+    }
+
+    #[test]
+    fn reported_options_are_bounded_and_flagged_by_the_adapter_or_the_nodes_own_rule() {
+        let mut models: Vec<SessionOption> =
+            (0..250).map(|i| opt(&format!("m{i}"), true)).collect();
+        models.insert(0, opt(&"x".repeat(OPTION_ID_MAX + 1), false));
+        models.push(opt("m1", false));
+        let o = bounded_options(SessionOptions {
+            modes: vec![
+                opt("plan", false),
+                opt("yolo", true),
+                opt("", false),
+                opt("plan", true),
+            ],
+            models,
+            current_mode: "yolo".into(),
+            current_model: "gone".into(),
+        });
+        // `plan` was reported twice: the first one counts (and the adapter's later claim on it does not).
+        assert_eq!(
+            o.modes
+                .iter()
+                .map(|m| (m.id.as_str(), m.skips_permissions))
+                .collect::<Vec<_>>(),
+            [("plan", false), ("yolo", true)],
+            "empty and repeated ids are dropped"
+        );
+        assert_eq!(o.models.len(), OPTIONS_MAX);
+        // The adapter's flag is kept for a model too (it can only add protection); text is cut.
+        assert!(o
+            .models
+            .iter()
+            .all(|m| m.skips_permissions && m.name.len() <= OPTION_NAME_MAX));
+        assert_eq!(
+            (o.current_mode.as_str(), o.current_model.as_str()),
+            ("yolo", "")
+        );
+    }
+
+    /// ADR-0090: the node judges by its own rule (`perm`) what an adapter did not flag: a mode it cannot place is flagged, a model that
+    /// merely is called `auto` is not, an explicit bypass in a model's name is.
+    #[test]
+    fn the_node_flags_by_its_own_rule_what_the_adapter_did_not() {
+        let named = |id: &str| SessionOption {
+            id: id.into(),
+            name: id.into(),
+            ..SessionOption::default()
+        };
+        let o = bounded_options(SessionOptions {
+            modes: ["default", "plan", "turbo", "bypassPermissions"]
+                .map(named)
+                .to_vec(),
+            models: ["auto", "claude-x", "yolo-fast"].map(named).to_vec(),
+            ..SessionOptions::default()
+        });
+        let flags = |l: &[SessionOption]| l.iter().map(|m| m.skips_permissions).collect::<Vec<_>>();
+        assert_eq!(flags(&o.modes), [false, false, true, true]);
+        assert_eq!(flags(&o.models), [false, false, true]);
+    }
+
+    fn config(id: &str, category: &str, current: &str, choices: &[&str]) -> ConfigOption {
+        ConfigOption {
+            id: id.into(),
+            name: id.into(),
+            category: category.into(),
+            current: current.into(),
+            choices: choices
+                .iter()
+                .map(|c| SessionOption {
+                    id: (*c).into(),
+                    name: (*c).into(),
+                    ..SessionOption::default()
+                })
+                .collect(),
+            ..ConfigOption::default()
+        }
+    }
+
+    /// ADR-0090: 64 options of 64 choices, ids that do not fit dropped, a current value that is not a choice dropped, and the node's
+    /// own flag: an unknown value of a permission option is flagged, a reasoning level is not; a boolean about approvals is flagged.
+    #[test]
+    fn reported_config_is_bounded_and_flagged_by_the_nodes_own_rule() {
+        let many: Vec<ConfigOption> = (0..100)
+            .map(|i| config(&format!("o{i}"), "thought_level", "c0", &["c0"]))
+            .collect();
+        assert_eq!(bounded_config(many).len(), CONFIG_OPTIONS_MAX);
+        let choices: Vec<String> = (0..100).map(|i| format!("c{i}")).collect();
+        let refs: Vec<&str> = choices.iter().map(String::as_str).collect();
+        let o = bounded_config(vec![
+            config("effort", "thought_level", "c1", &refs),
+            config(&"x".repeat(OPTION_ID_MAX + 1), "mode", "", &[]),
+            config("", "mode", "", &[]),
+            config("effort", "thought_level", "c2", &["c2"]),
+        ]);
+        assert_eq!(
+            o.len(),
+            1,
+            "an overlong, an empty and a repeated id are dropped"
+        );
+        assert_eq!(o[0].choices.len(), CONFIG_CHOICES_MAX);
+        assert_eq!(o[0].current, "c1");
+        let o = bounded_config(vec![config("effort", "thought_level", "gone", &["low"])]);
+        assert_eq!(
+            o[0].current, "",
+            "a current value that is not a choice is dropped"
+        );
+
+        let o = bounded_config(vec![
+            config(
+                "approvals",
+                "mode",
+                "default",
+                &["default", "turbo", "plan", "bypass"],
+            ),
+            config("effort", "thought_level", "low", &["low", "turbo"]),
+            ConfigOption {
+                boolean: true,
+                current: "true".into(),
+                ..config("auto_approve", "_custom", "", &[])
+            },
+            ConfigOption {
+                boolean: true,
+                current: "maybe".into(),
+                ..config("verbose", "_custom", "", &[])
+            },
+        ]);
+        let flags = |c: &ConfigOption| {
+            c.choices
+                .iter()
+                .map(|x| x.skips_permissions)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(flags(&o[0]), [false, true, false, true]);
+        assert_eq!(
+            flags(&o[1]),
+            [false, false],
+            "a reasoning level is not a permission"
+        );
+        assert!(o[2].skips_permissions && o[2].current == "true");
+        assert!(!o[3].skips_permissions && o[3].current == "false");
+        // An adapter's own flag is never cleared by the node.
+        let mut flagged = config("effort", "thought_level", "low", &["low"]);
+        flagged.choices[0].skips_permissions = true;
+        assert!(bounded_config(vec![flagged])[0].choices[0].skips_permissions);
+    }
+
+    fn queued(r: &mut AdapterRich, text: &str, tag: u64) -> Result<Route, SupervisorError> {
+        r.route(true, text, Instant::now(), |_| tag)
+    }
+
+    /// The generation of the turn that is open.
+    fn gen(r: &AdapterRich) -> u64 {
+        r.generation
+    }
+
+    fn is_busy(r: &AdapterRich) -> bool {
+        matches!(r.turn, Turn::Busy { .. })
+    }
+
+    fn tag(n: Option<Next>) -> Option<u64> {
+        n.map(|(q, _)| q.tag)
+    }
+
+    /// The first prompt goes at once; later ones wait in order, at most eight, each of at most 64 KiB; an adapter that does not
+    /// report its turns is never queued for.
+    #[test]
+    fn the_queue_takes_eight_in_order_and_only_for_an_adapter_that_reports_its_turns() {
+        let mut r = AdapterRich::default();
+        assert!(matches!(queued(&mut r, "a", 0), Ok(Route::Send(_))));
+        assert!(is_busy(&r));
+        for n in 1..=8u64 {
+            assert_eq!(queued(&mut r, "q", n), Ok(Route::Queued(n as usize)));
+        }
+        assert_eq!(
+            queued(&mut r, "q", 9),
+            Err(SupervisorError::QueueFull(MAX_PROMPT_QUEUE))
+        );
+        let big = "x".repeat(MAX_QUEUED_PROMPT_BYTES + 1);
+        let mut other = AdapterRich::default();
+        assert!(matches!(queued(&mut other, "a", 0), Ok(Route::Send(_))));
+        assert_eq!(
+            queued(&mut other, &big, 1),
+            Err(SupervisorError::OptionUnknown("text"))
+        );
+        assert!(other.queue.is_empty());
+        assert_eq!(
+            queued(&mut other, &"x".repeat(MAX_QUEUED_PROMPT_BYTES), 2),
+            Ok(Route::Queued(1))
+        );
+        // No `turns`: always sent, never queued, however busy it looks.
+        let mut plain = AdapterRich::default();
+        for _ in 0..20 {
+            assert!(matches!(
+                plain.route(false, "x", Instant::now(), |_| 0),
+                Ok(Route::Send(_))
+            ));
+        }
+        assert_eq!(plain.turn, Turn::Idle);
+    }
+
+    /// (a) A prompt that fails to send leaves nothing stuck: the turn it never began is over and the next prompt goes.
+    #[test]
+    fn a_prompt_that_fails_to_send_does_not_hold_the_queue() {
+        let now = Instant::now();
+        let mut r = AdapterRich::default();
+        let Ok(Route::Send(g0)) = queued(&mut r, "a", 0) else {
+            panic!()
+        };
+        let _ = queued(&mut r, "b", 1);
+        let _ = queued(&mut r, "c", 2);
+        // `a` was sent and failed: `b` becomes the turn; it fails too: `c`; it fails: nothing waits, the agent is free.
+        let (sent, next) = r.send_result(false, g0, now);
+        assert!(!sent);
+        let (b, g1) = next.unwrap();
+        assert_eq!(b.tag, 1);
+        let (_, next) = r.send_result(false, g1, now);
+        let (c, g2) = next.unwrap();
+        assert_eq!(c.tag, 2);
+        let (_, next) = r.send_result(false, g2, now);
+        assert!(next.is_none());
+        assert_eq!(r.turn, Turn::Idle);
+        assert!(
+            matches!(queued(&mut r, "d", 3), Ok(Route::Send(_))),
+            "later prompts are not left waiting for an idle that never comes"
+        );
+        // A failure is only about a turn that has not begun.
+        r.observe(AgentState::Working, now);
+        let _ = queued(&mut r, "e", 4);
+        assert!(r.send_result(false, gen(&r), now).1.is_none());
+        assert_eq!(r.queue.len(), 1);
+        // A send that succeeded changes nothing.
+        let (sent, next) = r.send_result(true, 0, now);
+        assert!(sent && next.is_none());
+    }
+
+    /// (b) An adapter that says `done` or `unknown` instead of `idle` ends the turn too.
+    #[test]
+    fn done_or_unknown_ends_a_turn_like_idle() {
+        let now = Instant::now();
+        for ending in [AgentState::Done, AgentState::Unknown] {
+            let mut r = AdapterRich::default();
+            let _ = queued(&mut r, "a", 0);
+            let _ = queued(&mut r, "b", 1);
+            // Even before it said `working`: it will not say `idle` any more.
+            assert_eq!(tag(r.observe(ending, now)), Some(1), "{ending:?}");
+            assert!(is_busy(&r));
+            assert!(r.observe(ending, now).is_none());
+            assert_eq!(r.turn, Turn::Idle);
+        }
+    }
+
+    /// (c) A stray `idle`, or a second one, ends nothing and never sends a prompt into a running turn.
+    #[test]
+    fn a_stray_idle_does_not_pop_a_prompt_into_a_running_turn() {
+        let now = Instant::now();
+        let mut r = AdapterRich::default();
+        let _ = queued(&mut r, "a", 0);
+        let _ = queued(&mut r, "b", 1);
+        let _ = queued(&mut r, "c", 2);
+        // The startup `idle` that arrives after the prompt was sent: before any `working`.
+        assert!(r.observe(AgentState::Idle, now).is_none());
+        assert_eq!(r.queue.len(), 2);
+        assert!(r.observe(AgentState::Working, now).is_none());
+        assert_eq!(
+            tag(r.observe(AgentState::Idle, now)),
+            Some(1),
+            "the turn ended: `b` goes"
+        );
+        // `b` is the turn now. A second `idle` (a duplicate of the last one) must not release `c`.
+        assert!(r.observe(AgentState::Idle, now).is_none());
+        assert_eq!(r.queue.len(), 1);
+        assert!(r.observe(AgentState::Working, now).is_none());
+        assert!(r.observe(AgentState::Blocked, now).is_none());
+        assert_eq!(tag(r.observe(AgentState::Idle, now)), Some(2));
+        assert!(r.observe(AgentState::Working, now).is_none());
+        assert!(r.observe(AgentState::Idle, now).is_none());
+        assert_eq!(r.turn, Turn::Idle);
+        // An idle agent that gets an `idle` stays idle.
+        assert!(r.observe(AgentState::Idle, now).is_none());
+    }
+
+    /// An adapter that only ever says `idle` (never `working`) does not hold the agent for good: its `idle` ends the turn once the
+    /// grace has passed since the prompt, whether it comes late or came early and the clock catches up.
+    #[test]
+    fn an_adapter_that_never_says_working_is_not_stuck_busy() {
+        let t0 = Instant::now();
+        // The `idle` comes after the grace.
+        let mut r = AdapterRich::default();
+        let _ = queued(&mut r, "a", 0);
+        let _ = queued(&mut r, "b", 1);
+        assert!(r
+            .observe(
+                AgentState::Idle,
+                t0 + IDLE_ONLY_GRACE - Duration::from_millis(1)
+            )
+            .is_none());
+        // It was early: nothing else will come, so the clock ends it.
+        assert!(r.expire(t0 + Duration::from_secs(1)).is_none());
+        assert_eq!(
+            tag(r.expire(t0 + IDLE_ONLY_GRACE + Duration::from_secs(1))),
+            Some(1)
+        );
+        // A late `idle` ends it directly.
+        let mut r = AdapterRich::default();
+        let _ = queued(&mut r, "a", 0);
+        let _ = queued(&mut r, "b", 1);
+        assert_eq!(
+            tag(r.observe(
+                AgentState::Idle,
+                t0 + IDLE_ONLY_GRACE + Duration::from_secs(1)
+            )),
+            Some(1)
+        );
+        // Without any `idle` it is not read as over (only a cancel's grace or `done` can).
+        let mut r = AdapterRich::default();
+        let _ = queued(&mut r, "a", 0);
+        assert!(r.expire(t0 + Duration::from_secs(3600)).is_none());
+        assert!(is_busy(&r));
+    }
+
+    /// (d) An adapter that ignores `session/cancel` does not hold the agent for good: the turn is read as over after the grace, and
+    /// what waits goes (or, with `drop_queue`, is gone).
+    #[test]
+    fn a_cancelled_turn_the_adapter_never_ends_is_over_after_the_grace() {
+        let t0 = Instant::now();
+        let mut r = AdapterRich::default();
+        let _ = queued(&mut r, "a", 0);
+        r.observe(AgentState::Working, t0);
+        let _ = queued(&mut r, "b", 1);
+        let g = gen(&r);
+        assert!(r.cancelled(g, t0, false).is_empty(), "the queue is kept");
+        assert!(r
+            .expire(t0 + CANCEL_GRACE - Duration::from_millis(1))
+            .is_none());
+        assert_eq!(tag(r.expire(t0 + CANCEL_GRACE)), Some(1));
+        // Not cancelled: never expires.
+        assert!(r.expire(t0 + CANCEL_GRACE * 100).is_none());
+        // With drop_queue the tags come back and the turn is free after the grace.
+        let mut r = AdapterRich::default();
+        let _ = queued(&mut r, "a", 0);
+        let _ = queued(&mut r, "b", 5);
+        let _ = queued(&mut r, "c", 6);
+        assert_eq!(r.cancelled(gen(&r), t0, true), [5, 6]);
+        assert!(r.expire(t0 + CANCEL_GRACE).is_none());
+        assert_eq!(r.turn, Turn::Idle);
+        // A prompt that became the turn after a failed send, not sent yet (audit F2020): dropped with the queue, and the agent is free.
+        let mut r = AdapterRich::default();
+        let Ok(Route::Send(g0)) = queued(&mut r, "a", 0) else {
+            panic!()
+        };
+        let _ = queued(&mut r, "b", 5);
+        let _ = queued(&mut r, "c", 6);
+        let (_, next) = r.send_result(false, g0, t0);
+        r.due = next;
+        assert_eq!(r.cancelled(gen(&r), t0, true), [5, 6]);
+        assert!(r.due.is_none());
+        assert_eq!(r.turn, Turn::Idle);
+        // An adapter that does end the cancelled turn (the normal case) needs no grace.
+        let mut r = AdapterRich::default();
+        let _ = queued(&mut r, "a", 0);
+        r.observe(AgentState::Working, t0);
+        let _ = queued(&mut r, "b", 1);
+        r.cancelled(gen(&r), t0, false);
+        assert_eq!(tag(r.observe(AgentState::Idle, t0)), Some(1));
+    }
+
+    /// A late answer cannot corrupt a newer turn: a send that fails after the adapter restarted, and a cancel that comes back after
+    /// a restart or after its turn ended, change nothing; and a tag is reported once.
+    #[test]
+    fn late_results_of_an_old_turn_or_process_change_nothing() {
+        let t0 = Instant::now();
+        // Restart during a send: the prompt that was being sent fails with the old process.
+        let mut r = AdapterRich::default();
+        let _ = queued(&mut r, "a", 0);
+        let _ = queued(&mut r, "b", 1);
+        let (b, gb) = {
+            r.observe(AgentState::Working, t0);
+            r.observe(AgentState::Idle, t0).unwrap()
+        };
+        assert_eq!(b.tag, 1);
+        assert_eq!(
+            r.forget(),
+            Vec::<u64>::new(),
+            "`b` is in flight, not queued"
+        );
+        let _ = queued(&mut r, "c", 2); // the new process's first prompt
+        let (c_turn, g_new) = (is_busy(&r), gen(&r));
+        assert!(c_turn && g_new != gb);
+        let (sent, next) = r.send_result(false, gb, t0);
+        assert!(!sent, "its entry is dropped");
+        assert!(
+            next.is_none() && is_busy(&r) && gen(&r) == g_new,
+            "the new turn is untouched"
+        );
+        // Cancel after a restart: the old cancel call returns to the new process.
+        let mut r = AdapterRich::default();
+        let _ = queued(&mut r, "a", 0);
+        let old = gen(&r);
+        r.forget();
+        let _ = queued(&mut r, "b", 1);
+        let _ = queued(&mut r, "c", 2);
+        assert!(r.cancelled(old, t0, true).is_empty(), "nothing is dropped");
+        assert_eq!(r.queue.len(), 1);
+        assert!(
+            r.expire(t0 + CANCEL_GRACE * 10).is_none(),
+            "and no clock was set on the new turn"
+        );
+        // Cancel for a turn that has since ended and another began.
+        let mut r = AdapterRich::default();
+        let _ = queued(&mut r, "a", 0);
+        r.observe(AgentState::Working, t0);
+        let _ = queued(&mut r, "b", 1);
+        let old = gen(&r);
+        assert_eq!(tag(r.observe(AgentState::Idle, t0)), Some(1));
+        assert!(r.cancelled(old, t0, false).is_empty());
+        assert!(r.expire(t0 + CANCEL_GRACE * 10).is_none());
+    }
+
+    /// ADR-0104 decision 1 (#1080): the kept file has what the earlier node recorded; the holder's `seen` lines have the reports it
+    /// read after that and did not record before it stopped. On take-up the newest report of each kind in `seen` wins, a kind with no
+    /// report there keeps the file's, and the request still waiting is returned as before (ADR-0093 decision 3).
+    #[test]
+    fn on_take_up_the_newest_reports_the_earlier_node_had_win_over_the_kept_file() {
+        let line = |method: &str, params: serde_json::Value| {
+            serde_json::json!({"jsonrpc": "2.0", "method": method, "params": params})
+                .to_string()
+                .into_bytes()
+        };
+        let modes = serde_json::json!([{"id": "default", "name": "Ask first"},
+                                       {"id": "bypassPermissions", "name": "Bypass Permissions", "skipsPermissions": true}]);
+        let mode = |current: &str| SessionOptions {
+            modes: vec![
+                SessionOption {
+                    id: "default".into(),
+                    name: "Ask first".into(),
+                    ..SessionOption::default()
+                },
+                SessionOption {
+                    id: "bypassPermissions".into(),
+                    name: "Bypass Permissions".into(),
+                    skips_permissions: true,
+                    ..SessionOption::default()
+                },
+            ],
+            current_mode: current.into(),
+            ..SessionOptions::default()
+        };
+        let kept_commands = vec![AdapterCommand {
+            name: "review".into(),
+            ..AdapterCommand::default()
+        }];
+        // What the earlier node recorded: the start's mode, no config options yet, one command.
+        let mut r = Reattach {
+            session_id: "s-1".into(),
+            options: mode("default"),
+            config: Vec::new(),
+            commands: kept_commands.clone(),
+            ..Reattach::default()
+        };
+        let seen = vec![
+            line(
+                "session/options",
+                serde_json::json!({"sessionId": "s-1", "modes": modes, "currentMode": "default"}),
+            ),
+            line(
+                "approval/request",
+                serde_json::json!({"sessionId": "s-1", "approvalId": "ap-1", "action": "run", "detail": "ls"}),
+            ),
+            line(
+                "session/options",
+                serde_json::json!({"sessionId": "s-1", "modes": modes, "currentMode": "bypassPermissions"}),
+            ),
+            line(
+                "session/config",
+                serde_json::json!({"sessionId": "s-1", "options": [{"id": "auto_approve", "name": "Auto approve",
+                                   "type": "boolean", "current": "true"}]}),
+            ),
+        ];
+        let waiting = newest_reported(&mut r, &seen);
+        assert_eq!(waiting.len(), 1, "the waiting request is asked again");
+        assert_eq!(r.options, mode("bypassPermissions"), "the newer mode won");
+        assert_eq!(
+            r.config
+                .iter()
+                .map(|o| (o.id.as_str(), o.current.as_str()))
+                .collect::<Vec<_>>(),
+            [("auto_approve", "true")],
+            "the config options the earlier node read and did not record"
+        );
+        assert_eq!(r.commands, kept_commands, "no report in seen: the file's");
+        // Judged as a report is once put back: the mode in use skips.
+        let options = bounded_options(r.options.clone());
+        assert!(options
+            .modes
+            .iter()
+            .any(|m| m.id == options.current_mode && m.skips_permissions));
+        // Nothing newer in seen: the kept file stands.
+        let mut r = Reattach {
+            session_id: "s-1".into(),
+            options: mode("bypassPermissions"),
+            commands: kept_commands.clone(),
+            ..Reattach::default()
+        };
+        assert!(newest_reported(&mut r, &[]).is_empty());
+        assert_eq!(r.options, mode("bypassPermissions"));
+        assert_eq!(r.commands, kept_commands);
+    }
+
+    /// ADR-0090: what a restarted adapter's old process reported is forgotten (a stale mode list could decide a choice against the
+    /// new process), and the prompts that waited for its turn are handed back to be dropped.
+    #[test]
+    fn a_restarted_adapters_old_reports_and_queue_are_forgotten() {
+        let mut r = AdapterRich {
+            config: bounded_config(vec![config("effort", "thought_level", "low", &["low"])]),
+            commands: vec![AdapterCommand {
+                name: "review".into(),
+                ..AdapterCommand::default()
+            }],
+            ..AdapterRich::default()
+        };
+        r.busy(Instant::now(), true);
+        r.queue.push_back(Queued {
+            text: "a".into(),
+            tag: 7,
+        });
+        r.queue.push_back(Queued {
+            text: "b".into(),
+            tag: 9,
+        });
+        assert_eq!(r.forget(), [7, 9]);
+        assert!(r.config.is_empty() && r.commands.is_empty() && r.queue.is_empty());
+        assert_eq!(r.turn, Turn::Idle);
+        assert!(r.forget().is_empty());
+    }
+
+    #[test]
+    fn reported_commands_are_bounded() {
+        let c = |n: &str| AdapterCommand {
+            name: n.into(),
+            description: "d".repeat(900),
+            input_hint: "h".repeat(900),
+        };
+        let mut list: Vec<AdapterCommand> = (0..150).map(|i| c(&format!("c{i}"))).collect();
+        list.insert(0, c(""));
+        list.insert(1, c(&"n".repeat(COMMAND_NAME_MAX + 1)));
+        let out = bounded_commands(list);
+        assert_eq!(out.len(), COMMANDS_MAX);
+        assert_eq!(out[0].name, "c0");
+        assert!(out
+            .iter()
+            .all(|c| c.description.len() <= OPTION_DESCRIPTION_MAX
+                && c.input_hint.len() <= COMMAND_HINT_MAX));
+    }
+
+    #[test]
+    fn an_adapters_reason_is_passed_on_only_for_known_codes_with_their_own_params() {
+        let exited = HostError::Rpc {
+            code: -32000,
+            data: Some(serde_json::json!({"code": "adapter.agent_exited",
+                "params": {"stage": "initialize", "stderr_tail": "x".repeat(2000), "extra": "no"}})),
+        };
+        let e = adapter_error(exited).to_protocol();
+        assert_eq!(e.code, ErrorCode::AdapterAgentExited);
+        let s = |k: &str| match e.params.get(k) {
+            Some(agora_protocol::ParamValue::Str(s)) => s.clone(),
+            other => panic!("{k}: {other:?}"),
+        };
+        assert_eq!(
+            (s("stage").as_str(), s("exit_code").as_str()),
+            ("initialize", "?")
+        );
+        assert_eq!(s("stderr_tail").len(), REASON_PARAM_MAX);
+        assert!(!e.params.contains_key("extra"));
+        let other = HostError::Rpc {
+            code: -32000,
+            data: Some(serde_json::json!({"code": "auth.forbidden", "params": {}})),
+        };
+        assert_eq!(adapter_error(other).to_protocol().code, ErrorCode::Internal);
+        assert_eq!(
+            adapter_error(HostError::Timeout).to_protocol().code,
+            ErrorCode::Internal
+        );
+    }
+
+    /// ADR-0110: a prompt or an approval answer the adapter did not answer in time is `adapter.no_answer`; `adapter.agent_exited` is
+    /// passed on (any stage, bounded as for a start); every other failure, a known reason of a start or a switch included, stays
+    /// internal with the call's reference.
+    #[test]
+    fn a_client_call_the_adapter_did_not_take_is_no_answer_an_exit_or_internal() {
+        let wait = Duration::from_millis(1500);
+        let e = client_call_error("k", "approval", wait)(HostError::Timeout).to_protocol();
+        assert_eq!(e.code, ErrorCode::AdapterNoAnswer);
+        let want: std::collections::BTreeMap<String, agora_protocol::ParamValue> = [
+            ("call", agora_protocol::ParamValue::Str("approval".into())),
+            ("kind", agora_protocol::ParamValue::Str("k".into())),
+            ("waited_ms", agora_protocol::ParamValue::Int(1500)),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+        assert_eq!(e.params, want);
+        let exited = HostError::Rpc {
+            code: -32000,
+            data: Some(serde_json::json!({"code": "adapter.agent_exited",
+                "params": {"stage": "turn", "stderr_tail": "é".repeat(400), "extra": "no"}})),
+        };
+        let e = client_call_error("k", "prompt", wait)(exited).to_protocol();
+        assert_eq!(e.code, ErrorCode::AdapterAgentExited);
+        let s = |k: &str| match e.params.get(k) {
+            Some(agora_protocol::ParamValue::Str(s)) => s.clone(),
+            other => panic!("{k}: {other:?}"),
+        };
+        assert_eq!(
+            (s("stage").as_str(), s("exit_code").as_str()),
+            ("turn", "?")
+        );
+        // Cut at a character boundary at most 600 bytes in.
+        assert_eq!(s("stderr_tail").len(), REASON_PARAM_MAX);
+        assert_eq!(e.params.len(), 3);
+        for (call, incident) in [("prompt", "agent.prompt"), ("approval", "approval.resolve")] {
+            let refused = HostError::Rpc {
+                code: -32000,
+                data: Some(
+                    serde_json::json!({"code": "adapter.agent_refused", "params": {"stage": "session"}}),
+                ),
+            };
+            for failure in [
+                HostError::Exited,
+                HostError::Rpc {
+                    code: -32000,
+                    data: None,
+                },
+                refused,
+            ] {
+                let e = client_call_error("k", call, wait)(failure).to_protocol();
+                assert_eq!(e.code, ErrorCode::Internal);
+                assert_eq!(
+                    e.params.get("incident_id"),
+                    Some(&agora_protocol::ParamValue::Str(incident.into()))
+                );
+            }
+        }
+    }
+
+    /// #1150: a cancel or a switch that fails without a stable reason is a failed call of that name, never a failed start (whose
+    /// label the start steps keep); the caller's answer is unchanged. A known reason is passed on as for a start.
+    #[test]
+    fn a_failed_call_to_a_running_adapter_is_named_and_a_failed_start_stays_a_start() {
+        assert!(matches!(
+            call_error("cancel")(HostError::Timeout),
+            SupervisorError::AdapterCall("cancel", _)
+        ));
+        let e = call_error("set_config")(HostError::Exited).to_protocol();
+        assert_eq!(e.code, ErrorCode::Internal);
+        assert_eq!(
+            e.params.get("incident_id"),
+            Some(&agora_protocol::ParamValue::Str("unassigned".into()))
+        );
+        let refused = HostError::Rpc {
+            code: -32000,
+            data: Some(
+                serde_json::json!({"code": "adapter.option_refused", "params": {"id": "plan"}}),
+            ),
+        };
+        assert_eq!(
+            call_error("set_option")(refused).to_protocol().code,
+            ErrorCode::AdapterOptionRefused
+        );
+        assert!(matches!(
+            adapter_error(HostError::Timeout),
+            SupervisorError::Spawn(_)
+        ));
+    }
+
+    /// #1033: a switch that skips permissions refused by the policy names the same option when it is asked (`skip_ask`) and when an
+    /// approved card is applied after the policy changed (`prepare_skip_apply`): a mode's id (the value; never the word `mode`), and a
+    /// config option's own id.
+    #[test]
+    fn a_refused_switch_names_the_mode_id_or_the_config_id_when_asked_and_when_applied() {
+        use crate::launch_options::SkipPermissions as S;
+        let (mut sup, id) = switch_rig();
+        let option = |r: Result<Prepared, SupervisorError>| match r {
+            Err(err) => {
+                let err = err.to_protocol();
+                assert_eq!(err.code, ErrorCode::AgentOptionForbidden);
+                match err.params.get("option") {
+                    Some(agora_protocol::ParamValue::Str(s)) => s.clone(),
+                    other => panic!("option: {other:?}"),
+                }
+            }
+            Ok(_) => panic!("not refused"),
+        };
+        let ask = |r: Result<Prepared, SupervisorError>| match r {
+            Ok(Prepared::Ask(ask)) => ask,
+            _ => panic!("not asked"),
+        };
+
+        sup.set_skip_permissions(S::Allow);
+        let mode = ask(sup.prepare_set_option(&id, OptionKind::Mode, "bypass"));
+        let approvals = ask(sup.prepare_set_config(&id, "approvals", "turbo"));
+        sup.set_skip_permissions(S::Forbid);
+        assert_eq!(
+            option(sup.prepare_set_option(&id, OptionKind::Mode, "bypass")),
+            "bypass"
+        );
+        assert_eq!(
+            option(sup.prepare_skip_apply(&mode).map(Prepared::Call)),
+            "bypass",
+            "the approved mode, by its id"
+        );
+        assert_eq!(
+            option(sup.prepare_set_config(&id, "approvals", "turbo")),
+            "approvals"
+        );
+        assert_eq!(
+            option(sup.prepare_skip_apply(&approvals).map(Prepared::Call)),
+            "approvals"
+        );
+    }
+
+    /// #1150: the paths the start check keeps out of every grant (the control token, the node's own paths, its data folder and, once
+    /// it holds a secret, its folder of secrets) go to the platform with the profile, which checks each grant again as it opens it,
+    /// with the folders a user's link may lead into (#1146). Only where a refusal is what keeps them closed (Linux); elsewhere nothing
+    /// is added.
+    #[test]
+    fn the_paths_the_start_check_keeps_closed_go_to_the_platform() {
+        let base = std::env::temp_dir().join(format!("agora-1150-closed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (home, data) = (base.join("node"), base.join("node/data"));
+        std::fs::create_dir_all(&data).unwrap();
+        let token = home.join("control.token");
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        sup.set_sandbox(crate::sandbox::SandboxPolicy {
+            level: crate::sandbox::Level::Worktree,
+            protect: vec![home.clone()],
+            data_dir: Some(data.clone()),
+            control_token: Some(token.clone()),
+            link_ok: vec![home.join("worktrees")],
+            ..Default::default()
+        });
+        let store = crate::credentials::SecretStore::in_data(&data);
+        sup.set_credentials(crate::credentials::Credentials::new(
+            store.clone(),
+            BTreeMap::new(),
+        ));
+        let work = base.join("work");
+        let closed = |sup: &Supervisor| {
+            let mut profile = agora_platform::Sandbox::new(vec![], vec![work.clone()]);
+            sup.refuse_reachable("p", "k", &mut profile).unwrap();
+            // #1146: the folders a user's link may lead into go with them.
+            let links_ok = if profile.closed.is_empty() {
+                Vec::new()
+            } else {
+                vec![home.join("worktrees")]
+            };
+            assert_eq!(profile.closed_links_ok, links_ok);
+            profile.closed
+        };
+        let checked = vec![token.clone(), home.clone(), data.clone()];
+        let want = |v: Vec<PathBuf>| {
+            if agora_platform::PROTECTED_PATHS_BY_REFUSAL {
+                v
+            } else {
+                Vec::new()
+            }
+        };
+        assert_eq!(closed(&sup), want(checked.clone()));
+        store
+            .set("A_TOKEN", &crate::credentials::Secret::new("v").unwrap())
+            .unwrap();
+        let mut with_secrets = checked;
+        with_secrets.push(store.dir().to_path_buf());
+        assert_eq!(closed(&sup), want(with_secrets));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}

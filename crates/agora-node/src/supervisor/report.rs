@@ -1,0 +1,417 @@
+//! Hook reports, and what the supervisor answers about its agents: pids, detection, lists, usage and kinds.
+
+use super::*;
+
+impl Supervisor {
+    /// A state the agent itself reported (hook, ACP, adapter). Outranks screen detection.
+    pub fn report_state(
+        &mut self,
+        id: &AgentId,
+        state: AgentState,
+    ) -> Result<Vec<SupervisorEvent>, SupervisorError> {
+        let entry = self
+            .agents
+            .get_mut(id)
+            .ok_or_else(|| SupervisorError::NotFound(id.clone()))?;
+        let mut events = Vec::new();
+        set_state(entry, state, Origin::Agent, &mut events);
+        Ok(events)
+    }
+
+    /// ADR-0118: the report token the agent's current process was given (its `AGORA_REPORT_TOKEN`), if any. For tests and diagnostics
+    /// on this node; it is never sent to the hub or written anywhere.
+    pub fn report_token(&self, id: &AgentId) -> Option<String> {
+        self.agents
+            .get(id)?
+            .terminal
+            .as_ref()?
+            .report_token()
+            .map(str::to_string)
+    }
+
+    /// ADR-0118: a terminal agent's own report of its state through its mesh socket (`agora/report_state`). `Err` is the stable reason
+    /// of `agent.report_refused`: `not_terminal` (an adapter or ACP agent), `disabled` (policy off, or this process was given no token),
+    /// `token`, `rate` (more than [`REPORT_RATE`] a second), `state`, `session` (another conversation's id, decision 6) or `stale` (a
+    /// `seq` not above the last one taken). A report taken that changes nothing is `Ok` with no events.
+    pub fn report_hook(
+        &mut self,
+        id: &AgentId,
+        report: &HookReport<'_>,
+        now: Instant,
+    ) -> Result<Vec<SupervisorEvent>, &'static str> {
+        if self.adapters.contains_key(id) {
+            return Err("not_terminal");
+        }
+        if self.self_report_off {
+            return Err("disabled");
+        }
+        let others = report
+            .session
+            .map(|_| {
+                self.agents
+                    .iter()
+                    .filter(|(other, _)| *other != id)
+                    .filter_map(|(_, e)| e.agent.session.clone())
+                    .collect::<std::collections::HashSet<String>>()
+            })
+            .unwrap_or_default();
+        let entry = self.agents.get_mut(id).ok_or("token")?;
+        let kind = self.kinds.get(&entry.agent.kind);
+        let node_chooses = kind
+            .and_then(|k| k.manifest.session.as_ref())
+            .is_some_and(|s| !s.id_args.is_empty());
+        let trust = kind
+            .and_then(|k| k.manifest.hooks.as_ref())
+            .map(|h| h.trust_ms);
+        let term = entry.terminal.as_ref().ok_or("token")?;
+        let expected = term.report_token().ok_or("disabled")?;
+        if !same_token(expected, report.token) {
+            return Err("token");
+        }
+        let run = &mut entry.report_run;
+        if run.launch != Some(term.launch()) {
+            *run = ReportRun {
+                launch: Some(term.launch()),
+                ..ReportRun::default()
+            };
+        }
+        match run.window {
+            Some((at, n)) if now.saturating_duration_since(at) < Duration::from_secs(1) => {
+                if n >= REPORT_RATE {
+                    return Err("rate");
+                }
+                run.window = Some((at, n + 1));
+            }
+            _ => run.window = Some((now, 1)),
+        }
+        let state = match report.state {
+            "working" => AgentState::Working,
+            "blocked" => AgentState::Blocked,
+            "idle" => AgentState::Idle,
+            "done" => AgentState::Done,
+            _ => return Err("state"),
+        };
+        // Decision 6: only the agent's own conversation. A kind whose node chose the id takes only that id; a kind that learns it takes
+        // the first one no other agent holds, and never another.
+        let mut new_session = None;
+        if let Some(sid) = report.session {
+            let held = entry.agent.session.as_deref();
+            let own = crate::session_files::argv_safe(sid)
+                && match held {
+                    Some(h) => h == sid,
+                    None => !node_chooses && !others.contains(sid),
+                };
+            if !own {
+                return Err("session");
+            }
+            if held.is_none() {
+                new_session = Some(sid.to_string());
+            }
+        }
+        if report.seq <= run.last_seq {
+            return Err("stale");
+        }
+        run.last_seq = report.seq;
+        let mut events = Vec::new();
+        if let Some(sid) = new_session {
+            entry.agent.session = Some(sid);
+            events.extend(session_report(&entry.agent));
+        }
+        if let Some(ms) = trust {
+            entry.agent.set_hook_trust_ms(ms);
+        }
+        set_state(entry, state, Origin::Hook, &mut events);
+        Ok(events)
+    }
+
+    /// The agent's own session id, used by [`resume`](Self::resume).
+    ///
+    /// ADR-0060: a terminal agent's id goes on its command line at a restart (`[resume]`), so only an id
+    /// [`argv_safe`](crate::session_files::argv_safe) allows is taken (`protocol.invalid_message`, `session_id`, otherwise).
+    pub fn report_session(&mut self, id: &AgentId, session: &str) -> Result<(), SupervisorError> {
+        if !crate::session_files::argv_safe(session) {
+            return Err(SupervisorError::OptionUnknown("session_id"));
+        }
+        let entry = self
+            .agents
+            .get_mut(id)
+            .ok_or_else(|| SupervisorError::NotFound(id.clone()))?;
+        entry.agent.session = Some(session.to_string());
+        Ok(())
+    }
+
+    /// ADR-0060: the session id found in a session file for the agent's process `launch` ([`session_files::Target`]). Set only while
+    /// that process still runs and the agent has no session yet: one found for a process that has since been restarted, resumed or
+    /// stopped is dropped (the file is that process's conversation, never the next one's, #925), and so is an id another agent holds
+    /// now (one reported while the files were read). Returns whether it was set.
+    ///
+    /// [`session_files::Target`]: crate::session_files::Target
+    pub fn report_found_session(
+        &mut self,
+        id: &AgentId,
+        launch: u64,
+        session: &str,
+    ) -> Result<bool, SupervisorError> {
+        if !crate::session_files::argv_safe(session) {
+            return Err(SupervisorError::OptionUnknown("session_id"));
+        }
+        if !self.agents.contains_key(id) {
+            return Err(SupervisorError::NotFound(id.clone()));
+        }
+        if self.known_sessions().contains(session) {
+            return Ok(false);
+        }
+        let entry = self
+            .agents
+            .get_mut(id)
+            .ok_or_else(|| SupervisorError::NotFound(id.clone()))?;
+        let same = entry.terminal.as_ref().map(TerminalHandle::launch) == Some(launch);
+        if !same || entry.agent.session.is_some() {
+            return Ok(false);
+        }
+        entry.agent.session = Some(session.to_string());
+        Ok(true)
+    }
+
+    /// Whether anyone is looking at the agent's terminal; hidden terminals are still checked, less often.
+    pub fn set_visible(&mut self, id: &AgentId, visible: bool) {
+        if let Some(e) = self.agents.get_mut(id) {
+            e.visible = visible;
+        }
+    }
+
+    pub fn terminal(&self, id: &AgentId) -> Option<&TerminalHandle> {
+        self.agents.get(id)?.terminal.as_ref()
+    }
+
+    /// The node is stopping: every agent's process ends now (terminal process groups killed, adapters shut down; an agent in the holder
+    /// is let go and runs on, ADR-0079), without an end
+    /// recorded anywhere, so the session ledger finds them interrupted at the next start (ADR-0060). Nothing is restarted.
+    pub fn shutdown(&mut self) {
+        for e in self.agents.values_mut() {
+            e.restart_at = None;
+            // ADR-0079: an agent in the holder keeps running (its terminal is let go, not ended); any other ends with the handle.
+            if let Some(t) = &e.terminal {
+                t.detach();
+            }
+            // Dropping the handle kills the process group and joins the actor.
+            e.terminal = None;
+        }
+        // ADR-0079: the link to the holder closes with the node, so that the next node (or this process, in a test) can attach: the
+        // holder serves one node at a time. Every terminal's copy of it is gone with its handle above.
+        self.holder = None;
+        for e in self.adapters.values_mut() {
+            e.restart_at = None;
+            e.running = false;
+            if let Some(mut adapter) = e.adapter.take() {
+                // ADR-0093: an adapter's process in the holder keeps running (it is let go, not ended); any other ends.
+                if !adapter.detach() {
+                    adapter.shutdown(Duration::from_secs(1));
+                }
+            }
+            // #933: an ended adapter's Git file goes with it. One the holder keeps running has none: it is never confined.
+            e.git_config = None;
+        }
+    }
+
+    /// ADR-0060: each running agent's top process (its terminal's program, or its adapter), for the session ledger.
+    pub fn agent_pids(&self) -> Vec<(AgentId, u32)> {
+        self.agents
+            .iter()
+            .filter_map(|(id, e)| Some((id.clone(), e.terminal.as_ref()?.pid())))
+            .chain(
+                self.adapters
+                    .iter()
+                    .filter(|(_, e)| e.running)
+                    .filter_map(|(id, e)| Some((id.clone(), e.adapter.as_ref()?.pid()))),
+            )
+            .collect()
+    }
+
+    /// The process ids at the top of each running agent: its terminal's process, or its adapter process.
+    pub fn running_pids(&self) -> Vec<u32> {
+        self.agents
+            .values()
+            .filter_map(|e| e.terminal.as_ref().map(TerminalHandle::pid))
+            .chain(
+                self.adapters
+                    .values()
+                    .filter(|e| e.running)
+                    .filter_map(|e| e.adapter.as_ref().map(Adapter::pid)),
+            )
+            .collect()
+    }
+
+    /// ADR-0095: whether the agent acts without asking for permission now: a launch option that skips it (ADR-0059), or, for a
+    /// structured agent, the mode or a config option in use that does (ADR-0058, ADR-0090 Amendment A; the node's own judgement
+    /// added to the adapter's word). See [`skips_now`].
+    pub fn skips_permissions_now(&self, id: &AgentId) -> bool {
+        if let Some(e) = self.agents.get(id) {
+            return e.launch.skips_permissions;
+        }
+        self.adapters
+            .get(id)
+            .is_some_and(|e| skips_now(e.launch.skips_permissions, &e.options, &e.rich.config))
+    }
+
+    /// ADR-0094: the kind a person runs by hand in this plain terminal now (found by its foreground program), if any.
+    pub fn runs_inside(&self, id: &AgentId) -> Option<String> {
+        self.agents.get(id).and_then(|e| e.inside.clone())
+    }
+
+    /// ADR-0095: whether a running terminal agent's kind has a screen-detection rule that says idle or done (a kind without one never
+    /// reaches a state the node pastes in, so `unknown` is all it can say). `None` for an agent that is not a running terminal agent.
+    pub fn terminal_detects(&self, id: &AgentId) -> Option<bool> {
+        let e = self.agents.get(id).filter(|e| e.terminal.is_some())?;
+        Some(
+            self.kinds
+                .get(&e.agent.kind)
+                .is_some_and(|k| detects_rest(&k.manifest)),
+        )
+    }
+
+    /// ADR-0095: a fresh look at a running terminal agent's screen, for a dispatch: its rules run now on the live bottom of the buffer
+    /// (never the user-visible viewport, and never the paced detection's last result, which an unmatched screen such as a dialog leaves
+    /// as it was): the state they detect (`unknown` when none matches), and [`Self::terminal_detects`]. `None` for an agent that is
+    /// not a running terminal agent.
+    /// ADR-0095: how long until the agent's screen is looked at again by its own detection pacing (`tick_agent`): a held dispatch
+    /// prompt's look at the live screen ([`Self::terminal_readiness`]) waits as long, so it adds no screen reads beyond normal
+    /// detection. `None` for an agent that is not a running terminal agent.
+    pub fn detection_interval(&self, id: &AgentId) -> Option<Duration> {
+        let e = self.agents.get(id).filter(|e| e.terminal.is_some())?;
+        Some(e.pacer.interval(e.visible))
+    }
+
+    pub fn terminal_readiness(&self, id: &AgentId) -> Option<(AgentState, bool)> {
+        let detects = self.terminal_detects(id)?;
+        let e = self.agents.get(id)?;
+        let term = e.terminal.as_ref()?;
+        let kind = self.kinds.get(&e.agent.kind)?;
+        let state = term
+            .inspect(|t| kind.detector.detect(t))
+            .map_or(AgentState::Unknown, |d| d.state);
+        Some((state, detects))
+    }
+
+    pub fn list(&self) -> Vec<AgentView> {
+        let mut out: Vec<AgentView> = self
+            .agents
+            .iter()
+            .map(|(id, e)| AgentView {
+                directory: e.agent.worktree.is_none(),
+                terminal: e.terminal.is_some(),
+                level: e.agent.level,
+                id: id.clone(),
+                kind: e.agent.kind.clone(),
+                state: e.agent.state(),
+                reported: e.state_reported,
+                worktree: e.worktree.clone(),
+                branch: e.branch.clone(),
+                project: e.agent.project.to_string(),
+                running: e.terminal.is_some(),
+                restarts: e.restarts,
+                run_id: e.run_id.filter(|_| e.terminal.is_some()),
+                parent: self.parents.get(id).cloned(),
+                launch_options: e.launch.ids.clone(),
+                skips_permissions: e.launch.skips_permissions,
+                launch_settings: e.launch.settings.clone(),
+                runs_inside: e.inside.clone(),
+            })
+            .collect();
+        out.extend(self.adapters.iter().map(|(id, e)| AgentView {
+            directory: e.agent.worktree.is_none(),
+            terminal: false,
+            level: e.agent.level,
+            id: id.clone(),
+            kind: e.agent.kind.clone(),
+            state: e.agent.state(),
+            reported: e.state_reported,
+            worktree: e.worktree.clone(),
+            branch: e.branch.clone(),
+            project: e.agent.project.to_string(),
+            running: e.running,
+            restarts: e.restarts,
+            run_id: e.run_id.filter(|_| e.running),
+            parent: self.parents.get(id).cloned(),
+            launch_options: e.launch.ids.clone(),
+            skips_permissions: e.launch.skips_permissions,
+            launch_settings: e.launch.settings.clone(),
+            runs_inside: None,
+        }));
+        out.sort_by(|a, b| a.id.cmp(&b.id));
+        out
+    }
+
+    pub(super) fn usage_target(&self, id: &AgentId) -> Option<crate::usage_files::Target> {
+        let e = self.agents.get(id)?;
+        let manifest = &self.kinds.get(&e.agent.kind)?.manifest;
+        let spec = manifest.usage.as_ref()?.file.clone()?;
+        Some(crate::usage_files::Target {
+            agent: id.clone(),
+            worktree: e.worktree.clone(),
+            spec,
+            tool: manifest.kind.clone(),
+            quota: manifest.quota.clone(),
+            session: e.agent.session.clone(),
+            model_map: manifest
+                .usage
+                .as_ref()
+                .map(|u| u.model_map.clone())
+                .unwrap_or_default(),
+        })
+    }
+
+    /// Running terminal agents whose kind names a usage file (ADR-0042), for the node's usage watcher.
+    pub fn usage_targets(&self) -> Vec<crate::usage_files::Target> {
+        self.agents
+            .iter()
+            .filter(|(_, e)| e.terminal.is_some())
+            .filter_map(|(id, _)| self.usage_target(id))
+            .collect()
+    }
+
+    /// Agents that ended since the last call, for one final read of their usage file (what they wrote in their last second).
+    pub fn take_ended_usage_targets(&mut self) -> Vec<crate::usage_files::Target> {
+        std::mem::take(&mut self.ended_usage)
+            .iter()
+            .filter_map(|id| self.usage_target(id))
+            .collect()
+    }
+
+    /// The agents this node can start (ADR-0030): kind, name, level and whether the program is installed. Sorted by kind.
+    pub fn kinds(&self) -> Vec<KindInfo> {
+        self.kinds
+            .values()
+            // #1133: a registry kind the owner's policy switches off is not offered.
+            .filter(|k| self.registry_refusal(&k.manifest.kind).is_none())
+            .map(|k| {
+                let m = &k.manifest;
+                let acp = m.structured.as_ref().and_then(|s| s.acp.as_ref());
+                let level = match (&m.adapter, acp) {
+                    (Some(_), _) => IntegrationLevel::L3Adapter,
+                    (None, Some(_)) => IntegrationLevel::L2Acp,
+                    (None, None) => IntegrationLevel::L1Manifest,
+                };
+                let program = crate::manifests::program(m);
+                KindInfo {
+                    kind: m.kind.clone(),
+                    display_name: m.display_name.clone(),
+                    level,
+                    installed: program.is_some_and(|p| {
+                        crate::doctor::locate_in(&agora_adapters::package::agora_home(), p)
+                            .is_some()
+                    }),
+                    program: program.unwrap_or_default().to_string(),
+                    launch_options: m.launch.option.clone(),
+                    settings: m.launch.setting.clone(),
+                    provider: m.provider.clone(),
+                }
+            })
+            .collect()
+    }
+
+    /// Terminal size used for new agents (for callers that attach clients).
+    pub fn terminal_size(&self) -> Size {
+        self.cfg.terminal.size
+    }
+}

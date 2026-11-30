@@ -1,0 +1,514 @@
+//! Launching, holding and discarding adapters, and applying the states they report.
+
+use super::*;
+
+/// F1012: the folder a launch checked (`checkout`, as the check spelled it): the one the caller held, or held now when it gave none.
+/// A path that no longer leads to it (a link swapped in since the check) is refused.
+pub(super) fn held(
+    checked: Option<agora_platform::HeldFolder>,
+    checkout: &Path,
+) -> Result<agora_platform::HeldFolder, SupervisorError> {
+    if let Some(folder) = checked {
+        return if folder.path() == checkout {
+            Ok(folder)
+        } else {
+            Err(SupervisorError::FolderMoved)
+        };
+    }
+    // Held where the path leads now, in the spelling a check would record (a caller that gave none need not have spelled it so: a
+    // temporary folder under `/var` on macOS, a short name on Windows).
+    agora_platform::canonicalize_plain(checkout)
+        .and_then(|plain| agora_platform::HeldFolder::open(&plain))
+        .map_err(|e| {
+            let gone = matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            );
+            if gone || agora_platform::folder_moved(&e) {
+                SupervisorError::FolderMoved
+            } else {
+                SupervisorError::Spawn(e.to_string())
+            }
+        })
+}
+
+/// F1020, F1021: a started agent's selected folder held again by the path its start held it at (`checked`, when the caller held it
+/// for its check). Never resolved first: a path that no longer leads to a folder there (one swapped for a link) is refused.
+pub(super) fn held_again(
+    checked: Option<agora_platform::HeldFolder>,
+    path: &Path,
+) -> Result<agora_platform::HeldFolder, SupervisorError> {
+    if let Some(folder) = checked {
+        return if folder.path() == path {
+            Ok(folder)
+        } else {
+            Err(SupervisorError::FolderMoved)
+        };
+    }
+    agora_platform::HeldFolder::open(path).map_err(|e| {
+        let gone = matches!(
+            e.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+        );
+        if gone || agora_platform::folder_moved(&e) {
+            SupervisorError::FolderMoved
+        } else {
+            SupervisorError::Spawn(e.to_string())
+        }
+    })
+}
+
+/// What [`launch_adapter`] started: the adapter, its session id, the capabilities it declared, its launch's Git file and how it was
+/// launched (ADR-0101).
+pub(super) type Launched = (
+    Adapter,
+    String,
+    Vec<String>,
+    Option<crate::gitconfig::LaunchFile>,
+    Confinement,
+    Vec<AdapterEvent>,
+);
+
+/// Spawns an adapter process, initializes it and starts (or resumes) a session. Returns it with the session id and the capabilities
+/// it declared. An adapter's stable reason for failing (ADR-0058) becomes [`SupervisorError::Adapter`].
+///
+/// `folder`: the selected folder the start holds (F1012, F1023). An adapter is started, and given its folder, by path, so the path
+/// must lead to the held folder right before the adapter is started and again once its session is open; otherwise nothing is started,
+/// or the adapter is ended ([`discard_adapter`]), and the start is refused ([`SupervisorError::FolderMoved`]).
+///
+/// ADR-0101: also returns how the process was launched: [`Confinement::Confined`] only for one the node started itself under `sandbox`
+/// while the node's policy is `enforceable` (as every other confinement check reads it); one the holder runs never is.
+#[allow(clippy::too_many_arguments)] // each is one part of the start the caller made
+pub(super) fn launch_adapter(
+    agent: &AgentId,
+    holder: Option<&Arc<HolderHub>>,
+    spec: &agora_adapters::manifest::AdapterSpec,
+    checkout_root: &Path,
+    worktree: &Path,
+    resume: Option<&str>,
+    mut sandbox: Option<agora_platform::Sandbox>,
+    mesh: Option<&agora_adapters::inject::Endpoint>,
+    credentials: Vec<(String, String)>,
+    folder: Option<&agora_platform::HeldFolder>,
+    git_config: Option<crate::gitconfig::LaunchFile>,
+    runner: Option<&Path>,
+    enforceable: bool,
+) -> Result<Launched, SupervisorError> {
+    let (program, args) = spec
+        .command
+        .split_first()
+        .ok_or_else(|| SupervisorError::Spawn("empty adapter command".into()))?;
+    let mut args = args.to_vec();
+    // #1150: a registry kind's package runner starts in its own empty folder (`Supervisor::runner_folder`), never in the worktree;
+    // the bridge stays in the worktree and tells the agent its session's folder. Only the ACP bridge can do that: a registry kind
+    // whose runner is its own adapter command (the conversion never writes one) is not started.
+    if let Some(dir) = runner {
+        let dir_text = dir
+            .to_str()
+            .ok_or_else(|| SupervisorError::Spawn("package runner folder is not UTF-8".into()))?;
+        if Path::new(program) != bridge_program()
+            || args.first().map(String::as_str) != Some("acp-bridge")
+        {
+            return Err(SupervisorError::Spawn(
+                "a package runner of a registry kind runs only behind the ACP bridge".into(),
+            ));
+        }
+        args.splice(
+            1..1,
+            [
+                agora_adapters::acp::RUNNER_CWD_FLAG.to_string(),
+                dir_text.to_string(),
+            ],
+        );
+        // Confined: the folder is opened as the worktree is (on macOS it lies below the node's closed home, `reopen`). It is a write
+        // below the node's data folder, which `first_protected_reachable` refuses for anything but a folder like this one below the
+        // runner root, so the grant holds wherever the check runs.
+        if let Some(profile) = &mut sandbox {
+            profile.write.push(dir.to_path_buf());
+            profile.reopen.push(dir.to_path_buf());
+        }
+    }
+    let mut env: Vec<(String, String)> = spec
+        .env
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    // ADR-0084: the secrets listed for this kind (the adapter's environment is otherwise clean, so no other kind's reach it).
+    env.retain(|(k, _)| !credentials.iter().any(|(n, _)| n == k));
+    env.extend(credentials);
+    // The agent's mesh server runs below the adapter, inside its confinement: offline, it may reach its own mesh socket and no other.
+    if let Some(profile) = &mut sandbox {
+        own_socket(profile, mesh.map(|m| m.socket.as_path()));
+    }
+    // A confined adapter works in its own private temporary folder, as a confined terminal agent does.
+    if sandbox.is_some() && agora_platform::PRIVATE_TEMP {
+        let temp = crate::sandbox::agent_temp(worktree).display().to_string();
+        env.push(("TMPDIR".into(), temp.clone()));
+        env.push(("TEMP".into(), temp.clone()));
+        env.push(("TMP".into(), temp));
+    }
+    let moved = || folder.is_some_and(|f| !f.in_place());
+    // Codex review of F1023: checked last before the start, with everything for it made.
+    if moved() {
+        return Err(SupervisorError::FolderMoved);
+    }
+    let config = AdapterConfig {
+        program: program.into(),
+        args,
+        env,
+        cwd: Some(worktree.to_path_buf()),
+        sandbox,
+    };
+    // ADR-0093: an adapter the node does not confine is run by the holder when this node has one (so it outlives the node), and by the
+    // node itself when it cannot be: exactly as before.
+    let (adapter, confinement) = match launch_held_adapter(agent, &config, holder) {
+        // The holder takes only an adapter without a sandbox.
+        Some(started) => (started?, Confinement::Unconfined),
+        None => {
+            let confined = config.sandbox.is_some() && enforceable;
+            let adapter =
+                Adapter::spawn(&config).map_err(|e| SupervisorError::Spawn(e.to_string()))?;
+            let confinement = if confined {
+                Confinement::Confined
+            } else {
+                Confinement::Unconfined
+            };
+            (adapter, confinement)
+        }
+    };
+    match open_session(&adapter, checkout_root, worktree, resume, mesh) {
+        Ok(_) if moved() => {
+            discard_adapter(adapter, git_config);
+            Err(SupervisorError::FolderMoved)
+        }
+        Ok((session_id, capabilities, replayed)) => Ok((
+            adapter,
+            session_id,
+            capabilities,
+            git_config,
+            confinement,
+            replayed,
+        )),
+        Err(e) => {
+            discard_adapter(adapter, git_config);
+            Err(e)
+        }
+    }
+}
+
+/// The first time a structured agent is started by the node itself because the holder speaks only link version 1 (built before
+/// ADR-0093): one log line with a stable code, so that a person reading the log can see why a node restart ends such agents.
+pub(super) fn log_old_holder_once(holder_pid: u32) {
+    static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        crate::log_line!(
+            "holder.link_v1: structured agent runs in the node, holder_pid={holder_pid} holder_link_version=1"
+        );
+    }
+}
+
+/// ADR-0093: starts `cfg` through the holder, on pipes. `None` means "not through the holder": the caller runs it itself (a confined
+/// adapter, no holder or an older one, a program or id the holder refuses, an id longer than the link carries, a variable that is not
+/// text). The environment is complete (the holder passes nothing of its own).
+/// A start in a scope of its own that fails sooner than this may have been systemd-run failing (see `tick_agent`).
+pub(super) const SCOPED_FAILS_AT_ONCE: Duration = Duration::from_secs(2);
+
+pub(super) fn launch_held_adapter(
+    agent: &AgentId,
+    cfg: &AdapterConfig,
+    holder: Option<&Arc<HolderHub>>,
+) -> Option<Result<Adapter, SupervisorError>> {
+    let hub = holder?;
+    if cfg.sandbox.is_some() || !crate::holder_link::agent_id_fits(agent.as_str()) {
+        return None;
+    }
+    let cwd = cfg.cwd.as_ref()?.to_str()?.to_string();
+    let env = Adapter::held_env(cfg)?;
+    let mut argv = vec![cfg.program.to_str()?.to_string()];
+    argv.extend(cfg.args.iter().cloned());
+    let request = crate::holder::StartPipeRequest {
+        agent: agent.as_str().to_string(),
+        argv,
+        cwd: Some(cwd),
+        env,
+    };
+    // A second try with a fresh session: the holder may have ended between the check and the start (it ends with its last agent).
+    for _ in 0..2 {
+        let session = hub.session()?;
+        if !session.pipes {
+            log_old_holder_once(session.pid);
+            return None;
+        }
+        let pid = match session.start_pipe(&request) {
+            Ok(pid) => pid,
+            // It does not know how to start this (a program that is not there) or keeps all the agents it can (`MAX_HELD_AGENTS`,
+            // #983): the node's own start runs it or says why.
+            Err(LinkError::Refused(HolderRefusal::Failed, _)) => return None,
+            // An earlier run of this agent is still in the holder (its end was not collected): it is ended, then started again.
+            Err(LinkError::Refused(HolderRefusal::AgentExists, _)) => {
+                if session.end_agent(agent.as_str()).is_ok() {
+                    continue;
+                }
+                return None;
+            }
+            Err(LinkError::Refused(..)) => continue,
+            // The link failed: the holder may have started it all the same. Ask before anything else is done: one it has is ended and
+            // only then is another start made, so two copies never run; when that cannot be settled the start fails, unless the holder
+            // itself is gone.
+            Err(e) => {
+                if session.end_agent(agent.as_str()).is_ok() || session.ended_after(&e) {
+                    continue;
+                }
+                return Some(Err(SupervisorError::Spawn("holder link failed".into())));
+            }
+        };
+        let io = session.pipe_io(agent.as_str(), Vec::new(), 0, pid);
+        return match Adapter::attach_held(io, Vec::new()) {
+            Ok(adapter) => Some(Ok(adapter)),
+            Err(_) => {
+                // It runs in the holder but the node cannot read it: ended, and the node runs it itself.
+                let _ = session.stop(agent.as_str(), true);
+                None
+            }
+        };
+    }
+    None
+}
+
+/// Ends an adapter that is not kept (its start failed or was refused after the process began): the processes below it first, then the
+/// adapter itself, whose last wait (for its output to close) runs on a thread of its own. A process below it that outlived the kill
+/// would keep that output open, and the caller (which holds the supervisor) must not wait for it (Codex review of F1023).
+///
+/// #933: its launch's Git file (`git_config`) is removed only once the adapter is ended and collected, on that same thread.
+pub(super) fn discard_adapter(adapter: Adapter, git_config: Option<crate::gitconfig::LaunchFile>) {
+    // Every process found below the adapter, each only while it is still the process that was found (ADR-0060; Unix and Windows, where
+    // a process's identity is read). Elsewhere the adapter alone is ended, as by any stop.
+    let tree = |root| agora_platform::process_tree(root).unwrap_or_default();
+    let below: Vec<agora_platform::ProcessIdentity> = tree(adapter.pid())
+        .iter()
+        .skip(1)
+        .filter_map(|p| agora_platform::process_identity(p.pid).ok())
+        .collect();
+    // Each is ended only while it is still the process found (its identity carries its start time, so a pid given to another
+    // process meanwhile is left alone); one the adapter's exit reparented in between is still ended.
+    for p in &below {
+        let _ = agora_platform::kill_process_if_same(p);
+    }
+    // When no thread can be started the adapter is ended here, as before.
+    let _ = std::thread::Builder::new()
+        .name("agora-adapter-end".into())
+        .spawn(move || {
+            drop(adapter);
+            drop(git_config);
+        });
+}
+
+/// The adapter's `initialize` and its session's start (or resume): the session id, the capabilities it declared and, for a resume,
+/// everything the adapter said before it answered the session's start. Review of #1103 (B1): an agent that loads its session replays
+/// the conversation then (ACP `session/load`, passed on by the bridge as chat), and the adapter's reader hands every line on in order,
+/// so all of that is waiting in its events when the answer is in. The tick reads them first and reports their chat items as one
+/// [`SupervisorEvent::ReplayedChat`], for the node to keep only when its transcript does not already hold the conversation.
+pub(super) fn open_session(
+    adapter: &Adapter,
+    checkout_root: &Path,
+    worktree: &Path,
+    resume: Option<&str>,
+    mesh: Option<&agora_adapters::inject::Endpoint>,
+) -> Result<(String, Vec<String>, Vec<AdapterEvent>), SupervisorError> {
+    // A real agent can be slow to answer: opencode 2.x took 2 to 5 s to initialize and 9.5 to 12 s to open a session (seen on Windows), so
+    // the old 10 s ended such a start as a bare `internal` error.
+    const INIT: Duration = Duration::from_secs(30);
+    const SESSION: Duration = Duration::from_secs(60);
+    let init = adapter
+        .initialize(&["chat", "chat.rich"], "en", INIT)
+        .map_err(adapter_error)?;
+    // The agent's own mesh server, described as for a terminal agent (`inject`): `agora mesh stdio --socket <its socket>`.
+    let servers: Vec<McpServer> = mesh
+        .map(|m| McpServer {
+            name: "agora-mesh".into(),
+            command: m.command.to_string_lossy().into_owned(),
+            args: vec![
+                "mesh".into(),
+                "stdio".into(),
+                "--socket".into(),
+                m.socket.to_string_lossy().into_owned(),
+            ],
+        })
+        .into_iter()
+        .collect();
+    let session_id = adapter
+        .start_session_with(
+            &checkout_root.to_string_lossy(),
+            &worktree.to_string_lossy(),
+            resume,
+            &servers,
+            SESSION,
+        )
+        .map_err(adapter_error)?;
+    let replayed = if resume.is_some() {
+        adapter.poll()
+    } else {
+        Vec::new()
+    };
+    Ok((session_id, init.capabilities, replayed))
+}
+
+/// The agent's own mesh socket joins the unix sockets a confined agent may reach (#475, ADR-0083): it lies in a folder of the node's,
+/// which is closed to every agent but this one's socket. Other agents' sockets and the node's are not added.
+pub(super) fn own_socket(profile: &mut agora_platform::Sandbox, socket: Option<&Path>) {
+    profile.sockets.extend(socket.map(Path::to_path_buf));
+}
+
+/// After an adapter died on its own: wait out the backoff and try again, or give up for good. `last` is how its process ended, when
+/// the node could read it (`None` for a restart that could not start).
+///
+/// #902 (RM-13): giving up ends the agent: it is reported as exited ([`gave_up_status`]) before [`SupervisorEvent::GaveUp`], as a
+/// terminal agent's last crash is, so a window shows it ended with an error and takes no more prompts instead of keeping it unknown.
+pub(super) fn schedule_adapter_restart(
+    id: &AgentId,
+    e: &mut AdapterEntry,
+    now: Instant,
+    policy: &RestartPolicy,
+    last: Option<ExitStatus>,
+    events: &mut Vec<SupervisorEvent>,
+) {
+    if e.restarts < policy.max_restarts {
+        let after = policy.delay(e.restarts);
+        e.restart_at = Some(now + after);
+        events.push(SupervisorEvent::Restarting {
+            agent: id.clone(),
+            attempt: e.restarts + 1,
+            after,
+        });
+    } else {
+        let (status, known) = gave_up_status(last);
+        events.push(SupervisorEvent::Exited {
+            agent: id.clone(),
+            status,
+        });
+        events.push(SupervisorEvent::GaveUp {
+            agent: id.clone(),
+            exit_code: known,
+        });
+    }
+}
+
+/// #902: the end reported for an adapter the node gave up on, and the exit code it may say (`None`: not known). An adapter does not end
+/// on its own, so this end is always a failure and must read as one wherever an end is shown, whatever ended the last process:
+/// - its own non-zero exit code is kept;
+/// - a signal is reported as an exit code the way a shell reports it, 128 + the signal (SIGKILL 137), because a window reads only some
+///   signals (a crash) as a failure and the others (a stop) as a plain end; this mapping is only for an agent the node gave up on, so an
+///   agent a person ends keeps being shown as before;
+/// - exit code 1 goes on the wire when the status is not known or was 0 (so it is never a success), and is not said as its exit code.
+pub(super) fn gave_up_status(last: Option<ExitStatus>) -> (ExitStatus, Option<i32>) {
+    let code = match last {
+        Some(ExitStatus {
+            signal: Some(sig), ..
+        }) => Some(sig.saturating_add(128)),
+        Some(ExitStatus { code: Some(c), .. }) if c != 0 => Some(c),
+        _ => None,
+    };
+    (
+        ExitStatus {
+            code: Some(code.unwrap_or(1)),
+            signal: None,
+        },
+        code,
+    )
+}
+
+/// Where a state the supervisor applies came from. It decides both its precedence ([`Agent::observe`]: anything but the screen
+/// outranks the screen) and the `reported` flag it is told with ([`SupervisorEvent::StateChanged`], `AgentStateChanged.reported`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Origin {
+    /// Read from the terminal's screen.
+    Screen,
+    /// The agent itself said it: [`Supervisor::report_state`], its ACP bridge, its adapter.
+    Agent,
+    /// The node's own fact about the process (a stop, an end, a crash): it outranks the screen as a report does, but the agent did not
+    /// say it.
+    Node,
+    /// ADR-0118: a terminal agent's hook report ([`Supervisor::report_hook`]): applied at once, corrected by the screen.
+    Hook,
+}
+
+/// Whether the state the ledger last saw a held adapter agent in, put back when it is taken up, was the adapter's own report. The
+/// ledger keeps no source, but only the adapter sets the state of a running adapter agent: the node's own facts (a stop, an end, a
+/// crash) end it, and its start and restarts leave `Unknown`. So a state other than `Unknown` is one it reported (and an `Unknown` is
+/// never said to be, as [`apply_state`] never keeps one so after a fact of the node's own).
+pub(super) fn held_state_reported(state: AgentState) -> bool {
+    state != AgentState::Unknown
+}
+
+/// [`apply_state`] for a terminal agent.
+/// ADR-0095: whether a kind's screen rules can say the agent is between turns: a rule that says idle or done, or (ADR-0117) a hold
+/// rule, whose screen must never be taken for "no detection at all" (a held prompt would then be pasted into the view it holds).
+pub(super) fn detects_rest(manifest: &Manifest) -> bool {
+    manifest.rules.iter().any(|r| {
+        matches!(
+            r.state,
+            agora_adapters::manifest::RuleState::Idle
+                | agora_adapters::manifest::RuleState::Done
+                | agora_adapters::manifest::RuleState::Hold
+        )
+    })
+}
+
+pub(super) fn set_state(
+    entry: &mut Entry,
+    state: AgentState,
+    origin: Origin,
+    events: &mut Vec<SupervisorEvent>,
+) -> bool {
+    // ADR-0117: a node fact or the agent's own report leaves nothing of the screen's timing gate waiting.
+    if origin != Origin::Screen {
+        entry.gate.clear();
+    }
+    apply_state(
+        &mut entry.agent,
+        &mut entry.state_reported,
+        state,
+        origin,
+        events,
+    )
+}
+
+/// Applies `state` from `origin` to `agent`, whose current state it reported itself when `reported`. A [`SupervisorEvent::StateChanged`]
+/// says so when the state or where it came from changed: the agent's own report of the state the screen already showed is news too.
+/// A screen reading never changes where the state came from: either it is taken (the state was not the agent's own) or it is not. A
+/// fact of the node's own that leaves the state as it was (a stop of an agent that said it was done) changes nothing either: the state
+/// is still the agent's word, and a second `Done` or `Blocked` would be news to the hub's notifications. Except for `Unknown` (never a
+/// notification): an agent that said it did not know and then crashed or was given up on is not left showing its own word for an
+/// ended process. Returns whether the state changed.
+pub(super) fn apply_state(
+    agent: &mut Agent,
+    reported: &mut bool,
+    state: AgentState,
+    origin: Origin,
+    events: &mut Vec<SupervisorEvent>,
+) -> bool {
+    let source = match origin {
+        Origin::Screen => StateSource::Screen,
+        Origin::Hook => StateSource::Hook,
+        Origin::Agent | Origin::Node => StateSource::Reported,
+    };
+    let changed = agent.observe_at(state, source, hook_clock_ms());
+    let now = match origin {
+        Origin::Agent => true,
+        // ADR-0118 decision 5: a hook report of the state the agent is in sends nothing and leaves the flag as it was.
+        Origin::Hook if changed => true,
+        // A screen reading that took over from a hook is the screen's.
+        Origin::Screen if changed => false,
+        Origin::Node if changed || state == AgentState::Unknown => false,
+        Origin::Screen | Origin::Node | Origin::Hook => *reported,
+    };
+    if changed || now != *reported {
+        *reported = now;
+        events.push(SupervisorEvent::StateChanged {
+            agent: agent.id.clone(),
+            state: agent.state(),
+            reported: now,
+        });
+    }
+    changed
+}
