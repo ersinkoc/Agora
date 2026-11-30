@@ -5857,8 +5857,16 @@ mod every_cut {
             ],
         );
         check(
-            "acp.rs",
-            include_str!("../../agora-adapters/src/acp.rs"),
+            "acp/",
+            // The bridge's files; `mod.rs` last, since `code` stops at its `#[cfg(test)]`.
+            &[
+                include_str!("../../agora-adapters/src/acp/fit.rs"),
+                include_str!("../../agora-adapters/src/acp/redact.rs"),
+                include_str!("../../agora-adapters/src/acp/node.rs"),
+                include_str!("../../agora-adapters/src/acp/agent.rs"),
+                include_str!("../../agora-adapters/src/acp/mod.rs"),
+            ]
+            .concat(),
             &[
                 ("fn short(v: &Value) -> String {", "an approval's detail, not chat text"),
                 ("let (head, tail) = rest.split_at(i + 3);", "the bridge's shape check: copies its text and drops nothing (its marks are edges)"),
@@ -5873,7 +5881,7 @@ mod every_cut {
                 ("v[\"current\"] = json!(clip(", "ids, names and words, not chat text"),
                 ("cut_kept(redact(&clean), OUTPUT_MAX)", "ADR-0111: the place is reported (cleaned, and redacted, first: the node does not keep it either)"),
                 ("cut_kept(", "ADR-0111: the place is reported (cleaned, and redacted, first: the node does not keep it either)"),
-                ("fn cut_kept(text: String, max: usize) -> (String, Option<usize>) {", "ADR-0111: the place is reported (cleaned, and redacted, first: the node does not keep it either)"),
+                ("pub(super) fn cut_kept(text: String, max: usize) -> (String, Option<usize>) {", "ADR-0111: the place is reported (cleaned, and redacted, first: the node does not keep it either)"),
                 ("let (kept, place) = crate::text::cap_middle(text, max);", "ADR-0111: the place is reported (cleaned, and redacted, first: the node does not keep it either)"),
                 ("let (kept, place) = crate::text::cap_middle(std::mem::take(s), max);", "`fit_line`'s halving: the place is reported (ADR-0111)"),
                 ("a.truncate(keep);", "`fit_line`'s halving: whole elements of a list dropped, with the places in them (ADR-0111)"),

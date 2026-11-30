@@ -1,0 +1,229 @@
+//! The bridge serving requests and notifications from the node.
+
+use super::*;
+
+impl<W: Write> Bridge<W> {
+    /// A request or notification from the node.
+    pub(super) fn handle_node(&mut self, msg: &Value) -> io::Result<ControlFlow<Option<Value>>> {
+        let id = msg.get("id").cloned();
+        let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+        let params = msg.get("params").cloned().unwrap_or(Value::Null);
+        let done = |me: &mut Self| match &id {
+            Some(id) => me.reply(id, json!({})),
+            None => Ok(()),
+        };
+        match method {
+            "initialize" => {
+                self.rich.on = params
+                    .get("nodeCapabilities")
+                    .and_then(Value::as_array)
+                    .is_some_and(|a| a.iter().any(|c| c.as_str() == Some("chat.rich")));
+                self.ask_agent(
+                    "initialize",
+                    json!({"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}}),
+                    Waiting::Initialize {
+                        node_id: id.clone().unwrap_or(Value::Null),
+                    },
+                );
+            }
+            "session/start" => {
+                let cwd = params
+                    .get("worktree")
+                    .and_then(Value::as_str)
+                    .unwrap_or(".")
+                    .to_string();
+                let resume = params
+                    .get("resumeSessionId")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                let node_id = id.clone().unwrap_or(Value::Null);
+                // Audit F54 (Codex review of #920): every line about a session carries its id, so one over the limit is refused.
+                if resume.as_ref().is_some_and(|r| r.len() > SESSION_ID_MAX) {
+                    if !node_id.is_null() {
+                        let data = json!({"code": "protocol.invalid_message", "params": {"field": "resumeSessionId"}});
+                        self.send_node(&json!({"jsonrpc": "2.0", "id": node_id,
+                            "error": {"code": -32602, "message": "invalid params", "data": data}}))?;
+                    }
+                    return Ok(ControlFlow::Continue(()));
+                }
+                // The node's MCP servers (the agent's own mesh server), as ACP stdio servers.
+                let servers = if self.mcp_stdio {
+                    acp_mcp_servers(params.get("mcpServers"))
+                } else {
+                    Vec::new()
+                };
+                match resume.filter(|_| self.can_load) {
+                    Some(r) => {
+                        self.ask_agent(
+                            "session/load",
+                            json!({"sessionId": r, "cwd": cwd, "mcpServers": servers}),
+                            Waiting::NewSession {
+                                node_id,
+                                resume_id: Some(r),
+                            },
+                        );
+                    }
+                    None => self.ask_agent(
+                        "session/new",
+                        json!({"cwd": cwd, "mcpServers": servers}),
+                        Waiting::NewSession {
+                            node_id,
+                            resume_id: None,
+                        },
+                    ),
+                }
+            }
+            "session/prompt" => {
+                let text = params
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let Some(sid) = self.session.clone() else {
+                    if let Some(id) = &id {
+                        self.send_node(&json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": "no session"}}))?;
+                    }
+                    return Ok(ControlFlow::Continue(()));
+                };
+                done(self)?;
+                self.said = false;
+                self.turn_mark = self.stderr.lock().unwrap_or_else(|e| e.into_inner()).total;
+                // A permission still pending keeps the agent waiting for the user, whatever else it is sent.
+                self.state(if self.perms.is_empty() {
+                    "WORKING"
+                } else {
+                    "BLOCKED"
+                })?;
+                // A cancelled prompt still unanswered (the node's cancel grace passed) no longer counts for the turn: this one's
+                // reply ends it, and its own late reply ends nothing.
+                for request in self.waiting.values_mut() {
+                    if let Waiting::Prompt {
+                        cancelling: true,
+                        superseded,
+                    } = request
+                    {
+                        *superseded = true;
+                    }
+                }
+                self.ask_agent(
+                    "session/prompt",
+                    json!({"sessionId": sid, "prompt": [{"type": "text", "text": text}]}),
+                    Waiting::Prompt {
+                        cancelling: false,
+                        superseded: false,
+                    },
+                );
+            }
+            "session/cancel" => {
+                done(self)?;
+                if let Some(sid) = self.session.clone() {
+                    for request in self.waiting.values_mut() {
+                        if let Waiting::Prompt { cancelling, .. } = request {
+                            *cancelling = true;
+                        }
+                    }
+                    self.tell_agent("session/cancel", json!({"sessionId": sid}));
+                    self.cancel_permissions();
+                }
+            }
+            "approval/resolve" => {
+                let approval = params
+                    .get("approvalId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let approved = params
+                    .get("approved")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                // ADR-0101: the scope is read first; a value this build does not know is refused and nothing is sent.
+                let Some(always) = decision_scope(&params) else {
+                    if let Some(id) = &id {
+                        self.send_node(&json!({"jsonrpc": "2.0", "id": id,
+                            "error": {"code": -32602, "message": "protocol.invalid_message",
+                                      "data": {"code": "protocol.invalid_message", "params": {"field": "scope"}}}}))?;
+                    }
+                    return Ok(ControlFlow::Continue(()));
+                };
+                let Some(p) = self.perms.get(approval) else {
+                    // A permission the bridge already answered `cancelled` (a prompt's reply, a cancel, a change of session), or
+                    // never knew: the decision cannot reach the agent, so it is refused and the node cancels its entry.
+                    if let Some(id) = &id {
+                        self.send_node(&json!({"jsonrpc": "2.0", "id": id,
+                            "error": {"code": -32602, "message": "unknown approval"}}))?;
+                    }
+                    return Ok(ControlFlow::Continue(()));
+                };
+                // ADR-0101: exactly the option the person's answer names, captured when the agent asked. An answer the agent did not
+                // offer is refused before anything is sent, and the request stays held (answered again, or `cancelled` at turn end).
+                let chosen = match (approved, always) {
+                    (true, false) => Ok(p.once.clone()),
+                    (true, true) => Ok(p.always.clone()),
+                    (false, false) => Err(p.reject.clone()),
+                    (false, true) => {
+                        // A remembered refusal is reserved: never sent.
+                        if let Some(id) = &id {
+                            self.send_node(&json!({"jsonrpc": "2.0", "id": id,
+                                "error": {"code": -32602, "message": "protocol.invalid_message",
+                                          "data": {"code": "protocol.invalid_message", "params": {"field": "scope"}}}}))?;
+                        }
+                        return Ok(ControlFlow::Continue(()));
+                    }
+                };
+                let outcome = match chosen {
+                    Ok(Some(option)) | Err(Some(option)) => {
+                        json!({"outcome": "selected", "optionId": option})
+                    }
+                    Err(None) => json!({"outcome": "cancelled"}),
+                    Ok(None) => {
+                        if let Some(id) = &id {
+                            self.send_node(&json!({"jsonrpc": "2.0", "id": id,
+                                "error": {"code": -32602, "message": "approval.scope_unavailable",
+                                          "data": {"code": "approval.scope_unavailable"}}}))?;
+                        }
+                        return Ok(ControlFlow::Continue(()));
+                    }
+                };
+                let Some(p) = self.perms.remove(approval) else {
+                    return Ok(ControlFlow::Continue(()));
+                };
+                // Codex review of PR #1007: the node is answered only once the answer was written to the agent's stdin (the node
+                // records an always answer as one the agent holds on this success).
+                match self.send_agent_reported(
+                    &json!({"jsonrpc": "2.0", "id": p.request, "result": {"outcome": outcome}}),
+                ) {
+                    Delivery::Failed => {
+                        if let Some(id) = &id {
+                            self.undelivered(id)?;
+                        }
+                        return Ok(ControlFlow::Continue(()));
+                    }
+                    Delivery::Done => done(self)?,
+                    Delivery::Pending(token) => {
+                        if let Some(id) = &id {
+                            self.delivering.insert(
+                                token,
+                                Delivering {
+                                    node_id: id.clone(),
+                                    by: Instant::now() + DELIVER_WAIT,
+                                },
+                            );
+                        }
+                    }
+                }
+                // Permissions are kept only while a prompt runs (one outside a turn is refused, any prompt's reply cancels them).
+                if self.perms.is_empty() {
+                    self.state("WORKING")?;
+                }
+            }
+            "session/set_option" => self.set_option(id, &params)?,
+            "session/set_config" => self.set_config(id, &params)?,
+            "session/stop" | "shutdown" => {
+                self.flush_text()?;
+                return Ok(ControlFlow::Break(id));
+            }
+            // `mesh/deliver` and anything else new: acknowledged, not acted on.
+            _ => done(self)?,
+        }
+        Ok(ControlFlow::Continue(()))
+    }
+}
