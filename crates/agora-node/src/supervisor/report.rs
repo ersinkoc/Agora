@@ -353,8 +353,10 @@ impl Supervisor {
         let e = self.agents.get(id)?;
         let term = e.terminal.as_ref()?;
         let kind = self.kinds.get(&e.agent.kind)?;
-        let state = term
-            .inspect(|t| kind.detector.detect(t))
+        let read = term.inspect(|t| kind.detector.read(t));
+        let state = kind
+            .detector
+            .decide(&read)
             .map_or(AgentState::Unknown, |d| d.state);
         Some((state, detects))
     }

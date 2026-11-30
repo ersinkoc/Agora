@@ -294,5 +294,7 @@ The maintainer resolved these questions on 2026-11-27.
    p50 854 µs, one terminal p50 18.8 µs, and a four-rule anchored manifest on the same screens p50 19.2 µs per terminal (baseline 886 µs
    and 19.6 µs), p50 19.5 µs at the largest bounds (`search` 200, `above` 200; the snapshot never exceeds the screen's rows). Review of
    9cad8a73 (agora-ac): `above(a, n)` reads on up the live screen when blank rows leave the snapshot short of `n` non-empty rows, and the
-   worst-case bounds are measured. Left: the anchored fixtures and rules in the shipped Claude Code manifest from real captures, and moving matching after
-   the terminal lock is released (the snapshot makes that possible; today detection still reads the grid under the lock).
+   worst-case bounds are measured. Left: the anchored fixtures and rules in the shipped Claude Code manifest from real captures (**human**). Matching after the lock is
+   released is built (2026-11-30): `Detector::read` takes every region's text under the terminal's lock, `Detector::decide` matches after
+   (the paced check, `terminal_readiness` and `screen_check`); with a row read into a pre-sized string the lock is held p50 13.0 µs instead
+   of 22.1 (`docs/design/performance.md` "Screen detection").

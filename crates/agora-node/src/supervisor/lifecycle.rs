@@ -459,7 +459,9 @@ impl Supervisor {
         let Some(term) = entry.terminal.as_ref() else {
             return;
         };
-        let detected = term.inspect(|t| kind.detector.detect(t)).map(|d| d.state);
+        // ADR-0117 step 4: only the reading holds the terminal's lock; the rules are matched after it is let go.
+        let read = term.inspect(|t| kind.detector.read(t));
+        let detected = kind.detector.decide(&read).map(|d| d.state);
         // ADR-0117: the person's input since the last check ends a blocked hold; the gate decides when a reading changes the state.
         let inputs = term.inputs();
         // ADR-0118: the state is the agent's hook report; the screen corrects it by the rules of `Agent::observe_at`, outside the gate.

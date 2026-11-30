@@ -674,20 +674,28 @@ impl Supervisor {
         let kind = self.kinds.get(&e.agent.kind)?;
         let squash = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
         let needle = squash(text);
-        Some(term.inspect(|t| {
-            ScreenCheck {
-                state: kind.detector.detect(t).map(|d| d.state),
-                ready: kind.ready.detect(t).is_some(),
-                shows: !needle.is_empty()
-                    && kind.typed.detect(t).is_some()
+        // ADR-0117 step 4: the screen is read under the terminal's lock, the rules matched after it is let go.
+        // The typed text is read only when there is text to look for, as before.
+        let (state, ready, typed) = term.inspect(|t| {
+            (
+                kind.detector.read(t),
+                kind.ready.read(t),
+                (!needle.is_empty()).then(|| (kind.typed.read(t), Detector::input_box_text(t))),
+            )
+        });
+        Some(ScreenCheck {
+            state: kind.detector.decide(&state).map(|d| d.state),
+            ready: kind.ready.decide(&ready).is_some(),
+            shows: typed.is_some_and(|(typed, in_box)| {
+                kind.typed.decide(&typed).is_some()
                     && kind
                         .manifest
                         .input_box
                         .as_deref()
-                        .and_then(|p| Detector::input_box(p, t))
-                        .is_some_and(|in_box| squash(&in_box) == needle),
-            }
-        }))
+                        .and_then(|p| Detector::input_box_in(p, &in_box))
+                        .is_some_and(|got| squash(&got) == needle)
+            }),
+        })
     }
 
     /// ADR-0057: whether a scoped grant ("up to N more without asking") may cover `kind`: only a kind with an agent integration (a

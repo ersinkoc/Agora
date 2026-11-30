@@ -472,31 +472,56 @@ impl Detector {
 
     /// ADR-0057: the text a manifest's `input_box` regex captures on the screen's bottom (its last match), or `None`.
     pub fn input_box(pattern: &str, term: &dyn Terminal) -> Option<String> {
+        Self::input_box_in(pattern, &Self::input_box_text(term))
+    }
+
+    /// The screen text [`Self::input_box`] reads (its bottom twelve non-empty lines), to be matched without the terminal.
+    pub fn input_box_text(term: &dyn Terminal) -> String {
+        term.bottom_non_empty_lines(12).join("\n")
+    }
+
+    /// [`Self::input_box`] on text read before ([`Self::input_box_text`]).
+    pub fn input_box_in(pattern: &str, text: &str) -> Option<String> {
         let re = compile(pattern).ok()?;
-        let text = term.bottom_non_empty_lines(12).join("\n");
-        re.captures_iter(&text)
+        re.captures_iter(text)
             .last()
             .and_then(|c| c.get(1).map(|m| m.as_str().to_string()))
     }
 
     /// The state the highest-priority matching rule reports, or `None` when no rule matches or the first match is a hold rule (ADR-0117:
-    /// the caller keeps the previous state, drops a pending change, and treats the screen as not ready for typing). Region text is
-    /// built once per distinct region.
+    /// the caller keeps the previous state, drops a pending change, and treats the screen as not ready for typing). [`Self::read`] then
+    /// [`Self::decide`].
     pub fn detect(&self, term: &dyn Terminal) -> Option<Detection> {
-        let mut cache: Vec<(Region, RegionText)> = Vec::new();
+        self.decide(&self.read(term))
+    }
+
+    /// ADR-0117 step 4: the text of every region this detector's rules read, taken from `term` in one pass (each distinct region once,
+    /// anchors found once in one snapshot of the bottom rows). The only part of detection that needs the terminal: the node takes it
+    /// under the terminal's lock and matches the rules after letting the lock go ([`Self::decide`]).
+    pub fn read(&self, term: &dyn Terminal) -> ScreenRead {
         let mut rows = Rows::new(&self.anchors);
+        let mut regions: Vec<(Region, RegionText)> = Vec::new();
         for rule in &self.rules {
-            let idx = match cache.iter().position(|(r, _)| *r == rule.region) {
-                Some(i) => i,
-                None => {
-                    cache.push((
-                        rule.region,
-                        RegionText::new(rule.region.text(term, &mut rows)),
-                    ));
-                    cache.len() - 1
-                }
+            if !regions.iter().any(|(r, _)| *r == rule.region) {
+                regions.push((
+                    rule.region,
+                    RegionText::new(rule.region.text(term, &mut rows)),
+                ));
+            }
+        }
+        ScreenRead { regions }
+    }
+
+    /// The state the highest-priority rule matching `read` reports (see [`Self::detect`]). No terminal and no lock: only the text read.
+    pub fn decide(&self, read: &ScreenRead) -> Option<Detection> {
+        for rule in &self.rules {
+            // A read always holds every region of the detector that made it; one made by another detector would miss some. Such a
+            // rule is skipped, never taken as a hold (which would drop every rule after it).
+            let Some((_, text)) = read.regions.iter().find(|(r, _)| *r == rule.region) else {
+                debug_assert!(false, "a region this detector's read did not take");
+                continue;
             };
-            if rule.matches(&cache[idx].1) {
+            if rule.matches(text) {
                 if rule.hold {
                     return None;
                 }
@@ -508,6 +533,11 @@ impl Detector {
         }
         None
     }
+}
+
+/// ADR-0117 step 4: what a detector's rules read from one screen ([`Detector::read`]), so they can be matched without the terminal.
+pub struct ScreenRead {
+    regions: Vec<(Region, RegionText)>,
 }
 
 impl Detector {

@@ -20,4 +20,4 @@ pub mod usage;
 pub use gate::{Gate, Timing};
 pub use manifest::{HookState, HooksSpec, Manifest, ManifestError};
 pub use pacer::Pacer;
-pub use rules::{Detection, Detector, Explanation, Region, RuleCheck, RuleOutcome};
+pub use rules::{Detection, Detector, Explanation, Region, RuleCheck, RuleOutcome, ScreenRead};

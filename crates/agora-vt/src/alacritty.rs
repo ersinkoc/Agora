@@ -475,10 +475,11 @@ impl Terminal for AlacrittyTerminal {
     /// Like the default, but keeps the zero-width characters (combining accents, variation selectors, joiners) the
     /// backend stores on each cell, which [`Cell`] cannot carry (F703).
     fn line(&self, row: u16) -> String {
-        let mut s = String::new();
         if row >= self.size.rows {
-            return s;
+            return String::new();
         }
+        // One allocation for a row of plain characters (the usual case): detection reads a dozen rows per check (ADR-0117 step 4).
+        let mut s = String::with_capacity(usize::from(self.size.cols));
         let line = &self.term.grid()[Line(i32::from(row))];
         for col in 0..usize::from(self.size.cols) {
             let c = &line[Column(col)];

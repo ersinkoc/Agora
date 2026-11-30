@@ -34,6 +34,12 @@ pub struct DetectionReport {
     pub anchored_p50_us: f64,
     #[serde(default)]
     pub anchored_max_us: f64,
+    /// ADR-0117 step 4: of one terminal's detection, the part that reads the screen ([`Detector::read`]), the only part the node holds
+    /// that terminal's lock for since; the rules are matched after (p50, max). 0 in reports made before it.
+    #[serde(default)]
+    pub read_p50_us: f64,
+    #[serde(default)]
+    pub read_max_us: f64,
 }
 
 /// Two anchors and four anchored rules, the shape a prompt-box manifest takes (ADR-0117 decision 3).
@@ -134,6 +140,7 @@ pub fn run(commit: &str, ticks: usize) -> std::io::Result<DetectionReport> {
         &Manifest::parse(ANCHORED).map_err(|e| std::io::Error::other(format!("{e:?}")))?,
     );
     let mut anchored_one = Vec::with_capacity(ticks * TERMINALS);
+    let mut read_one = Vec::with_capacity(ticks * TERMINALS);
     let mut seen = 0usize;
     for _ in 0..ticks.max(1) {
         let start = Instant::now();
@@ -144,6 +151,12 @@ pub fn run(commit: &str, ticks: usize) -> std::io::Result<DetectionReport> {
             seen += usize::from(d.is_some());
         }
         tick.push(start.elapsed().as_secs_f64() * 1e6);
+        for (k, t) in &terms {
+            let at = Instant::now();
+            let r = kinds[*k].0.read(t as &dyn Terminal);
+            read_one.push(at.elapsed().as_secs_f64() * 1e6);
+            seen += usize::from(kinds[*k].0.decide(&r).is_some());
+        }
         for (_, t) in &terms {
             let at = Instant::now();
             let d = anchored.detect(t as &dyn Terminal);
@@ -163,5 +176,7 @@ pub fn run(commit: &str, ticks: usize) -> std::io::Result<DetectionReport> {
         one_max_us: percentile(&mut one, 1.0),
         anchored_p50_us: percentile(&mut anchored_one.clone(), 0.5),
         anchored_max_us: percentile(&mut anchored_one, 1.0),
+        read_p50_us: percentile(&mut read_one.clone(), 0.5),
+        read_max_us: percentile(&mut read_one, 1.0),
     })
 }

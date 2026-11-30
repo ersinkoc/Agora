@@ -96,6 +96,18 @@ anchors `search = 200`, `above(box_top, 200)`) it is p50 19.5 µs (max 63.8 µs)
 has, so one check reads each row of the live screen at most once, as `bottom_non_empty_lines` already does; `above` reads further
 rows only while blank rows keep it short of its `n`.
 
+ADR-0117 step 4, the rest (2026-11-30): the node now holds a terminal's lock only to read the screen (`Detector::read`: every region's
+text in one pass) and matches the rules after letting it go (`Detector::decide`); the benchmark's new figure is that read. Reading is
+most of detection (p50 19.6 of 22.1 µs before), so the split alone took the lock from 22.1 to 19.6 µs; a row read into a string sized
+for the row once (`alacritty.rs` `line`) took it to 13.0 µs. Same machine, release, 400 ticks, three runs (2026-11-30, the max is
+noisy on a shared machine):
+
+| Figure | Before (p50 / max) | After (p50 / max) |
+| --- | --- | --- |
+| One tick, 50 terminals | 1.01 ms / 1.44 ms | 722 µs / 1.39 ms |
+| One terminal's detection | 22.1 µs / 74 µs | 15.6 µs / 56–70 µs |
+| Of it, the lock held (the screen read) | 22.1 µs (all of it) | 13.0 µs / 70 µs |
+
 ### Hub cold start against history size (architecture review R4, 2026-11-14)
 
 The hub rebuilds its view by replaying its whole event log at start (`View::rebuild`), so its cold start grows with history. Measured
