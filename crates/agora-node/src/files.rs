@@ -22,7 +22,7 @@ pub enum FilesError {
         path: String,
         limit: u64,
     },
-    /// `..`, an absolute path, or a symlink leading out of the worktree.
+    /// `..`, an absolute path, a symlink leading out of the worktree, or git's own directory by whatever name led there.
     OutsideRoot(String),
     /// ADR-0080: the file is secret by its name (the requested path or the one it resolves to) and secret files are hidden.
     Secret(String),
@@ -198,7 +198,28 @@ enum Inside {
     Io(std::io::Error),
 }
 
-/// The entries of `dir`, read through its own handle once that handle is known to be below `root` (canonical).
+/// One path component that names git's own directory: `.git` in any case, and the other spellings Windows opens it by (trailing dots
+/// and spaces are dropped: `.git.`, `.git `; a stream names the folder itself: `.git::$INDEX_ALLOCATION`). Elsewhere those are other
+/// names, hidden too, which costs nothing. A spelling no name check knows (the Windows 8.3 short name `GIT~1`, a link to the folder)
+/// is caught on the path really opened ([`in_git_dir`]).
+pub(crate) fn is_git_component(c: &str) -> bool {
+    let name = c.split(':').next().unwrap_or(c);
+    name.trim_end_matches(['.', ' '])
+        .eq_ignore_ascii_case(".git")
+}
+
+/// `real`, a path as the file system resolved it (canonical, or an open handle's own path), lies in git's own directory below
+/// `root`. The resolved path spells every folder by its real name, so `GIT~1` or a link that leads into `.git` is caught here although
+/// the name asked for is not `.git`.
+fn in_git_dir(root: &Path, real: &Path) -> bool {
+    real.strip_prefix(root).is_ok_and(|r| {
+        r.components()
+            .any(|c| matches!(c, Component::Normal(n) if is_git_component(&n.to_string_lossy())))
+    })
+}
+
+/// The entries of `dir`, read through its own handle once that handle is known to be below `root` (canonical) and not in git's
+/// own directory.
 fn visit_inside(
     root: &Path,
     dir: &Path,
@@ -206,7 +227,7 @@ fn visit_inside(
 ) -> Result<(), Inside> {
     let handle = agora_platform::open_dir(dir).map_err(Inside::Io)?;
     let real = agora_platform::opened_path(&handle).map_err(Inside::Io)?;
-    if !real.starts_with(root) {
+    if !real.starts_with(root) || in_git_dir(root, &real) {
         return Err(Inside::Outside);
     }
     agora_platform::visit_dir(&handle, |item| visitor(&real, item)).map_err(Inside::Io)
@@ -300,7 +321,8 @@ impl Files {
                 Err(e) => return Err(io_err(rel, &e)),
             }
         };
-        if !real.starts_with(&self.root) {
+        // Git's own directory, whatever name led there (`GIT~1`, a link): outside the project's content.
+        if !real.starts_with(&self.root) || in_git_dir(&self.root, &real) {
             return Err(outside());
         }
         let mut out = real;
@@ -359,7 +381,7 @@ impl Files {
             }
         })?;
         let real = agora_platform::opened_path(&file).map_err(|e| io_err(rel, &e))?;
-        if !real.starts_with(&self.root) {
+        if !real.starts_with(&self.root) || in_git_dir(&self.root, &real) {
             return Err(FilesError::OutsideRoot(rel.to_string()));
         }
         let meta = file.metadata().map_err(|e| io_err(rel, &e))?;
@@ -953,6 +975,38 @@ mod tests {
             "top secret"
         );
         assert!(!d.join("new.txt").exists());
+    }
+
+    #[test]
+    fn gits_own_folder_is_refused_by_any_name_that_opens_it() {
+        // Git's folder is caught on the path really opened, not by the name asked for: a link to it, and on a Windows volume that
+        // makes 8.3 names its short name `GIT~1`, open it although neither is spelled `.git`.
+        let (d, f) = setup();
+        let root = d.join("wt");
+        fs::create_dir_all(root.join(".git")).unwrap();
+        fs::write(root.join(".git/config"), "[remote \"o\"]\n\turl = x").unwrap();
+        agora_platform::link_dir(&root.join(".git"), &root.join("gitlink"))
+            .expect("a folder link (a junction on Windows)");
+        let mut names = vec![".git", "gitlink"];
+        // The other names Windows opens the folder by (its 8.3 short name, a trailing dot, the folder's own stream); elsewhere they
+        // name nothing, and the link carries the check alone.
+        for n in ["GIT~1", ".git.", ".git::$INDEX_ALLOCATION"] {
+            if root.join(n).join("config").is_file() {
+                names.push(n);
+            }
+        }
+        // Refused: as outside the project, or (`.git.` below the root's `\\?\` spelling, where Windows keeps the dot) as naming
+        // nothing.
+        let refused = |r: Result<(), FilesError>| {
+            matches!(r, Err(FilesError::OutsideRoot(_) | FilesError::NotFound(_)))
+        };
+        for n in names {
+            assert!(refused(f.list(n).map(drop)), "{n}");
+            assert!(refused(f.read(&format!("{n}/config")).map(drop)), "{n}");
+        }
+        // The project's own content still lists and reads, the root included.
+        assert!(f.list("").unwrap().iter().any(|e| e.name == "src"));
+        assert_eq!(f.read("src/a.rs").unwrap(), b"fn a() {}");
     }
 
     #[test]

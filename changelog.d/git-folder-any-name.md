@@ -1,0 +1,1 @@
+- The Files pane no longer shows or opens git's own folder when it is reached by another name: on Windows its 8.3 short name (`GIT~1`), and on every system a link that leads into it.

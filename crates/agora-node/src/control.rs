@@ -30,6 +30,7 @@ use prost::Message;
 
 use crate::approvals::{SkipAsk, SkipKind, SkipRefusal};
 use crate::daemon::EventSink;
+use crate::files::is_git_component;
 use crate::git;
 use crate::supervisor::{
     Prepared, StartRequest, Submit, Supervisor, SupervisorError, SupervisorEvent,
@@ -2248,18 +2249,11 @@ pub(crate) fn resume_agent(
 }
 
 /// Git's own directory (or a file standing in for it in a linked worktree) is bookkeeping, not project content: its config
-/// can hold remote URLs with credentials, and a linked worktree's `.git` file names an absolute path elsewhere.
+/// can hold remote URLs with credentials, and a linked worktree's `.git` file names an absolute path elsewhere. Refused here by
+/// name; a spelling no name check knows (the Windows 8.3 short name `GIT~1`, a link to the folder) is refused by `Files` on the
+/// path it really opens.
 fn is_git_dir(path: &str) -> bool {
     path.split(['/', '\\']).any(is_git_component)
-}
-
-/// One path component that names git's own directory: `.git` in any case, and the other spellings Windows opens it by (trailing dots
-/// and spaces are dropped: `.git.`, `.git `; a stream names the folder itself: `.git::$INDEX_ALLOCATION`). Elsewhere those are other
-/// names, hidden too, which costs nothing. The 8.3 short name (`GIT~1`) is not caught here (follow-ups, Windows).
-fn is_git_component(c: &str) -> bool {
-    let name = c.split(':').next().unwrap_or(c);
-    name.trim_end_matches(['.', ' '])
-        .eq_ignore_ascii_case(".git")
 }
 
 /// The largest terminal a client may ask for.
