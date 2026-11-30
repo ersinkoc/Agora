@@ -158,6 +158,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- **The fake agent is copied into place under running tests when test processes run side by side** (macOS, measured 2026-11-30):
+  each test binary process builds `agora-fake-agent` once (`static FRESH`, 12 test files), and on macOS even a build with nothing to do
+  removes `target/debug/agora-fake-agent` and copies it again (cargo#10060). Another process that starts an agent at that moment gets
+  `ENOENT` (the holder refuses with `Failed`) or a partly written file (the agent dies with signal 9, and the holder then hands the
+  node no terminal). `cargo test` runs test binaries one after another, so CI only met it through helper processes, which 334e3a3c
+  fixed. Three `hold` binaries side by side failed 1 in 45 and 1 in 33 runs, and 0 in 90 with a private copy passed in
+  `AGORA_HOLD_FAKE_AGENT`. That matters for `cargo nextest` or any parallel run. Fix: build once, then run a private copy per process,
+  or skip the build when the binary is newer than its sources.
+
 - `crates/agora-node/tests/agent_spawn.rs:639` `a_decision_as_the_request_is_made_finds_it_and_frees_the_caller`: "the start did not
   reach the approval queue: Timeout" (its 30 s wait on `pause_next_filing`) once on Ubuntu CI (run on 0fbbe5ab, a test-only change in
   the agora crate). Not the decision's slot release (the test reads the reply only after the decision returned; a 3 s pause after

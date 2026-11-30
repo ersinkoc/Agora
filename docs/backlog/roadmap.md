@@ -137,7 +137,10 @@ checkpoint and retention decision.
   - [ ] fixture screens from dedicated accounts for the kinds still missing (WrongStack, Gemini CLI, OpenCode, ...), P2-09 / P4-05
   - [ ] the kanban dispatch tried once with real Claude Code and Codex (terminal and structured)
 - [ ] **M1.3 Measurements** (ADR-0022)
-  - [ ] the open Mac holder follow-up (#830) on **mac**
+  - [x] the open Mac holder follow-up (#830) on **mac**: the `hold` rig flake was cargo's copy of the fake agent into place
+    (cargo#10060) racing an agent's exec, fixed for the rig's helpers in 334e3a3c (0 failures in 50 sequential runs on 2026-11-30;
+    the parallel-process form is in follow-ups.md); the read-timeout case and the exact send deadline are in LocalStream (#864,
+    1e81aa43)
   - [ ] renderer measurement in a real browser (frame times with many panes), written to `docs/design/performance.md`
   - [ ] the same scenario on **win** (125 % and 150 % scale)
 - [x] **M1.4 Visual pass** (ADR-0024; `docs/reviews/2026-11-26-visual-pass.md`)
