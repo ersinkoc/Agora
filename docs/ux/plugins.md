@@ -205,7 +205,8 @@ starts, stops or prompts an agent, or changes settings, themes or other plugins.
 - **Only during the person's turn with the frame**, judged from what the window observes, never from the frame's word: the frame is in
   use (the person clicked into it or pressed Enter on it), has the window's focus, is on screen, and the window has the person's
   transient activation (`navigator.userActivation.isActive`). A click or a key inside the opaque frame gives the window activation, and a
-  message the frame sends from a timer finds none (proven in Chromium and WebKit, `scripts/e2e-plugin-gesture.mjs`); a click elsewhere
+  message the frame sends from a timer finds none (proven in Chromium and WebKit, `scripts/e2e-plugin-gesture.mjs`, and in the macOS
+  desktop app's own WKWebView, below); a click elsewhere
   also gives the window activation, but then the frame is inert and not focused. An engine without `navigator.userActivation` takes no
   action at all (`no-gesture`). Activation lasts about five seconds, so an action may come a moment after the click.
 - **One gesture, one action.** A taken action ends the turn: the frame is inert again, and the window moves the keyboard to the pane it
@@ -573,6 +574,15 @@ runs.
   both under Chromium and WebKit in CI): a timer's action is `no-gesture` and moves nothing, a click's is taken and puts a new pane beside
   with the keyboard on that pane itself and the frame inert, a second action of the same click is `no-gesture`, `not-granted` and
   `too-long` stop nothing, an open dialog makes it `busy`, and a panel already shown is brought to the front.
+- The gesture proof in the desktop app's own webview, macOS (2026-11-30, t-317): the 15 checks of `scripts/e2e-plugin-gesture.mjs`,
+  with the same window and frame pages and the hub's frame policy, inside `apps/desktop` (Tauri 2, the system WKWebView, WebKit
+  22625.2.8.11.9 on macOS 27.2.1, Apple M4) passed in three runs out of three; activation lasted about 5.1 s. The driver was a
+  local build of the app, not committed: the window opened the test page as its first page, and a thread read `click X Y` and `key`
+  lines and gave the window the matching mouse-down/up and key-down/up events through `NSWindow sendEvent:`, the path AppKit delivers
+  real input on, so WebKit took them as the person's; the page reported what it observed to the test's server, as the webview has no
+  console to read. Two conditions on a Mac: the screen must be unlocked (a locked screen hides every window, and WebKit then slows the
+  frame's timer to once a second and stops it), and the first click shows where the webview starts in the window (32 points below the
+  content's top). Not run yet: `scripts/e2e-plugin-actions.mjs` in this webview, WebView2 on Windows, WebKitGTK on Linux.
 - Reload on save in a real browser (`scripts/screenshots-plugin-reload.mjs`, headless Chromium under the hub's headers per path, the
   file picker stood in for): a plugin loaded through the picker is listed as watched, a changed package that passes starts a new frame
   that draws the new version and is inert, and one that fails keeps the running frame with the reason above it; screenshots

@@ -253,8 +253,9 @@ frame with grants and safe mode (#1218, #1236, #1238), and its evidence audit (#
     WebKit. Under the hub's frame policy,
     a click or a key inside the opaque frame gives the window activation, and a message the frame sends from a timer finds none. A click
     elsewhere also gives the window activation while the frame is inert, so the window checks that the frame is in use and focused too.
-    Activation lasted about 5 s in both engines (2026-11-28, Playwright's builds). Not yet run in the desktop app's own webviews
-    (WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux): until it is, an engine where it fails answers `no-gesture` (B3).
+    Activation lasted about 5 s in both engines (2026-11-28, Playwright's builds). WKWebView on macOS, in the desktop app itself:
+    passed, 3 runs of 3, about 5.1 s (2026-11-30, t-317; how in [plugins](../ux/plugins.md#tests)). Not yet run in WebView2 on Windows
+    or WebKitGTK on Linux: until it is, an engine where it fails answers `no-gesture` (B3).
   - [x] P1 UI actions: open a pane, focus an agent, prepare a prompt the person reads and sends: `pane.open`, `agent.focus` and
     `prompt.prepare` (build steps 2 and 3; [plugins](../ux/plugins.md#actions-adr-0114-amendment-b-p1), T82)
   - [x] P2 palette commands and keybindings declared by a plugin (the safe-mode key stays unbindable): `commands` in the manifest with
