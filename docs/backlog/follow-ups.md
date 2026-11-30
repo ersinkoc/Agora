@@ -19,9 +19,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the user. This was so before the take-up kept the agent's mesh flags (2026-11-29); check it on Windows, and give the restart a new
   identity with a re-registered endpoint if it holds.
 
-- **ADR-0118: a confined agent's hooks file on macOS and Windows.** On Linux a confined agent gets its hooks file read only (decision 8).
-  macOS: the node's own files are now reopened below its closed home (`Sandbox::node_reads`, T87); once the Mac runs
-  `self_report.rs` `a_confined_agents_hooks_file_drives_its_reports_too` with `NODE_FILE_GRANT_WHEN_CONFINED` on, turn it on there. Windows: no hooks file until decision 9's check of how the tool runs a command hook.
+- **ADR-0118: a confined agent's hooks file on Windows.** Linux and macOS give a confined agent its hooks file read only (decision 8).
+  Windows: no hooks file until decision 9's check of how the tool runs a command hook.
 - **ADR-0118 step 4/5 (**human**): Claude Code's and Codex's hooks.** The writer, `flag` and the end-to-end path are built and tested with the fake agent; the shipped Claude Code manifest gets `[hooks]` only after a check on a real version (decision 9: events, stdin shape, `permission_prompt` matcher, and how it runs a hook command on Windows, whose quoting is POSIX today; no hooks file is written on Windows until then,
 `agora_platform::HOOK_COMMANDS_POSIX`). Codex waits on its own check.
 - **Merged boards and the stored position** (review of the restored board's first sync, 2026-11-29): a board merged from an older hub's
