@@ -2,7 +2,7 @@ kind = "claude-code"
 display_name = "Claude Code"
 # ADR-0123: who serves its models.
 provider = "anthropic"
-version = "2026.11.27.1"
+version = "2026.11.30.1"
 min_engine = 7
 # ADR-0057: before Enter, the box between its two rules must hold the typed prompt (and only it), with the mode footer and no dialog.
 input_box = '^─{20,}\n❯[^\S\n]?((?s:.*?))\n─{20,}$'
@@ -73,6 +73,46 @@ continue = "This session was cut off by a restart of the machine or of Agora. Be
 # finds it after a restart without reading any transcript. Claude Code saves no transcript when it inherits a parent session's
 # markers; the node leaves those out of an agent's environment.
 id_args = ["--session-id", "{session_id}"]
+
+[hooks]
+# ADR-0118 decision 9 (with its 2026-11-30 amendment): the hooks report the state as it changes, and the screen rules below correct
+# them. Checked on Claude Code 2.1.332 (docs/reviews/2026-11-30-claude-code-hooks-macos.md): `--settings <file>` adds these hooks
+# for this run only; each event's standard input is one JSON object with `session_id`. A permission question runs `PermissionRequest`
+# at once and `Notification` (`permission_prompt`) about 6 s later, so both say blocked. A turn the person interrupts runs no `Stop`
+# (the screen then gives way, decision 4). A start with `--bare` runs no hooks and keeps to the screen.
+format = "claude_settings_json"
+flag = ["--settings", "{hooks_file}"]
+session = "session_id"
+trust_ms = 5000
+
+[[hooks.event]]
+name = "SessionStart"
+state = "idle"
+
+[[hooks.event]]
+name = "UserPromptSubmit"
+state = "working"
+
+[[hooks.event]]
+name = "PreToolUse"
+state = "working"
+
+[[hooks.event]]
+name = "PermissionRequest"
+state = "blocked"
+
+[[hooks.event]]
+name = "Notification"
+matcher = "permission_prompt"
+state = "blocked"
+
+[[hooks.event]]
+name = "PostToolUse"
+state = "working"
+
+[[hooks.event]]
+name = "Stop"
+state = "idle"
 
 [usage]
 # Claude Code writes one JSON line per message to ~/.claude/projects/<cwd>/<session>.jsonl (checked on 2.1.319, ADR-0042). A message

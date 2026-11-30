@@ -45,3 +45,22 @@ run that command's permission question was refused with Esc. Then `/exit`.
   so it decides nothing. That is a change to decision 9's list, so it is for the maintainer, through agent-113.
 - **Windows** (how a hook command is run there, and its quoting) is still unchecked: no hooks file on Windows until then.
 - **Not checked here:** `--bare` (no hooks) and a confined agent reading its hooks file.
+
+## Shipped, and run end to end
+
+The maintainer accepted `PermissionRequest` → blocked the same day (ADR-0118 decision 9's amendment, through agent-113), and the
+shipped `claude-code.toml` (2026.11.30.1) now declares the seven events: `SessionStart` idle, `UserPromptSubmit`, `PreToolUse`
+and `PostToolUse` working, `PermissionRequest` and `Notification` (`permission_prompt`) blocked, `Stop` idle.
+
+The setup for the run:
+- A throwaway node: the repository's `agora` built from `main`, its own `AGORA_HOME`, no hub, and the repository's manifests.
+- A real Claude Code 2.1.332 agent on it.
+
+What the run showed:
+- **The node's hooks file:** it held those seven events. The agent was started with `--settings <that file>` and was given
+  `AGORA_AGENT_SOCKET` and `AGORA_REPORT_TOKEN`.
+- **The hooks ran the report command:** a prompt ran `agora agent report --state working --event UserPromptSubmit …`, and about a
+  second later `… --state idle --event Stop …`. The node's state followed: working, then idle.
+- **The node takes a report, and the screen corrects it:** a hand-made `agora agent report --state blocked` in the agent's
+  environment, while its screen was idle, turned the agent blocked at once. About 5 s later it was idle again: the screen had read
+  idle for `trust_ms` (decision 4).
