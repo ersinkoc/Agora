@@ -9,14 +9,15 @@ approval of the node's own rendering of the exact action, single use, bound to t
 named failure codes. Its item 10 leaves the protocol to "its own ADR-gated step (rung 4)". Rungs 1 to 3 are built without the protocol:
 the signed list (`agent_packages`), `agora agent install NAME` on the machine with the owner typing the name (`agent_install`), and the
 `.tar.gz` reader (dd8ed058). Task t-397 ("Add an agent" in the window) cannot be built until the messages exist. This ADR proposes them
-exactly; nothing here is built until the maintainer approves the schema change.
+exactly; nothing here is built until the maintainer approves the schema change. The command numbers and the event's field number are
+not fixed here: they are the next free ones on main when it is built (other approved schema steps take numbers before it).
 
 ## Decision
 
 1. **Capability `agents.install`.** A node announces it when it can install from its signed list (it holds one and its policy allows
    installs, item 7). The window offers "Add an agent" on that machine only then. Older nodes simply do not offer it.
 
-2. **What the list offers: `AgentPackageList` (command 141), client → hub → node, no signature.** It reads the node's signed list and
+2. **What the list offers: `AgentPackageList` (a new command), client → hub → node, no signature.** It reads the node's signed list and
    what is installed, as `agora node doctor` already does (ADR-0087 item 6), with no network:
    ```proto
    message AgentPackageList {}
@@ -45,7 +46,7 @@ exactly; nothing here is built until the maintainer approves the schema change.
    }
    ```
 
-3. **The node's rendering: `AgentInstallPlan` (command 142), client → hub → node, no signature.** The window asks what installing `name`
+3. **The node's rendering: `AgentInstallPlan` (a new command), client → hub → node, no signature.** The window asks what installing `name`
    would do; the node plans it from its own list (never from anything the hub sent) and answers with every field the person will sign,
    and a hash of them:
    ```proto
@@ -88,7 +89,7 @@ exactly; nothing here is built until the maintainer approves the schema change.
    The window shows these fields in the UI vocabulary (the Add an agent card: name, publisher, version, from where, where it goes) and
    never renders an action of its own.
 
-4. **The install: `AgentInstall` (command 143), client → hub → node, signed.**
+4. **The install: `AgentInstall` (a new command), client → hub → node, signed.**
    ```proto
    message AgentInstall {
      string name = 1;
@@ -125,7 +126,7 @@ exactly; nothing here is built until the maintainer approves the schema change.
    the entry's `range` still allows and that the node still keeps (ADR-0087 items 8 and 9); an update is a plan with `UPGRADE`. A person
    signs each. The policy line that lets an update within the same publisher and range be remembered (item 4) is a later step.
 
-7. **The outcome: event `AgentInstallFinished` (events.proto field 102).**
+7. **The outcome: event `AgentInstallFinished` (a new event).**
    ```proto
    message AgentInstallFinished {
      string install_id = 1;
@@ -152,7 +153,7 @@ exactly; nothing here is built until the maintainer approves the schema change.
 
 ## Consequences
 
-- `schema/agora/v1/commands.proto` gains three commands (141 to 143) and their results; `events.proto` one event (102); one capability;
+- `schema/agora/v1/commands.proto` gains three commands and their results; `events.proto` one event; one capability;
   sixteen error codes; one signing domain with fixtures. All additions, no change of shape (append-only).
 - The node needs its signed list where it can read it without a person typing (today `agora agent install` takes the list file as an
   argument): the list the owner adds stays a node-local action (`agora agent source add`, ADR-0087), never one from the hub.
