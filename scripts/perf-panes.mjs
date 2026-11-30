@@ -2,19 +2,29 @@
 // panes on screen, every one of them flooding output at once, while the page counts the time between animation frames and the
 // long main-thread tasks. Then input against output: a key typed into one pane while the other five flood, timed until it shows.
 //
-//   PW_DIR=<dir with node_modules/playwright-core> node scripts/perf-panes.mjs [megabytes per pane, default 4]
+//   PW_DIR=<dir with node_modules/playwright-core> [PERF_SCALE=1.25] node scripts/perf-panes.mjs [megabytes per pane, default 4]
+// PERF_SCALE is the page's device scale factor (Windows display scaling: 1.25 and 1.5); the default is 1.
 // Uses only a throw-away project and shells. See browser-harness.mjs for prerequisites.
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
 
 const megabytes = Number(process.argv[2] ?? 4);
+const scale = Number(process.env.PERF_SCALE ?? 1);
 const pct = (xs, p) => [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor((p / 100) * xs.length))] ?? NaN;
 const ms = (x) => (Number.isFinite(x) ? x.toFixed(1) : '-');
-const flood = (tag) => `yes 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef | head -c ${megabytes * 1_000_000}; echo; echo ${tag}-DONE\n`;
+const line = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+// On Windows the shell is MSYS `sh`, whose `head` writes to the pseudoconsole at about 0.6 MB/s (WHITE, with no window showing it):
+// that would time `head`, not the window. `cat` of a file of the same lines writes at about 8 MB/s there, so Windows uses it.
+const windows = process.platform === 'win32';
+const output = (bytes) => (windows ? `cat flood-${bytes}.txt` : `yes ${line} | head -c ${bytes}`);
+const flood = (tag, bytes = megabytes * 1_000_000) => `${output(bytes)}; echo; echo ${tag}-DONE\n`;
 
 let stack;
 try {
-  stack = await startStack();
-  const { page, origin, start } = stack;
+  stack = await startStack({ scale });
+  const { page, origin, start, proj } = stack;
+  if (windows) for (const bytes of [megabytes * 1_000_000, megabytes * 10_000_000]) writeFileSync(join(proj, `flood-${bytes}.txt`), `${line}\n`.repeat(Math.ceil(bytes / (line.length + 1))).slice(0, bytes));
   page.setDefaultTimeout(20_000);
   for (let i = 0; i < 6; i++) await start('Shell');
   await page.goto(`${origin}/#/`);
@@ -62,7 +72,7 @@ try {
   });
   const clear = async (ids) => { for (const id of ids) await type(id, 'clear\n'); await page.waitForTimeout(300); };
 
-  console.log(`headless Chromium (software frames), viewport 1440x900, ${megabytes} MB of output per pane`);
+  console.log(`headless Chromium (software frames), viewport 1440x900 at scale ${scale}, ${megabytes} MB of output per pane`);
   // Idle baseline with six panes: what the frame clock gives with nothing to draw.
   await layout('Six (3 × 2)');
   await panes(6);
@@ -123,7 +133,7 @@ try {
   await page.locator(`#${mine} .xterm`).click();
   await page.waitForTimeout(500);
   report('the other five quiet', await echoes(60));
-  const big = (tag) => flood(tag).replace(`head -c ${megabytes * 1_000_000}`, `head -c ${megabytes * 10_000_000}`);
+  const big = (tag) => flood(tag, megabytes * 10_000_000);
   await page.evaluate((xs) => {
     window.__at = [];
     window.__doneAt = {};

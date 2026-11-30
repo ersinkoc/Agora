@@ -280,6 +280,31 @@ web window therefore pays for a terminal's output once xterm has taken it; with 
 bench with a window reading 10 MB/s: 27 ms). What is left is tracked in [follow-ups](../backlog/follow-ups.md) ("Input behind other
 panes' output").
 
+**On Windows at 125 % and 150 % (2026-12-01, mesh task t-393).** The same script on WHITE (Windows 11 Pro 10.0.26300, Ryzen 9 9950X3D,
+32 logical CPUs), a debug build of `main` at baf8f362 (window credits on), headless Chromium 1248 (Playwright 1.64), 1440x900 CSS
+pixels at a device scale factor of 1.25 and 1.5 (`PERF_SCALE`). Other agents ran on the machine meanwhile (38–59 % CPU). The Shell
+there is MSYS `sh`, and its `yes | head` writes to the pseudoconsole at only 0.6 MB/s even with no window showing the terminal
+(`cat` of a file 8 MB/s, a pipe with no terminal 28 MB/s, `cmd /c type` 1.1 MB/s; the same with a release build), so on Windows the
+script floods with `cat` of a file of the same lines; with `yes | head` every row timed `head`, at 0.1–0.4 MB/s.
+
+| Scenario (4 MB per pane) | 125 % (2 runs) | 150 % (1 run) |
+| --- | --- | --- |
+| idle, six panes | frames p50 16.7 ms, p95 16.8 ms | the same |
+| one pane flooding | frames p95 16.8 ms, one frame of 190–230 ms, no long task (5.9–6.4 MB/s) | frames p95 16.8 ms, max 63 ms, no long task (7.8 MB/s) |
+| four panes flooding | frames **p95 456 ms**, 5–6 of ~56 frames over 33 ms, 4–5 long tasks of up to 490 ms (5.6 MB/s together) | p95 407 ms, 5 of 62 over 33 ms, 2 long tasks of up to 484 ms (5.5 MB/s) |
+| six panes flooding | frames **p95 431–467 ms**, 7–8 of 75–85 frames over 33 ms, 7–8 long tasks of up to 497 ms (5.3–5.8 MB/s) | p95 467 ms, 10 of 89 over 33 ms, 6 long tasks of up to 489 ms (4.6 MB/s) |
+| key → echo drawn, the other five quiet | p50 36 ms, p95 36.6–36.7 ms, max 54–86 ms | p50 36 ms, p95 36.5 ms, max 41 ms |
+| key → echo drawn, five panes of the same window flooding (window credits) | p50 71–535 ms, **p95 1.09–1.22 s**, max 1.73 s | p50 86 ms, **p95 1.22 s**, max 1.79 s |
+| page JS heap, six panes after ~244 MB drawn | 37–79 MB | 101 MB |
+
+Throughput matches Linux, and the scale changes little. What differs from Linux is a handful of main-thread stalls of 400–500 ms
+while four or more panes flood, which also hold the echo. They land on whatever runs at the time (a CPU profile and a timeline trace
+of the six-pane flood): a minor GC whose parallel phase took 460 ms, a paint, a layerize, a mouse event, an animation-frame callback,
+a text-shaping layout, and small xterm functions charged hundreds of milliseconds of self time (`_syncTextArea`, `setScrollPosition`).
+The machine itself was not starving threads: a busy loop in Node during the 150 % run saw no gap over 48 ms. Turning off Chromium's
+EcoQoS for background processes changed nothing. The quiet echo is a frame slower than on Linux (36 ms against 18–19 ms). Both are in
+[follow-ups](../backlog/follow-ups.md) ("Renderer stalls on Windows with several panes flooding").
+
 ### Commands through the hub while another machine floods output (architecture review R5)
 
 `crates/agora-hub/tests/flood_latency.rs` (release, `--ignored`; a real hub on loopback, Linux, 4 runtime threads): a window sends an

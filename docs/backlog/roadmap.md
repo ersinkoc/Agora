@@ -137,14 +137,15 @@ checkpoint and retention decision.
 - [ ] **M1.2 Real agents** (**human**)
   - [ ] fixture screens from dedicated accounts for the kinds still missing (WrongStack, Gemini CLI, OpenCode, ...), P2-09 / P4-05
   - [ ] the kanban dispatch tried once with real Claude Code and Codex (terminal and structured)
-- [ ] **M1.3 Measurements** (ADR-0022)
+- [x] **M1.3 Measurements** (ADR-0022)
   - [x] the open Mac holder follow-up (#830) on **mac**: the `hold` rig flake was cargo's copy of the fake agent into place
     (cargo#10060) racing an agent's exec, fixed for the rig's helpers in 334e3a3c (0 failures in 50 sequential runs on 2026-11-30;
     the parallel-process form is in follow-ups.md); the read-timeout case and the exact send deadline are in LocalStream (#864,
     1e81aa43)
   - [x] renderer measurement in a real browser (frame times with many panes), written to `docs/design/performance.md` (2026-11-30,
     `scripts/perf-panes.mjs`: frames hold; the echo behind other panes' output is a follow-up)
-  - [ ] the same scenario on **win** (125 % and 150 % scale)
+  - [x] the same scenario on **win** (125 % and 150 % scale), 2026-12-01: throughput as on Linux and the scale changes little; 400–500
+    ms renderer stalls with four or more panes flooding hold the frames and the echo (p95 ~1.2 s), a follow-up
 - [x] **M1.4 Visual pass** (ADR-0024; `docs/reviews/2026-11-26-visual-pass.md`)
   - [x] headless Chromium screenshots of every main screen in both themes, at phone and desktop width; a page that lists them
     (`scripts/screenshots-visual-pass.mjs`, `docs/screenshots/visual-pass-2026-11/`)

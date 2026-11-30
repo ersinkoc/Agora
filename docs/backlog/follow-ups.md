@@ -20,6 +20,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   five busy terminals' xterm work sharing the page's one thread (each parses in slices of its own), and whether a smaller budget than
   256 KiB or a write budget per frame across terminals helps.
 
+- **Renderer stalls on Windows with several panes flooding** (design/performance.md "Many panes in a real browser", the Windows
+  part, 2026-12-01): in headless Chromium on WHITE, four or six panes flooding give 4–8 main-thread stalls of 400–500 ms (frames
+  p95 ~450 ms) that land on whatever runs (a minor GC, paint, layerize, an input event), and the echo while five panes flood is
+  p95 1.1–1.2 s (Linux: no stall, p95 94 ms). Not the scale (the same at 100 %), not EcoQoS, and not the machine (a Node busy
+  loop saw no gap over 48 ms meanwhile). Left to try: a headed Edge with its GPU (the real case), the same run with no other agents
+  on the machine, and a trace with the scheduler and memory categories to see what the renderer's threads wait on. The quiet echo
+  is also a frame slower there (36 ms against 18–19 ms on Linux).
+
 - **Board handoffs and members** (**decision**, narrowed): a member now gets the hub board's `HandoffCreated` and `MessagePosted`
   (stamped `producer_id: "hub"`, hub-wide agent keys) when the sender is theirs, and for a handoff when both ends are, as the node's
   copies already did (ADR-0103's both-ends rule, applied to the hub's keys the way leases were). The maintainer may still narrow it:
