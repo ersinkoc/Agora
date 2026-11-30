@@ -156,8 +156,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `PreviewList` and `PreviewClose { all }` must filter by the signing device: their answers name every forward (review of 7f16c518).
 - A local client that reads its control connection slowly still holds that connection's other streams while a preview send waits; the
   hub link avoids it with a local connection per preview connection.
-- **Hub step 3, left:** `PreviewSuggested` reaches the owner but not yet the person who started
-  the agent (point 7); the keystroke round trip under a preview was measured on
+- **Hub step 3, left:** `PreviewSuggested` reaches the owner and, since 2026-11-30, the person who started the agent from a window
+  (point 7; the hub remembers starters in memory only, the last 4096, so after a hub restart a suggestion goes to the owner alone until
+  the agent is started again; an agent started on the node itself or by another agent has no starter but the owner); the keystroke round trip under a preview was measured on
   loopback only (`crates/agora-hub/tests/preview_priority.rs`: p95 2.8 ms at 1.9 GB/s toward the node); over a slow link the kernel's
   send buffer can still hold preview bytes ahead of a command (bounded by the credit windows): measure on a real remote node and, if
   needed, cap the link's send buffer or pace preview frames.

@@ -211,6 +211,9 @@ pub struct Hub {
     /// ADR-0130 Amendment B: a counter per person, raised when their own notices change; each of their windows compares it with the one
     /// it last saw and tells its window to read them again (`PersonalNoticesChanged`, never in the log).
     personal_hints: Mutex<std::collections::HashMap<String, u64>>,
+    /// ADR-0088 Amendment A point 7: who started an agent from a window (`AgentLaunch`, the node's answer naming the agent), by
+    /// `node/agent`, newest last, at most [`STARTERS`]. Memory only: after a hub restart a suggestion goes to the owner alone again.
+    starters: Mutex<std::collections::VecDeque<(String, String)>>,
     /// ADR-0113 step 4 and ADR-0114: each person's writes of their settings value and of their plugin grants.
     settings_writes: crate::dispatch::WriteRates,
     grant_writes: crate::dispatch::WriteRates,
@@ -338,7 +341,39 @@ fn preview_validity(store: Arc<SqliteStore>) -> crate::preview_net::Validity {
     })
 }
 
+/// Agents whose starter the hub remembers ([`Hub::note_starter`]).
+const STARTERS: usize = 4096;
+
 impl Hub {
+    /// ADR-0088 Amendment A point 7: `user` started `agent` on `node` from a window (the node's answer to their `AgentLaunch`).
+    pub fn note_starter(&self, node: &str, agent: &str, user: &str) {
+        if agent.is_empty() || user.is_empty() {
+            return;
+        }
+        let key = format!("{node}/{agent}");
+        let mut s = self.starters.lock().unwrap_or_else(|e| e.into_inner());
+        s.retain(|(k, _)| *k != key);
+        if s.len() >= STARTERS {
+            s.pop_front();
+        }
+        s.push_back((key, user.to_string()));
+    }
+
+    /// Who started `agent` on `node` from a window, if the hub saw it ([`Self::note_starter`]).
+    pub fn started_by(&self, node: &str, agent: &str) -> Option<String> {
+        let key = format!("{node}/{agent}");
+        let s = self.starters.lock().unwrap_or_else(|e| e.into_inner());
+        s.iter().find(|(k, _)| *k == key).map(|(_, u)| u.clone())
+    }
+
+    /// Forgets the starters of the agents (`node/agent`) `gone` names: a forgotten agent's id, or every agent of a forgotten machine.
+    pub(crate) fn forget_starters(&self, gone: impl Fn(&str) -> bool) {
+        self.starters
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(k, _)| !gone(k));
+    }
+
     /// Opens the hub on a store, rebuilding the view from the log. See [`Hub::open_at`].
     pub fn open(store: SqliteStore) -> Result<Self, StoreError> {
         Self::open_at(store, crate::server::now_ms())
@@ -369,6 +404,7 @@ impl Hub {
             dispatches: crate::dispatch::DispatchRates::default(),
             dispatch_refs: crate::dispatch_ref::DispatchRefs::default(),
             personal_hints: Mutex::new(std::collections::HashMap::new()),
+            starters: Mutex::new(std::collections::VecDeque::new()),
             settings_writes: crate::dispatch::WriteRates::new(
                 crate::dispatch::MAX_SETTINGS_WRITES,
                 crate::dispatch::WRITE_WINDOW,

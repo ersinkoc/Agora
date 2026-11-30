@@ -347,9 +347,10 @@ impl Scope {
             Body::GitStatusChanged(e) => self.granted(self.worktrees.get(&q(&e.worktree_id))),
             Body::FilesChanged(e) => self.granted(self.worktrees.get(&q(&e.worktree_id))),
             // ADR-0088 Amendment A point 7: a member sees the forwards their own device opened (the connection checks the creator);
-            // a suggestion goes to the owner only.
+            // a suggestion of an agent in their projects may reach them, and the connection lets it through only to the person who
+            // started that agent.
             Body::PreviewChanged(_) => true,
-            Body::PreviewSuggested(_) => false,
+            Body::PreviewSuggested(e) => self.granted(self.agents.get(&q(&e.agent_id))),
             Body::AgentStarted(e) => {
                 let p = pq(node, &e.project_id);
                 self.agents.insert(q(&e.agent_id), p.clone());
@@ -648,6 +649,28 @@ mod tests {
             granted.iter().map(ToString::to_string).collect(),
             &View::default(),
         )
+    }
+
+    /// ADR-0088 Amendment A point 7: a member's window may get the preview suggestion of an agent in their projects (the connection
+    /// then lets it through only to the person who started it), never one of another project's agent, nor one with no agent.
+    #[test]
+    fn a_preview_suggestion_passes_the_scope_only_for_an_agent_in_the_members_projects() {
+        let mut s = scope(&["n1/p1"]);
+        assert!(s.admit(&agent("n1", "a1", "p1")));
+        assert!(!s.admit(&agent("n1", "a2", "p2")));
+        let suggested = |id: &str| {
+            ev(
+                "n1",
+                Body::PreviewSuggested(v1::PreviewSuggested {
+                    agent_id: id.into(),
+                    port: 3000,
+                    note: String::new(),
+                }),
+            )
+        };
+        assert!(s.admit(&suggested("a1")));
+        assert!(!s.admit(&suggested("a2")));
+        assert!(!s.admit(&suggested("")));
     }
 
     /// ADR-0115: a grant given in an older spelling of a GitHub repository, an older node's event in that spelling and a newer node's

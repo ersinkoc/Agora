@@ -248,6 +248,8 @@ impl Hub {
             .map_err(|_| Error::new(ErrorCode::Internal))?;
         }
         drop(g);
+        // A node can give the id again once it forgets the agent: whoever started this one is not the next one's starter.
+        self.forget_starters(|key| key == agent);
         let (node, local) = agent.split_once('/').unwrap_or((agent, ""));
         if !local.is_empty() {
             if let Err(e) = self.forgets.add(node, local) {
@@ -314,6 +316,8 @@ impl Hub {
         }
         drop(g);
         self.previews.end_node(node);
+        let prefix = format!("{node}/");
+        self.forget_starters(|key| key.starts_with(&prefix));
         // ADR-0108: nothing is owed to a machine the owner forgot (its files go by retention, as before).
         if let Err(e) = self.forgets.drop_node(node) {
             // Operational log, not UI text.

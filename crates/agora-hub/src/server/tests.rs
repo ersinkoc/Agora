@@ -877,6 +877,7 @@ mod audit_cleanup_tests {
             deadline,
             confined: None,
             dispatch_ref: None,
+            starter: None,
         };
         // answer_ready uses swap_remove: a completed first request moves the newest one in front of an older pending request.
         let inflight = vec![
@@ -1039,6 +1040,7 @@ mod opening_tests {
             fresh_command: false,
             confined: None,
             dispatch_ref: None,
+            starter: None,
         };
         finish_unanswered(&hub, vec![item]).await;
         // The answer taken off the channel already is the outcome; awaiting the spent channel again would record `node.offline`.
@@ -1158,5 +1160,87 @@ mod github_access_tests {
         assert!(
             matches!(read("n/github.com/owner/repo#root", true).await, command_response::Result::Err(e) if e.code == "auth.forbidden")
         );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod preview_suggestion_tests {
+    use super::*;
+
+    fn suggested(node: &str, agent: &str) -> v1::Event {
+        v1::Event {
+            producer_id: node.into(),
+            seq: 1,
+            at_ms: 1,
+            body: Some(v1::event::Body::PreviewSuggested(v1::PreviewSuggested {
+                agent_id: agent.into(),
+                port: 5173,
+                note: String::new(),
+            })),
+        }
+    }
+
+    /// ADR-0088 Amendment A point 7: a suggestion goes to the owner and to the person who started the agent from a window, no one else;
+    /// one the node noticed itself (no agent) to the owner only.
+    #[test]
+    fn a_suggestion_reaches_the_owner_and_the_person_who_started_the_agent() {
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        let e = suggested("n", "agent-7");
+        assert!(commands::preview_visible(&hub, &e, true, "owner"));
+        assert!(!commands::preview_visible(&hub, &e, false, "eda"));
+        hub.note_starter("n", "agent-7", "eda");
+        assert!(commands::preview_visible(&hub, &e, false, "eda"));
+        assert!(!commands::preview_visible(&hub, &e, false, "ali"));
+        // The same agent id on another machine is another agent.
+        assert!(!commands::preview_visible(
+            &hub,
+            &suggested("m", "agent-7"),
+            false,
+            "eda"
+        ));
+        assert!(!commands::preview_visible(
+            &hub,
+            &suggested("n", ""),
+            false,
+            "eda"
+        ));
+        // A later start of the same id is its starter's.
+        hub.note_starter("n", "agent-7", "ali");
+        assert!(commands::preview_visible(&hub, &e, false, "ali"));
+        assert!(!commands::preview_visible(&hub, &e, false, "eda"));
+    }
+
+    /// A node can give a forgotten agent's id again: the starter goes with the agent, and all of a forgotten machine's with it.
+    #[test]
+    fn a_forgotten_agent_or_machine_forgets_its_starters() {
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        hub.note_starter("n", "agent-1", "eda");
+        hub.note_starter("n", "agent-2", "eda");
+        hub.note_starter("m", "agent-1", "ali");
+        hub.forget_starters(|k| k == "n/agent-1");
+        assert_eq!(hub.started_by("n", "agent-1"), None);
+        assert_eq!(hub.started_by("n", "agent-2").as_deref(), Some("eda"));
+        hub.forget_starters(|k| k.starts_with("n/"));
+        assert_eq!(hub.started_by("n", "agent-2"), None);
+        assert_eq!(hub.started_by("m", "agent-1").as_deref(), Some("ali"));
+    }
+
+    #[test]
+    fn the_hub_remembers_a_bounded_number_of_starters() {
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        for i in 0..5000 {
+            hub.note_starter("n", &format!("agent-{i}"), "eda");
+        }
+        assert_eq!(
+            hub.started_by("n", "agent-0"),
+            None,
+            "the oldest is forgotten"
+        );
+        assert_eq!(hub.started_by("n", "agent-4999").as_deref(), Some("eda"));
+        hub.note_starter("n", "", "eda");
+        hub.note_starter("n", "agent-x", "");
+        assert_eq!(hub.started_by("n", ""), None);
+        assert_eq!(hub.started_by("n", "agent-x"), None);
     }
 }

@@ -22,6 +22,8 @@ pub(super) struct Inflight {
     pub(super) confined: Option<String>,
     /// ADR-0130 Amendment B: the reference this dispatch carries, settled by the node's answer (or its absence).
     pub(super) dispatch_ref: Option<Vec<u8>>,
+    /// ADR-0088 Amendment A point 7: the person who sent this `AgentLaunch`, remembered as the agent's starter when the node answers.
+    pub(super) starter: Option<String>,
 }
 
 /// Resolves when a command on its way has its answer (or lost its node), keeping it in [`Inflight::answered`]: a client gets an
@@ -437,6 +439,8 @@ where
                 .filter(|c| crate::scope::Scope::answers_confined(c))
                 .map(|_| command_name(&req)),
             dispatch_ref: dispatch_ref.clone(),
+            starter: matches!(req.command, Some(command_request::Command::AgentLaunch(_)))
+                .then(|| who.user.clone()),
         })
     })();
     match outcome {
@@ -494,6 +498,13 @@ where
         let resp = match got {
             Ok(mut r) => {
                 r.request_id.clone_from(&item.client_request_id);
+                if let (Some(user), Some(v1::command_response::Result::Ok(ok))) =
+                    (&item.starter, &r.result)
+                {
+                    if let Some(v1::command_ok::Result::AgentLaunch(l)) = &ok.result {
+                        hub.note_starter(&item.node, &l.agent_id, user);
+                    }
+                }
                 // A member's folder answer: only a folder inside their projects (a scope is always there when this is set).
                 if let Some(action) = &item.confined {
                     if !scope.is_some_and(|s| s.confine_answer(&item.node, &mut r)) {
@@ -674,7 +685,8 @@ where
 }
 
 /// ADR-0088 Amendment A point 7: a forward's opening and end go to the person whose device opened it (one opened on the node's
-/// control socket, to the owner); a suggestion ("my app is on port N") to the owner, until a wider rule is decided.
+/// control socket, to the owner); a suggestion ("my app is on port N") to the owner and to the person who started the agent from a
+/// window (as long as the hub remembers it: `Hub::started_by`).
 pub(super) fn preview_visible(hub: &Hub, event: &v1::Event, owner: bool, user: &str) -> bool {
     match &event.body {
         Some(v1::event::Body::PreviewChanged(c)) => {
@@ -692,7 +704,11 @@ pub(super) fn preview_visible(hub: &Hub, event: &v1::Event, owner: bool, user: &
             )
             .is_ok()
         }
-        Some(v1::event::Body::PreviewSuggested(_)) => owner,
+        Some(v1::event::Body::PreviewSuggested(s)) => {
+            owner
+                || (!s.agent_id.is_empty()
+                    && hub.started_by(&event.producer_id, &s.agent_id).as_deref() == Some(user))
+        }
         _ => true,
     }
 }
