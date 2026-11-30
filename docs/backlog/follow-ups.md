@@ -57,7 +57,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   their strict reading there); decide whether it should refuse confined starts instead. And an agent the holder kept running from
   before a line raised its level stays as it was launched until its next launch (a running process cannot be confined later); the
   window shows its confinement as launched, not "restart to apply" yet.
-- **Durable node handoff writes**: the node writes, syncs and prunes records while it holds the broker mutex. Measure worst-case contention before moving I/O out of the lock.
+- **Durable node handoff writes**: the node writes, syncs and prunes records while it holds the broker mutex. Measured 2026-11-30 on
+  blackview (NVMe, load average 4, three runs of 1024 inserts of 30 KiB records): an insert (file and folder synced) takes 6-8 ms at
+  p50 and p99 under 10 ms, but its worst was 0.35-1.1 s (a sync stall), during which every mesh call on that node waits; pruning a
+  full store takes 27 ms, an idle prune under 0.2 ms. Deliveries are rare, so it stays for now. Moving the write out means dropping
+  both locks around it (mesh before store is the order every path takes), with the id and its bytes reserved in the store and the
+  number taken before the write; revisit if a slow disk (an SD card, a Windows machine with real-time scanning) shows stalls.
 - **Fleet answer** (F182x, suspected, narrowed): two clones differing only in case on one older node get commands in the latest
   clone's spelling. (An offline machine's last `agents_running` beside no listed agents is the spec, now said in mesh-tools.md; a
   `Repo.GIT` remote folds on the case-insensitive hosts, ADR-0115, and stays exact elsewhere by design.)
