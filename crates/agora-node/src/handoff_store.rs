@@ -437,6 +437,35 @@ mod tests {
             .sum()
     }
 
+    /// Measurement, not a check (run with `--ignored --nocapture`): the time of each of 1024 inserts of 30 KiB records into a
+    /// fresh store (each synced, file and folder), then of a prune of the full store, as the follow-up "Durable node handoff writes"
+    /// reports them.
+    #[test]
+    #[ignore = "a measurement"]
+    fn measure_insert_and_prune_times() {
+        let dir = TempDir::new("measure");
+        let mut store = Store::open(&dir.0).unwrap();
+        let mut times = Vec::new();
+        for n in 1..=1024u64 {
+            let r = record(n, "x".repeat(30 * 1024));
+            let t = std::time::Instant::now();
+            assert!(store.insert(r).is_ok());
+            times.push(t.elapsed());
+        }
+        times.sort();
+        let at = |q: f64| times[((times.len() as f64 - 1.0) * q) as usize];
+        let t = std::time::Instant::now();
+        store.prune(u64::MAX, |_| false);
+        let prune = t.elapsed();
+        println!(
+            "insert p50 {:?} p99 {:?} worst {:?}; full prune {:?}",
+            at(0.5),
+            at(0.99),
+            times[times.len() - 1],
+            prune
+        );
+    }
+
     #[test]
     fn the_limits_are_the_accepted_ones() {
         // ADR-0109 amendment A.
