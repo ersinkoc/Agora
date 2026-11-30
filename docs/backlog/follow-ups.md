@@ -48,9 +48,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Machine figures, the rest** (ADR-0136): ADR-0064's clean-up buttons in the window.
 - **Shared items of a take-up without a ledger entry, residual:** its restart prunes by name (no hashes are known), so a name whose
   newer version is already in use, even as another kind, keeps the old version until the agent is launched again.
-- **Shared server launcher, residuals** (review of 36ded6a8): a launcher killed outright takes its server with it on Linux
-  (`agora_platform::end_with_parent`, `PR_SET_PDEATHSIG`), but not what the server started (`npx`'s child, in its group) and not on
-  macOS (no parent-death signal there): those run until their input closes.
+- **Shared server launcher, residual on Linux** (review of 36ded6a8): a launcher killed outright takes its server with it
+  (`agora_platform::end_with_parent`: `PR_SET_PDEATHSIG` on Linux; on macOS a watcher forked before `exec` ends the server's whole
+  group), but on Linux not what the server started (`npx`'s child, in its group): it runs until its input closes.
 - **Shared MCP servers for Codex and WrongStack** (ADR-0122 step 3b): Codex takes MCP servers only as `-c mcp_servers.NAME...` overrides,
   which would put a filled secret on its command line (readable by other processes of the machine); find a way that keeps secrets off
   the command line (its config file under a node-owned `CODEX_HOME` overlay, or an env var it reads) and check it on a real version

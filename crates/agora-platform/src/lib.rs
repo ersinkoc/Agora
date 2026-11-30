@@ -2652,10 +2652,14 @@ pub struct Bound {
 /// `SIGTERM` when this process ends (`PR_SET_PDEATHSIG`, set in the child before it runs; and at once when this process ended before
 /// that), so a supervisor killed outright does not leave it running. Only the child itself is told, not what it starts (a process
 /// group of its own, [`own_process_group`], is ended by the supervisor's own exit path). Spawn from a thread that lives as long as the
-/// child: Linux ties the signal to the thread that started it. Elsewhere it does nothing.
+/// child: Linux ties the signal to the thread that started it. macOS, which has no parent-death signal, forks a small watcher off the
+/// child before it runs, which sends `SIGTERM` to the child's process group (the child alone when it leads none) once this process
+/// has ended, and ends with the child otherwise. Elsewhere it does nothing.
 pub fn end_with_parent(cmd: &mut std::process::Command) -> &mut std::process::Command {
     #[cfg(target_os = "linux")]
     linux::end_with_parent(cmd);
+    #[cfg(target_os = "macos")]
+    macos::end_with_parent(cmd);
     cmd
 }
 

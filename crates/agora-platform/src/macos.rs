@@ -906,6 +906,100 @@ pub(crate) fn end_with(supervisor: u32) {
         });
 }
 
+/// See [`crate::end_with_parent`]: macOS has no parent-death signal and the child is not this project's program, so nothing of ours
+/// runs in it after `exec`. Instead, in the child just before `exec`, a watcher process is forked off (twice, so launchd adopts it and
+/// no zombie waits on the child). The watcher keeps none of the child's descriptors (a pipe it held would keep a reader of the child's
+/// output waiting), and waits on a `kqueue` for the exit of both this process (the parent) and the child. When the parent ends first,
+/// the watcher sends `SIGTERM` to the child's process group when the child leads one ([`crate::own_process_group`]; `npx` runs the
+/// real server as its child) and to the child alone otherwise. When the child ends first, the watcher just ends. A parent that ended
+/// before the child was started has the child end at once. If the watcher cannot be made, the child runs unwatched, as before.
+pub(crate) fn end_with_parent(cmd: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    let Ok(parent) = libc::pid_t::try_from(std::process::id()) else {
+        return;
+    };
+    // SAFETY: runs in the child between fork and exec. The child is single-threaded there; it and the watcher call only
+    // async-signal-safe system calls (`getppid`, `getpid`, `fork`, `waitpid`, `raise`, `close`, `kqueue`, `kevent`, `getpgid`,
+    // `kill`, `_exit`) and touch no memory but copied integers and stack values.
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::getppid() != parent {
+                libc::raise(libc::SIGTERM);
+                return Ok(());
+            }
+            let child = libc::getpid();
+            let middle = libc::fork();
+            if middle == 0 {
+                if libc::fork() == 0 {
+                    watch_parent_for(parent, child);
+                }
+                libc::_exit(0);
+            }
+            if middle > 0 {
+                let mut status = 0;
+                while libc::waitpid(middle, &mut status, 0) < 0 && *libc::__error() == libc::EINTR {
+                }
+            }
+            Ok(())
+        });
+    }
+}
+
+/// The watcher of [`end_with_parent`], in a process of its own forked before `exec`: it never returns.
+///
+/// # Safety
+/// Only in a freshly forked process: it closes every descriptor and calls only async-signal-safe system calls.
+unsafe fn watch_parent_for(parent: libc::pid_t, child: libc::pid_t) -> ! {
+    // SAFETY: the caller's contract (a freshly forked process); every call below is a plain system call on integers or on a
+    // stack value.
+    unsafe {
+        let open = libc::getdtablesize();
+        for fd in 0..open {
+            libc::close(fd);
+        }
+        let end_child = || {
+            if libc::getpgid(child) == child {
+                libc::kill(-child, libc::SIGTERM);
+            } else {
+                libc::kill(child, libc::SIGTERM);
+            }
+        };
+        let kq = libc::kqueue();
+        if kq < 0 {
+            libc::_exit(1);
+        }
+        let watch = |pid: libc::pid_t| {
+            // An all-zero kevent is valid; the fields below make it a one-shot exit watch on `pid`.
+            let mut change: libc::kevent = std::mem::zeroed();
+            change.ident = pid as libc::uintptr_t;
+            change.filter = libc::EVFILT_PROC;
+            change.flags = libc::EV_ADD | libc::EV_ONESHOT;
+            change.fflags = libc::NOTE_EXIT;
+            libc::kevent(kq, &change, 1, std::ptr::null_mut(), 0, std::ptr::null())
+        };
+        if watch(child) < 0 {
+            libc::_exit(0);
+        }
+        if watch(parent) < 0 {
+            end_child();
+            libc::_exit(0);
+        }
+        loop {
+            let mut fired: libc::kevent = std::mem::zeroed();
+            let n = libc::kevent(kq, std::ptr::null(), 0, &mut fired, 1, std::ptr::null());
+            if n > 0 {
+                if fired.ident == parent as libc::uintptr_t {
+                    end_child();
+                }
+                libc::_exit(0);
+            }
+            if n < 0 && *libc::__error() != libc::EINTR {
+                libc::_exit(1);
+            }
+        }
+    }
+}
+
 // ----- ADR-0136: the machine's CPU, memory and disks -----
 
 /// The host port, asked for once: each `mach_host_self` call adds a user reference to its send right, and a reader that runs every 30 s
@@ -2350,5 +2444,124 @@ mod sandbox_tests {
             p.contains("(allow file-read-data (subpath \"/usr\"))"),
             "{p}"
         );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod end_with_parent_tests {
+    use std::io::{BufRead, Read};
+    use std::time::{Duration, Instant};
+
+    fn gone_within(pid: u32, limit: Duration) -> bool {
+        let end = Instant::now() + limit;
+        while crate::process_exists(pid) {
+            if Instant::now() > end {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        true
+    }
+
+    /// A child started with `end_with_parent` in a process group of its own ends, with what it started, when its parent is killed
+    /// outright (it never ran its own clean-up), as a shared MCP server and `npx`'s child do when their launcher is.
+    #[test]
+    fn a_child_and_its_group_end_when_the_parent_is_killed() {
+        let mut middle = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "macos::end_with_parent_tests::starts_a_bound_group_and_waits",
+                "--ignored",
+                "--nocapture",
+            ])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = std::io::BufReader::new(middle.stdout.take().unwrap()).lines();
+        let mut pid_after = |prefix: &str| -> u32 {
+            lines
+                .by_ref()
+                .map_while(Result::ok)
+                .find_map(|l| l.strip_prefix(prefix).and_then(|p| p.trim().parse().ok()))
+                .expect("the middle process names its child and grandchild")
+        };
+        let child = pid_after("child ");
+        let grandchild = pid_after("grandchild ");
+        assert!(crate::process_exists(child) && crate::process_exists(grandchild));
+        // SAFETY: a signal to the process this test started.
+        unsafe {
+            libc::kill(i32::try_from(middle.id()).unwrap(), libc::SIGKILL);
+        }
+        let _ = middle.wait();
+        assert!(
+            gone_within(child, Duration::from_secs(10)),
+            "the bound child outlived its parent"
+        );
+        assert!(
+            gone_within(grandchild, Duration::from_secs(10)),
+            "the child's own child outlived the parent"
+        );
+    }
+
+    /// Not a test: the middle process of the test above. It starts a bound shell in a group of its own that starts a `sleep`, says
+    /// both ids and waits to be killed.
+    #[test]
+    #[ignore = "a helper process, started by a_child_and_its_group_end_when_the_parent_is_killed"]
+    fn starts_a_bound_group_and_waits() {
+        let mut cmd = std::process::Command::new("/bin/sh");
+        cmd.args(["-c", "sleep 600 </dev/null >/dev/null 2>&1 & echo $!; wait"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null());
+        crate::own_process_group(&mut cmd);
+        crate::end_with_parent(&mut cmd);
+        let mut child = cmd.spawn().unwrap();
+        let mut first = String::new();
+        std::io::BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut first)
+            .unwrap();
+        println!("child {}", child.id());
+        println!("grandchild {}", first.trim());
+        std::thread::sleep(Duration::from_secs(600));
+        let _ = child.wait();
+    }
+
+    /// The watcher does not outlive a child that ends by itself: nothing is left in the child's group (the watcher is in it).
+    #[test]
+    fn the_watcher_ends_with_a_child_that_ends_by_itself() {
+        let mut cmd = std::process::Command::new("/bin/sleep");
+        cmd.arg("0.3");
+        crate::own_process_group(&mut cmd);
+        crate::end_with_parent(&mut cmd);
+        let mut child = cmd.spawn().unwrap();
+        let group = i32::try_from(child.id()).unwrap();
+        child.wait().unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        // SAFETY: signal 0 only asks whether the group has a member.
+        while unsafe { libc::killpg(group, 0) } == 0 {
+            assert!(Instant::now() < end, "the watcher outlived its child");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// The watcher keeps none of the child's descriptors: a child that closes its output while it runs gives its reader the end at
+    /// once, not when the watcher ends.
+    #[test]
+    fn the_watcher_does_not_hold_the_childs_output_open() {
+        let mut cmd = std::process::Command::new("/bin/sh");
+        cmd.args(["-c", "exec >&-; sleep 3"])
+            .stdout(std::process::Stdio::piped());
+        crate::end_with_parent(&mut cmd);
+        let mut child = cmd.spawn().unwrap();
+        let started = Instant::now();
+        let mut out = Vec::new();
+        child.stdout.take().unwrap().read_to_end(&mut out).unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "the output stayed open for {:?}",
+            started.elapsed()
+        );
+        child.wait().unwrap();
     }
 }
