@@ -76,7 +76,8 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   for Claude Code (ADR-0091 step 4, **decision**) and the other tools; each agent's folder and worktree, and the machine's workspaces,
   sizes and free disk in the window (M3.7's schema part). Built: ADR-0123 in the window end to end (snapshot, pane, tile,
   lists, the fleet's and the board picker's filter)
-- [ ] **M8.7 Detection that never misses**: verify Shell detection for supported kinds on each OS (ADR-0094), then follow the
+- [ ] **M8.7 Detection that never misses**: verify Shell detection for supported kinds on each OS (ADR-0094; done 2026-11-30 on Linux,
+  macOS and Windows: `docs/reviews/2026-11-30-shell-detection-*.md`), then follow the
   accepted build and verification order in ADR-0117 and ADR-0118 (M6.2).
 - [x] **M8.8 The map**. [ADR-0129](../adr/0129-a-live-map-of-the-fleet.md) chose a fixed radial layout with no new dependency.
   The web panel shows this window, the hub, machines, agents and helpers, and animates messages, task assignments and delivered
