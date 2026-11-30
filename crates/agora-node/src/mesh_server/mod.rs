@@ -1,0 +1,870 @@
+//! The node's mesh server: one MCP endpoint per local agent (ADR-0008), backed by a node-local broker. Agents on the
+//! same machine coordinate with no hub (nodes are autonomous); a hub-side broker for agents on different machines
+//! comes later, behind the same tools.
+//!
+//! Each agent gets its own local socket (owner-only). Whatever connects to it *is* that agent as far as the broker
+//! is concerned, so the socket is only ever handed to that agent's process (through its MCP configuration); an agent
+//! cannot reach another's socket by guessing a name in a tool call, because no call names a sender.
+
+use std::collections::{HashMap, HashSet};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use agora_core::AgentId;
+use agora_mesh::broker::{AgentInfo, AskStatus, Limits, Mesh};
+use agora_mesh::mcp::{
+    batch_item, read_line, refuse_batch, BatchItem, BatchReply, HandoffArgs, Line, McpConnection,
+    Outcome, SendMessageArgs, BOARD_TOOLS, SUBTASK_TOOL,
+};
+use agora_platform::{local_listen_agent, LocalStream};
+use agora_protocol::jsonrpc::{to_line, Message};
+use agora_protocol::v1::event::Body;
+use serde_json::{json, Value};
+
+use crate::lease_renewal::{self, Outcome as RenewOutcome, Renewals};
+
+mod connection;
+mod leases;
+mod replies;
+mod server;
+
+use connection::*;
+pub(crate) use leases::LeaseRenewals;
+use leases::*;
+use replies::*;
+
+/// How long an agent's board call waits for the hub before it is treated as unreachable.
+const BOARD_WAIT: Duration = Duration::from_secs(10);
+/// How long "this project is not shared" is believed before the hub is asked again.
+const LOCAL_FOR: Duration = Duration::from_secs(10);
+const POLL: Duration = Duration::from_millis(100);
+/// #1093: how long an agent that joins again waits for its endpoint's lock while something else holds it. A process the node starts
+/// holds a copy of every open descriptor from its fork until it runs its program (under load, and with a sandbox set up in between,
+/// a while), so the lock of an endpoint that just closed can outlive it for a moment. Waited out under the supervisor's lock (a
+/// launch or resume joins the mesh), so short; only a lock that is held is waited for. The same bound covers waiting for a closing
+/// of the agent's previous endpoint that is still under way (`MeshServer::leaving`).
+const RELISTEN_WAIT: Duration = Duration::from_millis(500);
+/// A longer line is a broken or hostile client; the connection is closed.
+const MAX_LINE: usize = 1024 * 1024;
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// Where the monotonic clock of the lease renewals starts: far above zero, so a time before this run (a kept row's grant, reckoned
+/// back from its wall-clock age) is still a number on it. 2^40 ms is about 35 years.
+const MONO_OFFSET_MS: u64 = 1 << 40;
+
+/// The node's monotonic clock in milliseconds, for the lease renewals (ADR-0039): it never goes back as the wall clock can. It also
+/// moves on while the machine sleeps (`Instant` stops then on Linux and macOS): it takes the larger of the time `Instant` measured
+/// and the wall-clock time since the start, so a laptop that slept past a lease's TTL finds the lease ended, as the hub did, and
+/// does not take it back. A wall clock set forward makes leases end early on the node (they are then not renewed), never late.
+fn mono_ms() -> u64 {
+    static BASE: std::sync::OnceLock<(Instant, u64)> = std::sync::OnceLock::new();
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let (base, wall) = *BASE.get_or_init(|| (Instant::now(), now_ms()));
+    let measured = u64::try_from(base.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let now = MONO_OFFSET_MS.saturating_add(measured.max(now_ms().saturating_sub(wall)));
+    LAST.fetch_max(now, Ordering::AcqRel).max(now)
+}
+
+/// Beside the ledger (`<data>/sessions/lease-renewals.json`): the shared-board leases the node renews, kept across a node restart
+/// for the agents it takes up again (ADR-0039).
+pub const LEASE_RENEWALS_FILE: &str = "lease-renewals.json";
+
+/// Beside the ledger (`<data>/sessions/mesh-ids`): the end of the ids this node's broker reserved, where the next reservation
+/// starts (#965).
+pub const MESH_IDS_FILE: &str = "mesh-ids";
+
+/// Ids one reservation covers. The per-agent rate limit (30 messages a minute) keeps even a thousand agents far below it for
+/// months; a run that nears the end reserves the next range.
+const IDS_PER_RESERVATION: u64 = 1_000_000_000;
+
+/// Reserves the next range of ids for `mesh` in `file` before any of it is handed out (#965), so no run of the broker numbers a
+/// message with an id an earlier run used: an agent kept across a restart (ADR-0079) carries its `inbox` cursor over, and a new
+/// message numbered at or below it would be hidden from it. The range starts at the largest of the end the last reservation wrote,
+/// the clock in microseconds and the broker's next id. When the file cannot be read (other than missing) or written, nothing new is
+/// reserved and a broker with no range hands out no id until a later try succeeds: a reused id would be lost silently, a
+/// refused message is said (`mesh.unavailable`). Returns whether a range was reserved.
+/// The highest first id a reservation starts from: far below the end of the numbers, so a damaged file (or a restored durable
+/// handoff's number) can never make the counter overflow.
+pub(crate) const MAX_FIRST_ID: u64 = u64::MAX / 2;
+
+fn reserve_ids(mesh: &Mutex<Mesh>, file: &Path) -> bool {
+    let lock = || mesh.lock().unwrap_or_else(|e| e.into_inner());
+    let floor = match std::fs::read_to_string(file) {
+        Ok(text) => text.trim().parse::<u64>().ok(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Some(0),
+        Err(_) => None,
+    };
+    let Some(floor) = floor else {
+        lock().hold_unreserved_ids();
+        return false;
+    };
+    let next = lock().next_id();
+    // Capped far below the end of the numbers, so a damaged file can never make the counter overflow.
+    let first = floor
+        .max(now_ms().saturating_mul(1000))
+        .max(next)
+        .clamp(1, MAX_FIRST_ID);
+    let ceiling = first.saturating_add(IDS_PER_RESERVATION);
+    if agora_platform::write_private(file, ceiling.to_string().as_bytes()).is_err() {
+        lock().hold_unreserved_ids();
+        return false;
+    }
+    lock().reserve_ids(first, ceiling);
+    true
+}
+
+/// How a mesh message for an agent on another node leaves this node (ADR-0031). The uplink implements it.
+pub trait RemoteLink: Send + Sync {
+    /// Hands one message to the hub. `done` is called once: `Ok(())` when the target node took it, or the error code
+    /// (`node.offline` when there is no hub connection, `node.unknown`, `node.timeout`, `mesh.recipient_unknown`, ...).
+    /// Must not block.
+    fn post(
+        &self,
+        from_agent: &str,
+        to: &str,
+        body: &str,
+        refs: &[String],
+        done: Box<dyn FnOnce(Result<(), String>) + Send>,
+    );
+
+    /// [`Self::post`] with the message's own id and the message it answers (ADR-0074). The default drops them, as an older link would.
+    fn post_linked(
+        &self,
+        from_agent: &str,
+        to: &str,
+        body: &str,
+        refs: &[String],
+        _link: &agora_mesh::broker::PostLink<'_>,
+        done: Box<dyn FnOnce(Result<(), String>) + Send>,
+    ) {
+        self.post(from_agent, to, body, refs, done);
+    }
+
+    /// Asks the hub to run a mesh tool on a project's shared board (ADR-0039). `done` is called once. Must not block.
+    /// The default says the hub cannot be reached, so a link that does not know boards leaves everything local.
+    fn board(
+        &self,
+        _from_agent: &str,
+        _project: &str,
+        _tool: &str,
+        _arguments_json: &str,
+        done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+    ) {
+        done(Err("node.offline".into()));
+    }
+
+    /// ADR-0130 Amendment B: the `task_claim` of a person's dispatch, carrying the hub's reference and the claiming run. The default
+    /// drops both and makes the plain claim, as a link that does not know references would. `done` is called once. Must not block.
+    fn claim_dispatched(
+        &self,
+        from_agent: &str,
+        project: &str,
+        arguments_json: &str,
+        _run: [u8; 16],
+        _dispatch_ref: &[u8],
+        done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+    ) {
+        self.board(from_agent, project, "task_claim", arguments_json, done);
+    }
+
+    /// ADR-0131: asks the hub's board for the next task for run `run` of `from_agent`, with the node's request sequence `seq` (0 asks
+    /// only for what the hub committed). `done` is called once. Must not block.
+    fn take_next(
+        &self,
+        _from_agent: &str,
+        _project: &str,
+        _run: [u8; 16],
+        _seq: u64,
+        done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+    ) {
+        done(Err("node.offline".into()));
+    }
+}
+
+/// ADR-0131: who says which run an agent is now, and whether it may ask for the next task (the supervisor knows its run and its mode).
+pub trait TakeNextGate: Send + Sync {
+    /// The run of `agent` now, or why it may not ask (`unknown_run`; `skips_permissions` while its mode acts without asking).
+    fn run(&self, agent: &AgentId) -> Result<[u8; 16], &'static str>;
+}
+
+/// ADR-0131: the node's side of `task_take_next`: its policy (`mesh.take_next`), whether the hub's link agreed on
+/// `board.take_next.v1`, who names the run, and each run's next request sequence (none until the hub's committed one is known: a
+/// run asks with 0 first, after a node restart or a reattachment too). One request at a time per agent: another while one is under way
+/// is answered `rate.limited` at once, never queued (agora-ac's read of 933356be).
+#[derive(Default)]
+pub struct TakeNext {
+    allowed: AtomicBool,
+    agreed: AtomicBool,
+    gate: Mutex<Option<Arc<dyn TakeNextGate>>>,
+    seqs: Mutex<HashMap<AgentId, ([u8; 16], u64)>>,
+    under_way: Mutex<HashSet<AgentId>>,
+}
+
+/// An agent's request under way; it is no longer when this goes.
+struct UnderWay<'a>(&'a TakeNext, AgentId);
+
+impl Drop for UnderWay<'_> {
+    fn drop(&mut self) {
+        self.0
+            .under_way
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.1);
+    }
+}
+
+impl TakeNext {
+    /// Whether the node offers it to the hub: its policy allows it, its mesh reaches the hub, and something names runs.
+    fn may_offer(&self, remote_allowed: &AtomicBool) -> bool {
+        self.allowed.load(Ordering::Acquire)
+            && remote_allowed.load(Ordering::Acquire)
+            && self
+                .gate
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some()
+    }
+
+    /// Whether agents are offered the tool now: as above, and the hub's link agreed.
+    fn offered(&self, remote_allowed: &AtomicBool) -> bool {
+        self.may_offer(remote_allowed) && self.agreed.load(Ordering::Acquire)
+    }
+}
+
+/// What an agent asked `agent_start` for (ADR-0057), parsed; the node decides everything else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartArgs {
+    pub kind: String,
+    pub prompt: String,
+    pub folder: Option<String>,
+    pub worktree: bool,
+    pub node: Option<String>,
+    /// ADR-0066: the launch settings asked for (`(id, value)`, at most one per id); the node checks them against its manifest.
+    pub settings: Vec<(String, String)>,
+    /// ADR-0059 decision 5: the launch options asked for by id (`skip-permissions`, ...); the node checks them against its manifest and
+    /// its owner's policy, and only the user's signed decision naming them gives them to the helper.
+    pub options: Vec<String>,
+}
+
+/// The helper a start produced, or why it did not.
+pub type StartOutcome = Result<String, agora_protocol::Error>;
+
+/// The node's side of the spawn tools (ADR-0057), implemented by `crate::spawn::Spawner`. Calls must not block: a start waits for the
+/// user, so it returns a ticket the connection polls.
+pub trait Helpers: Send + Sync {
+    /// Checks the request and either starts the helper under a grant or asks the user. The ticket is polled with [`Self::started`].
+    fn start(&self, caller: &AgentId, args: &StartArgs) -> Result<u64, agora_protocol::Error>;
+    /// `None` while the user has not decided.
+    fn started(&self, ticket: u64) -> Option<StartOutcome>;
+    /// The connection that asked went away: the ticket is dropped and its request, if still waiting, withdrawn.
+    fn abandon(&self, ticket: u64);
+    /// The state words of helpers `caller` started (`idle`, `working`, `blocked`, `done`, `unknown`, or `exited` once it ended), one
+    /// per name, read from one view of the node.
+    fn states(
+        &self,
+        caller: &AgentId,
+        helpers: &[String],
+    ) -> Vec<Result<String, agora_protocol::Error>>;
+    /// The last `lines` of a helper `caller` started, as the tool result's JSON.
+    fn output(
+        &self,
+        caller: &AgentId,
+        helper: &str,
+        lines: usize,
+    ) -> Result<Value, agora_protocol::Error>;
+    /// ADR-0119: `agent_output` for a helper whose lines must be fetched (one on another machine), as a waiting call: `Some(Ok(ticket))`
+    /// is polled with [`Self::output_ready`]; `None`: answer at once with [`Self::output`].
+    fn output_begin(
+        &self,
+        _caller: &AgentId,
+        _helper: &str,
+        _lines: usize,
+    ) -> Option<Result<u64, agora_protocol::Error>> {
+        None
+    }
+    /// The answer for an [`Self::output_begin`] ticket once it came or its time ran out; `None` while it is on its way.
+    fn output_ready(&self, _ticket: u64) -> Option<Result<Value, agora_protocol::Error>> {
+        None
+    }
+    /// The call waiting on the ticket went away: its answer, if it comes, is dropped.
+    fn output_abandon(&self, _ticket: u64) {}
+}
+
+type HelpersSlot = Mutex<Option<Arc<dyn Helpers>>>;
+
+/// ADR-0122 Amendment A: the node's launcher for a shared MCP server that names a secret asks over the agent's own mesh socket, with
+/// this JSON-RPC method (never a tool: no agent's tool list names it), for what to start.
+pub const SHARED_LAUNCH_METHOD: &str = "agora/shared_launch";
+/// ADR-0133: the launcher's notices on the same connection: it started the server (`{item, launch_id, pid}`), the server ended
+/// (`{item, launch_id, code}`); and the node's notice to it to close the server now (`{item}`).
+pub const SHARED_LAUNCH_STARTED: &str = "agora/shared_launch_started";
+pub const SHARED_LAUNCH_ENDED: &str = "agora/shared_launch_ended";
+pub const SHARED_LAUNCH_CLOSE: &str = "agora/shared_launch_close";
+
+/// What a launcher starts: the item's program, its arguments and its environment with the secrets filled; or, for the bridge
+/// (ADR-0133 decision 4), the server's URL and its headers with the secrets filled.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LaunchPlan {
+    pub command: String,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    /// ADR-0133: the generation of the instance this grant is (notices about another change nothing).
+    pub instance: u64,
+}
+
+/// Who answers [`SHARED_LAUNCH_METHOD`] (the node's shared items). `Err` is a stable reason (`unknown_launch`, `secret_missing`, ...).
+pub trait SharedLaunch: Send + Sync {
+    fn launch(
+        &self,
+        agent: &AgentId,
+        item: &str,
+        launch_id: &str,
+    ) -> Result<LaunchPlan, &'static str>;
+    /// ADR-0133: the launcher started the server of grant `generation` as process `pid`.
+    fn started(
+        &self,
+        _agent: &AgentId,
+        _item: &str,
+        _launch_id: &str,
+        _generation: u64,
+        _pid: u32,
+    ) {
+    }
+    /// ADR-0133: the launcher said the server of grant `generation` ended (`clean`: exit code 0).
+    fn ended(
+        &self,
+        _agent: &AgentId,
+        _item: &str,
+        _launch_id: &str,
+        _generation: u64,
+        _clean: bool,
+    ) {
+    }
+    /// ADR-0133: the launcher's connection ended without saying the server of grant `generation` ended.
+    fn dropped(&self, _agent: &AgentId, _item: &str, _launch_id: &str, _generation: u64) {}
+    /// ADR-0133: whether the launcher should close its server now (the item was removed or changed, the agent ended).
+    fn revoked(&self, _agent: &AgentId, _item: &str, _launch_id: &str) -> bool {
+        false
+    }
+}
+
+/// ADR-0133: one server instance a connection's launcher was granted.
+struct Held {
+    item: String,
+    launch_id: String,
+    generation: u64,
+    /// The launcher was told to close it.
+    told: bool,
+}
+
+/// ADR-0133: the server instances a connection's launcher holds. When the connection ends, each one still held is said dropped,
+/// however the connection ended.
+struct LaunchesHeld {
+    launcher: Option<Arc<dyn SharedLaunch>>,
+    agent: AgentId,
+    held: Vec<Held>,
+}
+
+impl Drop for LaunchesHeld {
+    fn drop(&mut self) {
+        if let Some(l) = &self.launcher {
+            for h in self.held.drain(..) {
+                l.dropped(&self.agent, &h.item, &h.launch_id, h.generation);
+            }
+        }
+    }
+}
+
+/// ADR-0133: the launcher's notice that it started or ended a server; `true` when the line was one.
+fn launch_notice(text: &str, agent: &AgentId, held: &mut LaunchesHeld) -> bool {
+    let Ok(v) = serde_json::from_str::<Value>(text) else {
+        return false;
+    };
+    let method = v.get("method").and_then(Value::as_str);
+    if method != Some(SHARED_LAUNCH_STARTED) && method != Some(SHARED_LAUNCH_ENDED) {
+        return false;
+    }
+    let Some(launcher) = held.launcher.clone() else {
+        return true;
+    };
+    let p = v.get("params").cloned().unwrap_or(Value::Null);
+    let (item, id) = (
+        p.get("item").and_then(Value::as_str).unwrap_or(""),
+        p.get("launch_id").and_then(Value::as_str).unwrap_or(""),
+    );
+    // Only an instance this connection was given, as the grant it was: a notice about another is ignored.
+    let Some(at) = held
+        .held
+        .iter()
+        .position(|h| h.item == item && h.launch_id == id)
+    else {
+        return true;
+    };
+    let generation = held.held[at].generation;
+    if method == Some(SHARED_LAUNCH_STARTED) {
+        if let Some(pid) = p
+            .get("pid")
+            .and_then(Value::as_u64)
+            .and_then(|x| u32::try_from(x).ok())
+        {
+            launcher.started(agent, item, id, generation, pid);
+        }
+    } else {
+        let clean = p.get("code").and_then(Value::as_i64) == Some(0);
+        launcher.ended(agent, item, id, generation, clean);
+        held.held.remove(at);
+    }
+    true
+}
+
+type LaunchSlot = Mutex<Option<Arc<dyn SharedLaunch>>>;
+
+/// ADR-0118: a terminal agent's hooks report its state with this JSON-RPC method on its own socket (never a tool: no tool list names
+/// it), as the first line of a fresh connection, which is answered and closed.
+pub const REPORT_STATE_METHOD: &str = "agora/report_state";
+/// ADR-0118 decision 3: the longest report line.
+pub const MAX_REPORT_LINE: usize = 4096;
+
+/// Who takes [`REPORT_STATE_METHOD`] (the node's supervisor). `Err` is the stable reason of `agent.report_refused`.
+pub trait StateReports: Send + Sync {
+    fn report(
+        &self,
+        agent: &AgentId,
+        token: &str,
+        state: &str,
+        seq: u64,
+        session: Option<&str>,
+    ) -> Result<(), &'static str>;
+}
+
+type ReportSlot = Mutex<Option<Arc<dyn StateReports>>>;
+
+/// The answer to a [`REPORT_STATE_METHOD`] line on `agent`'s socket; `None` when the line is not one. A refusal is a JSON-RPC error
+/// (-32001) whose data is `agent.report_refused` with its reason; nothing of the report is echoed.
+fn report_reply(
+    text: &str,
+    agent: &AgentId,
+    reports: Option<&dyn StateReports>,
+) -> Option<Message> {
+    // A report line over the limit is refused unread (never parsed): only a look for the method's name decides it is one.
+    if text.len() > MAX_REPORT_LINE {
+        return text
+            .contains(REPORT_STATE_METHOD)
+            .then(|| Message::ErrorResponse {
+                id: Value::Null,
+                code: -32001,
+                data: Some(json!({"code": "agent.report_refused", "reason": "state"})),
+            });
+    }
+    let v: Value = serde_json::from_str(text).ok()?;
+    if v.get("method").and_then(Value::as_str) != Some(REPORT_STATE_METHOD) {
+        return None;
+    }
+    let id = v.get("id").cloned().unwrap_or(Value::Null);
+    let p = v.get("params");
+    let str_of = |k: &str| p.and_then(|p| p.get(k)).and_then(Value::as_str);
+    let outcome = match reports {
+        None => Err("disabled"),
+        Some(r) => match p.and_then(|p| p.get("seq")).and_then(Value::as_u64) {
+            None => Err("stale"),
+            Some(seq) => r.report(
+                agent,
+                str_of("token").unwrap_or(""),
+                str_of("state").unwrap_or(""),
+                seq,
+                str_of("session_id"),
+            ),
+        },
+    };
+    Some(match outcome {
+        Ok(()) => Message::Response {
+            id,
+            result: json!({"accepted": true}),
+        },
+        Err(reason) => Message::ErrorResponse {
+            id,
+            code: -32001,
+            data: Some(json!({"code": "agent.report_refused", "reason": reason})),
+        },
+    })
+}
+
+/// ADR-0088: who raises `PreviewSuggested` for an agent's `preview_suggest` (the node, with its limits). `Err` is a stable code.
+pub trait PreviewSuggest: Send + Sync {
+    fn suggest(
+        &self,
+        agent: &AgentId,
+        port: u32,
+        note: &str,
+    ) -> Result<(), agora_protocol::ErrorCode>;
+}
+
+type SuggestSlot = Mutex<Option<Arc<dyn PreviewSuggest>>>;
+
+/// The answer to an agent's `preview_suggest`; `None` when the line is not one.
+fn preview_reply(
+    conn: &McpConnection,
+    line: &str,
+    suggest: &dyn PreviewSuggest,
+) -> Option<Message> {
+    if !conn.initialized() {
+        return None;
+    }
+    let Ok(Message::Request { id, method, params }) = agora_protocol::jsonrpc::parse_line(line)
+    else {
+        return None;
+    };
+    if method != "tools/call"
+        || params.get("name").and_then(Value::as_str) != Some(agora_mesh::mcp::PREVIEW_TOOL)
+    {
+        return None;
+    }
+    let args = params.get("arguments").cloned().unwrap_or(json!({}));
+    let port = args
+        .get("port")
+        .and_then(Value::as_u64)
+        .filter(|p| (1..=65535).contains(p));
+    let note = args.get("note").map_or(Some(""), Value::as_str);
+    let (Some(port), Some(note)) = (port, note) else {
+        return Some(Message::ErrorResponse {
+            id,
+            code: agora_mesh::mcp::invalid_params_error(),
+            data: None,
+        });
+    };
+    // The note is the agent's words: shown as text only, without control or hidden format characters, at most 200 bytes, cut at a
+    // character boundary.
+    let clean: String = note
+        .chars()
+        .filter(|c| !c.is_control() && !agora_core::text::is_hidden(*c))
+        .collect();
+    let mut end = clean.len().min(200);
+    while !clean.is_char_boundary(end) {
+        end -= 1;
+    }
+    let result = match suggest.suggest(conn.agent(), port as u32, &clean[..end]) {
+        Ok(()) => agora_mesh::mcp::ok_tool_result(&json!({"suggested": true, "port": port})),
+        Err(code) => agora_mesh::mcp::protocol_error_result(&agora_protocol::Error::new(code)),
+    };
+    Some(Message::Response { id, result })
+}
+
+/// The answer to one [`SHARED_LAUNCH_METHOD`] request on `agent`'s socket; `None` when the line is not one. The answer to a refusal
+/// is a JSON-RPC error (-32001) whose data names the reason; never the secret's value in either.
+fn launch_reply(
+    text: &str,
+    agent: &AgentId,
+    launcher: &dyn SharedLaunch,
+    granted: &mut Vec<Held>,
+) -> Option<Message> {
+    let v: Value = serde_json::from_str(text).ok()?;
+    if v.get("method").and_then(Value::as_str) != Some(SHARED_LAUNCH_METHOD) {
+        return None;
+    }
+    let id = v.get("id").cloned().unwrap_or(Value::Null);
+    let param = |k: &str| {
+        v.get("params")
+            .and_then(|p| p.get(k))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+    };
+    let (item, launch_id) = (param("item"), param("launch_id"));
+    Some(match launcher.launch(agent, item, launch_id) {
+        Ok(plan) => {
+            granted.push(Held {
+                item: item.to_string(),
+                launch_id: launch_id.to_string(),
+                generation: plan.instance,
+                told: false,
+            });
+            Message::Response {
+                id,
+                result: if plan.url.is_empty() {
+                    json!({
+                        "command": plan.command,
+                        "args": plan.args,
+                        "env": plan.env.into_iter().map(|(k, v)| (k, Value::String(v))).collect::<serde_json::Map<String, Value>>(),
+                    })
+                } else {
+                    json!({
+                        "url": plan.url,
+                        "headers": plan.headers.into_iter().map(|(k, v)| json!([k, v])).collect::<Vec<Value>>(),
+                    })
+                },
+            }
+        }
+        Err(reason) => Message::ErrorResponse {
+            id,
+            code: -32001,
+            data: Some(json!({"code": "share.refused", "reason": reason})),
+        },
+    })
+}
+
+/// The hub's answer to a board call (ADR-0039): not shared (run it locally) or the tool's MCP result as JSON.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardReply {
+    pub shared: bool,
+    pub result_json: String,
+}
+
+type RemoteSlot = Mutex<Option<Arc<dyn RemoteLink>>>;
+
+/// Sends what the broker queued for other nodes. Called after every tool call, outside the broker's lock; a failure
+/// comes back to the sending agent as a notice in its inbox.
+fn dispatch_outbound(mesh: &Arc<Mutex<Mesh>>, remote: &RemoteSlot, allowed: &AtomicBool) {
+    let out = mesh
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take_outbound();
+    if out.is_empty() {
+        return;
+    }
+    let link = remote.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let denied_or_offline = if allowed.load(Ordering::Acquire) {
+        "node.offline"
+    } else {
+        "node.policy_denied"
+    };
+    for o in out {
+        let to = format!("{}/{}", o.to_node, o.to_agent);
+        let failed = {
+            let (mesh, from, id, to) = (
+                Arc::clone(mesh),
+                o.from.clone(),
+                o.message_id.clone(),
+                to.clone(),
+            );
+            move |code: String| {
+                mesh.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .delivery_failed(&from, &id, &to, &code, now_ms());
+            }
+        };
+        match &link {
+            Some(l) => {
+                let failed = failed.clone();
+                l.post_linked(
+                    o.from.as_str(),
+                    &to,
+                    &o.body,
+                    &o.refs,
+                    &agora_mesh::broker::PostLink {
+                        message_id: &o.message_id,
+                        reply_to: &o.reply_to,
+                        reply_to_node: &o.reply_to_node,
+                    },
+                    Box::new(move |r| {
+                        if let Err(code) = r {
+                            failed(code);
+                        }
+                    }),
+                );
+            }
+            None => failed(denied_or_offline.to_string()),
+        }
+    }
+}
+
+/// ADR-0112: whether this node offers the hub-wide view to its agents (`machines_list`, `agents_list {scope: "hub"}`).
+struct Fleet {
+    /// Node policy `mesh.fleet` (default true). The hub cannot change it.
+    allowed: AtomicBool,
+    /// The hub agreed on `mesh.fleet_status.v1` in its last `Welcome`.
+    hub: AtomicBool,
+}
+
+impl Fleet {
+    /// Offered only when the policy allows it, messages may cross nodes (`mesh.remote`), and the hub has the capability.
+    fn offered(&self, remote_allowed: &AtomicBool) -> bool {
+        self.allowed.load(Ordering::Acquire)
+            && remote_allowed.load(Ordering::Acquire)
+            && self.hub.load(Ordering::Acquire)
+    }
+}
+
+struct AgentServer {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+    path: PathBuf,
+    /// How many times a person typed into the agent or prompted it ([`MeshServer::person_input`]); its connections' `inbox_wait`
+    /// calls end when it moves.
+    typed: Arc<AtomicU64>,
+}
+
+/// The longest `task_id`, `sender_node` or `sender_agent_id` a durable handoff may carry, as for an
+/// agent id the holder keeps (`holder_link::MAX_AGENT_ID`). The frame limit alone would let one
+/// record grow far beyond its summary and refs.
+const MAX_HANDOFF_ID_BYTES: usize = crate::holder_link::MAX_AGENT_ID;
+
+type AcceptanceNotice = agora_protocol::v1::DeliverTaskAcceptanceNotice;
+type AcceptanceReceipt = agora_protocol::v1::TaskAcceptanceNoticeReceipt;
+
+struct Handoffs<D = agora_protocol::v1::DeliverTaskHandoff> {
+    store: crate::handoff_store::Store<D>,
+    runs: HashMap<AgentId, (String, crate::handoff_store::Id)>,
+}
+
+fn handoff_message(record: &crate::handoff_store::Record) -> agora_mesh::broker::Message {
+    use agora_mesh::broker::{Message, Provenance};
+    let d = &record.delivery;
+    Message {
+        id: format!("m-{}", record.number),
+        provenance: Provenance {
+            from: AgentId::new(format!("{}/{}", d.sender_node, d.sender_agent_id)),
+            kind: String::new(),
+            node: d.sender_node.clone(),
+            project: d.project_id.clone(),
+        },
+        to: d.agent_id.clone(),
+        body: d.summary.clone(),
+        refs: d
+            .refs
+            .iter()
+            .map(|r| format!("{}:{r}", d.sender_node))
+            .collect(),
+        at_ms: record.accepted_at_ms,
+        reply_to: None,
+        kind: "handoff",
+        task_acceptance: None,
+        remote: None,
+    }
+}
+
+fn acceptance_message(
+    record: &crate::handoff_store::Record<AcceptanceNotice>,
+) -> agora_mesh::broker::Message {
+    use agora_mesh::broker::{Message, Provenance, TaskAcceptance};
+    let notice = &record.delivery;
+    Message {
+        id: format!("m-{}", record.number),
+        provenance: Provenance {
+            from: AgentId::new("hub/board"),
+            kind: String::new(),
+            node: "hub".into(),
+            project: notice.project_id.clone(),
+        },
+        to: notice.agent_id.clone(),
+        body: String::new(),
+        refs: Vec::new(),
+        at_ms: record.accepted_at_ms,
+        reply_to: None,
+        kind: "task_accepted",
+        task_acceptance: Some(Box::new(TaskAcceptance {
+            project_id: notice.project_id.clone(),
+            task_id: notice.task_id.clone(),
+            report_revision: notice.report_revision,
+            accepted_at_ms: notice.accepted_at_ms,
+        })),
+        remote: None,
+    }
+}
+
+pub struct MeshServer {
+    /// ADR-0057: answers `agent_start`, `agent_wait` and `agent_output`; without it those tools are not listed.
+    helpers: Arc<HelpersSlot>,
+    shared_launch: Arc<LaunchSlot>,
+    /// ADR-0118: who takes the agents' own state reports.
+    state_reports: Arc<ReportSlot>,
+    preview_suggest: Arc<SuggestSlot>,
+    /// Whether messages may cross to and from other nodes (node policy `mesh.remote`, ADR-0031).
+    remote_allowed: Arc<AtomicBool>,
+    remote: Arc<RemoteSlot>,
+    /// ADR-0112: node policy `mesh.fleet` and whether the hub offers `fleet_status`.
+    fleet: Arc<Fleet>,
+    subtasks_agreed: Arc<AtomicBool>,
+    /// ADR-0131.
+    take_next: Arc<TakeNext>,
+    shares: Arc<Shares>,
+    /// ADR-0039: the shared-board leases renewed for running agents (a leaf lock).
+    renewals: Arc<LeaseRenewals>,
+    mesh: Arc<Mutex<Mesh>>,
+    dir: PathBuf,
+    // When both locks are needed, take the broker before the handoff store. This orders
+    // a durable write and publication with MCP cursors and with the next run of an agent.
+    handoffs: Mutex<Option<Handoffs>>,
+    acceptance_notices: Mutex<Option<Handoffs<AcceptanceNotice>>>,
+    agents: Mutex<HashMap<AgentId, AgentServer>>,
+    /// #1093: agents whose endpoint is closing (an `unregister` between taking it out of `agents` and its broker `leave`), with how
+    /// many closings are under way. Taken before `agents` wherever both are held. A registration of the agent waits until none is
+    /// (`left` is told), so a closing that is still under way never removes the socket file or the broker entry of a newer endpoint.
+    leaving: Mutex<HashMap<AgentId, u32>>,
+    left: Condvar,
+    /// A test holds a closing here, after its endpoint thread ended and before it removes the socket file: it says it got there,
+    /// then waits to be let go.
+    #[cfg(test)]
+    pause_leaving: Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
+    stop: Arc<AtomicBool>,
+    ticker: Option<JoinHandle<()>>,
+    /// ADR-0039: writes the renewal table to its file when it changed (started by [`Self::open_lease_renewals`]).
+    renewal_writer: Mutex<Option<JoinHandle<()>>>,
+    /// Where this node reserves its broker's ids (#965); the ticker reserves again when a range nears its end or none was had.
+    ids_file: Arc<Mutex<Option<PathBuf>>>,
+    /// ADR-0095: the dispatches that have not reached their agent yet.
+    dispatches: crate::task_dispatch::Dispatches,
+}
+
+/// ADR-0095: a task claimed for an agent and the prompt that gives it the task.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DispatchClaim {
+    pub prompt: String,
+    /// Claimed on the hub's shared board (ADR-0039), which has no release: it cannot be given back.
+    pub shared: bool,
+}
+
+/// Where a board call went: the node's own broker answers it, the hub's board answered it (its MCP tool result), or the project is
+/// shared and the hub cannot be asked.
+enum BoardRoute {
+    Local,
+    Shared(Value),
+    Unavailable,
+}
+
+fn board_unavailable(project: &str) -> agora_protocol::Error {
+    agora_protocol::Error::new(agora_protocol::ErrorCode::BoardUnavailable)
+        .with("project_id", project)
+}
+
+/// The text of an MCP tool result and whether it is a tool error; `None` for a result of another shape.
+fn tool_text(result: &Value) -> Option<(&str, bool)> {
+    let text = result.get("content")?.get(0)?.get("text")?.as_str()?;
+    Some((
+        text,
+        result
+            .get("isError")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    ))
+}
+
+/// A board tool error (`{"error": {"code", "params"}}`) as the protocol error it carries; `None` when it is not one.
+fn tool_error(text: &str) -> Option<agora_protocol::Error> {
+    let v: Value = serde_json::from_str(text).ok()?;
+    let err = v.get("error")?;
+    let mut e =
+        agora_protocol::Error::new(agora_protocol::ErrorCode::parse(err.get("code")?.as_str()?));
+    if let Some(params) = err.get("params").and_then(Value::as_object) {
+        for (k, v) in params {
+            if let Some(s) = v.as_str() {
+                e = e.with(k, s);
+            } else if let Some(i) = v.as_i64() {
+                e = e.with(k, i);
+            }
+        }
+    }
+    Some(e)
+}
+
+#[cfg(test)]
+mod tests;

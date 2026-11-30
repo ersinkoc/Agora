@@ -1,0 +1,614 @@
+//! Replies to the board, take-next, status, list and machines tools, from this node or the hub.
+
+use super::*;
+
+/// A call to one of the board tools: on a shared project the hub's board answers; `None` means "use the local broker".
+pub(super) fn board_reply(
+    conn: &McpConnection,
+    line: &str,
+    mesh: &Arc<Mutex<Mesh>>,
+    remote: &RemoteSlot,
+    shares: &Shares,
+    renewals: &LeaseRenewals,
+) -> Option<Message> {
+    if !conn.initialized() {
+        return None;
+    }
+    let Ok(Message::Request { id, method, params }) = agora_protocol::jsonrpc::parse_line(line)
+    else {
+        return None;
+    };
+    let name = params.get("name").and_then(Value::as_str)?;
+    let args = params.get("arguments").cloned().unwrap_or(json!({}));
+    if !args.is_object() {
+        return None;
+    }
+    // A message to a `#channel` of a shared project goes to every agent of the project, so it is the board's too.
+    let channel = name == "send_message"
+        && args
+            .get("to")
+            .and_then(Value::as_str)
+            .is_some_and(|t| t.starts_with('#'));
+    if method != "tools/call" || !(channel || BOARD_TOOLS.contains(&name)) {
+        return None;
+    }
+    let (project, limits) = {
+        let m = mesh.lock().unwrap_or_else(|e| e.into_inner());
+        (m.agent_info(conn.agent())?.project.clone(), m.limits())
+    };
+    let known = shares.get(&project);
+    let subtask = name == SUBTASK_TOOL;
+    let subtasks_unavailable = || {
+        tool_reply(
+            &id,
+            agora_mesh::mcp::protocol_error_result(
+                &agora_protocol::Error::new(agora_protocol::ErrorCode::BoardSubtasksUnavailable)
+                    .with("project_id", project.as_str()),
+            ),
+        )
+    };
+    if subtask && !conn.subtasks_offered() {
+        return Some(subtasks_unavailable());
+    }
+    // The calls that carry a message: malformed arguments go to the broker, which answers -32602, as for a local call; nothing
+    // goes to the hub. Then the broker's limits that do not depend on the route, checked here too: an older hub does not check the
+    // refs' size, and receivers would refuse every copy it sends (or a handoff's message after the task moved). A channel's
+    // `[#channel] ` prefix is the hub's to check: only it knows whether the project is still shared (the local broker delivers
+    // the body unprefixed), and `known` may be stale.
+    let content = if channel {
+        let SendMessageArgs { body, refs, .. } = agora_mesh::mcp::send_message_args(&args)?;
+        Some((body, refs))
+    } else if name == "handoff" {
+        let HandoffArgs { summary, refs, .. } = agora_mesh::mcp::handoff_args(&args)?;
+        Some((summary, refs))
+    } else {
+        None
+    };
+    if let Some((body, refs)) = content {
+        if let Err(e) = limits.check_content(body, &refs) {
+            return Some(Message::Response {
+                id,
+                result: agora_mesh::mcp::protocol_error_result(&e.to_error(&limits)),
+            });
+        }
+    }
+    let unavailable = || {
+        let text =
+            json!({"error": {"code": "board.unavailable", "params": {"project_id": project}}});
+        Message::Response {
+            id: id.clone(),
+            result: json!({"content": [{"type": "text", "text": text.to_string()}], "isError": true}),
+        }
+    };
+    // No link (the node never had a hub, or `mesh.remote` is off): a project known to be shared must not fall back to local
+    // state, or two machines could each believe they hold the same path.
+    let Some(link) = remote.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
+        return if subtask {
+            Some(subtasks_unavailable())
+        } else {
+            matches!(known, Some((true, _))).then(unavailable)
+        };
+    };
+    if !subtask && matches!(known, Some((false, at)) if at.elapsed() < LOCAL_FOR) {
+        return None;
+    }
+    // ADR-0039: the agent's own lease calls and the node's renewals of its leases go to the board one at a time, and a release
+    // names the id the board has now for a lease the node renewed (the agent keeps the one it was given).
+    let _call = matches!(name, "lease_acquire" | "lease_release")
+        .then(|| renewals.begin_call(conn.agent(), BOARD_WAIT));
+    let released = (name == "lease_release")
+        .then(|| args.get("lease_id").and_then(Value::as_str))
+        .flatten();
+    let mut sent = args.clone();
+    if let Some(current) = released.and_then(|id| renewals.lock().release_target(conn.agent(), id))
+    {
+        sent["lease_id"] = json!(current);
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let asked = Instant::now();
+    let sent_at_ms = mono_ms();
+    link.board(
+        conn.agent().as_str(),
+        &project,
+        name,
+        &sent.to_string(),
+        Box::new(move |r| {
+            let _ = tx.send(r);
+        }),
+    );
+    let answer = rx.recv_timeout(BOARD_WAIT);
+    // A release the board settled (done, or the lease is gone) forgets the renewal and the id. One it did not decide (no answer, the
+    // board busy) is not renewed again (the agent wants it gone; at worst it ends at its TTL), but the id is kept, so the agent's
+    // next try still reaches the board's lease. "Not shared" leaves it to the node's own broker.
+    if let Some(id) = released {
+        match &answer {
+            Ok(Ok(r)) if !r.shared => {}
+            Ok(Ok(r)) if lease_renewal::release_settled(Some((true, &r.result_json))) => {
+                renewals.lock().released(conn.agent(), id);
+            }
+            _ => renewals.lock().release_failed(conn.agent(), id),
+        }
+        renewals.changed();
+    }
+    match answer {
+        Ok(Ok(r)) if r.shared => {
+            let result: Option<Value> = serde_json::from_str(&r.result_json).ok();
+            if !subtask
+                || result.as_ref().and_then(|value| value["isError"].as_bool()) == Some(false)
+            {
+                shares.set(&project, true);
+            }
+            if let (Some(result), "lease_acquire") = (&result, name) {
+                note_granted(
+                    renewals,
+                    conn.agent(),
+                    &project,
+                    &args,
+                    result,
+                    sent_at_ms,
+                    true,
+                );
+            }
+            Some(match result {
+                Some(result) => Message::Response {
+                    id: id.clone(),
+                    result,
+                },
+                None => unavailable(),
+            })
+        }
+        Ok(Ok(_)) => {
+            if !subtask {
+                shares.set_not_shared_since(&project, asked);
+            }
+            subtask.then(subtasks_unavailable)
+        }
+        _ => (subtask || matches!(known, Some((true, _)))).then(unavailable),
+    }
+}
+
+/// ADR-0131: the node's answer to `task_take_next`, which never reaches a broker: the node's policy and the run (`task.pickup_off`
+/// `node_policy`, `unknown_run`, `skips_permissions`), the hub's link (`board.unavailable` without one, `protocol.capability_missing`
+/// when it did not agree), then the hub's answer with the run's id and sequence filled here. The sequence goes on only past an answer
+/// the hub committed; a run whose sequence is not known asks with 0 first, and a stale answer moves it to the hub's committed one (one
+/// more try). A hub that says the project is not shared is `not_shared`; nothing runs on the node's own board.
+pub(super) fn take_next_reply(
+    conn: &McpConnection,
+    line: &str,
+    mesh: &Arc<Mutex<Mesh>>,
+    links: &Links<'_>,
+) -> Option<Message> {
+    use agora_protocol::{Error, ErrorCode};
+    if !conn.initialized() {
+        return None;
+    }
+    let Ok(Message::Request { id, method, params }) = agora_protocol::jsonrpc::parse_line(line)
+    else {
+        return None;
+    };
+    if method != "tools/call"
+        || params.get("name").and_then(Value::as_str) != Some(agora_mesh::mcp::TAKE_NEXT_TOOL)
+    {
+        return None;
+    }
+    let reply = |result: Value| Message::Response {
+        id: id.clone(),
+        result,
+    };
+    let refuse = |e: Error| reply(agora_mesh::mcp::protocol_error_result(&e));
+    let off = |reason: &str| refuse(Error::new(ErrorCode::TaskPickupOff).with("reason", reason));
+    let tn = links.take_next;
+    if !tn.allowed.load(Ordering::Acquire) || !links.allowed.load(Ordering::Acquire) {
+        return Some(off("node_policy"));
+    }
+    let agent = conn.agent().clone();
+    let Some(project) = mesh
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .agent_info(&agent)
+        .map(|a| a.project.clone())
+    else {
+        return Some(off("unknown_run"));
+    };
+    let gate = tn.gate.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let run = match gate.map(|g| g.run(&agent)) {
+        Some(Ok(run)) => run,
+        Some(Err(reason)) => return Some(off(reason)),
+        None => return Some(off("unknown_run")),
+    };
+    let unavailable =
+        || refuse(Error::new(ErrorCode::BoardUnavailable).with("project_id", project.as_str()));
+    let Some(link) = links
+        .remote
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+    else {
+        return Some(unavailable());
+    };
+    let capability = agora_protocol::handshake::BOARD_TAKE_NEXT_V1;
+    let missing =
+        || refuse(Error::new(ErrorCode::ProtocolCapabilityMissing).with("capability", capability));
+    if !tn.agreed.load(Ordering::Acquire) {
+        return Some(missing());
+    }
+    if !tn
+        .under_way
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(agent.clone())
+    {
+        return Some(refuse(
+            Error::new(ErrorCode::RateLimited).with("limit", "1"),
+        ));
+    }
+    let _one = UnderWay(tn, agent.clone());
+    let ask = |seq: u64| -> Result<BoardReply, String> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        link.take_next(
+            agent.as_str(),
+            &project,
+            run,
+            seq,
+            Box::new(move |r| {
+                let _ = tx.send(r);
+            }),
+        );
+        rx.recv_timeout(BOARD_WAIT)
+            .unwrap_or_else(|_| Err("node.timeout".into()))
+    };
+    // The hub's answer: the tool result as the agent gets it, and its text parsed.
+    enum Got {
+        Answer(Value, Value),
+        Off(Message),
+    }
+    let got = |r: Result<BoardReply, String>| match r {
+        Ok(b) if b.shared => match serde_json::from_str::<Value>(&b.result_json) {
+            Ok(result) => {
+                let text = agora_mesh::mcp::tool_result_value(&result).unwrap_or(Value::Null);
+                Got::Answer(result, text)
+            }
+            Err(_) => Got::Off(unavailable()),
+        },
+        Ok(_) => Got::Off(off("not_shared")),
+        // An older hub does not know the command's new fields or the tool.
+        Err(code) if code == "protocol.invalid_message" => Got::Off(missing()),
+        Err(_) => Got::Off(unavailable()),
+    };
+    let known = tn
+        .seqs
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&agent)
+        .filter(|(r, _)| *r == run)
+        .map(|(_, next)| *next);
+    let mut next = match known {
+        Some(next) => next,
+        None => match got(ask(0)) {
+            Got::Answer(result, text) => {
+                let Some(committed) = text["request_seq"].as_u64() else {
+                    // A refusal (the owner turned it off, say) is the answer; the sequence stays unknown.
+                    return Some(reply(result));
+                };
+                committed.saturating_add(1)
+            }
+            Got::Off(m) => return Some(m),
+        },
+    };
+    for _ in 0..2 {
+        let (result, text) = match got(ask(next)) {
+            Got::Answer(result, text) => (result, text),
+            Got::Off(m) => {
+                // Not answered, or not by this hub: the same sequence is asked again next time (a committed one is answered again).
+                tn.seqs
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(agent.clone(), (run, next));
+                return Some(m);
+            }
+        };
+        if text["error"]["code"].as_str() == Some(ErrorCode::TaskPickupStale.as_str()) {
+            let committed = text["error"]["params"]["committed_seq"]
+                .as_str()
+                .and_then(|c| c.parse::<u64>().ok())
+                .or_else(|| text["error"]["params"]["committed_seq"].as_u64());
+            if let Some(c) = committed {
+                next = c.saturating_add(1);
+                continue;
+            }
+        }
+        // A committed answer moves the sequence on; a refusal before the hub committed anything keeps it.
+        let after = if text["request_seq"].as_u64() == Some(next) {
+            next.saturating_add(1)
+        } else {
+            next
+        };
+        tn.seqs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(agent.clone(), (run, after));
+        return Some(reply(result));
+    }
+    tn.seqs
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(agent, (run, next));
+    Some(unavailable())
+}
+
+/// How long `workspace_status` waits for the hub before it answers from this node alone (`partial: true`).
+pub(super) const STATUS_WAIT: Duration = Duration::from_secs(3);
+
+/// `workspace_status`: this node's broker answers for its own agents; on a shared project (ADR-0039) the hub adds the agents on other
+/// machines and the board's tasks and leases. When the hub cannot be asked the answer is this node's alone, marked `partial`.
+/// `None` when the line is not that call (or the caller is not registered: the broker answers the error).
+pub(super) fn status_reply(
+    conn: &McpConnection,
+    line: &str,
+    mesh: &Arc<Mutex<Mesh>>,
+    remote: &RemoteSlot,
+    shares: &Shares,
+) -> Option<Message> {
+    if !conn.initialized() {
+        return None;
+    }
+    let Ok(Message::Request { id, method, params }) = agora_protocol::jsonrpc::parse_line(line)
+    else {
+        return None;
+    };
+    if method != "tools/call"
+        || params.get("name").and_then(Value::as_str) != Some("workspace_status")
+        || !params
+            .get("arguments")
+            .is_none_or(|a| a.is_null() || a.is_object())
+    {
+        return None;
+    }
+    let (mut status, project, node) = {
+        let m = mesh.lock().unwrap_or_else(|e| e.into_inner());
+        let status = agora_mesh::awareness::local_status(&m, conn.agent(), now_ms()).ok()?;
+        let info = m.agent_info(conn.agent())?;
+        (status, info.project.clone(), info.node.clone())
+    };
+    let hub = hub_status(conn.agent(), std::slice::from_ref(&project), remote, shares)
+        .pop()
+        .flatten();
+    match hub {
+        Some(Some(h)) => agora_mesh::awareness::merge_shared(&mut status, &h, &node),
+        Some(None) => {
+            status["partial"] = json!(false);
+            agora_mesh::awareness::finish(&mut status);
+        }
+        None => {}
+    }
+    Some(Message::Response {
+        id,
+        result: agora_mesh::mcp::ok_tool_result(&status),
+    })
+}
+
+/// The hub's `workspace_status` view of each of `projects` (ADR-0039), asked for all at once and waited on for at most
+/// [`STATUS_WAIT`] in total, in the order of `projects`. `Some(Some(v))`: the project is shared and `v` is the hub's answer;
+/// `Some(None)`: the hub says the project lives on this machine only (complete); `None`: the hub could not be asked (no hub,
+/// `mesh.remote = false`, an error, or no answer in time). The hub answers only for projects this node takes part in.
+pub(super) fn hub_status(
+    agent: &AgentId,
+    projects: &[String],
+    remote: &RemoteSlot,
+    shares: &Shares,
+) -> Vec<Option<Option<Value>>> {
+    let mut out: Vec<Option<Option<Value>>> = vec![None; projects.len()];
+    let Some(link) = remote.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
+        return out;
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let asked = Instant::now();
+    let mut waiting = 0usize;
+    for (i, project) in projects.iter().enumerate() {
+        if matches!(shares.get(project), Some((false, at)) if at.elapsed() < LOCAL_FOR) {
+            out[i] = Some(None);
+            continue;
+        }
+        let tx = tx.clone();
+        waiting += 1;
+        link.board(
+            agent.as_str(),
+            project,
+            "workspace_status",
+            "{}",
+            Box::new(move |r| {
+                let _ = tx.send((i, r));
+            }),
+        );
+    }
+    // A link that drops a callback without calling it ends the wait at once, as when nothing is left to answer.
+    drop(tx);
+    let deadline = asked + STATUS_WAIT;
+    while waiting > 0 {
+        let Ok((i, r)) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) else {
+            break;
+        };
+        waiting -= 1;
+        out[i] = match r {
+            Ok(r) if r.shared => serde_json::from_str::<Value>(&r.result_json)
+                .ok()
+                .filter(|v| v.get("isError").and_then(Value::as_bool) != Some(true))
+                .and_then(|v| agora_mesh::mcp::tool_result_value(&v))
+                .map(Some),
+            Ok(_) => {
+                shares.set_not_shared_since(&projects[i], asked);
+                Some(None)
+            }
+            Err(_) => None,
+        };
+    }
+    out
+}
+
+/// At most this many projects are asked about in one `agents_list`; rows of any others stay `partial`.
+pub(super) const LIST_PROJECTS: usize = 16;
+
+/// `agents_list`: this node's broker lists its own agents; for each project in the list (the one asked for, or every project of
+/// the listed agents) that is shared (ADR-0039) the hub adds the project's agents on other online machines, as `workspace_status`
+/// does. A project the hub could not be asked about keeps its rows `partial: true` (nodes are autonomous: the list still answers,
+/// from this node alone). `None` when the line is not that call (or the caller is not registered: the broker answers).
+pub(super) fn list_reply(
+    conn: &McpConnection,
+    line: &str,
+    mesh: &Arc<Mutex<Mesh>>,
+    remote: &RemoteSlot,
+    shares: &Shares,
+    fleet: bool,
+) -> Option<Message> {
+    if !conn.initialized() {
+        return None;
+    }
+    let Ok(Message::Request { id, method, params }) = agora_protocol::jsonrpc::parse_line(line)
+    else {
+        return None;
+    };
+    let args = params.get("arguments").cloned().unwrap_or(json!({}));
+    if method != "tools/call"
+        || params.get("name").and_then(Value::as_str) != Some("agents_list")
+        || !args.is_object()
+    {
+        return None;
+    }
+    // A `project` that is not a string goes to the broker, which refuses it (-32602) rather than listing every agent.
+    let filter = agora_mesh::mcp::optional_str_param(&args, "project")?;
+    // ADR-0112: a `scope` other than these goes to the broker too, which refuses it.
+    let hub_scope = match agora_mesh::mcp::optional_str_param(&args, "scope")? {
+        None | Some(agora_mesh::mcp::SCOPE_PROJECT) => false,
+        Some(agora_mesh::mcp::SCOPE_HUB) => true,
+        Some(_) => return None,
+    };
+    let (mut rows, node) = {
+        let m = mesh.lock().unwrap_or_else(|e| e.into_inner());
+        let node = m.agent_info(conn.agent())?.node.clone();
+        let now = now_ms();
+        let rows: Vec<Value> = m
+            .agents_list(filter)
+            .iter()
+            .map(|a| agora_mesh::awareness::list_row(&m, a, now))
+            .collect();
+        (rows, node)
+    };
+    let mut projects: Vec<String> = match filter {
+        Some(p) => vec![p.to_string()],
+        None => rows
+            .iter()
+            .filter_map(|r| r["project"].as_str().map(str::to_string))
+            .collect(),
+    };
+    projects.sort();
+    projects.dedup();
+    projects.truncate(LIST_PROJECTS);
+    for (project, hub) in projects
+        .iter()
+        .zip(hub_status(conn.agent(), &projects, remote, shares))
+    {
+        match hub {
+            Some(Some(h)) => {
+                agora_mesh::awareness::merge_shared_list(&mut rows, &h, project, &node)
+            }
+            Some(None) => agora_mesh::awareness::list_complete(&mut rows, project),
+            None => {}
+        }
+    }
+    if hub_scope {
+        // ADR-0112: the rows above, then the hub's whole view, asked only when this node offers it. Without it the list is this
+        // node's view alone: every row `partial: true`.
+        match fleet.then(|| hub_fleet(conn.agent(), remote)).flatten() {
+            Some(h) => agora_mesh::awareness::merge_fleet_list(&mut rows, &h, &node, filter),
+            None => rows.iter_mut().for_each(|r| r["partial"] = json!(true)),
+        }
+    }
+    Some(Message::Response {
+        id,
+        result: agora_mesh::mcp::ok_tool_result(&json!(rows)),
+    })
+}
+
+/// ADR-0112: the hub's `fleet_status` answer (every machine, and every running agent on an online one), waited on for at most
+/// [`STATUS_WAIT`]. `None` when it cannot be had: no hub link (or `mesh.remote = false`), the hub refused (`board.not_allowed` on a
+/// team hub) or does not know the tool, an error, or no answer in time. Asked only when the node offers the view ([`Fleet::offered`]).
+pub(super) fn hub_fleet(agent: &AgentId, remote: &RemoteSlot) -> Option<Value> {
+    let link = remote.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    link.board(
+        agent.as_str(),
+        "",
+        "fleet_status",
+        "{}",
+        Box::new(move |r| {
+            let _ = tx.send(r);
+        }),
+    );
+    match rx.recv_timeout(STATUS_WAIT) {
+        Ok(Ok(r)) if r.shared => serde_json::from_str::<Value>(&r.result_json)
+            .ok()
+            .filter(|v| v.get("isError").and_then(Value::as_bool) != Some(true))
+            .and_then(|v| agora_mesh::mcp::tool_result_value(&v))
+            .filter(Value::is_object),
+        _ => None,
+    }
+}
+
+/// ADR-0112: `machines_list {}`: every machine of the hub (`{ machines, partial }`). When the node does not offer the view (its hub is
+/// older, or its policy says `mesh.fleet = false`) the hub is never asked; then, or without the hub's answer, the list is this
+/// machine alone with `partial: true`. `None` when the line is not that call (or the caller is not registered: the broker answers).
+pub(super) fn machines_reply(
+    conn: &McpConnection,
+    line: &str,
+    mesh: &Arc<Mutex<Mesh>>,
+    remote: &RemoteSlot,
+    fleet: bool,
+) -> Option<Message> {
+    if !conn.initialized() {
+        return None;
+    }
+    let Ok(Message::Request { id, method, params }) = agora_protocol::jsonrpc::parse_line(line)
+    else {
+        return None;
+    };
+    if method != "tools/call" || params.get("name").and_then(Value::as_str) != Some("machines_list")
+    {
+        return None;
+    }
+    if !params
+        .get("arguments")
+        .is_none_or(|a| a.is_null() || a.is_object())
+    {
+        return Some(Message::ErrorResponse {
+            id,
+            code: agora_mesh::mcp::invalid_params_error(),
+            data: None,
+        });
+    }
+    let (node, running) = {
+        let m = mesh.lock().unwrap_or_else(|e| e.into_inner());
+        let node = m.agent_info(conn.agent())?.node.clone();
+        let running = m
+            .agents_list(None)
+            .iter()
+            .filter(|a| a.node == node)
+            .count();
+        (node, running)
+    };
+    let answer = match fleet.then(|| hub_fleet(conn.agent(), remote)).flatten() {
+        Some(h) => json!({
+            "machines": agora_mesh::awareness::fleet_machines(&h),
+            "partial": h["partial"].as_bool().unwrap_or(true),
+        }),
+        None => json!({
+            "machines": [agora_mesh::awareness::local_machine(
+                &node, std::env::consts::OS, env!("CARGO_PKG_VERSION"), running, now_ms(),
+            )],
+            "partial": true,
+        }),
+    };
+    Some(Message::Response {
+        id,
+        result: agora_mesh::mcp::ok_tool_result(&answer),
+    })
+}

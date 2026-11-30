@@ -1,0 +1,1314 @@
+//! The mesh server: its socket, agents' endpoints, handoffs, dispatch and shutdown.
+
+use super::*;
+
+impl MeshServer {
+    /// `dir` holds the per-agent sockets. Keep its path short: Unix socket paths are limited to about 100 bytes.
+    pub fn new(dir: &Path, limits: Limits) -> io::Result<Self> {
+        std::fs::create_dir_all(dir)?;
+        let mesh = Arc::new(Mutex::new(Mesh::new(limits)));
+        let stop = Arc::new(AtomicBool::new(false));
+        let ids_file: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
+        let remote: Arc<RemoteSlot> = Arc::new(Mutex::new(None));
+        let renewals = Arc::new(LeaseRenewals::default());
+        // Leases expire on a clock, not on a call: sweep so a path frees up even if nobody asks about it. The same pass renews the
+        // shared-board leases of running agents that are due (ADR-0039), without waiting for the hub.
+        let ticker = {
+            let (mesh, stop, ids_file, remote, renewals) = (
+                Arc::clone(&mesh),
+                Arc::clone(&stop),
+                Arc::clone(&ids_file),
+                Arc::clone(&remote),
+                Arc::clone(&renewals),
+            );
+            std::thread::Builder::new()
+                .name("agora-mesh-tick".into())
+                .spawn(move || {
+                    while !stop.load(Ordering::Acquire) {
+                        let left = {
+                            let mut m = mesh.lock().unwrap_or_else(|e| e.into_inner());
+                            m.expire_leases(now_ms());
+                            m.message_ids_left()
+                        };
+                        renew_due(&renewals, &remote);
+                        // Off the message path: a range near its end, or none had, is reserved here (file I/O, not under the lock).
+                        if left.is_some_and(|n| n < IDS_PER_RESERVATION / 2) {
+                            let file = ids_file.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                            if let Some(file) = file {
+                                reserve_ids(&mesh, &file);
+                            }
+                        }
+                        std::thread::sleep(Duration::from_millis(500));
+                    }
+                })?
+        };
+        Ok(Self {
+            helpers: Arc::new(Mutex::new(None)),
+            shared_launch: Arc::new(Mutex::new(None)),
+            state_reports: Arc::new(Mutex::new(None)),
+            preview_suggest: Arc::new(Mutex::new(None)),
+            remote_allowed: Arc::new(AtomicBool::new(true)),
+            remote,
+            subtasks_agreed: Arc::new(AtomicBool::new(false)),
+            take_next: Arc::new(TakeNext::default()),
+            fleet: Arc::new(Fleet {
+                allowed: AtomicBool::new(true),
+                hub: AtomicBool::new(false),
+            }),
+            shares: Arc::new(Shares::default()),
+            renewals,
+            mesh,
+            dir: dir.to_path_buf(),
+            handoffs: Mutex::new(None),
+            acceptance_notices: Mutex::new(None),
+            agents: Mutex::new(HashMap::new()),
+            leaving: Mutex::new(HashMap::new()),
+            left: Condvar::new(),
+            #[cfg(test)]
+            pause_leaving: Mutex::new(None),
+            stop,
+            ticker: Some(ticker),
+            renewal_writer: Mutex::new(None),
+            ids_file,
+            dispatches: crate::task_dispatch::Dispatches::default(),
+        })
+    }
+
+    /// ADR-0122 Amendment A: who answers the launcher of a shared server that names a secret. Connections made after this ask it.
+    pub fn set_shared_launch(&self, launcher: Arc<dyn SharedLaunch>) {
+        *self.shared_launch.lock().unwrap_or_else(|e| e.into_inner()) = Some(launcher);
+    }
+
+    /// ADR-0118: who takes the agents' own state reports ([`REPORT_STATE_METHOD`]). Without it every report is refused (`disabled`).
+    pub fn set_state_reports(&self, reports: Arc<dyn StateReports>) {
+        *self.state_reports.lock().unwrap_or_else(|e| e.into_inner()) = Some(reports);
+    }
+
+    /// ADR-0088: who raises an agent's preview suggestions. Connections made after this list `preview_suggest`.
+    pub fn set_preview_suggest(&self, suggest: Arc<dyn PreviewSuggest>) {
+        *self
+            .preview_suggest
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(suggest);
+    }
+
+    /// ADR-0057: who answers the spawn tools. Connections made after this list them.
+    pub fn set_helpers(&self, helpers: Arc<dyn Helpers>) {
+        *self.helpers.lock().unwrap_or_else(|e| e.into_inner()) = Some(helpers);
+    }
+
+    /// Where messages for agents on other nodes go (the hub uplink). Without one they fail with `node.offline`.
+    pub fn set_remote(&self, link: Arc<dyn RemoteLink>) {
+        if !self.remote_allowed.load(Ordering::Acquire) {
+            return;
+        }
+        *self.remote.lock().unwrap_or_else(|e| e.into_inner()) = Some(link);
+    }
+
+    /// Node policy `mesh.remote`: when false, messages to other nodes fail with `node.policy_denied` and messages from
+    /// them are refused. Local messages are not affected.
+    pub fn set_remote_allowed(&self, allowed: bool) {
+        self.remote_allowed.store(allowed, Ordering::Release);
+        if !allowed {
+            *self.remote.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            // Its mesh no longer reaches the hub, so no shared board either: nothing is renewed, the board's leases end at their TTL.
+            self.renewals.lock().clear();
+            self.renewals.changed();
+        }
+    }
+
+    /// ADR-0112: node policy `mesh.fleet`. With false the node neither offers `machines_list` nor asks the hub for its view, whatever
+    /// the hub offers; `agents_list {scope: "hub"}` then lists this node's agents, `partial: true`.
+    pub fn set_fleet_allowed(&self, allowed: bool) {
+        self.fleet.allowed.store(allowed, Ordering::Release);
+    }
+
+    /// Whether the policy allows the hub-wide view (`mesh.fleet`, and `mesh.remote`: a node whose messages stay here asks the hub
+    /// nothing): the node offers `mesh.fleet_status.v1` to the hub only then.
+    pub fn fleet_allowed(&self) -> bool {
+        self.fleet.allowed.load(Ordering::Acquire) && self.remote_allowed.load(Ordering::Acquire)
+    }
+
+    /// The capabilities the hub agreed on in its `Welcome` (each connection): the view is offered while they include
+    /// `mesh.fleet_status.v1`, so a reconnect to an older hub withdraws it.
+    pub fn hub_welcomed(&self, capabilities: &[String]) {
+        let has = capabilities
+            .iter()
+            .any(|c| c == agora_protocol::handshake::FLEET_STATUS_V1);
+        self.fleet.hub.store(has, Ordering::Release);
+        self.subtasks_agreed.store(
+            capabilities
+                .iter()
+                .any(|c| c == agora_protocol::handshake::BOARD_SUBTASKS_V1),
+            Ordering::Release,
+        );
+        self.take_next.agreed.store(
+            capabilities
+                .iter()
+                .any(|c| c == agora_protocol::handshake::BOARD_TAKE_NEXT_V1),
+            Ordering::Release,
+        );
+    }
+
+    pub(crate) fn hub_disconnected(&self) {
+        self.subtasks_agreed.store(false, Ordering::Release);
+        self.take_next.agreed.store(false, Ordering::Release);
+        self.fleet.hub.store(false, Ordering::Release);
+    }
+
+    /// ADR-0131: node policy `mesh.take_next` (default off).
+    pub fn set_take_next_allowed(&self, allowed: bool) {
+        self.take_next.allowed.store(allowed, Ordering::Release);
+    }
+
+    /// ADR-0131: who names an agent's run and says whether it may ask.
+    pub fn set_take_next_gate(&self, gate: Arc<dyn TakeNextGate>) {
+        *self
+            .take_next
+            .gate
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(gate);
+    }
+
+    /// ADR-0131: whether the node offers `board.take_next.v1` to the hub.
+    pub(crate) fn take_next_offered(&self) -> bool {
+        self.take_next.may_offer(&self.remote_allowed)
+    }
+
+    pub(crate) fn remote_allowed(&self) -> bool {
+        self.remote_allowed.load(Ordering::Acquire)
+    }
+
+    /// Opens the node-local inbox before agents are taken up or the hub connects.
+    /// ADR-0039: keeps the shared-board leases this node renews in `<data_dir>/sessions/lease-renewals.json` (owner-only, replaced
+    /// whole by a rename), so that an agent taken up again after a node restart keeps having its leases renewed. Reads what the last
+    /// run kept (rows wait for their agent to join the mesh again; the ones whose end passed are dropped) and starts the writer, which
+    /// writes off the ticker and off the hub's answers whenever the table changed. Called before agents are taken up. A file that is
+    /// not a renewals file is set aside (renamed, never deleted); one that cannot be read is left as it is and nothing is restored.
+    pub fn open_lease_renewals(&self, data_dir: &Path) -> io::Result<()> {
+        use std::io::Read as _;
+        let dir = data_dir.join(crate::ledger::LEDGER_DIR);
+        std::fs::create_dir_all(&dir)?;
+        agora_platform::restrict_to_owner(&dir)?;
+        let file = dir.join(LEASE_RENEWALS_FILE);
+        let set_aside = || {
+            let mut aside = file.as_os_str().to_owned();
+            aside.push(format!(".unreadable-{}", now_ms()));
+            std::fs::rename(&file, PathBuf::from(aside))
+        };
+        match std::fs::File::open(&file) {
+            Ok(f) => {
+                let mut bytes = Vec::new();
+                f.take(lease_renewal::MAX_FILE_BYTES + 1)
+                    .read_to_end(&mut bytes)?;
+                match lease_renewal::decode(&bytes, mono_ms(), now_ms()) {
+                    Ok(rows) => self.renewals.lock().restore(rows),
+                    Err(lease_renewal::FormatError) => set_aside()?,
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        *self.renewals.file.lock().unwrap_or_else(|e| e.into_inner()) = Some(file);
+        let mut writer = self
+            .renewal_writer
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if writer.is_none() {
+            let (renewals, stop) = (Arc::clone(&self.renewals), Arc::clone(&self.stop));
+            *writer = Some(
+                std::thread::Builder::new()
+                    .name("agora-lease-keep".into())
+                    .spawn(move || loop {
+                        {
+                            let t = renewals.lock();
+                            let _ = renewals
+                                .wake
+                                .wait_timeout(t, Duration::from_secs(1))
+                                .unwrap_or_else(|e| e.into_inner());
+                        }
+                        renewals.persist();
+                        if stop.load(Ordering::Acquire) {
+                            break;
+                        }
+                    })?,
+            );
+        }
+        Ok(())
+    }
+
+    /// ADR-0039: the agents the holder kept have all been taken up again: rows the last run kept for any other agent are dropped
+    /// (an agent resumed later is a new run, whose leases the hub gave back when it saw the old one end).
+    pub fn forget_unadopted_lease_renewals(&self) {
+        self.renewals.lock().drop_pending();
+        self.renewals.changed();
+    }
+
+    /// ADR-0039: the node stops: the renewal table is written as it is now and not again, so agents leaving the mesh as the node
+    /// stops do not take their rows with them (the holder keeps those agents running, and the next run takes them up).
+    pub fn freeze_lease_renewals(&self) {
+        self.renewals.stop_keeping();
+    }
+
+    /// ADR-0039: how the node renews (a test shortens it; the node uses [`lease_renewal::Policy::default`]).
+    pub fn set_lease_renewal_policy(&self, policy: lease_renewal::Policy) {
+        self.renewals.lock().set_policy(policy);
+    }
+
+    /// ADR-0039: how many of `agent`'s shared-board leases this node renews.
+    pub fn renewing(&self, agent: &AgentId) -> usize {
+        self.renewals.lock().renewing(agent)
+    }
+
+    pub(crate) fn open_handoffs(&self, data_dir: &Path) -> io::Result<()> {
+        let store = crate::handoff_store::Store::open(&data_dir.join("handoffs"))?;
+        if let Some(last) = store.records().map(|record| record.number).max() {
+            // A restored record must never collide with a new message. The normal
+            // reservation, after startup, extends this floor on disk.
+            let next = last + 1;
+            self.mesh
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .reserve_ids(next, next);
+        }
+        *self.handoffs.lock().unwrap_or_else(|e| e.into_inner()) = Some(Handoffs {
+            store,
+            runs: HashMap::new(),
+        });
+        Ok(())
+    }
+
+    pub(crate) fn has_handoffs(&self) -> bool {
+        self.handoffs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+    }
+
+    pub(crate) fn open_acceptance_notices(&self, data_dir: &Path) -> io::Result<()> {
+        let mut store = crate::handoff_store::Store::<AcceptanceNotice>::open(
+            &data_dir.join("task-acceptance-notices"),
+        )?;
+        store.prune(now_ms(), |_| false);
+        if let Some(last) = store.records().map(|record| record.number).max() {
+            let next = last + 1;
+            self.mesh
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .reserve_ids(next, next);
+        }
+        *self
+            .acceptance_notices
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(Handoffs {
+            store,
+            runs: HashMap::new(),
+        });
+        Ok(())
+    }
+
+    pub(crate) fn has_acceptance_notices(&self) -> bool {
+        self.remote_allowed()
+            && self
+                .acceptance_notices
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some()
+    }
+
+    pub(crate) fn bind_handoff_run(
+        &self,
+        agent: &AgentId,
+        project: &str,
+        run: Option<crate::handoff_store::Id>,
+    ) {
+        let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        let mut handoffs = self.handoffs.lock().unwrap_or_else(|e| e.into_inner());
+        let mut notices = self
+            .acceptance_notices
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(run) = run {
+            let same = |previous: Option<&(String, [u8; 16])>| {
+                previous.is_some_and(|(p, r)| p == project && *r == run)
+            };
+            if handoffs
+                .as_ref()
+                .is_none_or(|inbox| same(inbox.runs.get(agent)))
+                && notices
+                    .as_ref()
+                    .is_none_or(|inbox| same(inbox.runs.get(agent)))
+            {
+                return;
+            }
+            let mut messages = Vec::new();
+            let matches = |id: &str, incoming_project: &str, incoming_run: &[u8]| {
+                id == agent.as_str()
+                    && agora_core::same_project(incoming_project, project)
+                    && incoming_run == run
+            };
+            if let Some(inbox) = handoffs.as_mut() {
+                inbox.runs.insert(agent.clone(), (project.into(), run));
+                messages.extend(
+                    inbox
+                        .store
+                        .records()
+                        .filter(|r| {
+                            let d = &r.delivery;
+                            matches(&d.agent_id, &d.project_id, &d.receiver_run_id)
+                        })
+                        .map(|r| (r.number, handoff_message(r))),
+                );
+            }
+            if let Some(inbox) = notices.as_mut() {
+                inbox.runs.insert(agent.clone(), (project.into(), run));
+                messages.extend(
+                    inbox
+                        .store
+                        .records()
+                        .filter(|r| {
+                            let d = &r.delivery;
+                            matches(&d.agent_id, &d.project_id, &d.receiver_run_id)
+                        })
+                        .map(|r| (r.number, acceptance_message(r))),
+                );
+            }
+            mesh.restore_handoff_inbox(agent, messages.into_iter());
+        } else {
+            if let Some(inbox) = handoffs.as_mut() {
+                inbox.runs.remove(agent);
+            }
+            if let Some(inbox) = notices.as_mut() {
+                inbox.runs.remove(agent);
+            }
+            mesh.restore_handoff_inbox(agent, std::iter::empty());
+        }
+    }
+
+    pub(crate) fn stored_acceptance_notice(
+        &self,
+        delivery: &AcceptanceNotice,
+    ) -> Result<Option<AcceptanceReceipt>, agora_protocol::Error> {
+        use agora_protocol::{Error, ErrorCode};
+        let Ok(id) = <crate::handoff_store::Id>::try_from(delivery.delivery_id.as_slice()) else {
+            return Ok(None);
+        };
+        let guard = self
+            .acceptance_notices
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let Some(inbox) = guard.as_ref() else {
+            return Ok(None);
+        };
+        if let Some(record) = inbox.store.get(&id) {
+            return Ok((record.delivery == *delivery).then(|| AcceptanceReceipt {
+                delivery_id: delivery.delivery_id.clone(),
+                receiver_run_id: delivery.receiver_run_id.clone(),
+            }));
+        }
+        inbox
+            .store
+            .present(&id)
+            .map_err(|_| Error::new(ErrorCode::MeshUnavailable))?;
+        Ok(None)
+    }
+
+    pub(crate) fn deliver_acceptance_notice(
+        &self,
+        delivery: AcceptanceNotice,
+        now: u64,
+    ) -> Result<AcceptanceReceipt, agora_protocol::Error> {
+        use crate::handoff_store::{Id, InsertError, Record};
+        use agora_protocol::{Error, ErrorCode};
+        let invalid =
+            |field: &str| Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field);
+        let unavailable = || Error::new(ErrorCode::MeshUnavailable);
+        let id =
+            Id::try_from(delivery.delivery_id.as_slice()).map_err(|_| invalid("delivery_id"))?;
+        let run = Id::try_from(delivery.receiver_run_id.as_slice())
+            .map_err(|_| invalid("receiver_run_id"))?;
+        let receipt = AcceptanceReceipt {
+            delivery_id: id.to_vec(),
+            receiver_run_id: run.to_vec(),
+        };
+        let agent = AgentId::new(&delivery.agent_id);
+        let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        let mut notices = self
+            .acceptance_notices
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let inbox = notices.as_mut().ok_or_else(unavailable)?;
+        if let Some(stored) = inbox.store.get(&id) {
+            return if stored.delivery == delivery {
+                Ok(receipt)
+            } else {
+                Err(invalid("delivery_id"))
+            };
+        }
+        if !self.remote_allowed() {
+            return Err(Error::new(ErrorCode::NodePolicyDenied)
+                .with("node_id", "")
+                .with("rule", "mesh.remote"));
+        }
+        if delivery.valid_until_ms <= now {
+            return Err(unavailable());
+        }
+        if delivery.valid_until_ms - now > crate::handoff_store::MAX_VALIDITY_MS
+            || delivery.accepted_at_ms == 0
+            || delivery
+                .valid_until_ms
+                .saturating_sub(delivery.accepted_at_ms)
+                != 24 * 60 * 60 * 1000
+        {
+            return Err(invalid("valid_until_ms"));
+        }
+        if delivery.report_revision == 0 {
+            return Err(invalid("report_revision"));
+        }
+        if !delivery
+            .task_id
+            .strip_prefix("t-")
+            .and_then(|id| id.parse::<u64>().ok())
+            .is_some_and(|id| id > 0)
+            || delivery.task_id.len() > 22
+        {
+            return Err(invalid("task_id"));
+        }
+        let same_run = |d: &AcceptanceNotice| {
+            inbox
+                .runs
+                .get(&AgentId::new(&d.agent_id))
+                .is_some_and(|(project, run)| {
+                    agora_core::same_project(project, &d.project_id)
+                        && d.receiver_run_id.as_slice() == *run
+                })
+        };
+        if !same_run(&delivery)
+            || !mesh
+                .agent_info(&agent)
+                .is_some_and(|info| agora_core::same_project(&info.project, &delivery.project_id))
+        {
+            return Err(Error::new(ErrorCode::MeshRecipientUnknown).with("to", agent.as_str()));
+        }
+        inbox.store.prune(now, |_| false);
+        mesh.retain_task_acceptances(&inbox.store.records().map(|record| record.number).collect());
+        let refused = |error| match error {
+            InsertError::Full { resource, limit } => Error::new(ErrorCode::NodeResourceLimit)
+                .with("resource", resource)
+                .with("limit", limit as i64),
+            InsertError::Storage(error) => {
+                crate::log_line!(
+                    "mesh: durable task acceptance notice could not be written: {error}"
+                );
+                unavailable()
+            }
+        };
+        inbox.store.present(&id).map_err(refused)?;
+        inbox.store.room_for(&delivery).map_err(refused)?;
+        let number = mesh
+            .next_handoff_number(&AgentId::new("hub/board"), now)
+            .map_err(|error| error.to_error(&mesh.limits()))?;
+        let record = Record {
+            number,
+            accepted_at_ms: now,
+            delivery,
+        };
+        let message = acceptance_message(&record);
+        inbox.store.insert(record).map_err(refused)?;
+        mesh.publish_task_acceptance(&agent, number, message);
+        Ok(receipt)
+    }
+
+    /// ADR-0109 decisions 3 and 4: the receipt of a delivery this node already stored, for an identical retry (the same delivery id
+    /// and the same content, as [`Self::deliver_handoff`] compares them). Read only: it stores, prunes and publishes nothing and takes
+    /// only the store's lock, so it is answered before the grant check without letting a hub that has no grant do more than learn
+    /// that its own earlier delivery was accepted.
+    pub(crate) fn stored_handoff_receipt(
+        &self,
+        delivery: &agora_protocol::v1::DeliverTaskHandoff,
+    ) -> Result<Option<agora_protocol::v1::TaskHandoffReceipt>, agora_protocol::Error> {
+        let Ok(id) = <crate::handoff_store::Id>::try_from(delivery.delivery_id.as_slice()) else {
+            return Ok(None);
+        };
+        let handoffs = self.handoffs.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(handoffs) = handoffs.as_ref() else {
+            return Ok(None);
+        };
+        if let Some(stored) = handoffs.store.get(&id) {
+            return Ok((stored.delivery == *delivery).then(|| {
+                agora_protocol::v1::TaskHandoffReceipt {
+                    delivery_id: delivery.delivery_id.clone(),
+                    receiver_run_id: delivery.receiver_run_id.clone(),
+                }
+            }));
+        }
+        // An existing file that could not be loaded may represent an accepted delivery.
+        // Keep its outcome pending even if the grant used on the first attempt has ended.
+        handoffs
+            .store
+            .present(&id)
+            .map_err(|_| agora_protocol::Error::new(agora_protocol::ErrorCode::MeshUnavailable))?;
+        Ok(None)
+    }
+
+    /// Answers only after the addressed run owns the entry on disk and in its inbox.
+    pub(crate) fn deliver_handoff(
+        &self,
+        delivery: agora_protocol::v1::DeliverTaskHandoff,
+        now: u64,
+    ) -> Result<agora_protocol::v1::TaskHandoffReceipt, agora_protocol::Error> {
+        use crate::handoff_store::{Id, Record};
+        use agora_protocol::{v1::TaskHandoffReceipt, Error, ErrorCode};
+
+        let invalid =
+            |field: &str| Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field);
+        let unavailable = || Error::new(ErrorCode::MeshUnavailable);
+        let id: Id = delivery
+            .delivery_id
+            .as_slice()
+            .try_into()
+            .map_err(|_| invalid("delivery_id"))?;
+        let run: Id = delivery
+            .receiver_run_id
+            .as_slice()
+            .try_into()
+            .map_err(|_| invalid("receiver_run_id"))?;
+        let receipt = TaskHandoffReceipt {
+            delivery_id: id.to_vec(),
+            receiver_run_id: run.to_vec(),
+        };
+        let agent = AgentId::new(&delivery.agent_id);
+        let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        let mut handoffs = self.handoffs.lock().unwrap_or_else(|e| e.into_inner());
+        let handoffs = handoffs.as_mut().ok_or_else(unavailable)?;
+        if let Some(stored) = handoffs.store.get(&id) {
+            return if stored.delivery == delivery {
+                Ok(receipt)
+            } else {
+                Err(invalid("delivery_id"))
+            };
+        }
+        if !self.remote_allowed.load(Ordering::Acquire) {
+            return Err(Error::new(ErrorCode::NodePolicyDenied)
+                .with("node_id", "")
+                .with("rule", "mesh.remote"));
+        }
+        // Past its deadline the hub no longer retries it, and its outcome stays unresolved.
+        if delivery.valid_until_ms <= now {
+            return Err(unavailable());
+        }
+        if delivery.valid_until_ms - now > crate::handoff_store::MAX_VALIDITY_MS {
+            return Err(invalid("valid_until_ms"));
+        }
+        let id_ok = |s: &str| !s.is_empty() && s.len() <= MAX_HANDOFF_ID_BYTES;
+        if !id_ok(&delivery.sender_node) || delivery.sender_node.contains('/') {
+            return Err(invalid("sender_node"));
+        }
+        if !id_ok(&delivery.sender_agent_id) || delivery.sender_agent_id.contains('/') {
+            return Err(invalid("sender_agent_id"));
+        }
+        if !id_ok(&delivery.task_id) {
+            return Err(invalid("task_id"));
+        }
+        let limits = mesh.limits();
+        limits
+            .check_content(&delivery.summary, &delivery.refs)
+            .map_err(|e| e.to_error(&limits))?;
+        let recipient_unknown =
+            || Error::new(ErrorCode::MeshRecipientUnknown).with("to", agent.as_str());
+        if !handoffs
+            .runs
+            .get(&agent)
+            .is_some_and(|(p, r)| agora_core::same_project(p, &delivery.project_id) && *r == run)
+            || !mesh
+                .agent_info(&agent)
+                .is_some_and(|info| agora_core::same_project(&info.project, &delivery.project_id))
+        {
+            return Err(recipient_unknown());
+        }
+        let runs = &handoffs.runs;
+        handoffs.store.prune(now, |d| {
+            runs.get(&AgentId::new(&d.agent_id)).is_some_and(|(p, r)| {
+                agora_core::same_project(p, &d.project_id) && d.receiver_run_id.as_slice() == *r
+            })
+        });
+        let refused = |e| match e {
+            crate::handoff_store::InsertError::Full { resource, limit } => {
+                Error::new(ErrorCode::NodeResourceLimit)
+                    .with("resource", resource)
+                    .with("limit", limit as i64)
+            }
+            crate::handoff_store::InsertError::Storage(error) => {
+                crate::log_line!("mesh: durable handoff could not be written: {error}");
+                unavailable()
+            }
+        };
+        // A full store, or a record of this delivery on disk that was not loaded, refuses before a number or a rate slot is used up.
+        handoffs.store.present(&id).map_err(refused)?;
+        handoffs.store.room_for(&delivery).map_err(refused)?;
+        let sender = AgentId::new(format!(
+            "{}/{}",
+            delivery.sender_node, delivery.sender_agent_id
+        ));
+        let number = mesh
+            .next_handoff_number(&sender, now)
+            .map_err(|e| e.to_error(&limits))?;
+        let record = Record {
+            number,
+            accepted_at_ms: now,
+            delivery,
+        };
+        let message = handoff_message(&record);
+        handoffs.store.insert(record).map_err(refused)?;
+        mesh.publish_handoff(&agent, number, message);
+        Ok(receipt)
+    }
+
+    /// A message from an agent on another node, as the hub vouched for it (ADR-0031), saying nothing about itself (an older node).
+    pub fn deliver_remote(
+        &self,
+        origin: &str,
+        from_agent: &str,
+        to: &AgentId,
+        body: &str,
+        refs: &[String],
+    ) -> Result<(), agora_protocol::Error> {
+        self.deliver_remote_linked(origin, from_agent, to, body, refs, &Default::default(), "")
+    }
+
+    /// [`Self::deliver_remote`] with what the post says about itself and the message it answers (ADR-0074; `here` is this node's id).
+    #[allow(clippy::too_many_arguments)]
+    pub fn deliver_remote_linked(
+        &self,
+        origin: &str,
+        from_agent: &str,
+        to: &AgentId,
+        body: &str,
+        refs: &[String],
+        link: &agora_mesh::broker::PostLink<'_>,
+        here: &str,
+    ) -> Result<(), agora_protocol::Error> {
+        if !self.remote_allowed.load(Ordering::Acquire) {
+            return Err(
+                agora_protocol::Error::new(agora_protocol::ErrorCode::NodePolicyDenied)
+                    .with("node_id", "")
+                    .with("rule", "mesh.remote"),
+            );
+        }
+        let mut m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        let limits = m.limits();
+        m.deliver_remote_linked(origin, from_agent, to, body, refs, link, here, now_ms())
+            .map(|_| ())
+            .map_err(|e| e.to_error(&limits))
+    }
+
+    /// ADR-0039 amendment B: the hub says `project` became shared. Hands over this node's unfinished work for it (it is no longer
+    /// kept here) and from now on asks the hub for the project's board calls instead of trusting an older "not shared".
+    pub fn board_join(
+        &self,
+        project: &str,
+    ) -> Result<agora_protocol::v1::BoardJoinResult, agora_protocol::Error> {
+        use agora_protocol::v1::{BoardJoinLease, BoardJoinResult, BoardJoinTask};
+        // `mesh.remote = false`: this node's mesh does not reach other nodes, so its work does not go to a shared board either.
+        if !self.remote_allowed.load(Ordering::Acquire) {
+            return Err(
+                agora_protocol::Error::new(agora_protocol::ErrorCode::NodePolicyDenied)
+                    .with("node_id", "")
+                    .with("rule", "mesh.remote"),
+            );
+        }
+        // Shared first: a board call from now on goes to the hub, so nothing new is made locally after the work is taken.
+        self.shares.set(project, true);
+        let now = now_ms();
+        let (tasks, leases, any_agent) = {
+            let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            let (tasks, leases) = mesh.take_unfinished(project, now);
+            // The board records a creator for every task; the original one is not kept, so any agent of the project stands in.
+            let any_agent = mesh
+                .agents_list(Some(project))
+                .first()
+                .map(|a| a.id.as_str().to_string())
+                .unwrap_or_default();
+            (tasks, leases, any_agent)
+        };
+        // ADR-0039: the leases handed over are the board's now, for the same agents: renewed from here on (at once, to learn the
+        // board's id; the agent keeps its local one).
+        {
+            let moved: Vec<(String, AgentId)> = leases
+                .iter()
+                .map(|(p, h, _)| (p.clone(), h.clone()))
+                .collect();
+            self.renewals
+                .lock()
+                .moved_to_board(project, &moved, mono_ms());
+            self.renewals.changed();
+        }
+        Ok(BoardJoinResult {
+            leases: leases
+                .into_iter()
+                .map(|(path, holder, expires_at_ms)| BoardJoinLease {
+                    agent_id: holder.as_str().to_string(),
+                    path,
+                    expires_at_ms,
+                })
+                .collect(),
+            tasks: tasks
+                .into_iter()
+                .map(|t| {
+                    let owner = t.owner.map(|o| o.as_str().to_string()).unwrap_or_default();
+                    BoardJoinTask {
+                        task_id: t.id.as_str().to_string(),
+                        title: t.title,
+                        detail: t.detail,
+                        creator_agent_id: if owner.is_empty() {
+                            any_agent.clone()
+                        } else {
+                            owner.clone()
+                        },
+                        owner_agent_id: owner,
+                    }
+                })
+                .collect(),
+        })
+    }
+
+    /// Reserves this node's broker ids in `<data_dir>/sessions/mesh-ids` (see [`reserve_ids`]); called before any agent joins. When
+    /// that fails, agents keep running and their mesh answers, but no id is handed out (sends, tasks, leases and handoffs are
+    /// refused with `mesh.unavailable`) until the ticker's next try, every half second, succeeds. Returns whether ids were reserved.
+    pub fn reserve_ids(&self, data_dir: &Path) -> bool {
+        let file = data_dir.join(crate::ledger::LEDGER_DIR).join(MESH_IDS_FILE);
+        *self.ids_file.lock().unwrap_or_else(|e| e.into_inner()) = Some(file.clone());
+        reserve_ids(&self.mesh, &file)
+    }
+
+    pub fn mesh(&self) -> Arc<Mutex<Mesh>> {
+        Arc::clone(&self.mesh)
+    }
+
+    /// ADR-0095: the dispatches that have not reached their agent yet.
+    pub fn dispatches(&self) -> &crate::task_dispatch::Dispatches {
+        &self.dispatches
+    }
+
+    /// ADR-0095: gives back the task of a dispatch whose prompt never reached its agent, when it is on the node's own broker (the shared
+    /// board has no release: there it stays the agent's).
+    pub fn give_back(&self, given: &crate::task_dispatch::Given) {
+        if !given.shared {
+            self.dispatch_release(&given.agent, &given.task_id);
+        }
+    }
+
+    /// One board tool call as `agent`, routed as the agent's own call would be (`board_reply`): the hub's board for a project it says
+    /// is shared, the node's broker otherwise. Waits for the hub at most [`BOARD_WAIT`]; never called on the supervision thread.
+    pub(super) fn board_call(
+        &self,
+        agent: &AgentId,
+        project: &str,
+        tool: &str,
+        args: &Value,
+    ) -> BoardRoute {
+        let args = args.to_string();
+        self.board_route(project, |link, done| {
+            link.board(agent.as_str(), project, tool, &args, done)
+        })
+    }
+
+    /// [`Self::board_call`] with the call the link makes given by `ask` (the plain `board`, or a dispatch's claim with its reference).
+    pub(super) fn board_route(
+        &self,
+        project: &str,
+        ask: impl FnOnce(&Arc<dyn RemoteLink>, Box<dyn FnOnce(Result<BoardReply, String>) + Send>),
+    ) -> BoardRoute {
+        let known = self.shares.get(project);
+        let Some(link) = self
+            .remote
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        else {
+            return if matches!(known, Some((true, _))) {
+                BoardRoute::Unavailable
+            } else {
+                BoardRoute::Local
+            };
+        };
+        if matches!(known, Some((false, at)) if at.elapsed() < LOCAL_FOR) {
+            return BoardRoute::Local;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let asked = Instant::now();
+        ask(
+            &link,
+            Box::new(move |r| {
+                let _ = tx.send(r);
+            }),
+        );
+        match rx.recv_timeout(BOARD_WAIT) {
+            Ok(Ok(r)) if r.shared => {
+                self.shares.set(project, true);
+                serde_json::from_str(&r.result_json)
+                    .map_or(BoardRoute::Unavailable, BoardRoute::Shared)
+            }
+            Ok(Ok(_)) => {
+                self.shares.set_not_shared_since(project, asked);
+                BoardRoute::Local
+            }
+            _ if matches!(known, Some((true, _))) => BoardRoute::Unavailable,
+            _ => BoardRoute::Local,
+        }
+    }
+
+    /// ADR-0095 decision 3 (a) and (b): claim open task `task_id` of `project` for `agent` and build the one prompt that gives it the
+    /// task. `agent` must be registered here in `project` (`mesh.recipient_unknown`). On the node's own broker this is
+    /// `Mesh::dispatch`; on a shared project the agent's own board calls do it (`task_list` for the task's text, then `task_claim`),
+    /// with the board's refusals passed on, and the prompt is still built here, never by the hub. Nothing moves on a refusal.
+    /// `dispatch`: the hub's reference of this dispatch and the agent's run (ADR-0130 Amendment B), carried into the shared board's claim
+    /// only, never into the prompt or an event.
+    pub fn dispatch_claim(
+        &self,
+        project: &str,
+        agent: &AgentId,
+        task_id: &str,
+        dispatch: Option<(&[u8], [u8; 16])>,
+    ) -> Result<DispatchClaim, agora_protocol::Error> {
+        let limits = {
+            let m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            if m.agent_info(agent).is_none_or(|a| a.project != project) {
+                return Err(agora_mesh::broker::MeshError::RecipientUnknown(
+                    agent.as_str().to_string(),
+                )
+                .to_error(&m.limits()));
+            }
+            m.limits()
+        };
+        let local = || {
+            self.mesh
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .dispatch(project, agent, task_id)
+                .map(|prompt| DispatchClaim {
+                    prompt,
+                    shared: false,
+                })
+                .map_err(|e| e.to_error(&limits))
+        };
+        // A result from the board: its text, or the board's own refusal.
+        let answer = |v: &Value| -> Result<String, agora_protocol::Error> {
+            let (text, is_error) = tool_text(v).ok_or_else(|| board_unavailable(project))?;
+            if is_error {
+                return Err(tool_error(text).unwrap_or_else(|| board_unavailable(project)));
+            }
+            Ok(text.to_string())
+        };
+        // Only the one task (an older hub ignores `task_id` and answers the whole board; the task is found in it the same way).
+        let list =
+            match self.board_call(agent, project, "task_list", &json!({ "task_id": task_id })) {
+                BoardRoute::Local => return local(),
+                BoardRoute::Unavailable => return Err(board_unavailable(project)),
+                BoardRoute::Shared(v) => answer(&v)?,
+            };
+        let tasks: Value = serde_json::from_str(&list).map_err(|_| board_unavailable(project))?;
+        let task = tasks
+            .as_array()
+            .and_then(|ts| {
+                ts.iter()
+                    .find(|t| t.get("task_id").and_then(Value::as_str) == Some(task_id))
+            })
+            .ok_or_else(|| {
+                agora_mesh::broker::MeshError::TaskUnknown(task_id.to_string()).to_error(&limits)
+            })?;
+        if task.get("status").and_then(Value::as_str) != Some("open") {
+            return Err(
+                agora_mesh::broker::MeshError::TaskNotOpen(task_id.to_string()).to_error(&limits),
+            );
+        }
+        let text = |k: &str| {
+            task.get(k)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        };
+        let (title, detail) = (text("title"), text("detail"));
+        let claim_args = json!({ "task_id": task_id }).to_string();
+        let claimed = match dispatch {
+            Some((reference, run)) => self.board_route(project, |link, done| {
+                link.claim_dispatched(agent.as_str(), project, &claim_args, run, reference, done)
+            }),
+            None => self.board_route(project, |link, done| {
+                link.board(agent.as_str(), project, "task_claim", &claim_args, done)
+            }),
+        };
+        match claimed {
+            BoardRoute::Shared(v) => {
+                answer(&v)?;
+            }
+            // The hub said the project is no longer shared between the two calls: the node's broker holds it now.
+            BoardRoute::Local => return local(),
+            BoardRoute::Unavailable => return Err(board_unavailable(project)),
+        }
+        Ok(DispatchClaim {
+            prompt: agora_mesh::dispatch::build_prompt(
+                project,
+                task_id,
+                &title,
+                &detail,
+                limits.max_body_bytes,
+            ),
+            shared: true,
+        })
+    }
+
+    /// ADR-0095: give back a task claimed on the node's own broker whose prompt was not sent (open again if `agent` still holds it).
+    pub fn dispatch_release(&self, agent: &AgentId, task_id: &str) -> bool {
+        self.mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .task_release(agent, task_id)
+    }
+
+    pub fn socket_path(&self, agent: &AgentId) -> PathBuf {
+        self.dir.join(format!("{}.sock", agent.as_str()))
+    }
+
+    /// Adds the agent to the mesh and starts serving its endpoint. Returns the socket path to put in its MCP
+    /// configuration.
+    pub fn register(&self, info: AgentInfo) -> io::Result<PathBuf> {
+        self.register_confined(info, None)
+    }
+
+    /// Like [`Self::register`] for an agent that will run confined with `identity` (ADR-0050 Amendment B on Windows): its endpoint
+    /// admits exactly that identity among confined processes, so one agent cannot speak on another's connection.
+    pub fn register_confined(
+        &self,
+        info: AgentInfo,
+        identity: Option<&str>,
+    ) -> io::Result<PathBuf> {
+        let id = info.id.clone();
+        let path = self.socket_path(&id);
+        let until = Instant::now() + RELISTEN_WAIT;
+        // #1093: an endpoint of the agent that is still closing is waited for (within the same bound): its socket file and broker
+        // entry go at the end of the closing, and must not take this registration's with them.
+        let serving = {
+            let mut leaving = self.leaving.lock().unwrap_or_else(|e| e.into_inner());
+            while leaving.contains_key(&id) {
+                let rest = until.saturating_duration_since(Instant::now());
+                if rest.is_zero() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::AddrInUse,
+                        "the agent's previous endpoint is still closing",
+                    ));
+                }
+                leaving = self
+                    .left
+                    .wait_timeout(leaving, rest)
+                    .unwrap_or_else(|e| e.into_inner())
+                    .0;
+            }
+            // An endpoint this server still serves for the agent is in use for good; any other holder only for a moment.
+            self.agents
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains_key(&id)
+        };
+        let listener = loop {
+            match local_listen_agent(&path, identity) {
+                Err(e)
+                    if e.kind() == io::ErrorKind::AddrInUse
+                        && !serving
+                        && Instant::now() < until =>
+                {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                other => break other?,
+            }
+        };
+        listener.set_nonblocking(true)?;
+        let project = info.project.clone();
+        self.mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .join(info, now_ms());
+        // ADR-0039: an agent taken up again after a node restart gets back the shared-board leases the last run renewed for it.
+        self.renewals.lock().adopt(&id, &project);
+        self.renewals.changed();
+        let stop = Arc::new(AtomicBool::new(false));
+        let typed = Arc::new(AtomicU64::new(0));
+        let thread = {
+            let typed = Arc::clone(&typed);
+            let subtasks_agreed = Arc::clone(&self.subtasks_agreed);
+            let take_next = Arc::clone(&self.take_next);
+            let launch_slot = Arc::clone(&self.shared_launch);
+            let report_slot = Arc::clone(&self.state_reports);
+            let suggest_slot = Arc::clone(&self.preview_suggest);
+            let (mesh, stop, agent, remote, allowed, shares, helpers, fleet, renewals) = (
+                Arc::clone(&self.mesh),
+                Arc::clone(&stop),
+                id.clone(),
+                Arc::clone(&self.remote),
+                Arc::clone(&self.remote_allowed),
+                Arc::clone(&self.shares),
+                Arc::clone(&self.helpers),
+                Arc::clone(&self.fleet),
+                Arc::clone(&self.renewals),
+            );
+            std::thread::Builder::new()
+                .name("agora-mesh-agent".into())
+                .spawn(move || {
+                    // Each connection with a handle to close it (F1041): a client that stops reading parks its thread in a write,
+                    // where the stop flag is never looked at; closing the stream ends that write, so leaving never waits on a client.
+                    let mut conns: Vec<(JoinHandle<()>, LocalStream)> = Vec::new();
+                    while !stop.load(Ordering::Acquire) {
+                        // Finished connections first, on every pass (a refused one too): their closers are descriptors, and
+                        // giving them back before the next accept and clone is what lets those succeed when descriptors are short.
+                        conns.retain(|(h, _)| !h.is_finished());
+                        match listener.accept() {
+                            Ok(stream) => {
+                                // No worker without a way to close it: when the handle cannot be had (no descriptors left), the
+                                // connection is refused (closed at once) rather than served by a thread leaving could wait on.
+                                let Ok(closer) = stream.try_clone() else {
+                                    let _ = stream.shutdown();
+                                    std::thread::sleep(POLL);
+                                    continue;
+                                };
+                                let typed = Arc::clone(&typed);
+                                let subtasks_agreed = Arc::clone(&subtasks_agreed);
+                                let take_next = Arc::clone(&take_next);
+                                let (mesh, stop, agent, remote, allowed, shares, fleet, renewals) = (
+                                    Arc::clone(&mesh),
+                                    Arc::clone(&stop),
+                                    agent.clone(),
+                                    Arc::clone(&remote),
+                                    Arc::clone(&allowed),
+                                    Arc::clone(&shares),
+                                    Arc::clone(&fleet),
+                                    Arc::clone(&renewals),
+                                );
+                                let helpers =
+                                    helpers.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                                let launch = launch_slot
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .clone();
+                                let preview = suggest_slot
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .clone();
+                                let reports = report_slot
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .clone();
+                                if let Ok(h) = std::thread::Builder::new()
+                                    .name("agora-mesh-conn".into())
+                                    .spawn(move || {
+                                        serve(
+                                            stream,
+                                            &agent,
+                                            &mesh,
+                                            &Links {
+                                                remote: &remote,
+                                                allowed: &allowed,
+                                                shares: &shares,
+                                                renewals: &renewals,
+                                                fleet: &fleet,
+                                                subtasks_agreed: &subtasks_agreed,
+                                                take_next: &take_next,
+                                                helpers,
+                                                launch,
+                                                reports,
+                                                preview,
+                                                typed: &typed,
+                                            },
+                                            &stop,
+                                        )
+                                    })
+                                {
+                                    conns.push((h, closer));
+                                }
+                            }
+                            Err(_) => std::thread::sleep(POLL),
+                        }
+                    }
+                    for (h, closer) in conns {
+                        let _ = closer.shutdown();
+                        let _ = h.join();
+                    }
+                })?
+        };
+        self.agents
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(
+                id,
+                AgentServer {
+                    stop,
+                    thread: Some(thread),
+                    path: path.clone(),
+                    typed,
+                },
+            );
+        Ok(path)
+    }
+
+    /// A person typed into the agent's terminal or prompted it (a window's or the terminal client's `TerminalInput` or `AgentPrompt`,
+    /// never a mesh-typed prompt): every `inbox_wait` its connections have open ends at once, with what its inbox holds (`[]` when
+    /// nothing), so the agent's turn ends and it reads what the person wrote (the maintainer's decision, 2026-11-27).
+    pub fn person_input(&self, agent: &AgentId) {
+        if let Some(a) = self
+            .agents
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(agent)
+        {
+            a.typed.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    /// The agent ended: it leaves the mesh (its tasks, leases and asks are given back) and its endpoint closes.
+    pub fn unregister(&self, agent: &AgentId) {
+        self.unregister_because(agent, "left");
+    }
+
+    /// [`Self::unregister`] saying why, for the `presence` notice the other agents of its project get: a fixed word (`finished`,
+    /// `stopped`, `crashed`, `left`).
+    pub fn unregister_because(&self, agent: &AgentId, reason: &'static str) {
+        // ADR-0039: closing the endpoint can take a while (its connections are joined); nothing of the agent is renewed meanwhile.
+        self.renewals.lock().agent_leaving(agent);
+        // #1093: marked as closing in the same step that takes it out of `agents`, so a registration that no longer finds it waits
+        // for the end of this closing.
+        let server = {
+            let mut leaving = self.leaving.lock().unwrap_or_else(|e| e.into_inner());
+            *leaving.entry(agent.clone()).or_insert(0) += 1;
+            self.agents
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(agent)
+        };
+        if let Some(mut s) = server {
+            s.stop.store(true, Ordering::Release);
+            if let Some(t) = s.thread.take() {
+                let _ = t.join();
+            }
+            #[cfg(test)]
+            {
+                let pause = self
+                    .pause_leaving
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take();
+                if let Some((reached, go)) = pause {
+                    let _ = reached.send(());
+                    let _ = go.recv();
+                }
+            }
+            let _ = std::fs::remove_file(&s.path);
+        }
+        {
+            let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            mesh.leave(agent, reason, now_ms());
+            if let Some(handoffs) = self
+                .handoffs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_mut()
+            {
+                handoffs.runs.remove(agent);
+            }
+            if let Some(notices) = self
+                .acceptance_notices
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_mut()
+            {
+                notices.runs.remove(agent);
+            }
+        }
+        // ADR-0039: an agent that ended no longer has its shared-board leases renewed; the hub gives them back when it sees the
+        // agent end, and at the latest they end at their TTL.
+        self.renewals.lock().agent_left(agent);
+        self.renewals.changed();
+        let mut leaving = self.leaving.lock().unwrap_or_else(|e| e.into_inner());
+        match leaving.get_mut(agent) {
+            Some(n) if *n > 1 => *n -= 1,
+            _ => {
+                leaving.remove(agent);
+            }
+        }
+        drop(leaving);
+        self.left.notify_all();
+    }
+
+    pub fn set_state(&self, agent: &AgentId, state: &str) {
+        self.mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set_state(agent, state);
+    }
+
+    /// The agent's state in UI words and who started it (ADR-0057), as the supervisor sees them now.
+    pub fn observe(&self, agent: &AgentId, state: &str, parent: Option<&AgentId>) {
+        let mut m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        m.set_state(agent, state);
+        m.set_parent(agent, parent);
+    }
+
+    /// The kind of a chat agent's latest item in fixed words (`agora_mesh::awareness`), never the item's text.
+    pub fn set_activity(&self, agent: &AgentId, latest: &'static str) {
+        self.mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set_activity(agent, Some(latest));
+    }
+
+    /// How many files are changed in `worktree`, from the node's git status.
+    pub fn set_files_changed(&self, worktree: &Path, n: u32) {
+        self.mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set_files_changed(&worktree.to_string_lossy(), n);
+    }
+
+    /// Audit events produced by mesh activity since the last call.
+    pub fn take_events(&self) -> Vec<Body> {
+        self.mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take_events()
+    }
+
+    pub fn is_registered(&self, agent: &AgentId) -> bool {
+        self.agents
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(agent)
+    }
+}
+
+impl Drop for MeshServer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(t) = self.ticker.take() {
+            let _ = t.join();
+        }
+        // ADR-0039: the renewal table is kept as it is now, before the agents leave below: an agent the holder keeps running is
+        // taken up by the next run with its leases (the agents that really ended are told to the hub, which gives theirs back).
+        self.renewals.wake.notify_all();
+        let writer = self
+            .renewal_writer
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(w) = writer {
+            let _ = w.join();
+        }
+        let ids: Vec<AgentId> = self
+            .agents
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
+            .cloned()
+            .collect();
+        for id in ids {
+            self.unregister(&id);
+        }
+    }
+}

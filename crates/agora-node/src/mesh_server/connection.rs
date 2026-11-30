@@ -1,0 +1,939 @@
+//! One agent's connection: reading its calls, asks, inbox waits, helper starts, and routing each line.
+
+use super::*;
+
+pub(super) fn send(w: &mut LocalStream, msg: &Message) -> io::Result<()> {
+    let mut line = to_line(msg);
+    line.push('\n');
+    w.write_all(line.as_bytes())?;
+    w.flush()
+}
+
+/// Ask IDs owned by one transport, independent of its temporary polling queue. An early return while draining that queue
+/// still cancels everything this connection can no longer consume, without affecting the agent's other connections.
+pub(super) struct ConnectionAsks<'a> {
+    pub(super) mesh: &'a Mutex<Mesh>,
+    pub(super) agent: &'a AgentId,
+    pub(super) ids: HashSet<String>,
+}
+
+impl Drop for ConnectionAsks<'_> {
+    fn drop(&mut self) {
+        if !self.ids.is_empty() {
+            let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            for id in &self.ids {
+                mesh.cancel_ask(self.agent, id);
+            }
+        }
+    }
+}
+
+pub(super) type WaitingAsk = (Value, String, u64);
+
+/// An `inbox_wait` call waiting for a message after `since` until `deadline_ms`.
+pub(super) struct InboxWait {
+    pub(super) request_id: Value,
+    pub(super) since: Option<String>,
+    pub(super) limit: usize,
+    pub(super) deadline_ms: u64,
+    /// [`AgentServer::typed`] when the call began: once it moves, a person wrote to the agent and the wait ends.
+    pub(super) typed: u64,
+}
+
+/// Answers `inbox_wait` calls that have a message now, or whose time ran out (with an empty list).
+pub(super) fn poll_inbox(
+    waits: &mut Vec<InboxWait>,
+    mesh: &Mutex<Mesh>,
+    conn: &McpConnection,
+    typed: u64,
+    mut reply: impl FnMut(&Message) -> io::Result<()>,
+) -> io::Result<()> {
+    if waits.is_empty() {
+        return Ok(());
+    }
+    let now = now_ms();
+    let mut answers = Vec::new();
+    {
+        let m = mesh.lock().unwrap_or_else(|e| e.into_inner());
+        waits.retain(|w| {
+            match conn.finish_inbox_wait(
+                &m,
+                &w.request_id,
+                w.since.as_deref(),
+                w.limit,
+                if typed != w.typed {
+                    agora_mesh::mcp::WaitEnd::PersonWrote
+                } else if now >= w.deadline_ms {
+                    agora_mesh::mcp::WaitEnd::TimedOut
+                } else {
+                    agora_mesh::mcp::WaitEnd::Open
+                },
+            ) {
+                Some(msg) => {
+                    answers.push(msg);
+                    false
+                }
+                None => true,
+            }
+        });
+    }
+    for msg in &answers {
+        reply(msg)?;
+    }
+    Ok(())
+}
+
+pub(super) fn poll_asks(
+    waiting: &mut Vec<WaitingAsk>,
+    owned: &mut ConnectionAsks<'_>,
+    conn: &McpConnection,
+    mut reply: impl FnMut(&Message) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut still = Vec::new();
+    for (rid, ask_id, deadline) in waiting.drain(..) {
+        let (status, limits) = {
+            let mut m = owned.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            (m.ask_status(&ask_id, now_ms()), m.limits())
+        };
+        if status == AskStatus::Pending {
+            still.push((rid, ask_id, deadline));
+        } else {
+            owned.ids.remove(&ask_id); // ask_status already consumed or expired it
+            reply(&conn.finish_ask(&rid, &status, &limits))?;
+        }
+    }
+    *waiting = still;
+    Ok(())
+}
+
+/// What a connection reaches besides its broker.
+pub(super) struct Links<'a> {
+    pub(super) remote: &'a RemoteSlot,
+    pub(super) allowed: &'a AtomicBool,
+    pub(super) shares: &'a Shares,
+    pub(super) renewals: &'a LeaseRenewals,
+    pub(super) fleet: &'a Fleet,
+    pub(super) subtasks_agreed: &'a AtomicBool,
+    /// ADR-0131.
+    pub(super) take_next: &'a TakeNext,
+    pub(super) helpers: Option<Arc<dyn Helpers>>,
+    /// ADR-0122 Amendment A: the shared servers' launcher.
+    pub(super) launch: Option<Arc<dyn SharedLaunch>>,
+    /// ADR-0118: the agents' own state reports.
+    pub(super) reports: Option<Arc<dyn StateReports>>,
+    /// ADR-0088: the agents' preview suggestions.
+    pub(super) preview: Option<Arc<dyn PreviewSuggest>>,
+    /// [`AgentServer::typed`].
+    pub(super) typed: &'a AtomicU64,
+}
+
+impl Links<'_> {
+    pub(super) fn subtasks_offered(&self) -> bool {
+        self.allowed.load(Ordering::Acquire) && self.subtasks_agreed.load(Ordering::Acquire)
+    }
+}
+
+/// The longest `agent_wait`, and the one used when none is given.
+pub(super) const WAIT_MAX_MS: u64 = 3_600_000;
+pub(super) const WAIT_DEFAULT_MS: u64 = 600_000;
+/// `agent_wait` calls one connection may have open at once.
+pub(super) const MAX_WAITS: usize = 8;
+
+/// A spawn tool call that waits: a start until the user decides, or a wait until the helper's state.
+pub(super) enum SpawnWait {
+    Start {
+        request_id: Value,
+        ticket: u64,
+    },
+    State {
+        request_id: Value,
+        helper: String,
+        wanted: String,
+        deadline_ms: u64,
+    },
+    /// ADR-0119: `agent_output` of a helper on another machine, until that machine answers ([`Helpers::output_begin`]).
+    Output {
+        request_id: Value,
+        ticket: u64,
+    },
+}
+
+/// Tickets of starts this connection is waiting for; dropped with it, so a request nobody will read is withdrawn.
+pub(super) struct ConnectionStarts {
+    pub(super) helpers: Option<Arc<dyn Helpers>>,
+    pub(super) tickets: HashSet<u64>,
+    /// Tickets of `agent_output` calls waiting for another machine; abandoned with the connection.
+    pub(super) outputs: HashSet<u64>,
+}
+
+impl Drop for ConnectionStarts {
+    fn drop(&mut self) {
+        if let Some(h) = &self.helpers {
+            for t in &self.tickets {
+                h.abandon(*t);
+            }
+            for t in &self.outputs {
+                h.output_abandon(*t);
+            }
+        }
+    }
+}
+
+pub(super) fn tool_reply(id: &Value, result: Value) -> Message {
+    Message::Response {
+        id: id.clone(),
+        result,
+    }
+}
+
+pub(super) fn reached(state: &str, wanted: &str) -> bool {
+    // A wait ends at the state asked for, or when the helper exited (it will reach nothing else).
+    state == wanted || state == "exited"
+}
+
+/// ADR-0057: a call to one of the spawn tools. `None` when the line is not one (or no helpers are offered), so the broker handles it.
+pub(super) fn spawn_call(
+    conn: &McpConnection,
+    line: &str,
+    helpers: &Arc<dyn Helpers>,
+    waits: &mut Vec<SpawnWait>,
+    starts: &mut ConnectionStarts,
+) -> Option<Option<Message>> {
+    if !conn.initialized() {
+        return None;
+    }
+    let Ok(Message::Request { id, method, params }) = agora_protocol::jsonrpc::parse_line(line)
+    else {
+        return None;
+    };
+    let name = params.get("name").and_then(Value::as_str)?;
+    if method != "tools/call" || !agora_mesh::mcp::SPAWN_TOOLS.contains(&name) {
+        return None;
+    }
+    let args = params.get("arguments").cloned().unwrap_or(json!({}));
+    let bad = || {
+        Some(Some(Message::ErrorResponse {
+            id: id.clone(),
+            code: agora_mesh::mcp::invalid_params_error(),
+            data: None,
+        }))
+    };
+    if !args.is_object() {
+        return bad();
+    }
+    let s = |k: &str| args.get(k).and_then(Value::as_str);
+    let opt = |k: &str| -> Result<Option<String>, ()> {
+        match args.get(k) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(v)) => Ok(Some(v.clone())),
+            Some(_) => Err(()),
+        }
+    };
+    let me = conn.agent();
+    let err = |e: agora_protocol::Error| {
+        Some(Some(tool_reply(
+            &id,
+            agora_mesh::mcp::protocol_error_result(&e),
+        )))
+    };
+    match name {
+        "agent_start" => {
+            let (Some(kind), Ok(prompt), Ok(folder), Ok(node)) =
+                (s("kind"), opt("prompt"), opt("folder"), opt("node"))
+            else {
+                return bad();
+            };
+            let worktree = match args.get("worktree") {
+                None | Some(Value::Null) => false,
+                Some(Value::Bool(b)) => *b,
+                Some(_) => return bad(),
+            };
+            // ADR-0066: `settings` is an object of setting id to value (strings only); anything else is a malformed call. Whether
+            // the kind declares them, and the values, are the node's to judge against its manifest.
+            let settings = match args.get("settings") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(Value::Object(m)) => {
+                    let mut out = Vec::with_capacity(m.len());
+                    for (id, v) in m {
+                        let Some(v) = v.as_str() else {
+                            return bad();
+                        };
+                        out.push((id.clone(), v.to_string()));
+                    }
+                    out
+                }
+                Some(_) => return bad(),
+            };
+            // ADR-0059 decision 5: `options` is a list of option ids (strings only); anything else is a malformed call.
+            let options = match args.get("options") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(Value::Array(list)) => {
+                    let mut out = Vec::with_capacity(list.len());
+                    for v in list {
+                        let Some(v) = v.as_str() else {
+                            return bad();
+                        };
+                        out.push(v.to_string());
+                    }
+                    out
+                }
+                Some(_) => return bad(),
+            };
+            let a = StartArgs {
+                kind: kind.to_string(),
+                prompt: prompt.unwrap_or_default(),
+                folder,
+                worktree,
+                node,
+                settings,
+                options,
+            };
+            match helpers.start(me, &a) {
+                Ok(ticket) => {
+                    starts.tickets.insert(ticket);
+                    waits.push(SpawnWait::Start {
+                        request_id: id,
+                        ticket,
+                    });
+                    Some(None)
+                }
+                Err(e) => err(e),
+            }
+        }
+        "agent_wait" => {
+            let (Some(helper), Some(wanted)) = (s("agent_id"), s("state")) else {
+                return bad();
+            };
+            if !["idle", "working", "blocked", "done", "exited"].contains(&wanted) {
+                return bad();
+            }
+            let timeout = match args.get("timeout_s") {
+                None | Some(Value::Null) => WAIT_DEFAULT_MS,
+                Some(v) => match v.as_f64() {
+                    Some(n) if n.is_finite() && n >= 0.0 => ((n * 1000.0) as u64).min(WAIT_MAX_MS),
+                    _ => return bad(),
+                },
+            };
+            let open = waits
+                .iter()
+                .filter(|w| matches!(w, SpawnWait::State { .. } | SpawnWait::Output { .. }))
+                .count();
+            if open >= MAX_WAITS {
+                return err(
+                    agora_protocol::Error::new(agora_protocol::ErrorCode::MeshTooManyAsks)
+                        .with("limit", MAX_WAITS as i64),
+                );
+            }
+            let state = helpers
+                .states(me, &[helper.to_string()])
+                .pop()
+                .unwrap_or_else(|| {
+                    Err(agora_protocol::Error::new(
+                        agora_protocol::ErrorCode::Internal,
+                    ))
+                });
+            match state {
+                Ok(state) if reached(&state, wanted) => Some(Some(tool_reply(
+                    &id,
+                    agora_mesh::mcp::ok_tool_result(&json!({"agent_id": helper, "state": state})),
+                ))),
+                Ok(_) => {
+                    waits.push(SpawnWait::State {
+                        request_id: id,
+                        helper: helper.to_string(),
+                        wanted: wanted.to_string(),
+                        deadline_ms: now_ms().saturating_add(timeout),
+                    });
+                    Some(None)
+                }
+                Err(e) => err(e),
+            }
+        }
+        "agent_output" => {
+            let Some(helper) = s("agent_id") else {
+                return bad();
+            };
+            let lines = match args.get("lines") {
+                None | Some(Value::Null) => 40,
+                Some(v) => match v.as_u64() {
+                    Some(n) => usize::try_from(n).unwrap_or(usize::MAX).clamp(1, 200),
+                    None => return bad(),
+                },
+            };
+            // ADR-0119: a helper on another machine is asked through the hub; the call waits for the answer like `agent_wait`, so
+            // this connection's other calls and a cancel are seen meanwhile.
+            let open = waits
+                .iter()
+                .filter(|w| matches!(w, SpawnWait::State { .. } | SpawnWait::Output { .. }))
+                .count();
+            match helpers.output_begin(me, helper, lines) {
+                Some(Ok(ticket)) => {
+                    if open >= MAX_WAITS {
+                        helpers.output_abandon(ticket);
+                        return err(agora_protocol::Error::new(
+                            agora_protocol::ErrorCode::MeshTooManyAsks,
+                        )
+                        .with("limit", MAX_WAITS as i64));
+                    }
+                    starts.outputs.insert(ticket);
+                    waits.push(SpawnWait::Output {
+                        request_id: id,
+                        ticket,
+                    });
+                    Some(None)
+                }
+                Some(Err(e)) => err(e),
+                None => match helpers.output(me, helper, lines) {
+                    Ok(v) => Some(Some(tool_reply(&id, agora_mesh::mcp::ok_tool_result(&v)))),
+                    Err(e) => err(e),
+                },
+            }
+        }
+        _ => None,
+    }
+}
+
+/// `notifications/cancelled` (F1040): the client will not read an answer to `request_id`, so a call of it still waiting is dropped as
+/// when the connection ends: its ask is discarded, its wait ends and its start request is withdrawn. Nothing is sent for it.
+pub(super) fn cancel_request(
+    request_id: &Value,
+    waiting: &mut Vec<WaitingAsk>,
+    owned: &mut ConnectionAsks<'_>,
+    waits: &mut Vec<SpawnWait>,
+    starts: &mut ConnectionStarts,
+) {
+    waiting.retain(|(rid, ask_id, _)| {
+        if rid != request_id {
+            return true;
+        }
+        owned
+            .mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .cancel_ask(owned.agent, ask_id);
+        owned.ids.remove(ask_id);
+        false
+    });
+    waits.retain(|w| match w {
+        SpawnWait::Start {
+            request_id: rid,
+            ticket,
+        } if rid == request_id => {
+            if starts.tickets.remove(ticket) {
+                if let Some(h) = &starts.helpers {
+                    h.abandon(*ticket);
+                }
+            }
+            false
+        }
+        SpawnWait::State {
+            request_id: rid, ..
+        } => rid != request_id,
+        SpawnWait::Output {
+            request_id: rid,
+            ticket,
+        } if rid == request_id => {
+            if starts.outputs.remove(ticket) {
+                if let Some(h) = &starts.helpers {
+                    h.output_abandon(*ticket);
+                }
+            }
+            false
+        }
+        SpawnWait::Start { .. } | SpawnWait::Output { .. } => true,
+    });
+}
+
+/// Answers spawn calls whose start was decided, whose helper reached the state, or whose time ran out.
+pub(super) fn poll_spawn(
+    waits: &mut Vec<SpawnWait>,
+    starts: &mut ConnectionStarts,
+    caller: &AgentId,
+    mut reply: impl FnMut(&Message) -> io::Result<()>,
+) -> io::Result<()> {
+    let Some(helpers) = starts.helpers.clone() else {
+        return Ok(());
+    };
+    // Every waiting helper's state from one view of the node, not one per wait.
+    let names: Vec<String> = waits
+        .iter()
+        .filter_map(|w| match w {
+            SpawnWait::State { helper, .. } => Some(helper.clone()),
+            SpawnWait::Start { .. } | SpawnWait::Output { .. } => None,
+        })
+        .collect();
+    let mut states = if names.is_empty() {
+        Vec::new()
+    } else {
+        helpers.states(caller, &names)
+    }
+    .into_iter();
+    let mut still = Vec::new();
+    for w in waits.drain(..) {
+        match w {
+            SpawnWait::Start { request_id, ticket } => match helpers.started(ticket) {
+                None => still.push(SpawnWait::Start { request_id, ticket }),
+                Some(outcome) => {
+                    starts.tickets.remove(&ticket);
+                    let result = match outcome {
+                        Ok(agent) => agora_mesh::mcp::ok_tool_result(&json!({"agent_id": agent})),
+                        Err(e) => agora_mesh::mcp::protocol_error_result(&e),
+                    };
+                    reply(&tool_reply(&request_id, result))?;
+                }
+            },
+            SpawnWait::State {
+                request_id,
+                helper,
+                wanted,
+                deadline_ms,
+            } => {
+                let state = states.next().unwrap_or_else(|| {
+                    Err(agora_protocol::Error::new(
+                        agora_protocol::ErrorCode::Internal,
+                    ))
+                });
+                let result = match state {
+                    Ok(state) if reached(&state, &wanted) => Some(agora_mesh::mcp::ok_tool_result(
+                        &json!({"agent_id": helper, "state": state}),
+                    )),
+                    Ok(_) if now_ms() >= deadline_ms => {
+                        Some(agora_mesh::mcp::protocol_error_result(
+                            &agora_protocol::Error::new(agora_protocol::ErrorCode::MeshTimeout),
+                        ))
+                    }
+                    Ok(_) => None,
+                    Err(e) => Some(agora_mesh::mcp::protocol_error_result(&e)),
+                };
+                match result {
+                    Some(r) => reply(&tool_reply(&request_id, r))?,
+                    None => still.push(SpawnWait::State {
+                        request_id,
+                        helper,
+                        wanted,
+                        deadline_ms,
+                    }),
+                }
+            }
+            SpawnWait::Output { request_id, ticket } => match helpers.output_ready(ticket) {
+                None => still.push(SpawnWait::Output { request_id, ticket }),
+                Some(answer) => {
+                    starts.outputs.remove(&ticket);
+                    let result = match answer {
+                        Ok(v) => agora_mesh::mcp::ok_tool_result(&v),
+                        Err(e) => agora_mesh::mcp::protocol_error_result(&e),
+                    };
+                    reply(&tool_reply(&request_id, result))?;
+                }
+            },
+        }
+    }
+    *waits = still;
+    Ok(())
+}
+
+/// What a connection keeps between lines: the MCP conversation and the calls still waiting for their answer.
+pub(super) struct Session<'a> {
+    pub(super) conn: McpConnection,
+    /// (request id, ask id, deadline) of asks still waiting for an answer.
+    pub(super) waiting: Vec<WaitingAsk>,
+    pub(super) owned: ConnectionAsks<'a>,
+    pub(super) spawn_waits: Vec<SpawnWait>,
+    /// `inbox_wait` calls still waiting for a message (at most [`MAX_WAITS`]).
+    pub(super) inbox_waits: Vec<InboxWait>,
+    /// The message being routed is one value of a batch: an `inbox_wait` there is refused, so the batch's other answers are never
+    /// held for minutes.
+    pub(super) in_batch: bool,
+    pub(super) starts: ConnectionStarts,
+    /// Batches (2025-03-26) with a request still waiting; each is sent whole once the last of them is answered (#981). Every one
+    /// holds a waiting call, so the limits on those (open asks, `agent_wait`s, starts) bound how many there are.
+    pub(super) batches: Vec<BatchReply>,
+    /// ADR-0133: the shared server instances this connection's launcher holds.
+    pub(super) launches: LaunchesHeld,
+}
+
+/// What routing one message did.
+pub(super) enum Step {
+    /// Answer it now.
+    Reply(Message),
+    /// Nothing to send (a notification or a stray response).
+    Silent,
+    /// The request waits: its answer comes from `poll_asks` or `poll_spawn`.
+    Waits,
+    /// The client cancelled the request with this id; its waiting call was dropped.
+    Cancelled(Value),
+}
+
+/// Routes one message (a line, or one value of a batch) exactly as a line holding it alone: the node's own tools first, then the
+/// hub's board for a shared project, then the broker. Limits, rate counts and approvals apply the same however it arrived.
+pub(super) fn route(
+    text: &str,
+    s: &mut Session<'_>,
+    mesh: &Arc<Mutex<Mesh>>,
+    links: &Links<'_>,
+) -> Step {
+    let (remote, allowed, shares) = (links.remote, links.allowed, links.shares);
+    // ADR-0112: what the node offers now (the hub may have reconnected since the last line).
+    let fleet = links.fleet.offered(allowed);
+    s.conn.set_fleet(fleet);
+    s.conn.set_subtasks(links.subtasks_offered());
+    s.conn.set_take_next(links.take_next.offered(allowed));
+    if let Some(msg) = take_next_reply(&s.conn, text, mesh, links) {
+        return Step::Reply(msg);
+    }
+    s.conn.set_preview(links.preview.is_some());
+    if let Some(p) = &links.preview {
+        if let Some(msg) = preview_reply(&s.conn, text, p.as_ref()) {
+            return Step::Reply(msg);
+        }
+    }
+    // ADR-0122 Amendment A: the node's own launcher asks for a shared server's program; never the broker's, never a tool.
+    if let Some(l) = &links.launch {
+        if let Some(msg) = launch_reply(text, s.conn.agent(), l.as_ref(), &mut s.launches.held) {
+            return Step::Reply(msg);
+        }
+        let agent = s.conn.agent().clone();
+        if launch_notice(text, &agent, &mut s.launches) {
+            return Step::Silent;
+        }
+    }
+    // ADR-0057: starting and following helpers is the node's, not the broker's.
+    if let Some(h) = &links.helpers {
+        if let Some(answer) = spawn_call(&s.conn, text, h, &mut s.spawn_waits, &mut s.starts) {
+            return answer.map_or(Step::Waits, Step::Reply);
+        }
+    }
+    if let Some(msg) = status_reply(&s.conn, text, mesh, remote, shares)
+        .or_else(|| list_reply(&s.conn, text, mesh, remote, shares, fleet))
+        .or_else(|| machines_reply(&s.conn, text, mesh, remote, fleet))
+    {
+        return Step::Reply(msg);
+    }
+    // A shared project's tasks, leases and handoffs are decided on the hub's board (ADR-0039).
+    if let Some(msg) = board_reply(&s.conn, text, mesh, remote, shares, links.renewals) {
+        return Step::Reply(msg);
+    }
+    let sent_at_ms = mono_ms();
+    let outcome = {
+        let mut m = mesh.lock().unwrap_or_else(|e| e.into_inner());
+        s.conn.handle(text, &mut m, now_ms())
+    };
+    dispatch_outbound(mesh, remote, allowed);
+    if let Outcome::Reply(msg) = &outcome {
+        note_local_lease(links.renewals, mesh, s.conn.agent(), text, msg, sent_at_ms);
+    }
+    match outcome {
+        Outcome::Reply(msg) => Step::Reply(msg),
+        Outcome::Silent => Step::Silent,
+        Outcome::Waiting {
+            request_id,
+            ask_id,
+            deadline_ms,
+        } => {
+            s.owned.ids.insert(ask_id.clone());
+            s.waiting.push((request_id, ask_id, deadline_ms));
+            Step::Waits
+        }
+        Outcome::InboxWait {
+            request_id,
+            since,
+            limit,
+            deadline_ms,
+        } => {
+            if s.in_batch {
+                return Step::Reply(Message::ErrorResponse {
+                    id: request_id,
+                    code: agora_mesh::mcp::invalid_params_error(),
+                    data: Some(json!({"field": "batch"})),
+                });
+            }
+            if s.inbox_waits.len() >= MAX_WAITS {
+                let e = agora_protocol::Error::new(agora_protocol::ErrorCode::MeshTooManyAsks)
+                    .with("limit", MAX_WAITS as i64);
+                return Step::Reply(tool_reply(
+                    &request_id,
+                    agora_mesh::mcp::protocol_error_result(&e),
+                ));
+            }
+            s.inbox_waits.push(InboxWait {
+                request_id,
+                since,
+                limit,
+                deadline_ms,
+                typed: links.typed.load(Ordering::Acquire),
+            });
+            Step::Waits
+        }
+        Outcome::Cancelled { request_id } => {
+            s.inbox_waits.retain(|w| w.request_id != request_id);
+            cancel_request(
+                &request_id,
+                &mut s.waiting,
+                &mut s.owned,
+                &mut s.spawn_waits,
+                &mut s.starts,
+            );
+            Step::Cancelled(request_id)
+        }
+    }
+}
+
+pub(super) fn send_line(w: &mut LocalStream, line: &str) -> io::Result<()> {
+    w.write_all(line.as_bytes())?;
+    w.write_all(b"\n")?;
+    w.flush()
+}
+
+/// Sends a later answer, or keeps it for the batch that waits for it and sends that batch once it is complete.
+pub(super) fn deliver(
+    w: &mut LocalStream,
+    batches: &mut Vec<BatchReply>,
+    msg: &Message,
+) -> io::Result<()> {
+    let id = match msg {
+        Message::Response { id, .. } | Message::ErrorResponse { id, .. } => id,
+        _ => return send(w, msg),
+    };
+    let Some(i) = batches.iter().position(|b| b.waits_for(id)) else {
+        return send(w, msg);
+    };
+    batches[i].take(msg.clone());
+    finish_batch(w, batches, i)
+}
+
+/// Sends batch `i` and forgets it once every request in it has its answer.
+pub(super) fn finish_batch(
+    w: &mut LocalStream,
+    batches: &mut Vec<BatchReply>,
+    i: usize,
+) -> io::Result<()> {
+    if !batches[i].complete() {
+        return Ok(());
+    }
+    let batch = batches.remove(i);
+    match batch.line() {
+        Some(line) => send_line(w, &line),
+        None => Ok(()),
+    }
+}
+
+/// A cancelled request gets no answer: a batch that waited for it is sent without it once nothing else is waiting.
+pub(super) fn cancel_in_batches(
+    w: &mut LocalStream,
+    batches: &mut Vec<BatchReply>,
+    id: &Value,
+) -> io::Result<()> {
+    match batches.iter().position(|b| b.waits_for(id)) {
+        Some(i) => {
+            batches[i].cancel(id);
+            finish_batch(w, batches, i)
+        }
+        None => Ok(()),
+    }
+}
+
+/// [`route`] for one value of a batch: `inbox_wait` is refused there.
+pub(super) fn routed_in_batch(
+    text: &str,
+    s: &mut Session<'_>,
+    mesh: &Arc<Mutex<Mesh>>,
+    links: &Links<'_>,
+) -> Step {
+    s.in_batch = true;
+    let step = route(text, s, mesh, links);
+    s.in_batch = false;
+    step
+}
+
+/// One line from the client: one message, a batch, or something to refuse (#981, #984). `Err` when the client is gone.
+pub(super) fn serve_line(
+    text: &str,
+    w: &mut LocalStream,
+    s: &mut Session<'_>,
+    mesh: &Arc<Mutex<Mesh>>,
+    links: &Links<'_>,
+) -> io::Result<()> {
+    let items = match read_line(text) {
+        Line::Batch(items) => items,
+        Line::Refuse(err) => return send(w, &err),
+        Line::One(_) | Line::Ignore => {
+            return match route(text, s, mesh, links) {
+                Step::Reply(msg) => send(w, &msg),
+                Step::Cancelled(id) => cancel_in_batches(w, &mut s.batches, &id),
+                Step::Silent | Step::Waits => Ok(()),
+            };
+        }
+    };
+    if !s.conn.batches() {
+        for err in refuse_batch(&items) {
+            send(w, &err)?;
+        }
+        return Ok(());
+    }
+    let mut batch = BatchReply::default();
+    for item in &items {
+        match batch_item(item) {
+            BatchItem::Answer(msg) => batch.answer(msg),
+            BatchItem::Skip => {}
+            BatchItem::Handle { msg, text } => match routed_in_batch(&text, s, mesh, links) {
+                Step::Reply(msg) => batch.answer(msg),
+                Step::Silent => {}
+                Step::Waits => {
+                    if let Message::Request { id, .. } = msg {
+                        batch.wait(id);
+                    }
+                }
+                Step::Cancelled(id) => {
+                    if !batch.cancel(&id) {
+                        cancel_in_batches(w, &mut s.batches, &id)?;
+                    }
+                }
+            },
+        }
+    }
+    s.batches.push(batch);
+    let last = s.batches.len() - 1;
+    finish_batch(w, &mut s.batches, last)
+}
+
+/// One connection: newline-delimited JSON-RPC in, replies out. Questions that wait for an answer are polled each
+/// time the read times out, so a pending `ask` never blocks the agent's other calls.
+pub(super) fn serve(
+    stream: LocalStream,
+    agent: &AgentId,
+    mesh: &Arc<Mutex<Mesh>>,
+    links: &Links<'_>,
+    stop: &AtomicBool,
+) {
+    let Ok(read_half) = stream.try_clone() else {
+        return;
+    };
+    let _ = read_half.set_read_timeout(Some(POLL));
+    let mut reader = BufReader::new(read_half);
+    let mut writer = stream;
+    let mut conn = McpConnection::new(agent.clone());
+    if links.helpers.is_some() {
+        conn.enable_spawn();
+    }
+    let mut s = Session {
+        conn,
+        waiting: Vec::new(),
+        owned: ConnectionAsks {
+            mesh,
+            agent,
+            ids: HashSet::new(),
+        },
+        spawn_waits: Vec::new(),
+        inbox_waits: Vec::new(),
+        in_batch: false,
+        starts: ConnectionStarts {
+            helpers: links.helpers.clone(),
+            tickets: HashSet::new(),
+            outputs: HashSet::new(),
+        },
+        batches: Vec::new(),
+        launches: LaunchesHeld {
+            launcher: links.launch.clone(),
+            agent: agent.clone(),
+            held: Vec::new(),
+        },
+    };
+    let mut line: Vec<u8> = Vec::new();
+    let mut first = true;
+    while !stop.load(Ordering::Acquire) {
+        // At most one byte past the limit is read into the line: a client that keeps sending without a newline is cut off
+        // there, instead of growing the line (and holding this loop) for as long as it sends.
+        let room = (MAX_LINE + 1).saturating_sub(line.len()) as u64;
+        match (&mut reader).take(room).read_until(b'\n', &mut line) {
+            Ok(0) => break,
+            Ok(_) if line.len() > MAX_LINE => break,
+            Ok(_) if line.ends_with(b"\n") => {
+                // MCP's stdio transport is UTF-8: a line that is not is a parse error, never read with replacement characters.
+                let Ok(text) = std::str::from_utf8(&line).map(|t| t.trim().to_string()) else {
+                    line.clear();
+                    let err = Message::ErrorResponse {
+                        id: Value::Null,
+                        code: agora_mesh::mcp::PARSE_ERROR,
+                        data: None,
+                    };
+                    if send(&mut writer, &err).is_err() {
+                        break;
+                    }
+                    continue;
+                };
+                line.clear();
+                if text.is_empty() {
+                    continue;
+                }
+                // ADR-0118: a state report is the first line of a connection of its own: answered, then the connection ends.
+                if std::mem::take(&mut first) {
+                    if let Some(answer) = report_reply(&text, agent, links.reports.as_deref()) {
+                        let _ = send(&mut writer, &answer);
+                        break;
+                    }
+                }
+                if serve_line(&text, &mut writer, &mut s, mesh, links).is_err() {
+                    break;
+                }
+            }
+            // A partial line (the read timed out mid-line): keep what arrived and wait for the rest.
+            Ok(_) => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) => {}
+            Err(_) => break,
+        }
+        if line.len() > MAX_LINE {
+            break;
+        }
+        // Answer asks whose reply arrived or whose time ran out.
+        let batches = &mut s.batches;
+        if poll_asks(&mut s.waiting, &mut s.owned, &s.conn, |msg| {
+            deliver(&mut writer, batches, msg)
+        })
+        .is_err()
+        {
+            return;
+        }
+        if poll_spawn(&mut s.spawn_waits, &mut s.starts, agent, |msg| {
+            deliver(&mut writer, batches, msg)
+        })
+        .is_err()
+        {
+            return;
+        }
+        // ADR-0133: a server whose item was removed or changed, or whose agent ended, is told to close (once).
+        if let Some(l) = s.launches.launcher.clone() {
+            for h in s.launches.held.iter_mut().filter(|h| !h.told) {
+                if l.revoked(agent, &h.item, &h.launch_id) {
+                    h.told = true;
+                    let notice = json!({"jsonrpc": "2.0", "method": SHARED_LAUNCH_CLOSE, "params": {"item": h.item}});
+                    if writeln!(writer, "{notice}").is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+        if poll_inbox(
+            &mut s.inbox_waits,
+            s.owned.mesh,
+            &s.conn,
+            links.typed.load(Ordering::Acquire),
+            |msg| deliver(&mut writer, batches, msg),
+        )
+        .is_err()
+        {
+            return;
+        }
+    }
+    // ADR-0133: the agent ended or the node stops: every server this connection's launcher still holds is told to close before the
+    // connection goes (the launcher also closes its server when the connection ends).
+    for h in s.launches.held.iter().filter(|h| !h.told) {
+        let notice =
+            json!({"jsonrpc": "2.0", "method": SHARED_LAUNCH_CLOSE, "params": {"item": h.item}});
+        let _ = writeln!(writer, "{notice}");
+    }
+    let _ = writer.shutdown();
+}
