@@ -268,8 +268,9 @@ pub struct SharedItems {
     secret: Mutex<Option<SecretReader>>,
     /// The program the agent's tool starts for a server that names a secret: this node's own binary (`mcp-launch`).
     launcher: PathBuf,
-    /// ADR-0133 decision 4: the bridge cannot run here (agents are kept off the network, `worktree-offline`).
-    bridge_off: std::sync::atomic::AtomicBool,
+    /// ADR-0133 decision 4: the node's confinement, to tell an agent kept off the network (`worktree-offline`, by default or by its
+    /// project's or kind's line, ADR-0047 decision 1), for which the bridge cannot run.
+    sandboxes: Mutex<crate::sandbox::Sandboxes>,
 }
 
 /// What one launch id was given for: the agent, the item and its version, and the project and kind the agent runs in.
@@ -607,7 +608,7 @@ impl SharedItems {
             launches: Mutex::new(BTreeMap::new()),
             secret: Mutex::new(None),
             launcher: std::env::current_exe().unwrap_or_else(|_| PathBuf::from("agora")),
-            bridge_off: std::sync::atomic::AtomicBool::new(false),
+            sandboxes: Mutex::new(crate::sandbox::Sandboxes::default()),
         };
         let kept: Vec<ShareItemSigned> = std::fs::read_dir(&me.dir)
             .into_iter()
@@ -699,7 +700,7 @@ impl SharedItems {
             names.extend(m.headers.iter().flat_map(|v| secret_names(&v.value)));
             if header_secrets || !names.is_empty() {
                 let bridge_refusal = header_secrets.then(|| {
-                    if self.bridge_off.load(std::sync::atomic::Ordering::Acquire) {
+                    if self.offline(project, kind) {
                         Some(("share.refused", "bridge_unavailable".to_string()))
                     } else if !https_origin(&m.url)
                         .is_some_and(|o| self.st().policy.secret_urls.contains(&o))
@@ -1120,7 +1121,7 @@ impl SharedItems {
         };
         // ADR-0133 decision 4: a server at a URL is the bridge's: its origin judged again against today's list, its headers filled.
         if !m.url.is_empty() {
-            if self.bridge_off.load(std::sync::atomic::Ordering::Acquire) {
+            if self.offline(given.project, given.kind) {
                 return Err("bridge_unavailable");
             }
             if !https_origin(&m.url).is_some_and(|o| urls.contains(&o)) {
@@ -1159,10 +1160,18 @@ impl SharedItems {
         })
     }
 
-    /// ADR-0133 decision 4: whether the bridge may run here (not when agents are kept off the network).
-    pub fn set_bridge_available(&self, available: bool) {
-        self.bridge_off
-            .store(!available, std::sync::atomic::Ordering::Release);
+    /// ADR-0133 decision 4: the node's confinement, whose `worktree-offline` agents the bridge cannot serve.
+    pub fn set_sandboxes(&self, sandboxes: crate::sandbox::Sandboxes) {
+        *self.sandboxes.lock().unwrap_or_else(|e| e.into_inner()) = sandboxes;
+    }
+
+    /// Whether an agent of `kind` in `project` is kept off the network, so the bridge cannot run for it.
+    fn offline(&self, project: &str, kind: &str) -> bool {
+        self.sandboxes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .level_for(project, kind)
+            == crate::sandbox::Level::WorktreeOffline
     }
 
     /// ADR-0133: the launcher started the server of the binding `launch_id` as process `pid`.
@@ -2488,9 +2497,15 @@ mod tests {
             [("Authorization".to_string(), "Bearer t0k".to_string())]
         );
         assert!(plan.command.is_empty());
-        // Where agents are kept off the network the bridge cannot run: refused at the launch and at the next start.
+        // Where agents are kept off the network the bridge cannot run: refused at the launch and at the next start. A line for another
+        // project changes nothing; the agent's own kind kept off the network (ADR-0047 decision 1) does.
         s.instance_ended("agent-1", "docs", &id, plan.instance, true);
-        s.set_bridge_available(false);
+        let mut levels = crate::sandbox::Sandboxes::default();
+        levels.set_project("q", crate::sandbox::Level::WorktreeOffline);
+        s.set_sandboxes(levels.clone());
+        assert!(!s.offline("p", "k"));
+        levels.set_kind("k", crate::sandbox::Level::WorktreeOffline);
+        s.set_sandboxes(levels);
         assert_eq!(s.launch("agent-1", "docs", &id), Err("bridge_unavailable"));
         assert!(s
             .servers_for("agent-2", "p", "k", Path::new("/run/m/agent-2.sock"))

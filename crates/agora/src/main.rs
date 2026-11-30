@@ -792,6 +792,7 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
             ("local-sockets", _) => key!("doctor-local-sockets-unsupported"),
             ("sandbox", Status::Ok) => key!("doctor-sandbox"),
             ("sandbox", _) => key!("doctor-sandbox-unsupported"),
+            ("sandbox-line", _) => key!("doctor-sandbox-line"),
             ("sockets-profile", _) => key!("doctor-sockets-profile"),
             ("sockets-abstract", _) => key!("doctor-sockets-abstract"),
             ("sockets-none", _) => key!("doctor-sockets-none"),

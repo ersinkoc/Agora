@@ -157,7 +157,8 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
     // What the node's policy asks for, and whether this machine can do it (ADR-0047).
     let policy_file = inputs.data_dir.join(crate::daemon::POLICY_FILE);
     let policy = crate::daemon::read_policy(&policy_file);
-    let sandbox = policy.sandbox.clone();
+    // ADR-0047 decision 1: the strictest level any agent may have here (the default, or a project's or kind's line).
+    let sandbox = policy.sandbox.strictest();
     let level = sandbox.level;
     // Whether the level the policy asks for can be enforced here (`worktree-offline` needs network rules too); with `off`, whether
     // confinement would be possible at all.
@@ -175,6 +176,14 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
         },
         level.name(),
     ));
+    // ADR-0047 decision 1: each project's or kind's line, with its level (a line only raises the default for what it names).
+    for (line, l) in policy.sandbox.lines() {
+        out.push(check(
+            "sandbox-line",
+            Status::Ok,
+            format!("{line} = {}", l.name()),
+        ));
+    }
     if level != crate::sandbox::Level::Off {
         out.extend(policy_paths(&policy_file));
         // ADR-0083: what keeps a confined agent off the user's other sockets here, and which variables the node leaves out.

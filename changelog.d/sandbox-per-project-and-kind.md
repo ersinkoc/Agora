@@ -1,0 +1,1 @@
+- A node can confine only some agents: `sandbox.kind.<kind> = worktree` or `sandbox.project.<project id> = worktree` in its policy raise the level for that kind or project (they never lower `sandbox`), and a helper is never started less confined than the agent asking for it.

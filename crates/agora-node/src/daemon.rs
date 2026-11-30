@@ -1753,8 +1753,9 @@ pub struct Policy {
     /// ADR-0122: whether this node gives its agents the owner's shared skills and MCP servers (`share.items = off` gives none), and
     /// the only programs a shared MCP server may run here (`share.mcp_commands = npx, uvx`; unset: any).
     pub share: crate::shared_items::SharePolicy,
-    /// How agents are confined (`sandbox`, `sandbox.read`, `sandbox.write`; ADR-0047). Default: not at all.
-    pub sandbox: crate::sandbox::SandboxPolicy,
+    /// How agents are confined (`sandbox`, `sandbox.read`, `sandbox.write`; ADR-0047), and the lines per project and per kind
+    /// (`sandbox.project.<id>`, `sandbox.kind.<kind>`; decision 1) that only raise it. Default: not at all.
+    pub sandbox: crate::sandbox::Sandboxes,
     /// What each trusted device may sign (`device.<id>.projects = a, b`; ADR-0049). A device not named is not limited.
     pub device_projects: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
     /// Whether an agent may start with a launch option that skips permissions (`skip_permissions = forbid | allow | confined_only`;
@@ -1844,7 +1845,7 @@ impl Default for Policy {
             take_next: false,
             signed_commands: crate::grants::SignedCommands::default(),
             share: crate::shared_items::SharePolicy::default(),
-            sandbox: crate::sandbox::SandboxPolicy::default(),
+            sandbox: crate::sandbox::Sandboxes::default(),
             device_projects: std::collections::BTreeMap::new(),
             resume: ResumePolicy::default(),
             skip_permissions: crate::launch_options::SkipPermissions::default(),
@@ -2078,7 +2079,7 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
                 }
                 "resume.folders" => p.resume.folders = paths(v),
                 "resume.continue" => p.resume.no_carry_on = v.trim() != "on",
-                "sandbox" => p.sandbox.level = crate::sandbox::Level::parse(v),
+                "sandbox" => p.sandbox.settings_mut().level = crate::sandbox::Level::parse(v),
                 "skip_permissions" => {
                     // `"forbid"` as the ADR writes it means the same as `forbid`.
                     let v = v.trim();
@@ -2088,10 +2089,35 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
                         .unwrap_or(v);
                     p.skip_permissions = crate::launch_options::SkipPermissions::parse(v);
                 }
-                "sandbox.read" => p.sandbox.read = paths(v),
-                "sandbox.write" => p.sandbox.write = paths(v),
-                "sandbox.sockets" => p.sandbox.sockets = paths(v),
-                "sandbox.pass_env" => p.sandbox.pass_env = crate::sandbox::parse_pass_env(v),
+                "sandbox.read" => p.sandbox.settings_mut().read = paths(v),
+                "sandbox.write" => p.sandbox.settings_mut().write = paths(v),
+                "sandbox.sockets" => p.sandbox.settings_mut().sockets = paths(v),
+                "sandbox.pass_env" => {
+                    p.sandbox.settings_mut().pass_env = crate::sandbox::parse_pass_env(v)
+                }
+                // ADR-0047 decision 1: a level for one project or one agent kind, which only raises the default for it. A line that
+                // names neither well (no id, a kind name with other characters) is a policy problem whose level then holds for every
+                // agent: a typo never widens.
+                key if key.starts_with("sandbox.project.") || key.starts_with("sandbox.kind.") => {
+                    let level = crate::sandbox::Level::parse(unquote(v));
+                    let project = key
+                        .strip_prefix("sandbox.project.")
+                        .filter(|id| !id.is_empty());
+                    let kind = key.strip_prefix("sandbox.kind.").filter(|k| {
+                        !k.is_empty()
+                            && k.chars()
+                                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+                    });
+                    match (project, kind) {
+                        (Some(id), _) => p.sandbox.set_project(id, level),
+                        (_, Some(kind)) => p.sandbox.set_kind(kind, level),
+                        _ => {
+                            p.problems.push(key.chars().take(80).collect());
+                            let all = p.sandbox.settings_mut();
+                            all.level = all.level.strictest(level);
+                        }
+                    }
+                }
                 key if key.starts_with("credentials.") => {
                     // ADR-0084: a kind with a malformed line is a kind with nothing listed; a typo never widens.
                     let kind = &key["credentials.".len()..];
@@ -2138,7 +2164,7 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
                     }
                 }
                 "sandbox.trust_manifest" => {
-                    p.sandbox.trusted_kinds = v
+                    p.sandbox.settings_mut().trusted_kinds = v
                         .split(',')
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
@@ -2362,21 +2388,22 @@ impl Node {
             limits: cfg.limits,
         });
         let mut sandbox = read_policy(&cfg.data_dir.join(POLICY_FILE)).sandbox;
-        sandbox.protect = node_private_paths(cfg);
-        sandbox.data_dir = Some(cfg.data_dir.clone());
+        let any_confined = sandbox.any_confined();
+        let settings = sandbox.settings_mut();
+        settings.protect = node_private_paths(cfg);
+        settings.data_dir = Some(cfg.data_dir.clone());
         // #1146: what a user may link to in the node's home (its installed agents, its worktrees); the rest is refused through a link.
-        sandbox.link_ok = vec![
+        settings.link_ok = vec![
             agora_adapters::agent_install::agents_dir(&agora_adapters::package::agora_home()),
             std::path::absolute(&cfg.worktree_root).unwrap_or_else(|_| cfg.worktree_root.clone()),
         ];
         // ADR-0082: where a confined agent could otherwise connect to the control socket (Linux), the socket needs a token the agent's
-        // profile must not reach. Made here, written when the socket is bound.
-        let control_token = if agora_platform::CONTROL_TOKEN_REQUIRED
-            && sandbox.level != crate::sandbox::Level::Off
-        {
+        // profile must not reach. Made here, written when the socket is bound: whenever any agent may be confined (by default, or by
+        // a project's or kind's line, ADR-0047 decision 1), since one confined agent beside unconfined ones still must not reach it.
+        let control_token = if agora_platform::CONTROL_TOKEN_REQUIRED && any_confined {
             let file = std::path::absolute(crate::control_token::token_path(&cfg.socket))
                 .unwrap_or_else(|_| crate::control_token::token_path(&cfg.socket));
-            sandbox.control_token = Some(file.clone());
+            settings.control_token = Some(file.clone());
             Some((crate::control_token::ControlToken::generate()?, file))
         } else {
             None
@@ -2718,10 +2745,8 @@ impl Node {
                     for_restart.prune_for_restart(id.as_str(), project, kind);
                 }));
             events.set_shared(Arc::clone(&shared));
-            // ADR-0133 decision 4: the bridge reaches the network from the agent's own process, so not where agents are kept off it.
-            shared.set_bridge_available(
-                policy.sandbox.level != crate::sandbox::Level::WorktreeOffline,
-            );
+            // ADR-0133 decision 4: the bridge reaches the network from the agent's own process, so not for an agent kept off it.
+            shared.set_sandboxes(policy.sandbox.clone());
             // A start that fails after the launch hook ran also drops what it was given: its servers' file, its skills, its launch ids.
             let for_abort = Arc::clone(&mesh);
             let shared_abort = Arc::clone(&shared);
@@ -5407,6 +5432,59 @@ chat.history_days = 365
             .device_projects
             .get("dev1")
             .is_some_and(|s| s.contains("p1") && s.contains("p2") && s.len() == 2));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0047 decision 1: `sandbox.project.<id>` and `sandbox.kind.<kind>` set a level for one project or kind (quoted or not, an
+    /// unknown value the strictest), which only raises the default; a line that names neither well is a problem whose level then
+    /// holds for every agent.
+    #[test]
+    fn sandbox_lines_per_project_and_kind_only_raise_and_a_bad_one_holds_for_all() {
+        use crate::sandbox::Level;
+        let dir =
+            std::env::temp_dir().join(format!("agora-test-sandbox-lines-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("policy");
+        std::fs::write(
+            &file,
+            "sandbox.kind.claude-code = worktree\nsandbox.project.github.com/Acme/App#0123456789abcdef0123456789abcdef01234567 = \"worktree-offline\"\nsandbox.kind.codex = off\n",
+        )
+        .unwrap();
+        let p = read_policy(&file);
+        assert!(p.problems.is_empty(), "{:?}", p.problems);
+        assert_eq!(p.sandbox.level_for("other", "claude-code"), Level::Worktree);
+        assert_eq!(p.sandbox.level_for("other", "codex"), Level::Off);
+        assert_eq!(
+            p.sandbox.level_for(
+                "github.com/acme/app#0123456789abcdef0123456789abcdef01234567",
+                "codex"
+            ),
+            Level::WorktreeOffline
+        );
+        assert!(p.sandbox.any_confined());
+        // Over `sandbox = worktree`, an `off` line lowers nothing; a typo in a value is the strictest.
+        std::fs::write(
+            &file,
+            "sandbox = worktree\nsandbox.kind.codex = off\nsandbox.kind.gemini = of\n",
+        )
+        .unwrap();
+        let p = read_policy(&file);
+        assert_eq!(p.sandbox.level_for("x", "codex"), Level::Worktree);
+        assert_eq!(p.sandbox.level_for("x", "gemini"), Level::WorktreeOffline);
+        // A line that names no project or a kind name with other characters: a problem, and its level holds for every agent.
+        for bad in [
+            "sandbox.project. = worktree",
+            "sandbox.kind.Claude Code = worktree",
+        ] {
+            std::fs::write(&file, format!("{bad}\n")).unwrap();
+            let p = read_policy(&file);
+            assert_eq!(p.problems.len(), 1, "{bad}");
+            assert_eq!(p.sandbox.level_for("x", "codex"), Level::Worktree, "{bad}");
+            assert_eq!(
+                p.skip_permissions,
+                crate::launch_options::SkipPermissions::Forbid
+            );
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

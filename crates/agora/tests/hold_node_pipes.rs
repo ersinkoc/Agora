@@ -572,8 +572,8 @@ fn a_kept_structured_agent_is_not_counted_confined_by_a_node_that_now_confines()
     let (level, enforceable, confinement, offered, decided) = {
         let sup = node.supervisor.lock().unwrap();
         (
-            sup.sandbox_policy().level,
-            sup.sandbox_policy().enforceable(),
+            sup.sandboxes().for_agent("", "").level,
+            sup.sandboxes().for_agent("", "").enforceable(),
             sup.confinement(&agent),
             sup.approval_raise_terms(&agent)
                 .map(|(_, permitted)| permitted),
@@ -627,8 +627,8 @@ fn a_kept_structured_agent_under_a_node_that_now_confines_is_refused_a_mode_that
     let (level, enforceable, confinement) = {
         let sup = node.supervisor.lock().unwrap();
         (
-            sup.sandbox_policy().level,
-            sup.sandbox_policy().enforceable(),
+            sup.sandboxes().for_agent("", "").level,
+            sup.sandboxes().for_agent("", "").enforceable(),
             sup.confinement(&agent),
         )
     };

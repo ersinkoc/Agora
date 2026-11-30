@@ -13,6 +13,15 @@ Agents are data, not code (AGENTS.md), so any confinement must apply to a manife
    behaviour, still the default), `worktree` (the agent may write only inside its worktree, its own state folder and a temp folder;
    it may read the system and its worktree but not the user's home outside what the manifest lists; no access to `<AGORA_HOME>`),
    and `worktree-offline` (as `worktree`, and no network except what the manifest names, for agents that work through a local model).
+   *Implementation note (2026-11-30, built as delegated):* `sandbox = <level>` is every agent's default; `sandbox.project.<id> = <level>`
+   (the project's id, compared as ids are, ADR-0115; one without its `#<root>` names every project of that remote, so the natural
+   spelling never matches nothing, agora-ac's review) and `sandbox.kind.<kind> = <level>` only **raise** it: an agent's level is the
+   strictest of the default, its project's line and its kind's line, so a line never lets an agent out of the default's confinement
+   (lowering it for one project or kind is left for the maintainer, `docs/backlog/follow-ups.md`). Two lines for one name keep the
+   stricter; a line that names no project or a malformed kind is a policy problem whose level then holds for every agent. What the
+   node sets up for any confined agent (its control token, ADR-0082) is set up when any line confines, and a helper (ADR-0057) is never
+   started less confined than the agent asking for it (`node.policy_denied`, `rule = sandbox`). `agora doctor` checks the strictest
+   level any agent may have.
    *Implementation note (macOS):* Seatbelt names only `localhost` or every host, so on macOS the level allows this machine and the
    node's unix sockets and nothing else; manifest-named hosts are not expressible there. Linux and Windows refuse the level until they
    have network rules.

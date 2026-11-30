@@ -1,7 +1,11 @@
 # Sandbox recipes
 
 Lines for the node's `<data>/policy` that let real tools work under `sandbox = worktree` (ADR-0047). Every line widens what **every**
-confined agent on that node may touch, so add only what you use. Paths are absolute, or `~/` below the home folder (PR #244; before it,
+confined agent on that node may touch, so add only what you use. To confine some agents only, leave `sandbox = off` and add
+`sandbox.kind.<kind> = worktree` (one kind, for example `sandbox.kind.codex = worktree`) or `sandbox.project.<project> = worktree`,
+where `<project>` is the project's remote as the window shows it (`github.com/acme/app`, every checkout of it) or its full id with
+the root (`github.com/acme/app#<root>`, that one only); these lines only raise the level (an agent gets the strictest of `sandbox`,
+its project's lines and its kind's line). `agora doctor` lists them. Paths are absolute, or `~/` below the home folder (PR #244; before it,
 write the full path). A path that does not exist is skipped; `agora doctor` names every policy path the node drops or cannot find yet.
 
 What is never a default, and why: `~/.gitconfig` and `~/.config/git` can hold credentials (`url.*.insteadOf` with a token, credential

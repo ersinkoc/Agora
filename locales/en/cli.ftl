@@ -152,6 +152,7 @@ doctor-pty-unsupported = Terminals are not supported on { $detail } yet.
 doctor-local-sockets = Local control sockets are supported.
 doctor-local-sockets-unsupported = Local control sockets are not supported on { $detail }; the CLI cannot reach a node here.
 doctor-sandbox = Agents can be confined to their workspace on this machine (the node's policy: { $detail }).
+doctor-sandbox-line = The node's policy raises the confinement of some agents: { $detail }.
 doctor-sandbox-unsupported = Agents cannot be confined on this machine (the node's policy: { $detail }). Anything but "off" means agents will not start here.
 doctor-git = Git is available ({ $detail }).
 doctor-git-missing = Git was not found. Agora needs it to give each agent its own workspace.

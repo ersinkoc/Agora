@@ -158,7 +158,7 @@ checkpoint and retention decision.
 - [x] **M2.2 Pickers everywhere** (ADR-0066): the terminal client's start picker for model, effort and mode (#1242); remembering the
   last choice per kind and machine (web window and terminal client; never how the agent acts)
 - [ ] **M2.3 Confinement** (ADR-0047, ADR-0050, ADR-0083)
-  - [ ] per-project and per-kind choice of the level (decision 1)
+  - [x] per-project and per-kind choice of the level (decision 1): lines that only raise the default (2026-11-30)
   - [ ] **win**: measure the Windows sandbox on real agents, then on by default if it holds
   - [ ] Linux pathname sockets (ADR-0083) and the Windows socket rule
 - [ ] **M2.4 Team mode** (ADR-0049, P7-09): the remaining steps in `phase-7.md`, then a two-person run on the LAN (**human**)

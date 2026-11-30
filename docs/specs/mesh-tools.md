@@ -300,8 +300,10 @@ the node answers them itself (`agora-node::spawn`), not the broker. The caller i
 - **Never wider than the asker.** The folder defaults to the asker's own; one below it is allowed (a relative `folder` is taken below
   the asker's own); `worktree: true` makes the helper its own worktree of it. Another folder is asked about with `inside: false`
   shown to the user, never covered by a grant, and a helper started there cannot ask for helpers. A helper's helper must stay
-  inside. Folder rules of ADR-0052 apply. On a node that confines agents (ADR-0047), a helper of another kind whose manifest the
-  owner trusts to widen confinement is refused (`node.policy_denied`, rule `sandbox.trust_manifest`). Another machine is not
+  inside. Folder rules of ADR-0052 apply. When the asker is confined (ADR-0047), a helper of another kind whose manifest the
+  owner trusts to widen confinement is refused (`node.policy_denied`, rule `sandbox.trust_manifest`), and so is a helper that would be
+  less confined than its asker (its kind or its folder's project with a laxer `sandbox.kind`/`sandbox.project` line, decision 1:
+  `node.policy_denied`, rule `sandbox`). Another machine is not
   asked through the hub (ADR-0119, `protocol.md` "Helpers on another machine"): `node` names it, `folder` must be a full path there,
   and that machine decides from its own policy, with its person's signed card or a standing grant given there. The call answers with
   the helper as `<machine>/<agent>` once the target's result comes back (`node.timeout` when it never does; a start given up on

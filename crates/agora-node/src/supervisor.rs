@@ -1449,7 +1449,8 @@ pub struct Supervisor {
     shared_hook: Option<SharedHook>,
     abort_hook: Option<AbortHook>,
     run_hook: Option<RunHook>,
-    sandbox: crate::sandbox::SandboxPolicy,
+    /// ADR-0047: reached only per agent ([`crate::sandbox::Sandboxes::for_agent`]): an agent's level depends on its project and kind.
+    sandbox: crate::sandbox::Sandboxes,
     /// ADR-0084: the secrets this node holds and which kind may receive which.
     credentials: crate::credentials::Credentials,
     adapters: BTreeMap<AgentId, AdapterEntry>,
@@ -1532,11 +1533,12 @@ impl Supervisor {
     fn hooks_for(
         &self,
         id: &AgentId,
+        project: &str,
         kind: &str,
         endpoint: Option<&agora_adapters::inject::Endpoint>,
     ) -> Result<(Vec<String>, Vec<PathBuf>), SupervisorError> {
         let spec = self.kinds.get(kind).and_then(|k| k.manifest.hooks.as_ref());
-        let confined = (self.sandbox.level != crate::sandbox::Level::Off
+        let confined = (self.sandbox.level_for(project, kind) != crate::sandbox::Level::Off
             && !agora_platform::NODE_FILE_GRANT_WHEN_CONFINED)
             || !agora_platform::HOOK_COMMANDS_POSIX;
         let (Some(endpoint), Some(spec), Some(root), false, false) = (
@@ -2029,7 +2031,12 @@ impl Supervisor {
     /// ADR-0059: resolves a start's launch options and checks them against the owner's policy, before anything is created.
     /// `confined_only` needs this agent's confinement to be active (the node confines agents and can here: a start that cannot be
     /// confined is refused on its own before this).
-    fn launch_choice(&self, kind: &str, req: &Requested) -> Result<LaunchChoice, SupervisorError> {
+    fn launch_choice(
+        &self,
+        project: &str,
+        kind: &str,
+        req: &Requested,
+    ) -> Result<LaunchChoice, SupervisorError> {
         if req.is_empty() {
             return Ok(LaunchChoice::default());
         }
@@ -2037,8 +2044,9 @@ impl Supervisor {
             .kinds
             .get(kind)
             .ok_or_else(|| SupervisorError::UnknownKind(kind.to_string()))?;
-        let confined =
-            self.sandbox.level != crate::sandbox::Level::Off && self.sandbox.enforceable();
+        // ADR-0047 decision 1: this agent's own level, by its project and kind.
+        let sb = self.sandbox.for_agent(project, kind);
+        let confined = sb.level != crate::sandbox::Level::Off && sb.enforceable();
         crate::launch_options::choose(&k.manifest, req, self.skip_permissions, confined).map_err(
             |r| match r {
                 Refusal::Invalid { option } => {
@@ -2065,6 +2073,7 @@ impl Supervisor {
     /// which is the order the approval card shows, the signature covers and the launch applies. Empty in, empty out.
     pub fn checked_settings(
         &self,
+        project: &str,
         kind: &str,
         settings: &[(String, String)],
     ) -> Result<Vec<(String, String, String)>, SupervisorError> {
@@ -2072,6 +2081,7 @@ impl Supervisor {
             return Ok(Vec::new());
         }
         self.launch_choice(
+            project,
             kind,
             &Requested {
                 settings: settings.to_vec(),
@@ -2102,6 +2112,7 @@ impl Supervisor {
     /// decision naming them is their confirmation. Empty in, empty out.
     pub fn checked_options(
         &self,
+        project: &str,
         kind: &str,
         ids: &[String],
     ) -> Result<Vec<(String, String, bool)>, SupervisorError> {
@@ -2109,6 +2120,7 @@ impl Supervisor {
             return Ok(Vec::new());
         }
         self.launch_choice(
+            project,
             kind,
             &Requested {
                 ids: ids.to_vec(),
@@ -2203,8 +2215,8 @@ impl Supervisor {
             .collect()
     }
 
-    /// The node's confinement settings (ADR-0047), for checks that compare two agents' confinement.
-    pub fn sandbox_policy(&self) -> &crate::sandbox::SandboxPolicy {
+    /// The node's confinement (ADR-0047), for checks made before a start: each agent's by its project and kind (decision 1).
+    pub fn sandboxes(&self) -> &crate::sandbox::Sandboxes {
         &self.sandbox
     }
 
@@ -2317,6 +2329,7 @@ impl Supervisor {
     /// The confinement of one agent of `kind`: the node's policy plus what the kind's manifest asks, if the owner trusts that kind.
     fn sandbox_for(
         &self,
+        project: &str,
         kind: &str,
         worktree: &Path,
         program: &str,
@@ -2325,7 +2338,9 @@ impl Supervisor {
             .kinds
             .get(kind)
             .and_then(|k| k.manifest.sandbox.as_ref());
-        self.sandbox.profile(kind, needs, worktree, program)
+        self.sandbox
+            .for_agent(project, kind)
+            .profile(kind, needs, worktree, program)
     }
 
     /// The confinement of one adapter agent of `kind` ([`Self::sandbox_for`]), refused as a terminal agent's is
@@ -2333,6 +2348,7 @@ impl Supervisor {
     /// Git file, which the caller keeps for as long as the adapter it starts runs (dropping it, as a failed start does, removes it).
     fn adapter_sandbox(
         &self,
+        project: &str,
         kind: &str,
         worktree: &Path,
         program: &str,
@@ -2343,11 +2359,11 @@ impl Supervisor {
         ),
         SupervisorError,
     > {
-        let mut profile = self.sandbox_for(kind, worktree, program);
+        let mut profile = self.sandbox_for(project, kind, worktree, program);
         let mut file = None;
         if let Some(p) = &mut profile {
-            self.refuse_reachable(kind, p)?;
-            p.git_config = self.sandbox.git_config(p);
+            self.refuse_reachable(project, kind, p)?;
+            p.git_config = self.sandbox.for_agent(project, kind).git_config(p);
             file = p.git_config.clone().map(crate::gitconfig::LaunchFile::new);
         }
         Ok((profile, file))
@@ -2361,23 +2377,25 @@ impl Supervisor {
     /// as it opens it for the kernel.
     fn refuse_reachable(
         &self,
+        project: &str,
         kind: &str,
         profile: &mut agora_platform::Sandbox,
     ) -> Result<(), SupervisorError> {
-        let mut closed = self.sandbox.closed_paths();
-        if self.sandbox.token_reachable(profile) {
+        let sb = self.sandbox.for_agent(project, kind);
+        let mut closed = sb.closed_paths();
+        if sb.token_reachable(profile) {
             return Err(SupervisorError::SandboxRefused(
                 kind.to_string(),
-                self.sandbox.level.name(),
+                sb.level.name(),
                 "control_token_reachable",
             ));
         }
         if let Some(store) = self.credentials.store() {
             if !store.list().is_empty() {
-                if self.sandbox.path_reachable(store.dir(), profile) {
+                if sb.path_reachable(store.dir(), profile) {
                     return Err(SupervisorError::SandboxRefused(
                         kind.to_string(),
-                        self.sandbox.level.name(),
+                        sb.level.name(),
                         "secrets_reachable",
                     ));
                 }
@@ -2388,16 +2406,16 @@ impl Supervisor {
         }
         // #1114: the same for every path of the node's own (its data folder with the secrets, the ledger and the transcripts, its
         // manifests, its socket folder) where only a refusal keeps them closed (Linux). Checked last, so the two above keep their reason.
-        if self.sandbox.protected_reachable(profile).is_some() {
+        if sb.protected_reachable(profile).is_some() {
             return Err(SupervisorError::SandboxRefused(
                 kind.to_string(),
-                self.sandbox.level.name(),
+                sb.level.name(),
                 "protected_path_reachable",
             ));
         }
         // #1146: and the folders below them a user's own link may lead into, as the node's check allows.
         if !closed.is_empty() {
-            profile.closed_links_ok = self.sandbox.link_ok.clone();
+            profile.closed_links_ok = sb.link_ok.clone();
         }
         profile.closed = closed;
         Ok(())
@@ -2406,10 +2424,12 @@ impl Supervisor {
     /// With confinement on, a launch in a folder that would make the confinement meaningless is refused before anything starts.
     pub(crate) fn refuse_protected(
         &self,
+        project: &str,
+        kind: &str,
         selected: &Path,
         worktree_root: &Path,
     ) -> Result<(), SupervisorError> {
-        if self.sandbox.level == crate::sandbox::Level::Off {
+        if self.sandbox.level_for(project, kind) == crate::sandbox::Level::Off {
             return Ok(());
         }
         let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
@@ -2430,8 +2450,8 @@ impl Supervisor {
     }
 
     /// Sets how agents are confined (ADR-0047); the default is not at all.
-    pub fn set_sandbox(&mut self, sandbox: crate::sandbox::SandboxPolicy) {
-        self.sandbox = sandbox;
+    pub fn set_sandbox(&mut self, sandbox: impl Into<crate::sandbox::Sandboxes>) {
+        self.sandbox = sandbox.into();
     }
 
     /// Installs the hook that undoes the launch hook when a start fails after it ran.
@@ -2551,24 +2571,25 @@ impl Supervisor {
     /// An agent that cannot be confined is not started unconfined (ADR-0047), and is refused before anything (a worktree) is created.
     /// #897: an agent of a kind started as a plain process (an adapter or ACP bridge) also needs the platform to confine a command,
     /// which Windows cannot yet; before, it failed only at spawn, after its worktree was made, as an internal error.
-    fn refuse_unconfinable(&self, kind: &str) -> Result<(), SupervisorError> {
+    fn refuse_unconfinable(&self, project: &str, kind: &str) -> Result<(), SupervisorError> {
         // Every start path checks this first, so the owner's registry policy is checked with it.
         self.refuse_registry(kind)?;
         let structured = self
             .kinds
             .get(kind)
             .is_some_and(|k| k.manifest.driver(&bridge_program()).is_some());
+        let sb = self.sandbox.for_agent(project, kind);
         let confinable = if structured {
-            self.sandbox.enforceable_for_commands()
+            sb.enforceable_for_commands()
         } else {
-            self.sandbox.enforceable()
+            sb.enforceable()
         };
         if confinable {
             Ok(())
         } else {
             Err(SupervisorError::SandboxUnavailable(
                 kind.to_string(),
-                self.sandbox.level.name(),
+                sb.level.name(),
             ))
         }
     }
@@ -2588,13 +2609,21 @@ impl Supervisor {
     ) -> Result<AgentId, SupervisorError> {
         // Checked first: a refused start must not leave a worktree behind.
         self.check_limits()?;
-        let choice = self.launch_choice(&req.kind, options)?;
+        // ADR-0047 decision 1: the project decides the agent's level with its kind, so it is known before anything is judged. A folder
+        // that is no checkout fails the start below, as before; until then it is judged without a project, which lines only raise, so
+        // never less strictly than with one.
+        let checkout = git::discover_checkout(&req.checkout);
+        let pid = checkout
+            .as_ref()
+            .map(|c| c.project.to_string())
+            .unwrap_or_default();
+        let choice = self.launch_choice(&pid, &req.kind, options)?;
         let kind = self
             .kinds
             .get(&req.kind)
             .ok_or_else(|| SupervisorError::UnknownKind(req.kind.clone()))?;
         let driver = kind.manifest.driver(&bridge_program());
-        self.refuse_unconfinable(&req.kind)?;
+        self.refuse_unconfinable(&pid, &req.kind)?;
         if let Some(spec) = driver {
             if let Some(p) = spec.command.first().and_then(|c| {
                 agora_adapters::package::revoked_publisher_of(
@@ -2612,7 +2641,7 @@ impl Supervisor {
         if argv.is_empty() {
             return Err(SupervisorError::UnknownKind(req.kind.clone()));
         }
-        let checkout = git::discover_checkout(&req.checkout)?;
+        let checkout = checkout?;
         let worktree = req.worktree_root.join(&req.name);
         let branch = format!("agent/{}", req.name);
         let created =
@@ -2644,16 +2673,17 @@ impl Supervisor {
             req.kind.clone(),
             IntegrationLevel::L1Manifest,
         );
-        let terminal = match self.first_launch(&id, &req.kind, &argv, &worktree, &extras, None) {
-            Ok((t, session)) => {
-                agent.session = session;
-                t
-            }
-            Err(e) => {
-                self.abandon(&id, created);
-                return Err(e);
-            }
-        };
+        let terminal =
+            match self.first_launch(&id, &pid, &req.kind, &argv, &worktree, &extras, None) {
+                Ok((t, session)) => {
+                    agent.session = session;
+                    t
+                }
+                Err(e) => {
+                    self.abandon(&id, created);
+                    return Err(e);
+                }
+            };
         self.agents.insert(
             id.clone(),
             Entry {
@@ -2723,14 +2753,15 @@ impl Supervisor {
         checked: Option<agora_platform::HeldFolder>,
     ) -> Result<AgentId, SupervisorError> {
         // Refused before anything is created.
-        self.launch_choice(&req.kind, options)?;
+        let pid = project.to_string();
+        self.launch_choice(&pid, &req.kind, options)?;
         if !separate {
-            self.refuse_protected(&req.checkout, &req.worktree_root)?;
+            self.refuse_protected(&pid, &req.kind, &req.checkout, &req.worktree_root)?;
             let folder = held(checked, &req.checkout)?;
             return self.start_directory_impl(req, project, now, true, options, Some(&folder));
         }
         self.check_limits()?;
-        self.refuse_unconfinable(&req.kind)?;
+        self.refuse_unconfinable(&pid, &req.kind)?;
         let target = req.worktree_root.join(&req.name);
         let relative = req
             .checkout
@@ -2785,8 +2816,8 @@ impl Supervisor {
     ) -> Result<AgentId, SupervisorError> {
         self.check_limits()?;
         self.refuse_removing(&req.checkout)?;
-        let choice = self.launch_choice(&req.kind, options)?;
-        self.refuse_unconfinable(&req.kind)?;
+        let choice = self.launch_choice(&project.to_string(), &req.kind, options)?;
+        self.refuse_unconfinable(&project.to_string(), &req.kind)?;
         let kind = self
             .kinds
             .get(&req.kind)
@@ -2812,9 +2843,13 @@ impl Supervisor {
             let root =
                 git::discover_checkout(&worktree).map_or_else(|_| worktree.clone(), |c| c.root);
             let mesh = self.adapter_mesh(&id, &req.kind, &project.to_string(), &worktree);
+            let enforceable = self
+                .sandbox
+                .for_agent(&project.to_string(), &req.kind)
+                .enforceable();
             // F1012: an adapter is started, and given its folder, by path; the folder must be where it was held before and after.
             let launched = self
-                .adapter_sandbox(&req.kind, &worktree, &spec.command[0])
+                .adapter_sandbox(&project.to_string(), &req.kind, &worktree, &spec.command[0])
                 .and_then(|(profile, file)| {
                     let runner = self.runner_folder(&req.kind, &id)?;
                     launch_adapter(
@@ -2830,7 +2865,7 @@ impl Supervisor {
                         folder,
                         file,
                         runner.as_deref(),
-                        self.sandbox.enforceable(),
+                        enforceable,
                     )
                 })
                 .map_err(|e| self.program_missing(&req.kind, e));
@@ -2909,16 +2944,23 @@ impl Supervisor {
                     return Err(e);
                 }
             };
-            let (terminal, session) =
-                match self.first_launch(&id, &req.kind, &argv, &worktree, &extras, folder) {
-                    Ok(t) => t,
-                    Err(e) => {
-                        if let Some(hook) = &self.abort_hook {
-                            hook(&id);
-                        }
-                        return Err(e);
+            let (terminal, session) = match self.first_launch(
+                &id,
+                &project.to_string(),
+                &req.kind,
+                &argv,
+                &worktree,
+                &extras,
+                folder,
+            ) {
+                Ok(t) => t,
+                Err(e) => {
+                    if let Some(hook) = &self.abort_hook {
+                        hook(&id);
                     }
-                };
+                    return Err(e);
+                }
+            };
             let mut agent = Agent::new(
                 id.clone(),
                 project,
@@ -3007,7 +3049,7 @@ impl Supervisor {
         private_config: Option<&Path>,
     ) -> Result<Extras, SupervisorError> {
         // Made before the endpoint, so the endpoint can admit exactly the process that will hold it.
-        let identity = if self.sandbox.level == crate::sandbox::Level::Off {
+        let identity = if self.sandbox.level_for(project, kind) == crate::sandbox::Level::Off {
             None
         } else {
             agora_platform::new_agent_identity()
@@ -3056,7 +3098,7 @@ impl Supervisor {
         };
         let socket = endpoint.as_ref().map(|e| e.socket.clone());
         // ADR-0118 step 4: the hooks that report the agent's state, for a kind with `[hooks]`, with or without `[mcp]`.
-        let (hook_args, hook_reads) = self.hooks_for(id, kind, endpoint.as_ref())?;
+        let (hook_args, hook_reads) = self.hooks_for(id, project, kind, endpoint.as_ref())?;
         let (Some(endpoint), Some(spec)) = (
             endpoint,
             self.kinds.get(kind).and_then(|k| k.manifest.mcp.clone()),
@@ -3200,9 +3242,11 @@ impl Supervisor {
             self.make_worktree(&checkout.root, &worktree, &branch, req.base.as_deref())?;
         let id = AgentId::new(format!("agent-{}", self.next_id));
         self.next_id += 1;
-        let mesh = self.adapter_mesh(&id, &req.kind, &checkout.project.to_string(), &worktree);
+        let project = checkout.project.to_string();
+        let mesh = self.adapter_mesh(&id, &req.kind, &project, &worktree);
+        let enforceable = self.sandbox.for_agent(&project, &req.kind).enforceable();
         let result = self
-            .adapter_sandbox(&req.kind, &worktree, &spec.command[0])
+            .adapter_sandbox(&project, &req.kind, &worktree, &spec.command[0])
             .and_then(|(profile, file)| {
                 let runner = self.runner_folder(&req.kind, &id)?;
                 launch_adapter(
@@ -3218,7 +3262,7 @@ impl Supervisor {
                     None,
                     file,
                     runner.as_deref(),
-                    self.sandbox.enforceable(),
+                    enforceable,
                 )
             })
             .map_err(|e| self.program_missing(&req.kind, e));
@@ -3635,7 +3679,12 @@ impl Supervisor {
             .transpose();
         // #933: the new launch's Git file is removed with the attempt when it fails (`launched` is dropped).
         let Some(profile) = self.adapters.get(id).and_then(|e| {
-            Some(self.adapter_sandbox(&e.agent.kind, &e.worktree, e.spec.command.first()?))
+            Some(self.adapter_sandbox(
+                &e.agent.project.to_string(),
+                &e.agent.kind,
+                &e.worktree,
+                e.spec.command.first()?,
+            ))
         }) else {
             return;
         };
@@ -3653,7 +3702,13 @@ impl Supervisor {
             .map(Option::flatten);
         let holder = self.holder.clone();
         let kept_launch = self.kept_launch.contains(id);
-        let enforceable = self.sandbox.enforceable();
+        let Some(enforceable) = self.adapters.get(id).map(|e| {
+            self.sandbox
+                .for_agent(&e.agent.project.to_string(), &e.agent.kind)
+                .enforceable()
+        }) else {
+            return;
+        };
         let skip_policy = self.skip_permissions;
         self.notify_run(id, "", None);
         let Some(e) = self.adapters.get_mut(id) else {
@@ -4333,9 +4388,11 @@ impl Supervisor {
 
     /// ADR-0060: an agent's first launch. A kind whose manifest has `[session] id_args` gets a session id the node chooses (a random
     /// v4 UUID), returned so the caller reports it before anything else of the agent; restarts and resumes use `[resume]` with it.
+    #[allow(clippy::too_many_arguments)] // each is one part of the launch
     fn first_launch(
         &self,
         id: &AgentId,
+        project: &str,
         kind: &str,
         argv: &[String],
         worktree: &Path,
@@ -4350,7 +4407,7 @@ impl Supervisor {
             .unwrap_or_default();
         if id_args.is_empty() {
             return Ok((
-                self.launch_in(id, kind, argv, worktree, extras, folder)?,
+                self.launch_in(id, project, kind, argv, worktree, extras, folder)?,
                 None,
             ));
         }
@@ -4358,7 +4415,7 @@ impl Supervisor {
         let mut argv = argv.to_vec();
         argv.extend(id_args.iter().map(|a| a.replace("{session_id}", &session)));
         Ok((
-            self.launch_in(id, kind, &argv, worktree, extras, folder)?,
+            self.launch_in(id, project, kind, &argv, worktree, extras, folder)?,
             Some(session),
         ))
     }
@@ -4408,9 +4465,11 @@ impl Supervisor {
     }
 
     /// Starts a terminal agent's process, in `folder` when it is given (F1012): `worktree` is that folder's path.
+    #[allow(clippy::too_many_arguments)] // each is one part of the launch
     fn launch_in(
         &self,
         id: &AgentId,
+        project: &str,
         kind: &str,
         argv: &[String],
         worktree: &std::path::Path,
@@ -4419,13 +4478,15 @@ impl Supervisor {
     ) -> Result<TerminalHandle, SupervisorError> {
         // #925: taken before anything is spawned, so a file written after it may be this process's and one written before never is.
         let before = SystemTime::now();
-        self.spawn_terminal(id, kind, argv, worktree, extras, folder)
+        self.spawn_terminal(id, project, kind, argv, worktree, extras, folder)
             .map(|t| t.started_after(before))
     }
 
+    #[allow(clippy::too_many_arguments)] // each is one part of the launch
     fn spawn_terminal(
         &self,
         id: &AgentId,
+        project: &str,
         kind: &str,
         argv: &[String],
         worktree: &std::path::Path,
@@ -4445,7 +4506,9 @@ impl Supervisor {
         cfg.cols = self.cfg.terminal.size.cols;
         cfg.rows = self.cfg.terminal.size.rows;
         cfg.limits = self.cfg.limits.process;
-        cfg.sandbox = program.and_then(|p| self.sandbox_for(kind, worktree, &p));
+        // ADR-0047 decision 1: this agent's confinement, by its project and kind.
+        let sb = self.sandbox.for_agent(project, kind);
+        cfg.sandbox = program.and_then(|p| self.sandbox_for(project, kind, worktree, &p));
         cfg.identity = extras.identity.clone();
         cfg.env_remove = inherited_session_markers(std::env::vars_os().map(|(k, _)| k));
         // ADR-0118: a report token is this run's only; one the node itself inherited is never handed on.
@@ -4473,14 +4536,14 @@ impl Supervisor {
             profile.node_reads.extend(extras.read.iter().cloned());
             own_socket(profile, extras.socket.as_deref());
             // ADR-0083: what points at a socket the user's session offers is not inherited by a confined agent.
-            cfg.env_remove.extend(self.sandbox.scrubbed_env());
+            cfg.env_remove.extend(sb.scrubbed_env());
         }
         // Check the final ordinary grants before writing the file for this launch (ADR-0098). #933: the file lives exactly as long as
         // the launch: a start that fails below drops (removes) it, a started one hands it to the terminal's handle.
         let mut launch_file = None;
         if let Some(profile) = &mut cfg.sandbox {
-            self.refuse_reachable(kind, profile)?;
-            profile.git_config = self.sandbox.git_config(profile);
+            self.refuse_reachable(project, kind, profile)?;
+            profile.git_config = sb.git_config(profile);
             launch_file = profile
                 .git_config
                 .clone()
@@ -4548,11 +4611,9 @@ impl Supervisor {
             // A folder the confinement cannot keep closed (a broad write grant, ADR-0050 Amendment B, 4) or whose label cannot be set
             // (2) is refused before the agent starts: `agent.sandbox_unavailable` with the reason, not an internal error.
             match agora_platform::sandbox_refusal(&e) {
-                Some(why) => SupervisorError::SandboxRefused(
-                    kind.to_string(),
-                    self.sandbox.level.name(),
-                    why.token(),
-                ),
+                Some(why) => {
+                    SupervisorError::SandboxRefused(kind.to_string(), sb.level.name(), why.token())
+                }
                 None => self.program_missing(kind, SupervisorError::Spawn(e.to_string())),
             }
         })?;
@@ -4891,8 +4952,9 @@ impl Supervisor {
         );
         // ADR-0122: the restart is handed the first launch's shared servers' file and skills; what was removed, replaced or no longer
         // allowed since is taken out of them first (a restart is not a launch: nothing new is added).
+        let project = entry.agent.project.to_string();
         if let Some(hook) = &self.restart_shared_hook {
-            hook(id, &entry.agent.project.to_string(), &kind);
+            hook(id, &project, &kind);
         }
         // A restart of a process that died is never a resume by the node after its own stop: no "carry on" message here.
         let fresh_next = entry.fresh_next;
@@ -4912,7 +4974,9 @@ impl Supervisor {
             .as_deref()
             .map(|p| held_again(None, p))
             .transpose()
-            .and_then(|f| self.launch_in(id, &kind, &argv, &worktree, &extras, f.as_ref()));
+            .and_then(|f| {
+                self.launch_in(id, &project, &kind, &argv, &worktree, &extras, f.as_ref())
+            });
         let Some(entry) = self.agents.get_mut(id) else {
             return;
         };
@@ -5295,10 +5359,13 @@ impl Supervisor {
             self.check_limits()?;
             self.refuse_registry(&entry.agent.kind)?;
             // An adapter is a plain process: it needs the platform to confine a command (#897).
-            if !self.sandbox.enforceable_for_commands() {
+            let sb = self
+                .sandbox
+                .for_agent(&entry.agent.project.to_string(), &entry.agent.kind);
+            if !sb.enforceable_for_commands() {
                 return Err(SupervisorError::SandboxUnavailable(
                     entry.agent.kind.clone(),
-                    self.sandbox.level.name(),
+                    sb.level.name(),
                 ));
             }
             if let Some(p) = entry.spec.command.first().and_then(|p| {
@@ -5321,7 +5388,12 @@ impl Supervisor {
                 .transpose()?;
             // #933: the launch's Git file goes with a resume that fails (dropped below), and stays with the adapter it starts.
             let (profile, git_config) = match entry.spec.command.first() {
-                Some(p) => self.adapter_sandbox(&entry.agent.kind, &entry.worktree, p)?,
+                Some(p) => self.adapter_sandbox(
+                    &entry.agent.project.to_string(),
+                    &entry.agent.kind,
+                    &entry.worktree,
+                    p,
+                )?,
                 None => (None, None),
             };
             let runner = self.runner_folder(&entry.agent.kind, id)?;
@@ -5346,7 +5418,7 @@ impl Supervisor {
                 folder.as_ref(),
                 git_config,
                 runner.as_deref(),
-                self.sandbox.enforceable(),
+                sb.enforceable(),
             )
             .map_err(|e| self.program_missing(&entry.agent.kind, e));
             let (adapter, session_id, capabilities, git_config, confinement, replayed) =
@@ -5431,7 +5503,15 @@ impl Supervisor {
             .inject(id, &kind, &project, &worktree, config.as_deref())
             .map(|extras| Extras { options, ..extras })
             .and_then(|extras| {
-                let t = self.launch_in(id, &kind, &argv, &worktree, &extras, folder.as_ref())?;
+                let t = self.launch_in(
+                    id,
+                    &project,
+                    &kind,
+                    &argv,
+                    &worktree,
+                    &extras,
+                    folder.as_ref(),
+                )?;
                 Ok((t, extras))
             });
         let (terminal, extras) = match launched {
@@ -7727,6 +7807,50 @@ mod adapter_option_tests {
         assert_eq!(terms(&sup), (Some((false, true)), false, true));
     }
 
+    /// ADR-0047 decision 1: `confined_only` judges a launch option by the starting agent's own level (its kind's and its project's
+    /// lines), never the node's default: allowed for a kind or project confined by a line, refused for another kind with none.
+    #[test]
+    fn confined_only_follows_the_agents_own_level_by_project_and_kind() {
+        use crate::sandbox::{Level, Sandboxes};
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        for kind in ["k", "j"] {
+            sup.register(
+                Manifest::parse(&format!(
+                    "kind = \"{kind}\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 2\n[process]\nlaunch = [\"k\"]\n\
+                     [[launch.option]]\nid = \"skip\"\nlabel = \"option-skip\"\nargs = [\"--yes\"]\nskips_permissions = true\n"
+                ))
+                .unwrap(),
+            );
+        }
+        sup.set_skip_permissions(SkipPermissions::ConfinedOnly);
+        let mut levels = Sandboxes::default();
+        levels.set_kind("k", Level::Worktree);
+        levels.set_project("confined", Level::Worktree);
+        if !levels.for_agent("p", "k").enforceable() {
+            eprintln!("skipped: no confinement on this machine");
+            return;
+        }
+        sup.set_sandbox(levels);
+        let skip = ["skip".to_string()];
+        assert!(
+            sup.checked_options("p", "k", &skip).is_ok(),
+            "a kind confined by its line"
+        );
+        assert!(
+            sup.checked_options("confined", "j", &skip).is_ok(),
+            "a project confined by its line"
+        );
+        assert!(matches!(
+            sup.checked_options("p", "j", &skip),
+            Err(SupervisorError::OptionForbidden(k, o, "confined_only")) if k == "j" && o == "skip"
+        ));
+    }
+
     /// #1009: a running adapter agent under `skip_permissions = confined_only` that offers a mode (`bypass`), a model (`yolo`) and a
     /// config value (`approvals` = `turbo`) that make it act without asking, beside ones that ask. No adapter process: nothing is
     /// called (a call that passed every check ends in `call_of`'s `NotFound`).
@@ -8892,7 +9016,7 @@ mod adapter_option_tests {
         let work = base.join("work");
         let closed = |sup: &Supervisor| {
             let mut profile = agora_platform::Sandbox::new(vec![], vec![work.clone()]);
-            sup.refuse_reachable("k", &mut profile).unwrap();
+            sup.refuse_reachable("p", "k", &mut profile).unwrap();
             // #1146: the folders a user's link may lead into go with them.
             let links_ok = if profile.closed.is_empty() {
                 Vec::new()

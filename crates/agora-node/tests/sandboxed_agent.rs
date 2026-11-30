@@ -127,6 +127,49 @@ fn a_confined_agent_writes_in_its_worktree_and_not_outside_it() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// ADR-0047 decision 1: with confinement off by default, a line for the agent's kind confines it (it writes in its worktree only);
+/// a line for another kind leaves it as the default says (it writes outside too: the negative control).
+#[test]
+fn a_kind_line_confines_that_kind_alone() {
+    if !agora_platform::sandbox_supported() {
+        eprintln!("skipped: no Landlock on this machine");
+        return;
+    }
+    for (line_kind, confined) in [("shy", true), ("other", false)] {
+        let outside = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("sbx-kind-out-{}-{line_kind}", std::process::id()));
+        let _ = std::fs::remove_file(&outside);
+        let (mut sup, req, dir) = setup(
+            &format!("kind-{line_kind}"),
+            &outside,
+            SandboxPolicy::default(),
+        );
+        let mut levels = agora_node::sandbox::Sandboxes::default();
+        levels.set_kind(line_kind, Level::Worktree);
+        sup.set_sandbox(levels);
+        sup.start(&req, Instant::now()).unwrap();
+        let inside = dir.join("worktrees/a/inside");
+        let end = Instant::now() + Duration::from_secs(10);
+        while !(inside.exists() && (confined || outside.exists())) && Instant::now() < end {
+            sup.tick(Instant::now());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(
+            inside.exists(),
+            "{line_kind}: the agent could not write in its worktree"
+        );
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(
+            outside.exists(),
+            !confined,
+            "{line_kind}: confined by the line was {confined}"
+        );
+        drop(sup);
+        let _ = std::fs::remove_file(&outside);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 #[test]
 fn a_confined_agent_has_a_writable_temp_folder_of_its_own_where_the_system_one_is_private() {
     if !agora_platform::sandbox_supported() || !agora_platform::PRIVATE_TEMP {

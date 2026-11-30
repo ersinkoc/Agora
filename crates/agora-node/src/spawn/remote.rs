@@ -223,11 +223,12 @@ impl Spawner {
         check_prompt(&h.prompt)?;
         let (kinds, confined, trusted, markers) = {
             let sup = self.sup();
-            let p = sup.sandbox_policy();
+            // ADR-0047 decision 1: whether any agent is confined here, by default or by a project's or kind's line.
+            let sandboxes = sup.sandboxes();
             (
                 sup.kinds(),
-                p.level != crate::sandbox::Level::Off,
-                p.trusted_kinds.clone(),
+                sandboxes.any_confined(),
+                sandboxes.trusted_kinds().to_vec(),
                 sup.typed_markers(&h.kind),
             )
         };
@@ -244,14 +245,6 @@ impl Spawner {
             .iter()
             .map(|s| (s.id.clone(), s.value.clone()))
             .collect();
-        let settings = self
-            .sup()
-            .checked_settings(&h.kind, &pairs)
-            .map_err(|e| e.to_protocol())?;
-        let options = self
-            .sup()
-            .checked_options(&h.kind, &h.launch_options)
-            .map_err(|e| e.to_protocol())?;
         // The ceiling on confinement: the asker's kind cannot be compared across machines, so a kind whose manifest the owner trusts to
         // widen confinement is never started for another machine while agents are confined here.
         if confined && trusted.contains(&h.kind) {
@@ -273,13 +266,23 @@ impl Spawner {
         let text = folder
             .to_str()
             .ok_or_else(|| folder_refused(&folder.to_string_lossy()))?;
-        let (info, _) = crate::directory::inspect(text, &self.node_id, false)?;
+        let (info, project) = crate::directory::inspect(text, &self.node_id, false)?;
         if info.path.chars().any(|c| c.is_control() || invisible(c)) {
             return Err(folder_refused(&info.path));
         }
         if h.worktree && info.git_root.is_empty() {
             return Err(invalid("directory.git_root"));
         }
+        // Against this machine's manifest and policy for the helper's own project and kind (ADR-0047 decision 1).
+        let project = project.to_string();
+        let settings = self
+            .sup()
+            .checked_settings(&project, &h.kind, &pairs)
+            .map_err(|e| e.to_protocol())?;
+        let options = self
+            .sup()
+            .checked_options(&project, &h.kind, &h.launch_options)
+            .map_err(|e| e.to_protocol())?;
         let grantable = self.sup().grantable(&h.kind);
         Ok(Request {
             caller: asker.id(),

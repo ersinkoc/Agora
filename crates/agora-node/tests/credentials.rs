@@ -99,7 +99,7 @@ impl Setup {
             limits: NodeLimits::default(),
         });
         let mut sandbox = p.sandbox;
-        sandbox.protect = vec![self.root.clone()];
+        sandbox.settings_mut().protect = vec![self.root.clone()];
         sup.set_sandbox(sandbox);
         sup.set_credentials(Credentials::new(self.store(), p.credentials));
         for (kind, names) in kinds {

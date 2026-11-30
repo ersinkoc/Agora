@@ -49,6 +49,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   hub's CA itself would cut machines off when the leaf's names move, so it stays unconstrained. A second, browser-only CA constrained
   to the names of the moment (re-made when they change) is the shape that would fit; build it only if people keep asking to drop the
   warning without Tailscale.
+- **Lowering confinement per project or kind** (**decision**, ADR-0047 decision 1): `sandbox.project.<id>` and `sandbox.kind.<kind>`
+  only raise the default (built as delegated, "opt-in"). An exemption (a kind that cannot run confined under `sandbox = worktree`) would
+  widen, so it waits for the maintainer. Also: a policy file the node cannot read leaves confinement at `off` (other settings take
+  their strict reading there); decide whether it should refuse confined starts instead. And an agent the holder kept running from
+  before a line raised its level stays as it was launched until its next launch (a running process cannot be confined later); the
+  window shows its confinement as launched, not "restart to apply" yet.
 - **Durable node handoff writes**: the node writes, syncs and prunes records while it holds the broker mutex. Measure worst-case contention before moving I/O out of the lock.
 - **Confinement on Linux, residual of #1146:** where `/home` links
   into `/var` (Fedora Atomic), the default `/var` read grant holds the node's folder and every confined start is refused (needs a design:

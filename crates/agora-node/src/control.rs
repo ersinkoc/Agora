@@ -2088,16 +2088,24 @@ pub(crate) fn resume_agent(
         if !ledger.get(agent_id).is_some_and(|e| e.interrupted()) {
             return Err(not_interrupted());
         }
-        if !sup.sandbox_policy().enforceable() {
-            return Err(SupervisorError::SandboxUnavailable(
-                entry.kind.clone(),
-                sup.sandbox_policy().level.name(),
-            )
-            .to_protocol());
+        // ADR-0047 decision 1: this agent's own confinement, by its project and kind.
+        let sb = sup
+            .sandboxes()
+            .for_agent(&restore.project.to_string(), &entry.kind);
+        if !sb.enforceable() {
+            return Err(
+                SupervisorError::SandboxUnavailable(entry.kind.clone(), sb.level.name())
+                    .to_protocol(),
+            );
         }
         if entry.directory && !entry.managed_worktree {
-            sup.refuse_protected(&folder, &ctx.worktree_root)
-                .map_err(sup_err)?;
+            sup.refuse_protected(
+                &restore.project.to_string(),
+                &entry.kind,
+                &folder,
+                &ctx.worktree_root,
+            )
+            .map_err(sup_err)?;
         }
         sup.restore(restore).map_err(sup_err)?;
         if let Some(p) = &parent {

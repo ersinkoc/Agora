@@ -472,14 +472,12 @@ impl Spawner {
 
     /// Everything decided before the user is asked, with the caller's slot reserved. Returns the request (without its ticket).
     fn check(&self, caller: &AgentId, a: &StartArgs) -> Result<Request, Error> {
-        let (views, kinds, confined, trusted, grantable, markers) = {
+        let (views, kinds, sandboxes, grantable, markers) = {
             let sup = self.sup();
-            let p = sup.sandbox_policy();
             (
                 sup.list(),
                 sup.kinds(),
-                p.level != crate::sandbox::Level::Off,
-                p.trusted_kinds.clone(),
+                sup.sandboxes().clone(),
                 sup.grantable(&a.kind),
                 sup.typed_markers(&a.kind),
             )
@@ -516,21 +514,14 @@ impl Spawner {
                 Error::new(ErrorCode::AgentKindUnknown).with("kind", cut(&a.kind, MAX_FIELD))
             );
         }
-        // ADR-0066: the settings are checked against this node's manifest before anyone is asked: an unknown, repeated or invalid one
-        // refuses the start (`agent.setting_unknown`, `agent.setting_invalid`), so the card never shows what could not be applied.
-        let settings = self
-            .sup()
-            .checked_settings(&a.kind, &a.settings)
-            .map_err(|e| e.to_protocol())?;
-        // ADR-0059 decision 5: the launch options too, against the manifest and the owner's `skip_permissions` policy (`forbid`, or
-        // `confined_only` while confinement is not active), so a start the node would refuse is never put to the user.
-        let options = self
-            .sup()
-            .checked_options(&a.kind, &a.options)
-            .map_err(|e| e.to_protocol())?;
-        // The ceiling on confinement, the same on every platform: with agents confined, a helper of another kind gets the node's
+        // ADR-0047 decision 1: the asker's own confinement, by its project and kind.
+        let asker = sandboxes.for_agent(&me.project, &me.kind);
+        // The ceiling on confinement, the same on every platform: with the asker confined, a helper of another kind gets the node's
         // profile plus what its manifest asks only if the owner trusts that manifest, which would make it wider than the asker.
-        if confined && a.kind != me.kind && trusted.contains(&a.kind) {
+        if asker.level != crate::sandbox::Level::Off
+            && a.kind != me.kind
+            && asker.trusted_kinds.contains(&a.kind)
+        {
             return Err(Error::new(ErrorCode::NodePolicyDenied)
                 .with("node_id", self.node_id.as_str())
                 .with("rule", "sandbox.trust_manifest"));
@@ -554,11 +545,29 @@ impl Spawner {
         let text = folder
             .to_str()
             .ok_or_else(|| folder_refused(&folder.to_string_lossy()))?;
-        let (info, _) = crate::directory::inspect(text, &self.node_id, false)?;
+        let (info, project) = crate::directory::inspect(text, &self.node_id, false)?;
         // The resolved path is what is shown, signed and launched: it must be as plain as the one asked for.
         if info.path.chars().any(|c| c.is_control() || invisible(c)) {
             return Err(folder_refused(&info.path));
         }
+        let project = project.to_string();
+        // ADR-0047 decision 1: a helper is never less confined than its asker (its folder may be another project, its kind another
+        // kind, either with a laxer line): a confined agent could otherwise have an unconfined one act for it.
+        if below_asker(&sandboxes, asker.level, &project, &a.kind) {
+            return Err(sandbox_denied(&self.node_id));
+        }
+        // ADR-0066: the settings are checked against this node's manifest before anyone is asked: an unknown, repeated or invalid one
+        // refuses the start (`agent.setting_unknown`, `agent.setting_invalid`), so the card never shows what could not be applied.
+        let settings = self
+            .sup()
+            .checked_settings(&project, &a.kind, &a.settings)
+            .map_err(|e| e.to_protocol())?;
+        // ADR-0059 decision 5: the launch options too, against the manifest and the owner's `skip_permissions` policy (`forbid`, or
+        // `confined_only` while this helper's confinement is not active), so a start the node would refuse is never put to the user.
+        let options = self
+            .sup()
+            .checked_options(&project, &a.kind, &a.options)
+            .map_err(|e| e.to_protocol())?;
         if a.worktree && info.git_root.is_empty() {
             return Err(invalid("directory.git_root"));
         }
@@ -659,8 +668,15 @@ impl Spawner {
         if remote.is_none() {
             let views = self.sup().list();
             // The asker may have ended while the user read: a helper is never started for an agent that is gone.
-            if !views.iter().any(|v| v.id == r.caller && v.running) {
+            let Some(asker) = views.iter().find(|v| v.id == r.caller && v.running) else {
                 return Err(not_found(r.caller.as_str()));
+            };
+            // ADR-0047 decision 1: judged again on the folder as it is now (below), never less confined than its asker.
+            let (_, project) = crate::directory::inspect(&r.folder, &self.node_id, false)?;
+            let sandboxes = self.sup().sandboxes().clone();
+            let asker_level = sandboxes.level_for(&asker.project, &asker.kind);
+            if below_asker(&sandboxes, asker_level, &project.to_string(), &r.kind) {
+                return Err(sandbox_denied(&self.node_id));
             }
             if Self::running_children(&self.st(), &views, &r.caller) >= MAX_HELPERS {
                 return Err(helper_limit("helpers", MAX_HELPERS));
@@ -1353,10 +1369,59 @@ fn carries_marker(prompt: &str, markers: &[String]) -> bool {
     })
 }
 
+/// ADR-0047 decision 1: whether a helper of `kind` in `project` would be less confined than its asker (whose level is `asker`).
+fn below_asker(
+    sandboxes: &crate::sandbox::Sandboxes,
+    asker: crate::sandbox::Level,
+    project: &str,
+    kind: &str,
+) -> bool {
+    let helper = sandboxes.level_for(project, kind);
+    helper.strictest(asker) != helper
+}
+
+/// A helper refused by the node's confinement policy (`sandbox`): it would be less confined than the agent asking for it.
+fn sandbox_denied(node: &str) -> Error {
+    Error::new(ErrorCode::NodePolicyDenied)
+        .with("node_id", node)
+        .with("rule", "sandbox")
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// ADR-0047 decision 1: a helper is never less confined than its asker, whether its kind or its folder's project has the laxer
+    /// line; as confined or more is fine.
+    #[test]
+    fn a_helper_is_never_less_confined_than_its_asker() {
+        use crate::sandbox::{Level, Sandboxes};
+        let mut s = Sandboxes::default();
+        s.set_kind("claude-code", Level::Worktree);
+        s.set_project("secret", Level::WorktreeOffline);
+        let asker = s.level_for("app", "claude-code");
+        assert_eq!(asker, Level::Worktree);
+        assert!(
+            below_asker(&s, asker, "app", "codex"),
+            "another kind, no line"
+        );
+        assert!(
+            !below_asker(&s, asker, "app", "claude-code"),
+            "its own kind"
+        );
+        assert!(!below_asker(&s, asker, "secret", "codex"), "stricter");
+        let offline = s.level_for("secret", "codex");
+        assert!(
+            below_asker(&s, offline, "app", "claude-code"),
+            "out of an offline project"
+        );
+        assert!(
+            !below_asker(&s, Level::Off, "app", "codex"),
+            "an unconfined asker"
+        );
+        assert_eq!(sandbox_denied("n").code, ErrorCode::NodePolicyDenied);
+    }
 
     /// ADR-0057: a prompt that spaces a marker differently (two spaces, a line break, a tab) is refused as the marker itself is, since
     /// the screen rules find it either way; case does not matter, and a marker of only whitespace refuses nothing.

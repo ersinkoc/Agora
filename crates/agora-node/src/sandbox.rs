@@ -32,6 +32,162 @@ impl Level {
             Level::WorktreeOffline => "worktree-offline",
         }
     }
+
+    /// The stricter of two levels (`off` < `worktree` < `worktree-offline`).
+    pub fn strictest(self, other: Level) -> Level {
+        let rank = |l: Level| match l {
+            Level::Off => 0,
+            Level::Worktree => 1,
+            Level::WorktreeOffline => 2,
+        };
+        if rank(other) > rank(self) {
+            other
+        } else {
+            self
+        }
+    }
+}
+
+/// ADR-0047 decision 1: the node's confinement as the policy file sets it: one [`SandboxPolicy`] for every agent, whose level is the
+/// default, and levels per project (`sandbox.project.<id> = <level>`) and per agent kind (`sandbox.kind.<kind> = <level>`). A line only
+/// raises: an agent's level is the strictest of the default, its project's line and its kind's line, so a project or kind line never
+/// lets an agent out of the confinement the default gives it. The policy is reached only through [`Self::for_agent`] (one agent's,
+/// with its level) or [`Self::any_confined`] (whether any agent may be), so no caller can read the default level by mistake.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Sandboxes {
+    policy: SandboxPolicy,
+    by_project: Vec<(String, Level)>,
+    by_kind: std::collections::BTreeMap<String, Level>,
+}
+
+/// Whether a `sandbox.project.<line>` names `project`: the same project id (as ids compare, ADR-0115), or, for a line without a
+/// `#<root>`, any project of that remote whatever its root (`github.com/acme/app` names `github.com/acme/app#<root>`): the natural
+/// spelling must never match nothing and leave the project unconfined (agora-ac's review).
+pub fn line_names(line: &str, project: &str) -> bool {
+    if agora_core::same_project(line, project) {
+        return true;
+    }
+    if line.contains('#') {
+        return false;
+    }
+    let remote = project
+        .rsplit_once('#')
+        .map_or(project, |(remote, _)| remote);
+    agora_core::same_project(&format!("{line}#r"), &format!("{remote}#r"))
+}
+
+impl From<SandboxPolicy> for Sandboxes {
+    fn from(policy: SandboxPolicy) -> Self {
+        Self::new(policy)
+    }
+}
+
+impl Sandboxes {
+    /// Every agent confined as `policy` says, with no project or kind line.
+    pub fn new(policy: SandboxPolicy) -> Self {
+        Self {
+            policy,
+            ..Self::default()
+        }
+    }
+
+    /// A project's line; a second line for the same project (compared as project ids are, case folded) keeps the stricter.
+    pub fn set_project(&mut self, project: &str, level: Level) {
+        match self
+            .by_project
+            .iter_mut()
+            .find(|(p, _)| agora_core::same_project(p, project))
+        {
+            Some((_, l)) => *l = l.strictest(level),
+            None => self.by_project.push((project.to_string(), level)),
+        }
+    }
+
+    /// A kind's line; a second line for the same kind keeps the stricter.
+    pub fn set_kind(&mut self, kind: &str, level: Level) {
+        let l = self.by_kind.entry(kind.to_string()).or_default();
+        *l = l.strictest(level);
+    }
+
+    /// The level of an agent of `kind` in `project`: the strictest of the default and the lines that name either (every project line
+    /// that names it: [`line_names`]).
+    pub fn level_for(&self, project: &str, kind: &str) -> Level {
+        let mut level = self.policy.level;
+        for (_, l) in self
+            .by_project
+            .iter()
+            .filter(|(p, _)| line_names(p, project))
+        {
+            level = level.strictest(*l);
+        }
+        if let Some(l) = self.by_kind.get(kind) {
+            level = level.strictest(*l);
+        }
+        level
+    }
+
+    /// The confinement of an agent of `kind` in `project`: the node's policy with that agent's level.
+    pub fn for_agent(&self, project: &str, kind: &str) -> SandboxPolicy {
+        let mut p = self.policy.clone();
+        p.level = self.level_for(project, kind);
+        p
+    }
+
+    /// Whether any agent may be confined here (the default, or any project or kind line, is not `off`): what the node needs for every
+    /// confined agent whatever runs (its control token, ADR-0082) is set up when this holds.
+    pub fn any_confined(&self) -> bool {
+        self.policy.level != Level::Off
+            || self.by_project.iter().any(|(_, l)| *l != Level::Off)
+            || self.by_kind.values().any(|l| *l != Level::Off)
+    }
+
+    /// Whether any agent may be kept off the network (`worktree-offline`, by default or by a line).
+    pub fn any_offline(&self) -> bool {
+        self.policy.level == Level::WorktreeOffline
+            || self
+                .by_project
+                .iter()
+                .any(|(_, l)| *l == Level::WorktreeOffline)
+            || self.by_kind.values().any(|l| *l == Level::WorktreeOffline)
+    }
+
+    /// The project and kind lines with their levels, for `agora doctor` to list.
+    pub fn lines(&self) -> Vec<(String, Level)> {
+        self.by_project
+            .iter()
+            .map(|(p, l)| (format!("sandbox.project.{p}"), *l))
+            .chain(
+                self.by_kind
+                    .iter()
+                    .map(|(k, l)| (format!("sandbox.kind.{k}"), *l)),
+            )
+            .collect()
+    }
+
+    /// The policy at the strictest level any agent may have here (the default or a line), for checks that must hold for every
+    /// confined agent (`agora doctor`): `off` only when no agent is confined.
+    pub fn strictest(&self) -> SandboxPolicy {
+        let mut p = self.policy.clone();
+        for l in self
+            .by_project
+            .iter()
+            .map(|(_, l)| *l)
+            .chain(self.by_kind.values().copied())
+        {
+            p.level = p.level.strictest(l);
+        }
+        p
+    }
+
+    /// The kinds whose manifests may widen confinement (`sandbox.trust_manifest`), the same for every agent.
+    pub fn trusted_kinds(&self) -> &[String] {
+        &self.policy.trusted_kinds
+    }
+
+    /// The node's own settings of the policy (its folders, its control token, ...), never its level: set by the node at start.
+    pub fn settings_mut(&mut self) -> &mut SandboxPolicy {
+        &mut self.policy
+    }
 }
 
 /// The node's confinement settings: the level and the extra paths the owner allows every agent (`sandbox.read`, `sandbox.write`).
@@ -773,6 +929,79 @@ mod tests {
             t(&format!("/work/{}2", "y".repeat(100))),
         );
         assert_ne!(a, b);
+    }
+
+    /// ADR-0047 decision 1: a project's or kind's line only raises an agent's level (never below the default), two lines for one
+    /// name keep the stricter, project ids compare as projects do (case folded), and what the node sets up for every confined agent
+    /// follows any line that confines.
+    #[test]
+    fn a_project_or_kind_line_only_raises_an_agents_level() {
+        use Level::{Off, Worktree, WorktreeOffline};
+        let mut s = Sandboxes::default();
+        assert_eq!(s.level_for("p", "k"), Off);
+        assert!(!s.any_confined() && !s.any_offline());
+        assert_eq!(s.strictest().level, Off);
+        s.set_kind("claude-code", Worktree);
+        assert!(s.any_confined() && !s.any_offline());
+        assert_eq!(s.level_for("p", "claude-code"), Worktree);
+        assert_eq!(s.level_for("p", "codex"), Off);
+        s.set_project(
+            "github.com/Acme/App#0123456789abcdef0123456789abcdef01234567",
+            WorktreeOffline,
+        );
+        assert_eq!(
+            s.level_for(
+                "github.com/acme/app#0123456789abcdef0123456789abcdef01234567",
+                "codex"
+            ),
+            WorktreeOffline
+        );
+        assert_eq!(
+            s.level_for(
+                "github.com/acme/app#0123456789abcdef0123456789abcdef01234567",
+                "claude-code"
+            ),
+            WorktreeOffline
+        );
+        assert!(s.any_offline());
+        assert_eq!(s.strictest().level, WorktreeOffline);
+        // A line without the root names every project of that remote, whatever its root and its case; another remote it does not.
+        s.set_project("gitlab.com/Team/Tool", Worktree);
+        assert_eq!(
+            s.level_for("gitlab.com/team/tool#abcdef", "codex"),
+            Worktree
+        );
+        assert_eq!(s.level_for("gitlab.com/team/tool2#abcdef", "codex"), Off);
+        assert_eq!(s.level_for("gitlab.com/team/tool", "codex"), Worktree);
+        assert!(line_names("folder:x", "folder:x") && !line_names("folder:x", "folder:y"));
+        assert!(!line_names(
+            "github.com/acme/app#0000",
+            "github.com/acme/app#1111"
+        ));
+        // A second line for one name keeps the stricter; `off` lowers nothing.
+        s.set_project(
+            "github.com/acme/app#0123456789abcdef0123456789abcdef01234567",
+            Off,
+        );
+        s.set_kind("claude-code", Off);
+        assert_eq!(
+            s.level_for(
+                "github.com/acme/app#0123456789abcdef0123456789abcdef01234567",
+                "codex"
+            ),
+            WorktreeOffline
+        );
+        assert_eq!(s.level_for("p", "claude-code"), Worktree);
+        // Over a confining default, an `off` line changes nothing.
+        let mut d = Sandboxes::new(SandboxPolicy {
+            level: Worktree,
+            ..SandboxPolicy::default()
+        });
+        d.set_kind("codex", Off);
+        d.set_project("p", Off);
+        assert_eq!(d.level_for("p", "codex"), Worktree);
+        assert_eq!(d.for_agent("p", "codex").level, Worktree);
+        assert!(d.any_confined());
     }
 
     #[test]
