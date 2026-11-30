@@ -192,10 +192,21 @@ child starts. The asynchronous `spawn` creates its pipes the same way and fails 
 created without explicit security its own default permissions (full access for the owner, the system and administrators, read for
 `Everyone`), and a restricted token passes only what its restricting groups (the agent, `Everyone`, `Users`, the logon session) are granted,
 so that end cannot be opened for writing. **Consequence: a Node-based agent (Claude Code, Gemini CLI and others) that starts a tool or an MCP
-server with piped stdio, Node's default, cannot do so when confined on Windows.** Real agents were not measured. A Rust stand-in program
-(Rust's standard library, piped stdio included) and `cmd` start children confined, so Rust agents such as Codex are expected to work, but no
-real Codex run was measured. ADR-0105 keeps this confinement and puts the fix in libuv (libuv/libuv#5464): its stdio pipes should carry
+server with piped stdio, Node's default, cannot do so when confined on Windows.** Bun has the same cause (Bun 1.4.5, `Bun.spawnSync` and
+`child_process` with pipes: `EPERM` from `uv_spawn`), so Bun-built agents (Claude Code's own executable, WrongStack, opencode) are in the same
+case. A Rust stand-in program (Rust's standard library, piped stdio included) and `cmd` start children confined. Real agents measured on
+2026-12-01 ([review](../reviews/2026-12-01-windows-confinement-real-agents.md)): none of Claude Code, Codex and WrongStack works confined
+as installed (their folders and homes under the profile are closed, besides the pipes). ADR-0105 keeps this confinement and puts the fix in libuv (libuv/libuv#5464): its stdio pipes should carry
 the creating token's default permissions. Until a Node release carries it, run Node-based agents on Windows with `sandbox = off`.
+
+**Windows PowerShell 5.1 does not start confined** ("Requested registry access is not allowed.", measured 2026-12-01), and PowerShell 7
+installed from the Store cannot be reached (its alias in `WindowsApps` is under the profile). An agent whose tools run through PowerShell
+cannot run them confined; `cmd` works.
+
+**A program named by bare name in a manifest gets no read grant on its folder** (the node grants a program's folder only for a path).
+A tool installed under the profile (`~\.local\bin`, `~\.bun\bin`) is then closed to its own agent; list its folder, the narrowest one, in
+`sandbox.read`. Its home (`~\.claude`, `~\.codex`, `~\.wrongstack`) must be readable and usually writable as well, which relabels the folder
+that holds its login.
 
 **Adapter and ACP (structured) agents cannot be confined on Windows** (#897). Windows confines terminal (PTY) agents only, so with any
 `sandbox` level other than `off` such an agent is refused before anything is created: `agent.sandbox_unavailable` with

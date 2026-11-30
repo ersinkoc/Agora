@@ -165,7 +165,8 @@ checkpoint and retention decision.
   last choice per kind and machine (web window and terminal client; never how the agent acts)
 - [ ] **M2.3 Confinement** (ADR-0047, ADR-0050, ADR-0083)
   - [x] per-project and per-kind choice of the level (decision 1): lines that only raise the default (2026-11-30)
-  - [ ] **win**: measure the Windows sandbox on real agents, then on by default if it holds
+  - [ ] **win**: measure the Windows sandbox on real agents, then on by default if it holds. Measured 2026-12-01: it does not hold (no
+    shipped real kind works confined; the Shell kind and git do), so it stays off; what is left is in follow-ups.md
   - [ ] Linux pathname sockets (ADR-0083) and the Windows socket rule
 - [ ] **M2.4 Team mode** (ADR-0049, P7-09): the remaining steps in `phase-7.md`, then a two-person run on the LAN (**human**)
 - [ ] **M2.5 Desktop app** (ADR-0048, P7-06): the remaining steps; signed and notarized builds wait on M4.2

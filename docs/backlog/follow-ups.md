@@ -125,7 +125,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Node.js agents cannot spawn when confined** (was #895; ADR-0105). Cause in libuv's `src/win/pipe.c` (the server end of the stdio pipe
   is created with NULL security attributes). Filed upstream as libuv/libuv#5464 with a fix proposed in libuv/libuv#5467. Done when a
   Node.js release carrying the fix is verified confined on Windows (ADR-0105 decision 4); until then the docs say Node-based agents do not
-  work confined on Windows.
+  work confined on Windows. Bun 1.4.5 fails the same way (2026-12-01), so Bun-built agents (Claude Code, WrongStack, opencode) wait on a
+  Bun release with the fix too. Node 26.13.0 does not have it yet.
+- **Windows confinement with real agents** (M2.3, [review of 2026-12-01](../reviews/2026-12-01-windows-confinement-real-agents.md)): no
+  shipped real kind works confined. Left besides the pipes above: the node grants a program named by bare name no folder (resolve it
+  through `PATH` and grant its folder, as for a path); a tool's home under the profile must be opened by the owner, and Codex's is refused
+  with `label_failed`; msys (Claude Code's shell tool) and Windows PowerShell 5.1 do not start at Low integrity; an ended confined agent's
+  view says only "Finished", with no reason. Also: a confined agent still running when the node stops keeps its entries until the next
+  node start (`agora down` could take them back as it ends the agent).
 - **Holder link G2:** widen `holder_link_write_bound`'s window if it ever flakes (none seen).
 - **Shutdown-safe state:** a real log-off / `shutdown /r` run of #1231's session-end window (on hold until the maintainer says go).
 - **Store PowerShell leaves the terminal's job:** `pwsh` installed from the Store (WindowsApps, the default install) started in a terminal,

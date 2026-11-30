@@ -2,6 +2,12 @@
 Status: Accepted
 Date: 2026-11-11
 
+Built, and switched off (`ENABLED = false`). Measured with real agents on 2026-12-01 ([review](../reviews/2026-12-01-windows-confinement-real-agents.md)):
+it does not hold yet. The Shell kind and git work confined, and the switch changes nothing under the default policy. Claude Code,
+Codex and WrongStack do not start or end at once: their homes and folders under the profile are closed, Node and Bun cannot start a
+child on pipes, msys and Windows PowerShell 5.1 do not start, and structured kinds are refused. It stays off until the four
+conditions in that review hold.
+
 Maintainer review (2026-11-11): changes requested. The decision supplied in the working session was
 "0050 değişiklik, 0051 kabul". The revised design below was then accepted ("0050 kabul").
 

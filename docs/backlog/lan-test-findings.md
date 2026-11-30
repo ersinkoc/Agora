@@ -88,6 +88,10 @@ branch (`docs/fordevs/`). Each row is something the run showed that no CI run ha
   third-party entries that are not restored afterwards. Open: maintainer decisions (program folder, Codex's home, exit reason, cost of large
   folders), see the `comms` report of 2026-11-11 19:25 UTC.
 
+  Measured again on 2026-12-01 (Codex 0.172.0, [review](../reviews/2026-12-01-windows-confinement-real-agents.md)): reason 1 still holds
+  (ended after 1.1 s); with only its program folders listed (81 files, no measurable cost) it still ends at once, its home not opened. The
+  re-derivation was seen again on one file below a listed folder.
+
 ## Hub, node and window under outages (Windows, 2026-11-14)
 
 Measured with the real binaries and Chromium (`comms`: `log/2026-11-14-0115-windows-link-resilience-findings.md`). With the hub dead
