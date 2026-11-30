@@ -13,4 +13,5 @@ in a fresh folder under .temp_files/reserved-names/plain:
   then opens the other file.
 So the rule should not lean on what WHITE does: refusing the whole set (stems con/prn/aux/nul/com1-9/lpt1-9, any case, any
 extension, and a part ending in `.`) is right for Windows 10 nodes and for bare `nul` on 11. Rust's std does not add `\?\` for
-short paths, so the node sees the same as above. I would add `com0`/`lpt0`? No: both are plain files on 11 and not devices on 10.
+short paths, so the node sees the same as above. Correction: Microsoft's naming rules also list COM0 and LPT0 as reserved; they are
+plain files on WHITE, but I have not checked Windows 10, so include com0/lpt0 in the set to be safe.
