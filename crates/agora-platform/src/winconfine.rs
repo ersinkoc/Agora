@@ -1756,8 +1756,12 @@ fn recover_in(ledgers: &Path) {
                         .then_some(())
                         .ok_or(e)
                 })
-            } else {
+            } else if has_explicit_ace_for(folder, sid.0) {
                 change_acl(folder, sid.0, 0, false)
+            } else {
+                // As `drop` does: a read grant left out at the start (`System32`) has no entry, and asking to remove it is refused.
+                // Nor is a tree walked again whose entry an earlier recovery already took back.
+                Ok(())
             };
             if undone.is_err() {
                 clean = false;
@@ -2282,6 +2286,46 @@ mod tests {
             "the folder to write is granted: {on_work}"
         );
         assert!(ledger_files.is_empty(), "ledgers left: {ledger_files:?}");
+    }
+
+    /// A crashed node's agent with a read grant left out (`System32`): recovery takes back what was granted and drops the ledger. It
+    /// tried to take back the left-out entry too, was refused, and kept the ledger for good, so every node start tried again (WHITE,
+    /// 2026-12-01, t-394).
+    #[test]
+    fn recovery_drops_a_ledger_whose_read_grant_was_left_out() {
+        let root = scratch("recover-left-out");
+        let ledgers = root.join("ledgers");
+        let (work, locked) = (root.join("work"), root.join("locked"));
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&locked).unwrap();
+        unchangeable(&locked);
+        let system32 = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+        let refused = unchangeable_of(&[&locked, &system32]);
+        if refused.is_empty() {
+            remove(&root);
+            eprintln!("skipped: no folder here that this process may not re-permission");
+            return;
+        }
+        let sandbox = Sandbox {
+            read: refused,
+            write: vec![work.clone()],
+            ..Default::default()
+        };
+        let c = Confinement::in_ledger_dir(&sandbox, &ledgers, None).unwrap();
+        let sid = Sid::from_string(&c.sid_text).unwrap();
+        let ledger = c.ledger.clone();
+        // A crash: nothing is taken back, and the owner is gone.
+        std::mem::forget(c);
+        let text = std::fs::read_to_string(&ledger).unwrap();
+        let rest = text.split_once('\n').unwrap().1;
+        std::fs::write(&ledger, format!("{ENDED_OWNER}\n{rest}")).unwrap();
+
+        recover_in(&ledgers);
+        let entry_stayed = has_explicit_ace_for(&work, sid.0);
+        let ledger_stayed = ledger.exists();
+        remove(&root);
+        assert!(!entry_stayed, "the agent's entry on its folder stayed");
+        assert!(!ledger_stayed, "the ledger stayed although all is undone");
     }
 
     /// Only reads are left out: a folder to write whose permissions the user may not change still fails the start, with nothing left.
