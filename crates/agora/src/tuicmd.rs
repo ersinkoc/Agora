@@ -1343,9 +1343,14 @@ fn read_text_key(rx: &mpsc::Receiver<u8>, wait: Duration) -> Option<u8> {
 /// The rest of a key that began with ESC, for a typed line: Esc alone (or with one more byte) is Esc; an `ESC [` sequence is no key.
 fn escape_text_key(rx: &mpsc::Receiver<u8>) -> Option<u8> {
     let next = || rx.recv_timeout(Duration::from_millis(15)).ok();
-    if next() != Some(b'[') {
-        let _ = next();
-        return Some(0x1b);
+    match next() {
+        None => return Some(0x1b),
+        Some(b'[') => {}
+        Some(b'O') => {
+            let _ = next();
+            return None;
+        }
+        Some(_) => return Some(0x1b),
     }
     for _ in 0..32 {
         match next() {
@@ -1371,10 +1376,20 @@ fn read_key_or_gone(rx: &mpsc::Receiver<u8>, wait: Duration) -> Result<Option<u8
 /// Esc nor leaves its tail to be read as typed keys; ESC with anything else, or alone for 15 ms, as Esc.
 fn escape_key(rx: &mpsc::Receiver<u8>) -> Option<u8> {
     let next = || rx.recv_timeout(Duration::from_millis(15)).ok();
-    if next() != Some(b'[') {
-        // ESC and one more byte (Alt and a key) are Esc, as before.
-        let _ = next();
-        return Some(0x1b);
+    match next() {
+        None => return Some(0x1b),
+        Some(b'[') => {}
+        Some(b'O') => {
+            return match next() {
+                Some(b'A') => Some(b'k'),
+                Some(b'B') => Some(b'j'),
+                Some(b'D') => Some(0x7f),
+                Some(b'C') => Some(b'\r'),
+                Some(0x40..=0x7e) => None,
+                Some(_) | None => Some(0x1b),
+            };
+        }
+        Some(_) => return Some(0x1b),
     }
     // Parameters up to the final byte; one longer than `input`'s longest is not a key and is dropped.
     for _ in 0..32 {
@@ -10810,5 +10825,36 @@ mod alert_tests {
         assert_eq!(off, say.text(key!("tui-bell-off"), &[]));
         toggle_bell(&say, &mut c);
         assert!(c.alerts.prefs.sound && c.app.bell);
+    }
+
+    #[test]
+    fn f343_escape_key_lone_esc_and_ss3_arrows() {
+        // 1. Lone Esc followed by 'x' after 20ms must return Esc and NOT swallow 'x'.
+        let (tx, rx) = mpsc::channel();
+        let h = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            let _ = tx.send(b'x');
+        });
+        assert_eq!(escape_key(&rx), Some(0x1b));
+        h.join().unwrap();
+        assert_eq!(
+            rx.try_recv(),
+            Ok(b'x'),
+            "next keystroke after lone Esc was swallowed"
+        );
+
+        // 2. SS3 arrow Up (\x1bOA -> escape_key sees "OA") must return Some(b'k'), not Esc.
+        let (tx2, rx2) = mpsc::channel();
+        tx2.send(b'O').unwrap();
+        tx2.send(b'A').unwrap();
+        assert_eq!(escape_key(&rx2), Some(b'k'));
+
+        // 3. escape_text_key on SS3 arrow (\x1bOA) must return None (ignored), not Esc, and not swallow 'y'.
+        let (tx3, rx3) = mpsc::channel();
+        tx3.send(b'O').unwrap();
+        tx3.send(b'A').unwrap();
+        tx3.send(b'y').unwrap();
+        assert_eq!(escape_text_key(&rx3), None);
+        assert_eq!(rx3.try_recv(), Ok(b'y'));
     }
 }

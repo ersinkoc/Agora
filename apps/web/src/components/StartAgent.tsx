@@ -153,6 +153,7 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
     return () => { current = false; };
   }, [node, loadKinds]);
   const chooseGen = useRef(0);
+  useEffect(() => () => { lookGen.current++; chooseGen.current++; }, []);
   const changePath = (value: string) => { chooseGen.current++; setPath(value); setInfo(undefined); setError(undefined); setBusy(false); setSeparate(false); setAcceptIdentityChange(false); };
   const changeNode = (id: string) => { setNode(id); changePath(projects.find(p => p.node === id)?.path ?? ''); };
   // The machine and its project can reach the view after the window opened (a node that has just dialed in). Then the window

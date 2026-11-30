@@ -237,13 +237,16 @@ export function FileManager({ files, rootName, onTerminal, terminalWhy }: {
     try { await navigator.clipboard.writeText(focusPath ?? (dir || '.')); say('fm-copied'); } catch { say('fm-copy-failed'); }
   };
   const download = async (item: FileItem) => {
+    const gen = generation.current;
     try {
       const bytes = await files.read(joinPath(dir, item.name));
+      // A download the person asked for is saved even if they moved on meanwhile (its path was taken at the click); only a failure
+      // that belongs to an earlier view is not said.
       const url = URL.createObjectURL(new Blob([bytes as BlobPart]));
       const a = document.createElement('a');
       a.href = url; a.download = item.name; a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch { say('fm-download-failed'); }
+    } catch { if (generation.current === gen) say('fm-download-failed'); }
   };
   const target = preview?.item ?? (cursorItem && !cursorItem.isDir ? cursorItem : undefined);
   const canDownload = !!target && !target.secret;

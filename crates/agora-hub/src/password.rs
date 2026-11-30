@@ -277,36 +277,50 @@ fn drop_unvouched_in(conn: &rusqlite::Connection) -> Result<usize, PasswordError
 
 /// A password change as one transaction (Codex review of #1027): the new hash is stored, every session but the one whose token
 /// hash is `keep_session` ends, and every unvouched passkey goes, or nothing changes. The hash is derived before, outside it.
-/// Returns how many sessions ended.
-pub(crate) fn commit_change(
+/// Like [`commit_change`], but refuses (`Ok(None)`) if the stored password changed since `expected` was read.
+pub(crate) fn commit_change_if(
     store: &SqliteStore,
+    expected: Option<&str>,
     hashed: &str,
     keep_session: &[u8],
-) -> Result<usize, PasswordError> {
-    commit(store, Some(hashed), Some(keep_session)).map(|revoked| revoked.unwrap_or(0))
+) -> Result<Option<usize>, PasswordError> {
+    commit(store, Some(expected), Some(hashed), Some(keep_session))
 }
 
 /// `agora password set` (#1029): stores the already derived `hashed`, ends every session and drops every unvouched passkey in one
 /// write transaction, or changes nothing. Returns how many sessions ended.
 pub fn set_and_sign_out_all(store: &SqliteStore, hashed: &str) -> Result<usize, PasswordError> {
-    commit(store, Some(hashed), None).map(|revoked| revoked.unwrap_or(0))
+    commit(store, None, Some(hashed), None).map(|revoked| revoked.unwrap_or(0))
 }
 
 /// `agora password clear` (#1029): removes the password, ends every session and drops every unvouched passkey in one write
 /// transaction, or changes nothing. `None` when no password was set: then nothing changes either.
 pub fn clear_and_sign_out_all(store: &SqliteStore) -> Result<Option<usize>, PasswordError> {
-    commit(store, None, None)
+    commit(store, None, None, None)
 }
 
 /// The password becomes `hashed` (or none), the sessions end (all, or all but `keep_session`) and the unvouched passkeys go, in one
-/// write transaction. `None`, with nothing changed, when clearing and no password was set.
+/// write transaction. `None`, with nothing changed, when clearing and no password was set, or when `expected` no longer matches.
 fn commit(
     store: &SqliteStore,
+    expected: Option<Option<&str>>,
     hashed: Option<&str>,
     keep_session: Option<&[u8]>,
 ) -> Result<Option<usize>, PasswordError> {
     let mut conn = store.lock()?;
     let tx = crate::store::write_tx(&mut conn)?;
+    if let Some(expected) = expected {
+        let current: Option<Vec<u8>> = tx
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![SETTING],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if current.as_deref() != expected.map(str::as_bytes) {
+            return Ok(None);
+        }
+    }
     match hashed {
         Some(hashed) => {
             tx.execute(
@@ -1182,5 +1196,22 @@ mod tests {
             counts(&store),
             (2, vec!["pk-u".to_string(), "pk-v".to_string()])
         );
+    }
+
+    #[test]
+    fn f344_commit_change_if_rejects_concurrent_password_set() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let keep = b"keep-sess";
+        let hash1 = hash_with("first password!", 1).unwrap();
+        let hash2 = hash_with("second password!", 1).unwrap();
+        // First request saw `stored == None` and commits hash1.
+        assert_eq!(
+            commit_change_if(&store, None, &hash1, keep).unwrap(),
+            Some(0)
+        );
+        // Second concurrent request also saw `stored == None`, so it must be refused.
+        assert_eq!(commit_change_if(&store, None, &hash2, keep).unwrap(), None);
+        assert!(ScreenPassword::new(&store).verify("first password!"));
+        assert!(!ScreenPassword::new(&store).verify("second password!"));
     }
 }

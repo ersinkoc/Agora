@@ -3199,6 +3199,18 @@ where
     Ok(())
 }
 
+/// When a certificate just signed stops being valid, in ms: read from the certificate itself, so enrolment and renewal report the same
+/// end (audit F345); `now + lifetime` only if it cannot be read.
+fn cert_not_after_ms(cert_pem: &str, now_ms: u64, lifetime_ms: u64) -> u64 {
+    crate::ca::cert_not_after_secs(cert_pem)
+        .ok()
+        .and_then(|s| u64::try_from(s).ok())
+        .map_or_else(
+            || now_ms.saturating_add(lifetime_ms),
+            |s| s.saturating_mul(1000),
+        )
+}
+
 /// ADR-0085: answers a machine's `RenewRequest`. The refusal reasons are `enroll.renew_refused`'s; a CSR that does not parse is an invalid
 /// message; a store that cannot be read or written is `internal` (the machine keeps its certificate and asks again).
 fn renew_certificate(
@@ -3218,13 +3230,7 @@ fn renew_certificate(
     match Enrollment::new(hub.store()).renew(ca, &from, &r.csr_pem, now) {
         Ok(issued) => {
             // From the certificate itself: a certificate sent again keeps its own end.
-            let not_after_ms = crate::ca::cert_not_after_secs(&issued.cert_pem)
-                .ok()
-                .and_then(|s| u64::try_from(s).ok())
-                .map_or_else(
-                    || now.saturating_add(ca.lifetime_ms()),
-                    |s| s.saturating_mul(1000),
-                );
+            let not_after_ms = cert_not_after_ms(&issued.cert_pem, now, ca.lifetime_ms());
             v1::CommandResponse {
                 request_id: request_id.to_string(),
                 result: Some(command_response::Result::Ok(v1::CommandOk {
@@ -3369,23 +3375,27 @@ where
             .await?;
         return Err(ServeError::Refused);
     };
+    let now = now_ms();
     let mut enrollment = Enrollment::with_lockout(hub.store(), Arc::clone(lockout));
-    let result = enrollment.redeem(ca, &e.code, &e.node_id, &e.csr_pem, now_ms());
+    let result = enrollment.redeem(ca, &e.code, &e.node_id, &e.csr_pem, now);
     let resp = match result {
-        Ok(issued) => v1::CommandResponse {
-            request_id: req.request_id.clone(),
-            result: Some(command_response::Result::Ok(v1::CommandOk {
-                result: Some(command_ok::Result::Enroll(v1::EnrollResponse {
-                    cert_pem: issued.cert_pem,
-                    ca_pem: ca.cert_pem().to_string(),
-                    not_after_ms: now_ms() + ca.lifetime_ms(),
-                    // ADR-0061: candidates only; the owner at the machine says which ones it trusts.
-                    devices: crate::devices::Devices::new(hub.store())
-                        .list_for_node(&e.node_id)
-                        .unwrap_or_default(),
+        Ok(issued) => {
+            let not_after_ms = cert_not_after_ms(&issued.cert_pem, now, ca.lifetime_ms());
+            v1::CommandResponse {
+                request_id: req.request_id.clone(),
+                result: Some(command_response::Result::Ok(v1::CommandOk {
+                    result: Some(command_ok::Result::Enroll(v1::EnrollResponse {
+                        cert_pem: issued.cert_pem,
+                        ca_pem: ca.cert_pem().to_string(),
+                        not_after_ms,
+                        // ADR-0061: candidates only; the owner at the machine says which ones it trusts.
+                        devices: crate::devices::Devices::new(hub.store())
+                            .list_for_node(&e.node_id)
+                            .unwrap_or_default(),
+                    })),
                 })),
-            })),
-        },
+            }
+        }
         Err(EnrollError::LockedOut { .. }) => error_response(
             &req.request_id,
             &Error::new(ErrorCode::AuthForbidden).with("action", "enroll"),
@@ -4826,5 +4836,11 @@ mod opening_tests {
                 .as_deref(),
             Some("ok")
         );
+    }
+
+    #[test]
+    fn f345_cert_not_after_ms_saturating_and_parsed() {
+        assert_eq!(cert_not_after_ms("not a cert", u64::MAX - 5, 100), u64::MAX);
+        assert_eq!(cert_not_after_ms("not a cert", 1_000, 5_000), 6_000);
     }
 }

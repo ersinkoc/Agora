@@ -299,6 +299,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const [forgetError, setForgetError] = useState<string | undefined>();
   const forgetGen = useRef(0);
   useEffect(() => { forgetGen.current++; setForgetError(undefined); }, [onForget]);
+  useEffect(() => () => { forgetGen.current++; }, []);
   const removeClosed = (ids: string[]) => {
     if (!onForget) { dismiss(ids); return; }
     const gen = forgetGen.current;

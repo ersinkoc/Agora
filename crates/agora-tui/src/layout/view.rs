@@ -474,7 +474,7 @@ pub fn draw(
             let Some(p) = find(&id) else { continue };
             let front = p.id == placed.id;
             let waits = needs_you(p, tiles);
-            used += text.chars().count();
+            used += Span::raw(text.as_str()).width();
             let in_accent = front && focused && tiles.keyboard;
             let style = if waits && !in_accent {
                 st.attention
@@ -498,7 +498,7 @@ pub fn draw(
         }
         if focused && tiles.zoomed {
             let note = format!(" {} ", t(key!("tui-layout-maximized"), &[]));
-            if used + note.chars().count() <= width {
+            if used + Span::raw(note.as_str()).width() <= width {
                 spans.push(Span::styled(note, bar_style));
             }
         }

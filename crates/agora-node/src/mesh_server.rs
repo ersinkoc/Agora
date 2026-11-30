@@ -1238,7 +1238,7 @@ fn take_next_reply(
                     // A refusal (the owner turned it off, say) is the answer; the sequence stays unknown.
                     return Some(reply(result));
                 };
-                committed + 1
+                committed.saturating_add(1)
             }
             Got::Off(m) => return Some(m),
         },
@@ -1261,13 +1261,13 @@ fn take_next_reply(
                 .and_then(|c| c.parse::<u64>().ok())
                 .or_else(|| text["error"]["params"]["committed_seq"].as_u64());
             if let Some(c) = committed {
-                next = c + 1;
+                next = c.saturating_add(1);
                 continue;
             }
         }
         // A committed answer moves the sequence on; a refusal before the hub committed anything keeps it.
         let after = if text["request_seq"].as_u64() == Some(next) {
-            next + 1
+            next.saturating_add(1)
         } else {
             next
         };
@@ -1901,6 +1901,7 @@ impl MeshServer {
     pub(crate) fn hub_disconnected(&self) {
         self.subtasks_agreed.store(false, Ordering::Release);
         self.take_next.agreed.store(false, Ordering::Release);
+        self.fleet.hub.store(false, Ordering::Release);
     }
 
     /// ADR-0131: node policy `mesh.take_next` (default off).
@@ -7290,6 +7291,100 @@ mod tests {
                 .all(|r| r["partial"] == false),
             "{rows}"
         );
+        drop(c);
+        server.unregister(&id);
+        drop(server);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn f339_hub_disconnected_clears_fleet_hub() {
+        let dir = std::env::temp_dir().join(format!("agora-f339-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        assert!(!server.fleet.hub.load(Ordering::Acquire));
+        server.hub_welcomed(&[agora_protocol::handshake::FLEET_STATUS_V1.to_string()]);
+        assert!(server.fleet.hub.load(Ordering::Acquire));
+        server.hub_disconnected();
+        assert!(
+            !server.fleet.hub.load(Ordering::Acquire),
+            "fleet.hub must be cleared on hub_disconnected"
+        );
+        drop(server);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn f340_take_next_reply_u64_max_no_overflow() {
+        struct MaxSeqLink;
+        impl RemoteLink for MaxSeqLink {
+            fn post(
+                &self,
+                _from: &str,
+                _to: &str,
+                _subject: &str,
+                _refs: &[String],
+                done: Box<dyn FnOnce(Result<(), String>) + Send>,
+            ) {
+                done(Err("unused".into()));
+            }
+            fn board(
+                &self,
+                _from_agent: &str,
+                _project: &str,
+                _tool: &str,
+                _arguments_json: &str,
+                done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+            ) {
+                done(Err("unused".into()));
+            }
+            fn take_next(
+                &self,
+                _agent: &str,
+                _project: &str,
+                _run: [u8; 16],
+                _request_seq: u64,
+                done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+            ) {
+                let text = json!({"outcome": "empty", "request_seq": u64::MAX}).to_string();
+                done(Ok(BoardReply {
+                    shared: true,
+                    result_json:
+                        json!({"content": [{"type": "text", "text": text}], "isError": false})
+                            .to_string(),
+                }));
+            }
+        }
+        struct Gate;
+        impl TakeNextGate for Gate {
+            fn run(&self, _: &AgentId) -> Result<[u8; 16], &'static str> {
+                Ok([1u8; 16])
+            }
+        }
+
+        let dir = std::env::temp_dir().join(format!("agora-f340-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        server.set_remote_allowed(true);
+        server.set_take_next_allowed(true);
+        server.set_take_next_gate(Arc::new(Gate));
+        server.set_remote(Arc::new(MaxSeqLink));
+        server.hub_welcomed(&[agora_protocol::handshake::BOARD_TAKE_NEXT_V1.into()]);
+        let id = AgentId::new("a1");
+        let sock = server
+            .register(AgentInfo {
+                id: id.clone(),
+                kind: "codex".into(),
+                node: "n".into(),
+                project: "p".into(),
+                label: "a1".into(),
+                worktree: String::new(),
+                state: "idle".into(),
+            })
+            .unwrap();
+        let mut c = Client::new(&sock);
+        let resp = c.tool("task_take_next", json!({}));
+        assert_eq!(resp["outcome"], "empty");
         drop(c);
         server.unregister(&id);
         drop(server);

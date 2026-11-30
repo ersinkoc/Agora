@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { span } from '../net/fleet';
 import type { PairCard, PairRecent, PairWindow } from '../net/pairing';
@@ -49,10 +49,16 @@ export function PairWindowControl({ ui, now: clock, intro }: { ui: PairingUi; no
     return () => clearInterval(timer);
   }, [open, clock]);
   const now = clock ?? ticked;
+  const runGen = useRef(0);
+  useEffect(() => { runGen.current++; setBusy(false); setFailed(false); }, [ui.onOpen, ui.onClose]);
+  useEffect(() => () => { runGen.current++; }, []);
   const run = async (f: (() => Promise<boolean>) | undefined) => {
     if (!f) return;
+    const gen = ++runGen.current;
     setBusy(true);
-    setFailed(!(await f().catch(() => false)));
+    const ok = await f().catch(() => false);
+    if (runGen.current !== gen) return;
+    setFailed(!ok);
     setBusy(false);
   };
   const left = ui.window ? Math.max(0, ui.window.closesAtMs - now) : 0;

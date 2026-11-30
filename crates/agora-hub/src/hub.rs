@@ -1385,6 +1385,17 @@ impl Hub {
             return a;
         }
         if a.events.is_empty() {
+            if !matches!(
+                a.verdict,
+                crate::board::Verdict::Done {
+                    is_error: false,
+                    ..
+                }
+            ) {
+                if let Some(board) = before {
+                    self.boards.restore(project, board);
+                }
+            }
             return a;
         }
         let mut events = std::mem::take(&mut a.events);

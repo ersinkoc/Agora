@@ -241,6 +241,14 @@ impl<'a> Users<'a> {
     /// Who holds this session token and what they may do: the owner when the session names no person, nothing when the person is gone.
     pub fn access_of_session(&self, token_hash: &[u8]) -> Option<Access> {
         let conn = self.store.lock().ok()?;
+        let tx = conn.unchecked_transaction().ok()?;
+        Self::access_of_session_in(&tx, token_hash)
+    }
+
+    pub(crate) fn access_of_session_in(
+        conn: &rusqlite::Connection,
+        token_hash: &[u8],
+    ) -> Option<Access> {
         let user: Option<Option<String>> = conn
             .query_row(
                 "SELECT user_id FROM sessions WHERE token_hash = ?1",

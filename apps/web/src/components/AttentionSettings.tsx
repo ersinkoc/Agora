@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import { ATTENTION_MODES, attentionPrefs, type AttentionMode, type NotifyMode } from '../net/attention';
 import { useAppNotify } from './useAppNotify';
@@ -18,9 +18,12 @@ export function AttentionSettings({ inApp }: { inApp?: boolean }) {
   const [browserPerm, setPerm] = useState<NotificationPermission | 'unsupported'>(() => (typeof Notification === 'undefined' ? 'unsupported' : Notification.permission));
   const perm = app ? 'unsupported' : browserPerm;
   const on = notify !== 'off' && perm === 'granted';
+  // Set on every mount, not only at creation: StrictMode mounts, cleans up and mounts again in development.
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const enable = () => {
     try {
-      void Notification.requestPermission().then((p) => { setPerm(p); attentionPrefs.setNotify(p === 'granted' ? 'generic' : 'off'); }).catch(() => setPerm('denied'));
+      void Notification.requestPermission().then((p) => { if (!mounted.current) return; setPerm(p); attentionPrefs.setNotify(p === 'granted' ? 'generic' : 'off'); }).catch(() => { if (mounted.current) setPerm('denied'); });
     } catch { setPerm('unsupported'); }
   };
   const cannot = perm === 'unsupported' || perm === 'denied';

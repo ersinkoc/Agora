@@ -165,7 +165,7 @@ function ThemeGrid({ list, entries, ask }: { list: CatalogList | undefined; entr
           );
         })}
       </ul>
-      {shown && <ThemeDetails entry={shown} read={reads[shown.id]} onClose={() => setOpen(undefined)} onInstall={() => install(shown)} installedAs={installedOf(shown, state.user)} />}
+      {shown && <ThemeDetails key={shown.id} entry={shown} read={reads[shown.id]} onClose={() => setOpen(undefined)} onInstall={() => install(shown)} installedAs={installedOf(shown, state.user)} />}
     </div>
   );
 }

@@ -1320,12 +1320,12 @@ fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                 .map(|v| v.worktree.to_string_lossy().into_owned())
                 .unwrap_or_default();
             let branch = view.as_ref().map(|v| v.branch.clone()).unwrap_or_default();
-            if !a.prompt.is_empty() {
-                if let Some(t) = sup.terminal(&id) {
-                    let _ = t.send_input(format!("{}\r", a.prompt).into_bytes());
-                }
-            }
             let has_terminal = sup.terminal(&id).is_some();
+            let prompt_term = if !a.prompt.is_empty() {
+                sup.terminal(&id).and_then(|h| h.input_handle().ok())
+            } else {
+                None
+            };
             let session = sup.session_of(&id);
             drop(sup);
             // P2-16: under a policy that refuses skipping, the agent's first reports are judged by the tick before it is announced;
@@ -1346,6 +1346,13 @@ fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                 );
                 if let Some(session) = &session {
                     ev.session_reported(&id, session);
+                }
+            }
+            if !a.prompt.is_empty() {
+                if let Some(control) = prompt_term {
+                    let _ = crate::task_dispatch::type_prompt(&control, &a.prompt);
+                } else if !has_terminal {
+                    let _ = submit_to_adapter(ctx, ctx.sup(), &id, &a.prompt, |_| {});
                 }
             }
             ctx.wake_git();
@@ -3595,6 +3602,72 @@ mod idempotency_tests {
         n.ctx.sup().stop(&AgentId::new(&s.agent_id)).unwrap();
         assert!(n.forget(&s.agent_id).is_ok());
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn f346_agent_start_sends_prompt_to_terminal() {
+        if !agora_platform::PTY_SUPPORTED || !sh_on_path() {
+            return;
+        }
+        let dir = forget_dir("f346-start-prompt");
+        let repo = dir.join("proj");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "x").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "init"]);
+        let mut sup = bare_supervisor();
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"shell\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n",
+            )
+            .unwrap(),
+        );
+        let projects = vec![ProjectEntry {
+            id: "p".into(),
+            name: "proj".into(),
+            root: repo,
+        }];
+        let n = Forgetting::new(
+            "f346",
+            sup,
+            projects,
+            crate::ledger::Ledger::in_memory(),
+            dir.clone(),
+        );
+        let started = execute(
+            &n.ctx,
+            &Cmd::AgentStart(v1::AgentStart {
+                kind: "shell".into(),
+                prompt: "echo f346-ok".into(),
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+        let Some(v1::command_ok::Result::AgentStart(s)) = started.result else {
+            panic!("not a start");
+        };
+        let id = AgentId::new(&s.agent_id);
+        // The prompt reached the program: its output is on the terminal (the shell echoes the line, then runs it).
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let ran = loop {
+            let screen = n
+                .ctx
+                .sup()
+                .terminal(&id)
+                .map(|t| t.snapshot().lines.join("\n"))
+                .unwrap_or_default();
+            if screen.lines().any(|l| l.trim() == "f346-ok") || std::time::Instant::now() > end {
+                break screen;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        assert!(
+            ran.lines().any(|l| l.trim() == "f346-ok"),
+            "the prompt never ran:\n{ran}"
+        );
+        n.ctx.sup().stop(&id).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// ADR-0108: a resume that read the agent's ledger entry before a forget dropped it is refused when it takes the supervisor's lock

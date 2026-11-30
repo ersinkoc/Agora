@@ -968,7 +968,13 @@ impl App {
                 // N (the next that needs you, as in the web window) and w (close the tab) are commands ([`crate::keys`]); a
                 // lowercase n stays the caller's ("no" to a request).
                 Key::Char('<') => self.tree_width = self.tree_width.saturating_sub(2).max(MIN_TREE),
-                Key::Char('>') => self.tree_width = self.tree_width.saturating_add(2),
+                Key::Char('>') => {
+                    self.tree_width = self.tree_width.saturating_add(2);
+                    let max_w = self.areas(cx.area).tree_box.width;
+                    self.tree_width = self
+                        .tree_width
+                        .min(max_w.max(MIN_TREE.min(self.tree_width)));
+                }
                 k => self.common(k, cx, out),
             },
             Focus::Inspector => match k {
@@ -2358,7 +2364,7 @@ impl App {
             let inner = block.inner(r);
             block.render(r, buf);
             let inner = Rect {
-                x: inner.x + 1,
+                x: inner.x.saturating_add(1),
                 width: inner.width.saturating_sub(2),
                 ..inner
             };
@@ -2688,7 +2694,7 @@ pub fn note_area(body: Rect, lines: &[String]) -> Rect {
         .min((body.height / 2).max(3))
         .min(body.height);
     Rect {
-        x: body.x + (body.width - width) / 2,
+        x: body.x.saturating_add((body.width - width) / 2),
         y: body.bottom().saturating_sub(height),
         width,
         height,
@@ -2709,8 +2715,8 @@ pub fn dialog_layout(area: Rect, lines: &[String]) -> (Rect, Vec<String>) {
         .unwrap_or(u16::MAX)
         .min(area.height.saturating_sub(2).max(1).min(area.height));
     let r = Rect {
-        x: area.x + (area.width - width) / 2,
-        y: area.y + (area.height - height) / 2,
+        x: area.x.saturating_add((area.width - width) / 2),
+        y: area.y.saturating_add((area.height - height) / 2),
         width,
         height,
     };
@@ -2846,7 +2852,7 @@ fn dialog(area: Rect, buf: &mut ratatui::buffer::Buffer, lines: &[String]) {
     let inner = block.inner(r);
     block.render(r, buf);
     let inner = Rect {
-        x: inner.x + 1,
+        x: inner.x.saturating_add(1),
         width: inner.width.saturating_sub(2),
         ..inner
     };
@@ -2901,10 +2907,21 @@ pub fn event_from(ev: &crossterm::event::Event) -> Option<Event> {
                 MouseEventKind::ScrollDown => MouseKind::ScrollDown,
                 _ => return None,
             };
+            let mut mods = 0u8;
+            if m.modifiers.contains(KeyModifiers::SHIFT) {
+                mods |= SHIFT;
+            }
+            if m.modifiers.contains(KeyModifiers::ALT) {
+                mods |= crate::termio::ALT;
+            }
+            if m.modifiers.contains(KeyModifiers::CONTROL) {
+                mods |= CTRL;
+            }
             Event::Mouse(Mouse {
                 kind,
                 col: m.column,
                 row: m.row,
+                mods,
                 ..Default::default()
             })
         }

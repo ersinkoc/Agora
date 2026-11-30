@@ -223,14 +223,25 @@ impl<'a> SignIn<'a> {
 
     /// Is this a live session?
     pub fn check(&self, token: &str, now_ms: u64) -> bool {
-        let Ok(conn) = self.store.lock() else {
+        let Ok(mut conn) = self.store.lock() else {
             return false;
         };
         let hash = token_hash(token);
-        let expires_ms = conn
+        let Ok(tx) = crate::store::write_tx(&mut conn) else {
+            return false;
+        };
+        let ok = Self::check_in_tx(&tx, &hash, now_ms);
+        if tx.commit().is_err() {
+            return false;
+        }
+        ok
+    }
+
+    fn check_in_tx(tx: &rusqlite::Transaction<'_>, hash: &[u8], now_ms: u64) -> bool {
+        let expires_ms = tx
             .query_row(
                 "SELECT expires_ms FROM sessions WHERE token_hash = ?1",
-                [&hash],
+                [hash],
                 |r| r.get::<_, i64>(0),
             )
             .optional()
@@ -240,12 +251,12 @@ impl<'a> SignIn<'a> {
             return false;
         };
         if expires_ms <= to_i64(now_ms) {
-            let _ = conn.execute("DELETE FROM sessions WHERE token_hash = ?1", [&hash]);
+            let _ = tx.execute("DELETE FROM sessions WHERE token_hash = ?1", [hash]);
             return false;
         }
         // Use extends the session: once less than half of its time is left it runs a full term again from now.
         if expires_ms - to_i64(now_ms) < to_i64(SESSION_TTL_MS / 2) {
-            let _ = conn.execute(
+            let _ = tx.execute(
                 "UPDATE sessions SET expires_ms = ?2 WHERE token_hash = ?1",
                 params![hash, to_i64(now_ms.saturating_add(SESSION_TTL_MS))],
             );
@@ -255,10 +266,31 @@ impl<'a> SignIn<'a> {
 
     /// What the holder of this session may do (ADR-0049); `None` for a session that is not live or whose person was removed.
     pub fn access(&self, token: &str, now_ms: u64) -> Option<crate::users::Access> {
-        if !self.check(token, now_ms) {
+        let mut conn = self.store.lock().ok()?;
+        let hash = token_hash(token);
+        let tx = conn.unchecked_transaction().ok()?;
+        let expires_ms = tx
+            .query_row(
+                "SELECT expires_ms FROM sessions WHERE token_hash = ?1",
+                [&hash],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()?;
+        if expires_ms > to_i64(now_ms) && expires_ms - to_i64(now_ms) >= to_i64(SESSION_TTL_MS / 2)
+        {
+            return crate::users::Users::access_of_session_in(&tx, &hash);
+        }
+        drop(tx);
+        let tx = crate::store::write_tx(&mut conn).ok()?;
+        if !Self::check_in_tx(&tx, &hash, now_ms) {
+            let _ = tx.commit();
             return None;
         }
-        crate::users::Users::new(self.store).access_of_session(&token_hash(token))
+        let access = crate::users::Users::access_of_session_in(&tx, &hash);
+        tx.commit().ok()?;
+        access
     }
 
     /// Ends every session (the owner's "sign out everywhere").
@@ -692,6 +724,7 @@ impl HubSessions {
                 let current = text("current").unwrap_or("").to_owned();
                 let new = new.to_owned();
                 let rounds = self.password_rounds;
+                let expected = stored.clone();
                 let result = Self::password_job(slot, move || {
                     if stored.is_some_and(|stored| !crate::password::verify(&stored, &current)) {
                         return None;
@@ -708,12 +741,17 @@ impl HubSessions {
                             return (500, String::new());
                         };
                         // The hash, the other sessions' end and the unvouched passkeys' removal land together or not at all.
-                        let Ok(revoked) = crate::password::commit_change(
+                        let Ok(committed) = crate::password::commit_change_if(
                             self.hub.store(),
+                            expected.as_deref(),
                             &hashed,
                             &token_hash(token),
                         ) else {
                             return (500, String::new());
+                        };
+                        let Some(revoked) = committed else {
+                            audit("password_set", WRONG_PASSWORD);
+                            return (401, String::new());
                         };
                         audit("password_set", "ok");
                         // The other sessions ended: their previews end now too.

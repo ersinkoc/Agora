@@ -112,6 +112,8 @@ impl Reported {
             body,
             Body::WorkspaceRegistered(_)
                 | Body::WorkspaceStatusChanged(_)
+                | Body::WorktreeRemoved(_)
+                | Body::AgentStarted(_)
                 | Body::AgentWorkspaceBound(_)
                 | Body::AgentSessionReported(_)
                 | Body::AgentExited(_)
@@ -129,6 +131,18 @@ impl Reported {
                 if let Some(w) = self.workspaces.get_mut(&c.workspace_id) {
                     w.files_changed = c.files_changed;
                 }
+            }
+            // A removal names the folder by its path; its workspace is registered as `directory:<path>` (spawn.rs, control.rs).
+            Body::WorktreeRemoved(r) => {
+                let id = format!("directory:{}", r.worktree_id);
+                self.workspaces.remove(&id);
+                self.workspaces.remove(&r.worktree_id);
+                self.bound.retain(|_, v| v != &id && v != &r.worktree_id);
+            }
+            Body::AgentStarted(a) => {
+                self.sessions.remove(&a.agent_id);
+                self.exits.remove(&a.agent_id);
+                self.terminals.remove(&a.agent_id);
             }
             Body::AgentWorkspaceBound(b) => {
                 self.bound
@@ -2319,6 +2333,33 @@ impl Node {
         Self::start_inner(cfg, EVENT_BUFFER_BYTES, holder)
     }
 
+    /// Audit F347: an approval's answer to an adapter (a refusal) runs on a thread of its own, so the supervisor's ticker never waits
+    /// on an adapter. Refusals are rare, so one thread each. Off the ticker, the answer may reach the adapter after a later call to the
+    /// same agent: adapter calls are not ordered per agent here.
+    fn spawn_approval_resolution(
+        thread_name: &'static str,
+        context: &'static str,
+        agent: agora_core::AgentId,
+        call: Result<crate::supervisor::AdapterCall, crate::supervisor::SupervisorError>,
+    ) {
+        match call {
+            Ok(c) => {
+                if let Err(e) =
+                    std::thread::Builder::new()
+                        .name(thread_name.into())
+                        .spawn(move || {
+                            if let Err(e) = c.run() {
+                                crate::supervisor::log_call_failure(context, &agent, &e);
+                            }
+                        })
+                {
+                    crate::log_line!("daemon: {thread_name}: spawn failed: {e}");
+                }
+            }
+            Err(e) => crate::supervisor::log_call_failure(context, &agent, &e),
+        }
+    }
+
     fn start_inner(
         cfg: &NodeConfig,
         max_bytes: u64,
@@ -3135,13 +3176,12 @@ impl Node {
                                                     approval_id,
                                                     false,
                                                 );
-                                            if let Err(e) = call.and_then(|c| c.run()) {
-                                                crate::supervisor::log_call_failure(
-                                                    "approval refusal",
-                                                    agent,
-                                                    &e,
-                                                );
-                                            }
+                                            Node::spawn_approval_resolution(
+                                                "agora-approval-refusal",
+                                                "approval refusal",
+                                                agent.clone(),
+                                                call,
+                                            );
                                             let code = if refused
                                                 == crate::approvals::Raise::AlwaysOnlyForbidden
                                             {
@@ -3177,13 +3217,12 @@ impl Node {
                                             .lock()
                                             .unwrap_or_else(|e| e.into_inner())
                                             .prepare_resolve_approval(agent, approval_id, false);
-                                        if let Err(e) = call.and_then(|c| c.run()) {
-                                            crate::supervisor::log_call_failure(
-                                                "approval refusal",
-                                                agent,
-                                                &e,
-                                            );
-                                        }
+                                        Node::spawn_approval_resolution(
+                                            "agora-approval-refusal",
+                                            "approval refusal",
+                                            agent.clone(),
+                                            call,
+                                        );
                                     }
                                 }
                                 SupervisorEvent::Restarting { .. }
@@ -5883,5 +5922,79 @@ mod event_redaction_tests {
         assert!(text.contains("\"plan\""));
         drop(sink);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn f341_reported_clears_session_on_agent_started() {
+        let mut r = super::Reported::default();
+        r.note(&Body::AgentSessionReported(v1::AgentSessionReported {
+            agent_id: "a1".into(),
+            session_id: "sess-old".into(),
+        }));
+        r.note(&Body::AgentExited(v1::AgentExited {
+            agent_id: "a1".into(),
+            exit_code: 0,
+        }));
+        r.note(&Body::TerminalOpened(v1::TerminalOpened {
+            terminal_id: "t1".into(),
+            agent_id: "a1".into(),
+            ..Default::default()
+        }));
+        assert_eq!(r.sessions.get("a1").map(String::as_str), Some("sess-old"));
+        assert!(super::Reported::keeps(&Body::AgentStarted(
+            v1::AgentStarted {
+                agent_id: "a1".into(),
+                ..Default::default()
+            }
+        )));
+        r.note(&Body::AgentStarted(v1::AgentStarted {
+            agent_id: "a1".into(),
+            ..Default::default()
+        }));
+        assert!(
+            !r.sessions.contains_key("a1"),
+            "stale session kept after AgentStarted"
+        );
+        assert!(
+            !r.exits.contains_key("a1"),
+            "stale exit kept after AgentStarted"
+        );
+        assert!(
+            !r.terminals.contains("a1"),
+            "stale terminal kept after AgentStarted"
+        );
+    }
+
+    #[test]
+    fn f342_reported_clears_workspace_on_worktree_removed() {
+        let mut r = super::Reported::default();
+        r.note(&Body::WorkspaceRegistered(v1::WorkspaceRegistered {
+            workspace_id: "directory:/tmp/p1".into(),
+            node_id: "n1".into(),
+            path: "/tmp/p1".into(),
+            project_id: "p1".into(),
+            ..Default::default()
+        }));
+        r.note(&Body::AgentWorkspaceBound(v1::AgentWorkspaceBound {
+            agent_id: "a1".into(),
+            workspace_id: "directory:/tmp/p1".into(),
+        }));
+        // As the clean-up says it: the folder's path, not the workspace id.
+        assert!(super::Reported::keeps(&Body::WorktreeRemoved(
+            v1::WorktreeRemoved {
+                worktree_id: "/tmp/p1".into(),
+            }
+        )));
+        r.note(&Body::WorktreeRemoved(v1::WorktreeRemoved {
+            worktree_id: "/tmp/p1".into(),
+        }));
+        assert!(
+            !r.workspaces.contains_key("directory:/tmp/p1"),
+            "removed workspace still in Reported::workspaces"
+        );
+        assert!(
+            !r.bound.contains_key("a1"),
+            "removed workspace still in Reported::bound"
+        );
     }
 }
