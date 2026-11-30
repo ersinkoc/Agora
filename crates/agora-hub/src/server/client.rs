@@ -520,6 +520,10 @@ where
     }
     let mut checked = tokio::time::Instant::now();
     let (relays, relay_frames) = hub.router().client();
+    // ADR-0139: a window that pays with credits has at most RELAY_BUDGET relayed payload bytes in flight that it has not read; the rest
+    // waits in its fair queue. An older window (no `relay_credits`) is not paced.
+    let paced = sub.relay_credits;
+    let mut room: i64 = RELAY_BUDGET;
     // ADR-0065: only the owner is told who is asking to join (the card carries the number); memory only, never the event log.
     let mut pair_feed = None;
     if owner && hub.pairing().enabled() {
@@ -536,8 +540,12 @@ where
                 conn.send(&f).await?;
             }
         }
-        // Terminal frames from nodes, and streams the hub ended.
-        while let Some(rf) = relay_frames.try_recv() {
+        // Terminal frames from nodes, as far as the window's credit goes, and streams the hub ended.
+        while !paced || room > 0 {
+            let Some(rf) = relay_frames.try_recv() else {
+                break;
+            };
+            room -= rf.payload.len() as i64;
             conn.send(&frame(rf.stream, rf.kind, rf.payload)).await?;
         }
         for s in relays.take_closed() {
@@ -588,7 +596,8 @@ where
         // A terminal frame from a node wakes this loop at once (input and output latency must not wait for the next tick).
         let received = tokio::select! {
             r = tokio::time::timeout(PUSH, conn.recv()) => r,
-            Some(rf) = relay_frames.recv() => {
+            Some(rf) = relay_frames.recv(), if !paced || room > 0 => {
+                room -= rf.payload.len() as i64;
                 conn.send(&frame(rf.stream, rf.kind, rf.payload)).await?;
                 continue;
             }
@@ -620,6 +629,13 @@ where
                     .await?;
                 }
                 (stream, STREAM_CLOSE) if stream >= FIRST_DYNAMIC_STREAM => relays.close(stream),
+                // ADR-0139: the window read that many more relayed bytes; never more room than the budget.
+                (STREAM_CONTROL, kinds::RELAY_CREDIT) if paced => {
+                    if let Ok(c) = v1::RelayCredit::decode(f.payload.as_slice()) {
+                        let bytes = i64::try_from(c.bytes).unwrap_or(i64::MAX);
+                        room = room.saturating_add(bytes).min(RELAY_BUDGET);
+                    }
+                }
                 // A window checks that the hub is still there (protocol section 1): answered at once, whatever else is queued.
                 (STREAM_CONTROL, kinds::PING) => {
                     conn.send(&frame(STREAM_CONTROL, kinds::PONG, f.payload))
@@ -633,6 +649,9 @@ where
         }
     }
 }
+
+/// ADR-0139: relayed payload bytes a window that pays with credits may have in flight, not yet read.
+pub(super) const RELAY_BUDGET: i64 = 256 * 1024;
 
 /// Longest a client waits for a node's answer to a routed command.
 pub(super) const COMMAND_DEADLINE: Duration = Duration::from_secs(30);

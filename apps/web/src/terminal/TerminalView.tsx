@@ -65,7 +65,7 @@ export function TerminalView({ source, label }: { source: TerminalSource; label:
       },
     });
     const ordered = snapshotAfterSize((e) => {
-      if (e.type === 'data') r.write(e.bytes);
+      if (e.type === 'data') r.write(e.bytes, e.done);
       else if (e.type === 'snapshot') r.reset(e.bytes, e.history);
       else if (e.type === 'resize') sizing.resized({ cols: e.cols, rows: e.rows });
     });

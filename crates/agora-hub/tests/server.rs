@@ -467,7 +467,11 @@ async fn a_client_needs_a_token_then_gets_a_snapshot_and_live_events_and_can_res
     let mut c2 = dial(addr, Some("good-token")).await;
     subscribe(
         &mut c2,
-        v1::Subscribe { after_pos: Some(3) }.encode_to_vec(),
+        v1::Subscribe {
+            after_pos: Some(3),
+            ..Default::default()
+        }
+        .encode_to_vec(),
     )
     .await;
     let fr = recv(&mut c2).await;
@@ -1732,7 +1736,11 @@ async fn a_member_never_receives_another_projects_snapshot_events_or_commands() 
     // Asking to replay the log from the start must not replay anyone else's events: the answer is a cut snapshot.
     subscribe(
         &mut client,
-        v1::Subscribe { after_pos: Some(0) }.encode_to_vec(),
+        v1::Subscribe {
+            after_pos: Some(0),
+            ..Default::default()
+        }
+        .encode_to_vec(),
     )
     .await;
     let fr = recv(&mut client).await;
@@ -3922,7 +3930,11 @@ async fn a_machines_user_name_in_its_binary_path_reaches_only_the_owner() {
                 let mut replay = dial(addr, Some("good-token")).await;
                 subscribe(
                     &mut replay,
-                    v1::Subscribe { after_pos: Some(0) }.encode_to_vec(),
+                    v1::Subscribe {
+                        after_pos: Some(0),
+                        ..Default::default()
+                    }
+                    .encode_to_vec(),
                 )
                 .await;
                 seen.push(("backlog", probe_online_binary(&mut replay).await));
@@ -4020,7 +4032,15 @@ async fn subscribe_after(
     after: Option<u64>,
 ) -> (Conn<TcpStream>, Frame) {
     let mut c = dial(addr, Some("good-token")).await;
-    subscribe(&mut c, v1::Subscribe { after_pos: after }.encode_to_vec()).await;
+    subscribe(
+        &mut c,
+        v1::Subscribe {
+            after_pos: after,
+            ..Default::default()
+        }
+        .encode_to_vec(),
+    )
+    .await;
     let first = recv(&mut c).await;
     (c, first)
 }

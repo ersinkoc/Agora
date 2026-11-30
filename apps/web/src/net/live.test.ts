@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { agora } from '../gen/agora.js';
 import { CONTROL_KIND, decodeFrame, encodeFrame, EVENT_KIND, STREAM_CLOSE, STREAM_COMMANDS, STREAM_CONTROL, STREAM_EVENTS } from './frame';
-import { connectLive, type LinkState, type Socket } from './live';
+import { connectLive, CREDIT_EVERY, CREDIT_WITHIN_MS, PAY_WITHIN_MS, type LinkState, type Socket } from './live';
 import { HISTORY_PENDING_MAX, snapshotAfterSize, type TerminalEvent } from '../terminal/frames';
 import { boards, costByProject, applyEvent, emptyView, fromSnapshot, machines, recentMessages, machinesOnline, projectChoices, tiles, type View } from './view';
 
@@ -472,6 +472,34 @@ describe('live connection', () => {
     expect(s2.closed).toBe(true);
   });
 
+  it('pays for relayed frames with credits as it reads them (ADR-0139)', async () => {
+    const sockets: FakeSocket[] = [];
+    const live = connectLive({
+      url: 'ws://hub/', token: 'tok',
+      socket: (u, p) => { const s = new FakeSocket(u, p); sockets.push(s); return s; },
+      backoffMs: () => 0,
+      onState: () => {},
+      onView: () => {},
+    });
+    const s1 = sockets[0] as FakeSocket;
+    s1.onopen?.();
+    expect(v1.Subscribe.decode(decodeFrame(s1.sent[0] as Uint8Array)?.payload as Uint8Array).relayCredits).toBe(true);
+    const credits = () => s1.sent.map((b) => decodeFrame(b)).filter((f) => f?.streamId === STREAM_CONTROL && f.kind === CONTROL_KIND.RELAY_CREDIT)
+      .map((f) => Number(v1.RelayCredit.decode(f?.payload as Uint8Array).bytes));
+    // A relayed frame on a stream this window does not show is still paid for; a big read pays at once, a small one within a moment.
+    s1.deliver(0, new Uint8Array(CREDIT_EVERY), 9);
+    expect(credits()).toEqual([CREDIT_EVERY]);
+    s1.deliver(0, new Uint8Array(100), 9);
+    expect(credits()).toEqual([CREDIT_EVERY]);
+    await new Promise((r) => setTimeout(r, CREDIT_WITHIN_MS + 10));
+    expect(credits()).toEqual([CREDIT_EVERY, 100]);
+    // A close frame carries nothing to pay for.
+    s1.deliver(STREAM_CLOSE, new Uint8Array(), 9);
+    await new Promise((r) => setTimeout(r, CREDIT_WITHIN_MS + 10));
+    expect(credits()).toEqual([CREDIT_EVERY, 100]);
+    live.close();
+  });
+
   it('requests a fresh snapshot after a disconnect during same-cursor handoff delivery replay', async () => {
     const sockets: FakeSocket[] = [];
     const live = connectLive({
@@ -596,6 +624,36 @@ describe('commands and terminals', () => {
     session.close();
     const last = sentFrames().at(-1);
     expect(last).toMatchObject({ streamId: 3, kind: STREAM_CLOSE });
+    live.close();
+  });
+});
+
+describe('credits for terminal output (ADR-0139)', () => {
+  it('pays for a terminal\'s output once the terminal has taken it, and at the latest after a while', async () => {
+    const sockets: FakeSocket[] = [];
+    const live = connectLive({
+      url: 'ws://hub/', token: 't', backoffMs: () => 0,
+      socket: (u, p) => { const s = new FakeSocket(u, p); sockets.push(s); return s; },
+      onState: () => {}, onView: () => {},
+    });
+    const s = sockets[0] as FakeSocket;
+    s.onopen?.();
+    const dones: (() => void)[] = [];
+    live.terminal('laptop', 't-1').connect((e) => { if (e.type === 'data' && e.done) dones.push(e.done); });
+    const credits = () => s.sent.map((b) => decodeFrame(b)).filter((f) => f?.streamId === STREAM_CONTROL && f.kind === CONTROL_KIND.RELAY_CREDIT)
+      .map((f) => Number(v1.RelayCredit.decode(f?.payload as Uint8Array).bytes));
+    s.deliver(1, new TextEncoder().encode('screen'), 3);
+    await new Promise((r) => setTimeout(r, CREDIT_WITHIN_MS + 10));
+    expect(credits()).toEqual([6]); // the snapshot is paid on arrival
+    s.deliver(0, new Uint8Array(CREDIT_EVERY), 3);
+    expect(credits()).toEqual([6]); // not yet: the terminal has not taken it
+    dones[0]?.();
+    dones[0]?.(); // paid once however often it is called
+    expect(credits()).toEqual([6, CREDIT_EVERY]);
+    // A terminal that never takes its output does not hold the window back for long.
+    s.deliver(0, new Uint8Array(CREDIT_EVERY), 3);
+    await new Promise((r) => setTimeout(r, PAY_WITHIN_MS + 50));
+    expect(credits()).toEqual([6, CREDIT_EVERY, CREDIT_EVERY]);
     live.close();
   });
 });

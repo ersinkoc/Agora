@@ -292,9 +292,15 @@ pub struct ClientRelays {
 }
 
 impl ClientRelays {
-    /// Client streams the hub has ended since the last call.
+    /// Client streams the hub has ended since the last call. What still waits for them in the window's queue is dropped first, so
+    /// no frame of an ended relay follows its close (a paced window may not have taken it yet, ADR-0139), and a frame of the old relay
+    /// never reaches the new subscription the window makes on the same stream.
     pub fn take_closed(&self) -> Vec<u32> {
-        std::mem::take(&mut *self.closed.lock().unwrap_or_else(|e| e.into_inner()))
+        let closed = std::mem::take(&mut *self.closed.lock().unwrap_or_else(|e| e.into_inner()));
+        for s in &closed {
+            self.router.purged(self.queue.purge(*s));
+        }
+        closed
     }
 
     /// The client ended one of its streams.
@@ -1741,6 +1747,30 @@ mod tests {
         // The quiet terminal still has its relay.
         r.relay_frame("n", quiet, 0, b"more".to_vec());
         assert!(client.take_closed().is_empty());
+    }
+
+    /// ADR-0139: a paced window may not have taken a relay's frames when the node closes it; they are dropped as its close is taken, so
+    /// no frame of the old relay follows the close or reaches the window's new subscription on the same stream.
+    #[test]
+    fn frames_still_waiting_for_a_closed_relay_go_with_its_close() {
+        let r = Router::new();
+        let (_reg, _node_rx) = r.register("n");
+        let (client, frames) = r.client();
+        let gone = r.open_relay("n", &client, 4, Some("t4"));
+        let kept = r.open_relay("n", &client, 5, Some("t5"));
+        r.relay_frame("n", gone, 0, b"old".to_vec());
+        r.relay_frame("n", kept, 0, b"keep".to_vec());
+        r.relay_frame("n", gone, agora_protocol::frame::STREAM_CLOSE, Vec::new());
+        assert_eq!(client.take_closed(), vec![4]);
+        let left: Vec<u32> = std::iter::from_fn(|| frames.try_recv())
+            .map(|f| f.stream)
+            .collect();
+        assert_eq!(left, vec![5]);
+        assert_eq!(
+            r.terminal_bytes(),
+            4,
+            "the dropped frame is not counted as delivered"
+        );
     }
 
     /// The frames of a relay that already ended (a terminal's last output and its exit) are never the ones dropped for room: the

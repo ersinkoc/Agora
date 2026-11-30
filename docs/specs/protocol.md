@@ -274,7 +274,17 @@ client that falls 512 frames behind (over all its streams) is not waited for: th
 frames waiting, on both sides, drops what waited for it, and the client resubscribes for a fresh snapshot (a hub-side
 simplification of ADR-0029's "the node resends a snapshot"; the result for the client is the same and the node is never slowed). A
 stream whose relay already ended (its exit queued) is never the one dropped; when only such frames fill the queue, the stream whose
-frame arrives is the one closed, as before. On the node, a thread bridges the
+frame arrives is the one closed, as before.
+
+Window credits (ADR-0139): a window that sets `Subscribe.relay_credits` pays for relayed frames. The hub keeps at most 256 KiB of
+relayed payload bytes (terminal and chat frames on dynamic streams; a close frame carries none) in flight to it that it has not
+credited, and holds the rest in the fair per-stream queue above, where a window too far behind is let go as described. The window
+sends `RelayCredit { bytes }` on control stream 0, frame kind 7, as it reads relayed frames, counting every relayed frame it receives
+whether or not it still shows that stream. Credits beyond what was sent are ignored. A window without the field is not paced, and an
+older hub ignores both the field and the frame, so a newer window sends credits to any hub. Output still queued for a stream whose relay ends (the node
+closed it, its node left, the hub let it go) is dropped with the close, never sent after it: the window subscribes again for a
+snapshot. The web window pays for a terminal's output once its terminal has taken it (and at the latest 500 ms after it arrived), and
+for anything else when it arrives; the terminal client pays at 32 KiB, before its next wait for a frame. On the node, a thread bridges the
 stream from the node's own control socket to the hub connection through a bounded queue.
 
 Shared terminal size (ADR-0072, Accepted; `agora-hub::router`, no new message): several windows may watch one terminal, and it gets the smallest size
@@ -551,7 +561,8 @@ says so with `auth.unauthenticated`).
 ## 6. Flow control and priorities
 
 Per-stream credit-based flow control. Priority order: control > approvals > commands > events > terminal >
-files. Slow clients get coalesced terminal updates (latest snapshot wins) rather than unbounded buffering.
+files. Slow clients get coalesced terminal updates (latest snapshot wins) rather than unbounded buffering. Relayed terminal and chat frames
+to a window that pays with credits are paced by them (ADR-0139, "Window credits" above).
 
 ## 7. Compatibility
 

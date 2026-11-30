@@ -186,6 +186,8 @@ pub mod kinds {
     pub const SNAPSHOT_REQUIRED: u8 = 4;
     pub const PING: u8 = 5;
     pub const PONG: u8 = 6;
+    /// ADR-0139: window to hub, an encoded `RelayCredit` (the window read that many more relayed payload bytes).
+    pub const RELAY_CREDIT: u8 = 7;
     // Stream 2 (events)
     pub const EVENT: u8 = 0;
     pub const EVENT_ACK: u8 = 1;

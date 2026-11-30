@@ -13,6 +13,16 @@ import "agora/v1/share.proto";
 // client -> hub on the events stream. Absent after_pos: send a snapshot first.
 message Subscribe {
   optional uint64 after_pos = 1;
+  // ADR-0139: the window pays for relayed frames with `RelayCredit`: the hub keeps at most a budget of relayed payload bytes the window
+  // has not credited yet in flight to it, and holds the rest in its fair per-stream queue. False (an older window): not paced.
+  bool relay_credits = 2;
+}
+
+// ADR-0139: control stream 0, frame kind 7 (`RELAY_CREDIT`), window to hub: the window has read `bytes` more payload bytes of the
+// frames relayed to it on dynamic streams (terminal and chat frames; a close frame carries none). Sent only by a window whose
+// `Subscribe.relay_credits` was set; an older hub ignores the frame.
+message RelayCredit {
+  uint64 bytes = 1;
 }
 
 message NodeSnapshot {

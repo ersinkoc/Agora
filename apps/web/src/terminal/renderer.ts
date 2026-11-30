@@ -19,7 +19,8 @@ import { TouchScroll, Wheel, type WheelAction } from './wheel';
 
 export interface TerminalRenderer {
   mount(el: HTMLElement): void;
-  write(bytes: Uint8Array): void;
+  // `done` (ADR-0139): runs once the bytes are taken, so the window pays the hub for them then.
+  write(bytes: Uint8Array, done?: () => void): void;
   /** Repaints from an ANSI snapshot, in one paint (after a reconnect or when the client fell behind), after the history the node sent
    * before it (kind 4, ADR-0100), when there is one. */
   reset(snapshot: Uint8Array, history?: Uint8Array): void;
@@ -298,8 +299,9 @@ export class XtermRenderer implements TerminalRenderer {
     }, 250);
   }
 
-  write(bytes: Uint8Array): void {
-    this.term.write(bytes);
+  // `done` runs once xterm has parsed the bytes (ADR-0139: the window pays the hub for them then).
+  write(bytes: Uint8Array, done?: () => void): void {
+    this.term.write(bytes, done);
   }
 
   reset(snapshot: Uint8Array, history?: Uint8Array): void {

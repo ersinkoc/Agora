@@ -5,7 +5,8 @@
 // scrollback at the size of the snapshot that follows them.
 
 export type TerminalEvent =
-  | { type: 'data'; bytes: Uint8Array }
+  // `done` (ADR-0139): called once the terminal has taken these bytes, so the window pays the hub for them only then.
+  | { type: 'data'; bytes: Uint8Array; done?: () => void }
   // `history`: the kind 4 frames of the same subscription that came before it, joined (`historyPairing`); painted with it.
   | { type: 'snapshot'; bytes: Uint8Array; history?: Uint8Array }
   | { type: 'resize'; cols: number; rows: number }

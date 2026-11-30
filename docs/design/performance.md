@@ -247,6 +247,7 @@ Then a key is typed into one pane, first with the other five quiet, then while t
 | six panes flooding | frames p95 16.8 ms, p99 33.4 ms, max 33.4–50.0 ms, 2–3 of ~140 frames over 33 ms, no long task (~10 MB/s together) | no task > 50 ms |
 | key → echo drawn, the other five quiet | p50 18–19 ms, p95 35.5 ms, max 36.5 ms (60 keys; headless frame pacing adds up to a frame) | p95 ≤ 16 ms + pacing |
 | key → echo drawn, while the other five flood **in the same window** | p50 35 ms, **p95 358–411 ms, max 455–662 ms** (3 runs) | **missed** |
+| key → echo drawn, five panes of the same window flooding, **window credits** (ADR-0139, the terminal pays once xterm took the bytes) | p50 65 ms, **p95 94 ms**, max 116 ms | still over |
 | page JS heap, six panes after ~244 MB drawn | 37–75 MB | — |
 
 Drawing holds up: six panes flooding at once keep the frame clock at 60 Hz with no long task. **Input does not outrank output when
@@ -261,8 +262,11 @@ from one-off experiments on the same build (stock code unless said):
   floods slow down because their relays overflow and resubscribe). The rest waits further on: the WebSocket writer, the TCP send buffer
   and the browser's receive side, all FIFO across a window's terminals.
 
-The fix (a fair share per terminal in the hub's per-window queue plus a cap on what is in flight on the socket) is tracked in
-[follow-ups](../backlog/follow-ups.md) ("Input behind other panes' output").
+Built since: the hub's per-window queue is fair per terminal (d30f9093) and a window pays for what it has read (ADR-0139, window
+credits). Paying when a frame arrives brought the echo only to p95 300 ms: the backlog moved into the terminals' own write buffers. The
+web window therefore pays for a terminal's output once xterm has taken it; with that the echo is p95 94 ms in the browser (loopback
+bench with a window reading 10 MB/s: 27 ms). What is left is tracked in [follow-ups](../backlog/follow-ups.md) ("Input behind other
+panes' output").
 
 ### Commands through the hub while another machine floods output (architecture review R5)
 

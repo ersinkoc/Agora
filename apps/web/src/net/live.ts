@@ -88,6 +88,13 @@ const browserSocket: SocketFactory = (url, protocols) => new WebSocket(url, prot
 // A browser cannot see a connection that went silent (a frozen hub, a laptop that slept, a NAT that forgot the connection), so
 // the window pings the hub over the protocol's PING/PONG and starts over when nothing at all comes back in time.
 export const PING_EVERY_MS = 15_000;
+// ADR-0139: the window pays for relayed frames with credits as it reads them, at least every CREDIT_EVERY bytes and at most
+// CREDIT_WITHIN_MS after the first unpaid byte, so the hub (which keeps 256 KiB in flight) never waits on a credit for long.
+export const CREDIT_EVERY = 32 * 1024;
+export const CREDIT_WITHIN_MS = 20;
+// A terminal's output is paid for once the terminal has taken it, and at the latest this long after it arrived (a terminal that is gone
+// or never draws must not hold the hub back for the whole window).
+export const PAY_WITHIN_MS = 500;
 export const PONG_WITHIN_MS = 10_000;
 // The longest wait between two attempts while the hub has been away for a few minutes at most (a restart): the window is back
 // within about this long of the hub, and a refused dial costs the hub nothing.
@@ -138,6 +145,8 @@ export function connectLive(o: LiveOptions): Live {
   let heard = false; // has this connection delivered anything
   let received = 0; // messages on this connection, for the ping's deadline
   let pinger: ReturnType<typeof setInterval> | undefined;
+  let owed = 0; // relayed payload bytes read on this connection and not yet credited (ADR-0139)
+  let crediting: ReturnType<typeof setTimeout> | undefined;
   let opening: ReturnType<typeof setTimeout> | undefined;
   let probing: ReturnType<typeof setTimeout> | undefined;
   let refusals = 0;
@@ -240,6 +249,8 @@ export function connectLive(o: LiveOptions): Live {
 
   const quiet = () => {
     if (pinger) clearInterval(pinger);
+    if (crediting) clearTimeout(crediting);
+    crediting = undefined;
     if (opening) clearTimeout(opening);
     if (probing) clearTimeout(probing);
     pinger = undefined;
@@ -269,6 +280,27 @@ export function connectLive(o: LiveOptions): Live {
   };
 
   // Gives up on a connection that the browser still calls open (or still opening) but that is silent.
+  const credit = (s: Socket) => {
+    if (crediting) clearTimeout(crediting);
+    crediting = undefined;
+    if (owed === 0 || sock !== s || !isOpen) return;
+    s.send(encodeFrame({ streamId: STREAM_CONTROL, kind: CONTROL_KIND.RELAY_CREDIT, payload: agora.v1.RelayCredit.encode({ bytes: owed }).finish() }));
+    owed = 0;
+  };
+  // `n` more relayed bytes read on `s` (nothing when `s` is no longer this window's connection).
+  const owe = (s: Socket, n: number) => {
+    if (sock !== s || !isOpen || n <= 0) return;
+    owed += n;
+    if (owed >= CREDIT_EVERY) credit(s);
+    else crediting ??= setTimeout(() => credit(s), CREDIT_WITHIN_MS);
+  };
+  // Pays `n` once, when called or after PAY_WITHIN_MS, whichever is first.
+  const owing = (s: Socket, n: number) => {
+    let paid = false;
+    const pay = () => { if (paid) return; paid = true; clearTimeout(late); owe(s, n); };
+    const late = setTimeout(pay, PAY_WITHIN_MS);
+    return pay;
+  };
   const abandon = (s: Socket) => {
     lost(s, false);
     s.onopen = null;
@@ -308,7 +340,11 @@ export function connectLive(o: LiveOptions): Live {
       quiet();
       pinger = setInterval(() => probe(s), PING_EVERY_MS);
       snapshotInProgress = false;
-      const sub = agora.v1.Subscribe.encode(synced ? { afterPos: view.pos } : {}).finish();
+      owed = 0;
+      if (crediting) clearTimeout(crediting);
+      crediting = undefined;
+      // ADR-0139: this window pays for relayed frames with credits (an older hub ignores the field and the credits).
+      const sub = agora.v1.Subscribe.encode(synced ? { afterPos: view.pos, relayCredits: true } : { relayCredits: true }).finish();
       s.send(encodeFrame({ streamId: STREAM_EVENTS, kind: EVENT_KIND.SUBSCRIBE, payload: sub }));
       // The hub answers a subscription with nothing when nothing happened since our position (a hub that restarted with no
       // machine connected yet), so the window would say "Connecting" until the next event. The hub sends what the subscription
@@ -328,6 +364,10 @@ export function connectLive(o: LiveOptions): Live {
       const bytes = m.data instanceof ArrayBuffer ? new Uint8Array(m.data) : new Uint8Array(m.data.buffer, m.data.byteOffset, m.data.byteLength);
       const f = decodeFrame(bytes);
       if (!f) { s.close(); return; }
+      // ADR-0139: every relayed frame read is paid for, whether or not this window still shows its stream; a terminal's output once
+      // the terminal has taken it (below), anything else now.
+      const later = f.streamId >= 3 && f.kind === 0 && terminals.has(f.streamId) && !chats.has(f.streamId);
+      if (f.streamId >= 3 && !later) owe(s, f.payload.length);
       // ADR-0106: the first frame says the role: a `Welcome`, or anything else from an older hub, which names none.
       const welcome = f.streamId === STREAM_CONTROL && f.kind === CONTROL_KIND.WELCOME;
       if (!roleKnown && !welcome) settle('unspecified');
@@ -368,6 +408,10 @@ export function connectLive(o: LiveOptions): Live {
         const d = decodeTerminalFrame(f.kind, f.payload);
         const e = d && t.pairing.frame(d);
         if (e?.type === 'snapshot') t.painted = true;
+        if (later) {
+          if (e?.type === 'data') e.done = owing(s, f.payload.length);
+          else owe(s, f.payload.length);
+        }
         if (e) t.onEvent(e);
         return;
       }

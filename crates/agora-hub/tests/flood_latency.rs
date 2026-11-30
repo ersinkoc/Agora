@@ -127,11 +127,20 @@ async fn node(st: &Arc<ServerState>, node: &'static str) -> Conn<TcpStream> {
 }
 
 async fn window(addr: std::net::SocketAddr) -> Conn<TcpStream> {
+    window_with(addr, false).await
+}
+
+/// A window; `paced`: it pays for relayed frames with credits (ADR-0139).
+async fn window_with(addr: std::net::SocketAddr, paced: bool) -> Conn<TcpStream> {
     let s = TcpStream::connect(addr).await.unwrap();
     let mut c = ws::connect_with_token(s, &format!("ws://{addr}/"), "t")
         .await
         .unwrap();
-    subscribe(&mut c, v1::Subscribe::default().encode_to_vec()).await;
+    let sub = v1::Subscribe {
+        relay_credits: paced,
+        ..Default::default()
+    };
+    subscribe(&mut c, sub.encode_to_vec()).await;
     while recv(&mut c).await.kind != kinds::SNAPSHOT {}
     c
 }
@@ -433,8 +442,9 @@ fn subscribe_pane(pane: u32) -> Frame {
     f(FIRST_DYNAMIC_STREAM + pane, 0, sub.encode_to_vec())
 }
 
-/// One window watching all six terminals, reading at most `rate` bytes a second; runs for `secs` and reports what the echoes met.
-async fn panes_in_one_window(rate: u64, secs: u64) -> (Echoes, u64) {
+/// One window watching all six terminals, reading at most `rate` bytes a second (paying with credits as it reads when `paced`); runs
+/// for `secs` and reports what the echoes met.
+async fn panes_in_one_window(rate: u64, secs: u64, paced: bool) -> (Echoes, u64) {
     let st = Arc::new(ServerState {
         hub: Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap()),
         support: Support {
@@ -456,13 +466,14 @@ async fn panes_in_one_window(rate: u64, secs: u64) -> (Echoes, u64) {
     let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
     let read = Arc::new(AtomicU64::new(0));
     six_terminals(a, Arc::clone(&stop), Arc::clone(&sent), Arc::clone(&read));
-    let mut me = window(addr).await;
+    let mut me = window_with(addr, paced).await;
     for pane in 1..=PANES {
         me.send(&subscribe_pane(pane)).await.unwrap();
     }
     let mut out = Echoes::default();
     let mut seen = std::collections::HashSet::new();
     let mut bytes = 0u64;
+    let mut owed = 0u64;
     let started = Instant::now();
     let end = started + Duration::from_secs(secs);
     while Instant::now() < end {
@@ -472,6 +483,16 @@ async fn panes_in_one_window(rate: u64, secs: u64) -> (Echoes, u64) {
         };
         read.fetch_add(1, Ordering::Relaxed);
         bytes += fr.payload.len() as u64;
+        if paced && fr.stream_id >= FIRST_DYNAMIC_STREAM {
+            owed += fr.payload.len() as u64;
+            if owed >= 32 * 1024 {
+                let c = v1::RelayCredit { bytes: owed };
+                me.send(&f(STREAM_CONTROL, kinds::RELAY_CREDIT, c.encode_to_vec()))
+                    .await
+                    .unwrap();
+                owed = 0;
+            }
+        }
         let pane = fr.stream_id.wrapping_sub(FIRST_DYNAMIC_STREAM);
         if (1..=PANES).contains(&pane) && fr.kind == agora_protocol::frame::STREAM_CLOSE {
             // The hub ended this relay (too far behind): subscribe again, as a window does.
@@ -531,11 +552,110 @@ fn report_echoes(name: &str, e: &Echoes, bytes: u64, secs: u64) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "measurement"]
 async fn a_keys_echo_while_five_other_panes_of_the_window_flood() {
-    for (name, rate) in [
-        ("window reads 10 MB/s", 10_000_000),
-        ("window reads 30 MB/s", 30_000_000),
+    for (name, rate, paced) in [
+        ("window reads 10 MB/s", 10_000_000, false),
+        ("window reads 10 MB/s, pays with credits", 10_000_000, true),
+        ("window reads 30 MB/s", 30_000_000, false),
+        ("window reads 30 MB/s, pays with credits", 30_000_000, true),
     ] {
-        let (e, bytes) = panes_in_one_window(rate, 6).await;
+        let (e, bytes) = panes_in_one_window(rate, 6, paced).await;
         report_echoes(name, &e, bytes, 6);
     }
+}
+
+/// ADR-0139: a window that pays with credits and pays nothing is sent no more relayed bytes than the budget (plus the one frame that
+/// crossed it). The flood keeps coming, so its relay falls 512 frames behind on the hub and is let go (ADR-0029: the window subscribes
+/// again for a snapshot), never sent past the credit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_paced_window_is_sent_no_more_than_its_credit() {
+    /// Relayed payload bytes read within `wait`, and whether the hub closed the stream.
+    async fn relayed_within(c: &mut Conn<TcpStream>, wait: Duration) -> (u64, bool) {
+        let mut got = 0u64;
+        let mut closed = false;
+        let end = Instant::now() + wait;
+        while let Ok(Ok(Some(fr))) =
+            tokio::time::timeout(end.saturating_duration_since(Instant::now()), c.recv()).await
+        {
+            if fr.stream_id >= FIRST_DYNAMIC_STREAM && fr.kind == 0 {
+                got += fr.payload.len() as u64;
+            }
+            if fr.stream_id >= FIRST_DYNAMIC_STREAM
+                && fr.kind == agora_protocol::frame::STREAM_CLOSE
+            {
+                closed = true;
+            }
+        }
+        (got, closed)
+    }
+    let st = Arc::new(ServerState {
+        hub: Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap()),
+        support: Support {
+            generations: vec![1],
+            capabilities: vec![],
+            required: vec![],
+        },
+        ca: None,
+        lockout: Arc::new(Lockout::new()),
+        auth: Box::new(Tokens),
+        assets: None,
+        sessions: None,
+    });
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(server::run(l, Arc::clone(&st), None));
+    let a = node(&st, "a").await;
+    let stop = Arc::new(AtomicBool::new(false));
+    // The six-terminal machine answers every subscription (also one made again) and floods t1.
+    six_terminals(a, Arc::clone(&stop), Arc::default(), Arc::default());
+    let mut me = window_with(addr, true).await;
+    me.send(&subscribe_pane(1)).await.unwrap();
+    let budget = 256 * 1024;
+    let (first, closed_first) = relayed_within(&mut me, Duration::from_millis(800)).await;
+    assert!(first >= budget - 4096 && first <= budget + 4096, "{first}");
+    let (more, closed) = relayed_within(&mut me, Duration::from_millis(300)).await;
+    assert_eq!(more, 0, "nothing more without credit");
+    assert!(
+        closed_first || closed,
+        "the relay that fell behind is let go"
+    );
+    // Subscribed again, as a window does, and paying for what it reads as it reads it: far more than the budget comes through.
+    me.send(&subscribe_pane(1)).await.unwrap();
+    let credit = |bytes: u64| {
+        f(
+            STREAM_CONTROL,
+            kinds::RELAY_CREDIT,
+            v1::RelayCredit { bytes }.encode_to_vec(),
+        )
+    };
+    // First it pays for what it read above; then for each frame as it comes.
+    me.send(&credit(first)).await.unwrap();
+    let mut paid_for = 0u64;
+    let mut owed = 0u64;
+    let end = Instant::now() + Duration::from_millis(500);
+    while let Ok(Ok(Some(fr))) =
+        tokio::time::timeout(end.saturating_duration_since(Instant::now()), me.recv()).await
+    {
+        if fr.stream_id == FIRST_DYNAMIC_STREAM + 1
+            && fr.kind == agora_protocol::frame::STREAM_CLOSE
+        {
+            me.send(&subscribe_pane(1)).await.unwrap();
+        }
+        if fr.stream_id >= FIRST_DYNAMIC_STREAM && fr.kind == 0 {
+            paid_for += fr.payload.len() as u64;
+            owed += fr.payload.len() as u64;
+            if owed >= 32 * 1024 {
+                me.send(&credit(owed)).await.unwrap();
+                owed = 0;
+            }
+        }
+    }
+    assert!(paid_for > 4 * budget, "{paid_for} while paying as it reads");
+    // A credit never raises the room above the budget, however large: what was in flight plus one budget, then quiet.
+    me.send(&credit(10 * 1024 * 1024)).await.unwrap();
+    let (capped, _) = relayed_within(&mut me, Duration::from_millis(500)).await;
+    assert!(
+        capped <= 2 * budget + 8192,
+        "{capped} after a credit of 10 MiB"
+    );
+    stop.store(true, Ordering::Relaxed);
 }

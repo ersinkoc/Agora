@@ -147,10 +147,55 @@ pub fn sign_in(hub: &Hub, code: &str) -> Result<String, ClientError> {
     .map(|(_, token)| token)
 }
 
+/// ADR-0139: the terminal client pays for relayed frames with credits as it reads them. A credit goes out once this many bytes are
+/// owed, before the next wait for a frame (never inside a wait a timeout may cut); what is owed below it is at most this much of the
+/// hub's 256 KiB budget, so the hub never stops for it.
+const CREDIT_EVERY: u64 = 32 * 1024;
+
+/// The hub connection, counting the relayed bytes read (ADR-0139).
+struct Link {
+    conn: Conn<TlsStream<TcpStream>>,
+    owed: u64,
+}
+
+impl Link {
+    /// The next frame, as [`Conn::recv`] (as safe to cut with a timeout: it counts only a frame it returns).
+    async fn recv(&mut self) -> Result<Option<Frame>, agora_protocol::ws::TransportError> {
+        let f = self.conn.recv().await?;
+        if let Some(f) = &f {
+            if f.stream_id >= agora_protocol::frame::FIRST_DYNAMIC_STREAM {
+                self.owed += f.payload.len() as u64;
+            }
+        }
+        Ok(f)
+    }
+
+    async fn send(&mut self, f: &Frame) -> Result<(), agora_protocol::ws::TransportError> {
+        self.conn.send(f).await
+    }
+
+    /// Pays what is owed once it reaches [`CREDIT_EVERY`]. Called before a wait for a frame, never inside one.
+    async fn pay(&mut self) {
+        if self.owed < CREDIT_EVERY {
+            return;
+        }
+        let c = agora_protocol::v1::RelayCredit { bytes: self.owed };
+        let f = Frame {
+            stream_id: STREAM_CONTROL,
+            kind: kinds::RELAY_CREDIT,
+            seq: None,
+            payload: c.encode_to_vec(),
+        };
+        if self.conn.send(&f).await.is_ok() {
+            self.owed = 0;
+        }
+    }
+}
+
 /// A live connection: one snapshot, then the positions of the events that follow.
 pub struct Session {
     rt: tokio::runtime::Runtime,
-    conn: Conn<TlsStream<TcpStream>>,
+    conn: Link,
     requests: u64,
     /// Frames of terminal streams that arrived while something else was waiting.
     term_frames: std::collections::VecDeque<Frame>,
@@ -494,10 +539,16 @@ impl Session {
                 .addr
                 .rsplit_once(':')
                 .map_or(hub.addr.as_str(), |(h, _)| h);
-            let mut conn = connect_with_token(stream, &format!("wss://{host}/"), token)
+            let conn = connect_with_token(stream, &format!("wss://{host}/"), token)
                 .await
                 .map_err(|_| ClientError::Refused)?;
-            let sub = agora_protocol::v1::Subscribe { after_pos: None }.encode_to_vec();
+            let mut conn = Link { conn, owed: 0 };
+            // ADR-0139: this client pays for relayed frames with credits (an older hub ignores the field and the credits).
+            let sub = agora_protocol::v1::Subscribe {
+                relay_credits: true,
+                ..Default::default()
+            }
+            .encode_to_vec();
             conn.send(&Frame {
                 stream_id: STREAM_EVENTS,
                 kind: kinds::SUBSCRIBE,
@@ -568,6 +619,7 @@ impl Session {
         let seen = &mut self.seen;
         let person_role = &mut self.person_role;
         self.rt.block_on(async {
+            conn.pay().await;
             match tokio::time::timeout(wait, conn.recv()).await {
                 Err(_) => Update::Quiet,
                 // ADR-0106: a `Welcome` that came after `connect` stopped waiting for it.
@@ -802,6 +854,7 @@ impl Session {
             let end = tokio::time::Instant::now() + wait;
             loop {
                 let left = end.saturating_duration_since(tokio::time::Instant::now());
+                conn.pay().await;
                 let f = match tokio::time::timeout(left, conn.recv()).await {
                     Ok(Ok(Some(f))) => f,
                     Err(_) => return Err(command_error("node.timeout")),
@@ -978,6 +1031,7 @@ impl Session {
             let end = tokio::time::Instant::now() + Duration::from_secs(15);
             loop {
                 let left = end.saturating_duration_since(tokio::time::Instant::now());
+                conn.pay().await;
                 let f = match tokio::time::timeout(left, conn.recv()).await {
                     Ok(Ok(Some(f))) => f,
                     Err(_) => return Err("node.timeout".to_string()),
@@ -1039,6 +1093,7 @@ impl Session {
         let asked = &mut self.asked;
         let seen = &mut self.seen;
         self.rt.block_on(async {
+            conn.pay().await;
             match tokio::time::timeout(wait, conn.recv()).await {
                 Err(_) => Err(TermEvent::Quiet),
                 Ok(Ok(Some(f))) if f.stream_id == stream => Ok(f),
@@ -1084,6 +1139,7 @@ impl Session {
         let seen = &mut self.seen;
         let typing = &mut self.typing;
         self.rt.block_on(async {
+            conn.pay().await;
             match tokio::time::timeout(wait, conn.recv()).await {
                 Err(_) => ChatEvent::Quiet,
                 Ok(Ok(Some(f))) if f.stream_id == stream => take(&f).unwrap_or(ChatEvent::Quiet),
