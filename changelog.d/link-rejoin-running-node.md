@@ -1,0 +1,1 @@
+- A node whose link folder is joined again under another name while it runs keeps connecting as the machine it is, and its log says to restart it to connect under the new name, instead of being refused by the hub on every try.

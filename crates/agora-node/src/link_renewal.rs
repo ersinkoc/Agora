@@ -388,6 +388,9 @@ pub struct Renewer {
     /// A rest the state file asked for beyond [`MAX_HOLD_SECS`]: the value in the file and the end this process holds it to, counted
     /// from when it first saw it (so a file that says "a thousand years" holds two days, not for ever).
     capped: Mutex<Option<(i64, i64)>>,
+    /// The machine id the running node produces as (its link when it started): a certificate for another id in the folder (a join
+    /// under a new name while the node runs) is never dialled with, or every connection would be refused as another producer.
+    running: Mutex<Option<String>>,
     last_log: Mutex<String>,
     /// The lines logged so far (the last 100), for the tests of what is and is not said.
     logged: Mutex<Vec<String>>,
@@ -458,6 +461,7 @@ impl Renewer {
             hub_without: AtomicBool::new(false),
             fails: AtomicU32::new(0),
             capped: Mutex::new(None),
+            running: Mutex::new(None),
             last_log: Mutex::new(String::new()),
             logged: Mutex::new(Vec::new()),
             fresh: Box::new(fresh),
@@ -466,6 +470,11 @@ impl Renewer {
             hold: Box::new(hold),
             ops,
         })
+    }
+
+    /// The machine id the running node produces as: [`CertSource::current`] offers only a certificate for it.
+    pub fn set_running_id(&self, id: &str) {
+        *self.running.lock().unwrap_or_else(|e| e.into_inner()) = Some(id.to_string());
     }
 
     /// Says whether the hub handles renewals (what [`CertSource::welcomed`] does).
@@ -867,7 +876,33 @@ impl CertSource for Renewer {
     fn current(&self) -> Option<(String, String)> {
         let _guard = (self.hold)().ok()?;
         recover(&self.dir, self.ops.as_ref());
-        usable(&self.dir)
+        let pair = usable(&self.dir)?;
+        // A join under another name while the node runs (windows' 2026-11-30 note): the running node keeps the certificate it started
+        // with, which the hub still takes for its id, instead of dialling as one machine with another's certificate for ever.
+        let running = self
+            .running
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(id) = running {
+            match subject_name(&pair.0) {
+                Some(named) if named == id => {}
+                Some(named) => {
+                    self.log(format!(
+                        "link: the link folder now holds a certificate for {named}, but this node runs as {id}: it keeps its own; \
+                         restart the node to connect as {named}"
+                    ));
+                    return None;
+                }
+                None => {
+                    self.log(format!(
+                        "link: the link folder's certificate cannot be read; this node keeps its own as {id}"
+                    ));
+                    return None;
+                }
+            }
+        }
+        Some(pair)
     }
 
     fn welcomed(&self, capabilities: &[String]) {
@@ -1235,6 +1270,19 @@ mod tests {
         assert_eq!((pc.as_str(), pk.as_str()), (j.cert.trim(), j.key.trim()));
         assert!(pair_matches(&pc, &pk));
         // The next connection uses the new pair.
+        assert_eq!(r.current(), Some((cert.clone(), key.clone())));
+        // ...only while the node runs as the machine it names: a node running as another id (the folder was joined again under a new
+        // name while it ran) keeps its own certificate and says how to switch, once.
+        r.set_running_id("other");
+        assert_eq!(r.current(), None);
+        assert_eq!(r.current(), None);
+        let said: Vec<String> = r
+            .log_lines()
+            .into_iter()
+            .filter(|l| l.contains("runs as other"))
+            .collect();
+        assert_eq!(said.len(), 1, "{said:?}");
+        r.set_running_id(&subject_name(&cert).unwrap());
         assert_eq!(r.current(), Some((cert.clone(), key)));
         // A connection with the OLD certificate (the one that was open) does not let go of it.
         r.accepted(&j.cert);

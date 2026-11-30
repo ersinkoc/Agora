@@ -1089,6 +1089,7 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
                 hubcli::hold_link(&dir).map(|held| Box::new(held) as Box<dyn std::any::Any + Send>)
             },
         );
+        renewer.set_running_id(&cfg.node_id);
         l.certs = Some(renewer.clone());
         _renewal = agora_node::link_renewal::spawn(renewer).ok();
         // Messages for agents on other machines go through the hub connection (ADR-0031).

@@ -55,6 +55,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   their strict reading there); decide whether it should refuse confined starts instead. And an agent the holder kept running from
   before a line raised its level stays as it was launched until its next launch (a running process cannot be confined later); the
   window shows its confinement as launched, not "restart to apply" yet.
+- **A node kept on its old link after a rejoin under a new name** (review of the running-id guard): it keeps connecting as before and
+  logs once to restart; its kept certificate is not renewed (the folder's new identity is), so at that certificate's end the node stops
+  connecting long after the line. Repeat the line near the end, or show it in `agora status`.
 - **Durable node handoff writes**: the node writes, syncs and prunes records while it holds the broker mutex. Measure worst-case contention before moving I/O out of the lock.
 - **Fleet answer** (F182x, suspected, narrowed): two clones differing only in case on one older node get commands in the latest
   clone's spelling. (An offline machine's last `agents_running` beside no listed agents is the spec, now said in mesh-tools.md; a
