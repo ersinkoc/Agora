@@ -95,4 +95,6 @@ untrusted, clamped; the reporter rung: a settings file the agent trusts).
   agent is matched to its machine by id only, never by display name. Privacy: plan limits go to windows with no project scope only, not to project
   members (`scope.rs`). Bounds are 64 per machine on both sides, found per machine. Units of time are locale strings. Forgotten machines keep their
   last readings until they return (`docs/specs/protocol.md`).
-- Step 4 (Claude Code reporter: needs its own acceptance): not done.
+- Step 4 (Claude Code reporter): accepted by name 2026-11-30 (the maintainer, in the merger chat: "evet", answering the recommendation list: "Claude Code plan limits"), as decision 3 describes it: the node
+  starts Claude Code with a settings file it writes to a private path that adds a status line reporter, the reporter writes only the
+  allow-listed record to a socket the node owns, and a person's own status line keeps working by chaining to it. Not built yet.

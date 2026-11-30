@@ -65,7 +65,7 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   started-with list in its pane, skills for Claude Code (a plugin folder per agent, shared from the window's form), and
   [ADR-0133](../adr/0133-shared-mcp-servers-can-restart-within-an-agent-run.md)'s restarts and URL bridge (its server stream and session end
   too, 2026-11-29), and a held run's bindings taken back after a node restart (2026-11-29); left: skills for other kinds (a real check per kind).
-- [ ] **M8.5 Agents never stop, also through updates**: the Windows holder (M2.6, **win**); the node's exec handoff (M2.7); the hub
+- [ ] **M8.5 Agents never stop, also through updates**: the Windows holder (M2.6, **win**); the node's exec handoff (M2.7, closed 2026-11-30: the holder is the one mechanism); the hub
   hands out signed node builds after approval (M7.8); a whole-fleet update from the window that keeps every agent and its state
   Recovery (the maintainer, 2026-11-27): a whole-machine power loss (hub, node, supervisors, holder and agents killed at once) brings
   everything back by itself with `resume = "auto"`, a terminal and a structured agent each in its own session: proven by
@@ -156,7 +156,7 @@ checkpoint and retention decision.
 ## M2. Finish what is half built (all ADRs Accepted)
 
 - [ ] **M2.1 Install coding agents from the window** (ADR-0087)
-  - [ ] **decision**: an archive reader for `.tar.gz` / `.zip` (a dependency) or binary-only for now
+  - [ ] an archive reader for `.tar.gz` (flate2 + tar; decided 2026-11-30), `.zip` later for Windows
   - [ ] the window's "Add an agent": the signed list, what is installed where, install with the machine's typed approval
   - [ ] update and roll back from the window (the CLI already keeps the previous version)
 - [x] **M2.2 Pickers everywhere** (ADR-0066): the terminal client's start picker for model, effort and mode (#1242); remembering the
@@ -171,8 +171,9 @@ checkpoint and retention decision.
     OS's conventions, performance gates, an embedded browser, and checks on real devices (the terminal fixes of #950 were measured in
     three browser engines in a lab, not on real devices)
 - [ ] **M2.6 Agents survive the node on Windows** (ADR-0079, ADR-0093): the Windows holder (**win** measurements first)
-- [ ] **M2.7 The node updates in place** (ADR-0075): the exec handoff (Unix), then Windows; agents keep running through an update
-- [ ] **M2.8 Plan limits for more tools** (ADR-0091): Claude Code's windows, from its own files, read like Codex's
+- [x] **M2.7 The node updates in place** (ADR-0075): closed 2026-11-30 without the exec handoff: the terminal holder (ADR-0079) keeps
+  agents through an update on every system, so one mechanism stays
+- [ ] **M2.8 Plan limits for more tools** (ADR-0091): Claude Code's windows through the status line reporter (step 4, accepted 2026-11-30)
 - [ ] **M2.9 ACP registry** (ADR-0092): the next steps after the conversion (the reviewed list in a release, "Add an agent" reads it)
 - [ ] **M2.10 Preview a local web server** (ADR-0088): node forwarder (done), hub relay, the Browser pane (schema is in); the hub's
   part is ADR-0088 Amendment A (Accepted 2026-11-27)
@@ -210,7 +211,7 @@ checkpoint and retention decision.
     build output of left-behind worktrees; the cap and the free-disk minimum refuse a new worktree (ADR-0064 "Build status")
   - [x] free space and sizes in the node report, "Needs you" when low (ADR-0136, with CPU and memory; Linux reader first)
   - [x] more build output named by the owner (`workspaces.build_output` in the node policy, ADR-0064 Amendment A)
-  - [ ] the clean-up buttons in the windows (**schema**)
+  - [ ] the clean-up buttons in the windows (**schema**, approved 2026-11-30)
 - [ ] **M3.8 Direct client ↔ node terminal path** (ADR-0023): measured against the relay first; built only if the budget needs it
 - [ ] **M3.9 Any machine can be the hub** (ADR-0086, staged)
   - [ ] export and import; the signed hub record (**schema**); manual takeover with partition tests; continuous replication with a drill; automatic takeover (3+ machines)
@@ -242,7 +243,7 @@ frame with grants and safe mode (#1218, #1236, #1238), and its evidence audit (#
   ([themes](../ux/themes.md#starter-themes)); Catppuccin Latte, Tokyo Night Day, Nord,
   Rosé Pine Dawn and Solarized were left out: with their own colours (and Agora's in the slots they have none for) they cannot pass
   the readability rules without a warning ([why, per variant](../ux/themes.md#starter-themes))
-- [ ] **M5.3 A colour per machine or project** (ADR-0113 amendment, **decision**): a frame colour that keeps a person from typing into the
+- [ ] **M5.3 A colour per machine or project** (ADR-0113 amendment, decided 2026-11-30): a frame colour that keeps a person from typing into the
   wrong machine
 - [ ] **M5.4 Plugins can act** (ADR-0114 Amendment B accepted for P1 and P2, starting with the user-gesture proof.
   P3 to P5 each need a further **decision**)

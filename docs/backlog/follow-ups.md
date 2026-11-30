@@ -44,7 +44,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   older hubs rarely stored a position, and a merge happens once). A part with no position is judged by the earliest positioned part:
   if it was really stored earlier still, a run that began in between could inherit its work (an upgrade window only). A position per
   lease would settle both.
-- **Agent names on every device (decision).** A name given from the agent list (`apps/web/src/net/agentNames.ts`) is kept in that
+- **Agent names on every device** (decided 2026-11-30: a second `UserSettings` key, schema approved; being built). A name given from the agent list (`apps/web/src/net/agentNames.ts`) is kept in that
   browser only. Keeping it the same on the phone and other browsers needs a second `UserSettings` key (the hub's key set is closed to
   `themes`, `settings.proto`), which is a schema change for the maintainer; showing it in the terminal client and to other agents
   would need the hub to keep it. The value already carries a time per name so two devices can be merged.
@@ -66,10 +66,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   hub's CA itself would cut machines off when the leaf's names move, so it stays unconstrained. A second, browser-only CA constrained
   to the names of the moment (re-made when they change) is the shape that would fit; build it only if people keep asking to drop the
   warning without Tailscale.
-- **Lowering confinement per project or kind** (**decision**, ADR-0047 decision 1): `sandbox.project.<id>` and `sandbox.kind.<kind>`
-  only raise the default (built as delegated, "opt-in"). An exemption (a kind that cannot run confined under `sandbox = worktree`) would
-  widen, so it waits for the maintainer. Also: a policy file the node cannot read leaves confinement at `off` (other settings take
-  their strict reading there); decide whether it should refuse confined starts instead. And an agent the holder kept running from
+- **Lowering confinement per project or kind** (ADR-0047 decision 1, decided 2026-11-30): `sandbox.project.<id>` and `sandbox.kind.<kind>`
+  only raise the default, and no exemption lowers it. A policy file the node cannot read leaves confinement at `off` today; it is to
+  refuse the starts that would have been confined instead (being built). And an agent the holder kept running from
   before a line raised its level stays as it was launched until its next launch (a running process cannot be confined later); the
   window shows its confinement as launched, not "restart to apply" yet.
 - **Durable node handoff writes**: the node writes, syncs and prunes records while it holds the broker mutex. Measured 2026-11-30 on

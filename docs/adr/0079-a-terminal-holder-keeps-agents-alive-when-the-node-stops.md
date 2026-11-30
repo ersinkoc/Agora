@@ -202,6 +202,7 @@ and typed through them.
 
 ## Open questions for the maintainer
 1. **Unix:** should the holder replace ADR-0075's exec in place (one mechanism everywhere, proposed), or should both be built?
+   Answered 2026-11-30 (the maintainer, in the merger chat: "evet", answering the recommendation list): the holder replaces it; ADR-0075's exec in place is closed.
 2. **Stopping:** should plain `agora down` keep agents running (proposed), with `agora down --agents` stopping them too? Or the
    other way round?
 3. **Buffer:** 1 MB per terminal while no node is attached (proposed), or more?
