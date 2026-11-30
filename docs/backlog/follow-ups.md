@@ -75,6 +75,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `Repo.GIT` remote folds on the case-insensitive hosts, ADR-0115, and stays exact elsewhere by design.)
 - **Title rules** (#1204): the stale title after a denied or escaped approval and after Esc mid-turn is not captured (**human**: real
   captures).
+- **An ACP kind marked in a Shell shows no state** (M8.7 on macOS, 2026-11-30): `opencode` typed in a Shell is matched by
+  `opencode-acp`'s ACP program, so the Shell is marked `opencode-acp`, but that kind has no screen rules, so its state stays unknown
+  while it runs. Either give such kinds screen rules for their own TUI (opencode's) or say in agent-manifest.md that a kind matched
+  only by its ACP program marks the Shell without a state (docs/reviews/2026-11-30-shell-detection-macos.md).
 
 - **WrongStack agents have no mesh** (external, WrongStack 1.7.22, 2026-11-27): `wstack --mcp-config <file>` starts Agora's
   `agora mesh stdio` and completes `initialize` and `tools/list`, but WrongStack never adds the server's tools to its catalog
