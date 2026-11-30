@@ -2610,6 +2610,12 @@ mod store_tests {
 
     const NEW: [&str; 5] = ["wss://h:1", "new", "NEWCA", "NEWCERT", "NEWKEY"];
 
+    /// How long a test waits to find a guard free that this process let go of. Not zero: a program another test thread starts holds a
+    /// copy of each of this process's descriptors from its fork until it runs its program, the lock file's among them, and the lock is
+    /// the open file's, so for that moment it stays held. Far shorter than [`LINK_GUARD_WAIT`], so a guard still held by mistake still
+    /// fails the test.
+    const FREE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
     #[test]
     fn a_complete_store_has_every_file_and_node_id_last() {
         let dir = tmp("ok");
@@ -2787,7 +2793,7 @@ mod store_tests {
             agora_platform::write_private(p, c)
         });
         assert!(failed.is_err());
-        assert!(link_guard(&dir, std::time::Duration::ZERO).is_ok());
+        assert!(link_guard(&dir, FREE_WAIT).is_ok());
         store_into(&dir, LINK_GUARD_WAIT, other, &agora_platform::write_private).unwrap();
         assert_eq!(
             std::fs::read_to_string(dir.join("key.pem")).unwrap(),
@@ -2850,7 +2856,7 @@ mod store_tests {
         });
         assert!(matches!(r, Err(EnrollFailure::Refused(c)) if c == "enroll.bad_code"));
         assert!(!refused.join("node-id").exists());
-        assert!(hold_link_within(&refused, std::time::Duration::ZERO).is_ok());
+        assert!(hold_link_within(&refused, FREE_WAIT).is_ok());
         let _ = std::fs::remove_dir_all(dir);
         let _ = std::fs::remove_dir_all(refused);
     }
@@ -2886,7 +2892,7 @@ mod store_tests {
             ("NEWCERT", "NEWKEY")
         );
         // The guard is free once the read is over.
-        assert!(hold_link_within(&dir, std::time::Duration::ZERO).is_ok());
+        assert!(hold_link_within(&dir, FREE_WAIT).is_ok());
         // No folder: nothing, and reading makes none.
         let missing = tmp("read-missing");
         assert!(matches!(

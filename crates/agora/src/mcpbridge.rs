@@ -734,6 +734,30 @@ mod tests {
         }
     }
 
+    /// Writes the stand-in `curl` through a shell, never through this process (as `hold`'s test does, #1150): a program another test
+    /// thread starts holds a copy of each of this process's descriptors from its fork until it runs its program, and while a copy open
+    /// for writing is left, starting the script fails with "Text file busy" (Linux), which the bridge reports as no answer at all.
+    #[cfg(unix)]
+    fn write_script(path: &std::path::Path, script: &str) {
+        use std::io::Write;
+        use std::os::unix::fs::PermissionsExt;
+        let mut sh = std::process::Command::new("sh")
+            .arg("-c")
+            .arg("cat > \"$1\"")
+            .arg("sh")
+            .arg(path)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        sh.stdin
+            .take()
+            .unwrap()
+            .write_all(script.as_bytes())
+            .unwrap();
+        assert!(sh.wait().unwrap().success());
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
     #[test]
     fn only_public_addresses_of_an_https_url_are_destinations() {
         for ip in [
@@ -909,22 +933,19 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_servers_own_stream_is_carried_or_left_and_the_session_ends_with_a_delete() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("agora-bridge-listen-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let fake = dir.join("curl");
         let input = dir.join("input");
         let t = target("https://mcp.example.com/mcp", resolves(&["93.184.216.34"])).unwrap();
         let write = |answer: &str| {
-            std::fs::write(
+            write_script(
                 &fake,
-                format!(
+                &format!(
                     "#!/bin/sh\ncat > '{}'\nprintf '{answer}'\n",
                     input.display()
                 ),
-            )
-            .unwrap();
-            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+            );
         };
         let got = Mutex::new(Vec::new());
         let say = |v: &Value| got.lock().unwrap().push(v.clone());
@@ -952,11 +973,10 @@ mod tests {
             "not a stream: none offered"
         );
         // A stream that never ends: the bridge's end stops its curl at once.
-        std::fs::write(
+        write_script(
             &fake,
-            format!("#!/bin/sh\ncat > '{}'\necho $$ > '{}'\nprintf 'HTTP/1.1 200 OK\\r\\nContent-Type: text/event-stream\\r\\n\\r\\n'\nexec sleep 30\n", input.display(), dir.join("pid").display()),
-        )
-        .unwrap();
+            &format!("#!/bin/sh\ncat > '{}'\necho $$ > '{}'\nprintf 'HTTP/1.1 200 OK\\r\\nContent-Type: text/event-stream\\r\\n\\r\\n'\nexec sleep 30\n", input.display(), dir.join("pid").display()),
+        );
         let current = Arc::new(Mutex::new(None));
         let listener = {
             let (fake, t, current) = (fake.clone(), t.clone(), Arc::clone(&current));
@@ -1004,18 +1024,15 @@ mod tests {
         let fake = dir.join("curl");
         let (args_file, input_file, env_file) =
             (dir.join("args"), dir.join("input"), dir.join("env"));
-        std::fs::write(
+        write_script(
             &fake,
-            format!(
+            &format!(
                 "#!/bin/sh\nset > '{}'\nprintf '%s\\n' \"$@\" > '{}'\ncat > '{}'\nprintf 'HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nMcp-Session-Id: s-9\\r\\n\\r\\n{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"tools\":[]}}}}'\n",
                 env_file.display(),
                 args_file.display(),
                 input_file.display()
             ),
-        )
-        .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let t = target("https://mcp.example.com/mcp", resolves(&["93.184.216.34"])).unwrap();
         let session = Mutex::new(None);
         let got = Mutex::new(Vec::new());
@@ -1041,11 +1058,10 @@ mod tests {
             .unwrap()
             .contains("Authorization: Bearer s3cret"));
         // A refusal by the server comes back as the request's error, naming no header.
-        std::fs::write(
+        write_script(
             &fake,
             "#!/bin/sh\ncat > /dev/null\nprintf 'HTTP/1.1 401 Unauthorized\\r\\n\\r\\n'\n",
-        )
-        .unwrap();
+        );
         let got = Mutex::new(Vec::new());
         carry(
             &fake,
