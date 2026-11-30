@@ -15,7 +15,7 @@ stops builds, git, the node's own event log and the agents with it, so it must b
 1. **The node measures its machine.** Every 30 s, off the hot paths, the node reads: the number of logical CPUs and the share of CPU
    time the whole machine was busy since the last reading; total and available memory (available as the OS counts what can be given
    without swapping); and each local file system that holds data (not `tmpfs`, `proc`, overlay or other pseudo file systems, at most 8,
-   deduplicated by device): where it is mounted, its total size and the space this user may still use. It marks the file systems that
+   deduplicated by device; on a Mac `/` and its data volume, two volumes of one APFS container, count once as `/`): where it is mounted, its total size and the space this user may still use. It marks the file systems that
    hold its own data folder and its workspaces. The size of its workspaces is the figure ADR-0064's clean-up already keeps. Reading is
    platform code (`agora_platform::machine_stats`, `disk_usage`, one per `<os>.rs`); a platform that cannot read a figure leaves it out.
 2. **It says so in `NodeResources`, only when it changes.** Every report the node already makes carries the latest figures; it also

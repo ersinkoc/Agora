@@ -35,8 +35,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   on members seeing the shared board at all (a scoped view holds no board today: its own decision); agents' reads through the board
   and the dispatcher half (decisions 2 and 3) need their exact messages approved first; a channel offered from older Team chat than the
   window's last 50 messages.
-- **Machine figures, the rest** (ADR-0136): ADR-0064's clean-up buttons in the window. On a Mac, `/` and `/System/Volumes/Data` share one APFS container and report the same free space, so one disk
-  running low shows twice; decide whether the card or Needs you folds them.
+- **Machine figures, the rest** (ADR-0136): ADR-0064's clean-up buttons in the window.
 - **Shared MCP servers at a URL whose headers need a secret** (ADR-0122 Amendment A point 4): still refused (`secret_needs_launcher`);
   the launcher could become a small stdio-to-HTTP bridge that adds the headers.
 - **Shared items of a take-up without a ledger entry, residual:** its restart prunes by name (no hashes are known), so a name whose

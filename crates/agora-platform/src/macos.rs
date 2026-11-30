@@ -1113,8 +1113,8 @@ fn holds_data(m: &Mount) -> bool {
         && !flag(libc::MNT_SNAPSHOT)
 }
 
-/// The data mounts, one per file system id, each with the indexes of the marks whose file system id it has, ordered as
-/// [`crate::disks`] says: `/` first, then those holding a mark, then by mount point; at most 8.
+/// The data mounts, one per file system id (`/` and [`DATA_VOLUME`] as one, `/`), each with the indexes of the marks whose file
+/// system id it has, ordered as [`crate::disks`] says: `/` first, then those holding a mark, then by mount point; at most 8.
 fn pick_mounts(all: &[Mount], mark_ids: &[Option<[i32; 2]>]) -> Vec<(String, Vec<usize>)> {
     let mut picked: Vec<(&Mount, Vec<usize>)> = Vec::new();
     for m in all.iter().filter(|m| holds_data(m)) {
@@ -1125,6 +1125,17 @@ fn pick_mounts(all: &[Mount], mark_ids: &[Option<[i32; 2]>]) -> Vec<(String, Vec
     for (k, id) in mark_ids.iter().enumerate() {
         if let Some((_, holds)) = id.and_then(|id| picked.iter_mut().find(|(p, _)| p.fsid == id)) {
             holds.push(k);
+        }
+    }
+    // `/` and [`DATA_VOLUME`] are two volumes of one APFS container (the system's volume group): both report the container's size
+    // and free space, so one disk running low would show twice. They count once, as `/` (the name people know), holding the data
+    // volume's marks.
+    if let Some(at) = picked.iter().position(|(m, _)| m.mount == DATA_VOLUME) {
+        if let Some(root) = picked.iter().position(|(m, _)| m.mount == "/") {
+            let (_, holds) = picked.remove(at);
+            let root = if root > at { root - 1 } else { root };
+            picked[root].1.extend(holds);
+            picked[root].1.sort_unstable();
         }
     }
     picked.sort_by(|a, b| {
@@ -1232,11 +1243,11 @@ mod machine_tests {
         ];
         // A mark on the data volume, one on nothing listed, one on the external drive.
         let marks = [Some([9, 26]), None, Some([13, 26])];
+        // The root and the data volume share one APFS container: they count once, as the root, with the data volume's marks.
         assert_eq!(
             pick_mounts(&all, &marks),
             [
-                ("/".to_string(), vec![]),
-                ("/System/Volumes/Data".to_string(), vec![0]),
+                ("/".to_string(), vec![0]),
                 ("/Volumes/Backup".to_string(), vec![2]),
             ]
         );
@@ -1246,7 +1257,17 @@ mod machine_tests {
                 .into_iter()
                 .map(|(m, _)| m)
                 .collect::<Vec<_>>(),
-            ["/", "/System/Volumes/Data", "/Volumes/Backup"]
+            ["/", "/Volumes/Backup"]
+        );
+        // A mark on the root itself and one on the data volume both go to the root, in order.
+        assert_eq!(
+            pick_mounts(&all, &[Some([9, 26]), Some([1, 26])])[0],
+            ("/".to_string(), vec![0, 1])
+        );
+        // Without a root listed (never on a real Mac), the data volume stays itself.
+        assert_eq!(
+            pick_mounts(&all[1..], &[Some([9, 26])])[0],
+            ("/System/Volumes/Data".to_string(), vec![0])
         );
     }
 
