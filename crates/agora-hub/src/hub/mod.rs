@@ -238,6 +238,8 @@ pub struct Hub {
     helpers: std::sync::Mutex<crate::helpers::HelperBroker>,
     /// ADR-0019 Amendment A decision 3: the folder of the releases this hub keeps (`agora hub releases`), set once at its start.
     releases: std::sync::OnceLock<std::path::PathBuf>,
+    /// ADR-0019 Amendment A (t-601): the nodes streaming a release binary now (`ReleaseFetch`).
+    release_fetches: Arc<crate::releases::Fetching>,
     inner: Mutex<Inner>,
 }
 
@@ -437,6 +439,7 @@ impl Hub {
             previews,
             router,
             releases: std::sync::OnceLock::new(),
+            release_fetches: Arc::default(),
             inner: Mutex::new(Inner {
                 view,
                 pos,
@@ -674,6 +677,11 @@ impl Hub {
     /// The folder of the releases this hub keeps, when it keeps any.
     pub fn releases_dir(&self) -> Option<&std::path::Path> {
         self.releases.get().map(std::path::PathBuf::as_path)
+    }
+
+    /// The nodes streaming a release binary now.
+    pub fn release_fetches(&self) -> &Arc<crate::releases::Fetching> {
+        &self.release_fetches
     }
 
     /// ADR-0088 Amendment A: the preview origins.

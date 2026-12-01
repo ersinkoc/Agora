@@ -4,13 +4,19 @@
 //! is only shown and handed on: every node checks the manifest under its own pin and each binary against its own copy of the entry,
 //! whatever the hub says. A folder whose manifest does not name its own version and channel is left out.
 
+use std::collections::HashSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use agora_protocol::release::{
     channel_of, order, version_shape, MANIFEST_FILE, MAX_MANIFEST_BYTES,
 };
 use agora_protocol::v1;
+use agora_protocol::{Error, ErrorCode};
+
+use crate::router::PreviewLink;
 
 /// The folder of the releases, in the hub's folder.
 pub const DIR: &str = "releases";
@@ -124,8 +130,253 @@ pub fn list(dir: &Path, channel: &str) -> Vec<v1::ReleaseEntry> {
         .collect()
 }
 
+// ---- ReleaseFetch -------------------------------------------------------------------------------------------------------
+
+/// The largest `RELEASE_DATA` payload (as a preview's default chunk).
+pub const CHUNK: usize = 16 * 1024;
+/// How much of the binary is read from disk at a time, at most (and never more than the node's credit allows).
+pub const READ_AHEAD: u64 = 256 * 1024;
+/// A stream the node grants no credit for this long is ended (`PREVIEW_CLOSE_REASON_EXPIRED`).
+pub const IDLE: Duration = Duration::from_secs(60);
+/// One binary is on the link this long at most.
+pub const MAX_STREAM: Duration = Duration::from_secs(30 * 60);
+/// Release streams the hub keeps open at once, every node together (each node one at a time).
+pub const MAX_FETCHING: usize = 8;
+
+/// The nodes with a release stream open; one each, [`MAX_FETCHING`] together.
+#[derive(Debug, Default)]
+pub struct Fetching(Mutex<HashSet<String>>);
+
+/// A node's place in [`Fetching`], given back when its stream ends however it ends.
+#[derive(Debug)]
+pub struct FetchSlot {
+    of: Arc<Fetching>,
+    node: String,
+}
+
+impl Fetching {
+    /// A place for `node`, unless it already streams a binary (`update.busy`) or the hub streams [`MAX_FETCHING`]
+    /// (`node.resource_limit`).
+    pub fn begin(self: &Arc<Self>, node: &str) -> Result<FetchSlot, Error> {
+        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if g.contains(node) {
+            return Err(Error::new(ErrorCode::UpdateBusy));
+        }
+        if g.len() >= MAX_FETCHING {
+            return Err(Error::new(ErrorCode::NodeResourceLimit)
+                .with("resource", "release_streams")
+                .with("limit", MAX_FETCHING as i64));
+        }
+        g.insert(node.to_string());
+        Ok(FetchSlot {
+            of: Arc::clone(self),
+            node: node.to_string(),
+        })
+    }
+}
+
+impl Drop for FetchSlot {
+    fn drop(&mut self) {
+        self.of
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.node);
+    }
+}
+
+/// The kept binary of `target` in release `version`, and its entry: a plain file (never a link) of exactly the entry's size, named as
+/// the release workflow names it. `update.not_available` when the hub keeps no such release or its file is not whole;
+/// `update.manifest` (`field`) when the release has no such target.
+pub fn file_for(
+    dir: &Path,
+    version: &str,
+    target: &str,
+) -> Result<(PathBuf, v1::ReleaseTarget), Error> {
+    let not_available = || Error::new(ErrorCode::UpdateNotAvailable).with("version", version);
+    if !version_shape(version) {
+        return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "version"));
+    }
+    let entry = entry(dir, version).ok_or_else(not_available)?;
+    let t = entry
+        .targets
+        .into_iter()
+        .find(|t| t.target == target)
+        .ok_or_else(|| Error::new(ErrorCode::UpdateManifest).with("field", "target"))?;
+    let plain = !t.target.is_empty()
+        && t.target
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    if !plain || (t.file != format!("agora-{target}") && t.file != format!("agora-{target}.exe")) {
+        return Err(Error::new(ErrorCode::UpdateManifest).with("field", "file"));
+    }
+    let path = dir.join(version).join(&t.file);
+    match std::fs::symlink_metadata(&path) {
+        Ok(m) if m.is_file() && m.len() == t.size => Ok((path, t)),
+        _ => Err(not_available()),
+    }
+}
+
+/// Up to `want` bytes of `file` (fewer only at its end), off the async threads.
+async fn read_some(file: std::fs::File, want: usize) -> Option<(std::fs::File, Vec<u8>)> {
+    tokio::task::spawn_blocking(move || {
+        let mut file = file;
+        let mut buf = vec![0u8; want];
+        let mut n = 0;
+        while n < want {
+            match file.read(&mut buf[n..]) {
+                Ok(0) => break,
+                Ok(k) => n += k,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => return None,
+            }
+        }
+        buf.truncate(n);
+        Some((file, buf))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Sends the `size` bytes at `path` on `link` as the node's credit allows: nothing before its first `RELEASE_CREDIT`, then
+/// `RELEASE_DATA` frames of at most [`CHUNK`] on the link's low-priority queue (a full queue makes this wait: back-pressure), and
+/// `RELEASE_END` with the bytes sent (`bytes_from_target`) and why it ended: `CLOSED` when all went, `EXPIRED` when the node granted
+/// nothing for `idle` ([`IDLE`]) or the stream ran [`MAX_STREAM`], `TARGET_GONE` when the file could not be read whole. A node's `RELEASE_END`
+/// or the stream's close ends it before the next read (at most one read, [`READ_AHEAD`], was on its way); [`MAX_STREAM`] is checked
+/// between reads, so a link that stops taking frames but stays open holds the node's place until it drops. The bytes never pass through the event store.
+pub async fn send_binary(
+    mut link: PreviewLink,
+    path: PathBuf,
+    size: u64,
+    slot: FetchSlot,
+    idle: Duration,
+) {
+    use agora_protocol::frame::kinds::{RELEASE_CREDIT, RELEASE_DATA, RELEASE_END};
+    use prost::Message;
+    use v1::PreviewCloseReason as Why;
+    let _slot = slot;
+    let started = tokio::time::Instant::now();
+    let mut credit: u64 = 0;
+    let mut sent: u64 = 0;
+    let mut why = Why::Closed;
+    let mut ended_by_node = false;
+    let mut file = match std::fs::File::open(&path) {
+        Ok(f) => Some(f),
+        Err(_) => {
+            why = Why::TargetGone;
+            None
+        }
+    };
+    'stream: while sent < size {
+        // What the node sent meanwhile, without waiting: more credit, or its end (then nothing more goes, even within the credit
+        // already granted; at most one read's worth was on its way).
+        loop {
+            match link.try_recv() {
+                Ok(None) => break,
+                Ok(Some(f)) if f.kind == RELEASE_CREDIT => {
+                    if let Ok(c) = v1::PreviewCredit::decode(f.payload.as_slice()) {
+                        credit = credit.saturating_add(u64::from(c.bytes));
+                    }
+                }
+                Ok(Some(f)) if f.kind == RELEASE_END => {
+                    ended_by_node = true;
+                    break 'stream;
+                }
+                Ok(Some(_)) => {}
+                Err(()) => {
+                    ended_by_node = true;
+                    break 'stream;
+                }
+            }
+        }
+        let Some(open) = file.take() else { break };
+        if started.elapsed() >= MAX_STREAM {
+            why = Why::Expired;
+            break;
+        }
+        if credit > 0 {
+            let want = credit.min(size - sent).min(READ_AHEAD);
+            let Some((f, buf)) = read_some(open, usize::try_from(want).unwrap_or(CHUNK)).await
+            else {
+                why = Why::TargetGone;
+                break;
+            };
+            if buf.is_empty() {
+                why = Why::TargetGone;
+                break;
+            }
+            for part in buf.chunks(CHUNK) {
+                if !link.send(RELEASE_DATA, part.to_vec()).await {
+                    ended_by_node = true;
+                    break 'stream;
+                }
+            }
+            sent += buf.len() as u64;
+            credit -= buf.len() as u64;
+            file = Some(f);
+            continue;
+        }
+        file = Some(open);
+        let wait = idle.min(MAX_STREAM.saturating_sub(started.elapsed()));
+        match tokio::time::timeout(wait, link.recv()).await {
+            Err(_) => {
+                why = Why::Expired;
+                break;
+            }
+            Ok(None) => {
+                ended_by_node = true;
+                break;
+            }
+            Ok(Some(f)) if f.kind == RELEASE_CREDIT => {
+                if let Ok(c) = v1::PreviewCredit::decode(f.payload.as_slice()) {
+                    credit = credit.saturating_add(u64::from(c.bytes));
+                }
+            }
+            Ok(Some(f)) if f.kind == RELEASE_END => {
+                ended_by_node = true;
+                break;
+            }
+            Ok(Some(_)) => {}
+        }
+    }
+    if !ended_by_node {
+        let end = v1::PreviewEnd {
+            reason: why as i32,
+            bytes_to_target: 0,
+            bytes_from_target: sent,
+        };
+        let _ = link.send(RELEASE_END, end.encode_to_vec()).await;
+    }
+    drop(link);
+}
+
+/// A node's `ReleaseFetch`: the kept binary of its target, on a dynamic stream of its link opened for it, answered with that stream,
+/// the size and the SHA-256 of the entry (the node checks the bytes against its own copy of the manifest). Refused with
+/// `protocol.capability_missing` when the hub keeps no releases, and as [`file_for`] and [`Fetching::begin`] say.
+pub fn begin_fetch(
+    hub: &crate::hub::Hub,
+    node: &str,
+    f: &v1::ReleaseFetch,
+) -> Result<v1::ReleaseFetchResult, Error> {
+    let dir = hub.releases_dir().ok_or_else(|| {
+        Error::new(ErrorCode::ProtocolCapabilityMissing)
+            .with("capability", agora_protocol::handshake::HUB_RELEASES_V1)
+    })?;
+    let (path, t) = file_for(dir, &f.version, &f.target)?;
+    let slot = hub.release_fetches().begin(node)?;
+    let link = hub.router().open_release_stream(node)?;
+    let result = v1::ReleaseFetchResult {
+        stream: link.stream(),
+        size: t.size,
+        sha256: t.sha256,
+    };
+    tokio::spawn(send_binary(link, path, t.size, slot, IDLE));
+    Ok(result)
+}
+
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
 
@@ -232,5 +483,245 @@ mod tests {
         );
         assert!(dir.join("not-a-version").is_dir());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---- ReleaseFetch ----
+
+    use agora_protocol::frame::kinds::{RELEASE_CREDIT, RELEASE_DATA, RELEASE_END};
+    use prost::Message;
+
+    const TARGET: &str = "x86_64-unknown-linux-gnu";
+
+    /// A kept release `version` whose one binary is `program`.
+    fn keep_binary(dir: &Path, version: &str, program: &[u8]) {
+        let text = format!(
+            "{{\"format\":1,\"version\":\"{version}\",\"channel\":\"{}\",\"published_ms\":7,\"targets\":[{{\"target\":\"{TARGET}\",\"file\":\"agora-{TARGET}\",\"size\":{},\"sha256\":\"{}\"}}]}}\n",
+            channel_of(version),
+            program.len(),
+            "c".repeat(64)
+        );
+        keep(dir, version, &text);
+        std::fs::write(dir.join(version).join(format!("agora-{TARGET}")), program).unwrap();
+    }
+
+    fn fetch(version: &str, target: &str) -> v1::ReleaseFetch {
+        v1::ReleaseFetch {
+            version: version.into(),
+            target: target.into(),
+        }
+    }
+
+    fn credit(hub: &crate::hub::Hub, stream: u32, bytes: u32) {
+        hub.router().relay_frame(
+            "n",
+            stream,
+            RELEASE_CREDIT,
+            v1::PreviewCredit { bytes }.encode_to_vec(),
+        );
+    }
+
+    /// The next frame the hub writes for the node, or `None` when nothing comes for a moment.
+    async fn next(
+        q: &mut tokio::sync::mpsc::Receiver<crate::router::PreviewOut>,
+    ) -> Option<crate::router::PreviewOut> {
+        tokio::time::timeout(Duration::from_millis(300), q.recv())
+            .await
+            .ok()
+            .flatten()
+    }
+
+    /// The data frames up to `bytes`, each at most a chunk, all on `stream`.
+    async fn data(
+        q: &mut tokio::sync::mpsc::Receiver<crate::router::PreviewOut>,
+        stream: u32,
+        bytes: usize,
+    ) -> Vec<u8> {
+        let mut got = Vec::new();
+        while got.len() < bytes {
+            let f = next(q).await.expect("data within the credit");
+            assert_eq!((f.stream, f.kind), (stream, RELEASE_DATA));
+            assert!(f.payload.len() <= CHUNK);
+            got.extend_from_slice(&f.payload);
+        }
+        assert_eq!(got.len(), bytes, "never more than the credit");
+        got
+    }
+
+    /// ADR-0019 Amendment A (t-601): a node's binary goes only as its credit allows, nothing before the first, in chunks on the
+    /// link's preview queue (never an event), then `RELEASE_END` (`CLOSED`, every byte) and the stream's close; one stream per node.
+    #[tokio::test]
+    async fn a_binary_goes_to_the_node_as_its_credit_allows() {
+        let dir = temp("releases-fetch");
+        let program: Vec<u8> = (0..100_000u32).map(|i| (i * 7 % 251) as u8).collect();
+        keep_binary(&dir, "0.3.50", &program);
+        let hub =
+            crate::hub::Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap();
+        hub.keep_releases_in(dir.clone());
+        let (reg, _commands) = hub.router().register_with_capabilities("n", vec![]);
+        let mut q = reg.preview_queue().unwrap();
+
+        let r = begin_fetch(&hub, "n", &fetch("0.3.50", TARGET)).unwrap();
+        assert_eq!(
+            (r.size, r.sha256.as_str()),
+            (100_000, "c".repeat(64).as_str())
+        );
+        // One stream per node at a time.
+        assert_eq!(
+            begin_fetch(&hub, "n", &fetch("0.3.50", TARGET))
+                .unwrap_err()
+                .code,
+            ErrorCode::UpdateBusy
+        );
+        // Nothing before the node's first credit.
+        assert!(next(&mut q).await.is_none());
+        credit(&hub, r.stream, 40_000);
+        let mut got = data(&mut q, r.stream, 40_000).await;
+        assert!(next(&mut q).await.is_none(), "nothing beyond the credit");
+        credit(&hub, r.stream, 70_000);
+        got.extend(data(&mut q, r.stream, 60_000).await);
+        assert_eq!(got, program);
+        let end = next(&mut q).await.unwrap();
+        assert_eq!((end.stream, end.kind), (r.stream, RELEASE_END));
+        let end = v1::PreviewEnd::decode(end.payload.as_slice()).unwrap();
+        assert_eq!(
+            (end.reason(), end.bytes_from_target),
+            (v1::PreviewCloseReason::Closed, 100_000)
+        );
+        let close = next(&mut q).await.unwrap();
+        assert_eq!(
+            (close.stream, close.kind),
+            (r.stream, agora_protocol::frame::STREAM_CLOSE)
+        );
+        // The node's place is given back: it may fetch again.
+        let again = begin_fetch(&hub, "n", &fetch("0.3.50", TARGET)).unwrap();
+        // The node ends it: the hub stops at once and says nothing more than the stream's close.
+        hub.router().relay_frame(
+            "n",
+            again.stream,
+            RELEASE_END,
+            v1::PreviewEnd::default().encode_to_vec(),
+        );
+        let close = next(&mut q).await.unwrap();
+        assert_eq!(
+            (close.stream, close.kind),
+            (again.stream, agora_protocol::frame::STREAM_CLOSE)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A node that ends the stream while it still granted a lot stops it before the next read: far less than the credit goes, and
+    /// the hub says no `RELEASE_END` of its own.
+    #[tokio::test]
+    async fn a_node_that_ends_the_stream_stops_it_within_its_credit() {
+        let dir = temp("releases-node-end");
+        let program = vec![7u8; 4 * 1024 * 1024];
+        keep_binary(&dir, "0.3.50", &program);
+        let hub =
+            crate::hub::Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap();
+        hub.keep_releases_in(dir.clone());
+        let (reg, _commands) = hub.router().register_with_capabilities("n", vec![]);
+        let mut q = reg.preview_queue().unwrap();
+        let r = begin_fetch(&hub, "n", &fetch("0.3.50", TARGET)).unwrap();
+        credit(&hub, r.stream, 4 * 1024 * 1024);
+        let first = next(&mut q).await.unwrap();
+        assert_eq!(first.kind, RELEASE_DATA);
+        hub.router().relay_frame(
+            "n",
+            r.stream,
+            RELEASE_END,
+            v1::PreviewEnd::default().encode_to_vec(),
+        );
+        let mut bytes = first.payload.len();
+        loop {
+            let f = next(&mut q).await.expect("the stream's close");
+            match f.kind {
+                RELEASE_DATA => bytes += f.payload.len(),
+                agora_protocol::frame::STREAM_CLOSE => break,
+                other => panic!("the hub said {other} after the node's end"),
+            }
+        }
+        // The queue (32 frames), the read in hand and one more at most: never the 4 MiB granted.
+        assert!(
+            bytes <= 1024 * 1024,
+            "{bytes} bytes went after the node's end"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A node that grants nothing does not hold the stream: it ends as `EXPIRED` after `idle`, with nothing sent.
+    #[tokio::test]
+    async fn a_stream_the_node_grants_nothing_for_ends() {
+        let dir = temp("releases-idle");
+        keep_binary(&dir, "0.3.50", b"abc");
+        let hub =
+            crate::hub::Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap();
+        let (reg, _commands) = hub.router().register_with_capabilities("n", vec![]);
+        let mut q = reg.preview_queue().unwrap();
+        let (path, t) = file_for(&dir, "0.3.50", TARGET).unwrap();
+        let slot = hub.release_fetches().begin("n").unwrap();
+        let link = hub.router().open_release_stream("n").unwrap();
+        let stream = link.stream();
+        send_binary(link, path, t.size, slot, Duration::from_millis(50)).await;
+        let end = next(&mut q).await.unwrap();
+        assert_eq!((end.stream, end.kind), (stream, RELEASE_END));
+        let end = v1::PreviewEnd::decode(end.payload.as_slice()).unwrap();
+        assert_eq!(
+            (end.reason(), end.bytes_from_target),
+            (v1::PreviewCloseReason::Expired, 0)
+        );
+        assert!(
+            hub.release_fetches().begin("n").is_ok(),
+            "its place was given back"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What a node may ask for: only a kept release's listed target, whole on disk; nothing is opened otherwise.
+    #[tokio::test]
+    async fn only_a_kept_whole_binary_is_fetched() {
+        let dir = temp("releases-refused");
+        keep_binary(&dir, "0.3.50", b"abc");
+        keep_binary(&dir, "0.3.51", b"abc");
+        std::fs::write(dir.join("0.3.51").join(format!("agora-{TARGET}")), b"abcd").unwrap();
+        let hub =
+            crate::hub::Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap();
+        let (_reg, _commands) = hub.router().register_with_capabilities("n", vec![]);
+        let code = |v: &str, t: &str| begin_fetch(&hub, "n", &fetch(v, t)).unwrap_err().code;
+        assert_eq!(code("0.3.50", TARGET), ErrorCode::ProtocolCapabilityMissing);
+        hub.keep_releases_in(dir.clone());
+        assert_eq!(code("0.3.49", TARGET), ErrorCode::UpdateNotAvailable);
+        assert_eq!(code("../0.3.50", TARGET), ErrorCode::ProtocolInvalidMessage);
+        assert_eq!(
+            code("0.3.50", "aarch64-apple-darwin"),
+            ErrorCode::UpdateManifest
+        );
+        // Its file is not the size the manifest names.
+        assert_eq!(code("0.3.51", TARGET), ErrorCode::UpdateNotAvailable);
+        // A node that is not connected.
+        assert_eq!(
+            begin_fetch(&hub, "elsewhere", &fetch("0.3.50", TARGET))
+                .unwrap_err()
+                .code,
+            ErrorCode::NodeOffline
+        );
+        assert!(
+            hub.release_fetches().begin("elsewhere").is_ok(),
+            "a refused fetch keeps no place"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn at_most_a_few_streams_at_once() {
+        let f = Arc::new(Fetching::default());
+        let slots: Vec<FetchSlot> = (0..MAX_FETCHING)
+            .map(|i| f.begin(&format!("n{i}")).unwrap())
+            .collect();
+        assert_eq!(
+            f.begin("one-more").unwrap_err().code,
+            ErrorCode::NodeResourceLimit
+        );
+        drop(slots);
+        assert!(f.begin("one-more").is_ok());
     }
 }

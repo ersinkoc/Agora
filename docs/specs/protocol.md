@@ -1789,7 +1789,16 @@ answers it from `<hub dir>/releases` (`agora hub releases add`): to the owner's 
 (`hub.releases.v1`). What the hub hands on is checked on the node again under its own pin before anything is used. `ReleaseFetch` (164:
 `version`, `target`), from a node, answers `ReleaseFetchResult` (72: the dynamic `stream`, `size`, `sha256`) and sends the binary on
 that stream with credits: frame kinds `RELEASE_DATA` (23, raw bytes), `RELEASE_CREDIT` (24, an encoded `PreviewCredit`) and
-`RELEASE_END` (25, an encoded `PreviewEnd`), never as events. `NodeUpdate` (165), client → hub → node, carries the release
+`RELEASE_END` (25, an encoded `PreviewEnd`), never as events. The hub opens the stream on the node's link and sends nothing on it
+until the node's first `RELEASE_CREDIT`; it never sends more than the credit granted, in `RELEASE_DATA` frames of at most 16 KiB on
+the link's low-priority preview queue (a command to the node goes first), then `RELEASE_END` (`bytes_from_target` the bytes sent;
+`reason` `CLOSED` when the whole binary went, `EXPIRED` when the node granted nothing for 60 s or the stream ran 30 minutes,
+`TARGET_GONE` when the file could not be read whole) and the stream's close. A node's `RELEASE_END` or close ends it before the hub
+reads the next 256 KiB of the file, whatever credit is left; the 30 minutes are counted between reads, so a link that stops taking
+frames but stays open holds the node's place until the link drops. The hub
+streams one binary per node at a time (`update.busy`) and 8 together (`node.resource_limit`, `resource` `release_streams`); it serves
+only a listed target of a kept release whose file is whole (`update.not_available` with `version`, `update.manifest` with `field`
+`target`). A window never has `ReleaseList` or `ReleaseFetch` forwarded to a node. `NodeUpdate` (165), client → hub → node, carries the release
 (`version`, `channel`, `target`, `manifest_sha256`, `binary_sha256`) and the person's decision (`expires_at_ms` at most 15 minutes
 ahead, a 16-byte hex `nonce`, `signer_device_id`, `signature`: ECDSA P-256 over SHA-256, 64 bytes `r || s`) over
 `agora-node-update-v1`: `F(node_id) F(version) F(channel) F(target) F(manifest_sha256) F(binary_sha256) F(expires_at_ms) F(nonce)`

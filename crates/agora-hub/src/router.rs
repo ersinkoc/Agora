@@ -1060,7 +1060,8 @@ impl Router {
 }
 
 /// One relayed TCP connection to a node's forward, opened by the hub itself (ADR-0088 Amendment A: the hub's preview listener is
-/// the only originator; a window's `PreviewConnect` stays refused). Frames from the node arrive on [`Self::recv`]; frames to it go
+/// the only originator; a window's `PreviewConnect` stays refused), or one release binary's stream to the node that fetches it
+/// (ADR-0019 Amendment A, [`Router::open_release_stream`]). Frames from the node arrive on [`Self::recv`]; frames to it go
 /// through the link's low-priority preview queue. Dropping it ends the stream on both sides.
 pub struct PreviewLink {
     router: Arc<Router>,
@@ -1082,6 +1083,20 @@ impl PreviewLink {
             self.ended = true;
         }
         f
+    }
+
+    /// A frame from the node already waiting, without waiting: `Ok(None)` when none is, `Err(())` once the stream ended (as
+    /// [`Self::recv`] returning `None`).
+    #[allow(clippy::result_unit_err)]
+    pub fn try_recv(&mut self) -> Result<Option<RelayFrame>, ()> {
+        match self.rx.try_recv() {
+            Ok(f) => Ok(Some(f)),
+            Err(mpsc::error::TryRecvError::Empty) => Ok(None),
+            Err(mpsc::error::TryRecvError::Disconnected) => {
+                self.ended = true;
+                Err(())
+            }
+        }
     }
 
     /// Sends one frame to the node, waiting while the link's preview queue is full; `false` when the link is gone.
@@ -1125,25 +1140,9 @@ impl Drop for PreviewLink {
 }
 
 impl Router {
-    /// Opens one relayed connection to `forward_id` on `node` (`PreviewConnect` on a fresh dynamic stream of its link). Refused with
-    /// `protocol.capability_missing` when the node does not offer `preview.v1`, `node.offline` when it is not connected, the node's
-    /// own refusal (`preview.unknown`, `preview.port_refused`, ...) or `node.timeout`.
-    pub async fn connect_preview(
-        self: &Arc<Self>,
-        node: &str,
-        forward_id: &str,
-    ) -> Result<PreviewLink, Error> {
-        let tx = {
-            let g = self.nodes.lock().unwrap_or_else(|e| e.into_inner());
-            let link = g
-                .get(node)
-                .ok_or_else(|| Error::new(ErrorCode::NodeOffline).with("node_id", node))?;
-            if !link.capabilities.iter().any(|c| c == "preview.v1") {
-                return Err(Error::new(ErrorCode::ProtocolCapabilityMissing)
-                    .with("capability", "preview.v1"));
-            }
-            link.preview_tx.clone()
-        };
+    /// A fresh dynamic stream on `node`'s link held by the hub itself, no window behind it (a preview connection, a release binary):
+    /// what the node sends on it arrives on the returned link, what the hub sends goes on `tx`, the link's low-priority preview queue.
+    fn hub_stream(self: &Arc<Self>, node: &str, tx: mpsc::Sender<PreviewOut>) -> PreviewLink {
         // The relay holds the only sender of `rx`: when the hub removes it (the node closed the stream, its link ended, the queue
         // overflowed), `recv` ends.
         let (to_hub, rx) = mpsc::channel(RELAY_QUEUE);
@@ -1178,7 +1177,7 @@ impl Router {
             );
             stream
         };
-        let mut link = PreviewLink {
+        PreviewLink {
             router: Arc::clone(self),
             node: node.to_string(),
             stream,
@@ -1186,7 +1185,44 @@ impl Router {
             tx,
             limits: v1::PreviewConnectResult::default(),
             ended: false,
+        }
+    }
+
+    /// ADR-0019 Amendment A (t-601): a dynamic stream on `node`'s link for one release binary (`ReleaseFetch`, frame kinds 23 to 25),
+    /// opened by the hub for the node that asked; `node.offline` when it is not connected. Nothing is sent on it until the node's
+    /// first `RELEASE_CREDIT`.
+    pub fn open_release_stream(self: &Arc<Self>, node: &str) -> Result<PreviewLink, Error> {
+        let tx = {
+            let g = self.nodes.lock().unwrap_or_else(|e| e.into_inner());
+            let link = g
+                .get(node)
+                .ok_or_else(|| Error::new(ErrorCode::NodeOffline).with("node_id", node))?;
+            link.preview_tx.clone()
         };
+        Ok(self.hub_stream(node, tx))
+    }
+
+    /// Opens one relayed connection to `forward_id` on `node` (`PreviewConnect` on a fresh dynamic stream of its link). Refused with
+    /// `protocol.capability_missing` when the node does not offer `preview.v1`, `node.offline` when it is not connected, the node's
+    /// own refusal (`preview.unknown`, `preview.port_refused`, ...) or `node.timeout`.
+    pub async fn connect_preview(
+        self: &Arc<Self>,
+        node: &str,
+        forward_id: &str,
+    ) -> Result<PreviewLink, Error> {
+        let tx = {
+            let g = self.nodes.lock().unwrap_or_else(|e| e.into_inner());
+            let link = g
+                .get(node)
+                .ok_or_else(|| Error::new(ErrorCode::NodeOffline).with("node_id", node))?;
+            if !link.capabilities.iter().any(|c| c == "preview.v1") {
+                return Err(Error::new(ErrorCode::ProtocolCapabilityMissing)
+                    .with("capability", "preview.v1"));
+            }
+            link.preview_tx.clone()
+        };
+        let mut link = self.hub_stream(node, tx);
+        let stream = link.stream;
         let request = v1::CommandRequest {
             command: Some(command_request::Command::PreviewConnect(
                 v1::PreviewConnect {
@@ -1275,7 +1311,10 @@ pub fn forwardable(req: &v1::CommandRequest) -> Result<&str, Error> {
             | command_request::Command::ShareItemPublish(_)
             | command_request::Command::ShareItemList(_)
             | command_request::Command::ShareItemRemove(_)
-            | command_request::Command::ShareItemGet(_),
+            | command_request::Command::ShareItemGet(_)
+            // ADR-0019 Amendment A (t-601): the releases are the hub's; a binary is a node's to fetch on its own connection.
+            | command_request::Command::ReleaseList(_)
+            | command_request::Command::ReleaseFetch(_),
         ) => Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "command")),
         Some(_) if req.target_node.is_empty() => {
             Err(Error::new(ErrorCode::NodeUnknown).with("node_id", ""))
@@ -1309,6 +1348,21 @@ mod tests {
             C::PairDeny(v1::PairDeny::default()),
             C::PairRequest(v1::PairRequest::default()),
             C::PairReveal(v1::PairReveal::default()),
+        ] {
+            let mut r = req("laptop");
+            r.command = Some(c);
+            assert!(forwardable(&r).is_err());
+        }
+    }
+
+    /// ADR-0019 Amendment A (t-601): the releases are the hub's, and a binary is a node's to fetch on its own connection; a window
+    /// never has either forwarded to a node.
+    #[test]
+    fn release_commands_are_never_forwarded_to_a_node() {
+        use command_request::Command as C;
+        for c in [
+            C::ReleaseList(v1::ReleaseList::default()),
+            C::ReleaseFetch(v1::ReleaseFetch::default()),
         ] {
             let mut r = req("laptop");
             r.command = Some(c);

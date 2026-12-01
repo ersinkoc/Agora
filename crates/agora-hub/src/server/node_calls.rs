@@ -45,6 +45,20 @@ pub(super) fn post_for_node(
             });
             return;
         }
+        // ADR-0019 Amendment A (t-601): a node fetches one binary of a kept release, on a stream of its link with credits; the answer
+        // names the stream, and nothing is sent on it before the node's first credit.
+        Some(command_request::Command::ReleaseFetch(f)) => {
+            let _ = answers.send(match crate::releases::begin_fetch(hub, node_id, &f) {
+                Ok(r) => v1::CommandResponse {
+                    request_id: rid.clone(),
+                    result: Some(command_response::Result::Ok(v1::CommandOk {
+                        result: Some(command_ok::Result::ReleaseFetch(r)),
+                    })),
+                },
+                Err(e) => error_response(&rid, &e),
+            });
+            return;
+        }
         // ADR-0122: a node asks for the list (names, versions and scopes, never content) to see what changed, once both agreed on it.
         Some(command_request::Command::ShareItemList(_)) => {
             use agora_protocol::handshake::SHARE_ITEMS;
