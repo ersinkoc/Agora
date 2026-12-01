@@ -92,6 +92,8 @@ impl Rig {
     }
 
     /// The files in the node's generated Git folder, by name (none when the folder was never made).
+    /// The launches' generated files. G015: each has its two copies (`.ignore`, `.attributes`) beside it, and no copy is left
+    /// without its file: they live and go together, which every check of the files here then checks too.
     fn files(&self) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(gitconfig::directory(&self.data()))
             .map(|d| {
@@ -101,7 +103,19 @@ impl Rig {
             })
             .unwrap_or_default();
         names.sort();
-        names
+        let (copies, files): (Vec<String>, Vec<String>) = names
+            .into_iter()
+            .partition(|n| n.ends_with(".ignore") || n.ends_with(".attributes"));
+        let mut expected: Vec<String> = files
+            .iter()
+            .flat_map(|f| [format!("{f}.attributes"), format!("{f}.ignore")])
+            .collect();
+        expected.sort();
+        assert_eq!(
+            copies, expected,
+            "each launch file has its two copies, and no copy outlives its file"
+        );
+        files
     }
 
     /// A confining supervisor with one kind, `shy`, from the given manifest table.

@@ -397,7 +397,16 @@ fn a_value_with_a_newline_in_the_real_configuration_adds_nothing_to_the_file() {
     let file = gitconfig::write_for(&dir).unwrap();
     let text = std::fs::read_to_string(&file).unwrap();
     std::fs::write(&evil, original).unwrap();
-    assert_eq!(text, "[user]\n\temail = \"e@example.com\"\n");
+    // G015: the node's own [core] lines (its copies of the person's excludes and attributes files) follow what was copied.
+    let [ignore, attributes] = gitconfig::companions(&file);
+    assert_eq!(
+        text,
+        format!(
+            "[user]\n\temail = \"e@example.com\"\n[core]\n\texcludesFile = \"{}\"\n\tattributesFile = \"{}\"\n",
+            ignore.display(),
+            attributes.display()
+        )
+    );
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -512,6 +521,127 @@ fn a_really_confined_agent_commits_with_the_copied_identity_and_cannot_read_the_
     );
     drop(sup);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// G015: the copies beside a launch's generated file: the person's default excludes file as it is, an empty attributes file where they
+/// have none, both named in the file, one past the size limit copied as empty, and both removed with the launch's file.
+#[test]
+fn the_copies_of_the_persons_git_files_live_and_go_with_the_launch_file() {
+    let _serial = serial();
+    let h = home();
+    let xdg = h.join(".config/git");
+    std::fs::create_dir_all(&xdg).unwrap();
+    let _ = std::fs::remove_file(xdg.join("attributes"));
+    std::fs::write(xdg.join("ignore"), "*.a\n").unwrap();
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("gitcfg-companions-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = gitconfig::write_for(&dir).unwrap();
+    let [ignore, attributes] = gitconfig::companions(&file);
+    assert_eq!(std::fs::read_to_string(&ignore).unwrap(), "*.a\n");
+    assert_eq!(std::fs::read_to_string(&attributes).unwrap(), "");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        text.contains(&format!("excludesFile = \"{}\"", ignore.display())),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("attributesFile = \"{}\"", attributes.display())),
+        "{text}"
+    );
+    drop(gitconfig::LaunchFile::new(file.clone()));
+    assert!(!file.exists() && !ignore.exists() && !attributes.exists());
+    // Past the limit: copied as empty, never cut.
+    std::fs::write(
+        xdg.join("ignore"),
+        vec![b'x'; gitconfig::MAX_COMPANION_BYTES as usize + 1],
+    )
+    .unwrap();
+    let file = gitconfig::write_for(&dir).unwrap();
+    assert_eq!(
+        std::fs::metadata(&gitconfig::companions(&file)[0])
+            .unwrap()
+            .len(),
+        0
+    );
+    drop(gitconfig::LaunchFile::new(file));
+    let _ = std::fs::remove_dir_all(&xdg);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// G015 (M1.5 audit): git stops on an excludes or attributes file it cannot read, and its default ones are in the person's home
+/// folder (`~/.config/git/ignore`, `~/.config/git/attributes`), which a confined agent never reads. The node gives the agent copies of
+/// them beside its generated configuration: git works, the person's ignore rules still apply, and the real files stay out of reach.
+#[cfg(unix)]
+#[test]
+fn a_confined_agent_keeps_the_persons_ignore_rules_without_reading_their_home() {
+    let _serial = serial();
+    if !agora_platform::sandbox_supported() {
+        eprintln!("skipped: no confinement on this machine");
+        return;
+    }
+    let h = home();
+    let xdg = h.join(".config/git");
+    std::fs::create_dir_all(&xdg).unwrap();
+    std::fs::write(xdg.join("ignore"), "*.secret\n").unwrap();
+    std::fs::write(xdg.join("attributes"), "*.txt text\n").unwrap();
+    let script = format!(
+        "{{ echo a > b.txt; echo s > x.secret; git add b.txt && git commit -q -m x && echo COMMIT_OK || echo COMMIT_FAILED; \
+         git status --short --ignored; cat {}/ignore || echo REAL_IGNORE_REFUSED; echo done; }} > out 2>&1; sleep 30",
+        xdg.display()
+    );
+    let (dir, repo_dir) = repo("xdg-ignore");
+    let manifest = Manifest::parse(&format!(
+        "kind = \"shy\"\ndisplay_name = \"Shy\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"/bin/sh\", \"-c\", {script:?}]\n"
+    ))
+    .unwrap();
+    let mut sup = Supervisor::new(SupervisorConfig {
+        node: NodeId::new("node-1"),
+        restart: RestartPolicy::default(),
+        terminal: TerminalOptions::default(),
+        limits: NodeLimits::default(),
+    });
+    sup.register(manifest);
+    let data_dir = dir.join("data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    sup.set_sandbox(SandboxPolicy {
+        level: Level::Worktree,
+        protect: vec![data_dir.clone()],
+        data_dir: Some(data_dir),
+        ..Default::default()
+    });
+    let req = StartRequest {
+        kind: "shy".into(),
+        checkout: repo_dir,
+        worktree_root: dir.join("worktrees"),
+        name: "a".into(),
+        base: None,
+    };
+    sup.start(&req, Instant::now()).unwrap();
+    let out = dir.join("worktrees/a/out");
+    let end = Instant::now() + Duration::from_secs(15);
+    let read = || std::fs::read_to_string(&out).unwrap_or_default();
+    while !read().contains("done") && Instant::now() < end {
+        sup.tick(Instant::now());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let text = read();
+    drop(sup);
+    let _ = std::fs::remove_dir_all(&xdg);
+    let _ = std::fs::remove_dir_all(dir);
+    assert!(
+        text.contains("COMMIT_OK"),
+        "git works with the person's ignore file in place: {text}"
+    );
+    assert!(
+        text.contains("!! x.secret"),
+        "the person's ignore rule still applies: {text}"
+    );
+    assert!(
+        text.contains("REAL_IGNORE_REFUSED"),
+        "the real file stays out of reach: {text}"
+    );
 }
 
 /// The node's own environment (`GIT_CONFIG_COUNT` and friends, `GIT_CONFIG_PARAMETERS`) applies on top of any global file unless the

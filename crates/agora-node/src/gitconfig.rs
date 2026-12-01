@@ -97,9 +97,16 @@ pub(crate) fn key_command(key: &str) -> Option<Command> {
     if !is_allowed(key) {
         return None;
     }
+    Some(hardened_get(key, &[]))
+}
+
+/// The hardened `git config --global --get` of [`key_command`], for any key (callers decide which).
+fn hardened_get(key: &str, extra: &[&str]) -> Command {
     let mut c = Command::new("git");
     agora_platform::no_console_window(&mut c);
-    c.args(["config", "--global", "--no-includes", "-z", "--get", key])
+    c.args(["config", "--global", "--no-includes", "-z"])
+        .args(extra)
+        .args(["--get", key])
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("LC_ALL", "C")
@@ -115,7 +122,93 @@ pub(crate) fn key_command(key: &str) -> Option<Command> {
         // Not inside any repository, whatever the node's own folder is.
         c.current_dir(dir);
     }
-    Some(c)
+    c
+}
+
+/// G015: the person's own files git reads besides its configuration, and stops on when it cannot read them: the excludes file (the
+/// person's `core.excludesFile`, else `$XDG_CONFIG_HOME/git/ignore` or `~/.config/git/ignore`) and the attributes file (likewise,
+/// `attributes`). A confined agent never reads the person's home folder, so the node copies them beside the generated configuration
+/// ([`companions`]) and points git at the copies: the person's ignore rules keep working and the home folder stays closed. Only these two
+/// keys are read, and only as paths; the copies hold the files' text (ignore patterns, attribute lines), which runs nothing by itself
+/// (a filter or diff driver an attribute names must be defined in configuration, which is never copied).
+const COMPANIONS: [(&str, &str); 2] = [
+    ("core.excludesFile", "ignore"),
+    ("core.attributesFile", "attributes"),
+];
+
+/// The most of a person's excludes or attributes file that is copied; a longer one is copied as empty.
+pub const MAX_COMPANION_BYTES: u64 = 1024 * 1024;
+
+/// The copies beside the generated file `config` (G015): `<config>.ignore` and `<config>.attributes`, which the agent may read.
+pub fn companions(config: &Path) -> [PathBuf; 2] {
+    COMPANIONS.map(|(_, name)| {
+        let mut p = config.as_os_str().to_owned();
+        p.push(".");
+        p.push(name);
+        PathBuf::from(p)
+    })
+}
+
+/// Where the person's file of `key` is (G015): their own setting, a path as git reads it (`~/` expanded), else git's default.
+fn person_file(key: &str, name: &str) -> Option<PathBuf> {
+    let set = hardened_get(key, &["--type=path"])
+        .output()
+        .ok()
+        .and_then(|o| key_value(o.status, o.stdout))
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    set.or_else(|| {
+        let xdg = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute());
+        let base = xdg.or_else(|| crate::usage_files::home_dir().map(|h| h.join(".config")))?;
+        Some(base.join("git").join(name))
+    })
+}
+
+/// The text of the person's file at `path`, at most [`MAX_COMPANION_BYTES`]; empty when there is none, it cannot be read, or it is longer.
+fn companion_text(path: Option<&Path>) -> Vec<u8> {
+    use std::io::Read;
+    let Some(file) = path.and_then(|p| std::fs::File::open(p).ok()) else {
+        return Vec::new();
+    };
+    let mut text = Vec::new();
+    match file.take(MAX_COMPANION_BYTES + 1).read_to_end(&mut text) {
+        Ok(n) if (n as u64) <= MAX_COMPANION_BYTES => text,
+        _ => Vec::new(),
+    }
+}
+
+/// G015: lets the agent read the copies beside its generated file (`profile.git_config`), as files the node wrote for it below its own
+/// folder (`node_reads`: macOS reopens them after its deny, read only).
+pub fn grant_companions(profile: &mut agora_platform::Sandbox) {
+    let Some(config) = profile.git_config.clone() else {
+        return;
+    };
+    for copy in companions(&config) {
+        if copy.is_file() {
+            profile.read.push(copy.clone());
+            profile.node_reads.push(copy);
+        }
+    }
+}
+
+/// `path` as a quoted git config value, `None` for one that cannot be written as one (a control character, not UTF-8).
+fn quoted_path(path: &Path) -> Option<String> {
+    let text = path.to_str()?;
+    if text.chars().any(char::is_control) {
+        return None;
+    }
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for c in text.chars() {
+        if matches!(c, '\\' | '"') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('"');
+    Some(out)
 }
 
 /// The value in what [`key_command`] printed, `None` when it did not end successfully (the key is not set, or git cannot answer).
@@ -186,7 +279,18 @@ pub fn write_for_result(data_dir: &Path) -> std::io::Result<PathBuf> {
     let mut nonce = [0u8; 16];
     getrandom::getrandom(&mut nonce).map_err(|e| std::io::Error::other(e.to_string()))?;
     let path = dir.join(format!("agent-{:032x}", u128::from_ne_bytes(nonce)));
-    write_to(&path, &read_allowed())
+    // G015: the copies first, so the file that names them is never there without them.
+    let copies = companions(&path);
+    for (target, (key, name)) in copies.iter().zip(COMPANIONS) {
+        use std::io::Write;
+        let text = companion_text(person_file(key, name).as_deref());
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(target)
+            .and_then(|mut f| f.write_all(&text))?;
+    }
+    write_to(&path, &read_allowed(), Some(&copies))
 }
 
 /// One launch's generated file (#933): it is removed when this is dropped. The node keeps it beside what the launch started (the
@@ -221,16 +325,35 @@ impl Drop for LaunchFile {
             agora_platform::ConfinedDir::open_root(root).and_then(|r| r.subdir(sub, false))
         {
             let _ = dir.remove_file(name);
+            // G015: its copies of the person's excludes and attributes files.
+            for copy in companions(&self.0) {
+                if let Some(n) = copy.file_name() {
+                    let _ = dir.remove_file(n);
+                }
+            }
         }
     }
 }
 
-/// Writes the file at `path` (its folder made ready by the caller).
-fn write_to(path: &Path, values: &[(String, String)]) -> std::io::Result<PathBuf> {
+/// Writes the file at `path` (its folder made ready by the caller); with `copies` (G015), it points git's excludes and attributes files at
+/// them.
+fn write_to(
+    path: &Path,
+    values: &[(String, String)],
+    copies: Option<&[PathBuf; 2]>,
+) -> std::io::Result<PathBuf> {
     let path = path.to_path_buf();
     let tmp = temp_name(&path);
     let _ = std::fs::remove_file(&tmp);
-    let text = render(values);
+    let mut text = render(values);
+    if let Some([excludes, attributes]) = copies {
+        let (Some(e), Some(a)) = (quoted_path(excludes), quoted_path(attributes)) else {
+            return Err(std::io::Error::other("copies cannot be named"));
+        };
+        text.push_str(&format!(
+            "[core]\n\texcludesFile = {e}\n\tattributesFile = {a}\n"
+        ));
+    }
     {
         use std::io::Write;
         let mut f = std::fs::OpenOptions::new()
@@ -394,7 +517,7 @@ mod tests {
             let _ = std::fs::remove_file(&p);
             std::os::unix::fs::symlink(&victim, &p).unwrap();
         }
-        let written = write_to(&p, &pairs(&[("user.name", "A")])).unwrap();
+        let written = write_to(&p, &pairs(&[("user.name", "A")]), None).unwrap();
         assert_eq!(written, p);
         assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
         assert_eq!(

@@ -76,6 +76,7 @@ impl Supervisor {
         if let Some(profile) = &mut cfg.sandbox {
             self.refuse_reachable(project, kind, profile)?;
             profile.git_config = sb.git_config(profile);
+            crate::gitconfig::grant_companions(profile);
             launch_file = profile
                 .git_config
                 .clone()

@@ -52,3 +52,10 @@ that confines agents.
 ## Open questions (for the maintainer)
 1. Is the key list in decision 2 right? Proposed: yes, as written; add a key only by a later ADR.
 2. Should `core.sshCommand` ever be allowed, for a person who pushes over ssh with a special key? Proposed: no. A confined agent has no credentials to push with anyway (ADR-0047).
+
+2026-12-01 (G015, M1.5 audit; shaped by agent-113): git stops on an excludes or attributes file it cannot read, and its defaults are in
+the person's home folder (`~/.config/git/ignore`, `~/.config/git/attributes`), so a confined agent on a machine that has one could not
+run git at all. Beside each launch's generated file the node now writes copies of the person's excludes and attributes files (their
+`core.excludesFile` / `core.attributesFile`, read only as paths, else git's XDG defaults; at most 1 MiB, empty when missing or longer), and
+the generated file names the copies (`core.excludesFile`, `core.attributesFile`): two keys the node writes itself, not copied from the
+person. The agent may read the copies (as files the node wrote for it); the home folder stays closed. They go with the launch's file.

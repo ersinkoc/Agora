@@ -29,6 +29,10 @@ empty or long values and values with control characters. Keys other than the two
 up of letters, digits, `_`, `-` and `.`. The node clears `GIT_CONFIG_COUNT` and `GIT_CONFIG_PARAMETERS` overrides
 when it supplies the file. Other inherited variables such as `GIT_SSH_COMMAND` and `GIT_EXEC_PATH` are outside this setting.
 
+Your global ignore and attributes files (`core.excludesFile` and `core.attributesFile`, by default `~/.config/git/ignore` and
+`~/.config/git/attributes`) are copied beside that file for each launch, up to 1 MiB each, so your ignore rules keep working while the
+agent cannot read your home folder.
+
 If you list `~/.gitconfig` in `sandbox.read`, the agent uses your configuration as before, including settings such as
 `safe.directory` for a checkout owned by another user. The node leaves generated files on disk after each launch and
 retains copies in legacy locations for agents still using them. `agora doctor` warns when it cannot find a

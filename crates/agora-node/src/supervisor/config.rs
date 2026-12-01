@@ -1137,6 +1137,7 @@ impl Supervisor {
             grant_account(p, account);
             self.refuse_reachable(project, kind, p)?;
             p.git_config = self.sandbox.for_agent(project, kind).git_config(p);
+            crate::gitconfig::grant_companions(p);
             file = p.git_config.clone().map(crate::gitconfig::LaunchFile::new);
         }
         Ok((profile, file))
