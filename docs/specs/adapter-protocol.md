@@ -159,7 +159,9 @@ requests are ignored and counted (`ignored_lines`), never fatal; a crash fails c
 stream with `Exited`; calls have timeouts. The node holds at most 64 of an adapter's events, and at most 8 MiB of the lines they
 came from (one always fits), until its supervisor takes them; past that it reads no more of the adapter's output until they are
 taken, so the pipe fills and an adapter that writes faster than the node handles blocks on its own writes, and nothing is dropped
-(t-570; `agora_adapters::host::EVENT_QUEUE`). When the node lets a held adapter go, what is still read is taken without that wait.
+(t-570; `agora_adapters::host::EVENT_QUEUE`). Until `session/start` is answered nothing waits for room, since that answer comes
+through the same reader after whatever the adapter says first (a resume's replay of the conversation) and the node waits for it;
+when the node lets a held adapter go, what is still read is taken without that wait too.
 JSON uses the proto3 mapping (lowerCamelCase, enum names or numbers, 64-bit integers
 as strings or numbers on input). `agora-fake-agent --adapter` is the reference fake adapter used in tests.
 The supervisor restarts a crashed adapter with the same backoff and budget as a crashed terminal agent (`RestartPolicy`): the

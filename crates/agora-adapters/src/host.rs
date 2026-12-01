@@ -448,6 +448,10 @@ struct Queued {
     gone: bool,
     /// ADR-0104 O2: the node let the adapter go; the reader hands over what it already had without waiting for room.
     unbounded: bool,
+    /// The session has not been started yet: the answer to `session/start` comes through this reader after whatever the adapter says
+    /// first (a resume's whole replay, ADR-0104 B1), and the supervisor waits for that answer, so nothing waits for room until it is
+    /// in ([`EventQueue::started`]). As before t-570 for that span; bounded from then on.
+    starting: bool,
 }
 
 impl EventQueue {
@@ -460,6 +464,7 @@ impl EventQueue {
         let mut q = self.lock();
         while !q.gone
             && !q.unbounded
+            && !q.starting
             && !q.items.is_empty()
             && (q.items.len() >= EVENT_QUEUE || q.bytes.saturating_add(size) > EVENT_QUEUE_BYTES)
         {
@@ -518,6 +523,19 @@ impl EventQueue {
 
     fn unbound(&self) {
         self.lock().unbounded = true;
+        self.changed.notify_all();
+    }
+
+    /// A queue for an adapter whose session is still to be started (see `Queued::starting`).
+    fn starting() -> Self {
+        let q = Self::default();
+        q.lock().starting = true;
+        q
+    }
+
+    /// The answer to `session/start` is in: the bound holds from now.
+    fn started(&self) {
+        self.lock().starting = false;
         self.changed.notify_all();
     }
 
@@ -1423,7 +1441,8 @@ impl Adapter {
             Arc<EventQueue>,
         ) -> io::Result<std::thread::JoinHandle<()>>,
     ) -> io::Result<Self> {
-        let events = Arc::new(EventQueue::default());
+        // Its session is started next; until that is answered, nothing waits for room (see `Queued::starting`).
+        let events = Arc::new(EventQueue::starting());
         let tx = Arc::clone(&events);
         // Own the child before starting workers so early errors use the same cleanup as a normal drop.
         let mut adapter = Self {
@@ -1536,7 +1555,10 @@ impl Adapter {
         if let Some(r) = resume_session_id {
             params["resumeSessionId"] = json!(r);
         }
-        let r = self.call("session/start", params, timeout)?;
+        let r = self.call("session/start", params, timeout);
+        // t-570: answered (or not) and taken: the queue's bound holds from now.
+        self.events.started();
+        let r = r?;
         let id = s(&r, "sessionId");
         if id.is_empty() {
             return Err(HostError::BadResponse("session/start without sessionId"));
@@ -2365,6 +2387,78 @@ mod tests {
             let (_hold, release) = channel::<()>();
             let _ = release.recv_timeout(Duration::from_secs(30));
         }
+    }
+
+    /// The child of `a_flood_before_the_session_starts_does_not_hold_up_the_start`: an adapter that answers `session/start` only after
+    /// writing 500 chat items (as an agent replaying a long conversation on a resume does, or a hostile one).
+    #[test]
+    fn flood_before_session_start_child() {
+        if std::env::var_os("AGORA_TEST_FLOOD_START_CHILD").is_none() {
+            return;
+        }
+        let stdin = io::stdin();
+        let mut out = io::stdout().lock();
+        for line in stdin.lock().lines() {
+            let Ok(line) = line else { break };
+            let Ok(Message::Request { id, method, .. }) = parse_line(&line) else {
+                continue;
+            };
+            if method == "session/start" {
+                for i in 0..500 {
+                    let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"method\":\"chat/append\",\"params\":{{\"sessionId\":\"s1\",\"text\":{{\"text\":\"replay {i}\"}}}}}}");
+                }
+            }
+            let _ = writeln!(
+                out,
+                "{}",
+                to_line(&Message::Response {
+                    id,
+                    result: json!({"sessionId": "s1"})
+                })
+            );
+            let _ = out.flush();
+        }
+        std::process::exit(0);
+    }
+
+    /// t-570 (agent-113's review): the node's own calls are answered through the same reader as the events, so the queue's bound must
+    /// not hold up `session/start`, which the supervisor waits for. An adapter that writes 500 events before answering it starts
+    /// promptly, every event waits in order for the tick (a resume's replay, ADR-0104 B1), and the queue is bounded from then on.
+    #[test]
+    fn a_flood_before_the_session_starts_does_not_hold_up_the_start() {
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "host::tests::flood_before_session_start_child",
+                "--nocapture",
+            ])
+            .env("AGORA_TEST_FLOOD_START_CHILD", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let adapter = Adapter::attach_child(child, |stdout, pending, ignored, read, tx| {
+            std::thread::Builder::new()
+                .spawn(move || read_loop(stdout, &pending, &ignored, &read, &tx))
+        })
+        .unwrap();
+        let started = std::time::Instant::now();
+        let session = adapter.start_session("/p", "/w", None, Duration::from_secs(20));
+        assert_eq!(session.as_deref().ok(), Some("s1"), "{session:?}");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "took {:?}",
+            started.elapsed()
+        );
+        let events = adapter.poll();
+        assert_eq!(events.len(), 500);
+        assert!(
+            matches!(&events[499], AdapterEvent::Chat { item: ChatItem::Text(t), .. } if t == "replay 499")
+        );
+        assert!(
+            !adapter.events.lock().starting,
+            "bounded once the session has started"
+        );
     }
 
     #[test]
