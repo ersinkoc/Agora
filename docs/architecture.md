@@ -105,7 +105,8 @@ Owner/Team ─┬─ Node ── Checkout ── Worktree
   UUID `project_id`. Only an explicit owner action creates it; committing/copying it groups clones across nodes.
   Otherwise use normalized remote URL + root commit (no remote: root commit alone), so two clones of one repository share
   a shared project (and its board) only when they have the same `origin`: a clone from a local path and one from GitHub are two
-  projects (`agora project init` gives them one explicit id). The remote is normalized to `host/path` (host lowercased); on
+  projects (`agora project init` gives them one explicit id). The remote is normalized to `host/path` (host lowercased; user
+  info, port, query and fragment dropped, so a credential in the URL never becomes part of the id, G008); on
   `github.com`, `gitlab.com`, `bitbucket.org` and `codeberg.org`, which ignore the case of owner and repository names, the
   path is lowercased too and a trailing `.git` is dropped whatever its case, so clones of `Owner/Repo`, `owner/repo` and
   `Owner/Repo.GIT` are one project; every other host keeps the path's case and drops only a lowercase `.git`.

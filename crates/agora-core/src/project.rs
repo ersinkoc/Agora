@@ -83,7 +83,7 @@ impl fmt::Display for ProjectId {
     }
 }
 
-/// Normalize a git remote to `host/owner/repo`: scheme, user info, port, a trailing `.git`, and trailing
+/// Normalize a git remote to `host/owner/repo`: scheme, user info, port, query, fragment, a trailing `.git`, and trailing
 /// slashes are dropped; the host is lowercased. The path keeps its case, since a self-hosted server may tell
 /// `Owner/Repo` from `owner/repo`, except on the hosts in [`CASE_INSENSITIVE_HOSTS`], which do not: there the
 /// path is lowercased and a trailing `.git` is dropped whatever its case.
@@ -95,8 +95,11 @@ pub fn normalize_remote(url: &str) -> Result<String, ProjectError> {
         if !matches!(scheme.as_str(), "https" | "http" | "ssh" | "git") {
             return Err(ProjectError::InvalidRemote);
         }
-        // A URI fragment is client-side metadata, never part of the repository path sent to the Git server.
-        let rest = rest.split_once('#').map_or(rest, |(remote, _)| remote);
+        // A URI fragment is client-side metadata, never part of the repository path sent to the Git server; a query is not part of the
+        // repository's name either and may carry a token (`?private_token=…`), so neither reaches the project id (G008, t-575).
+        let rest = rest
+            .split_once(['?', '#'])
+            .map_or(rest, |(remote, _)| remote);
         let (authority, path) = rest.split_once('/').ok_or(ProjectError::InvalidRemote)?;
         (authority.to_string(), path.to_string())
     } else if let Some((prefix, suffix)) = url.split_once(':') {
@@ -257,6 +260,27 @@ mod tests {
         ] {
             assert_eq!(normalize_remote(u).as_deref(), Ok(want), "{u}");
         }
+    }
+
+    /// G008 (t-575): a remote's query is dropped like its user info and fragment, so a token passed there (`?private_token=…`, which
+    /// git accepts over HTTP) never becomes part of the project id that travels to the hub. Before, the id was
+    /// `gitlab.example.com/o/r.git?private_token=glpat-SECRET`.
+    #[test]
+    fn a_remotes_query_never_reaches_the_project_id() {
+        for url in [
+            "https://gitlab.example.com/o/r.git?private_token=glpat-SECRET",
+            "https://gitlab.example.com/o/r?private_token=glpat-SECRET#frag",
+            "https://oauth2:glpat-SECRET@gitlab.example.com/o/r.git?x=1",
+            "http://gitlab.example.com/o/r/?a=b&token=glpat-SECRET",
+        ] {
+            assert_eq!(
+                normalize_remote(url).as_deref(),
+                Ok("gitlab.example.com/o/r"),
+                "{url}"
+            );
+        }
+        // A remote that is all query is no remote.
+        assert!(normalize_remote("https://gitlab.example.com/?o/r").is_err());
     }
 
     #[test]
@@ -470,10 +494,8 @@ mod tests {
         for (remote, expected) in [
             ("https://github.com/o/r.git#readme", "github.com/o/r"),
             ("ssh://git@github.com/o/r#", "github.com/o/r"),
-            (
-                "git://github.com/o/r?download=1#top",
-                "github.com/o/r?download=1",
-            ),
+            // G008 (t-575): the query goes too (it may carry a token); F416 had kept it.
+            ("git://github.com/o/r?download=1#top", "github.com/o/r"),
             ("git@github.com:o/r#literal", "github.com/o/r#literal"),
         ] {
             assert_eq!(

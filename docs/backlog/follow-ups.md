@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Old project ids that held a remote's query** (G008, t-575, 2026-12-01): until 26e6aa54's release, a remote with a token in its query
+  (`?private_token=…`) made it part of the project id, which reached the hub, its append-only event log and every window. Entries
+  written before keep the old id and there is no scrub; the changelog tells the owner to revoke such a token. Whether the hub should
+  offer a way to rewrite those entries is open.
 - **Hidden characters in remote parameters on a terminal** (G006, t-575, 2026-12-01): the CLI and TUI now turn a remote parameter's
   control characters into U+FFFD (`agora_i18n::Arg`), but format characters (bidi overrides such as U+202E, zero-width characters)
   pass: they run nothing in a terminal, yet can make a remote reason read differently from what it says. Show them visibly, as the
