@@ -9,12 +9,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 ## Bugs and design gaps
 
 - **Input behind other panes' output** (ADR-0022 "input beats output", `scripts/perf-panes.mjs`, design/performance.md "Many panes in a
-  real browser"): with five panes of one window flooding, a key's echo in a sixth pane was p95 358–411 ms. The fair per-terminal queue
-  (d30f9093) and window credits ([ADR-0139](../adr/0139-a-windows-terminal-output-is-paced-by-what-it-has-read.md), the web window paying
-  once xterm took the bytes) brought it to p95 94 ms in headless Chromium; still over the budget. Left to measure: how much of it is the
-  five busy terminals' xterm work sharing the page's one thread (each parses in slices of its own), and whether a smaller budget than
-  256 KiB or a write budget per frame across terminals helps.
-
+  real browser"): with five panes of one window flooding, a key's echo in a sixth pane is p50 42–44 ms, p95 56–59 ms in headless
+  Chromium (t-562, 2026-12-01; it was p95 358–411 ms before the fair queue and ADR-0139's credits). Measured: not the five panes' xterm
+  work (with their output not parsed the echo is the same), so a per-frame write budget would not help; a 128 KiB window budget takes
+  about 7 ms off but would cap slow links (left at 256 KiB until the budget follows the round trip, ADR-0139 question 1). The rest
+  matches the echo with the floods drawn by no window (p95 53 ms): on the node and hub path under load. Next: a timestamp at each point
+  of one key's way (window, hub in, node in, pseudo-terminal, node out, hub out, window), shared with "Remote echo".
 - **Renderer stalls on Windows with several panes flooding** (design/performance.md "Many panes in a real browser", the Windows
   part, 2026-12-01): in headless Chromium on WHITE, four or six panes flooding give 4–8 main-thread stalls of 400–500 ms (frames
   p95 ~450 ms) that land on whatever runs (a minor GC, paint, layerize, an input event), and the echo while five panes flood is

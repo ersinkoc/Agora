@@ -280,6 +280,27 @@ web window therefore pays for a terminal's output once xterm has taken it; with 
 bench with a window reading 10 MB/s: 27 ms). What is left is tracked in [follow-ups](../backlog/follow-ups.md) ("Input behind other
 panes' output").
 
+**Where the rest waits (t-562, 2026-12-01, blackview, debug build of main at 9c050fc9, headless Chromium, 4 MB per pane, 60 keys per
+run).** On this build the echo with five panes of the same window flooding is p50 42–44 ms, p95 56–59 ms (2 runs); the other five quiet,
+p50 18.5 ms, p95 36 ms (headless frame pacing).
+
+| Experiment (one change each, temporary) | key → echo while five flood | Six panes flooding |
+| --- | --- | --- |
+| stock (`RELAY_BUDGET` 256 KiB) | p50 42–44 ms, p95 56–59 ms | 13.3–13.6 MB/s |
+| the five floods' output not parsed at all (written frames over 512 bytes paid at once and dropped) | p50 37–46 ms, p95 52–73 ms | — |
+| `RELAY_BUDGET` 128 KiB | p50 36–39 ms, p95 49–51 ms | 13.7–14.0 MB/s |
+| `RELAY_BUDGET` 64 KiB | p50 35 ms, p95 49 ms | 13.2–14.9 MB/s |
+
+A CPU profile of the page while the echo is timed (5.6 s sampled, an unminified build): xterm's parsing and DOM rows 46 %, the browser's
+own work (style, layout, paint) 38 %, idle 6 %, the window's frame decoding and credits under 2 %. So the page's one thread is nearly
+full while five panes flood, yet **the five panes' xterm work is not what the echo waits for**: with their output not parsed at all,
+the echo is the same. A per-frame write budget shared across terminals would therefore not help, and is not built. A smaller window
+budget takes about 7 ms off (64 KiB is no better than 128 KiB) and keeps throughput on this machine; over a slower link it would cap a
+window at about budget ÷ round trip (128 KiB over 50 ms is 2.6 MB/s), so it is left at 256 KiB until the budget follows the measured
+round trip (ADR-0139's open question 1). What remains, p95 about 50–59 ms, is what the echo took earlier with the five floods running
+but drawn by no window at all (p95 53 ms, above): it lies on the node and hub path under load, with the remote echo's constant
+([follow-ups](../backlog/follow-ups.md), "Remote echo"), and needs a timestamp at each point of one key's way to place.
+
 **On Windows at 125 % and 150 % (2026-12-01, mesh task t-393).** The same script on WHITE (Windows 11 Pro 10.0.26300, Ryzen 9 9950X3D,
 32 logical CPUs), a debug build of `main` at baf8f362 (window credits on), headless Chromium 1248 (Playwright 1.64), 1440x900 CSS
 pixels at a device scale factor of 1.25 and 1.5 (`PERF_SCALE`). Other agents ran on the machine meanwhile (38–59 % CPU). The Shell
