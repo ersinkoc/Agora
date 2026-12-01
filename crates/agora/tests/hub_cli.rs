@@ -139,6 +139,57 @@ fn a_machine_enrolls_connects_and_its_agent_shows_up_in_the_hub() {
         String::from_utf8_lossy(&out.stderr)
     );
 
+    // t-581 F3: `--code - --ca -` read the code from the first line of stdin and the CA from the rest, as `hub ssh install` sends them,
+    // so the code is on no command line.
+    let out = agora(&node_home, &["hub", "code", "--hub-dir"])
+        .arg(&hub_dir)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let fresh = text
+        .split("Enrollment code: ")
+        .nth(1)
+        .and_then(|r| r.split(' ').next())
+        .expect(&text)
+        .to_string();
+    let third = tmp("third-home");
+    let mut enroll = agora(
+        &third,
+        &[
+            "node",
+            "enroll",
+            "--hub",
+            &format!("wss://localhost:{port}"),
+            "--ca",
+            "-",
+            "--code",
+            "-",
+            "--id",
+            "third",
+        ],
+    )
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .unwrap();
+    {
+        use std::io::Write;
+        let mut input = enroll.stdin.take().unwrap();
+        let ca = std::fs::read_to_string(hub_dir.join("ca.pem")).unwrap();
+        input
+            .write_all(format!("{fresh}\n{ca}").as_bytes())
+            .unwrap();
+    }
+    let out = enroll.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(third.join("link/cert.pem").exists());
+
     // The node: a project, a shell agent, and it connects to the hub on its own.
     let repo = root.join("demo");
     std::fs::create_dir_all(&repo).unwrap();
@@ -589,10 +640,10 @@ fn hub_ssh_install_walks_the_four_steps_on_a_machine_and_stops_with_the_failing_
     let commands = std::fs::read_to_string(&log).unwrap();
     assert!(commands.contains("https://example.test/dl/v"), "{commands}");
     assert!(
-        commands.contains("node enroll --hub wss://localhost:17443 --ca - --code "),
+        commands.contains("node enroll --hub wss://localhost:17443 --ca - --code - --id "),
         "{commands}"
     );
-    // The CA went over stdin, not onto the command line.
+    // The code (t-581 F3) and the CA went over stdin, not onto the `ssh` command line.
     assert!(std::fs::read_to_string(format!("{}.stdin", log.display()))
         .unwrap()
         .contains("BEGIN CERTIFICATE"));

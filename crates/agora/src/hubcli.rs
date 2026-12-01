@@ -2309,7 +2309,7 @@ pub fn hub_restore(say: &Say, o: &Opts) -> ExitCode {
     }
 }
 
-/// `agora node enroll --hub URL --ca FILE --code CODE --id NAME`
+/// `agora node enroll --hub URL --ca FILE|- --code CODE|- --id NAME`
 pub fn node_enroll(say: &Say, o: &Opts) -> ExitCode {
     let (Some(url), Some(ca_file), Some(code), Some(id)) = (&o.hub, &o.ca, &o.code, &o.id) else {
         say.err(key!("cli-bad-arguments"), &[]);
@@ -2322,10 +2322,26 @@ pub fn node_enroll(say: &Say, o: &Opts) -> ExitCode {
         say.err(key!("cli-usage"), &[]);
         return ExitCode::from(2);
     }
-    // `--ca -` reads the certificate from standard input (how `hub ssh install` hands it over, ADR-0034).
+    // `--code -` reads the code from the first line of standard input and `--ca -` the certificate from the rest of it (how `hub ssh
+    // install` hands both over, ADR-0034), so the code is on no command line, which every user of the machine can read (t-581 F3).
+    let from_stdin = code == "-" || ca_file.as_os_str() == "-";
+    let mut input = String::new();
+    if from_stdin && std::io::Read::read_to_string(&mut std::io::stdin(), &mut input).is_err() {
+        say.err(
+            key!("cli-hub-failed"),
+            &[("reason", "standard input".into())],
+        );
+        return ExitCode::from(1);
+    }
+    let (code, rest) = if code == "-" {
+        let (first, rest) = input.split_once('\n').unwrap_or((input.as_str(), ""));
+        (first.trim().to_string(), rest)
+    } else {
+        (code.clone(), input.as_str())
+    };
+    let code = &code;
     let ca_text = if ca_file.as_os_str() == "-" {
-        let mut t = String::new();
-        std::io::Read::read_to_string(&mut std::io::stdin(), &mut t).map(|_| t)
+        Ok(rest.to_string())
     } else {
         std::fs::read_to_string(ca_file)
     };

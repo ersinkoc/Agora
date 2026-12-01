@@ -212,13 +212,16 @@ pub fn install(
         done.push("binary");
     }
 
-    // 3. Enroll through the tunnel; the CA (public) comes on stdin and the code goes nowhere else.
+    // 3. Enroll through the tunnel. The code comes first on stdin, then the CA (public): never on a command line, which every user of
+    // either machine can read (the remote's while it runs, this one's in the `ssh` client's arguments) and which would let one of them
+    // enroll a machine of theirs through the tunnel's open port first (t-581 F3).
     say("enroll");
     let cmd = format!(
-        "\"$HOME/.local/bin/agora\" node enroll --hub wss://localhost:{} --ca - --code {} --id {}",
-        o.port, o.code, machine.name
+        "\"$HOME/.local/bin/agora\" node enroll --hub wss://localhost:{} --ca - --code - --id {}",
+        o.port, machine.name
     );
-    let out = run(&cmd, o.ca_pem.as_bytes(), "enroll", &done)?;
+    let stdin = format!("{}\n{}", o.code, o.ca_pem);
+    let out = run(&cmd, stdin.as_bytes(), "enroll", &done)?;
     if !out.ok {
         return Err(fail("enroll", out.stderr.trim(), &done));
     }
@@ -372,13 +375,14 @@ mod tests {
         let enroll = log.iter().find(|(c, _)| c.contains("node enroll")).unwrap();
         assert!(enroll
             .0
-            .contains("--hub wss://localhost:17443 --ca - --code ABCD-2345 --id vps"));
-        assert_eq!(enroll.1, "CA-PEM");
-        // The code is on the command line of that one step and nowhere else.
+            .contains("--hub wss://localhost:17443 --ca - --code - --id vps"));
+        // t-581 F3: the code comes first on that step's stdin, then the CA. A command line is readable by every user of the machine
+        // (on the remote while it runs, and on this one in the `ssh` client's own arguments), and the tunnel's port is open to them:
+        // one who read the code could enroll a machine of theirs first. So no command line holds it, and only that step's stdin does.
+        assert_eq!(enroll.1, "ABCD-2345\nCA-PEM");
+        assert!(log.iter().all(|(c, _)| !c.contains("ABCD-2345")));
         assert_eq!(
-            log.iter()
-                .filter(|(c, s)| c.contains("ABCD-2345") || s.contains("ABCD-2345"))
-                .count(),
+            log.iter().filter(|(_, s)| s.contains("ABCD-2345")).count(),
             1
         );
         assert!(log

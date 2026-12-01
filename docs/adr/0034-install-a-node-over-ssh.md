@@ -20,6 +20,8 @@ these steps, and prints each one before it runs:
 3. **Enroll.** The hub makes a one-time enrollment code and the machine runs `agora node enroll --hub wss://localhost:<port>
    --ca - --code <code> --id NAME` through the ADR-0032 tunnel, with the hub's CA (public) given on stdin. The code travels over
    the SSH channel, is valid 10 minutes, single use, and is not written to any file.
+   2026-12-01 (t-581 F3): the code and the CA travel on the remote command's stdin, never on its command line (the process list
+   is readable by every local user).
 4. **Run.** The node is started as a user service (`systemd --user` on Linux, a `launchd` agent on macOS) so it survives logouts
    and reboots; with neither, it prints the command to run under `tmux` instead of guessing.
 Everything on the machine stays in the user's home; nothing needs root. A step that fails stops the command with the step's

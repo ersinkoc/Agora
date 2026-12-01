@@ -48,7 +48,7 @@ cli-usage =
       agora hub devices [forget CİHAZ_ID] [--hub-dir DİZİN]
       agora pair open [--minutes N] | close | status [--hub-dir DIR]
       agora join [ADDRESS] [--id NAME] [--replace]
-      agora node enroll --hub URL --ca FILE --code CODE --id NAME [--yes --fingerprint PARMAK_İZİ]... [--include-others] [--replace]
+      agora node enroll --hub URL --ca FILE|- --code CODE|- --id NAME [--yes --fingerprint PARMAK_İZİ]... [--include-others] [--replace]
       agora panel
       agora node trust CİHAZ_ID AÇIK_ANAHTAR_HEX [--data DİZİN]
       agora node trust --from-hub [--yes --fingerprint PARMAK_İZİ]... [--include-others] [--replace] [--data DİZİN]
