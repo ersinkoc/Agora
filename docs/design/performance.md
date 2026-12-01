@@ -444,6 +444,26 @@ is drawn a frame later and timed with the extra frame, about 36 ms. The real dif
 same phase lock is the likely reason the Windows rows above read a constant 36 ms on one machine. A measurement that keys at random
 points of the frame, or reads the arrival time as above, gives the transport's own figure.
 
+### The 3D Office while agents change state (t-635, 2026-12-01)
+
+white measured the 3D Office on WHITE (Edge 158 and the desktop app's WebView2, RTX 5080, a throw-away hub, 6 agents flipping
+between working and idle every 1.2–2.1 s). With the agents idle the office draws in at most 1.3 ms. With them flipping, its draw
+rose to p95 10.6–13.5 ms, with a maximum of 14.7–20.1 ms and one 105 ms long task. The cause: the scene's geometry key held each
+desk agent's state, so every change of state disposed and rebuilt the whole campus. Under a terminal flood the stalls are the
+terminal panes' (p95 230–436 ms with or without the office), not the office's.
+
+Since 2026-12-01 a change of state repaints the desk tint, its two state lines and the agent's mark in place (one instance colour
+each). Measured with `scripts/perf-office.mjs 6 10` on blackview: headless Chromium, a throw-away hub and node, 6 flipping agents,
+every requestAnimationFrame callback timed for 10 s, two runs each, alternating base and head:
+
+| | Callbacks over 8 ms | Slowest callback | Long tasks |
+|---|---|---|---|
+| Before (origin/main 4878592f5) | 13 / 17 | 35.4 / 33.6 ms | 13 / 17 (up to 170 ms) |
+| After | 0 / 0 | 0.8 / 0.7 ms | 0 / 3 (up to 52 ms, outside the office's callbacks) |
+
+The idle office still runs a 60 Hz requestAnimationFrame and draws about 30 times a second for its ambient motion; "Pause
+motion" stops it.
+
 ### Commands through the hub while another machine floods output (architecture review R5)
 
 `crates/agora-hub/tests/flood_latency.rs` (release, `--ignored`; a real hub on loopback, Linux, 4 runtime threads): a window sends an

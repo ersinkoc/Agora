@@ -161,6 +161,12 @@ signed manifest from 0.3.50 on; `agora hub ssh install`'s remote step does not y
   reach (the Changes panel says "not read", the review lists them with how they changed), but its review is one scrolled diff with
   no file picked, so it cannot ask `git.diff` for one of them as the web's "Read only this file" does. Needs a file choice in `r`.
 
+- **A first key may be lost when a pane is clicked during another pane's flood** (white, t-635, unconfirmed). With one terminal
+  pane flooding (repeated `cat` of 8 MB), clicking a second pane and typing at once lost the first character ("or i in" for
+  "for i in") in Edge and WebView2, twice. It may be the test script's own focus race during a 400 ms long task. But a person doing
+  the same could lose or misroute a key, which breaks "input outranks output". Reproduce in Chromium on Linux with perf-panes'
+  flood, then fix or close.
+
 ## Windows (**win**)
 
 - **ConPTY and Windows process review** (t-582, 2026-12-01, a static read; white/agent-73, see docs/reviews/2026-12-01-review-debt.md):

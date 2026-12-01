@@ -1,0 +1,47 @@
+// The 3D Office's drawing cost while agents change state (t-635; docs/design/performance.md, "3D Office"). A throw-away hub and node
+// (browser-harness), N agents that flip between working and idle every 1.2-2.1 s (a shell loop whose bottom line the manifest's
+// screen rules read), the window's map button (Map and 3D Office), then every requestAnimationFrame callback timed for SECONDS.
+// Prints the callbacks' p50/p95/max and how many took longer than 8 ms, and the long tasks. Needs what browser-harness needs.
+//   PW_DIR=<dir with node_modules/playwright-core> AGORA_PERF_BIN=<agora> node scripts/perf-office.mjs [agents=6] [seconds=10]
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { startStack } from './browser-harness.mjs';
+
+const agents = Number(process.argv[2] ?? 6);
+const seconds = Number(process.argv[3] ?? 10);
+// AGORA_PERF_WEB: another built window (a base to compare with).
+const stack = await startStack({ viewport: { width: 1440, height: 900 }, ...(process.env.AGORA_PERF_WEB ? { web: process.env.AGORA_PERF_WEB } : {}) });
+const { page, run, home, proj, origin } = stack;
+const pct = (xs, p) => [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor((p / 100) * xs.length))] ?? 0;
+try {
+  const loop = "while true; do echo WORKING; sleep $(awk 'BEGIN{srand(); print 1.2+rand()*0.9}'); echo IDLE; sleep $(awk 'BEGIN{srand(); print 1.2+rand()*0.9}'); done";
+  writeFileSync(join(home, 'manifests/flip.toml'), [
+    'kind = "flip"', 'display_name = "Flip"', 'version = "1"', 'min_engine = 1',
+    '[process]', `launch = ["sh", "-c", ${JSON.stringify(loop)}]`,
+    '[[rules]]', 'id = "working"', 'state = "working"', 'priority = 800', 'region = "bottom_non_empty_lines(1)"', 'contains = "WORKING"',
+    '[[rules]]', 'id = "idle"', 'state = "idle"', 'priority = 100', 'region = "bottom_non_empty_lines(1)"', 'contains = "IDLE"', '',
+  ].join('\n'));
+  for (let i = 0; i < agents; i++) run(['agent', 'start', 'flip', '--cwd', proj]);
+  // Every animation frame callback timed, and long tasks counted, from the first script on the page.
+  await page.addInitScript(() => {
+    const w = window;
+    w.__rafTimes = [];
+    w.__longTasks = [];
+    w.__measure = false;
+    const raf = w.requestAnimationFrame.bind(w);
+    w.requestAnimationFrame = (cb) => raf((t) => { const s = performance.now(); cb(t); if (w.__measure) w.__rafTimes.push(performance.now() - s); });
+    try { new PerformanceObserver((l) => { if (w.__measure) for (const e of l.getEntries()) w.__longTasks.push(e.duration); }).observe({ entryTypes: ['longtask'] }); } catch { /* not offered */ }
+  });
+  await page.goto(`${origin}/#/`);
+  await page.reload();
+  await page.getByRole('button', { name: 'Map and 3D Office' }).click();
+  await page.getByRole('button', { name: '3D Office', pressed: true }).waitFor({ timeout: 15000 });
+  await page.waitForTimeout(5000);
+  await page.evaluate(() => { window.__measure = true; });
+  await page.waitForTimeout(seconds * 1000);
+  const { raf, long } = await page.evaluate(() => ({ raf: window.__rafTimes, long: window.__longTasks }));
+  const states = run(['agent', 'list']).split('\n').filter((l) => l.includes('flip')).map((l) => l.split('\t')[2]);
+  console.log(`agents ${agents} (${states.join(' ')}), ${seconds} s: rAF callbacks ${raf.length}, p50 ${pct(raf, 50).toFixed(2)} ms, p95 ${pct(raf, 95).toFixed(2)} ms, max ${Math.max(0, ...raf).toFixed(2)} ms, over 8 ms ${raf.filter((x) => x > 8).length}; long tasks ${long.length}${long.length ? ` (max ${Math.max(...long).toFixed(0)} ms)` : ''}`);
+} finally {
+  await stack.close();
+}

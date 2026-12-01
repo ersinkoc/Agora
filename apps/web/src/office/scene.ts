@@ -26,6 +26,8 @@ interface Figure {
   board: Vector3;
   human: Group;
   marker: ReturnType<typeof avatar>['marker'];
+  /** Paints the desk and the mark for a state, in place: a change of state rebuilds nothing. */
+  paint: (state: OfficeAgent['state']) => void;
   agent: OfficeAgent;
   live: boolean;
   visit?: number;
@@ -185,7 +187,8 @@ export class OfficeScene {
     };
     const geometryKey = JSON.stringify([selection?.machine, selection?.floor, visible.map((building) => [
       building.id, building.online, floorsOf(building).map((floor) => [floor.id, floor.hasBoard,
-        desksOf(floor).map((a) => [a.id, a.state, a.assigned, a.parentId]),
+        // Not the state: a change of state repaints the desk and the mark in place (below), it does not rebuild the campus.
+        desksOf(floor).map((a) => [a.id, a.assigned, a.parentId]),
         taskColumns.map((status) => Math.min(4, floor.tasks.filter((task) => task.status === status).length)),
       ]),
     ])]);
@@ -200,14 +203,29 @@ export class OfficeScene {
       this.geometryKey = geometryKey;
       this.rebuild(visible, floorsOf, desksOf);
       this.drawRoute();
-    } else if (routeChanged) {
-      this.drawRoute();
+    } else {
+      if (routeChanged) this.drawRoute();
+      this.restate(visible);
     }
     if (cameraKey !== this.cameraKey) {
       this.cameraKey = cameraKey;
       if (!this.walker.active) this.reset();
     }
     this.invalidate();
+  }
+
+  // Each figure takes its agent as it is now; one whose state changed is painted again (desk and mark), nothing rebuilt.
+  private restate(buildings: readonly OfficeBuilding[]) {
+    for (const building of buildings) {
+      for (const floor of building.floors) {
+        for (const agent of floor.agents) {
+          const figure = this.figures.get(agent.id);
+          if (!figure) continue;
+          if (figure.agent.state !== agent.state) figure.paint(agent.state);
+          figure.agent = agent;
+        }
+      }
+    }
   }
 
   private rebuild(
@@ -316,7 +334,7 @@ export class OfficeScene {
         desks.forEach((agent, deskIndex) => {
           const { x, z } = deskPosition(deskIndex);
           const at = origin.clone().add(new Vector3(x, 0, z));
-          desk(b, p, at, agent, building.online, showFloor);
+          const paintDesk = desk(b, p, at, agent, building.online, showFloor);
           if (showFloor) this.addTarget({ machine: building.id, floor: floor.id, agent: agent.id },
             at, new Vector3(1.76, 1.57, 1.67), 0.79, -0.37);
           const figure = avatar(b, p, agent, deskIndex, building.online);
@@ -330,7 +348,7 @@ export class OfficeScene {
           const trip = previous ? projectTrip(previous.trip, previous.gardens, gardens) : gardenPosition(gardens, onBreak(agent, building.online), seat);
           if (sameLot && previous) figure.human.position.copy(previous.human.position);
           else placeInGarden(gardens, trip, figure.human.position);
-          const actor: Figure = { ...figure, home: at, board, agent, live: building.online, labelHeight,
+          const actor: Figure = { ...figure, paint: (state) => { paintDesk(state); figure.paint(state); }, home: at, board, agent, live: building.online, labelHeight,
             gardens, trip, seat, heading: previous?.heading ?? 0, pendingVisit: previous?.pendingVisit, visit: previous?.visit, task: previous?.task };
           this.figures.set(agent.id, actor);
           this.targets.push({ location: { machine: building.id, floor: floor.id, agent: agent.id },

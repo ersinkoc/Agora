@@ -64,6 +64,9 @@ function paperWing() {
 }
 
 /** Static props share a handful of instance batches, including the baked contact shadows. */
+/** Where a part whose colour follows an agent's state landed: its batch and instance, once flushed. */
+export interface Slot { batch?: InstancedMesh; index?: number }
+
 export class Blocks {
   private geometry = new BoxGeometry();
   private cylinder = new CylinderGeometry(0.5, 0.5, 1, 8).rotateX(Math.PI / 2);
@@ -84,10 +87,21 @@ export class Blocks {
   private rounds: typeof this.opaque = [];
   private shadows: typeof this.opaque = [];
   private batches: InstancedMesh[] = [];
+  // Parts whose colour follows an agent's state: where each landed once flushed, so it is painted again in place (no rebuild).
+  private slots: { list: { transform: Matrix4; color: Color }[]; index: number; slot: Slot }[] = [];
 
   add(x: number, y: number, z: number, w: number, h: number, d: number, color: Color, glow = false) {
     const transform = new Matrix4().makeScale(w, h, d).setPosition(x, y, z);
     (glow ? this.glow : this.opaque).push({ transform, color });
+  }
+
+  /** As [`add`], keeping where the part lands so [`paint`] can change its colour later. */
+  addSlot(x: number, y: number, z: number, w: number, h: number, d: number, color: Color, glow = false): Slot {
+    const list = glow ? this.glow : this.opaque;
+    const slot: Slot = {};
+    this.add(x, y, z, w, h, d, color, glow);
+    this.slots.push({ list, index: list.length - 1, slot });
+    return slot;
   }
 
   roundProp(x: number, y: number, z: number, w: number, h: number, d: number, color: Color) {
@@ -114,10 +128,19 @@ export class Blocks {
       if (!parts.length) continue;
       const batch = new InstancedMesh(geometry, material, parts.length);
       parts.forEach(({ transform, color }, i) => { batch.setMatrixAt(i, transform); batch.setColorAt(i, color); });
+      for (const s of this.slots) if (s.list === parts) { s.slot.batch = batch; s.slot.index = s.index; }
+      this.slots = this.slots.filter((s) => s.list !== parts);
       this.batches.push(batch);
       group.add(batch);
       parts.length = 0;
     }
+  }
+
+  /** A part's new colour, in place (an agent's state changed): one instance colour, no geometry rebuilt. */
+  paint(slot: Slot, color: Color) {
+    if (!slot.batch || slot.index === undefined) return;
+    slot.batch.setColorAt(slot.index, color);
+    if (slot.batch.instanceColor) slot.batch.instanceColor.needsUpdate = true;
   }
 
   // Moving models get their own small instance batch and share the scene's geometry and materials.
@@ -333,11 +356,13 @@ export function roomInterior(b: Blocks, p: Palette) {
   b.add(0, y + 2.65, 4.87, FLOOR_W - 0.19, 0.24, 0.21, frame);
 }
 
-export function desk(b: Blocks, p: Palette, at: Vector3, agent: OfficeAgent, online: boolean, detail: boolean) {
+/** A desk; what it returns paints its state colours again in place when the agent's state changes. */
+export function desk(b: Blocks, p: Palette, at: Vector3, agent: OfficeAgent, online: boolean, detail: boolean): (state: OfficeAgent['state']) => void {
   const { x, y, z } = at;
   const status = online ? p.states[agent.state] : p.states.idle;
   b.shade(x + 0.13, y + 0.086, z - 0.06, 2.92, 3.59, p.shadow);
-  b.add(x, y + 0.075, z + 0.07, 1.72, 0.026, 1.43, status.clone().lerp(p.slab, 0.88));
+  const tint = b.addSlot(x, y + 0.075, z + 0.07, 1.72, 0.026, 1.43, status.clone().lerp(p.slab, 0.88));
+  const lines: Slot[] = [];
   b.add(x, y + 0.69, z - 0.72, 1.77, 0.14, 0.96, p.wood);
   b.add(x, y + 0.767, z - 0.72, 1.71, 0.03, 0.90, p.wood.clone().lerp(p.porcelain, 0.19));
   b.add(x + 0.61, y + 0.367, z - 0.71, 0.42, 0.67, 0.70, p.lane);
@@ -348,8 +373,8 @@ export function desk(b: Blocks, p: Palette, at: Vector3, agent: OfficeAgent, onl
   b.add(x - 0.12, y + 1.18, z - 1.045, 0.86, 0.54, 0.11, p.muted);
   b.add(x - 0.12, y + 1.196, z - 0.978, 0.78, 0.446, 0.029, p.back);
   for (let i = 0; i < 4; i++) {
-    b.add(x - 0.28 + i * 0.051, y + 1.332 - i * 0.083, z - 0.956, 0.31 + (i % 3) * 0.061, 0.022, 0.015,
-      i % 2 === 0 ? status : p.muted, online);
+    if (i % 2 === 0) lines.push(b.addSlot(x - 0.28 + i * 0.051, y + 1.332 - i * 0.083, z - 0.956, 0.31 + (i % 3) * 0.061, 0.022, 0.015, status, online));
+    else b.add(x - 0.28 + i * 0.051, y + 1.332 - i * 0.083, z - 0.956, 0.31 + (i % 3) * 0.061, 0.022, 0.015, p.muted, online);
   }
   b.add(x - 0.12, y + 0.805, z - 0.50, 0.58, 0.047, 0.199, p.line);
   b.add(x + 0.33, y + 0.815, z - 0.49, 0.12, 0.058, 0.16, p.porcelain);
@@ -368,6 +393,12 @@ export function desk(b: Blocks, p: Palette, at: Vector3, agent: OfficeAgent, onl
     b.add(x - 0.67, y + 0.842, z - 0.91, 0.19, 0.08, 0.26, p.houses[1]!);
     b.add(x - 0.68, y + 0.897, z - 0.90, 0.17, 0.037, 0.23, p.porcelain);
   }
+  return (state) => {
+    if (!online) return;
+    const now = p.states[state];
+    b.paint(tint, now.clone().lerp(p.slab, 0.88));
+    for (const line of lines) b.paint(line, now);
+  };
 }
 
 export function avatar(b: Blocks, p: Palette, agent: OfficeAgent, index: number, online: boolean) {
@@ -389,12 +420,26 @@ export function avatar(b: Blocks, p: Palette, agent: OfficeAgent, index: number,
     [0.078, 1.038, -0.246, 0.059, 0.043, 0.028, p.porcelain],
     [0, 0.665, 0.166, 0.22, 0.23, 0.046, suit.clone().lerp(p.ink, 0.22)],
   ]));
-  const icon = agent.state === 'needs-you' && online
-    ? [[0, 1.76, 0, 0.085, 0.23, 0.085, status], [0, 1.56, 0, 0.084, 0.075, 0.084, status]] as const
-    : [[0, 1.53, 0, 0.21, 0.11, 0.21, status]] as const;
-  const marker = b.figure(icon, online);
+  // Both marks are made, one shown: "needs you" (an exclamation) or the plain state block. A change of state shows the other and
+  // paints it, with no rebuild.
+  const marker = new Group();
+  const alert = b.figure([[0, 1.76, 0, 0.085, 0.23, 0.085, status], [0, 1.56, 0, 0.084, 0.075, 0.084, status]], online);
+  const plain = b.figure([[0, 1.53, 0, 0.21, 0.11, 0.21, status]], online);
+  marker.add(alert, plain);
+  const paint = (state: OfficeAgent['state']) => {
+    const needs = state === 'needs-you' && online;
+    alert.visible = needs;
+    plain.visible = !needs;
+    if (!online) return;
+    const now = p.states[state];
+    for (const [mesh, count] of [[alert, 2], [plain, 1]] as const) {
+      for (let i = 0; i < count; i++) mesh.setColorAt(i, now);
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
+  };
+  paint(agent.state);
   human.add(marker);
-  return { human, marker };
+  return { human, marker, paint };
 }
 
 export function pet(b: Blocks, p: Palette, type: 'cat' | 'iguana') {
