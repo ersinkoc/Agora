@@ -283,6 +283,10 @@ pub fn always_signed_message(node_id: &str, approval_id: &str, request: &Pending
 /// ADR-0101: the longest agent label for an always option a card shows (characters).
 pub const MAX_ALWAYS_LABEL_CHARS: usize = 120;
 
+/// t-570: the most requests one agent's adapter may have waiting for a person at once. One more gets no card and is answered "denied",
+/// so an adapter or ACP agent cannot fill the queue, the event store and every window with cards.
+pub const MAX_OPEN_PER_AGENT: usize = 8;
+
 /// ADR-0101: the agent's always option as announced: its own name (cleaned, bounded) and its exact id (signable as it is).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AlwaysOption {
@@ -1118,6 +1122,8 @@ pub struct NodeApprovals {
     devices: std::sync::Mutex<Option<std::sync::Arc<crate::device_trust::DeviceTrust>>>,
     /// ADR-0090 Amendment A: what each waiting `agent.skip_permissions` request will apply, as the node rendered it.
     skips: std::sync::Mutex<SkipState>,
+    /// t-570: per agent, requests refused because it had [`MAX_OPEN_PER_AGENT`] waiting, and when that was last logged.
+    over_limit: std::sync::Mutex<std::collections::HashMap<agora_core::AgentId, (u64, u64)>>,
 }
 
 /// ADR-0110 decision 6 (security review of PR #1190, S2): the answer calls of one request that have not ended. A request is recorded
@@ -1530,6 +1536,7 @@ impl NodeApprovals {
             helper_grants: std::sync::Mutex::new(Vec::new()),
             devices: std::sync::Mutex::new(None),
             skips: std::sync::Mutex::new(SkipState::default()),
+            over_limit: std::sync::Mutex::default(),
         }
     }
 
@@ -1670,12 +1677,38 @@ impl NodeApprovals {
         // first, for the device's limits; one that came between the halves found none, skipped the limits and was applied with the
         // route inserted meanwhile. The routes' lock is taken before the queue's, as in `request_start`.
         let mut routes = self.r();
+        // t-570: at most `MAX_OPEN_PER_AGENT` of this agent's requests wait at once; one more gets no card (the caller answers it
+        // "denied", as a denied request is answered). The node's own `agent.*` cards for the agent are not counted.
+        let open = self
+            .q()
+            .pending()
+            .filter(|p| p.agent_id == agent.as_str() && !is_reserved_action(&p.action))
+            .count();
+        if open >= MAX_OPEN_PER_AGENT {
+            self.note_over_limit(agent, now_ms);
+            return None;
+        }
         let p = self.raise_adapter(agent, action, detail, now_ms, offer)?;
         routes.insert(
             p.id.clone(),
             (agent.clone(), adapter_approval_id.to_string()),
         );
         Some(p)
+    }
+
+    /// t-570: counts a request refused over the limit, and says so in the node's log at most once a minute per agent, with the count.
+    fn note_over_limit(&self, agent: &agora_core::AgentId, now_ms: u64) {
+        let mut seen = self.over_limit.lock().unwrap_or_else(|e| e.into_inner());
+        let (count, logged) = seen.entry(agent.clone()).or_insert((0, 0));
+        *count += 1;
+        if *count == 1 || now_ms.saturating_sub(*logged) >= 60_000 {
+            *logged = now_ms;
+            crate::log_line!(
+                "approvals: {} has {MAX_OPEN_PER_AGENT} requests waiting; refused another without a card ({} refused so far)",
+                agent.as_str(),
+                count
+            );
+        }
     }
 
     /// The first half of [`Self::request_offered`]: the request is in the queue, without its route back to the adapter yet.
@@ -1954,6 +1987,10 @@ impl NodeApprovals {
             withdrawn.push(p.id);
         }
         drop(routes);
+        self.over_limit
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(agent);
         self.recorded_by_caller(&withdrawn);
         withdrawn
     }
@@ -2286,6 +2323,40 @@ mod tests {
         assert_eq!(n.waiting(), before, "listed before its route");
         drop(routes);
         t.join().unwrap()
+    }
+
+    /// t-570: an agent has at most `MAX_OPEN_PER_AGENT` (8) requests waiting for a person. One more gets no card (`None`, which the
+    /// node answers "denied" to the agent, the answer a denied request gets), other agents are not affected, and a request that ends
+    /// (decided, withdrawn, its agent's requests cancelled) frees its place. Before, an adapter could raise any number of cards.
+    #[test]
+    fn an_agent_has_at_most_eight_requests_waiting() {
+        let n = node_approvals();
+        let (a, b) = (
+            agora_core::AgentId::new("agent-1"),
+            agora_core::AgentId::new("agent-2"),
+        );
+        let mut ids = Vec::new();
+        for i in 0..MAX_OPEN_PER_AGENT {
+            ids.push(
+                n.request(&a, &format!("a-{i}"), "shell.exec", "ls", 1_000)
+                    .expect("within the limit")
+                    .id,
+            );
+        }
+        assert!(n.request(&a, "a-over", "shell.exec", "ls", 1_000).is_none());
+        assert_eq!(n.waiting().len(), MAX_OPEN_PER_AGENT);
+        assert!(n.request(&b, "b-1", "shell.exec", "ls", 1_000).is_some());
+        n.withdraw(&ids[0]);
+        assert!(n
+            .request(&a, "a-again", "shell.exec", "ls", 1_000)
+            .is_some());
+        assert!(n
+            .request(&a, "a-over-again", "shell.exec", "ls", 1_000)
+            .is_none());
+        n.cancel_agent(&a);
+        assert!(n
+            .request(&a, "a-after", "shell.exec", "ls", 1_000)
+            .is_some());
     }
 
     /// #1150 (review of #1216, N3): the waiting requests are recorded under the queue's lock, not from a copy: a decision on another
