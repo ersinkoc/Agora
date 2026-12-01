@@ -8,7 +8,7 @@
 | **macOS** | Second platform: macOS-specific node work and checks, later the Tauri desktop app. Can host a parallel agent if needed. |
 | **Windows** | Daily driver and client: connects to Ubuntu over SSH (terminal or editor remote), tests the web client in browsers, the Windows node (Phase 7, ADR-0045: built and tested on CI, not yet run with a real agent). |
 
-CI builds and tests all three operating systems on every pull request from day one, so platform breakage is
+CI builds and tests all three operating systems when it is started by hand (before a release; see AGENTS.md), so platform breakage is
 caught even before Windows-specific work starts.
 
 The Linux web CI job runs `scripts/e2e-browser.mjs` and `scripts/e2e-hub-restart.mjs` in Chromium

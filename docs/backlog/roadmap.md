@@ -2,7 +2,7 @@
 
 The order the work is done in. One milestone at a time, top to bottom; inside a milestone, the tasks in their order unless a task waits
 on a gate. From 2026-11-26 work lands straight on `main` after local tests (fmt, clippy, the affected tests, the web checks, docs
-checks); CI runs once on `main` and a break is fixed forward. Risky changes still get an independent review first. `docs/capabilities.md`
+checks); CI runs only when started by hand (before a release) and a break is fixed forward. Risky changes still get an independent review first. `docs/capabilities.md`
 stays the record of what is built; this file is the plan, and a task is ticked here in the commit that finishes it.
 
 Small leftovers, suspected bugs and flaky tests (formerly GitHub issues) are in [follow-ups](follow-ups.md).

@@ -1,9 +1,14 @@
 name: bench
 
 on:
-  pull_request:
-  push:
-    branches: [main]
+  # Started by hand only (the maintainer, 2026-12-01: CI minutes are spent only when a run is needed). Every machine runs the checks
+  # that cover its change before it pushes (AGENTS.md); start this with `gh workflow run bench.yml --ref main` before a release, or
+  # after a change whose other systems no machine ran.
+  workflow_dispatch:
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always

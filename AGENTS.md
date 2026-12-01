@@ -59,7 +59,10 @@ The maintainer's rule: one line of history, no review queue.
 - **Work on `main`, no pull requests.** `git pull --rebase`, make the change, run the checks that cover it locally (`cargo fmt`,
   `cargo clippy -- -D warnings`, the touched crates' tests, the web typecheck/tests/build for `apps/web`, `scripts/check-docs.sh`),
   commit with a Conventional Commit message, `git push origin main`. Pull right before pushing.
-- **CI runs on `main` after the push**; nobody waits on it. A commit that breaks it is fixed forward at once by whoever pushed it.
+- **CI runs only when started by hand** (`gh workflow run ci.yml --ref main`; also `bench.yml`, `desktop.yml`), not on every push: the
+  local checks above are the gate. Start it before a release, or after a change whose other operating systems no machine ran (each OS
+  session runs its own checks on its own machine first). Do not poll GitHub for runs. A run that finds a break is fixed forward at once by
+  whoever pushed the change.
 - **No git worktrees and no `git stash`.** A separate checkout, when one is needed, is a plain clone that is deleted afterwards.
   Never edit the shared main checkout while someone else's work is in progress there.
 - **No open issues.** The plan is `docs/backlog/roadmap.md`; leftovers, suspected bugs and flaky tests go in
@@ -116,7 +119,8 @@ scripts/             repository checks (`check-docs.sh`)
 - Protocol changes get golden fixtures; a fixture for a published message is never edited, only added.
 - Agent manifests get fixture screens (captured terminal bottoms) with expected states.
 - Integration tests use `agora-fake-agent`, never real agents, accounts, or tokens.
-- Cross-platform behavior is tested on Linux, macOS, and Windows in CI.
+- Cross-platform behavior is tested on Linux, macOS, and Windows: by the machine of each OS before it pushes, and in CI when it is
+  started (before a release).
 
 ## Commit messages
 
