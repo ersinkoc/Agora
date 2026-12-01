@@ -916,6 +916,8 @@ pub fn remove_worktree(checkout: &Path, worktree: &Path, force: bool) -> Result<
     if let Ok(work) = removing {
         made().retain(|m| m.work != work);
     }
+    // Its agent's private temp folder goes with it.
+    crate::sandbox::remove_agent_temp(worktree);
     Ok(())
 }
 
@@ -2226,6 +2228,48 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
             branch_exists(&r.dir, "agent/one").expect("exists"),
             "work is never deleted with the worktree"
         );
+    }
+
+    /// Follow-ups, t-598: a confined agent's private temp folder (where the system keeps one per agent: macOS, Windows) goes with its
+    /// worktree; one left when the removal is refused stays. Elsewhere there is none to remove.
+    #[test]
+    fn removing_a_worktree_removes_its_agents_private_temp_folder() {
+        let r = Repo::new(None);
+        create_worktree(&r.dir, &r.wt("tmpgo"), "agent/tmpgo", None).expect("create");
+        let temp = crate::sandbox::agent_temp(&r.wt("tmpgo"));
+        fs::create_dir_all(temp.join("sub")).expect("temp");
+        fs::write(temp.join("sub").join("f"), "x").expect("write");
+        // Refused (a change in the worktree): the temp folder stays with it.
+        fs::write(r.wt("tmpgo").join("new.txt"), "x").expect("write");
+        assert!(remove_worktree(&r.dir, &r.wt("tmpgo"), false).is_err());
+        assert!(temp.exists());
+        remove_worktree(&r.dir, &r.wt("tmpgo"), true).expect("forced");
+        assert_eq!(temp.exists(), !agora_platform::PRIVATE_TEMP);
+        let _ = fs::remove_dir_all(&temp);
+    }
+
+    /// A link at the temp folder's place (the folder swapped for one) is removed, never followed: what it points at stays.
+    #[cfg(windows)]
+    #[test]
+    fn removing_a_worktree_never_follows_a_link_at_its_temp_folders_place() {
+        let r = Repo::new(None);
+        create_worktree(&r.dir, &r.wt("tmplink"), "agent/tmplink", None).expect("create");
+        let temp = crate::sandbox::agent_temp(&r.wt("tmplink"));
+        let target = r.dir.with_extension("target");
+        fs::create_dir_all(&target).expect("target");
+        fs::write(target.join("keep.txt"), "x").expect("write");
+        let _ = fs::remove_dir_all(&temp);
+        let made = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(&temp)
+            .arg(&target)
+            .output()
+            .expect("mklink");
+        assert!(made.status.success(), "{made:?}");
+        remove_worktree(&r.dir, &r.wt("tmplink"), true).expect("remove");
+        assert!(fs::symlink_metadata(&temp).is_err(), "the link stayed");
+        assert!(target.join("keep.txt").exists(), "the link was followed");
+        let _ = fs::remove_dir_all(&target);
     }
 
     #[test]

@@ -1,0 +1,1 @@
+- A confined agent's private temp folder (macOS and Windows) is removed with its worktree, and on Windows it is private to you from the moment it is made

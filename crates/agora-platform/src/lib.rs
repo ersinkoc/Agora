@@ -3077,7 +3077,7 @@ pub fn copy_link(from: &std::path::Path, to: &std::path::Path) -> io::Result<()>
 }
 
 /// Makes `dir` exist as a folder only its user can enter (Unix 0700; Windows an owner-only ACL inherited by what it holds), creating it
-/// when missing. `InvalidInput` when it is a link or not a folder, or belongs to another user: a private folder is never reached
+/// when missing, private from its creation (never open to what its parent passes on, not even for a moment). `InvalidInput` when it is a link or not a folder, or belongs to another user: a private folder is never reached
 /// through a link, and is checked and changed through one handle of the folder itself.
 pub fn ensure_private_dir(dir: &std::path::Path) -> io::Result<()> {
     if std::fs::symlink_metadata(dir).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
@@ -3089,7 +3089,17 @@ pub fn ensure_private_dir(dir: &std::path::Path) -> io::Result<()> {
                 .mode(0o700)
                 .create(dir)?;
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            if let Some(parent) = dir.parent().filter(|p| !p.as_os_str().is_empty()) {
+                std::fs::create_dir_all(parent)?;
+            }
+            match windows::create_dir_owner_only(dir) {
+                Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
+                _ => {}
+            }
+        }
+        #[cfg(not(any(unix, windows)))]
         std::fs::create_dir_all(dir)?;
     }
     // Checked and made private through one handle of the folder itself: never through a link, and only when it is this user's.

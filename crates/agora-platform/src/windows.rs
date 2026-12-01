@@ -354,6 +354,30 @@ pub(crate) fn link_facts(file: &std::fs::File) -> io::Result<(u32, bool)> {
 /// Creates the file at `path`, which must not exist yet (`CREATE_NEW`), for writing, with the owner-only descriptor given at its
 /// creation (#320). `share` is the share mode of the new handle: `0` keeps everyone else out while it is open (a file written and then
 /// renamed), `FILE_SHARE_READ | FILE_SHARE_WRITE` lets another opener of the same file in beside it ([`open_private`]).
+/// Creates the folder `dir` (its parent must exist) with the owner-only descriptor, inherited by what it will hold, given at its
+/// creation: it is never open to whatever its parent passes on, not even until a later change. One that is there already is left for
+/// the caller to check (`AlreadyExists`).
+pub(crate) fn create_dir_owner_only(dir: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
+    let sd = owner_only_descriptor(true)?;
+    let attrs = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: sd.0,
+        bInheritHandle: 0,
+    };
+    let name: Vec<u16> = dir
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: a NUL-terminated path; `attrs` and the descriptor it points to live for the call.
+    if unsafe { CreateDirectoryW(name.as_ptr(), &attrs) } == 0 {
+        return Err(os_error(unsafe { GetLastError() }));
+    }
+    Ok(())
+}
+
 pub(crate) fn create_private_new(path: &Path, share: u32) -> io::Result<std::fs::File> {
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::FromRawHandle;
@@ -2844,6 +2868,48 @@ mod tests {
              IF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n)\r\n\r\n\
              endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\{rel}\" %*\r\n"
         )
+    }
+
+    /// Follow-ups, t-598: a private folder made where its parent passes `Everyone` write on (a temp folder with other tools' grants) is
+    /// private from its creation: its ACL is the owner-only one, with nothing inherited from the parent. A folder already there is
+    /// made private as before.
+    #[test]
+    fn a_private_folder_is_private_from_its_creation() {
+        let root = std::env::temp_dir().join(format!("agora-privdir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let icacls = |args: &[&std::ffi::OsStr]| {
+            let out = std::process::Command::new("icacls")
+                .args(args)
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        icacls(&[
+            root.as_os_str(),
+            "/grant".as_ref(),
+            "*S-1-1-0:(OI)(CI)(M)".as_ref(),
+        ]);
+        // The creation itself, before any later change: already owner-only.
+        let created = root.join("created");
+        create_dir_owner_only(&created).unwrap();
+        let created_acl = icacls(&[created.as_os_str()]);
+        assert!(
+            !created_acl.contains("Everyone") && !created_acl.contains("(I)"),
+            "{created_acl}"
+        );
+        let made = root.join("a").join("b");
+        crate::ensure_private_dir(&made).unwrap();
+        let acl = icacls(&[made.as_os_str()]);
+        let other = root.join("there");
+        std::fs::create_dir_all(&other).unwrap();
+        assert!(icacls(&[other.as_os_str()]).contains("Everyone"));
+        crate::ensure_private_dir(&other).unwrap();
+        let other_acl = icacls(&[other.as_os_str()]);
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(!acl.contains("Everyone") && !acl.contains("(I)"), "{acl}");
+        assert!(acl.contains("SYSTEM"), "{acl}");
+        assert!(!other_acl.contains("Everyone"), "{other_acl}");
     }
 
     /// Option A of the program folder's cost (agent-113): an npm shim's package is read strictly from its `"%dp0%\node_modules\...`

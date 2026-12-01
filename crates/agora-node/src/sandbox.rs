@@ -604,6 +604,33 @@ pub fn agent_temp(worktree: &Path) -> PathBuf {
     std::env::temp_dir().join(format!("agora-agent-{name}-{place:08x}"))
 }
 
+/// Makes the agent's private temp folder exist, private to this user from its creation (`agora_platform::ensure_private_dir`: never
+/// open to what the system's temp folder passes on). One that is there already (another agent in the same worktree, a relaunch) is
+/// left as it is: changing its permissions would take a running agent's away. Whether it may be granted: a link or anything but a
+/// folder at its place is not, and the agent gets no temp folder of its own.
+fn make_agent_temp(temp: &Path) -> bool {
+    match std::fs::symlink_metadata(temp) {
+        Ok(m) => m.is_dir() && !m.file_type().is_symlink(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            agora_platform::ensure_private_dir(temp).is_ok()
+        }
+        Err(_) => false,
+    }
+}
+
+/// Removes the private temp folder of the agent that worked in `worktree` ([`agent_temp`]), when its worktree is removed: nothing
+/// there outlives it (follow-ups, t-598). Where there is none ([`agora_platform::PRIVATE_TEMP`] off), nothing is done. A link at its
+/// place is removed, never followed (`std::fs::remove_dir_all` does not follow links).
+pub(crate) fn remove_agent_temp(worktree: &Path) {
+    if !agora_platform::PRIVATE_TEMP {
+        return;
+    }
+    let temp = agent_temp(worktree);
+    if std::fs::symlink_metadata(&temp).is_ok() {
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+}
+
 /// Whether `file` lies below any of the `write` folders, by name and by where the names lead (a folder that is a link into a writable
 /// one). Fails closed: a folder whose place cannot be resolved counts as under a grant, and a grant that cannot be resolved is compared
 /// by name only.
@@ -763,8 +790,9 @@ impl SandboxPolicy {
         if agora_platform::PRIVATE_TEMP {
             // It must exist before the profile is made: the platform skips folders that do not.
             let temp = agent_temp(worktree);
-            let _ = std::fs::create_dir_all(&temp);
-            write.push(temp);
+            if make_agent_temp(&temp) {
+                write.push(temp);
+            }
         }
         if agora_platform::GIT_CONFIG_READ_ONLY {
             let (git_write, git_read) = narrow_git(worktree);
@@ -799,8 +827,10 @@ impl SandboxPolicy {
         mut read: Vec<PathBuf>,
     ) -> agora_platform::Sandbox {
         let temp = agent_temp(worktree);
-        let _ = std::fs::create_dir_all(&temp);
-        let mut write = vec![worktree.to_path_buf(), temp];
+        let mut write = vec![worktree.to_path_buf()];
+        if make_agent_temp(&temp) {
+            write.push(temp);
+        }
         let (git_write, git_read) = narrow_git(worktree);
         write.extend(git_write);
         read.extend(git_read);
@@ -1710,6 +1740,60 @@ mod tests {
             p.program_folder_opened(&tools.join("tool.exe"), home),
             Some(tools.clone())
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Follow-ups, t-598: an agent's private temp folder is made private from its creation; one that is there already (another agent in
+    /// the same worktree) is used as it is, its permissions untouched; a file or a link at its place is not given to the agent.
+    #[test]
+    fn an_agent_temp_folder_is_made_private_and_an_existing_one_is_left_as_it_is() {
+        let root = std::env::temp_dir().join(format!("agora-sb-temp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let fresh = root.join("fresh");
+        assert!(make_agent_temp(&fresh) && fresh.is_dir());
+        let file = root.join("file");
+        std::fs::write(&file, "x").unwrap();
+        assert!(!make_agent_temp(&file));
+        let existing = root.join("existing");
+        std::fs::create_dir_all(&existing).unwrap();
+        #[cfg(windows)]
+        let acl = |p: &Path| {
+            let out = std::process::Command::new("icacls")
+                .arg(p)
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        #[cfg(windows)]
+        {
+            // What a running agent was given there (here: an entry for `Everyone`) stays.
+            let out = std::process::Command::new("icacls")
+                .arg(&existing)
+                .args(["/grant", "*S-1-1-0:(RX)"])
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+            assert!(acl(&fresh).lines().all(|l| !l.contains("(I)")));
+        }
+        assert!(make_agent_temp(&existing));
+        #[cfg(windows)]
+        {
+            assert!(acl(&existing).contains("Everyone"), "{}", acl(&existing));
+            let link = root.join("link");
+            let made = std::process::Command::new("cmd")
+                .args(["/c", "mklink", "/J"])
+                .arg(&link)
+                .arg(&existing)
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "{made:?}");
+            assert!(!make_agent_temp(&link));
+        }
+        let _ = std::process::Command::new("cmd")
+            .args(["/c", "rmdir", "/s", "/q"])
+            .arg(&root)
+            .output();
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -152,7 +152,8 @@ sandbox.write = /var/folders/xx/yyyy/T, /var/folders/xx/yyyy/C, ~/.cargo/registr
   its folder-trust answer and settings persist. Checked: it starts, shows the trust prompt (Needs you), saves the answer, and the next
   start is Idle. Not checked: signing in and working under confinement (the agent here was not signed in).
 - Listing the per-user temp folder lets the agent read other programs' temp files of the same user. Without it, tools that honour
-  `TMPDIR` (Python, Node, Rust) still work: the node gives each agent a temp folder of its own (PR #244).
+  `TMPDIR` (Python, Node, Rust) still work: the node gives each agent a temp folder of its own (PR #244), only yours from the moment it
+  is made, and removes it when the agent's worktree is removed.
 
 A confined agent on macOS writes only the parts of its checkout's shared `.git` a commit needs (`objects`, `refs`, `logs/refs`,
 `packed-refs`, its own worktree admin folder); the shared `config` and `hooks` are read-only, so it cannot plant a hook or setting that
