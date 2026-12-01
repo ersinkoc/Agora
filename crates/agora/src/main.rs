@@ -173,6 +173,7 @@ mod agentcmd;
 mod certs;
 mod explaincmd;
 mod frontdoor;
+mod githubcmd;
 mod hold;
 mod hubcli;
 mod joincmd;
@@ -687,6 +688,7 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         ["node", "untrust"] => Box::new(trustcli::node_untrust),
         ["node", "secret"] => Box::new(secretcmd::secret),
         ["node", "account"] => Box::new(accountcmd::account),
+        ["node", "github"] => Box::new(githubcmd::github),
         ["history", "purge"] => Box::new(history_purge),
         // ADR-0064: the workspaces this machine's node made for its agents.
         ["workspaces"] => Box::new(workspacescmd::list),

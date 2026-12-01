@@ -5,6 +5,9 @@ use crate::approvals::NodeApprovals;
 use agora_protocol::v1::{GitHubActionDelivery, GitHubActionExecute, GitHubDeliveryState};
 
 const MAX_ATTEMPTS: usize = 1024;
+/// How long a delivered attempt is kept once it can no longer be replayed (its prepared record lasts [`KEEP_MS`]): long enough that the
+/// same draft is not sent twice while a person may still be looking at it, after which only a fresh plan and signature send it again.
+const DELIVERED_KEPT_MS: u64 = 30 * 24 * 3_600_000;
 
 #[derive(serde::Serialize, Deserialize)]
 struct Attempt {
@@ -22,6 +25,9 @@ struct Attempt {
     item_id: String,
     #[serde(default)]
     observed: bool,
+    /// When the intent was written (0: an older journal's entry, which counts as old).
+    #[serde(default)]
+    at_ms: u64,
 }
 
 impl Attempt {
@@ -76,7 +82,11 @@ impl Preparer {
         api: &impl GetGitHub,
         installation: impl FnOnce(&Binding, &str) -> Result<Installation, PollError>,
     ) -> Result<GitHubActionDelivery, Error> {
-        let _guard = self.next.try_lock().map_err(|_| rate_limited())?;
+        let guard = self.next.try_lock().map_err(|_| rate_limited())?;
+        // N1: a provider that asked to slow down (prepare, an evidence check) is not asked again before its time.
+        if guard.is_some_and(|until| until > Instant::now()) {
+            return Err(rate_limited());
+        }
         let decision = request
             .decision
             .as_ref()
@@ -130,7 +140,8 @@ impl Preparer {
         }
         let input = action.input.as_ref().ok_or_else(|| invalid("input"))?;
         let journal = self.data.join("github-action-attempts.json");
-        let attempts = read_attempts(&journal)?;
+        let mut attempts = read_attempts(&journal)?;
+        prune(&mut attempts, now);
         if let Some(already) = attempts
             .iter()
             .find(|attempt| attempt.action == decision.action_id)
@@ -195,6 +206,7 @@ impl Preparer {
             provider_id: None,
             item_id: item.clone(),
             observed: false,
+            at_ms: now,
         };
         send_once(
             attempts,
@@ -310,6 +322,42 @@ fn observe_transition(
     };
     let (_, revision, id) = item_revision(api, auth, &input)?;
     Ok(id == attempt.item_id && revision.starts_with(expected))
+}
+
+/// F1 (agent-113's review): the journal never fills up for good. A delivered attempt (the provider confirmed it, or its result was
+/// observed) older than [`DELIVERED_KEPT_MS`] goes; then, while the journal is still full, the oldest delivered ones. An attempt whose
+/// outcome is unknown is never dropped here: it is what keeps the same item from being sent twice ([`forget_unknown`] is the owner's way
+/// out).
+fn prune(attempts: &mut Vec<Attempt>, now: u64) {
+    attempts.retain(|a| a.provider_id.is_none() || now.saturating_sub(a.at_ms) < DELIVERED_KEPT_MS);
+    while attempts.len() >= MAX_ATTEMPTS {
+        let Some(oldest) = attempts
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.provider_id.is_some())
+            .min_by_key(|(_, a)| a.at_ms)
+            .map(|(i, _)| i)
+        else {
+            break;
+        };
+        attempts.remove(oldest);
+    }
+}
+
+/// F2 (agent-113's review): `agora node github forget ACTION` on the bound machine, while its node is stopped: the owner checked GitHub by
+/// hand and forgets one attempt whose outcome the node could not learn (`action` as 32 hex characters), so later actions on that item
+/// are no longer refused as `unknown_previous_attempt`. A delivered attempt is never forgotten this way. `Ok(false)`: no such unknown
+/// attempt.
+pub(crate) fn forget_unknown(data: &Path, action: &[u8]) -> Result<bool, Error> {
+    let path = data.join("github-action-attempts.json");
+    let mut attempts = read_attempts(&path)?;
+    let before = attempts.len();
+    attempts.retain(|a| !(a.action == action && a.provider_id.is_none()));
+    if attempts.len() == before {
+        return Ok(false);
+    }
+    write_attempts(&path, &attempts)?;
+    Ok(true)
 }
 
 fn send_once(
@@ -433,6 +481,79 @@ mod tests {
     use agora_protocol::v1::{GitHubActionDecision, GitHubItemKind};
     use ring::signature::KeyPair;
     use std::cell::Cell;
+
+    fn attempt(n: usize, delivered: bool, at_ms: u64) -> Attempt {
+        Attempt {
+            action: (n as u128).to_be_bytes().to_vec(),
+            project: "p".into(),
+            repository: 14,
+            draft: format!("d{n}"),
+            kind: 2,
+            number: n as u32,
+            operation: 5,
+            device: "device".into(),
+            nonce: vec![n as u8],
+            provider_id: delivered.then(|| format!("id{n}")),
+            item_id: String::new(),
+            observed: false,
+            at_ms,
+        }
+    }
+
+    /// F1: a full journal makes room by dropping delivered attempts (old ones first, then the oldest), never one whose outcome is unknown.
+    #[test]
+    fn the_journal_makes_room_without_forgetting_an_unknown_outcome() {
+        let now = DELIVERED_KEPT_MS * 2;
+        // Delivered long ago (and an older journal's entry without a time): gone.
+        let mut a = vec![
+            attempt(0, true, 0),
+            attempt(1, true, now - DELIVERED_KEPT_MS - 1),
+            attempt(2, false, 0),
+            attempt(3, true, now - 1),
+        ];
+        prune(&mut a, now);
+        let left: Vec<u32> = a.iter().map(|x| x.number).collect();
+        assert_eq!(left, vec![2, 3]);
+        // Full of recent deliveries and a few unknowns: the oldest deliveries make room, every unknown stays.
+        let mut full: Vec<Attempt> = (0..MAX_ATTEMPTS)
+            .map(|n| attempt(n, n % 100 != 0, now - 1000 + n as u64))
+            .collect();
+        let unknown = full.iter().filter(|x| x.provider_id.is_none()).count();
+        prune(&mut full, now);
+        assert_eq!(full.len(), MAX_ATTEMPTS - 1);
+        assert_eq!(
+            full.iter().filter(|x| x.provider_id.is_none()).count(),
+            unknown
+        );
+        assert!(
+            !full.iter().any(|x| x.number == 1),
+            "the oldest delivered one goes first"
+        );
+        // Only unknowns: nothing is dropped (the node then refuses new actions, as before).
+        let mut stuck: Vec<Attempt> = (0..MAX_ATTEMPTS).map(|n| attempt(n, false, 0)).collect();
+        prune(&mut stuck, now);
+        assert_eq!(stuck.len(), MAX_ATTEMPTS);
+    }
+
+    /// F2: the owner forgets an attempt with an unknown outcome; a delivered one is never forgotten this way.
+    #[test]
+    fn only_an_unknown_attempt_is_forgotten() {
+        let data = std::env::temp_dir().join(format!("gh-forget-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).unwrap();
+        let path = data.join("github-action-attempts.json");
+        write_attempts(&path, &[attempt(1, false, 5), attempt(2, true, 5)]).unwrap();
+        assert!(!forget_unknown(&data, &attempt(2, true, 5).action).unwrap());
+        assert!(!forget_unknown(&data, &attempt(9, false, 5).action).unwrap());
+        assert!(forget_unknown(&data, &attempt(1, false, 5).action).unwrap());
+        let left: Vec<u32> = read_attempts(&path)
+            .unwrap()
+            .iter()
+            .map(|x| x.number)
+            .collect();
+        assert_eq!(left, vec![2]);
+        let _ = std::fs::remove_dir_all(&data);
+    }
 
     #[test]
     fn a_failed_intent_publication_never_calls_the_provider() {

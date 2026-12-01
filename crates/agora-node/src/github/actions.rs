@@ -7,6 +7,7 @@ use agora_protocol::v1::{
     GitHubActionDraftInput, GitHubActionOperation, GitHubActionPrepare, GitHubPreparedAction,
 };
 use agora_protocol::{Error, ErrorCode};
+pub(crate) use delivery::forget_unknown;
 use ring::{digest, rand::SecureRandom};
 use std::sync::{Mutex, OnceLock};
 

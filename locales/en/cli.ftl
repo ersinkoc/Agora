@@ -63,6 +63,7 @@ cli-usage =
       agora adapter install NAME [--registry URL] [--root-key FILE] [--yes] | update [NAME] | list | remove NAME
       agora agent install NAME --list FILE [--root-key HEX|FILE] [--go-back]
       agora agent source add FILE
+      agora node github forget ACTION
       agora plugin new ID [FOLDER] | check FOLDER|FILE | pack FOLDER [--out FILE] [--write-hashes] [--watch]
       agora doctor [--data DIR] [--manifests DIR] [--socket PATH]
       agora manual [TOPIC] [--json]
@@ -978,6 +979,11 @@ cli-agent-install-err-conflict = That name is not available ({ $code }: { $detai
 cli-agent-install-err-approval-mismatch = Not installed: what this machine would install now is not what was approved ({ $code }: { $detail }). Nothing was changed; look at it again and approve it again.
 cli-agent-source-added = Kept the signed agent list version { $version } ({ $count } agents) as this machine's own, in { $path }. The window can now offer them on this machine (policy `agents.install`); each install still needs a person's approval.
 cli-agent-source-no-root-key = No root key to check the list with: save the 64-character key as { $path }. Nothing was changed.
+cli-github-forget-bad-id = Give the action's id: 32 hexadecimal characters, as the window shows it.
+cli-github-forget-node-running = The node is running and writes the same record. Stop it first (agora down), then try again.
+cli-github-forgot = Forgot the GitHub action { $action }. Check on GitHub that it did not happen twice before you send the item another one.
+cli-github-forget-none = No GitHub action { $action } with an unknown outcome on this machine. Nothing was changed.
+cli-github-forget-failed = The record of GitHub actions could not be read or written. Nothing was changed.
 
 ## agora agent explain: which screen rule decides a captured screen. Rule ids, regions and states are the manifest's own words.
 cli-explain-header = Agent kind { $kind } ({ $source ->
