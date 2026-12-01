@@ -615,16 +615,21 @@ struct RunGate {
 impl crate::mesh_server::TakeNextGate for RunGate {
     fn run(&self, agent: &AgentId) -> Result<[u8; 16], &'static str> {
         let sup = self.supervisor.lock().unwrap_or_else(|e| e.into_inner());
-        let run = sup
-            .list()
-            .into_iter()
-            .find(|v| v.id == *agent && v.running)
-            .and_then(|v| v.run_id)
-            .ok_or("unknown_run")?;
+        let run = sup.live_run_id(agent).ok_or("unknown_run")?;
         if sup.skips_permissions_now(agent) {
             return Err("skips_permissions");
         }
         Ok(run)
+    }
+
+    fn reporting_run(&self, agent: &AgentId) -> Result<[u8; 16], &'static str> {
+        // A failed launch can close the MCP endpoint while the supervisor lock is held.
+        let sup = match self.supervisor.try_lock() {
+            Ok(sup) => sup,
+            Err(std::sync::TryLockError::Poisoned(err)) => err.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return Err("supervisor_busy"),
+        };
+        sup.live_run_id(agent).ok_or("unknown_run")
     }
 }
 

@@ -44,7 +44,10 @@ impl Hub {
         call: &v1::BoardCall,
         events: &[Body],
     ) -> Result<(), StoreError> {
-        if call.tool != "task_complete" {
+        if !matches!(
+            call.tool.as_str(),
+            "task_complete" | agora_mesh::mcp::GITHUB_REPORT_TOOL
+        ) {
             return Ok(());
         }
         let Some(change) = events.iter().find_map(|body| match body {

@@ -17,6 +17,7 @@ the node per MCP connection; agents cannot impersonate each other.
 | `task_create` | `{ title, detail?, depends_on? }` | `{ task_id }` |
 | `task_claim` | `{ task_id }` | `{ ok }` or `lease.held`-style conflict |
 | `task_complete` | `{ task_id, summary, refs? }` | `{ ok }` |
+| `task_report_github` | `{ task_id, summary, refs?, operation, text? }` | `{ ok }` once the report and its draft are stored on the shared board (ADR-0143) |
 | `task_take_next` | `{}` | `{ outcome: "claimed"\|"existing"\|"empty", request_seq, task? }` (ADR-0131 Amendment A; the hub alone answers it, on a link that negotiated `board.take_next.v1`; listed to agents only while their node offers it, `mesh.take_next = true`). See "Taking the next task" |
 | `lease_acquire` | `{ paths: [path], ttl_s: number, reason }` (relative to the project root; a folder covers everything below it; a glob, `*` or `?`, is `lease.invalid_path`) | `{ lease_id, expires_at }` or `lease.held` |
 | `lease_release` | `{ lease_id }` | `{ ok }` |
@@ -480,6 +481,17 @@ minute per agent, 5 open asks. Every change queues a protocol event for the audi
 
 
 ### Shared-board Review
+
+`task_report_github` completes a claimed GitHub investigation and files an action draft for the
+hub owner. The hub checks the node-attested run against the task's current claim and takes the
+repository and item from the task's original GitHub source. Pass `pull_approve`,
+`pull_request_changes`, `pull_comment`, `issue_comment`, `issue_close` or `issue_reopen`.
+Use `text` for the exact proposed review or comment. It is required for comments and change
+requests, optional for approvals, and omitted for issue state changes. The report follows
+the usual Review rules below. A refused draft leaves the task available to report again.
+With Review enabled, the draft is saved when the report is submitted. Returning the report to
+the agent keeps the draft available for the owner to keep or discard. The owner reviews the
+draft and signs any send from Projects.
 
 On a shared board whose hub owner enabled Review (ADR-0125), the current owner's `task_complete` submits the summary
 and references for a person to review. `task_list` reports the `review` status and accepts that status as a filter.

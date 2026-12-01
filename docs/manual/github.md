@@ -10,7 +10,9 @@ honors GitHub's rate limit. The regular check runs every five minutes with the w
 When the project has a shared task board, its owner can choose **Add to task board** on a pull
 request or issue. This opens the **Tasks** tab and creates a Backlog task linked to the item.
 Choose **Give to an agent** on its card to assign the investigation. A second request for the same
-item reuses its active task.
+item reuses its active task. An agent can include a typed action proposal in its investigation
+report. Select **Refresh drafts** in the **GitHub** tab to see new proposals while the window
+is open. The draft identifies the investigation task that supplied it.
 
 Choose **Draft action** on an open pull request or issue to save an action in the project. Open the
 project's **GitHub** tab to see or discard its drafts. Only the hub owner can see these drafts.

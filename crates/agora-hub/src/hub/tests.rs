@@ -313,8 +313,12 @@ mod hub_tests {
         assert!(snapshot.contains("https://github.com/owner/repo/issues/7"));
         assert!(!snapshot.contains("untrusted provider title"));
 
-        hub.ingest(&mut other, &agent("n2", 3, "investigator"))
-            .unwrap();
+        let mut started = Event::decode(agent("n2", 3, "investigator").as_slice()).unwrap();
+        let Some(Body::AgentStarted(run)) = &mut started.body else {
+            panic!("expected start");
+        };
+        run.run_id = vec![2; 16];
+        hub.ingest(&mut other, &started.encode_to_vec()).unwrap();
         let claim = v::BoardCall {
             from_agent: "investigator".into(),
             project_id: "p".into(),
@@ -329,6 +333,86 @@ mod hub_tests {
             "n2/investigator"
         );
         assert_eq!(hub.github_investigate(&request, now).unwrap(), id);
+
+        let queue = v::ProjectGitHubDrafts {
+            project_id: "p".into(),
+            repository_id: 33,
+            binding_node_id: "n1".into(),
+            ..Default::default()
+        };
+        let report = |run: u8, arguments: serde_json::Value| v::BoardCall {
+            tool: agora_mesh::mcp::GITHUB_REPORT_TOOL.into(),
+            arguments_json: arguments.to_string(),
+            reporting_run_id: vec![run; 16],
+            ..claim.clone()
+        };
+        let good = serde_json::json!({
+            "task_id": id, "summary": "Reproduced the reported behavior.",
+            "refs": ["src/main.rs"], "operation": "issue_comment", "text": "First line.\nSecond line."
+        });
+        let mut override_target = good.clone();
+        override_target["number"] = 8.into();
+        let mut wrong_operation = good.clone();
+        wrong_operation["operation"] = "pull_approve".into();
+        for (node, call, field) in [
+            ("n1", report(2, good.clone()), "reporting_run_id"),
+            ("n2", report(1, good.clone()), "reporting_run_id"),
+            ("n2", report(2, override_target), "arguments"),
+            ("n2", report(2, wrong_operation), "operation"),
+        ] {
+            let crate::board::Verdict::Done {
+                result,
+                is_error: true,
+            } = hub.board_call(node, &call, now).verdict
+            else {
+                panic!("invalid report must be refused");
+            };
+            let error: serde_json::Value =
+                serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+            assert_eq!(error["error"]["params"]["field"], field);
+        }
+        let call = report(2, good);
+        let still_claimed = || {
+            let task = &hub.view().0.tasks[&format!("p/{id}")];
+            assert!(!task.done);
+            assert_eq!(task.owner, "n2/investigator");
+            assert!(hub.github_drafts(&queue).unwrap().drafts.is_empty());
+        };
+        still_claimed();
+        hub.store()
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER fail_github_draft BEFORE INSERT ON settings
+            WHEN NEW.key LIKE 'github.drafts.%' BEGIN SELECT RAISE(FAIL, 'test fault'); END;",
+            )
+            .unwrap();
+        assert!(matches!(
+            hub.board_call("n2", &call, now).verdict,
+            crate::board::Verdict::Invalid(_)
+        ));
+        still_claimed();
+        hub.store()
+            .lock()
+            .unwrap()
+            .execute_batch("DROP TRIGGER fail_github_draft;")
+            .unwrap();
+
+        assert_eq!(board_result(hub.board_call("n2", &call, now))["ok"], true);
+        let drafts = hub.github_drafts(&queue).unwrap().drafts;
+        assert_eq!(drafts.len(), 1);
+        assert_eq!(drafts[0].investigation_task_id, id);
+        let input = drafts[0].input.as_ref().unwrap();
+        assert_eq!(input.kind(), v::GitHubItemKind::Issue);
+        assert_eq!(input.number, 7);
+        assert_eq!(input.operation(), v::GitHubActionOperation::IssueComment);
+        assert_eq!(input.text, "First line.\nSecond line.");
+        assert!(hub.view().0.tasks[&format!("p/{id}")].done);
+        assert!(matches!(
+            hub.board_call("n2", &call, now).verdict,
+            crate::board::Verdict::Done { is_error: true, .. }
+        ));
+        assert_eq!(hub.github_drafts(&queue).unwrap().drafts, drafts);
     }
 
     #[test]

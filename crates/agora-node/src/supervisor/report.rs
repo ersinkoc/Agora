@@ -375,6 +375,19 @@ impl Supervisor {
         Some((state, detects))
     }
 
+    pub(crate) fn live_run_id(&self, id: &AgentId) -> Option<[u8; 16]> {
+        self.agents
+            .get(id)
+            .filter(|entry| entry.terminal.is_some())
+            .and_then(|entry| entry.run_id)
+            .or_else(|| {
+                self.adapters
+                    .get(id)
+                    .filter(|entry| entry.running)
+                    .and_then(|entry| entry.run_id)
+            })
+    }
+
     pub fn list(&self) -> Vec<AgentView> {
         let mut launched = self
             .launched_accounts

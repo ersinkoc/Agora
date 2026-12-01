@@ -137,22 +137,44 @@ impl Hub {
             a.notices.extend(notices);
             return a;
         }
+        let github_report = call.tool == agora_mesh::mcp::GITHUB_REPORT_TOOL;
+        let (report_args, draft) = if github_report {
+            let prepared = super::github_drafts::InvestigationReport::parse(&call.arguments_json)
+                .and_then(|report| {
+                    let draft =
+                        self.github_investigation_draft(&g.view, node, project, call, &report)?;
+                    Ok((Some(report.completion_args), draft))
+                });
+            match prepared {
+                Ok(prepared) => prepared,
+                Err(error) => {
+                    let mut answer = refused();
+                    answer.notices = notices;
+                    answer.verdict = crate::board::Verdict::Done {
+                        result: agora_mesh::mcp::protocol_error_result(&error),
+                        is_error: true,
+                    };
+                    return answer;
+                }
+            }
+        } else {
+            (None, None)
+        };
+        let tool = if github_report {
+            "task_complete"
+        } else {
+            &call.tool
+        };
+        let args = report_args.as_deref().unwrap_or(&call.arguments_json);
         // A change is answered as done only once it is stored, and the board with its audit events is stored in one transaction:
         // all of it or none (#517 review: a partly written change published one grant of a refused lease batch, and a failed undo
         // brought a refused claim back after a restart). Until then the board as it was is kept aside, to be put back.
-        let before =
-            crate::board::changes_board(&call.tool).then(|| self.boards.checkpoint(project));
-        let mut a = self.boards.call(
-            &g.view,
-            node,
-            &call.from_agent,
-            project,
-            &call.tool,
-            &call.arguments_json,
-            now_ms,
-        );
+        let before = crate::board::changes_board(tool).then(|| self.boards.checkpoint(project));
+        let mut a = self
+            .boards
+            .call(&g.view, node, &call.from_agent, project, tool, args, now_ms);
         a.notices.extend(notices);
-        if subtask
+        if (subtask || github_report)
             && !matches!(
                 a.verdict,
                 crate::board::Verdict::Done {
@@ -218,6 +240,7 @@ impl Hub {
         let (provenance, forgotten) =
             self.dispatch_provenance(&g, node, call, project, &a, &events);
         settings.extend(provenance);
+        settings.extend(draft);
         // Only once stored does anyone hear of it: the view, the windows and the nodes.
         match self.store_board(
             &mut g,

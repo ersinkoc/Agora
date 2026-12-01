@@ -167,7 +167,7 @@ export function ProjectGitHubDrafts({ scope, command, canPrepare, canReadStatus,
     onCloseEditor(shown);
     if (shown.trigger?.isConnected) shown.trigger.focus();
   };
-  const change = async (update: Pick<DraftRequest, 'create' | 'dismiss'>, shown?: DraftTarget) => {
+  const change = async (update?: Pick<DraftRequest, 'create' | 'dismiss'>, shown?: DraftTarget) => {
     if (writing.current || !drafts) return false;
     writing.current = true;
     const token = generation.current;
@@ -178,11 +178,11 @@ export function ProjectGitHubDrafts({ scope, command, canPrepare, canReadStatus,
       if (!result.projectGithubDrafts) throw new Error();
       if (token === generation.current) {
         setDrafts(result.projectGithubDrafts.drafts ?? []);
-        if (update.dismiss) setPrepared(current => current?.draftId === update.dismiss ? undefined : current);
+        if (update?.dismiss) setPrepared(current => current?.draftId === update.dismiss ? undefined : current);
         if (shown) close(shown);
         return true;
       }
-    } catch { if (token === generation.current) setError(shown ? 'save' : 'dismiss'); }
+    } catch { if (token === generation.current) setError(!update ? 'load' : shown ? 'save' : 'dismiss'); }
     finally { if (token === generation.current) { writing.current = false; setBusy(false); } }
     return false;
   };
@@ -291,10 +291,14 @@ export function ProjectGitHubDrafts({ scope, command, canPrepare, canReadStatus,
       setPrepared(undefined);
       previewTrigger.current?.focus();
     }} />}
-    {drafts && drafts.length > 0 && <section className="kit-card min-w-0 gap-2">
-      <h3 className="m-0 text-sm font-semibold normal-case tracking-normal">{t('github-action-drafts')}</h3>
-      <ul className="m-0 grid list-none gap-2 p-0">
-        {drafts.map(({ draftId, input }) => {
+    {drafts && <section className="kit-card min-w-0 gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="m-0 text-sm font-semibold normal-case tracking-normal">{t('github-action-drafts')}</h3>
+        <button className="kit-btn kit-btn--ghost kit-btn--sm" type="button" aria-disabled={busy || !!prepared}
+          onClick={() => { if (!prepared) void change(); }}>{t('github-action-refresh-drafts')}</button>
+      </div>
+      {drafts.length > 0 ? <ul className="m-0 grid list-none gap-2 p-0">
+        {drafts.map(({ draftId, input, investigationTaskId }) => {
           const label = input?.operation && OPERATIONS[input.operation as keyof typeof OPERATIONS];
           if (!draftId || !label || !input?.number) return null;
           return <li key={draftId} className="grid min-w-0 gap-1 border-t border-line pt-2">
@@ -308,10 +312,13 @@ export function ProjectGitHubDrafts({ scope, command, canPrepare, canReadStatus,
                   aria-label={t('github-action-dismiss-number', { id: input.number })} onClick={() => void change({ dismiss: draftId })}>{t('github-action-dismiss')}</button>
               </div>
             </div>
+            {investigationTaskId && <p className="m-0 text-xs text-muted">
+              {t('github-action-investigation-source', { id: investigationTaskId })}
+            </p>}
             {input.text && <p dir="auto" className="m-0 whitespace-pre-wrap break-words text-sm text-muted">{visible(input.text)}</p>}
           </li>;
         })}
-      </ul>
+      </ul> : <p className="m-0 text-sm text-muted">{t('github-action-no-drafts')}</p>}
     </section>}
     {history.length > 0 && <section className="kit-card min-w-0 gap-2">
       <h3 className="m-0 text-sm font-semibold normal-case tracking-normal">{t('github-action-history')}</h3>

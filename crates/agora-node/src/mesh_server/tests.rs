@@ -5,6 +5,87 @@ use super::*;
 mod server_tests {
     use super::*;
 
+    #[test]
+    fn github_report_attests_the_live_run_without_a_local_fallback() {
+        struct Run(Mutex<[u8; 16]>);
+        impl TakeNextGate for Run {
+            fn run(&self, _: &AgentId) -> Result<[u8; 16], &'static str> {
+                Err("skips_permissions")
+            }
+            fn reporting_run(&self, agent: &AgentId) -> Result<[u8; 16], &'static str> {
+                assert_eq!(agent.as_str(), "a1");
+                Ok(*self.0.lock().unwrap())
+            }
+        }
+        struct Link(AtomicBool);
+        impl RemoteLink for Link {
+            fn post(
+                &self,
+                _: &str,
+                _: &str,
+                _: &str,
+                _: &[String],
+                done: Box<dyn FnOnce(Result<(), String>) + Send>,
+            ) {
+                done(Err("unused".into()));
+            }
+            fn report_github(
+                &self,
+                from: &str,
+                project: &str,
+                arguments: &str,
+                run: [u8; 16],
+                done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+            ) {
+                assert_eq!((from, project, run), ("a1", "p", [7; 16]));
+                assert_eq!(
+                    serde_json::from_str::<Value>(arguments).unwrap()["task_id"],
+                    "t-1"
+                );
+                done(Ok(BoardReply {
+                    shared: self.0.load(Ordering::Acquire),
+                    result_json: json!({"content": [{"type": "text", "text": "{\"ok\":true}"}], "isError": false}).to_string(),
+                }));
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("agora-report-github-{}", std::process::id()));
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        let sock = server
+            .register(AgentInfo {
+                id: AgentId::new("a1"),
+                node: "n".into(),
+                project: "p".into(),
+                kind: "fixture".into(),
+                label: "a1".into(),
+                worktree: String::new(),
+                state: "working".into(),
+            })
+            .unwrap();
+        let mut client = Client::new(&sock);
+        let report =
+            |client: &mut Client| {
+                client.tool(agora_mesh::mcp::GITHUB_REPORT_TOOL,
+            json!({"task_id": "t-1", "summary": "Investigated.", "operation": "issue_close"}))
+            };
+        let link = Arc::new(Link(AtomicBool::new(true)));
+        server.set_remote(link.clone());
+        assert_eq!(report(&mut client)["error"]["code"], "board.unavailable");
+        let run = Arc::new(Run(Mutex::new([7; 16])));
+        server.set_take_next_gate(run.clone());
+        assert_eq!(report(&mut client)["error"]["code"], "board.unavailable");
+        drop(client);
+        let mut client = Client::new(&sock);
+        assert_eq!(report(&mut client)["ok"], true);
+        link.0.store(false, Ordering::Release);
+        assert_eq!(report(&mut client)["error"]["code"], "board.unavailable");
+        link.0.store(true, Ordering::Release);
+        *run.0.lock().unwrap() = [8; 16];
+        assert_eq!(report(&mut client)["error"]["code"], "board.unavailable");
+        drop(client);
+        drop(server);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// ADR-0088: `preview_suggest` is answered by the node for the asking agent, with the port checked and the note cut to 200 bytes.
     #[test]
     fn an_agents_preview_suggestion_is_checked_and_raised_for_it() {

@@ -535,6 +535,8 @@ pub(super) fn poll_spawn(
 /// What a connection keeps between lines: the MCP conversation and the calls still waiting for their answer.
 pub(super) struct Session<'a> {
     pub(super) conn: McpConnection,
+    /// Agent endpoints survive automatic restarts. An existing MCP connection remains tied to its first run.
+    pub(super) github_reporting_run: Option<[u8; 16]>,
     /// (request id, ask id, deadline) of asks still waiting for an answer.
     pub(super) waiting: Vec<WaitingAsk>,
     pub(super) owned: ConnectionAsks<'a>,
@@ -606,6 +608,16 @@ pub(super) fn route(
     if let Some(msg) = status_reply(&s.conn, text, mesh, remote, shares)
         .or_else(|| list_reply(&s.conn, text, mesh, remote, shares, fleet))
         .or_else(|| machines_reply(&s.conn, text, mesh, remote, fleet))
+        .or_else(|| {
+            github_report_reply(
+                &s.conn,
+                text,
+                mesh,
+                remote,
+                links.take_next,
+                s.github_reporting_run,
+            )
+        })
     {
         return Step::Reply(msg);
     }
@@ -817,6 +829,7 @@ pub(super) fn serve(
     }
     let mut s = Session {
         conn,
+        github_reporting_run: links.take_next.bind_github_reporting_run(agent, stop),
         waiting: Vec::new(),
         owned: ConnectionAsks {
             mesh,

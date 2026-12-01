@@ -101,6 +101,8 @@ message GitHubActionDraftInput {
 message GitHubActionDraft {
   string draft_id = 1;
   GitHubActionDraftInput input = 2;
+  // ADR-0143: the investigation task that supplied this draft, empty for an owner's draft.
+  string investigation_task_id = 3;
 }
 
 // ADR-0143: hub-local draft queue. The request names the binding the window showed.

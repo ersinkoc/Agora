@@ -189,6 +189,12 @@ pub fn tools() -> Vec<Value> {
         t("task_complete", "Mark a task you claimed as done.",
           schema(&[("task_id", string("The task")), ("summary", string("What was done")),
                    ("refs", strings("Paths, commits or tasks produced"))], &["task_id", "summary"])),
+        t(GITHUB_REPORT_TOOL, "Submit your GitHub investigation report and a draft for the owner to review.",
+          schema(&[("task_id", string("Your claimed GitHub investigation task")),
+                   ("summary", string("What you found")), ("refs", strings("Paths, commits or tasks produced")),
+                   ("operation", json!({"type": "string", "enum": ["pull_approve", "pull_request_changes", "pull_comment", "issue_comment", "issue_close", "issue_reopen"]})),
+                   ("text", string("Exact text for the proposed comment or review"))],
+                 &["task_id", "summary", "operation"])),
         t("lease_acquire",
           "Take an exclusive, time-limited claim on files or folders so no other agent edits them meanwhile. \
            All paths or none.",
@@ -767,6 +773,9 @@ pub fn take_next_tool() -> Value {
 /// ADR-0131: an idle agent asks the hub's board for the next task the owner marked. Not one of [`BOARD_TOOLS`]: only the hub answers
 /// it (no local board ever does), and the node fills the call.
 pub const TAKE_NEXT_TOOL: &str = "task_take_next";
+
+/// ADR-0143: only the hub can join an investigation report to a GitHub draft.
+pub const GITHUB_REPORT_TOOL: &str = "task_report_github";
 
 pub const BOARD_TOOLS: &[&str] = &[
     "task_list",
@@ -1650,6 +1659,7 @@ mod tests {
                 "task_create",
                 "task_claim",
                 "task_complete",
+                GITHUB_REPORT_TOOL,
                 "lease_acquire",
                 "lease_release",
                 "handoff"

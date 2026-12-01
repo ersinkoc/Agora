@@ -1,8 +1,9 @@
 //! ADR-0143: the hub's owner-only draft queue. A draft grants no authority on a node.
 
 use agora_protocol::v1::{
-    project_git_hub_drafts::Change, GitHubActionDraft, GitHubItemKind, ProjectGitHubDraftQueue,
-    ProjectGitHubDrafts,
+    project_git_hub_drafts::Change, GitHubActionDraft, GitHubActionDraftInput,
+    GitHubActionOperation, GitHubItemKind, ProjectGitHubDraftQueue, ProjectGitHubDrafts,
+    ProjectGitHubInvestigate,
 };
 use agora_protocol::{Error, ErrorCode};
 
@@ -18,7 +19,166 @@ fn internal() -> Error {
     Error::new(ErrorCode::Internal).with("incident_id", "github.drafts")
 }
 
+pub(super) struct InvestigationReport {
+    pub task_id: String,
+    pub completion_args: String,
+    operation: GitHubActionOperation,
+    text: String,
+}
+
+impl InvestigationReport {
+    pub(super) fn parse(arguments: &str) -> Result<Self, Error> {
+        let mut completion = serde_json::from_str::<serde_json::Value>(arguments)
+            .map_err(|_| invalid("arguments"))?;
+        let args = completion
+            .as_object_mut()
+            .ok_or_else(|| invalid("arguments"))?;
+        let operation = match args.remove("operation").as_ref().and_then(|op| op.as_str()) {
+            Some("pull_approve") => GitHubActionOperation::PullApprove,
+            Some("pull_request_changes") => GitHubActionOperation::PullRequestChanges,
+            Some("pull_comment") => GitHubActionOperation::PullComment,
+            Some("issue_comment") => GitHubActionOperation::IssueComment,
+            Some("issue_close") => GitHubActionOperation::IssueClose,
+            Some("issue_reopen") => GitHubActionOperation::IssueReopen,
+            _ => return Err(invalid("operation")),
+        };
+        let text = match args.remove("text") {
+            Some(serde_json::Value::String(text)) => text,
+            None => String::new(),
+            _ => return Err(invalid("text")),
+        };
+        if !args
+            .keys()
+            .all(|key| matches!(key.as_str(), "task_id" | "summary" | "refs"))
+            || !args
+                .get("summary")
+                .is_some_and(serde_json::Value::is_string)
+            || args.get("refs").is_some_and(|refs| {
+                !refs
+                    .as_array()
+                    .is_some_and(|refs| refs.iter().all(serde_json::Value::is_string))
+            })
+        {
+            return Err(invalid("arguments"));
+        }
+        let task_id = args
+            .get("task_id")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| invalid("task_id"))?
+            .to_string();
+        Ok(Self {
+            task_id,
+            completion_args: completion.to_string(),
+            operation,
+            text,
+        })
+    }
+}
+
+fn add_draft(
+    queue: &mut ProjectGitHubDraftQueue,
+    input: &GitHubActionDraftInput,
+    investigation_task_id: &str,
+) -> Result<bool, Error> {
+    if queue.drafts.iter().any(|d| d.input.as_ref() == Some(input)) {
+        return Ok(false);
+    }
+    if queue.drafts.len() >= MAX_DRAFTS {
+        return Err(invalid("draft_limit"));
+    }
+    let mut id = [0; 16];
+    getrandom::getrandom(&mut id).map_err(|_| internal())?;
+    queue.drafts.push(GitHubActionDraft {
+        draft_id: crate::sshsig::base64_encode(&id),
+        input: Some(input.clone()),
+        investigation_task_id: investigation_task_id.to_string(),
+    });
+    Ok(true)
+}
+
 impl Hub {
+    fn read_github_drafts(
+        &self,
+        key: &str,
+        repository_id: u64,
+        binding_node_id: &str,
+    ) -> Result<ProjectGitHubDraftQueue, Error> {
+        Ok(self
+            .store
+            .setting(key)
+            .map_err(|_| internal())?
+            .map(|bytes| ProjectGitHubDraftQueue::decode(bytes.as_slice()))
+            .transpose()
+            .map_err(|_| internal())?
+            .filter(|q| q.repository_id == repository_id && q.binding_node_id == binding_node_id)
+            .unwrap_or_else(|| ProjectGitHubDraftQueue {
+                repository_id,
+                binding_node_id: binding_node_id.to_string(),
+                drafts: Vec::new(),
+            }))
+    }
+
+    /// Build the queue update for the same transaction that stores the task's report.
+    pub(super) fn github_investigation_draft(
+        &self,
+        view: &crate::projection::View,
+        node: &str,
+        project: &str,
+        call: &agora_protocol::v1::BoardCall,
+        report: &InvestigationReport,
+    ) -> Result<Option<(String, Vec<u8>)>, Error> {
+        let agent = crate::projection::qualified(node, &call.from_agent);
+        let reporter = view
+            .agents
+            .get(&agent)
+            .filter(|a| {
+                a.running
+                    && !a.forgotten
+                    && !a.awaiting_restart_start
+                    && a.node_id == node
+                    && agora_core::fold_project_id(&a.project_id) == project
+            })
+            .filter(|a| {
+                a.run_id
+                    .is_some_and(|run| run.as_slice() == call.reporting_run_id)
+            })
+            .ok_or_else(|| invalid("reporting_run_id"))?;
+        let task_id = &report.task_id;
+        if !task_id.strip_prefix("t-").is_some_and(|n| {
+            !n.is_empty() && n.len() <= 20 && n.bytes().all(|b| b.is_ascii_digit())
+        }) {
+            return Err(invalid("task_id"));
+        }
+        let task_key = format!("{project}/{task_id}");
+        if !view.tasks.get(&task_key).is_some_and(|task| {
+            !task.done && task.owner == agent && reporter.run_since <= task.board_position
+        }) {
+            return Err(invalid("task_id"));
+        }
+        let source = self
+            .store
+            .setting(&format!("github.investigation.source.{task_key}"))
+            .map_err(|_| internal())?
+            .ok_or_else(|| invalid("task_id"))?;
+        let source = ProjectGitHubInvestigate::decode(source.as_slice()).map_err(|_| internal())?;
+        let binding = view.github_project(project, |_| true);
+        let summary = binding
+            .summary
+            .filter(|s| !s.repository.is_empty() && s.repository_id == source.repository_id)
+            .filter(|_| source.project_id == project && source.repository_id != 0)
+            .ok_or_else(|| invalid("binding"))?;
+        let input = GitHubActionDraftInput {
+            kind: source.kind,
+            number: source.number,
+            operation: report.operation.into(),
+            text: report.text.clone(),
+        };
+        agora_protocol::github_action::validate_draft_input(&input)?;
+        let key = format!("github.drafts.{project}");
+        let mut queue = self.read_github_drafts(&key, summary.repository_id, &binding.node_id)?;
+        Ok(add_draft(&mut queue, &input, task_id)?.then(|| (key, queue.encode_to_vec())))
+    }
+
     pub(crate) fn github_drafts(
         &self,
         request: &ProjectGitHubDrafts,
@@ -36,21 +196,7 @@ impl Hub {
             .filter(|_| binding.node_id == request.binding_node_id)
             .ok_or_else(|| invalid("binding"))?;
         let key = format!("github.drafts.{project}");
-        let mut queue = self
-            .store
-            .setting(&key)
-            .map_err(|_| internal())?
-            .map(|bytes| ProjectGitHubDraftQueue::decode(bytes.as_slice()))
-            .transpose()
-            .map_err(|_| internal())?
-            .filter(|q| {
-                q.repository_id == summary.repository_id && q.binding_node_id == binding.node_id
-            })
-            .unwrap_or_else(|| ProjectGitHubDraftQueue {
-                repository_id: summary.repository_id,
-                binding_node_id: binding.node_id,
-                drafts: Vec::new(),
-            });
+        let mut queue = self.read_github_drafts(&key, summary.repository_id, &binding.node_id)?;
         match &request.change {
             None => return Ok(queue),
             Some(Change::Create(input)) => {
@@ -67,18 +213,9 @@ impl Hub {
                 {
                     return Err(invalid("number"));
                 }
-                if queue.drafts.iter().any(|d| d.input.as_ref() == Some(input)) {
+                if !add_draft(&mut queue, input, "")? {
                     return Ok(queue);
                 }
-                if queue.drafts.len() >= MAX_DRAFTS {
-                    return Err(invalid("draft_limit"));
-                }
-                let mut id = [0; 16];
-                getrandom::getrandom(&mut id).map_err(|_| internal())?;
-                queue.drafts.push(GitHubActionDraft {
-                    draft_id: crate::sshsig::base64_encode(&id),
-                    input: Some(input.clone()),
-                });
             }
             Some(Change::Dismiss(id)) => {
                 let count = queue.drafts.len();

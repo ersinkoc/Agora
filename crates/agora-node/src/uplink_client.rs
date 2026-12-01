@@ -577,8 +577,30 @@ impl crate::mesh_server::RemoteLink for MeshOut {
             from_run_id: run.to_vec(),
             request_seq: seq,
             dispatch_ref: Vec::new(),
+            reporting_run_id: Vec::new(),
         };
         self.board_request(call, done);
+    }
+
+    fn report_github(
+        &self,
+        from_agent: &str,
+        project: &str,
+        arguments_json: &str,
+        run: [u8; 16],
+        done: Box<dyn FnOnce(Result<crate::mesh_server::BoardReply, String>) + Send>,
+    ) {
+        self.board_request(
+            agora_protocol::v1::BoardCall {
+                project_id: project.to_string(),
+                from_agent: from_agent.to_string(),
+                tool: agora_mesh::mcp::GITHUB_REPORT_TOOL.to_string(),
+                arguments_json: arguments_json.to_string(),
+                reporting_run_id: run.to_vec(),
+                ..Default::default()
+            },
+            done,
+        );
     }
 
     fn claim_dispatched(
@@ -600,6 +622,7 @@ impl crate::mesh_server::RemoteLink for MeshOut {
             from_run_id: run.to_vec(),
             request_seq: 0,
             dispatch_ref: dispatch_ref.to_vec(),
+            reporting_run_id: Vec::new(),
         };
         self.board_request(call, done);
     }
@@ -1222,6 +1245,7 @@ where
                                 request_seq: 0,
                                 // ADR-0130 Amendment B: a dispatch's claim carries its reference (a later step).
                                 dispatch_ref: Vec::new(),
+                                reporting_run_id: Vec::new(),
                             })
                         }
                         None => command_request::Command::MeshPost(agora_protocol::v1::MeshPost {

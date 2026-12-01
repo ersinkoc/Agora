@@ -176,6 +176,18 @@ pub trait RemoteLink: Send + Sync {
         self.board(from_agent, project, "task_claim", arguments_json, done);
     }
 
+    /// ADR-0143: report an investigation and propose a draft with the node's run attestation.
+    fn report_github(
+        &self,
+        _from_agent: &str,
+        _project: &str,
+        _arguments_json: &str,
+        _run: [u8; 16],
+        done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+    ) {
+        done(Err("node.offline".into()));
+    }
+
     /// ADR-0131: asks the hub's board for the next task for run `run` of `from_agent`, with the node's request sequence `seq` (0 asks
     /// only for what the hub committed). `done` is called once. Must not block.
     fn take_next(
@@ -194,6 +206,10 @@ pub trait RemoteLink: Send + Sync {
 pub trait TakeNextGate: Send + Sync {
     /// The run of `agent` now, or why it may not ask (`unknown_run`; `skips_permissions` while its mode acts without asking).
     fn run(&self, agent: &AgentId) -> Result<[u8; 16], &'static str>;
+
+    fn reporting_run(&self, agent: &AgentId) -> Result<[u8; 16], &'static str> {
+        self.run(agent)
+    }
 }
 
 /// ADR-0131: the node's side of `task_take_next`: its policy (`mesh.take_next`), whether the hub's link agreed on
@@ -223,6 +239,28 @@ impl Drop for UnderWay<'_> {
 }
 
 impl TakeNext {
+    fn reporting_run(&self, agent: &AgentId) -> Result<[u8; 16], &'static str> {
+        let gate = self
+            .gate
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .ok_or("unknown_run")?;
+        gate.reporting_run(agent)
+    }
+
+    fn bind_github_reporting_run(&self, agent: &AgentId, stop: &AtomicBool) -> Option<[u8; 16]> {
+        // The MCP bridge can connect before its launch releases the supervisor. If the
+        // launch fails instead, unregister sets stop before waiting on this connection.
+        while !stop.load(Ordering::Acquire) {
+            match self.reporting_run(agent) {
+                Err("supervisor_busy") => std::thread::sleep(POLL),
+                run => return run.ok(),
+            }
+        }
+        None
+    }
+
     /// Whether the node offers it to the hub: its policy allows it, its mesh reaches the hub, and something names runs.
     fn may_offer(&self, remote_allowed: &AtomicBool) -> bool {
         self.allowed.load(Ordering::Acquire)

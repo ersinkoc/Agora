@@ -2,6 +2,67 @@
 
 use super::*;
 
+/// This tool requires the hub's verified source and the node's live run. It has no local fallback.
+pub(super) fn github_report_reply(
+    conn: &McpConnection,
+    line: &str,
+    mesh: &Mutex<Mesh>,
+    remote: &RemoteSlot,
+    runs: &TakeNext,
+    connection_run: Option<[u8; 16]>,
+) -> Option<Message> {
+    if !conn.initialized() {
+        return None;
+    }
+    let Ok(Message::Request { id, method, params }) = agora_protocol::jsonrpc::parse_line(line)
+    else {
+        return None;
+    };
+    if method != "tools/call"
+        || params["name"].as_str() != Some(agora_mesh::mcp::GITHUB_REPORT_TOOL)
+    {
+        return None;
+    }
+    let project = mesh
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .agent_info(conn.agent())?
+        .project
+        .clone();
+    let unavailable = || {
+        tool_reply(
+            &id,
+            agora_mesh::mcp::protocol_error_result(
+                &agora_protocol::Error::new(agora_protocol::ErrorCode::BoardUnavailable)
+                    .with("project_id", project.as_str()),
+            ),
+        )
+    };
+    let remote = remote.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let (Some(run), Some(link)) = (connection_run, remote) else {
+        return Some(unavailable());
+    };
+    if runs.reporting_run(conn.agent()) != Ok(run) {
+        return Some(unavailable());
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    link.report_github(
+        conn.agent().as_str(),
+        &project,
+        &params["arguments"].to_string(),
+        run,
+        Box::new(move |result| {
+            let _ = tx.send(result);
+        }),
+    );
+    Some(match rx.recv_timeout(BOARD_WAIT) {
+        Ok(Ok(reply)) if reply.shared => serde_json::from_str(&reply.result_json)
+            .map(|result| tool_reply(&id, result))
+            .unwrap_or_else(|_| unavailable()),
+        _ => unavailable(),
+    })
+}
+
 /// A call to one of the board tools: on a shared project the hub's board answers; `None` means "use the local broker".
 pub(super) fn board_reply(
     conn: &McpConnection,

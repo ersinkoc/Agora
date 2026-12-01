@@ -21,7 +21,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   a node's data folder (no `policy`, ledger or identity there) and say which one it meant.
 - **GitHub unconfirmed reviews and comments** (ADR-0143): an unknown review or comment still blocks further writes to the item.
   Find a provider receipt that uniquely attributes the attempt before marking it observed. Close and reopen can use the issue state.
-- **GitHub agent proposals** (ADR-0143): connect a typed suggestion to the existing agent investigation report.
 - **GitHub installation-token reuse during preparation** (ADR-0143, review F4): every preview mints a fresh repository-scoped read
   installation token. Reuse an unexpired read token for the same current binding and invalidate it when that binding changes.
 - **A long first message may end as `typed` with Claude Code** (ADR-0145, t-602, 2026-12-01): Claude Code folds a long paste into a
