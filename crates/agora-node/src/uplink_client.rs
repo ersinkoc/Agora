@@ -2284,12 +2284,10 @@ fn run_local_on(
                     return fail(e);
                 }
             }
-            // ADR-0019 Amendment A decision 4: an update only at a person's signature over this node and this release, never a grant.
-            Some(command_request::Command::NodeUpdate(u)) => {
-                if let Err(e) = g.node_update_action(u, now) {
-                    return fail(e);
-                }
-            }
+            // ADR-0019 Amendment A decision 4: an update only at a person's signature over this node and this release, never a grant:
+            // checked where it runs (`updates::Updates::start`, so the local socket is held to the same signature); no grant is asked
+            // for or used here.
+            Some(command_request::Command::NodeUpdate(_)) => {}
             // ADR-0088: only a person's signature opens a forward, never a grant (the hub acting for a while). The control socket
             // takes the verified device as the forward's creator.
             Some(command_request::Command::PreviewOpen(o)) => {
@@ -3181,6 +3179,50 @@ mod tests {
         let (answer, after) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(answer, Err("node.timeout".to_string()));
         assert!(after >= POSTS.post_deadline, "{after:?}");
+    }
+
+    /// ADR-0019 Amendment A (agora-ac's review of N3a): a grant never stands in for an update's signature, nor does a grant policy
+    /// stop one: under a policy that asks a grant for every command, a `NodeUpdate` from the hub passes the gate (its signature is
+    /// checked where it runs), while an ordinary command is stopped there.
+    #[test]
+    fn a_grant_policy_never_stops_a_signed_update_at_the_gate() {
+        struct Never;
+        impl crate::approvals::Verifier for Never {
+            fn verify(&self, _: &str, _: &[u8], _: &[u8]) -> bool {
+                false
+            }
+        }
+        let grants = crate::grants::Grants::new(
+            "node-a",
+            Arc::new(crate::approvals::NodeApprovals::new(
+                "node-a",
+                Box::new(Never),
+            )),
+            crate::grants::SignedCommands(vec!["*".into()]),
+        );
+        let code = |command: command_request::Command| {
+            let resp = run_local(
+                None,
+                CommandRequest {
+                    request_id: "r".into(),
+                    command: Some(command),
+                    ..Default::default()
+                },
+                Some(&grants),
+            );
+            match resp.result {
+                Some(command_response::Result::Err(e)) => e.code,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(
+            code(command_request::Command::AgentList(Default::default())),
+            "approval.grant_required"
+        );
+        assert_ne!(
+            code(command_request::Command::NodeUpdate(Default::default())),
+            "approval.grant_required"
+        );
     }
 
     /// ADR-0019 Amendment A: a stream id held for one release is not taken for another; a hub that sends past the credit (more than

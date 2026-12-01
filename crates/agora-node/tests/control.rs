@@ -3237,3 +3237,45 @@ fn a_secret_in_an_approvals_action_and_detail_never_reaches_the_hub_event() {
         "{entries:#?}"
     );
 }
+
+/// ADR-0019 Amendment A (t-601, agora-ac's review of N1): a `NodeUpdate` on the local control socket is held to the same person's
+/// signature as one from the hub: an unsigned one (or one signed by a device this node does not trust) is refused, and nothing starts.
+#[test]
+fn a_node_update_on_the_local_socket_needs_a_persons_signature() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let e = env("node-update");
+    let n = node(&e, NodeLimits::default());
+    let mut c = Client::connect(n.socket().unwrap()).unwrap();
+    let update = v1::NodeUpdate {
+        version: "999.0.0".into(),
+        channel: "stable".into(),
+        target: "x86_64-unknown-linux-gnu".into(),
+        manifest_sha256: "a".repeat(64),
+        binary_sha256: "b".repeat(64),
+        expires_at_ms: agora_node::grants::now_ms() + 60_000,
+        nonce: "00112233445566778899aabbccddeeff".into(),
+        signer_device_id: "browser".into(),
+        signature: vec![1; 64],
+    };
+    assert_eq!(
+        err_code(c.call(Cmd::NodeUpdate(update.clone()))),
+        "update.signature"
+    );
+    let mut unsigned = update;
+    unsigned.signature.clear();
+    unsigned.signer_device_id.clear();
+    assert_eq!(
+        err_code(c.call(Cmd::NodeUpdate(unsigned))),
+        "update.signature"
+    );
+    assert!(!e
+        .dir
+        .join("data")
+        .join(agora_node::updates::STAGING_DIR)
+        .exists());
+    drop(c);
+    drop(n);
+    let _ = std::fs::remove_dir_all(&e.dir);
+}

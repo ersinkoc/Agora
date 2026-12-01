@@ -25,16 +25,9 @@ fn has_manifest(version: &str) -> bool {
     core == FIRST_MANIFEST_RELEASE || newer(core, FIRST_MANIFEST_RELEASE)
 }
 
-/// The release target of this program, `None` for a platform that ships no binary.
+/// The release target of this program, `None` for a platform that ships no binary (one definition, shared with the node).
 pub fn target() -> Option<(&'static str, &'static str)> {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("linux", "x86_64") => Some(("x86_64-unknown-linux-gnu", "")),
-        ("linux", "aarch64") => Some(("aarch64-unknown-linux-gnu", "")),
-        ("macos", "x86_64") => Some(("x86_64-apple-darwin", "")),
-        ("macos", "aarch64") => Some(("aarch64-apple-darwin", "")),
-        ("windows", "x86_64") => Some(("x86_64-pc-windows-msvc", ".exe")),
-        _ => None,
-    }
+    agora_protocol::release::this_target()
 }
 
 /// `v1.2.3` at the end of the address a `releases/latest` request ended at, as `1.2.3`.

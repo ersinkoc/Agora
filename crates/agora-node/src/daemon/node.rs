@@ -528,6 +528,14 @@ impl Node {
                 .unwrap_or_default(),
         ));
         previews.set_port_policy(policy.preview_ports.clone());
+        let updates = Arc::new(crate::updates::Updates::new(
+            &cfg.node_id,
+            Arc::clone(&grants),
+            &cfg.data_dir,
+            policy.update_preview,
+            Some(Arc::clone(&events)),
+        ));
+        updates.set_key_file(agora_adapters::package::agora_home().join("release-key"));
         let mut ctx = ControlContext::new(
             Arc::clone(&supervisor),
             projects,
@@ -556,6 +564,8 @@ impl Node {
             .with_policy_file(cfg.data_dir.join(POLICY_FILE)),
         ))
         .with_stopping(Arc::clone(&stop))
+        // ADR-0019 Amendment A (t-601): updates from the hub, at a person's signature, from the channel the policy follows.
+        .with_updates(Arc::clone(&updates))
         // t-606: an ACP agent nobody signed in waits for the owner's sign-in from the window.
         .with_sign_ins(Arc::new(crate::sign_ins::SignIns::new(Some(Arc::clone(
             &events,
@@ -1285,6 +1295,7 @@ impl Node {
             grants,
             spawner,
             shared,
+            updates,
             chat: Arc::clone(&chat),
             devices,
             devices_watch: Some(devices_watch),

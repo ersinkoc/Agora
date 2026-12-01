@@ -763,6 +763,35 @@ mod announce_tests {
         assert!(!odd.iter().any(|x| x.starts_with(a("/w"))), "{odd:?}");
     }
 
+    /// ADR-0019 Amendment A: `update.channel` is stable unless it says exactly `preview`, `update.auto` off unless it says `stable` or
+    /// `preview`; a typo never widens and is a line not understood.
+    #[test]
+    fn the_update_lines_never_widen_on_a_typo() {
+        use crate::daemon::UpdateAuto as A;
+        let dir = std::env::temp_dir().join(format!("policy-update-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("policy");
+        let read = |text: &str| {
+            std::fs::write(&file, text).unwrap();
+            read_policy(&file)
+        };
+        let none = read_policy(&dir.join("absent"));
+        assert_eq!((none.update_preview, none.update_auto), (false, A::Off));
+        let p = read("update.channel = preview\nupdate.auto = \"stable\"\n");
+        assert_eq!(
+            (p.update_preview, p.update_auto, p.problems.len()),
+            (true, A::Stable, 0)
+        );
+        assert_eq!(read("update.auto = preview\n").update_auto, A::Preview);
+        let typo = read("update.channel = beta\nupdate.auto = yes\n");
+        assert_eq!(
+            (typo.update_preview, typo.update_auto, typo.problems.len()),
+            (false, A::Off, 2)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_policy_file_that_is_not_understood_forbids_skipping_permissions() {
         use crate::launch_options::SkipPermissions as S;

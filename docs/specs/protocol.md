@@ -1813,6 +1813,13 @@ and which the release key it pins signed. `NodeUpdate` (165), client → hub →
 ahead, a 16-byte hex `nonce`, `signer_device_id`, `signature`: ECDSA P-256 over SHA-256, 64 bytes `r || s`) over
 `agora-node-update-v1`: `F(node_id) F(version) F(channel) F(target) F(manifest_sha256) F(binary_sha256) F(expires_at_ms) F(nonce)`
 (`agora_protocol::node_update::signed_message`, vectors in `schema/fixtures/signing/node-update-v1.json`); it answers `empty`.
+The node checks it where it runs, whether it came from the hub or the local control socket (`updates::Updates::start`): the
+signature (a device it trusts and has not limited to projects, the nonce spent once), a supervisor that restarts into an update
+(`AGORA_SUPERVISOR=update-v1`, else `update.supervisor_too_old`), a version newer than its own (`update.not_newer`), the channel its
+policy follows (`update.channel = stable | preview`, default stable, a typo stable: else `update.channel`), its own target
+(`update.manifest`, `field` `target`), a release that never failed here (`<data>/update-failed`: `update.failed_before`), one at a
+time (`update.busy`); only then does it fetch into a fresh private folder under `<data>/update-staging` (an earlier update's leftovers
+removed). `update.auto = off | stable | preview` (default and typo off) is read but not used yet.
 `NodeUpdateProgress` (Event 114: `node_id`, `version`, `stage` one of `downloading`, `verifying`, `restarting`, `done`, `refused`,
 `put_back`, `code`, `at_ms`) says how it goes; a member's scope never gets it. Errors: the eleven `update.*` codes (error-codes.md).
 What a node checks and when it applies one: ADR-0019 Amendment A.

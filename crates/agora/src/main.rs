@@ -1133,6 +1133,8 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
         node.spawner.set_link(out_for_helpers.clone());
         // ADR-0122: the shared items are asked for and fetched on the same connection.
         l.shared = Some(Arc::clone(&node.shared));
+        // ADR-0019 Amendment A: an update's release comes over the same connection.
+        node.updates.set_link(out_for_helpers.clone());
         node.shared.set_link(out_for_helpers);
         l.devices = Some(Arc::clone(&node.devices));
         l.state_dir = Some(cfg.data_dir.clone());

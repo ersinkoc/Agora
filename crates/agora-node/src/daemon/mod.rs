@@ -30,7 +30,9 @@ mod policy;
 mod workers;
 
 use policy::*;
-pub use policy::{policy_sandbox_entries, read_policy, Policy, ResumePolicy, POLICY_FILE};
+pub use policy::{
+    policy_sandbox_entries, read_policy, Policy, ResumePolicy, UpdateAuto, POLICY_FILE,
+};
 use workers::*;
 pub use workers::{load_manifests, DRAIN_WAIT, LOCK_RETRY_UNTIL, LOCK_WAIT, LOOP_WAIT};
 
@@ -674,6 +676,8 @@ pub struct Node {
     pub spawner: Arc<crate::spawn::Spawner>,
     /// ADR-0122: the owner's shared skills and MCP servers this node verified and gives its agents.
     pub shared: Arc<crate::shared_items::SharedItems>,
+    /// ADR-0019 Amendment A (t-601): updates from the hub (its link is set when the hub connection is made).
+    pub updates: Arc<crate::updates::Updates>,
     /// The conversations of the agents without a terminal (ADR-0038, ADR-0090).
     pub chat: Arc<crate::chat::ChatBoard>,
     /// The devices this machine trusts and the endorsements and revocations the hub carries (ADR-0061).

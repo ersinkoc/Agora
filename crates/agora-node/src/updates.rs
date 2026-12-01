@@ -8,6 +8,8 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agora_protocol::frame::kinds::{RELEASE_CREDIT, RELEASE_DATA, RELEASE_END};
@@ -217,14 +219,261 @@ fn receive(stream: &mut dyn ReleaseStream, file: &Path, size: u64) -> Result<(),
         .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "update.staging"))
 }
 
+// ---- an update on this node ------------------------------------------------------------------------------------------------
+
+/// The capability a node offers once it applies updates from its hub (offered when the apply step is built).
+pub const CAPABILITY: &str = "node.update.v1";
+/// Set by a supervisor that restarts its node into an update and puts the previous program back when the new one fails
+/// (`AGORA_SUPERVISOR=update-v1`); without it an update is `update.supervisor_too_old` until the service is restarted once.
+pub const SUPERVISOR_ENV: &str = "AGORA_SUPERVISOR";
+pub const SUPERVISOR_UPDATE: &str = "update-v1";
+/// `<data>/update-failed`: the releases that failed here (`version sha256` per line), never applied again.
+pub const FAILED_FILE: &str = "update-failed";
+/// `<data>/update-staging`: each update's own private folder, under it; what an earlier update left (a crash) is removed first.
+pub const STAGING_DIR: &str = "update-staging";
+
+/// The step that puts a fetched and checked release in place and restarts into it (the supervisor's part, ADR-0019 Amendment A
+/// decisions 5 and 6). `Ok` only when it handed over (the process is about to end).
+pub trait Apply: Send + Sync {
+    fn apply(&self, staged: &Path, target: &release::Target, version: &str) -> Result<(), Error>;
+}
+
+/// Whether `version` with binary `sha256` failed here before (`<data>/update-failed`).
+pub fn failed_before(data_dir: &Path, version: &str, sha256: &str) -> bool {
+    std::fs::read_to_string(data_dir.join(FAILED_FILE))
+        .unwrap_or_default()
+        .lines()
+        .any(|l| l.split_whitespace().eq([version, sha256]))
+}
+
+/// Records that `version` with binary `sha256` failed here: it is never applied again, by a decision or by policy.
+pub fn record_failed(data_dir: &Path, version: &str, sha256: &str) -> std::io::Result<()> {
+    if failed_before(data_dir, version, sha256) {
+        return Ok(());
+    }
+    let path = data_dir.join(FAILED_FILE);
+    let mut text = std::fs::read_to_string(&path).unwrap_or_default();
+    text.push_str(&format!("{version} {sha256}\n"));
+    agora_platform::write_private(&path, text.as_bytes())
+}
+
+/// A node's updates from its hub: the checks a `NodeUpdate` passes before anything is fetched, the fetch on a thread of its own, its
+/// progress as `NodeUpdateProgress` events, one at a time.
+pub struct Updates {
+    node_id: String,
+    grants: Arc<crate::grants::Grants>,
+    data_dir: PathBuf,
+    key_file: Mutex<PathBuf>,
+    preview: bool,
+    supervisor: bool,
+    current: String,
+    target: Option<String>,
+    source: Mutex<Option<Arc<dyn ReleaseSource + Send + Sync>>>,
+    apply: Mutex<Option<Arc<dyn Apply>>>,
+    events: Option<Arc<crate::daemon::EventSink>>,
+    busy: Arc<AtomicBool>,
+}
+
+/// Lets the slot go however the update's thread ends.
+struct Free(Arc<AtomicBool>);
+
+impl Drop for Free {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+impl Updates {
+    /// This node's updates: its id and grants (the signature check), its data folder, the channel its policy follows. The release key
+    /// is `<data>/../release-key` until told otherwise ([`Self::set_key_file`]); the supervisor's support is read from the environment.
+    pub fn new(
+        node_id: &str,
+        grants: Arc<crate::grants::Grants>,
+        data_dir: &Path,
+        preview: bool,
+        events: Option<Arc<crate::daemon::EventSink>>,
+    ) -> Self {
+        Self {
+            node_id: node_id.to_string(),
+            grants,
+            data_dir: data_dir.to_path_buf(),
+            key_file: Mutex::new(data_dir.parent().unwrap_or(data_dir).join("release-key")),
+            preview,
+            supervisor: std::env::var(SUPERVISOR_ENV).is_ok_and(|v| v == SUPERVISOR_UPDATE),
+            current: env!("CARGO_PKG_VERSION").to_string(),
+            target: agora_protocol::release::this_target().map(|(t, _)| t.to_string()),
+            source: Mutex::new(None),
+            apply: Mutex::new(None),
+            events,
+            busy: Arc::default(),
+        }
+    }
+
+    /// The hub link the releases come from, set when it is up.
+    pub fn set_link(&self, link: Arc<crate::uplink_client::MeshOut>) {
+        self.set_source(Arc::new(link));
+    }
+
+    /// Where the releases come from (the hub link; a fake hub in tests).
+    pub fn set_source(&self, source: Arc<dyn ReleaseSource + Send + Sync>) {
+        *self.source.lock().unwrap_or_else(|e| e.into_inner()) = Some(source);
+    }
+
+    /// The release key this node pins (`<AGORA_HOME>/release-key`, else the one the program carries).
+    pub fn set_key_file(&self, path: PathBuf) {
+        *self.key_file.lock().unwrap_or_else(|e| e.into_inner()) = path;
+    }
+
+    /// The step that puts a checked release in place (the supervisor's part).
+    pub fn set_apply(&self, apply: Arc<dyn Apply>) {
+        *self.apply.lock().unwrap_or_else(|e| e.into_inner()) = Some(apply);
+    }
+
+    #[cfg(test)]
+    fn with_versions(mut self, current: &str, target: &str, supervisor: bool) -> Self {
+        self.current = current.into();
+        self.target = Some(target.to_string());
+        self.supervisor = supervisor;
+        self
+    }
+
+    /// `NodeUpdate`, from the hub or the local socket alike: a person's signed decision ([`crate::grants::Grants::node_update_action`],
+    /// the nonce spent), a supervisor that can restart into it, a version newer than this node's, of this node's channel and target,
+    /// that never failed here; one at a time. Then fetched and checked on a thread of its own ([`fetch_release`]) and applied; how it
+    /// goes is said in `NodeUpdateProgress` events. `Ok` once it started.
+    pub fn start(&self, u: &v1::NodeUpdate, now: u64) -> Result<(), Error> {
+        self.grants.node_update_action(u, now)?;
+        let apply = self.apply.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let (Some(apply), true) = (apply, self.supervisor) else {
+            return Err(Error::new(ErrorCode::UpdateSupervisorTooOld));
+        };
+        if !agora_protocol::release::newer(&u.version, &self.current) {
+            return Err(Error::new(ErrorCode::UpdateNotNewer)
+                .with("version", u.version.as_str())
+                .with("current", self.current.as_str()));
+        }
+        let channel = if self.preview { "preview" } else { "stable" };
+        if u.channel != channel {
+            return Err(Error::new(ErrorCode::UpdateChannel).with("channel", u.channel.as_str()));
+        }
+        if self.target.as_deref() != Some(u.target.as_str()) {
+            return Err(Error::new(ErrorCode::UpdateManifest).with("field", "target"));
+        }
+        if failed_before(&self.data_dir, &u.version, &u.binary_sha256) {
+            return Err(
+                Error::new(ErrorCode::UpdateFailedBefore).with("version", u.version.as_str())
+            );
+        }
+        let source = self
+            .source
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .ok_or_else(|| Error::new(ErrorCode::NodeOffline))?;
+        if self.busy.swap(true, Ordering::AcqRel) {
+            return Err(Error::new(ErrorCode::UpdateBusy));
+        }
+        let free = Free(Arc::clone(&self.busy));
+        let wanted = Wanted::from(u);
+        let key_file = self
+            .key_file
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let (data_dir, events, node_id) = (
+            self.data_dir.clone(),
+            self.events.clone(),
+            self.node_id.clone(),
+        );
+        let spawned = std::thread::Builder::new()
+            .name("agora-node-update".into())
+            .spawn(move || {
+                let _free = free;
+                let say = |stage: &str, code: &str| {
+                    progress(events.as_deref(), &node_id, &wanted.version, stage, code)
+                };
+                say("downloading", "");
+                match fetch_and_apply(
+                    source.as_ref(),
+                    apply.as_ref(),
+                    &key_file,
+                    &wanted,
+                    &data_dir,
+                    &say,
+                ) {
+                    Ok(()) => {}
+                    Err(e) => say("refused", e.code.as_str()),
+                }
+            });
+        spawned
+            .map(|_| ())
+            .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "update.thread"))
+    }
+}
+
+/// Says how an update goes (`NodeUpdateProgress`, Event 114).
+fn progress(
+    events: Option<&crate::daemon::EventSink>,
+    node_id: &str,
+    version: &str,
+    stage: &str,
+    code: &str,
+) {
+    if let Some(ev) = events {
+        ev.record_bodies(vec![v1::event::Body::NodeUpdateProgress(
+            v1::NodeUpdateProgress {
+                node_id: node_id.to_string(),
+                version: version.to_string(),
+                stage: stage.to_string(),
+                code: code.to_string(),
+                at_ms: crate::grants::now_ms(),
+            },
+        )]);
+    }
+}
+
+/// A fresh private folder for one update, under `<data>/update-staging` (whatever an earlier update left there is removed first:
+/// one update runs at a time).
+fn fresh_staging(data_dir: &Path) -> Result<PathBuf, Error> {
+    let fail = || Error::new(ErrorCode::Internal).with("incident_id", "update.staging");
+    let base = data_dir.join(STAGING_DIR);
+    let _ = std::fs::remove_dir_all(&base);
+    agora_platform::ensure_private_dir(&base).map_err(|_| fail())?;
+    let mut rand = [0u8; 16];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut rand)
+        .map_err(|_| fail())?;
+    let dir = base.join(rand.iter().map(|b| format!("{b:02x}")).collect::<String>());
+    agora_platform::ensure_private_dir(&dir).map_err(|_| fail())?;
+    Ok(dir)
+}
+
+fn fetch_and_apply(
+    source: &(dyn ReleaseSource + Send + Sync),
+    apply: &dyn Apply,
+    key_file: &Path,
+    wanted: &Wanted,
+    data_dir: &Path,
+    say: &dyn Fn(&str, &str),
+) -> Result<(), Error> {
+    let key = release::pinned_key(key_file)?;
+    let staging = fresh_staging(data_dir)?;
+    let result = fetch_release(source, &key, wanted, &staging).and_then(|(file, target)| {
+        say("restarting", "");
+        apply.apply(&file, &target, &wanted.version)
+    });
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(&staging);
+    }
+    result
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
     use crate::release::tests::{manifest, sha_hex, Key};
-    use std::cell::RefCell;
     use std::collections::VecDeque;
-    use std::rc::Rc;
+    use std::sync::{Arc, Mutex};
 
     const VERSION: &str = "0.3.50";
     const TARGET: &str = "x86_64-unknown-linux-gnu";
@@ -247,7 +496,7 @@ mod tests {
         program: Vec<u8>,
         flip: Option<usize>,
         greedy: bool,
-        seen: Rc<RefCell<Seen>>,
+        seen: Arc<Mutex<Seen>>,
     }
 
     impl Hub {
@@ -259,7 +508,7 @@ mod tests {
                 program: program.to_vec(),
                 flip: None,
                 greedy: false,
-                seen: Rc::default(),
+                seen: Arc::default(),
             }
         }
     }
@@ -268,7 +517,7 @@ mod tests {
         data: VecDeque<u8>,
         credit: u64,
         greedy: bool,
-        seen: Rc<RefCell<Seen>>,
+        seen: Arc<Mutex<Seen>>,
         ended: bool,
     }
 
@@ -296,7 +545,7 @@ mod tests {
             if kind == RELEASE_CREDIT {
                 let c = v1::PreviewCredit::decode(payload.as_slice()).unwrap();
                 self.credit += u64::from(c.bytes);
-                let mut s = self.seen.borrow_mut();
+                let mut s = self.seen.lock().unwrap();
                 s.credits.push(c.bytes);
                 s.most_outstanding = s.most_outstanding.max(self.credit);
             }
@@ -324,7 +573,7 @@ mod tests {
             target: &str,
         ) -> Result<(v1::ReleaseFetchResult, Box<dyn ReleaseStream>), Error> {
             assert_eq!((version, target), (VERSION, TARGET));
-            self.seen.borrow_mut().fetched = true;
+            self.seen.lock().unwrap().fetched = true;
             let mut data = self.program.clone();
             if let Some(i) = self.flip {
                 data[i] ^= 1;
@@ -343,7 +592,7 @@ mod tests {
                     data: data.into(),
                     credit: 0,
                     greedy: self.greedy,
-                    seen: Rc::clone(&self.seen),
+                    seen: Arc::clone(&self.seen),
                     ended: false,
                 }),
             ))
@@ -379,7 +628,7 @@ mod tests {
         let (file, t) = fetch_release(&hub, &key.public(), &wanted(&hub), &dir).unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), program());
         assert_eq!((t.target.as_str(), t.size), (TARGET, 700_000));
-        let seen = hub.seen.borrow();
+        let seen = hub.seen.lock().unwrap();
         assert!(
             seen.credits.len() > 2,
             "credit is granted as the file is written: {:?}",
@@ -400,7 +649,7 @@ mod tests {
         let dir = staging("other-key");
         let e = fetch_release(&hub, &pinned.public(), &wanted(&hub), &dir).unwrap_err();
         assert_eq!(e.code, ErrorCode::UpdateSignature);
-        assert!(!hub.seen.borrow().fetched);
+        assert!(!hub.seen.lock().unwrap().fetched);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -436,7 +685,7 @@ mod tests {
             let e = fetch_release(&hub, &key.public(), &w, &dir).unwrap_err();
             assert_eq!(e.code, ErrorCode::UpdateSignature, "case {f}");
         }
-        assert!(!hub.seen.borrow().fetched);
+        assert!(!hub.seen.lock().unwrap().fetched);
         // A version the hub does not keep; a target the manifest does not name.
         let mut w = wanted(&hub);
         w.version = "0.3.51".into();
@@ -468,5 +717,261 @@ mod tests {
         assert_eq!(e.code, ErrorCode::UpdateSignature);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---- Updates ----
+
+    use agora_protocol::v1::NodeUpdate;
+    use ring::signature::{self as sig, KeyPair};
+
+    fn device() -> sig::EcdsaKeyPair {
+        let rng = ring::rand::SystemRandom::new();
+        let pk =
+            sig::EcdsaKeyPair::generate_pkcs8(&sig::ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
+        sig::EcdsaKeyPair::from_pkcs8(&sig::ECDSA_P256_SHA256_FIXED_SIGNING, pk.as_ref(), &rng)
+            .unwrap()
+    }
+
+    fn grants(device: &sig::EcdsaKeyPair) -> Arc<crate::grants::Grants> {
+        let mut v = crate::approvals::P256Verifier::new();
+        assert!(v.trust("browser", device.public_key().as_ref()));
+        Arc::new(crate::grants::Grants::new(
+            "node-a",
+            Arc::new(crate::approvals::NodeApprovals::new("node-a", Box::new(v))),
+            crate::grants::SignedCommands::default(),
+        ))
+    }
+
+    /// The person's signed decision for `w`, with its own nonce.
+    fn decision(device: &sig::EcdsaKeyPair, w: &Wanted, n: u8) -> NodeUpdate {
+        let expires = crate::grants::now_ms() + 60_000;
+        let nonce = format!("{:032x}", u128::from(n) + 1);
+        let message = agora_protocol::node_update::signed_message(
+            "node-a",
+            &w.version,
+            &w.channel,
+            &w.target,
+            &w.manifest_sha256,
+            &w.binary_sha256,
+            expires,
+            &nonce,
+        );
+        NodeUpdate {
+            version: w.version.clone(),
+            channel: w.channel.clone(),
+            target: w.target.clone(),
+            manifest_sha256: w.manifest_sha256.clone(),
+            binary_sha256: w.binary_sha256.clone(),
+            expires_at_ms: expires,
+            nonce,
+            signer_device_id: "browser".into(),
+            signature: device
+                .sign(&ring::rand::SystemRandom::new(), &message)
+                .unwrap()
+                .as_ref()
+                .to_vec(),
+        }
+    }
+
+    /// The apply step, as a test sees it: what it was handed, and (when `hold`) waiting until the test lets it go.
+    struct Applied {
+        got: Mutex<Vec<(Vec<u8>, String)>>,
+        hold: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+        done: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    }
+
+    impl Apply for Applied {
+        fn apply(&self, staged: &Path, _t: &release::Target, version: &str) -> Result<(), Error> {
+            if let Some(rx) = self.hold.lock().unwrap().take() {
+                let _ = rx.recv_timeout(Duration::from_secs(10));
+            }
+            self.got
+                .lock()
+                .unwrap()
+                .push((std::fs::read(staged).unwrap(), version.to_string()));
+            if let Some(tx) = self.done.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            Ok(())
+        }
+    }
+
+    /// A node of 0.3.49 on TARGET following stable, with the fake hub, the release key pinned in its home and `apply`.
+    fn node(
+        name: &str,
+        hub: Hub,
+        key: &Key,
+        device: &sig::EcdsaKeyPair,
+        apply: Arc<Applied>,
+    ) -> (Updates, PathBuf) {
+        let home = staging(name);
+        let data = home.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(home.join("release-key"), key.public_text()).unwrap();
+        let u = Updates::new("node-a", grants(device), &data, false, None)
+            .with_versions("0.3.49", TARGET, true);
+        u.set_key_file(home.join("release-key"));
+        u.set_source(Arc::new(hub));
+        u.set_apply(apply);
+        (u, home)
+    }
+
+    fn applied() -> (Arc<Applied>, std::sync::mpsc::Receiver<()>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        (
+            Arc::new(Applied {
+                got: Mutex::default(),
+                hold: Mutex::default(),
+                done: Mutex::new(Some(tx)),
+            }),
+            rx,
+        )
+    }
+
+    #[test]
+    fn a_signed_update_is_fetched_checked_and_handed_to_apply_in_a_fresh_private_folder() {
+        let (key, person) = (Key::new(), device());
+        let hub = Hub::new(&key, &program());
+        let w = wanted(&hub);
+        let (apply, done) = applied();
+        let (u, home) = node("start", hub, &key, &person, Arc::clone(&apply));
+        // What an earlier update left (a crash) does not stand in the way.
+        std::fs::create_dir_all(home.join("data").join(STAGING_DIR).join("old")).unwrap();
+        std::fs::write(
+            home.join("data")
+                .join(STAGING_DIR)
+                .join("old")
+                .join(format!("agora-{TARGET}")),
+            b"x",
+        )
+        .unwrap();
+        u.start(&decision(&person, &w, 1), crate::grants::now_ms())
+            .unwrap();
+        done.recv_timeout(Duration::from_secs(20)).unwrap();
+        let got = apply.got.lock().unwrap();
+        assert_eq!(
+            (got[0].0.as_slice(), got[0].1.as_str()),
+            (program().as_slice(), VERSION)
+        );
+        assert!(!home.join("data").join(STAGING_DIR).join("old").exists());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn an_update_is_refused_before_anything_is_fetched_unless_every_rule_holds() {
+        let (key, person) = (Key::new(), device());
+        let hub = Hub::new(&key, &program());
+        let w = wanted(&hub);
+        let seen = Arc::clone(&hub.seen);
+        let (apply, _done) = applied();
+        let (u, home) = node("refused", hub, &key, &person, apply);
+        let now = crate::grants::now_ms();
+        let code = |u: &Updates, d: NodeUpdate| u.start(&d, now).unwrap_err().code;
+        // Unsigned (another device), then each rule after a valid signature.
+        assert_eq!(
+            code(&u, decision(&device(), &w, 1)),
+            ErrorCode::UpdateSignature
+        );
+        let old = Updates::new("node-a", grants(&person), &home.join("data"), false, None)
+            .with_versions("0.3.50", TARGET, true);
+        old.set_apply(Arc::new(Applied {
+            got: Mutex::default(),
+            hold: Mutex::default(),
+            done: Mutex::default(),
+        }));
+        assert_eq!(
+            code(&old, decision(&person, &w, 2)),
+            ErrorCode::UpdateNotNewer
+        );
+        let preview = Updates::new("node-a", grants(&person), &home.join("data"), true, None)
+            .with_versions("0.3.49", TARGET, true);
+        preview.set_apply(Arc::new(Applied {
+            got: Mutex::default(),
+            hold: Mutex::default(),
+            done: Mutex::default(),
+        }));
+        assert_eq!(
+            code(&preview, decision(&person, &w, 3)),
+            ErrorCode::UpdateChannel
+        );
+        let mac = Updates::new("node-a", grants(&person), &home.join("data"), false, None)
+            .with_versions("0.3.49", "aarch64-apple-darwin", true);
+        mac.set_apply(Arc::new(Applied {
+            got: Mutex::default(),
+            hold: Mutex::default(),
+            done: Mutex::default(),
+        }));
+        assert_eq!(
+            code(&mac, decision(&person, &w, 4)),
+            ErrorCode::UpdateManifest
+        );
+        let unsupervised = Updates::new("node-a", grants(&person), &home.join("data"), false, None)
+            .with_versions("0.3.49", TARGET, false);
+        assert_eq!(
+            code(&unsupervised, decision(&person, &w, 5)),
+            ErrorCode::UpdateSupervisorTooOld
+        );
+        record_failed(&home.join("data"), &w.version, &w.binary_sha256).unwrap();
+        assert_eq!(
+            code(&u, decision(&person, &w, 6)),
+            ErrorCode::UpdateFailedBefore
+        );
+        assert!(!seen.lock().unwrap().fetched);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn one_update_at_a_time() {
+        let (key, person) = (Key::new(), device());
+        let hub = Hub::new(&key, &program());
+        let w = wanted(&hub);
+        let (hold_tx, hold_rx) = std::sync::mpsc::channel();
+        let (done_tx, done) = std::sync::mpsc::channel();
+        let apply = Arc::new(Applied {
+            got: Mutex::default(),
+            hold: Mutex::new(Some(hold_rx)),
+            done: Mutex::new(Some(done_tx)),
+        });
+        let (u, home) = node("busy", hub, &key, &person, apply);
+        u.start(&decision(&person, &w, 1), crate::grants::now_ms())
+            .unwrap();
+        assert_eq!(
+            u.start(&decision(&person, &w, 2), crate::grants::now_ms())
+                .unwrap_err()
+                .code,
+            ErrorCode::UpdateBusy
+        );
+        hold_tx.send(()).unwrap();
+        done.recv_timeout(Duration::from_secs(20)).unwrap();
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_release_that_does_not_check_out_is_never_applied_and_lets_the_next_one_go() {
+        let (key, person) = (Key::new(), device());
+        let mut hub = Hub::new(&key, &program());
+        hub.flip = Some(42);
+        let w = wanted(&hub);
+        let (apply, done) = applied();
+        let (u, home) = node("bad", hub, &key, &person, Arc::clone(&apply));
+        u.start(&decision(&person, &w, 1), crate::grants::now_ms())
+            .unwrap();
+        assert!(
+            done.recv_timeout(Duration::from_millis(1500)).is_err(),
+            "never applied"
+        );
+        assert!(apply.got.lock().unwrap().is_empty());
+        // Its slot is free again, and nothing of it is left in staging.
+        let up = std::time::Instant::now() + Duration::from_secs(10);
+        while u.busy.load(Ordering::Acquire) && std::time::Instant::now() < up {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!u.busy.load(Ordering::Acquire));
+        let left: Vec<_> = std::fs::read_dir(home.join("data").join(STAGING_DIR))
+            .unwrap()
+            .flatten()
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

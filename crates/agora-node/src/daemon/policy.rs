@@ -56,6 +56,12 @@ pub struct Policy {
     /// ADR-0118: whether a terminal agent with hooks may report its own state (`agents.self_report = on | off`, default on). A value
     /// other than `on` or `off` switches it off, and so does an unreadable policy file.
     pub self_report: bool,
+    /// ADR-0019 Amendment A decision 7: this node follows the preview channel (`update.channel = preview`); anything else, a typo
+    /// included, is the stable channel (a typo never widens).
+    pub update_preview: bool,
+    /// ADR-0019 Amendment A decision 4: whether this node updates itself from its hub without a person's decision
+    /// (`update.auto = off | stable | preview`, default off; a typo or an unreadable file is off).
+    pub update_auto: UpdateAuto,
     /// ADR-0089 decision 2: how much of each structured agent's chat history the node keeps on its disk (`chat.history_max_bytes`,
     /// at most the default 32 MiB, 0 for none) and for how long after it was last written (`chat.history_days`, at most the default 30).
     pub history: crate::transcript::Limits,
@@ -131,6 +137,8 @@ impl Default for Policy {
             registry: crate::manifests::RegistryPolicy::default(),
             install_off: false,
             self_report: true,
+            update_preview: false,
+            update_auto: UpdateAuto::Off,
             history: crate::transcript::Limits::default(),
             workspaces: crate::workspaces::Settings::default(),
             preview_ports: crate::preview::PortPolicy::default(),
@@ -197,6 +205,16 @@ pub(super) fn unquote(v: &str) -> &str {
         .trim()
 }
 
+/// `update.auto` (ADR-0019 Amendment A decision 4): which releases a node applies from its hub on its own.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum UpdateAuto {
+    /// Only at a person's signed decision.
+    #[default]
+    Off,
+    Stable,
+    Preview,
+}
+
 pub fn read_policy(path: &std::path::Path) -> Policy {
     let mut p = Policy::default();
     let text = match std::fs::read_to_string(path) {
@@ -234,6 +252,23 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
                 "mesh.remote" => p.mesh_remote = v.trim() == "true",
                 "mesh.remote_helpers" => p.remote_helpers = v.trim() == "true",
                 "mesh.fleet" => p.mesh_fleet = v.trim() == "true",
+                "update.channel" => match unquote(v) {
+                    "preview" => p.update_preview = true,
+                    "stable" => p.update_preview = false,
+                    _ => {
+                        p.update_preview = false;
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                },
+                "update.auto" => match unquote(v) {
+                    "off" => p.update_auto = UpdateAuto::Off,
+                    "stable" => p.update_auto = UpdateAuto::Stable,
+                    "preview" => p.update_auto = UpdateAuto::Preview,
+                    _ => {
+                        p.update_auto = UpdateAuto::Off;
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                },
                 "mesh.take_next" => p.take_next = v.trim() == "true",
                 // ADR-0118: anything but `on` or `off` keeps it off (a typo never widens) and is a line not understood.
                 "agents.self_report" => match unquote(v) {

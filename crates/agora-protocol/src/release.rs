@@ -31,6 +31,24 @@ pub fn channel_of(version: &str) -> &'static str {
     }
 }
 
+/// The release target this program was built for and its binary's extension (`agora-<target><ext>`), `None` for a platform that
+/// ships no binary.
+pub fn this_target() -> Option<(&'static str, &'static str)> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("linux", "x86_64") => Some(("x86_64-unknown-linux-gnu", "")),
+        ("linux", "aarch64") => Some(("aarch64-unknown-linux-gnu", "")),
+        ("macos", "x86_64") => Some(("x86_64-apple-darwin", "")),
+        ("macos", "aarch64") => Some(("aarch64-apple-darwin", "")),
+        ("windows", "x86_64") => Some(("x86_64-pc-windows-msvc", ".exe")),
+        _ => None,
+    }
+}
+
+/// Whether version `a` is newer than `b` ([`order`]).
+pub fn newer(a: &str, b: &str) -> bool {
+    order(a, b) == Ordering::Greater
+}
+
 /// Older first: by the version's numbers, a preview before the release it leads to, and by its preview number.
 pub fn order(a: &str, b: &str) -> Ordering {
     let key = |v: &str| {

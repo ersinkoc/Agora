@@ -45,6 +45,17 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                 }),
             })
         }
+        // ADR-0019 Amendment A (t-601): checked here, whoever sent it (the hub or the local socket): a person's signature over this node
+        // and this release, never the socket's own word.
+        Cmd::NodeUpdate(u) => {
+            ctx.updates
+                .as_ref()
+                .ok_or_else(|| capability_missing(crate::updates::CAPABILITY))?
+                .start(u, crate::grants::now_ms())?;
+            Ok(v1::CommandOk {
+                result: Some(Ok_::Empty(v1::Empty {})),
+            })
+        }
         Cmd::GithubActionStatuses(request) => {
             let statuses = ctx
                 .github_actions

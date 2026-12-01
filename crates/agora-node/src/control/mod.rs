@@ -124,6 +124,8 @@ pub struct ControlContext {
     /// t-606: the pending sign-ins of ACP agents. `None`: a start that needs signing in is refused as before, and `AgentSignIn` is a
     /// missing capability.
     pub(crate) sign_ins: Option<Arc<crate::sign_ins::SignIns>>,
+    /// ADR-0019 Amendment A (t-601): this node's updates from its hub. `None`: `NodeUpdate` is a missing capability.
+    pub(crate) updates: Option<Arc<crate::updates::Updates>>,
     /// The context itself, once shared ([`Self::shared`]): a sign-in runs on a thread of its own and starts the agent again with it.
     me: std::sync::OnceLock<std::sync::Weak<ControlContext>>,
 }
@@ -199,6 +201,7 @@ impl ControlContext {
             seen: Mutex::new(IdempotencyCache::default()),
             settled: Condvar::new(),
             sign_ins: None,
+            updates: None,
             me: std::sync::OnceLock::new(),
         }
     }
@@ -207,6 +210,12 @@ impl ControlContext {
     #[must_use]
     pub fn with_sign_ins(mut self, sign_ins: Arc<crate::sign_ins::SignIns>) -> Self {
         self.sign_ins = Some(sign_ins);
+        self
+    }
+
+    /// ADR-0019 Amendment A (t-601): this node takes `NodeUpdate`, from the hub and the local socket alike, at a person's signature.
+    pub fn with_updates(mut self, updates: Arc<crate::updates::Updates>) -> Self {
+        self.updates = Some(updates);
         self
     }
 

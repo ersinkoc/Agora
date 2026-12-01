@@ -221,18 +221,21 @@ pub(crate) mod tests {
             Self(Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap())
         }
         pub(crate) fn public(&self) -> PublicKey {
+            PublicKey::parse(&self.public_text()).unwrap()
+        }
+        /// The key as a pinned key file holds it (`agora-release <type> <base64>`).
+        pub(crate) fn public_text(&self) -> String {
             let raw = self.0.public_key().as_ref();
             let mut blob = Vec::new();
             for part in [sshsig::KEY_TYPE.as_bytes(), raw] {
                 blob.extend_from_slice(&(part.len() as u32).to_be_bytes());
                 blob.extend_from_slice(part);
             }
-            PublicKey::parse(&format!(
+            format!(
                 "agora-release {} {}",
                 sshsig::KEY_TYPE,
                 sshsig::base64_encode(&blob)
-            ))
-            .unwrap()
+            )
         }
         /// An SSHSIG of `message` under `namespace`, as `ssh-keygen -Y sign` makes it.
         pub(crate) fn sign(&self, namespace: &str, message: &[u8]) -> String {
