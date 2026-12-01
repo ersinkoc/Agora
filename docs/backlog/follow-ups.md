@@ -166,6 +166,10 @@ signed manifest from 0.3.50 on; `agora hub ssh install`'s remote step does not y
   "for i in") in Edge and WebView2, twice. It may be the test script's own focus race during a 400 ms long task. But a person doing
   the same could lose or misroute a key, which breaks "input outranks output". Reproduce in Chromium on Linux with perf-panes'
   flood, then fix or close.
+- **A late `ReleaseFetch` answer keeps the node's fetch slot on the hub** (t-633 O2, ADR-0019 Amendment A): when the node's ask times out
+  (30 s, `updates::ANSWER_WAIT`) after the hub opened the stream, the hub's `FetchSlot` for that node stays until its first-credit idle
+  expiry (60 s), so a retry inside that window gets `update.busy`. Needs a congested link and heals itself; a fix would end the stream
+  when no credit comes before the node's own answer wait.
 
 ## Windows (**win**)
 

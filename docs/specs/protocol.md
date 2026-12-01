@@ -1806,8 +1806,8 @@ frames but stays open holds the node's place until the link drops. The hub
 streams one binary per node at a time (`update.busy`) and 8 together (`node.resource_limit`, `resource` `release_streams`); it serves
 only a listed target of a kept release whose file is whole (`update.not_available` with `version`, `update.manifest` with `field`
 `target`). A window never has `ReleaseList` or `ReleaseFetch` forwarded to a node. The node grants 256 KiB of credit at a time (more
-as it writes half of it) into a private staging folder, ends the stream (`PROTOCOL`) on data past its credit or the entry's size, and
-uses the file only once its size and SHA-256 are those of its own copy of the entry, from a manifest whose SHA-256 the person signed
+as it writes half of it) into a private staging folder, ends the stream (`PROTOCOL`) on data past its credit or the entry's size, ends
+it as `EXPIRED` (`node.timeout`) when it is not whole within 35 minutes (the hub's 30 and a margin), and uses the file only once its size and SHA-256 are those of its own copy of the entry, from a manifest whose SHA-256 the person signed
 and which the release key it pins signed. `NodeUpdate` (165), client → hub → node, carries the release
 (`version`, `channel`, `target`, `manifest_sha256`, `binary_sha256`) and the person's decision (`expires_at_ms` at most 15 minutes
 ahead, a 16-byte hex `nonce`, `signer_device_id`, `signature`: ECDSA P-256 over SHA-256, 64 bytes `r || s`) over

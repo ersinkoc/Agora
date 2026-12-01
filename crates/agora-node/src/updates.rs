@@ -23,6 +23,9 @@ use crate::release;
 pub const WINDOW: u32 = 256 * 1024;
 /// How long the node waits for the hub's next frame of a release stream.
 pub const FRAME_WAIT: Duration = Duration::from_secs(60);
+/// How long one release stream may take on the node, every frame together: the hub's own limit (30 minutes, docs/specs/protocol.md)
+/// and a margin. A hub that keeps sending within the credit but never finishes holds the node's one update no longer than this (t-633).
+pub const STREAM_DEADLINE: Duration = Duration::from_secs(35 * 60);
 /// How long the node waits for the hub's answer to `ReleaseList` or `ReleaseFetch`.
 pub const ANSWER_WAIT: Duration = Duration::from_secs(30);
 
@@ -147,8 +150,20 @@ pub fn fetch_release(
 
 /// Writes the stream's `size` bytes to `file` (created new), granting [`WINDOW`] of credit at a time and more as half of it is
 /// written. More than `size`, or data past the credit, is refused (`update.signature`, binary) and the stream ended; an end before
-/// `size` bytes is `update.not_available`, a silent hub `node.timeout`, a lost link `node.offline`.
+/// `size` bytes is `update.not_available`, a silent hub or one not done within [`STREAM_DEADLINE`] `node.timeout` (the stream ended
+/// as expired), a lost link `node.offline`.
 fn receive(stream: &mut dyn ReleaseStream, file: &Path, size: u64) -> Result<(), Error> {
+    receive_within(stream, file, size, STREAM_DEADLINE)
+}
+
+/// [`receive`] with the whole stream's deadline `total`.
+fn receive_within(
+    stream: &mut dyn ReleaseStream,
+    file: &Path,
+    size: u64,
+    total: Duration,
+) -> Result<(), Error> {
+    let deadline = std::time::Instant::now() + total;
     let end = |stream: &mut dyn ReleaseStream, why: v1::PreviewCloseReason, got: u64| {
         let e = v1::PreviewEnd {
             reason: why as i32,
@@ -175,7 +190,12 @@ fn receive(stream: &mut dyn ReleaseStream, file: &Path, size: u64) -> Result<(),
     let mut got: u64 = 0;
     let mut owed: u64 = 0;
     loop {
-        match stream.recv(FRAME_WAIT) {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            end(stream, v1::PreviewCloseReason::Expired, got);
+            return Err(Error::new(ErrorCode::NodeTimeout));
+        }
+        match stream.recv(FRAME_WAIT.min(left)) {
             Received::Frame(RELEASE_DATA, data) => {
                 let n = data.len() as u64;
                 if n > credit || got + n > size {
@@ -703,6 +723,59 @@ mod tests {
                 .code,
             ErrorCode::UpdateManifest
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// t-633 O1: a hub that keeps sending within the credit but never finishes (here one byte a millisecond) holds the node's one
+    /// update slot no longer than the node's own deadline: the stream is ended as expired and the update refused (`node.timeout`).
+    #[test]
+    fn a_hub_that_trickles_forever_is_cut_off_at_the_nodes_deadline() {
+        struct Trickle {
+            sent: usize,
+            limit: usize,
+            ends: Vec<i32>,
+        }
+        impl ReleaseStream for Trickle {
+            fn recv(&mut self, _wait: Duration) -> Received {
+                if self.sent >= self.limit {
+                    return Received::Ended;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+                self.sent += 1;
+                Received::Frame(RELEASE_DATA, vec![7])
+            }
+            fn send(&mut self, kind: u8, payload: Vec<u8>) -> bool {
+                if kind == RELEASE_END {
+                    self.ends
+                        .push(v1::PreviewEnd::decode(payload.as_slice()).unwrap().reason);
+                }
+                true
+            }
+        }
+        let dir = staging("trickle");
+        let mut s = Trickle {
+            sent: 0,
+            limit: 3000,
+            ends: Vec::new(),
+        };
+        let e = receive_within(
+            &mut s,
+            &dir.join("agora-x"),
+            1_000_000,
+            Duration::from_millis(100),
+        )
+        .unwrap_err();
+        assert_eq!(
+            e.code,
+            ErrorCode::NodeTimeout,
+            "cut off at the deadline, not when the hub gave up"
+        );
+        assert!(
+            s.sent < s.limit,
+            "the node stopped taking frames: {}",
+            s.sent
+        );
+        assert_eq!(s.ends, [v1::PreviewCloseReason::Expired as i32]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
