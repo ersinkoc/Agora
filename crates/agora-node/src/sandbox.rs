@@ -522,10 +522,17 @@ impl SandboxPolicy {
         self.program_folder_opened(&agora_platform::program_file(program, None)?, home)
     }
 
-    /// `file`'s folder, unless opening it for reading would open more than the program's own folder may (agora-86's review): a
-    /// filesystem root; the person's home or a folder above it (the whole profile); a secret folder of the home or a folder in one
-    /// (`private_folder`'s list: `~/.ssh`, `~/.aws`...); a folder at or below the node's own paths, or one that holds them (its data,
-    /// identity, control token: `protect`, `data_dir`, `control_token`). Judged by where the paths really are.
+    /// `file`'s folder, unless opening it for reading would open more than the program's own folder may (agora-86's review, and the
+    /// security review of 6ae7c0df), judged by where the paths really are. Refused:
+    /// - a filesystem root;
+    /// - the person's home or a folder above it (the whole profile);
+    /// - a secret folder of the home, a folder in one, or a folder that holds one (`~/.config` holds `~/.config/gh`), as
+    ///   `refused_directory` judges a launch folder;
+    /// - a profile data root or a folder above it (`AppData\Roaming`, `AppData\Local`, `AppData\LocalLow`: browsers' profiles, tools'
+    ///   tokens); a program folder inside one (`AppData\Roaming\npm`) is still opened;
+    /// - the system's temp folder or a folder above it, and any folder inside another agent's private temp folder (`agent_temp`);
+    /// - a folder at or below the node's own paths, or one that holds them (its data, identity, control token: `protect`, `data_dir`,
+    ///   `control_token`).
     fn program_folder_opened(&self, file: &Path, home: Option<&Path>) -> Option<PathBuf> {
         let dir = file.parent()?;
         // Never a filesystem root.
@@ -533,10 +540,29 @@ impl SandboxPolicy {
         let real = canonical(dir);
         let home = home.map(canonical);
         let in_home_secret = home.as_ref().is_some_and(|h| {
-            SECRET_HOME_FOLDERS
-                .iter()
-                .any(|f| real.starts_with(h.join(f)))
+            SECRET_HOME_FOLDERS.iter().any(|f| {
+                let secret = f.split('/').fold(h.clone(), |p, c| p.join(c));
+                real.starts_with(&secret) || secret.starts_with(&real)
+            })
         });
+        let holds_profile_data = home.as_ref().is_some_and(|h| {
+            ["Roaming", "Local", "LocalLow"]
+                .iter()
+                .any(|f| h.join("AppData").join(f).starts_with(&real))
+        });
+        let temp = canonical(&std::env::temp_dir());
+        let in_temp = temp.starts_with(&real)
+            || real.strip_prefix(&temp).is_ok_and(|rest| {
+                rest.components().next().is_some_and(|c| {
+                    c.as_os_str()
+                        .to_string_lossy()
+                        .to_ascii_lowercase()
+                        .starts_with("agora-agent-")
+                })
+            });
+        if holds_profile_data || in_temp {
+            return None;
+        }
         let node = self
             .protect
             .iter()
@@ -1623,6 +1649,41 @@ mod tests {
             p.program_folder_opened(&person.join("tool.exe"), home),
             None
         );
+        // A folder that holds a secret folder (`~/.config` holds `~/.config/gh`), and one inside it: refused.
+        std::fs::create_dir_all(person.join(".config").join("gh")).unwrap();
+        assert_eq!(
+            p.program_folder_opened(&person.join(".config").join("tool.exe"), home),
+            None
+        );
+        assert_eq!(
+            p.program_folder_opened(&person.join(".config").join("gh").join("tool.exe"), home),
+            None
+        );
+        // A profile data root or the folder above it: refused; a program folder inside one is opened.
+        let npm = person.join("AppData").join("Roaming").join("npm");
+        std::fs::create_dir_all(&npm).unwrap();
+        assert_eq!(
+            p.program_folder_opened(
+                &person.join("AppData").join("Roaming").join("tool.exe"),
+                home
+            ),
+            None
+        );
+        assert_eq!(
+            p.program_folder_opened(&person.join("AppData").join("tool.exe"), home),
+            None
+        );
+        assert_eq!(
+            p.program_folder_opened(&npm.join("tool.exe"), home),
+            Some(npm.clone())
+        );
+        // The system's temp folder, and a folder inside another agent's private temp folder: refused.
+        let temp = std::env::temp_dir();
+        assert_eq!(p.program_folder_opened(&temp.join("tool.exe"), home), None);
+        let other = temp.join(format!("agora-agent-other-{}", std::process::id()));
+        std::fs::create_dir_all(&other).unwrap();
+        assert_eq!(p.program_folder_opened(&other.join("tool.exe"), home), None);
+        let _ = std::fs::remove_dir_all(&other);
         // Elsewhere: opened.
         assert_eq!(
             p.program_folder_opened(&tools.join("tool.exe"), home),
