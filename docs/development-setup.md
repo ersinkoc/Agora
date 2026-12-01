@@ -11,6 +11,10 @@
 CI builds and tests all three operating systems when it is started by hand (before a release; see AGENTS.md), so platform breakage is
 caught even before Windows-specific work starts.
 
+Between those runs, `scripts/local-ci.sh` runs CI's Linux jobs on one machine (web first, then docs, the Rust steps one cargo at a time,
+then every browser script `ci.yml` lists, visual regression included): daily on blackview and before a release. It stops at the first red
+step and says what the host cannot run; the by-hand CI covers macOS, Windows and WebKit.
+
 The Linux web CI job runs `scripts/e2e-browser.mjs` and `scripts/e2e-hub-restart.mjs` in Chromium
 against a temporary hub and nodes. The scenarios cover signing in, typing in a terminal, approving an
 agent request, and reconnecting after a hub outage. They use shells and the fake agent.

@@ -171,6 +171,9 @@ jobs:
       - name: A chat agent the node stopped restarting says it ended with an error in its own header (RM-13, RM-65)
         run: node scripts/e2e-failed-header.mjs
         timeout-minutes: 6
+      - name: Screens match their committed baselines in both themes (scripts/visual-regression.mjs; apps/web/visual/)
+        run: node scripts/visual-regression.mjs
+        timeout-minutes: 10
 
   schema-breaking:
     # A published message never changes (ADR-0006): compare schema/ with the latest release tag (scripts/check-schema.sh, which every

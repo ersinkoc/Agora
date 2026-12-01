@@ -1,0 +1,102 @@
+#!/usr/bin/env sh
+# The Linux jobs of .github/workflows/ci.yml, run on this machine (CI runs only by hand): `scripts/local-ci.sh`.
+#
+# Order matters. The web bundle is built first, because the `agora` binary embeds apps/web/dist when it is built (a web build while
+# cargo builds `agora` fails with "couldn't read dist/assets/..."). Then the checks that need no toolchain, then the cargo steps one at
+# a time (CARGO_BUILD_JOBS=4, --test-threads=4, so the machine stays usable), then the browser scripts one by one, read from ci.yml so
+# the two lists never drift apart. It stops at the first red step and prints one line per step; what this host cannot run (WebKit
+# without its system libraries, pwsh, cargo-deny, shellcheck, or every browser step when PW_DIR is not set) is skipped and said.
+#
+# Environment: PW_DIR names a folder with node_modules/playwright-core (browser steps); CHROME a Chromium (default: Playwright's);
+# CARGO_TARGET_DIR as usual. Logs go to .temp_files/local-ci/<step>.log (ignored by git).
+set -u
+root=$(git rev-parse --show-toplevel) || exit 2
+cd "$root" || exit 2
+logs="$root/.temp_files/local-ci"
+mkdir -p "$logs"
+export CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=4
+began=$(date +%s)
+
+# `step NAME COMMAND...`: runs COMMAND with its output in NAME's log; one line for it; stops the run when it fails.
+step() {
+  name=$1
+  shift
+  start=$(date +%s)
+  if "$@" >"$logs/$name.log" 2>&1 </dev/null; then
+    echo "ok    $name ($(($(date +%s) - start)) s)"
+  else
+    echo "RED   $name ($(($(date +%s) - start)) s): see $logs/$name.log"
+    tail -n 20 "$logs/$name.log"
+    exit 1
+  fi
+}
+skip() {
+  echo "skip  $1: $2"
+}
+
+# 1. The web job (and the schema job's wire check), first: the cargo build below embeds what it builds.
+step web-npm-ci sh -c 'cd apps/web && npm ci'
+step web-gen sh -c 'cd apps/web && npm run gen'
+step web-wire sh -c "cd apps/web && node -e \"import('./src/gen/agora.js').then(m=>{const P=m.agora.v1.Ping;const b=Array.from(P.encode(P.create({nonce:42})).finish());if(b.join()!=='8,42')process.exit(1)})\""
+step web-typecheck sh -c 'cd apps/web && npm run typecheck'
+step web-test sh -c 'cd apps/web && npm test'
+step web-build sh -c 'cd apps/web && npm run build'
+
+# 2. The docs job.
+step check-docs sh scripts/check-docs.sh
+step check-case sh scripts/check-case.sh
+if command -v shellcheck >/dev/null 2>&1; then
+  step shellcheck shellcheck -s sh install.sh
+else
+  skip shellcheck "not installed"
+fi
+if command -v pwsh >/dev/null 2>&1; then
+  # shellcheck disable=SC2016 # PowerShell's own variables, not the shell's
+  step install-ps1 pwsh -NoProfile -Command '$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD/install.ps1", [ref]$null, [ref]$e); if ($e) { $e; exit 1 }'
+else
+  skip install-ps1 "pwsh not installed (the by-hand CI parses it)"
+fi
+
+# 3. The Rust job, one cargo at a time; deny; the schema against the latest release.
+step fmt cargo fmt --all -- --check
+step clippy cargo clippy -j4 --workspace --all-targets -- -D warnings
+step test cargo test -j4 --workspace -- --test-threads=4
+step i18n-lint cargo run -q -j4 -p agora-i18n --bin i18n-lint
+if command -v cargo-deny >/dev/null 2>&1; then
+  step deny cargo deny check
+else
+  skip deny "cargo-deny not installed"
+fi
+base=$(git describe --tags --abbrev=0 --match 'v*' HEAD^ 2>/dev/null)
+if [ -n "$base" ]; then
+  step "schema-since-$base" scripts/check-schema.sh "$base"
+else
+  skip schema "no release tag before HEAD"
+fi
+
+# 4. The browser scripts of ci.yml's web job, one by one, with the binaries built as CI builds them.
+if [ -z "${PW_DIR:-}" ] || [ ! -d "${PW_DIR}/node_modules/playwright-core" ]; then
+  skip browser "PW_DIR does not name a folder with node_modules/playwright-core"
+else
+  step browser-build env AGORA_NO_EMBED_WEB=1 cargo build -j4 --locked -p agora -p agora-fake-agent
+  # A short temporary folder: the scripts' Unix sockets must fit in about 100 bytes.
+  e2e_tmp="$HOME/.cache/agt-e2e"
+  mkdir -p "$e2e_tmp"
+  trap 'rm -rf "${e2e_tmp:?}"' EXIT
+  webkit=yes
+  if ! TMPDIR="$e2e_tmp" node -e "require(process.env.PW_DIR + '/node_modules/playwright-core').webkit.launch().then((b) => b.close(), () => process.exit(3))" >"$logs/webkit-probe.log" 2>&1; then
+    webkit=no
+  fi
+  grep -oE 'node scripts/[a-z0-9-]+\.mjs( --engine [a-z]+)?' .github/workflows/ci.yml | sed 's/^node //' >"$logs/browser-list"
+  while read -r script engine_flag engine; do
+    name=$(basename "$script" .mjs)${engine:+-$engine}
+    if [ "${engine:-}" = webkit ] && [ "$webkit" = no ]; then
+      skip "$name" "WebKit cannot start here (its system libraries are missing; the by-hand CI runs it)"
+      continue
+    fi
+    # shellcheck disable=SC2086 # the engine flag and its value are two words on purpose
+    step "$name" env TMPDIR="$e2e_tmp" timeout 900 node "$script" ${engine_flag:+$engine_flag $engine}
+  done <"$logs/browser-list"
+fi
+
+echo "all green in $(($(date +%s) - began)) s at $(git rev-parse --short HEAD)"
