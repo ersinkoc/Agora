@@ -203,7 +203,8 @@ checkpoint and retention decision.
   - [x] the fake sign-in test (T91): `crates/agora/tests/helper_signin.rs`
   - [x] the terminal client's Helper: "Start Helper in a folder" in its commands (the bundled preset, the same signed folder start; the
     first message to a chat agent once it is between turns)
-  - [ ] a first message for terminal agents (**schema** or a node change: hold the prompt until the agent is idle)
+  - [ ] a first message for terminal agents: [ADR-0145](../adr/0145-a-first-message-for-a-terminal-agent-waits-for-its-ready-screen.md)
+    (Proposed: a node rule for the startup window, no schema; or a first message on the signed launch, schema)
 - [ ] **M3.2 The board's Review column and subtasks** (ADR-0095 steps 4–5, **schema**)
   - [x] shared-board Review with a person accepting a report into Done or returning the task to Backlog (ADR-0125)
   - [x] shared-board subtasks and parent progress ([ADR-0126](../adr/0126-subtasks-on-the-shared-board.md))

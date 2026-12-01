@@ -1,0 +1,65 @@
+# 0145. A first message for a terminal agent waits for its ready screen
+Status: Proposed
+Date: 2026-12-01
+
+## Context
+
+ADR-0096 sends Helper's first message only to agents with a conversation (ACP or adapter): the window and the terminal client wait until
+the new agent is in the snapshot and between turns, then send the ordinary `AgentPrompt`. A terminal agent (`claude`, `codex`,
+`wstack`) starts without it, and the person types it. The reason is the node's terminal path: `AgentPrompt` for an agent with a terminal
+types the text and Enter at once (`crates/agora-node/src/control/execute.rs`, `Cmd::AgentPrompt`), whatever the screen shows. While the
+program starts it may show a sign-in, a "trust this folder" question or an update notice, and a typed message with Enter can answer it.
+
+The node already has a careful rule for the same moment. An agent-started helper's first prompt (ADR-0057, `crates/agora-node/src/
+spawn.rs`, `prompt_step`) is typed only after two fresh looks at the live bottom of the screen show the kind's empty input box
+(`[[ready]]`) and an idle state; Enter follows only after two more looks show the box holding exactly the typed text with no dialog
+(`[[typed]]`); a blocked screen, keys typed by someone else, or text that did not arrive leave it for the person (`agent.blocked`).
+`claude-code`, `codex` and `wrongstack` have these rules today. The task board's dispatch (ADR-0095) holds a terminal agent's prompt on
+the node until it is between turns.
+
+Waiting in the client for the snapshot to say "idle" and then sending `AgentPrompt` is not enough on its own: the snapshot's state is
+the last detected one, "idle" is not "the input box is empty and nothing covers it", and the node would still type blindly.
+
+## Proposal
+
+**1. The node: a terminal agent's startup window (no schema change).** From an agent's start until its screen is first seen ready (at
+most `spawn::PROMPT_WAIT`, 120 s), an `AgentPrompt` for it is delivered by `prompt_step`'s rule instead of being typed at once:
+- ready now (two looks): typed, checked in the box, then Enter; answered as today (empty `AgentPromptResult`);
+- not ready: nothing is typed and the answer is `agent.blocked` (a code `AgentPrompt` can already return) with the parameter
+  `reason = not_ready`; the client may send it again later;
+- typed but not confirmed in the box (a dialog came up, someone else typed): no Enter is sent and the answer is `agent.blocked` with
+  `reason = typed`; the typed text stays in the box for the person (as `prompt_step` leaves it today), and the client does not send it
+  again;
+- a kind with no `[[ready]]` rule: unchanged (typed at once), and clients do not send it a first message (point 2).
+After the startup window, `AgentPrompt` for a terminal agent behaves exactly as today. The checks take a few seconds (the looks on
+the supervision ticks, `ENTER_AFTER`), well inside the hub's 30 s command deadline, so nothing is held on the node and nothing outlives the request.
+
+**2. The clients.** The window and the terminal client also queue Helper's first message for a terminal agent of a kind whose manifest
+has `[[ready]]` and `[[typed]]` rules (a new boolean on the kind list would need the schema; until then the clients keep the names of the
+kinds that have them: `claude-code`, `codex`, `wrongstack`), and send it once the agent is in the snapshot and idle. On `agent.blocked`
+with `reason = not_ready` they try again at a later snapshot, as they already do for chat agents, within their wait. A node too old for point 1 would type at once,
+so the clients send to a terminal agent only on a node whose `NodeOnline.binary` version is at least the release that ships point 1.
+
+**3. Later, if it is wanted (schema).** A first message carried on the signed `AgentLaunch` itself, which the node delivers with the same
+rule after the start: it survives the client closing before the agent is ready, and the person's device signs what the agent is first
+told (useful when the agent may act without asking). It needs a new launch field, a new signed-message version and an event for a
+message the node gave up on.
+
+## Decision
+
+Not decided. The maintainer chooses between: point 1 and 2 now (no schema; recommended), point 3 instead (schema), or neither (the
+person types the first message into a terminal agent, as today).
+
+## Consequences
+
+- Point 1 changes what the node does with an existing message during a short window: a prompt that today would be typed into a starting
+  agent is refused with `agent.blocked` until the agent is ready. A person typing into the agent's terminal is not affected (that is
+  `TerminalInput`, not `AgentPrompt`).
+- Tests (with `agora-fake-agent` frames for a sign-in screen, a trust question and the ready box): a prompt sent during the sign-in is
+  refused and nothing reaches the terminal; the same prompt after the ready screen is typed and entered once; a dialog that appears
+  after typing gets no Enter; after the startup window a prompt is typed at once as before; a kind without `[[ready]]` is unchanged.
+- Threat model: a new row (a first message that answers a startup dialog of a terminal agent), mitigated by this rule; T90 (Helper as a
+  confused deputy) is unchanged, since the message is the preset's or the person's own text either way.
+- The two refusals differ for the client (send again, or not) only by the error's `reason` parameter (errors already carry parameters;
+  the new values go into `docs/specs/error-codes.md`). A client that ignores it and sends again is refused with `not_ready` while the
+  box still holds the first text, so nothing is typed twice.

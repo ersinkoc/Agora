@@ -160,3 +160,4 @@ Date: YYYY-MM-DD
 | 0142 | Installing an agent from the window: the protocol (ADR-0087 rung 4) | Proposed |
 | 0143 | GitHub actions need a signed project decision | Accepted |
 | 0144 | Observe GitHub deliveries and confirm published commits | Proposed |
+| 0145 | A first message for a terminal agent waits for its ready screen | Proposed |
