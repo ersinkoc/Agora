@@ -2132,8 +2132,10 @@ fn run_local_on(
         _ => (2, ROUTED_DEADLINE),
     };
     for attempt in 0..attempts {
+        // A signed delivery's one attempt always goes on a fresh connection: a kept one may have gone stale, and its failure would
+        // cost the person a new signature (agora-86's review).
         let client = match kept.take() {
-            Some(c) if attempt == 0 => Ok(c),
+            Some(c) if attempt == 0 && !signed_delivery => Ok(c),
             _ => crate::control::Client::connect(socket),
         };
         if let Ok(mut c) = client {

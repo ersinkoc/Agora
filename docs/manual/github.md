@@ -63,6 +63,15 @@ hub sees the change.
 GitHub App installation authentication is documented at
 https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation.
 
+## When a sent action's outcome is unknown
+
+The machine writes down each signed action before it asks GitHub, and keeps the record. When GitHub's answer is lost (the connection
+dropped mid-request), the outcome is unknown, and the machine refuses further actions on that issue or pull request
+(`unknown_previous_attempt`) so nothing is sent twice. For an issue closed or reopened, the window's check looks at GitHub and settles
+it. For a comment or a review, look on GitHub yourself; then, on the bound machine with its node stopped (`agora down`), run
+`agora node github forget ACTION` with the action's id the window shows. Only an attempt whose outcome is unknown can be forgotten.
+Delivered records are kept 30 days, so the same draft is not sent twice meanwhile.
+
 ## Example
 
 Replace the project identity and numeric IDs with the values for your binding.
