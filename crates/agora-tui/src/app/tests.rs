@@ -103,6 +103,7 @@ mod app_tests {
                     note: None,
                     tiles: &[],
                     frame: None,
+                    projects: None,
                     colors,
                     t: &text,
                 },
@@ -662,6 +663,7 @@ mod app_tests {
                     note: None,
                     tiles: &[],
                     frame: None,
+                    projects: None,
                     colors: ColorMode::Mono,
                     t: &text,
                 },
@@ -709,6 +711,7 @@ mod app_tests {
                         note: None,
                         tiles: &[],
                         frame: None,
+                        projects: None,
                         colors,
                         t: &text,
                     },
@@ -878,6 +881,7 @@ mod app_tests {
                     note: None,
                     tiles: &[],
                     frame: None,
+                    projects: None,
                     colors: ColorMode::Full,
                     t: &text,
                 },
@@ -934,6 +938,7 @@ mod app_tests {
                     note: None,
                     tiles: &[],
                     frame: None,
+                    projects: None,
                     colors: ColorMode::Full,
                     t: &text,
                 },
@@ -1407,6 +1412,7 @@ mod app_tests {
                         note: None,
                         tiles: &[],
                         frame: None,
+                        projects: None,
                         colors: ColorMode::Mono,
                         t: &text,
                     },
@@ -1724,6 +1730,7 @@ mod app_tests {
                     note: None,
                     tiles: &[],
                     frame: None,
+                    projects: None,
                     colors: ColorMode::Full,
                     t: &text,
                 },
@@ -2698,6 +2705,7 @@ mod theme_tests {
                         note: None,
                         tiles: &[],
                         frame,
+                        projects: None,
                         colors,
                         t: &text,
                     },
@@ -2727,6 +2735,84 @@ mod theme_tests {
         assert!(!tabs_row(Some(teal), ColorMode::Mono)
             .iter()
             .any(|(c, _)| c == "\u{258c}"));
+    }
+
+    /// t-571: a project heading's name is drawn in its project's colour; the machine's heading and a heading without one keep theirs.
+    #[test]
+    fn a_project_heading_takes_its_projects_colour() {
+        let row = |id: &str, label: &str, header: bool, group: bool| Row {
+            id: id.into(),
+            label: label.into(),
+            state: String::new(),
+            needs_you: false,
+            terminal: false,
+            header,
+            group,
+            request: false,
+            request_always: false,
+            approval: String::new(),
+        };
+        let rows = vec![
+            row("mac", "\u{25cf} mac", true, false),
+            row("mac#alpha", "  alpha/", true, true),
+            row("mac/agent-1", " claude", false, false),
+            row("mac#beta", "  beta/", true, true),
+            row("mac/agent-2", " codex", false, false),
+        ];
+        let app = App::default();
+        let teal = crate::machine_colour::MachineColour::Teal;
+        let projects: std::collections::HashMap<_, _> = [("mac#alpha".to_string(), teal)].into();
+        let colour_of = |projects, colors, label: &str| {
+            let mut tui =
+                Tui::new(ratatui::backend::TestBackend::new(AREA.width, AREA.height)).unwrap();
+            let details = vec![String::new()];
+            let text = |_: &str, _: &[(&str, agora_i18n::Arg)]| String::new();
+            tui.draw(|f| {
+                app.draw(
+                    f,
+                    &Screen {
+                        rows: &rows,
+                        terminal: None,
+                        details: &details,
+                        notice: "",
+                        panels: None,
+                        no_screen: None,
+                        conversation: None,
+                        dialog: None,
+                        note: None,
+                        tiles: &[],
+                        frame: None,
+                        projects,
+                        colors,
+                        t: &text,
+                    },
+                );
+            })
+            .unwrap();
+            let buf = tui.backend().buffer().clone();
+            let tree = app.areas(AREA).tree;
+            let first = label.trim().chars().next().unwrap().to_string();
+            (tree.y..tree.y + tree.height)
+                .find_map(|y| {
+                    let line: String = (tree.x..tree.x + tree.width)
+                        .map(|x| buf[(x, y)].symbol().to_string())
+                        .collect();
+                    let at = line.find(label.trim())?;
+                    let x = tree.x + u16::try_from(line[..at].chars().count()).unwrap();
+                    assert_eq!(buf[(x, y)].symbol(), first);
+                    Some(buf[(x, y)].fg)
+                })
+                .unwrap()
+        };
+        let alpha = colour_of(Some(&projects), ColorMode::Full, "alpha/");
+        assert_eq!(alpha, teal.color(ColorMode::Full).unwrap());
+        assert_ne!(colour_of(Some(&projects), ColorMode::Full, "beta/"), alpha);
+        assert_ne!(colour_of(None, ColorMode::Full, "alpha/"), alpha);
+        // A terminal without colours draws no colour at all.
+        assert_eq!(
+            colour_of(Some(&projects), ColorMode::Mono, "alpha/"),
+            colour_of(None, ColorMode::Mono, "alpha/")
+        );
     }
 
     /// [`frame`] with tab `active` in front (1: the tab of the agent that needs the user).
@@ -2762,6 +2848,7 @@ mod theme_tests {
                     note: None,
                     tiles: &[],
                     frame: None,
+                    projects: None,
                     colors,
                     t: &text,
                 },
@@ -2948,6 +3035,7 @@ mod theme_tests {
                         note: None,
                         tiles: &[],
                         frame: None,
+                        projects: None,
                         colors,
                         t: &text,
                     },
@@ -3125,6 +3213,7 @@ mod theme_tests {
                             note: None,
                             tiles: &[],
                             frame: None,
+                            projects: None,
                             colors,
                             t: &text,
                         },
@@ -3592,6 +3681,7 @@ mod layout_tests {
                     note: None,
                     tiles: &tiles,
                     frame: None,
+                    projects: None,
                     colors: ColorMode::Mono,
                     t: &text,
                 },
@@ -3686,6 +3776,7 @@ mod layout_tests {
             note: None,
             tiles: &[],
             frame: None,
+            projects: None,
             panels: None,
             colors: ColorMode::default(),
             t,

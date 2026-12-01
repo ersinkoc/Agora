@@ -205,6 +205,12 @@ pub(super) fn draw_console(
         .snapshot
         .as_ref()
         .and_then(|s| agora_tui::machine_colour::frame_of(s, c.app.active_agent()?));
+    // t-571: the project headings' colours, when the agents work in two projects or more.
+    let projects = c
+        .snapshot
+        .as_ref()
+        .map(agora_tui::machine_colour::project_rows)
+        .unwrap_or_default();
     let (app, colors) = (&c.app, c.colors);
     let drawn = c.window.draw(|f| {
         app.draw(
@@ -221,6 +227,7 @@ pub(super) fn draw_console(
                 note: note.as_deref(),
                 tiles: &tile_screens,
                 frame,
+                projects: Some(&projects),
                 colors,
                 t: &text,
             },

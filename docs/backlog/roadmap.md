@@ -263,7 +263,8 @@ frame with grants and safe mode (#1218, #1236, #1238), and its evidence audit (#
   - [x] per machine, in the web window and the terminal client (t-326: chosen per device in the browser, the pane bar and the
     machine card; the tab in front in the terminal client)
   - [ ] a choice synced across a person's devices (a third UserSettings key: a schema decision)
-  - [ ] per project
+  - [x] per project, in the web window and the terminal client (t-571: the project's folder icon where it is named, changed from
+    its Project heading's menu; the project heading's name in the terminal client)
 - [ ] **M5.4 Plugins can act** (ADR-0114 Amendment B accepted for P1 and P2, starting with the user-gesture proof.
   P3 to P5 each need a further **decision**)
   - [ ] the gesture proof (build step 1, B3), the desktop webviews left: `scripts/e2e-plugin-gesture.mjs`, in CI under Chromium and

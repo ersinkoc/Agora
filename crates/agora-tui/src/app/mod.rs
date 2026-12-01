@@ -247,6 +247,10 @@ pub struct Screen<'a> {
     /// ADR-0113 amendment: the frame colour of the machine the active agent runs on, when the client knows two machines or more; the
     /// rule under the tabs is drawn in it.
     pub frame: Option<crate::machine_colour::MachineColour>,
+    /// ADR-0113 amendment (t-571): the colour of each project heading in the tree, by its row id
+    /// ([`crate::machine_colour::project_rows`]); the heading's name is drawn in it.
+    pub projects:
+        Option<&'a std::collections::HashMap<String, crate::machine_colour::MachineColour>>,
     pub colors: ColorMode,
     pub t: Text<'a>,
 }

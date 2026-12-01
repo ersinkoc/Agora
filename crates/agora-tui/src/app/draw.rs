@@ -89,10 +89,20 @@ impl App {
             if row.header {
                 let label = clip_to(&row.label, usize::from(a.tree.width));
                 let room = usize::from(a.tree.width).saturating_sub(text_width(&label) + 2);
-                // A machine in bold; a project under it (its folder) dim, as the web's tree.
+                // A machine in bold; a project under it (its folder) dim, as the web's tree, in its project's colour when the agents
+                // work in two projects or more (t-571; the frame colour stays the machine's).
+                let project = s
+                    .projects
+                    .and_then(|p| p.get(&row.id))
+                    .and_then(|c| c.color(s.colors))
+                    .filter(|_| row.group);
                 let mut line = vec![Span::styled(
                     label,
-                    if row.group { tree.dim } else { strong },
+                    match project {
+                        Some(c) => tree.dim.fg(c),
+                        None if row.group => tree.dim,
+                        None => strong,
+                    },
                 )];
                 // What the machine says (its memory, or when it was last seen) is cut with an ellipsis, never mid-word silently.
                 if !row.state.is_empty() && room > 1 {

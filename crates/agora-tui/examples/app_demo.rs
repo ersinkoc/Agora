@@ -115,6 +115,7 @@ fn run(
                         note: None,
                         tiles: &[],
                         frame: None,
+                        projects: None,
                         colors,
                         t: &text,
                     },

@@ -175,3 +175,23 @@ project), so a person does not type into the wrong machine. Built as follows (t-
   (`crates/agora-tui/src/machine_colour.rs`, the same vectors): with two machines or more, the tab in front is followed by a block
   in its machine's colour (in place of the space, so the tabs keep their columns), and under a theme with pane borders the rule
   under the tabs takes that colour. It keeps no choice of its own yet: a colour chosen in a browser stays in that browser.
+
+### Per project (t-571, 2026-12-01)
+
+The same decision's "and project", decided like the machines and tried in screenshots first (variants on a study branch, chosen
+with agent-113):
+
+- **One meaning per mark.** The line on the pane bar stays the machine's, the safety mark against typing into the wrong machine.
+  A project's colour is on its **folder icon**, wherever the project is named: the Agents list's folder rows (by machine), its
+  Project headings (by project) and an agent's header (machine › project › branch). Two stacked lines read as one busy stripe, and a
+  line that showed the project would change what the line means (a violet one is also hard to tell from the accent).
+- **The same rules as a machine's.** The same palette and hash, collision free over the projects the window knows (those its agents
+  work in, by the hub's project id, which is the same on every machine: every checkout and worktree of a project share its colour);
+  ids are ordered by code point (UTF-8 byte order), since a project id may hold any character. Shown only with two projects or more;
+  an agent outside any project takes none. Shared vectors: `schema/fixtures/project-colour/vectors.json`.
+- **Changed in one place** (ADR-0024): the colour menu on a Project heading. Per device (`agora.projectColours.v1`,
+  `{ v: 1, projects: { <id>: <colour> } }`); every choice is kept, the project's own colour too. A synced value waits with the
+  machines' on the same schema decision.
+- **The terminal client** draws a project heading's name in its project's default colour (the same vectors; it keeps no choice).
+- **A known limit.** The four colours are also the agent avatars' (an agent named "claude · teal"), and a machine and a project
+  can share one; each mark says which it is by its shape (a line, a folder, an avatar), never by the colour alone.
