@@ -43,7 +43,7 @@ gmktec (t-582).
 - **kill_process_tree** (process trees): a child collected by a plain `try_wait` still had its old group number signalled. Fix under
   review on review/gmktec-kill-tree (a static trace: the pid-reuse race needs root to reproduce).
 - **W1-W6** (Windows, static, for white/agent-73): see the area 7 and 8 rows and `docs/backlog/follow-ups.md`; W1 (a resize after the
-  pseudo-console was closed) is a use-after-free and was checked in the code; fixed on 2026-12-01 (`conpty.rs`: the handle behind a lock,
+  pseudo-console was closed) is a use-after-free and was checked in the code; fixed in 1f8b7059 (`conpty.rs`: the handle behind a lock,
   `None` once closed; `a_resize_after_the_console_closed_never_uses_it`).
 
 Follow-ups (in `docs/backlog/follow-ups.md`): the signed release manifest, case-insensitive lease paths, Windows reserved names in
@@ -147,7 +147,7 @@ from (most lines first).
 |---|---|---|---|
 | `crates/agora-node/src/git.rs` | 647 | #1217, #18, #316, #310 ... | read: worktree removal (`keeps_work` and ADR-0064's ignored rule before `--force`), `put_back`, the pinning (`pin`, `links_hold`, `with_links`, `read_link_file`); no findings |
 | `crates/agora-platform/src/winproc.rs` | 234 | #463, #192, #461, #590 | read statically (a review agent; no Windows here): W5 (low): the log and NUL handles made inheritable without std's spawn lock (narrow: one call's length; not fixed, why in follow-ups); pid-reuse handling sound. For white/agent-73 (follow-ups) |
-| `crates/agora-platform/src/windows.rs` | 185 | #190, #331, #318, #1078 ... | read statically: W3 (medium, with conpty.rs): a bare program name found on the child's PATH but started by `CreateProcessW` searching the caller's (fixed 2026-12-01: started by its full path, `windows::exe_path`); W6 (low, speculative): a pipe re-created without `FILE_FLAG_FIRST_PIPE_INSTANCE` after a failed connect (fixed 2026-12-01: the replacement is made before the failed instance closes). For white/agent-73 |
+| `crates/agora-platform/src/windows.rs` | 185 | #190, #331, #318, #1078 ... | read statically: W3 (medium, with conpty.rs): a bare program name found on the child's PATH but started by `CreateProcessW` searching the caller's (fixed in 8cb4631c: started by its full path, `windows::exe_path`); W6 (low, speculative): a pipe re-created without `FILE_FLAG_FIRST_PIPE_INSTANCE` after a failed connect (fixed in f062e868: the replacement is made before the failed instance closes). For white/agent-73 |
 | `crates/agora/src/hold.rs` | 181 | #1079, #1254, #1191, #982 | read: `admit_by_lock`, `end_agents` (a held agent's `signal` checks its exit first), run and cleanup; no findings |
 | `crates/agora-platform/src/macservice.rs` | 168 | #562 | read statically, no findings |
 | `crates/agora-node/src/files.rs` | 131 | #807, #1001 | read: `write_with` (confined opens, real path checked again, temp file and rename); G012 found here: a regression of G007 in the lease check, fixed in d94c4f1e |
@@ -162,7 +162,7 @@ from (most lines first).
 | File | Lines | From | Result |
 |---|---|---|---|
 | `crates/agora-tui/src/render.rs` | 564 | #411, #175, #409, #178 ... | read (a review agent, checked here): C5 (low): `render_chat_foot` can give more lines than `rows` in a short pane, cutting the typed line (follow-ups) |
-| `crates/agora-platform/src/conpty.rs` | 394 | #191, #229, #832, #306 ... | read statically: W1 (high, verified in the code): `resize` after `ClosePseudoConsole` is a use-after-free; W2 (medium): the job is assigned after the process runs (not suspended; fixed 2026-12-01, created suspended, then put in its job, then resumed); W4 (low): kill skipped once the root exited (fixed 2026-12-01: a job is always ended). For white/agent-73 (follow-ups) |
+| `crates/agora-platform/src/conpty.rs` | 394 | #191, #229, #832, #306 ... | read statically: W1 (high, verified in the code): `resize` after `ClosePseudoConsole` is a use-after-free (fixed in 1f8b7059); W2 (medium): the job is assigned after the process runs (not suspended; fixed in 3a016152, created suspended, then put in its job, then resumed); W4 (low): kill skipped once the root exited (fixed in 17ca0543: a job is always ended). For white/agent-73 (follow-ups) |
 | `crates/agora-node/src/event_buffer.rs` | 319 | #28, #420, #152, #376 ... | G013: an append that failed part way lost every later event; fix on review/gmktec-event-buffer (f7b61eb5). C2 (numbering below the hub's ack after a power loss), C3, C4: follow-ups |
 | `crates/agora-hub/src/projection.rs` | 274 | #1095, #781, #1100, #1239 ... | read (a review agent), no findings |
 | `crates/agora-vt/src/conformance.rs` | 247 | #17, #340, #525, #362 ... | read in t-464's two rounds (ledgers), no findings |
