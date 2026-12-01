@@ -33,6 +33,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `data` folder, it writes `DIR/trusted-devices` and says the device "can now answer approvals", while the node reads
   `<home>/data/trusted-devices`, so every signed action is refused (`not_approved`, `signature`). It should refuse a folder that is not
   a node's data folder (no `policy`, ledger or identity there) and say which one it meant.
+- **GitHub webhook connection latency** (ADR-0144, t-653). The loopback listener serves one connection at a time.
+  A slow client can occupy its five-second read window and delay subsequent deliveries. The GitHub poll can recover the current
+  lists. A missed push still needs provider evidence. Consider a shorter header deadline or bounded concurrency.
+- **GitHub webhook journal writes** (ADR-0144, t-653). The receiver rewrites the bounded inbox durably for each accepted and each
+  forwarded receipt. Measure the write cost on a busy repository before choosing a cheaper journal layout.
 - **GitHub unconfirmed reviews and comments** (ADR-0143): an unknown review or comment still blocks further writes to the item.
   Find a provider receipt that uniquely attributes the attempt before marking it observed. Close and reopen can use the issue state.
 - **GitHub report retry while the node is busy** (ADR-0143, t-640). A brief supervisor lock can return `board.unavailable`
