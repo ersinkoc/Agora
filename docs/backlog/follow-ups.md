@@ -65,12 +65,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (and moving existing accounts). Removal refuses while any agent of the account's kind runs or waits to be resumed, since the account a
   run started with is not recorded; recording it (the ledger) would let removal refuse only for that account. `status` is run on
   request, not cached.
-- **Plugin frames in WebKitGTK** (t-318, 2026-12-01): in the Linux desktop app (WebKitGTK 2.52.6) the plugin frame's own script is refused
-  under the hub's frame policy, so no plugin runs there. `script-src 'self'` of a sandboxed, opaque-origin frame matches nothing in this
-  engine; written with the frame's own origin next to it (`script-src 'self' <origin> blob:`, the same in `style-src`), it runs and the
-  gesture proof passes (docs/ux/plugins.md, Tests). Fix in the hub's `PLUGIN_FRAME_CSP` (`crates/agora-hub/src/web.rs`): add the
-  page's own origin, which the hub knows from the request's checked Host, beside `'self'`. Security-relevant (ADR-0114's frame policy):
-  review before push, and keep `scripts/hub-headers.mjs` and the e2e scripts in step with it.
+- **Plugin frames in Playwright WebKit** (2026-12-01): mac: rerun e2e-plugin-sandbox and e2e-plugin-gesture with `--engine webkit`
+  on the frame-origin policy (the hub's `plugin_frame_csp`, t-318) when the mac node is back. Neither Linux machine can run
+  Playwright's WebKit (missing libraries).
 - **Durable node handoff writes**: the node writes, syncs and prunes records while it holds the broker mutex. Measured 2026-11-30 on
   blackview (NVMe, load average 4, three runs of 1024 inserts of 30 KiB records): an insert (file and folder synced) takes 6-8 ms at
   p50 and p99 under 10 ms, but its worst was 0.35-1.1 s (a sync stall), during which every mesh call on that node waits; pruning a
@@ -108,9 +105,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `scripts/e2e-plugin-gesture.mjs` and `scripts/e2e-plugin-actions.mjs` once in the desktop app's own webviews (WKWebView on macOS,
   WebView2 on Windows, WebKitGTK on Linux), not only in Playwright's builds (agora-ac's review of 7b0292c4). Done: the gesture
   proof in WKWebView (2026-11-30) and in WebView2 (2026-12-01, 14 runs of 16: the first two after the app first started failed the
-  "click elsewhere" check, not seen again; `docs/ux/plugins.md`), and in WebKitGTK (2026-12-01) only with the frame's origin added to
-  its policy ("Plugin frames in WebKitGTK" above). Left: the actions script in all three, the gesture proof in WebKitGTK again once the
-  hub's policy is fixed, and a WebView2 run with the operating system's own input.
+  "click elsewhere" check, not seen again; `docs/ux/plugins.md`), and in WebKitGTK (2026-12-01, under the hub's frame policy once it
+  named the page's own origin). Left: the actions script in all three, and a WebView2 run with the operating system's own input.
 
 - Holder link v1/v2 on Unix (ADR-0137 decision 3): a v3 node still takes an older holder, until the release that drops the fallback.
   Holders can live for a long time: mac's holder from the 0.3.40 era is still running (agora-ac, 2026-11-28). After the drop, the node

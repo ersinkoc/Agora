@@ -817,12 +817,85 @@ where
                     )
                     .await?
                 }
+                // The frame page names its own origin beside 'self' when the Host parses (see `plugin_frame_csp`).
+                (Page::PluginFrame, _) => {
+                    respond_with(
+                        &mut stream,
+                        200,
+                        a.content_type,
+                        &a.body,
+                        head_only,
+                        "SAMEORIGIN",
+                        &plugin_frame_csp(&host),
+                    )
+                    .await?
+                }
                 _ => respond_as(&mut stream, 200, a.content_type, &a.body, head_only, page).await?,
             }
         }
         None => respond(&mut stream, 404, "text/plain", b"not found", head_only).await?,
     }
     Ok(First::Answered)
+}
+
+/// The frame page's own origin, for its policy's `script-src` and `style-src`: `https://H[:P] http://H[:P]` from the request's `Host`,
+/// or `None` when it does not parse strictly. A sandboxed frame's origin is opaque, and an engine may then match `'self'` to nothing
+/// (WebKitGTK 2.52 does: the frame's own loader is refused and no plugin runs, t-318); the origin written out matches the page's address
+/// in every engine. The hub cannot tell the scheme (a browser comes over https, the desktop app's page is http on its loopback tunnel),
+/// so both are named; mixed-content rules keep the http one from loading into an https page. Only the strict host name of
+/// `preview_gate::host_name_of` (letters, digits and `.-[]:`, at most 253 bytes; a `:` only inside an IPv6 literal's brackets) and a
+/// port of 1 to 65535 in plain digits pass, so nothing from `Host` reaches the header unchecked (no `;`, space, quote or `*`).
+fn frame_origins(host: &str) -> Option<String> {
+    let host = host.trim();
+    let name = crate::preview_gate::host_name_of(host)?;
+    let bracketed = name.len() > 2 && name.starts_with('[') && name.ends_with(']');
+    if bracketed {
+        let inner = &name[1..name.len() - 1];
+        if !inner.contains(':')
+            || !inner
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() || matches!(b, b':' | b'.'))
+        {
+            return None;
+        }
+    } else if name.bytes().any(|b| matches!(b, b':' | b'[' | b']')) {
+        return None;
+    }
+    // `host_name_of` takes the name from the front of the trimmed value, so what follows it is the port, if any.
+    let port = match host.get(name.len()..)? {
+        "" => String::new(),
+        rest => {
+            let digits = rest.strip_prefix(':')?;
+            if digits.is_empty() || digits.len() > 5 || !digits.bytes().all(|b| b.is_ascii_digit())
+            {
+                return None;
+            }
+            match digits.parse::<u16>() {
+                Ok(p) if p > 0 => format!(":{p}"),
+                _ => return None,
+            }
+        }
+    };
+    Some(format!("https://{name}{port} http://{name}{port}"))
+}
+
+/// The frame page's policy for a request with `host`: [`PLUGIN_FRAME_CSP`] with the page's own origin ([`frame_origins`]) beside `'self'`
+/// in `script-src` and `style-src`, every other directive as it is; exactly [`PLUGIN_FRAME_CSP`] when the host does not parse.
+fn plugin_frame_csp(host: &str) -> String {
+    match frame_origins(host) {
+        Some(o) => PLUGIN_FRAME_CSP
+            .replacen(
+                "script-src 'self' blob:",
+                &format!("script-src 'self' {o} blob:"),
+                1,
+            )
+            .replacen(
+                "style-src 'self' blob:",
+                &format!("style-src 'self' {o} blob:"),
+                1,
+            ),
+        None => PLUGIN_FRAME_CSP.to_string(),
+    }
 }
 
 /// The page a plugin's sandboxed frame shows (ADR-0114 decision 2 and Amendment A), from the web app's files.
@@ -1064,8 +1137,12 @@ mod tests {
         form-action 'none'; base-uri 'none'; webrtc 'block'; frame-ancestors 'self'\r\nCache-Control: no-cache\r\n";
 
     async fn get(path: &str, assets: &dyn Assets) -> String {
+        get_from(path, "h", assets).await
+    }
+
+    async fn get_from(path: &str, host: &str, assets: &dyn Assets) -> String {
         let (mut c, s) = tokio::io::duplex(1 << 16);
-        let req = format!("GET {path} HTTP/1.1\r\nHost: h\r\n\r\n");
+        let req = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\n\r\n");
         c.write_all(req.as_bytes()).await.unwrap();
         route(s, None, Some(assets), None).await.unwrap();
         let mut out = String::new();
@@ -1082,14 +1159,28 @@ mod tests {
             ("assets/app.js", b"js"),
         ];
         let a = EmbeddedAssets(FILES);
-        let frame = get("/plugin-frame.html", &a).await;
+        // A Host that does not parse: exactly the plain policy.
+        let frame = get_from("/plugin-frame.html", "bad host", &a).await;
         assert!(frame.starts_with("HTTP/1.1 200 OK"), "{frame}");
         assert!(frame.contains(FRAME_HEADERS), "{frame}");
         assert!(frame.ends_with("frame"));
+        // A Host that parses: the same, with the page's origin beside 'self' in script-src and style-src (t-318).
+        let with_origin = FRAME_HEADERS
+            .replacen(
+                "script-src 'self' blob:",
+                "script-src 'self' https://h http://h blob:",
+                1,
+            )
+            .replacen(
+                "style-src 'self' blob:",
+                "style-src 'self' https://h http://h blob:",
+                1,
+            );
+        assert!(get("/plugin-frame.html", &a).await.contains(&with_origin));
         // A query does not change the path.
         assert!(get("/plugin-frame.html?x=1", &a)
             .await
-            .contains(FRAME_HEADERS));
+            .contains(&with_origin));
         for path in [
             "/",
             "/index.html",
@@ -1110,6 +1201,74 @@ mod tests {
         let out = get("/plugin-frame.html", &EmbeddedAssets(NONE)).await;
         assert!(out.starts_with("HTTP/1.1 404"), "{out}");
         assert!(out.contains(APP_HEADERS), "{out}");
+    }
+
+    /// t-318: the frame page's own origin comes only from a Host that parses strictly; anything else keeps the plain policy, never a
+    /// looser one, and nothing of a hostile Host reaches the header.
+    #[test]
+    fn the_frame_origin_is_taken_only_from_a_strict_host() {
+        for (host, want) in [
+            ("h", Some("https://h http://h")),
+            (
+                "hub.example:7443",
+                Some("https://hub.example:7443 http://hub.example:7443"),
+            ),
+            (
+                "127.0.0.1:61234",
+                Some("https://127.0.0.1:61234 http://127.0.0.1:61234"),
+            ),
+            ("[::1]:7443", Some("https://[::1]:7443 http://[::1]:7443")),
+            (
+                "  Hub-1.local  ",
+                Some("https://Hub-1.local http://Hub-1.local"),
+            ),
+        ] {
+            assert_eq!(frame_origins(host).as_deref(), want, "{host}");
+        }
+        let long = "a".repeat(254);
+        for hostile in [
+            "",
+            "x; script-src *",
+            "x script-src",
+            "x'",
+            "x\"",
+            "*",
+            "x:*",
+            "x\r\nX-Evil: 1",
+            "x\nscript-src *",
+            "x:0",
+            "x:65536",
+            "x:080000",
+            "x:",
+            "x:12a",
+            "a:b:443",
+            "[]:80",
+            "[x::1]:80",
+            "[::1",
+            "x]:80",
+            "x/y",
+            "x,y",
+            long.as_str(),
+        ] {
+            assert_eq!(frame_origins(hostile), None, "{hostile:?}");
+            assert_eq!(plugin_frame_csp(hostile), PLUGIN_FRAME_CSP, "{hostile:?}");
+        }
+        // With an origin, only script-src and style-src change; every other directive is the plain policy's.
+        let csp = plugin_frame_csp("hub:7443");
+        let plain: Vec<&str> = PLUGIN_FRAME_CSP.split("; ").collect();
+        let with: Vec<&str> = csp.split("; ").collect();
+        assert_eq!(plain.len(), with.len());
+        for (p, w) in plain.iter().zip(&with) {
+            if p.starts_with("script-src") || p.starts_with("style-src") {
+                assert!(
+                    w.contains("'self' https://hub:7443 http://hub:7443 blob:"),
+                    "{w}"
+                );
+            } else {
+                assert_eq!(p, w);
+            }
+        }
+        assert!(csp.starts_with("sandbox allow-scripts; ") && !csp.contains("allow-same-origin"));
     }
 
     #[tokio::test]

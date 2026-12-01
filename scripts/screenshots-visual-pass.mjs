@@ -237,7 +237,7 @@ async function staticPart(browser) {
     if (!existsSync(file) && !extname(url)) file = join(dist, 'index.html');
     if (!existsSync(file)) { res.writeHead(404, hubHeaders(url, false)).end(); return; }
     const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
-    res.writeHead(200, { ...hubHeaders(url), 'content-type': types[extname(file)] ?? 'application/octet-stream' }).end(readFileSync(file));
+    res.writeHead(200, { ...hubHeaders(url, true, req.headers.host), 'content-type': types[extname(file)] ?? 'application/octet-stream' }).end(readFileSync(file));
   }).listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
   // The web app's own Vite in development, where the demo data stands in for a hub on every route (an agent's phone view, #/theme).

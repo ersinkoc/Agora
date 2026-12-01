@@ -596,20 +596,17 @@ runs.
   elsewhere giving the window activation while the frame is inert and unfocused); the 14 runs after, three with a freshly started app,
   passed every check, and the failure was not seen again, so its cause is not known. Not run yet: `scripts/e2e-plugin-actions.mjs` in
   this webview.
-- The gesture proof in the desktop app's own webview, Linux (2026-12-01, t-318): **under the hub's frame policy the frame's own script never
-  runs**, so no plugin starts in this webview at all. Inside `apps/desktop` (Tauri 2, the system WebKitGTK 2.52.6 on Ubuntu 26.04,
-  `Version/60.5 Safari/605.1.15`) the window page loaded and reported, but the frame sent nothing (0 ticks; 14 of the 15 checks failed).
-  The frame page's `script-src 'self'` is the cause: this WebKitGTK reads `'self'` of a sandboxed frame (its origin is opaque) as
-  matching nothing, so the frame's own script from the hub, as the real `plugin-frame.js` is, is refused. Every other directive was
-  tried away one at a time and changed nothing; the same policy with the page's origin written next to `'self'` (`script-src 'self'
-  http://127.0.0.1:<port> blob:`, and the same in `style-src`) lets it run. With that one change the 15 checks passed in three runs out of
-  three, and activation lasted 5.05–5.09 s: the gesture facts hold in WebKitGTK; the hub's policy does not. Playwright's WebKit build,
-  which CI runs, matches `'self'` to the page's own address and passes. The driver was local and not committed, as on the Mac: a build
-  of the app that opens the test page first (`AGORA_GESTURE_URL`), run on a display of its own (Xvfb, 1400x1000, no window manager),
-  with clicks and keys given through XTest (`xdotool` without `--window`), the path the X server delivers real input on, so WebKitGTK
-  took them as the person's; the page posted what it observed to the test's server; the webview starts 27 pixels below the window's top
-  (the app's menu bar). The fix is the hub's frame policy, not the proof: see [follow-ups](../backlog/follow-ups.md) ("Plugin frames in
-  WebKitGTK"). Not run yet: `scripts/e2e-plugin-actions.mjs` in this webview.
+- The gesture proof in the desktop app's own webview, Linux (2026-12-01, t-318): the 15 checks of `scripts/e2e-plugin-gesture.mjs`
+  inside `apps/desktop` (Tauri 2, the system WebKitGTK 2.52.6 on Ubuntu 26.04, `Version/60.5 Safari/605.1.15`) passed in three runs out
+  of three under the hub's frame policy, activation about 5.04–5.10 s. That policy names the page's own origin beside `'self'` in
+  `script-src` and `style-src` since this run: before, this WebKitGTK read `'self'` of the sandboxed frame (its origin is opaque) as
+  matching nothing, refused the frame's own script (as the real `plugin-frame.js`), and no plugin ran in this webview at all (0 ticks,
+  14 of 15 failed; every other directive taken away one at a time changed nothing). Playwright's WebKit, which CI runs, matches `'self'`
+  to the page's address and passed either way. The driver was local and not committed, as on the Mac: a build of the app that opens the
+  test page first (`AGORA_GESTURE_URL`), run on a display of its own (Xvfb, 1400x1000, no window manager), with clicks and keys given
+  through XTest (`xdotool` without `--window`), the path the X server delivers real input on, so WebKitGTK took them as the person's; the
+  page posted what it observed to the test's server; the webview starts 27 pixels below the window's top (the app's menu bar). Not run
+  yet: `scripts/e2e-plugin-actions.mjs` in this webview.
 - Reload on save in a real browser (`scripts/screenshots-plugin-reload.mjs`, headless Chromium under the hub's headers per path, the
   file picker stood in for): a plugin loaded through the picker is listed as watched, a changed package that passes starts a new frame
   that draws the new version and is inert, and one that fails keeps the running frame with the reason above it; screenshots

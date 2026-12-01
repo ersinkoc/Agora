@@ -54,12 +54,12 @@ const hub = createServer((req, res) => {
   if (req.url?.startsWith('/plugin-frame.js')) loaderOrigins.push(req.headers.origin ?? '');
   const url = (req.url ?? '/').split('?')[0];
   // The hub's own endpoints answer as a careless one would (CORS open), so only the frame's limits can stop a request.
-  if (url.startsWith('/probe') || url.startsWith('/api/')) { res.writeHead(200, { ...hubHeaders(url), 'access-control-allow-origin': '*', 'content-type': 'application/json' }).end('{}'); return; }
+  if (url.startsWith('/probe') || url.startsWith('/api/')) { res.writeHead(200, { ...hubHeaders(url, true, req.headers.host), 'access-control-allow-origin': '*', 'content-type': 'application/json' }).end('{}'); return; }
   // As web.rs `resolve`: `/` and a missing path without an extension are the app shell; a missing file is a 404.
   let file = join(dist, url === '/' ? 'index.html' : url);
   if (!existsSync(file) && !extname(url)) file = join(dist, 'index.html');
   if (!existsSync(file)) { res.writeHead(404, hubHeaders(url, false)).end(); return; }
-  res.writeHead(200, { ...hubHeaders(url), 'content-type': types[extname(file)] ?? 'application/octet-stream' }).end(readFileSync(file));
+  res.writeHead(200, { ...hubHeaders(url, true, req.headers.host), 'content-type': types[extname(file)] ?? 'application/octet-stream' }).end(readFileSync(file));
 }).listen(0, '127.0.0.1');
 // An outside host: another origin that answers everything, CORS open, so only the frame's own limits can stop a request.
 const out = createServer((req, res) => { outLog.push(req.url); res.writeHead(200, { 'access-control-allow-origin': '*', 'content-type': 'text/plain' }).end('ok'); }).listen(0, '127.0.0.1');
@@ -201,7 +201,8 @@ for (const p of probes) {
   });
   await d.page.waitForTimeout(500);
   const left = hubLog.slice(before).some((u) => u.includes('/api/direct'));
-  check(h['content-security-policy'] === PLUGIN_FRAME_CSP && h['x-frame-options'] === 'SAMEORIGIN', 'the frame page is served under its own policy (sandbox, no network, framed by the hub only)');
+  // The hub's frame policy names the page's own origin beside 'self' (t-318); the rest is the plain policy.
+  check(h['content-security-policy'] === hubHeaders('/plugin-frame.html', true, new URL(HUB).host)['content-security-policy'] && h['content-security-policy'] !== PLUGIN_FRAME_CSP && h['x-frame-options'] === 'SAMEORIGIN', 'the frame page is served under its own policy (sandbox, no network, framed by the hub only), naming its origin');
   check(r.origin === 'null' && [r.localStorage, r.indexedDB, r.cookie].every((x) => x.startsWith('blocked')) && r.agora === 'undefined' && r.fetch.startsWith('blocked') && !left,
     `the frame page opened on its own stays opaque and reaches nothing (${JSON.stringify(r)}; request left: ${left ? 'yes' : 'no'})`);
   const app = await d.page.goto(`${HUB}/`);

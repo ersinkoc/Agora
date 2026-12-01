@@ -32,7 +32,7 @@ const server = createServer((req, res) => {
   const url = (req.url ?? '/').split('?')[0];
   const path = join(dist, url === '/' ? 'index.html' : url);
   if (!existsSync(path)) { res.writeHead(404, hubHeaders(url, false)).end(); return; }
-  res.writeHead(200, { ...hubHeaders(url), 'content-type': types[extname(path)] ?? 'application/octet-stream' }).end(readFileSync(path));
+  res.writeHead(200, { ...hubHeaders(url, true, req.headers.host), 'content-type': types[extname(path)] ?? 'application/octet-stream' }).end(readFileSync(path));
 }).listen(0, '127.0.0.1');
 await new Promise((r) => server.once('listening', r));
 const browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbox'] });

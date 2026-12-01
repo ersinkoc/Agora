@@ -89,7 +89,7 @@ const server = createServer((req, res) => {
   const f = files[url];
   if (!f) { res.writeHead(404).end(); return; }
   // The window's own page gets no policy here (its script is a plain file either way); the frame page gets the hub's exact one.
-  const headers = url === PLUGIN_FRAME_PATH ? hubHeaders(url) : {};
+  const headers = url === PLUGIN_FRAME_PATH ? hubHeaders(url, true, req.headers.host) : {};
   res.writeHead(200, { ...headers, 'content-type': f[0] }).end(f[1]);
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));

@@ -41,11 +41,11 @@ if (!existsSync(join(dist, 'index.html'))) throw new Error('build apps/web first
 
 const hub = createServer((req, res) => {
   const url = (req.url ?? '/').split('?')[0];
-  if (url.startsWith('/api/')) { res.writeHead(200, { ...hubHeaders(url), 'content-type': 'application/json' }).end('{}'); return; }
+  if (url.startsWith('/api/')) { res.writeHead(200, { ...hubHeaders(url, true, req.headers.host), 'content-type': 'application/json' }).end('{}'); return; }
   let file = join(dist, url === '/' ? 'index.html' : url);
   if (!existsSync(file) && !extname(url)) file = join(dist, 'index.html');
   if (!existsSync(file)) { res.writeHead(404, hubHeaders(url, false)).end(); return; }
-  res.writeHead(200, { ...hubHeaders(url), 'content-type': types[extname(file)] ?? 'application/octet-stream' }).end(readFileSync(file));
+  res.writeHead(200, { ...hubHeaders(url, true, req.headers.host), 'content-type': types[extname(file)] ?? 'application/octet-stream' }).end(readFileSync(file));
 }).listen(0, '127.0.0.1');
 hub.on('upgrade', (_req, sock) => sock.destroy());
 await new Promise((r) => (hub.listening ? r() : hub.once('listening', r)));
