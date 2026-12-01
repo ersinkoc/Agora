@@ -4,8 +4,11 @@
 //
 //   PW_DIR=<dir with node_modules/playwright-core> [PERF_SCALE=1.25] node scripts/perf-panes.mjs [megabytes per pane, default 4]
 // PERF_SCALE is the page's device scale factor (Windows display scaling: 1.25 and 1.5); the default is 1.
+// PERF_SPLIT=<file> times each key of the echo steps on the wire too: when its frame left the page, when the first frame of that pane's
+// stream came back, and when the row changed (wall-clock milliseconds, so they line up with an `strace -tt` of the hub or the node), and
+// writes them to <file> as JSON.
 // Uses only a throw-away project and shells. See browser-harness.mjs for prerequisites.
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
 
@@ -27,6 +30,37 @@ try {
   if (windows) for (const bytes of [megabytes * 1_000_000, megabytes * 10_000_000]) writeFileSync(join(proj, `flood-${bytes}.txt`), `${line}\n`.repeat(Math.ceil(bytes / (line.length + 1))).slice(0, bytes));
   page.setDefaultTimeout(20_000);
   for (let i = 0; i < 6; i++) await start('Shell');
+  if (process.env.PERF_SPLIT) {
+    // Every frame the page sends or gets: wall-clock time (the event's own time for one that arrives), direction, stream, payload size
+    // and whether the payload holds an `a` (the typed key). One frame per WebSocket message (net/frame.ts).
+    await page.addInitScript(() => {
+      const log = (window.__wire = []);
+      const head = (data) => {
+        const b = new Uint8Array(data);
+        let stream = 0; let i = 0; let mul = 1;
+        for (; i < 5; i++) { stream += (b[i] & 0x7f) * mul; mul *= 128; if (!(b[i] & 0x80)) break; }
+        i += 1;
+        const flags = b[i + 1]; i += 2;
+        if (flags & 1) { while (b[i] & 0x80) i++; i++; }
+        let len = 0; mul = 1;
+        for (let j = 0; j < 5; j++, i++) { len += (b[i] & 0x7f) * mul; mul *= 128; if (!(b[i] & 0x80)) { i++; break; } }
+        const payload = b.subarray(i);
+        return [stream, len, payload.includes(0x61) ? 1 : 0, len === 1 ? payload[0] : -1];
+      };
+      const watched = new WeakSet();
+      const send = WebSocket.prototype.send;
+      WebSocket.prototype.send = function (data) {
+        if (!watched.has(this)) {
+          watched.add(this);
+          this.addEventListener('message', (e) => { if (e.data instanceof ArrayBuffer) log.push([performance.timeOrigin + e.timeStamp, 1, ...head(e.data)]); });
+        }
+        const bytes = data instanceof ArrayBuffer ? data : data.buffer ? data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) : null;
+        if (bytes) log.push([performance.timeOrigin + performance.now(), 0, ...head(bytes)]);
+        return send.call(this, data);
+      };
+    });
+    await page.reload();
+  }
   await page.goto(`${origin}/#/`);
   // The window opens the Fleet panel beside the first agents (ADR-0129); close it so the panes hold only the shells.
   await page.waitForFunction(() => document.querySelectorAll('main [role=tab]').length >= 2);
@@ -114,6 +148,7 @@ try {
       if (i % 20 === 0) { key({ key: 'u', code: 'KeyU', keyCode: 85, ctrlKey: true }); await new Promise((r) => setTimeout(r, 200)); }
       const before = text();
       const t0 = performance.now();
+      const keyAt = performance.timeOrigin + t0;
       const shown = new Promise((resolve) => {
         const mo = new MutationObserver(() => { if (text() !== before) { mo.disconnect(); requestAnimationFrame(() => resolve(performance.now() - t0)); } });
         mo.observe(rows, { subtree: true, childList: true, characterData: true });
@@ -122,6 +157,7 @@ try {
       key({ key: 'a', code: 'KeyA', keyCode: 65 });
       out.push(await shown);
       (window.__at ??= []).push([performance.now(), out.at(-1)]);
+      (window.__keys ??= []).push([keyAt, out.at(-1)]);
       await new Promise((r) => setTimeout(r, 30));
     }
     return out;
@@ -132,7 +168,29 @@ try {
   };
   await page.locator(`#${mine} .xterm`).click();
   await page.waitForTimeout(500);
+  // PERF_SPLIT: each key's way, from the page's own log: key -> its frame out, frame out -> the pane's first frame back, back -> drawn.
+  const split = async (what) => {
+    if (!process.env.PERF_SPLIT) return;
+    const { wire, keys } = await page.evaluate(() => { const r = { wire: window.__wire ?? [], keys: window.__keys ?? [] }; window.__keys = []; return r; });
+    const rows = [];
+    for (const [keyAt, drawnAfter] of keys) {
+      // The key leaves as a `terminalInput` command (stream 1); its echo comes back on the pane's relayed stream as a frame of a few
+      // bytes holding the `a` (the floods' frames are kilobytes); the command's answer comes back on stream 1.
+      const out = wire.find((w) => w[1] === 0 && w[0] >= keyAt - 1 && w[2] === 1);
+      const back = out && wire.find((w) => w[1] === 1 && w[2] > 2 && w[0] >= out[0] && w[3] < 64 && w[4] === 1);
+      const answer = out && wire.find((w) => w[1] === 1 && w[2] === 1 && w[0] >= out[0]);
+      rows.push({ keyAt, out: out?.[0], back: back?.[0], backBytes: back?.[3], answer: answer?.[0], drawn: drawnAfter >= 0 ? keyAt + drawnAfter : undefined });
+    }
+    const leg = (f) => rows.map(f).filter((x) => Number.isFinite(x));
+    const show = (name, xs) => `${name} p50 ${ms(pct(xs, 50))} p95 ${ms(pct(xs, 95))} max ${ms(Math.max(...xs))}`;
+    console.log(`split, ${what} (${rows.length} keys, ms): ${show('key->out', leg((r) => r.out - r.keyAt))}; ${show('out->back', leg((r) => r.back - r.out))}; ${show('back->drawn', leg((r) => r.drawn - r.back))}; ${show('out->answer', leg((r) => r.answer - r.out))}`);
+    const file = process.env.PERF_SPLIT;
+    const all = (() => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return {}; } })();
+    all[what] = rows;
+    writeFileSync(file, JSON.stringify(all));
+  };
   report('the other five quiet', await echoes(60));
+  await split('quiet');
   const big = (tag) => flood(tag, megabytes * 10_000_000);
   await page.evaluate((xs) => {
     window.__at = [];
@@ -151,6 +209,7 @@ try {
   const busy = await echoes(60);
   const still = await page.evaluate((xs) => xs.filter((x) => !(document.querySelector(`#${x} .xterm-rows`)?.innerText ?? '').split('\n').some((l) => l.trim() === 'BG-DONE')).length, others);
   report(`while five flood (${still} of 5 still flooding at the end)`, busy);
+  await split('flooding');
   if (process.env.PERF_TRACE) console.log(JSON.stringify(await page.evaluate(() => ({ samples: window.__at.map(([t, v]) => [Math.round(t - window.__t0), Math.round(v)]), done: window.__doneAt }))));
   await done(others, 'BG');
   const heap = await page.evaluate(() => (performance.memory ? performance.memory.usedJSHeapSize / 1e6 : -1));

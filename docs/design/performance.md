@@ -298,8 +298,27 @@ the echo is the same. A per-frame write budget shared across terminals would the
 budget takes about 7 ms off (64 KiB is no better than 128 KiB) and keeps throughput on this machine; over a slower link it would cap a
 window at about budget ÷ round trip (128 KiB over 50 ms is 2.6 MB/s), so it is left at 256 KiB until the budget follows the measured
 round trip (ADR-0139's open question 1). What remains, p95 about 50–59 ms, is what the echo took earlier with the five floods running
-but drawn by no window at all (p95 53 ms, above): it lies on the node and hub path under load, with the remote echo's constant
-([follow-ups](../backlog/follow-ups.md), "Remote echo"), and needs a timestamp at each point of one key's way to place.
+but drawn by no window at all (p95 53 ms, above): it lies on the node and hub path under load.
+
+**One key's way, timed at each point (t-567, the same day).** `PERF_SPLIT=<file>` makes `perf-panes.mjs` log every frame the page sends
+and gets (wall clock, stream, size) and, per key, when its `terminalInput` left, when the pane's echo frame came back, when the row
+changed, and when the command's answer came back; the hub and the node ran under `strace -f -tt -yy --seccomp-bpf` (one of them at a
+time, so the other runs at full speed) for the points in between. Two findings change the picture above:
+
+- **The ~50 ms is mostly the debug build.** With a release build (`AGORA_PERF_BIN`, `perf-panes.mjs 16` so that the floods, at 58 MB/s
+  together, still run while the keys are typed): quiet, key → echo drawn p50 3.7–4.1 ms (the echo is back on the wire in 1.2 ms);
+  while five flood, p50 24–31 ms, p95 60–83 ms (5 runs). In the debug build the hub and node turn the key around slowly under load
+  (hub-only trace: hub in → hub to node p95 7.4 ms, and the node and the hub's return leg p50 8.9 ms, p95 46.6 ms).
+- **In the release build two parts are left, and neither is a queue on the page.** The echo is back on the wire in p50 1.2–2.8 ms, with
+  p95 spikes of 18–37 ms that delay the command's answer just as much (so they are on the key's way in, shared by both); and the page
+  draws the echo a frame later than when quiet (back → drawn p50 ~20 ms against 2.3 ms), even with the five floods' output not parsed,
+  when a CPU profile shows the page's thread 62 % idle: a missed frame, not a backlog.
+
+Ruled out with release or debug builds, each by two or three runs: the node's uplink reading the hub's socket before anything else
+(`biased` select; release p95 27–37 ms on the wire, unchanged) and the node's relay channel of 8 frames instead of 256 (debug, unchanged).
+In a hub-only trace of the release build the slow keys (on the wire over 10 ms) wait in the hub between reading the key from the window
+and writing it to the node (p50 5.9 ms, p95 39 ms) and between the echo leaving the hub and reaching the page (p50 11.8 ms, p95 36 ms);
+strace's own cost and TLS (records are matched by size) make those two figures approximate.
 
 **On Windows at 125 % and 150 % (2026-12-01, mesh task t-393).** The same script on WHITE (Windows 11 Pro 10.0.26300, Ryzen 9 9950X3D,
 32 logical CPUs), a debug build of `main` at baf8f362 (window credits on), headless Chromium 1248 (Playwright 1.64), 1440x900 CSS

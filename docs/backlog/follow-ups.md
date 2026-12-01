@@ -8,13 +8,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **Input behind other panes' output** (ADR-0022 "input beats output", `scripts/perf-panes.mjs`, design/performance.md "Many panes in a
-  real browser"): with five panes of one window flooding, a key's echo in a sixth pane is p50 42–44 ms, p95 56–59 ms in headless
-  Chromium (t-562, 2026-12-01; it was p95 358–411 ms before the fair queue and ADR-0139's credits). Measured: not the five panes' xterm
-  work (with their output not parsed the echo is the same), so a per-frame write budget would not help; a 128 KiB window budget takes
-  about 7 ms off but would cap slow links (left at 256 KiB until the budget follows the round trip, ADR-0139 question 1). The rest
-  matches the echo with the floods drawn by no window (p95 53 ms): on the node and hub path under load. Next: a timestamp at each point
-  of one key's way (window, hub in, node in, pseudo-terminal, node out, hub out, window), shared with "Remote echo".
+- **Input behind other panes' output** (ADR-0022 "input beats output", `scripts/perf-panes.mjs` with `PERF_SPLIT`, design/performance.md
+  "One key's way, timed at each point"): with a release build and five panes of one window flooding at 58 MB/s, a key's echo in a sixth
+  pane is p50 24–31 ms, p95 60–83 ms in headless Chromium (t-567; the 42–59 ms of t-562 was mostly the debug build). Left: wire spikes of
+  p95 18–37 ms that delay the command's answer as much (the key's way in; a hub-only trace points at the hub between reading the key from
+  the window and writing it to the node), and the page drawing the echo a frame later while the others flood (not a backlog: the page's
+  thread is 62 % idle). Ruled out: the node reading the hub first, a shorter node relay channel, the five panes' xterm work, a smaller
+  window budget (~7 ms, kept at 256 KiB).
 - **Renderer stalls on Windows with several panes flooding** (design/performance.md "Many panes in a real browser", the Windows
   part, 2026-12-01): in headless Chromium on WHITE, four or six panes flooding give 4–8 main-thread stalls of 400–500 ms (frames
   p95 ~450 ms) that land on whatever runs (a minor GC, paint, layerize, an input event), and the echo while five panes flood is
