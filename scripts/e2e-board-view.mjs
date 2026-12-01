@@ -83,6 +83,10 @@ try {
     const shot = (name) => page.screenshot({ path: join(screenshots, name), animations: 'disabled' });
     for (const theme of ['dark', 'light']) {
       await page.emulateMedia({ colorScheme: theme });
+      // Colours fade over 150 ms when the theme changes (`transition-colors`): wait for the theme, two frames and the fade.
+      await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      await page.waitForTimeout(300);
       await shot(`board-view-${theme}.png`);
     }
     await page.setViewportSize({ width: 760, height: 844 });

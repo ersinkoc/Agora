@@ -31,7 +31,11 @@ try {
     for (const theme of ['dark', 'light']) {
       await page.emulateMedia({ colorScheme: theme });
       await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
-      await page.screenshot({ path: join(shots, `preview-${name}-${theme}.png`) });
+      // Rows fade their colours over 150 ms (`transition-colors`): a shot taken at once caught the sidebar's machine name still in the
+      // other theme's ink (follow-ups, 2026-12-01). Two frames and the fade's length, then the shot.
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: join(shots, `preview-${name}-${theme}.png`), animations: 'disabled' });
     }
   };
 
