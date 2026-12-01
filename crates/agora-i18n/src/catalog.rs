@@ -15,23 +15,54 @@ pub enum Arg {
     Num(i64),
 }
 
+/// The invisible and direction-changing characters, as inclusive code point ranges: the one list,
+/// `crates/agora-core/src/hidden-characters.txt`, which `agora_core::text::HIDDEN` and the web's `visible()` are pinned to too. Read
+/// from the file itself, so this crate needs no other (t-585).
+fn hidden_ranges() -> &'static [(u32, u32)] {
+    static RANGES: std::sync::OnceLock<Vec<(u32, u32)>> = std::sync::OnceLock::new();
+    RANGES.get_or_init(|| {
+        include_str!("../../agora-core/src/hidden-characters.txt")
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .filter_map(|l| {
+                let (lo, hi) = l.split_once('-').unwrap_or((l, l));
+                Some((
+                    u32::from_str_radix(lo, 16).ok()?,
+                    u32::from_str_radix(hi, 16).ok()?,
+                ))
+            })
+            .collect()
+    })
+}
+
+fn is_hidden(c: char) -> bool {
+    let c = u32::from(c);
+    hidden_ranges()
+        .iter()
+        .any(|(lo, hi)| (*lo..=*hi).contains(&c))
+}
+
 impl Arg {
-    /// The value as text. G006 (t-575, threat model T49): a value may come from the other side (a hub, a node, an adapter's stderr),
-    /// so its control characters (C0 but a line break and a tab, DEL, C1, and so ESC) become U+FFFD: what renders a message for a
-    /// terminal never lets a value drive it (an OSC 52 to the clipboard, an erase and a cursor-up to hide it). The message's own text
-    /// is the catalog's and is left as written.
+    /// The value as text. A value may come from the other side (a hub, a node, an adapter's stderr): its control characters (C0 but a
+    /// line break and a tab, DEL, C1, and so ESC) become U+FFFD, so a value never drives a terminal (G006, t-575, threat model T49);
+    /// its invisible and direction-changing characters are shown as `\u{202e}`, as the web's `visible()` shows them, so it never reads
+    /// differently from what it says (t-585). The message's own text is the catalog's and is left as written.
     fn text(&self) -> String {
         match self {
-            Arg::Str(s) => s
-                .chars()
-                .map(|c| {
+            Arg::Str(s) => {
+                let mut out = String::with_capacity(s.len());
+                for c in s.chars() {
                     if c.is_control() && c != '\n' && c != '\t' {
-                        char::REPLACEMENT_CHARACTER
+                        out.push(char::REPLACEMENT_CHARACTER);
+                    } else if is_hidden(c) {
+                        out.push_str(&format!("\\u{{{:x}}}", u32::from(c)));
                     } else {
-                        c
+                        out.push(c);
                     }
-                })
-                .collect(),
+                }
+                out
+            }
             Arg::Num(n) => n.to_string(),
         }
     }
@@ -465,6 +496,30 @@ mod tests {
         assert_eq!(lines, "Its last output: one\n\ttwo");
         // The template's own characters are not values: its tab literal stays.
         assert_eq!(c.render("line", &[]).as_deref(), Some("a\tb"));
+    }
+
+    /// t-585 (after G006): a value's invisible and direction-changing characters (the one list,
+    /// crates/agora-core/src/hidden-characters.txt) are shown as the web's `visible()` shows them, `\u{202e}`, so a name or an error
+    /// parameter from the other side cannot read differently from what it says (a right-to-left override turning `exe.gnp` around).
+    #[test]
+    fn a_values_hidden_characters_are_shown_as_escapes() {
+        let c = cat("named = Agent { $name } stopped\nfailed = It failed: { $reason }\n");
+        let name = c
+            .render("named", &[("name", Arg::from("evil\u{202e}gnp.exe"))])
+            .unwrap();
+        assert_eq!(name, "Agent evil\\u{202e}gnp.exe stopped");
+        let reason = c
+            .render(
+                "failed",
+                &[("reason", Arg::from("a\u{200b}b\u{2066}c\u{feff}"))],
+            )
+            .unwrap();
+        assert_eq!(reason, "It failed: a\\u{200b}b\\u{2066}c\\u{feff}");
+        // Plain text, a line break, a tab and other scripts stay as they are.
+        let plain = c
+            .render("failed", &[("reason", Arg::from("ünï 漢字\n\tok"))])
+            .unwrap();
+        assert_eq!(plain, "It failed: ünï 漢字\n\tok");
     }
 
     #[test]
