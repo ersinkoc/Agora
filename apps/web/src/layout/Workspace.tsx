@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { assignMachineColours, knownMachineIds, machineColourVar, useMachineColours, type MachineColour } from '../net/machineColour';
 import { t } from '../i18n';
 import { agentKind, endedWithError, type AgentTileModel } from '../model';
 import { Icon } from '../components/Icon';
@@ -92,6 +93,11 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
   const all = panesOf(ws.layout.root);
   const byId = useMemo(() => new Map(fleet.map((a) => [a.id, a])), [fleet]);
   const agentFor = (p: Pane) => { const id = agentOf(p, bindings); return id ? byId.get(id) : undefined; };
+  // ADR-0113 amendment: with two machines or more, an agent's pane bar carries its machine's frame colour along its lower edge, so
+  // typing into the wrong machine is harder; with one machine it would say nothing.
+  const chosenColours = useMachineColours();
+  const machineIds = knownMachineIds(state.machines, state.fleet);
+  const frameColours = useMemo(() => assignMachineColours(machineIds, chosenColours), [machineIds.join('\u0000'), chosenColours]);
   // A pane's name: the agent it shows; for a tool (Terminal, Changes, Files, File manager) the tool first, so two panes of one agent differ.
   const panelLabel = (panel: string) => panelName(panels, panel);
   const label = (p: Pane) => { const a = agentFor(p); return visibleText(a ? (panels.get(p.panel)?.kind === 'tool' ? t('layout-tool-of', { what: panelLabel(p.panel), name: a.name }) : a.name) : followOf(p) ? t(`layout-follow-${followOf(p)}`) : panelLabel(p.panel)); };
@@ -200,6 +206,9 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     return (
       <div key={`bar:${f.key}`} style={barBox(f.rect)} className={`pane-bar flex items-stretch border-b border-panebar-line bg-panebar text-panebar-ink ${ring}`}
         onPointerDownCapture={() => dispatch({ type: 'focus', pane: front.id })}>
+        {machineIds.length > 1 && a?.machineId && frameColours.get(a.machineId) &&
+          <span className="pane-bar__machine" data-machine-colour={frameColours.get(a.machineId)} title={t('pane-machine-colour', { machine: a.machine })}
+            style={{ background: machineColourVar(frameColours.get(a.machineId) as MachineColour) }} />}
         {f.tabs ? (
           <TabStrip tabs={f.panes.map((p, i) => { const pa = agentFor(p); return { id: p.id, label: label(p), active: i === f.active, state: pa?.state, failed: pa ? endedWithError(pa) : undefined }; })} onPick={(id) => dispatch({ type: 'activate', pane: id })}
             trailing={plusItems && focused ? <Menu label={t('ide-new-tab')} items={plusItems} className="ide-iconbtn m-1 flex-none self-center"><Icon name="plus" /></Menu> : undefined}>

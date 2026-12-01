@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { assignMachineColours, chooseMachineColour, knownMachineIds, machineColourVar, MACHINE_COLOURS, useMachineColours, type MachineColour } from '../net/machineColour';
 import { canCleanWorkspaces } from '../net/workspaces';
 import { WorkspaceCleanup, type WorkspaceActions } from './WorkspaceCleanup';
 import { t } from '../i18n';
@@ -55,6 +56,10 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
   const online = new Set(machines.filter((m) => m.online).map((m) => m.id));
   const running = live.filter((a) => online.has(machineKey(a))).length;
   const totalMem = machines.reduce((n, m) => n + (m.memoryBytes ?? 0), 0);
+  // ADR-0113 amendment: each machine's frame colour, as its agents' pane bars show it; offered only with two machines or more.
+  const chosenColours = useMachineColours();
+  const colourIds = knownMachineIds(all, agents);
+  const frameColours = useMemo(() => assignMachineColours(colourIds, chosenColours), [colourIds.join('\u0000'), chosenColours]);
   const needs = live.filter((a) => a.state === 'needs-you').length;
   const lowDisks = diskAlerts(machines).length;
   // Showing the steps never opens the switch for new machines: only its own button does (main-window.md).
@@ -95,6 +100,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
         <MachineCard m={m} now={now} focused={focus === m.id} agents={agents.filter((a) => machineKey(a) === m.id)} share={totalMem > 0 && m.memoryBytes ? m.memoryBytes / totalMem : undefined}
           onForget={onForget ? () => setForgetting({ list: [m], cleanup: false }) : undefined} onStart={onStart} onNewTerminal={onNewTerminal}
           onCleanUp={workspaces && canCleanWorkspaces(m) ? () => setCleaning(m) : undefined}
+          colour={colourIds.length > 1 ? frameColours.get(m.id) : undefined}
           held={heldGrants && revokeHeld ? { list: () => heldGrants(m.id), revoke: (g) => revokeHeld(m.id, g) } : undefined} />
       </li>)}
       <li>
@@ -128,9 +134,11 @@ function Stat({ value, label, needs }: { value: ReactNode; label: string; needs?
   return <div className="hub-stat"><dt className={needs ? 'text-needs-you' : undefined}>{label}</dt><dd>{value}</dd></div>;
 }
 
-function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewTerminal, held, onCleanUp }: {
+function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewTerminal, held, onCleanUp, colour }: {
   m: MachineModel; now: number; focused: boolean; agents: readonly AgentTileModel[]; share?: number;
   onForget?: () => void; onStart?: (node: string) => void; onNewTerminal?: (node: string) => void; onCleanUp?: () => void;
+  /** ADR-0113 amendment: the machine's frame colour, when the window shows one (two machines or more). */
+  colour?: MachineColour;
   held?: { list: () => Promise<HelperGrant[]>; revoke: (g: HelperGrant) => Promise<void> };
 }) {
   const nameId = `machine-${m.id}-name`;
@@ -156,6 +164,7 @@ function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewT
       {/* ADR-0119: what other machines' agents may start here without asking, where that authority lives, with Revoke. */}
       {held && <div data-held-grants><HelperGrants view={m.id} list={held.list} revoke={held.revoke} refresh={m.agentsRunning} /></div>}
       <MachineGauges figures={m.machine} online now={now} />
+      {colour && <FrameColour machine={m} colour={colour} />}
       {!!m.memoryBytes && <div className="machine-meter">
         <div className="machine-meter__row"><span>{t('machine-memory')}</span><span>{bytesLabel(m.memoryBytes)}{m.terminalsOpen ? ` · ${t('network-terminals', { count: m.terminalsOpen })}` : ''}</span></div>
         <div className="machine-meter__bar" role="img" aria-label={t('machine-memory-share', { percent })}><span style={{ '--share': `${percent}%` } as CSSProperties} /></div>
@@ -185,4 +194,17 @@ function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewT
       </div>}
     </>}
   </article>;
+}
+
+/** ADR-0113 amendment: the machine's frame colour on this device, one of the palette's, as a row of swatches (a radio group). */
+function FrameColour({ machine, colour }: { machine: MachineModel; colour: MachineColour }) {
+  return (
+    <div className="machine-colour" role="radiogroup" aria-label={t('machine-frame-colour', { name: visible(machine.name) })}>
+      <span className="text-xs text-muted">{t('machine-frame-colour-label')}</span>
+      {MACHINE_COLOURS.map((c) => (
+        <button key={c} type="button" role="radio" aria-checked={c === colour} title={t(`theme-agent-colour-${c}`)} aria-label={t(`theme-agent-colour-${c}`)}
+          className="machine-colour__swatch" data-colour={c} style={{ background: machineColourVar(c) }} onClick={() => chooseMachineColour(machine.id, c)} />
+      ))}
+    </div>
+  );
 }

@@ -1,0 +1,120 @@
+{
+ "about": "ADR-0113 amendment: a machine's own frame colour. Its hash colour is FNV-1a (32 bit) over its id's UTF-8 bytes, modulo the palette [teal, violet, sky, mint] (`cases`). Among the machines a window knows (`fleets`): the colours chosen on the device first, then the others in id order (machine ids are ASCII, so every language orders them alike), each its hash colour, or the next one in the palette that no machine before it has; with every colour taken, its hash colour. Checked by the web window (apps/web/src/net/machineColour.test.ts) and the terminal client.",
+ "palette": [
+  "teal",
+  "violet",
+  "sky",
+  "mint"
+ ],
+ "cases": [
+  {
+   "machine": "blackview",
+   "fnv1a": 3488251453,
+   "colour": "violet"
+  },
+  {
+   "machine": "mac",
+   "fnv1a": 3970106408,
+   "colour": "teal"
+  },
+  {
+   "machine": "white",
+   "fnv1a": 3724674918,
+   "colour": "sky"
+  },
+  {
+   "machine": "gmktec-ubuntu",
+   "fnv1a": 1761773590,
+   "colour": "sky"
+  },
+  {
+   "machine": "ersins-macbook-air",
+   "fnv1a": 656681195,
+   "colour": "mint"
+  },
+  {
+   "machine": "node-7f3a",
+   "fnv1a": 3133509597,
+   "colour": "violet"
+  },
+  {
+   "machine": "çalışma",
+   "fnv1a": 1770734623,
+   "colour": "mint"
+  },
+  {
+   "machine": "",
+   "fnv1a": 2166136261,
+   "colour": "violet"
+  },
+  {
+   "machine": "x",
+   "fnv1a": 4245442695,
+   "colour": "mint"
+  }
+ ],
+ "fleets": [
+  {
+   "name": "the four machines of today",
+   "machines": [
+    "blackview",
+    "mac",
+    "white",
+    "gmktec-ubuntu"
+   ],
+   "chosen": {},
+   "colours": {
+    "blackview": "violet",
+    "gmktec-ubuntu": "sky",
+    "mac": "teal",
+    "white": "mint"
+   }
+  },
+  {
+   "name": "one chosen colour is kept and skipped by the others",
+   "machines": [
+    "blackview",
+    "mac",
+    "white",
+    "gmktec-ubuntu"
+   ],
+   "chosen": {
+    "white": "mint"
+   },
+   "colours": {
+    "white": "mint",
+    "blackview": "violet",
+    "gmktec-ubuntu": "sky",
+    "mac": "teal"
+   }
+  },
+  {
+   "name": "five machines: the fifth repeats its hash colour",
+   "machines": [
+    "a",
+    "b",
+    "c",
+    "d",
+    "e"
+   ],
+   "chosen": {},
+   "colours": {
+    "a": "teal",
+    "b": "violet",
+    "c": "sky",
+    "d": "mint",
+    "e": "teal"
+   }
+  },
+  {
+   "name": "one machine",
+   "machines": [
+    "mac"
+   ],
+   "chosen": {},
+   "colours": {
+    "mac": "teal"
+   }
+  }
+ ]
+}

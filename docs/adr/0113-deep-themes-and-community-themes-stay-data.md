@@ -149,3 +149,26 @@ and exported as files and kept in the browser. The terminal palette follows the 
 - **Who may install from the catalog:** every person for themselves, or only the owner? Proposed: every person, once the owner
   has turned the catalog on.
 - **Where the catalog lives:** the project's own repository, or a separate one? Proposed: separate.
+
+## Amendment: a frame colour per machine (decided 2026-11-30)
+
+Decided by the maintainer's "evet" of 2026-11-30 (recorded in bc7de367; roadmap M5.3): a frame colour per machine (and later per
+project), so a person does not type into the wrong machine. Built as follows (t-326):
+
+- **The colours are tokens, not a theme's own.** The agent palette's teal, violet, sky and mint, which every theme already sets
+  readably. Amber stays "needs you" and rose is the danger red (ADR-0102); slate is left out, because it is too close to a plain
+  border to tell a machine by.
+- **Every window agrees with no setting.** Each machine has a hash colour: FNV-1a (32 bit) over its id, modulo the palette. Among
+  the machines a window knows (those it lists and those its agents run on), the colours chosen on the device come first; then the
+  others, in id order, take their hash colour or the next free one. So four machines get four colours. Shared vectors:
+  `schema/fixtures/machine-colour/vectors.json`, which the web window and the terminal client check. The cost of that: a colour that
+  is not chosen can change when a machine is added or forgotten, since one sorted before it may now hold its colour. Choosing a
+  colour (its own one too) keeps it. Storing the shown colour the first time a device sees a machine would stop the shift, but then
+  two devices could show the same machine in two colours, which is what "every window agrees" rules out.
+- **A choice is per device for now.** It lives in the browser's own storage (`agora.machineColours.v1`,
+  `{ v: 1, machines: { <id>: <colour> } }`), like the layout. Syncing it across a person's devices would be a third UserSettings key,
+  a schema change with its own decision; it waits on the maintainer.
+- **Where it shows.** With two machines or more, an agent's pane bar carries a 2 px line of its machine's colour along its lower edge
+  (the focus and "needs you" ring keeps the upper edge), and each machine card has a **Frame colour** row of swatches. With one
+  machine nothing is shown.
+- **Build status.** The web window is built (docs/ux/main-window.md). The terminal client follows with the same vectors.

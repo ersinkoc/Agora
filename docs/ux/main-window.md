@@ -94,6 +94,18 @@ moves by itself (the old diagram with animated links is gone):
 ![A machine offline](screens/machines-redesign-offline-dark.png)
 ![A request to join](screens/machines-redesign-join-request-light.png)
 
+**Frame colour** (ADR-0113 amendment): with two machines or more, each machine has a colour of its own, teal, violet, sky or mint.
+Every window gives the same machines the same colours, four machines four different ones. An agent's pane bar carries its machine's
+colour as a line along its lower edge, so it is hard to type into the wrong machine. A machine card's **Frame colour** row changes it
+on this device, kept in this browser like the layout; a chosen colour stays put. A colour nobody chose can change when a machine is
+added or forgotten (the colours stay apart, so a machine sorted before it may take it); choosing one, its current one too, keeps it.
+With one machine nothing is shown.
+
+![A machine card's frame colour](screens/machine-frame-colour-card-dark.png)
+![A machine card's frame colour, light](screens/machine-frame-colour-card-light.png)
+![An agent's pane bar in its machine's colour](screens/machine-frame-colour-pane-dark.png)
+![An agent's pane bar in its machine's colour, light](screens/machine-frame-colour-pane-light.png)
+
 **Old machines** (ADR-0073): a machine not seen for more than a day is listed apart, folded, under **n old machines**, and is not
 offered for new agents. An offline machine has **Forget…**, and the old ones have **Clean up…**: one dialog lists them, ticked,
 with when each was last seen and how many agents were running then, and one box also refuses them if they connect again (a new join

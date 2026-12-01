@@ -541,6 +541,9 @@
    thresholds are where at least 48 px of the name (about six characters) still shows with the bolt beside it; below them a sliver of
    letters would say less than the avatar does (scripts/e2e-explorer-no-bars.mjs sweeps the widths across them). */
 .pane-bar { container: pane-bar / inline-size; }
+/* ADR-0113 amendment: the machine's frame colour, a line along the bar's whole lower edge (the focus and "needs you" ring is on its
+   upper edge); tokens only, the agent palette's colours. */
+.pane-bar__machine { position: absolute; z-index: 1; inset-inline: 0; bottom: 0; height: 2px; pointer-events: auto; }
 .tab-strip { container: tab-strip / inline-size; }
 @container pane-bar (max-width: 26rem) { .pane-bar [data-pane-tool='split'] { display: none; } }
 @container pane-bar (max-width: 18rem) { .pane-bar [data-pane-tool='maximize'] { display: none; } }
@@ -844,6 +847,10 @@
   .machines-old { @apply gap-3; }
   /* The forget dialog: the machine as a bordered row, and the choice to refuse it as a bordered row with a box. */
   .forget-row { @apply flex min-w-0 items-center gap-3 rounded-s border border-line px-3 py-2.5; }
+  /* ADR-0113 amendment: a machine's frame colour, a row of swatches; the chosen one is ringed in the ink colour. */
+  .machine-colour { @apply flex flex-wrap items-center gap-1.5; }
+  .machine-colour__swatch { @apply size-4 rounded-full border border-line; }
+  .machine-colour__swatch[aria-checked='true'] { box-shadow: 0 0 0 2px var(--surface-1), 0 0 0 3.5px var(--text); }
   .forget-row--check { @apply cursor-pointer items-start; }
   .forget-row input { @apply flex-none; margin-block-start: 0.2rem; }
   /* A request to join or sign in (ADR-0065): the "needs you" tint, an icon chip, who asks, then the number and its two presses. Wide (on
