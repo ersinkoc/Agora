@@ -209,6 +209,7 @@ pub(crate) fn clean(say: &Say, o: &Opts) -> ExitCode {
         by_node: false,
         older_than_ms,
         dry_run: o.dry_run,
+        from_window: false,
     };
     let never = std::sync::atomic::AtomicBool::new(false);
     let outcomes = w.clean(

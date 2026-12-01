@@ -51,7 +51,7 @@ Built without a schema change (roadmap M3.7, `crates/agora-node/src/workspaces.r
   `.nuxt`, `.turbo`, `.cache`, `.parcel-cache`, `coverage`, `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.gradle`,
   `target` beside a `Cargo.toml`, and the files `*.pyc`, `*.log`, `.DS_Store` (`DISPOSABLE_DIRS` and `DISPOSABLE_FILES`). Any other
   ignored path (`.env*`, `*.db`, `*.sqlite*`, keys and certificates, notes) keeps the worktree as left behind with reason `ignored`,
-  and `agora workspaces` lists those paths. Every removal is a line in `<data>/workspaces/workspaces.log`, and
+  and `agora workspaces` lists those paths. Every removal is a line in `<data>/workspaces/workspaces.log` naming who asked (`node`, `window` or `cli`, t-325), and
   the hub hears `WorktreeRemoved` (an existing message). An agent interrupted by a restart counts as in use while the ledger offers it
   (14 days), whether or not it can be resumed: stricter than the decision's "not resumable".
 - **Decision 3, CLI.** `agora workspaces` lists each workspace (path, state, reason, size, how long free, branch; fixed tokens for

@@ -1552,6 +1552,7 @@ fn workspaces_command(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                 by_node: false,
                 older_than_ms: None,
                 dry_run: w.dry_run,
+                from_window: true,
             };
             let never = AtomicBool::new(false);
             let outcomes = ws

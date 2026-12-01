@@ -183,6 +183,7 @@ fn by_hand(e: &Env, ws: &Workspaces) -> Vec<Action> {
             by_node: false,
             older_than_ms: None,
             dry_run: false,
+            from_window: false,
         },
         &never,
     )
@@ -383,4 +384,11 @@ fn the_window_lists_and_cleans_the_nodes_workspaces_through_its_commands() {
         repo.join("a.txt").is_file(),
         "the checkout itself is never touched"
     );
+    // t-325: `workspaces.log` says the window asked for both, not `cli`.
+    let log = std::fs::read_to_string(e.root.join("data/workspaces/workspaces.log")).unwrap();
+    let by: Vec<&str> = log
+        .lines()
+        .map(|l| l.split('\t').nth(2).unwrap_or(""))
+        .collect();
+    assert_eq!(by, ["window", "window"], "{log}");
 }

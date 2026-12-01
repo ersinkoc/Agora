@@ -1,0 +1,1 @@
+- `workspaces.log` now says `window` for a clean-up asked from the window, instead of `cli` (t-325).

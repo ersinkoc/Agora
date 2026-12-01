@@ -99,6 +99,7 @@ impl Rig {
                     by_node,
                     older_than_ms: None,
                     dry_run: false,
+                    from_window: false,
                 },
                 &never,
             )
@@ -425,6 +426,7 @@ fn a_dry_run_changes_nothing() {
             by_node: false,
             older_than_ms: None,
             dry_run: true,
+            from_window: false,
         },
         &never,
     );
@@ -442,6 +444,7 @@ fn older_than_keeps_workspaces_freed_more_recently() {
         by_node: false,
         older_than_ms: Some(days * 24 * H),
         dry_run: false,
+        from_window: false,
     };
     let out = rig
         .ws
@@ -761,6 +764,7 @@ fn ignored_files_that_may_be_needed_keep_the_worktree() {
         by_node: true,
         older_than_ms: None,
         dry_run: false,
+        from_window: false,
     };
     let out = rig.ws.clean(&|| users.clone(), T0 + 24 * H, how, &never);
     assert_eq!(out[0].action, left_behind(Reason::Ignored));
@@ -793,6 +797,7 @@ impl Rig {
             by_node: false,
             older_than_ms: None,
             dry_run,
+            from_window: false,
         };
         self.ws
             .clean_chosen(

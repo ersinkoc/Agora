@@ -119,8 +119,6 @@ signed manifest from 0.3.50 on; `agora hub ssh install`'s remote step does not y
   use (`plan_for`) and close one that stops being it (`instance_revoked`). What can keep an older version until the agent is launched
   again is only a plain server (no secret) or a skill whose name has a newer version in use. Telling those apart without the start's
   hashes would mean guessing from file times; not done.
-- **Workspace clean-up, who removed it** (t-325): `workspaces.log` labels every removal a person asked for `cli`, also one asked from
-  the window (`WorkspacesClean`); say `window` there (or the signing device), so the log tells the two apart.
 - **Shared MCP servers for WrongStack** (ADR-0122 step 3b): its `--mcp-config` has not been checked for a second file. (Codex gets them
   as `-c` overrides through `[mcp] server_flag` since 2026-12-01; no secret is on its command line.)
 - **Hub CA for browsers, if ever** (narrowed after the guides steer people away from trusting the CA, T85): name constraints on the

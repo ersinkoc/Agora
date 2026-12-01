@@ -514,6 +514,21 @@ pub struct Clean {
     /// Only workspaces free for at least this long.
     pub older_than_ms: Option<u64>,
     pub dry_run: bool,
+    /// t-325: asked from the window (`WorkspacesClean`), not with `agora workspaces clean`; only what `workspaces.log` says differs.
+    pub from_window: bool,
+}
+
+impl Clean {
+    /// Who `workspaces.log` says removed it: `node`, `window` or `cli`.
+    fn by(self) -> &'static str {
+        if self.by_node {
+            "node"
+        } else if self.from_window {
+            "window"
+        } else {
+            "cli"
+        }
+    }
 }
 
 /// The worktree ids a removal is said under (`WorktreeRemoved`): the place the node made it at (`root` and its name, as
@@ -924,7 +939,7 @@ impl Workspaces {
             if Self::missing(&r) {
                 if !how.dry_run {
                     self.forget(&r.links.work);
-                    self.log(now_ms, "forgotten", &r, how.by_node);
+                    self.log(now_ms, "forgotten", &r, how.by());
                 }
                 out.push(outcome(Action::Forgotten));
                 continue;
@@ -977,7 +992,7 @@ impl Workspaces {
                         users,
                         &settings.build_output,
                         now_ms,
-                        how.by_node,
+                        how.by(),
                     ) {
                         Some(names) if !names.is_empty() => Action::BuildOutputRemoved(names),
                         _ => Action::Kept(state),
@@ -989,7 +1004,7 @@ impl Workspaces {
             let action = match state {
                 State::Cleanable if how.dry_run => Action::WouldRemove,
                 State::Cleanable if how.by_node && !settings.auto_clean => Action::Kept(state),
-                State::Cleanable => self.remove_claimed(&r, users, now_ms, how.by_node),
+                State::Cleanable => self.remove_claimed(&r, users, now_ms, how.by()),
                 State::LeftBehind(reason)
                     if how.by_node
                         && !how.dry_run
@@ -1003,7 +1018,7 @@ impl Workspaces {
                         users,
                         &settings.build_output,
                         now_ms,
-                        how.by_node,
+                        how.by(),
                     ) {
                         Some(names) if !names.is_empty() => Action::BuildOutputRemoved(names),
                         _ => Action::Kept(state),
@@ -1049,7 +1064,7 @@ impl Workspaces {
         r: &Record,
         users: &dyn Fn() -> Users,
         now_ms: u64,
-        by_node: bool,
+        by: &'static str,
     ) -> Action {
         let Some(mut claim) = self.claim(r) else {
             return Action::Kept(State::InUse);
@@ -1070,7 +1085,7 @@ impl Workspaces {
         match git::remove_worktree(&r.checkout, &r.links.work, false) {
             Ok(()) => {
                 claim.finish();
-                self.log(now_ms, "removed", r, by_node);
+                self.log(now_ms, "removed", r, by);
                 Action::Removed
             }
             Err(e) => Action::Kept(State::LeftBehind(Reason::of_error(&e))),
@@ -1130,7 +1145,7 @@ impl Workspaces {
         users: &dyn Fn() -> Users,
         extra: &[String],
         now_ms: u64,
-        by_node: bool,
+        by: &'static str,
     ) -> Option<Vec<String>> {
         let claim = self.claim(r)?;
         if users().of(&r.links.work) == Use::Busy {
@@ -1157,7 +1172,7 @@ impl Workspaces {
                 now_ms,
                 &format!("build-output-removed:{}", removed.join(",")),
                 r,
-                by_node,
+                by,
             );
         }
         // Written through the claim's own name, then given back: the record keeps that it was done.
@@ -1192,11 +1207,10 @@ impl Workspaces {
     }
 
     /// One line in `workspaces.log`: time, what, by whom, place, branch.
-    fn log(&self, now_ms: u64, what: &str, r: &Record, by_node: bool) {
+    fn log(&self, now_ms: u64, what: &str, r: &Record, by: &str) {
         use std::io::Write;
         let line = format!(
-            "{now_ms}\t{what}\t{}\t{}\t{}\n",
-            if by_node { "node" } else { "cli" },
+            "{now_ms}\t{what}\t{by}\t{}\t{}\n",
             r.links.work.display(),
             r.branch
         );

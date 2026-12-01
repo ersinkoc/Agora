@@ -363,6 +363,7 @@ pub(super) fn clean_workspaces(
             by_node: true,
             older_than_ms: None,
             dry_run: false,
+            from_window: false,
         };
         for o in workspaces.clean(&users, now_ms(), how, stop) {
             if o.action != crate::workspaces::Action::Removed {
