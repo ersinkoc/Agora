@@ -58,9 +58,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   newer version is already in use, even as another kind, keeps the old version until the agent is launched again.
 - **Workspace clean-up, who removed it** (t-325): `workspaces.log` labels every removal a person asked for `cli`, also one asked from
   the window (`WorkspacesClean`); say `window` there (or the signing device), so the log tells the two apart.
-- **Shared server launcher, residual on Linux** (review of 36ded6a8): a launcher killed outright takes its server with it
-  (`agora_platform::end_with_parent`: `PR_SET_PDEATHSIG` on Linux; on macOS a watcher forked before `exec` ends the server's whole
-  group), but on Linux not what the server started (`npx`'s child, in its group): it runs until its input closes.
 - **Shared MCP servers for WrongStack** (ADR-0122 step 3b): its `--mcp-config` has not been checked for a second file. (Codex gets them
   as `-c` overrides through `[mcp] server_flag` since 2026-12-01; no secret is on its command line.)
 - **Hub CA for browsers, if ever** (narrowed after the guides steer people away from trusting the CA, T85): name constraints on the

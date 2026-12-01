@@ -2661,13 +2661,14 @@ pub struct Bound {
     pub bound: bool,
 }
 
-/// For a child that is not this project's own program (it never calls [`end_with_supervisor`]): Linux makes the kernel send it
-/// `SIGTERM` when this process ends (`PR_SET_PDEATHSIG`, set in the child before it runs; and at once when this process ended before
-/// that), so a supervisor killed outright does not leave it running. Only the child itself is told, not what it starts (a process
-/// group of its own, [`own_process_group`], is ended by the supervisor's own exit path). Spawn from a thread that lives as long as the
-/// child: Linux ties the signal to the thread that started it. macOS, which has no parent-death signal, forks a small watcher off the
-/// child before it runs, which sends `SIGTERM` to the child's process group (the child alone when it leads none) once this process
-/// has ended, and ends with the child otherwise. Elsewhere it does nothing.
+/// For a child that is not this project's own program (it never calls [`end_with_supervisor`]): a supervisor killed outright does not
+/// leave it, or what it started in a process group of its own ([`own_process_group`]; `npx` runs the real server as its child),
+/// running. Linux makes the kernel send the child `SIGTERM` when this process ends (`PR_SET_PDEATHSIG`, set in the child before it
+/// runs; and at once when this process ended before that; spawn from a thread that lives as long as the child, since Linux ties the
+/// signal to the thread that started it), and, as on macOS, a small watcher forked off the child before it runs sends `SIGTERM` to the
+/// child's process group (the child alone when it leads none) once this process has ended, and ends with the child otherwise (Linux:
+/// pidfds, 5.3 and later; without them the child alone is told). macOS, which has no parent-death signal, has only the watcher.
+/// Elsewhere it does nothing.
 pub fn end_with_parent(cmd: &mut std::process::Command) -> &mut std::process::Command {
     #[cfg(target_os = "linux")]
     linux::end_with_parent(cmd);

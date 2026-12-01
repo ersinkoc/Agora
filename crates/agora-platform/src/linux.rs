@@ -590,20 +590,133 @@ pub(crate) fn start_time(pid: u32) -> Option<u64> {
     f.get(19)?.parse().ok()
 }
 
-/// See [`crate::end_with_parent`].
+/// See [`crate::end_with_parent`]. The child itself gets `SIGTERM` from the kernel when this process ends (`PR_SET_PDEATHSIG`). What
+/// the child starts in its own process group ([`crate::own_process_group`]; `npx` runs the real server as its child) is not told by
+/// that, so, as on macOS, a watcher process is forked off in the child just before `exec` (twice, so it is not the child's own child
+/// and no zombie waits on it). It keeps none of the child's descriptors, and waits on a pidfd of this process and one of the child
+/// (`pidfd_open`, Linux 5.3; a pidfd becomes readable when its process has ended). When this process ends first, the watcher sends
+/// `SIGTERM` to the child's process group when the child leads one, and to the child alone otherwise; when the child ends first, the
+/// watcher just ends. Without pidfds (an older kernel) or when the watcher cannot be made, the child alone is bound, as before.
 pub(crate) fn end_with_parent(cmd: &mut std::process::Command) {
     use std::os::unix::process::CommandExt;
-    let parent = std::process::id();
-    // SAFETY: runs in the child between fork and exec; it calls only async-signal-safe functions (`prctl`, `getppid`, `raise`) and
-    // touches no memory but a copied integer.
+    let Ok(parent) = libc::pid_t::try_from(std::process::id()) else {
+        return;
+    };
+    // SAFETY: runs in the child between fork and exec. The child is single-threaded there; it and the watcher call only
+    // async-signal-safe system calls (`prctl`, `getppid`, `getpid`, `raise`, `fork`, `waitpid`, `_exit` and, in the watcher, `syscall`
+    // for `close_range` and `pidfd_open`, `close`, `poll`, `getpgid`, `kill`) and touch no memory but copied integers and stack values.
     unsafe {
         cmd.pre_exec(move || {
             libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
-            if u32::try_from(libc::getppid()).ok() != Some(parent) {
+            if libc::getppid() != parent {
                 libc::raise(libc::SIGTERM);
+                return Ok(());
+            }
+            let child = libc::getpid();
+            let middle = libc::fork();
+            if middle == 0 {
+                if libc::fork() == 0 {
+                    watch_parent_for(parent, child);
+                }
+                libc::_exit(0);
+            }
+            if middle > 0 {
+                let mut status = 0;
+                while libc::waitpid(middle, &mut status, 0) < 0
+                    && *libc::__errno_location() == libc::EINTR
+                {}
             }
             Ok(())
         });
+    }
+}
+
+/// How long the watcher of [`end_with_parent`] waits, after the child ended, to learn whether this process is ending too.
+const PARENT_GRACE_MS: libc::c_int = 200;
+
+/// The watcher of [`end_with_parent`], in a process of its own forked before `exec`: it never returns.
+///
+/// # Safety
+/// Only in a freshly forked process: it closes every descriptor and calls only async-signal-safe system calls.
+unsafe fn watch_parent_for(parent: libc::pid_t, child: libc::pid_t) -> ! {
+    // SAFETY: the caller's contract (a freshly forked process); every call below is a plain system call on integers or on stack
+    // values.
+    unsafe {
+        // Every inherited descriptor goes (a pipe the watcher held would keep a reader of the child's output waiting): all at once
+        // where the kernel has `close_range` (5.9), one by one up to the descriptor limit otherwise.
+        if libc::syscall(libc::SYS_close_range, 0u32, u32::MAX, 0u32) != 0 {
+            let mut limit: libc::rlimit = std::mem::zeroed();
+            let top = if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) == 0 {
+                limit.rlim_cur.min(65_536)
+            } else {
+                1024
+            };
+            for fd in 0..top {
+                libc::close(fd as libc::c_int);
+            }
+        }
+        // The child's group, then the child. Whether the child leads a group cannot be asked when it matters: the kernel ends the
+        // child as soon as this process ends (`PR_SET_PDEATHSIG`), and a group outlives its leader while any member runs; nor in
+        // `pre_exec`, which runs before the group is made. So `-child` is signalled as it is: a group of that id exists only when the
+        // child made it (no other process can have the child's id while it is in use, and an id is not given out again while a
+        // group uses it); otherwise the call finds none (`ESRCH`) and touches nothing.
+        let end_child = || {
+            libc::kill(-child, libc::SIGTERM);
+            libc::kill(child, libc::SIGTERM);
+        };
+        let pidfd =
+            |pid: libc::pid_t| libc::syscall(libc::SYS_pidfd_open, pid, 0u32) as libc::c_int;
+        let child_fd = pidfd(child);
+        if child_fd < 0 {
+            libc::_exit(0);
+        }
+        let parent_fd = pidfd(parent);
+        if parent_fd < 0 {
+            // The parent is gone already (or pidfds are not there: then nothing can be watched, and the child is left as before).
+            if *libc::__errno_location() == libc::ESRCH {
+                end_child();
+            }
+            libc::_exit(0);
+        }
+        let mut fds = [
+            libc::pollfd {
+                fd: parent_fd,
+                events: libc::POLLIN,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: child_fd,
+                events: libc::POLLIN,
+                revents: 0,
+            },
+        ];
+        loop {
+            let n = libc::poll(fds.as_mut_ptr(), 2, -1);
+            if n < 0 {
+                if *libc::__errno_location() == libc::EINTR {
+                    continue;
+                }
+                libc::_exit(1);
+            }
+            if fds[0].revents != 0 {
+                end_child();
+                libc::_exit(0);
+            }
+            if fds[1].revents != 0 {
+                // The child ended. When this process is what is ending, the kernel sends the child its `SIGTERM` before this process's
+                // own pidfd says so, so the child is seen to end first: a short wait on this process tells the two apart, and what the
+                // child started is ended in that case too. A child that ended by itself leaves the watcher to end.
+                let mut last = [libc::pollfd {
+                    fd: parent_fd,
+                    events: libc::POLLIN,
+                    revents: 0,
+                }];
+                if libc::poll(last.as_mut_ptr(), 1, PARENT_GRACE_MS) > 0 && last[0].revents != 0 {
+                    end_child();
+                }
+                libc::_exit(0);
+            }
+        }
     }
 }
 
@@ -3054,8 +3167,121 @@ mod scope_tests {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod end_with_parent_tests {
-    use std::io::BufRead;
+    use std::io::{BufRead, Read};
     use std::time::{Duration, Instant};
+
+    fn gone_within(pid: u32, limit: Duration) -> bool {
+        let end = Instant::now() + limit;
+        while crate::process_exists(pid) {
+            if Instant::now() > end {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        true
+    }
+
+    /// A child started with `end_with_parent` in a process group of its own ends, with what it started, when its parent is killed
+    /// outright (it never ran its own clean-up), as a shared MCP server and `npx`'s child do when their launcher is: `PR_SET_PDEATHSIG`
+    /// reaches only the child, the watcher the whole group (t-573).
+    #[test]
+    fn a_child_and_its_group_end_when_the_parent_is_killed() {
+        let mut middle = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "linux::end_with_parent_tests::starts_a_bound_group_and_waits",
+                "--ignored",
+                "--nocapture",
+            ])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = std::io::BufReader::new(middle.stdout.take().unwrap()).lines();
+        let mut pid_after = |prefix: &str| -> u32 {
+            lines
+                .by_ref()
+                .map_while(Result::ok)
+                .find_map(|l| l.strip_prefix(prefix).and_then(|p| p.trim().parse().ok()))
+                .expect("the middle process names its child and grandchild")
+        };
+        let child = pid_after("child ");
+        let grandchild = pid_after("grandchild ");
+        assert!(crate::process_exists(child) && crate::process_exists(grandchild));
+        // SAFETY: a signal to the process this test started.
+        unsafe {
+            libc::kill(i32::try_from(middle.id()).unwrap(), libc::SIGKILL);
+        }
+        let _ = middle.wait();
+        assert!(
+            gone_within(child, Duration::from_secs(10)),
+            "the bound child outlived its parent"
+        );
+        assert!(
+            gone_within(grandchild, Duration::from_secs(10)),
+            "the child's own child outlived the parent"
+        );
+    }
+
+    /// Not a test: the middle process of the test above. It starts a bound shell in a group of its own that starts a `sleep` (which
+    /// ignores nothing and is not told by the kernel), says both ids and waits to be killed.
+    #[test]
+    #[ignore = "a helper process, started by a_child_and_its_group_end_when_the_parent_is_killed"]
+    fn starts_a_bound_group_and_waits() {
+        let mut cmd = std::process::Command::new("/bin/sh");
+        cmd.args(["-c", "sleep 600 </dev/null >/dev/null 2>&1 & echo $!; wait"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null());
+        crate::own_process_group(&mut cmd);
+        crate::end_with_parent(&mut cmd);
+        let mut child = cmd.spawn().unwrap();
+        let mut first = String::new();
+        std::io::BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut first)
+            .unwrap();
+        println!("child {}", child.id());
+        println!("grandchild {}", first.trim());
+        std::thread::sleep(Duration::from_secs(600));
+        let _ = child.wait();
+    }
+
+    /// The watcher does not outlive a child that ends by itself: nothing is left in the child's group (the watcher is in it).
+    #[test]
+    fn the_watcher_ends_with_a_child_that_ends_by_itself() {
+        let mut cmd = std::process::Command::new("/bin/sleep");
+        cmd.arg("0.3");
+        crate::own_process_group(&mut cmd);
+        crate::end_with_parent(&mut cmd);
+        let mut child = cmd.spawn().unwrap();
+        let group = i32::try_from(child.id()).unwrap();
+        child.wait().unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        // SAFETY: signal 0 only asks whether the group has a member.
+        while unsafe { libc::killpg(group, 0) } == 0 {
+            assert!(Instant::now() < end, "the watcher outlived its child");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// The watcher keeps none of the child's descriptors: a child that closes its output while it runs gives its reader the end at
+    /// once, not when the watcher ends.
+    #[test]
+    fn the_watcher_does_not_hold_the_childs_output_open() {
+        let mut cmd = std::process::Command::new("/bin/sh");
+        cmd.args(["-c", "exec >&-; sleep 3"])
+            .stdout(std::process::Stdio::piped());
+        crate::end_with_parent(&mut cmd);
+        let mut child = cmd.spawn().unwrap();
+        let started = Instant::now();
+        let mut out = Vec::new();
+        child.stdout.take().unwrap().read_to_end(&mut out).unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "the output stayed open for {:?}",
+            started.elapsed()
+        );
+        child.wait().unwrap();
+    }
 
     /// A child started with `end_with_parent` ends when its parent is killed outright (it never ran its own clean-up), as a shared
     /// MCP server does when its launcher is (follow-up of the review of 36ded6a8).
