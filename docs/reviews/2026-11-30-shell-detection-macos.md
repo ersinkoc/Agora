@@ -30,7 +30,8 @@ itself after eight seconds. The fixtures gain 1.7.31 captures (`idle.screen`, `t
 ## opencode in a Shell has a mark but no state (recorded)
 
 A kind with no `[process] names` is matched by its ACP program, so `opencode` typed in a Shell marks it `opencode-acp`. That kind
-is structured (ACP) and has no screen rules, so the Shell then shows the kind and no state. Recorded in `follow-ups.md`.
+is structured (ACP) and has no screen rules, so the Shell then shows the kind and no state. Recorded in `follow-ups.md`; fixed by
+t-572 (2026-12-01): `opencode-acp` now has screen rules from opencode 2.4.3's own screens.
 
 ## What the hub received
 

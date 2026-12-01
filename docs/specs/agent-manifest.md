@@ -207,7 +207,10 @@ and is not recognised, and a program started in the background stays marked whil
 A manifest that lists no `[process] names` is matched by the program of its ACP launch (`[structured] acp argv[0]`) when that is a plain
 file name and not a shell, interpreter or package runner (the converter's list of forbidden programs): a kind converted from the ACP
 registry (`registry-goose` runs `goose`) is recognised without a change to its generated manifest, while one launched with `npx` or `uvx`
-runs as the runtime and is not.
+runs as the runtime and is not. Such a kind may carry `[[rules]]` for its program's own terminal screen: they are read only while a Shell
+runs the program (the node never starts the kind in a terminal of its own), so it needs no `[[ready]]` rules, and its captured screens
+are checked like a terminal kind's. Without them the Shell is marked with the kind and shows no state. `opencode-acp` has them, from
+opencode 2.4.3's own screens.
 
 Common validation: `kind` is at most 64 ASCII characters and `min_engine` starts at 1. `display_name` is non-empty visible text on
 one line (no terminal controls or hidden formatting). A terminal manifest has a non-empty `process.launch`; only a manifest driven

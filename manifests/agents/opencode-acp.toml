@@ -1,12 +1,12 @@
 kind = "opencode-acp"
 display_name = "opencode (structured)"
-version = "2026.11.13.1"
+version = "2026.12.1.1"
 min_engine = 1
 
 # L2: opencode as an Agent Client Protocol server over stdio (`opencode acp`, seen in opencode 1.1.59's `--help` on macOS). Not yet
 # run through `agora acp-bridge` against the real program: the macOS agent is asked to do that before this counts as verified.
 # The node runs it through the bridge, so there is no terminal: the transcript, plans, diffs and permission requests arrive as
-# chat items and approvals. opencode's own terminal screen would be a separate L1 kind once its screens are captured.
+# chat items and approvals.
 # opencode writes its errors (a provider's refusal, an expired login) to stderr only with `--print-logs`; the bridge passes what it wrote
 # during a failed or empty turn along with the notice (ADR-0058), so it is asked for. `--log-level` is left out on purpose: 1.x accepts only
 # the upper case (`ERROR`) and 2.x only the lower case (`error`), so no spelling works for both; the default level is INFO and the bridge keeps
@@ -17,3 +17,32 @@ min_engine = 1
 # stderr tail keeps.
 [structured]
 acp = { argv = ["opencode", "acp", "--print-logs"] }
+
+# opencode's own terminal screen (its TUI), read only when a person runs `opencode` by hand in a Shell: the Shell is then marked with
+# this kind (matched by the ACP program, `opencode`), and these rules give it a state (M8.7; before them the Shell had the mark and no
+# state). Captured from opencode 2.4.3 on macOS (fixtures/opencode-acp, 120x40), with a project config that asks before an edit.
+# Only these screens were captured; any other (a login, a model picker) matches no rule and gives no state.
+# A tool that needs permission shows "Permission required" with the change, then a row of three choices. A long change pushes the
+# heading out of the bottom rows, so the rule reads the row of choices, which stays at the bottom.
+[[rules]]
+id = "permission_required"
+state = "blocked"
+priority = 900
+region = "bottom_non_empty_lines(12)"
+all = [{ contains = "Allow once" }, { contains = "Always allow" }, { contains = "enter confirm" }]
+
+# While a turn runs, the line under the input box shows a moving bar and "esc interrupt".
+[[rules]]
+id = "esc_interrupt"
+state = "working"
+priority = 800
+region = "bottom_non_empty_lines(12)"
+contains = "esc interrupt"
+
+# Between turns the footer under the input box ends in "ctrl+p commands" (with "esc interrupt" before it while a turn runs).
+[[rules]]
+id = "prompt_footer"
+state = "idle"
+priority = 100
+region = "bottom_non_empty_lines(12)"
+contains = "ctrl+p commands"

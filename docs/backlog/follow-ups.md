@@ -106,10 +106,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `Repo.GIT` remote folds on the case-insensitive hosts, ADR-0115, and stays exact elsewhere by design.)
 - **Title rules** (#1204): the stale title after a denied or escaped approval and after Esc mid-turn is not captured (**human**: real
   captures).
-- **An ACP kind marked in a Shell shows no state** (M8.7 on macOS, 2026-11-30): `opencode` typed in a Shell is matched by
-  `opencode-acp`'s ACP program, so the Shell is marked `opencode-acp`, but that kind has no screen rules, so its state stays unknown
-  while it runs. Either give such kinds screen rules for their own TUI (opencode's) or say in agent-manifest.md that a kind matched
-  only by its ACP program marks the Shell without a state (docs/reviews/2026-11-30-shell-detection-macos.md).
 - **WrongStack agents have no mesh** (external, WrongStack 1.7.22, 2026-11-27): `wstack --mcp-config <file>` starts Agora's
   `agora mesh stdio` and completes `initialize` and `tools/list`, but WrongStack never adds the server's tools to its catalog
   (`tool_search` finds none; `tool_use` says "not found" for every name). Reproduced with a one-tool stdio server; a project
@@ -209,7 +205,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - `scripts/e2e-plugin-gesture.mjs --engine webkit` on macOS (Playwright WebKit, mac/agent-40, 2026-12-01, on the frame-origin
   policy of 8083277c): 1 of 3 runs had timing misses, which the script before 8083277c shows too; the sandbox checks passed 45/45.
-
 
 - `crates/agora-node/tests/agent_spawn.rs:639` `a_decision_as_the_request_is_made_finds_it_and_frees_the_caller`: "the start did not
   reach the approval queue: Timeout" (its 30 s wait on `pause_next_filing`) once on Ubuntu CI (run on 0fbbe5ab, a test-only change in

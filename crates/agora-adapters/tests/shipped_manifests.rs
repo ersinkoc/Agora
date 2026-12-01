@@ -41,19 +41,26 @@ fn every_shipped_manifest_loads_and_its_captured_screens_produce_the_expected_st
         let manifest = Manifest::parse(&std::fs::read_to_string(&path).unwrap())
             .unwrap_or_else(|e| panic!("{}: {e:?}", path.display()));
         let kind = path.file_stem().unwrap().to_string_lossy().into_owned();
-        // A kind the node drives without a terminal (an ACP agent, L2) has no screens to check.
-        if manifest.driver(std::path::Path::new("agora")).is_some() {
+        // A kind the node drives without a terminal (an ACP agent, L2) has no screens to check, unless it reads its program's own
+        // screen when a person runs that program in a Shell (t-572: `opencode-acp`); then its captured screens are checked as any.
+        let dir = root().join("fixtures").join(&kind);
+        if manifest.driver(std::path::Path::new("agora")).is_some() && !dir.is_dir() {
+            assert!(
+                manifest.rules.is_empty(),
+                "{kind}: screen rules need captured screens"
+            );
             kinds += 1;
             continue;
         }
         let detector = Detector::new(&manifest);
         let ready = Detector::ready(&manifest);
         let typed = Detector::typed(&manifest);
+        // The node types a helper's first prompt only into a terminal kind it started; a Shell's program is the person's own.
+        let in_shell_only = manifest.driver(std::path::Path::new("agora")).is_some();
         assert!(
-            !manifest.ready.is_empty(),
+            in_shell_only || !manifest.ready.is_empty(),
             "{kind} needs [[ready]] rules (ADR-0057)"
         );
-        let dir = root().join("fixtures").join(&kind);
         let mut screens = 0;
         for f in std::fs::read_dir(&dir).unwrap() {
             let f = f.unwrap().path();
@@ -119,7 +126,8 @@ fn every_shipped_manifest_loads_and_its_captured_screens_produce_the_expected_st
             // idle and answered screens (an empty input box) and nothing else: not a working screen, not a dialog, and not a menu whose
             // selected row an `idle` rule also matches (`menu.screen`, written to show that difference).
             let name = f.file_stem().unwrap().to_string_lossy().into_owned();
-            let empty_box = name == "idle" || name == "answered";
+            // A Shell-only kind has no `[[ready]]` rules (see above), so they match nothing there.
+            let empty_box = (name == "idle" || name == "answered") && !in_shell_only;
             // `typed.screen` (constructed from the captured idle screen with text in the box, since a real capture of that moment is
             // not kept): `[[typed]]` matches it and nothing else, and `input_box` reads exactly the typed text from it.
             assert_eq!(
