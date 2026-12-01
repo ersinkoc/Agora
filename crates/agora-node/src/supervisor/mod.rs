@@ -824,6 +824,11 @@ pub struct AgentView {
     /// t-574 (ADR-0134): the account the current run started with (`Some("")`: none, its ordinary configuration); `None` when this
     /// node did not launch it (a run taken up from the holder: the ledger keeps what the node before wrote).
     pub account: Option<String>,
+    /// t-577 (ADR-0047): the confinement level the current run was launched with, when this node launched it (`None` for a run taken
+    /// up from the holder: the ledger keeps what the node before wrote).
+    pub confinement: Option<&'static str>,
+    /// t-577: the level a launch of this agent would get now, under this node's policy.
+    pub confinement_next: &'static str,
 }
 
 /// ADR-0095: whether an agent started with `launch_skips` (a launch option that skips permissions) and with these options in use acts
@@ -1494,6 +1499,8 @@ pub struct Supervisor {
     accounts: Option<crate::accounts::AccountStore>,
     /// t-574: the account each agent's current launch uses (`""`: none), as [`Self::note_account`] records it; read into [`AgentView`].
     launched_accounts: std::sync::Mutex<BTreeMap<AgentId, String>>,
+    /// t-577: the confinement level each agent's current launch got, as [`Self::note_level`] records it; read into [`AgentView`].
+    launched_levels: std::sync::Mutex<BTreeMap<AgentId, &'static str>>,
     adapters: BTreeMap<AgentId, AdapterEntry>,
     /// ADR-0090: the outcome of sends of queued prompts, made on threads of their own (a hung adapter must not stall the tick): `(agent,
     /// tag, sent)`. The next poll reads them.
@@ -1548,6 +1555,7 @@ impl Supervisor {
             credentials: Default::default(),
             accounts: None,
             launched_accounts: std::sync::Mutex::default(),
+            launched_levels: std::sync::Mutex::default(),
             adapters: BTreeMap::new(),
             sent: Arc::default(),
             parents: BTreeMap::new(),

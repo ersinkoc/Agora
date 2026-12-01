@@ -1310,11 +1310,80 @@ fn agent_list(say: &Say, o: &Opts) -> ExitCode {
                     break;
                 }
             }
+            // t-577: a run kept from before the node's policy confined its agents more says so, on the error stream, so the lines
+            // above stay what scripts read. The node's session ledger has both levels.
+            let data = o.data.clone().unwrap_or_else(|| home().join("data"));
+            let entries = agora_node::ledger::read_entries(&data).unwrap_or_default();
+            for note in restart_notes(&list, &entries) {
+                match note {
+                    RestartNote::Stricter { agent, now, next } => say.err(
+                        key!("cli-agent-restart-confines-more"),
+                        &[
+                            ("agent", agent.into()),
+                            ("now", now.into()),
+                            ("next", next.into()),
+                        ],
+                    ),
+                    RestartNote::Unknown { agent, next } => say.err(
+                        key!("cli-agent-confinement-unknown"),
+                        &[("agent", agent.into()), ("next", next.into())],
+                    ),
+                }
+            }
             ExitCode::SUCCESS
         }
         Ok(_) => ExitCode::from(1),
         Err(code) => code,
     }
+}
+
+/// t-577: what `agora agent list` says about a running agent's confinement.
+#[derive(Debug, PartialEq, Eq)]
+enum RestartNote {
+    /// It runs at `now`, and a restart would confine it at the stricter `next`.
+    Stricter {
+        agent: String,
+        now: String,
+        next: String,
+    },
+    /// The level it was launched with is not known (a run from before the node recorded it), and a launch now gets `next`.
+    Unknown { agent: String, next: String },
+}
+
+/// The notes for the running agents in `list`, from the session ledger's `entries`: nothing for an agent whose next level is not
+/// written yet, or not stricter than the one it runs at; an unknown launched level is said, not guessed, unless a launch now is `off`
+/// (a restart could not confine it more).
+fn restart_notes(
+    list: &v1::AgentListResult,
+    entries: &[agora_node::ledger::Entry],
+) -> Vec<RestartNote> {
+    let rank = |l: &str| match l {
+        "off" => Some(0),
+        "worktree" => Some(1),
+        "worktree-offline" => Some(2),
+        _ => None,
+    };
+    list.agents
+        .iter()
+        .filter(|a| a.running)
+        .filter_map(|a| {
+            let e = entries.iter().find(|e| e.agent_id == a.agent_id)?;
+            let next = e.confinement_next.clone()?;
+            match e.confinement.as_deref() {
+                Some(now) if rank(&next)? > rank(now)? => Some(RestartNote::Stricter {
+                    agent: a.agent_id.clone(),
+                    now: now.to_string(),
+                    next,
+                }),
+                Some(_) => None,
+                None if next == "off" => None,
+                None => Some(RestartNote::Unknown {
+                    agent: a.agent_id.clone(),
+                    next,
+                }),
+            }
+        })
+        .collect()
 }
 
 /// An agent state as the fixed token the command line prints (`agora agent list`, `agora agent wait`, `agora events --json`), for scripts.
@@ -1815,6 +1884,53 @@ mod agent_list_tests {
                 "agent-4\tclaude-code\tworking\tinterrupted\tstart-again",
                 "agent-10\tshell\tidle\trunning",
                 "agent-11\tclaude-code\tworking\tinterrupted\tstill-running",
+            ]
+        );
+    }
+
+    /// t-577: a running agent kept from before the policy confined it more is named with both levels; one whose launch level is not known
+    /// says so, unless a launch now is `off`; nothing for one at the level a restart would give, for a stopped one, or without a ledger entry.
+    #[test]
+    fn a_run_that_a_restart_would_confine_more_is_named_and_an_unknown_one_is_not_guessed() {
+        let entry = |id: &str, now: Option<&str>, next: Option<&str>| agora_node::ledger::Entry {
+            agent_id: id.into(),
+            kind: "shell".into(),
+            confinement: now.map(str::to_string),
+            confinement_next: next.map(str::to_string),
+            ..Default::default()
+        };
+        let list = v1::AgentListResult {
+            agents: vec![
+                summary("agent-1", v1::AgentState::Idle, true),
+                summary("agent-2", v1::AgentState::Idle, true),
+                summary("agent-3", v1::AgentState::Idle, true),
+                summary("agent-4", v1::AgentState::Idle, true),
+                summary("agent-5", v1::AgentState::Idle, false),
+                summary("agent-6", v1::AgentState::Idle, true),
+                summary("agent-7", v1::AgentState::Idle, true),
+            ],
+            interrupted: Vec::new(),
+        };
+        let entries = vec![
+            entry("agent-1", Some("off"), Some("worktree")),
+            entry("agent-2", Some("worktree"), Some("worktree")),
+            entry("agent-3", None, Some("worktree-offline")),
+            entry("agent-4", None, Some("off")),
+            entry("agent-5", Some("off"), Some("worktree")),
+            entry("agent-6", Some("worktree-offline"), Some("worktree")),
+        ];
+        assert_eq!(
+            restart_notes(&list, &entries),
+            [
+                RestartNote::Stricter {
+                    agent: "agent-1".into(),
+                    now: "off".into(),
+                    next: "worktree".into()
+                },
+                RestartNote::Unknown {
+                    agent: "agent-3".into(),
+                    next: "worktree-offline".into()
+                },
             ]
         );
     }

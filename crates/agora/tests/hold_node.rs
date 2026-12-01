@@ -326,6 +326,42 @@ fn an_agent_outlives_its_node_and_the_next_node_takes_it_up_with_the_output_writ
     assert!(holder.is_some());
 }
 
+/// t-577: a run the holder kept through a node restart whose policy now confines its agents more runs as it was launched; the ledger
+/// says so: the level it was launched with, and the stricter one a new launch would get, for `agora agent list` to name.
+#[test]
+fn a_kept_run_names_the_stricter_confinement_a_restart_would_apply() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new("raised", &up_and_wait());
+    let node = rig.node();
+    let id = rig.launch(&node);
+    assert!(
+        held(&node, &id),
+        "the agent was not started through the holder"
+    );
+    wait_for("the launch's level in the ledger", || {
+        node.ledger
+            .get(&id)
+            .is_some_and(|e| e.holder_pid != 0 && e.confinement.as_deref() == Some("off"))
+    });
+    let pid = pid_of(&node, &id);
+    drop(node);
+    assert!(alive(pid), "the agent ended with its node");
+
+    // The next node confines every agent in its folder; the kept run is taken up as it was launched.
+    std::fs::write(rig.root.join("data/policy"), "sandbox = worktree\n").expect("policy");
+    let node = rig.node();
+    assert_eq!(pid_of(&node, &id), pid, "the agent was not taken up");
+    wait_for("what a restart would apply in the ledger", || {
+        node.ledger.get(&id).is_some_and(|e| {
+            e.confinement.as_deref() == Some("off")
+                && e.confinement_next.as_deref() == Some("worktree")
+        })
+    });
+}
+
 /// A held agent that stays idle and silent while no node is there: its screen no longer shows what a rule reads (it cleared it), so
 /// detection has nothing to speak from. The new node reports what the ledger knew (idle), not `unknown`.
 #[test]

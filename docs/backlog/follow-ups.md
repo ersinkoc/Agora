@@ -69,8 +69,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   only raise the default, and no exemption lowers it; a policy file the node cannot read refuses every start (done). An agent the holder kept running from
   before a line raised its level stays as it was launched until its next launch (a running process cannot be confined later). The
   window cannot say so: no message carries an agent's confinement, and after a take-up not even the node knows the level a held run
-  was launched with. Plan (node-side ledger record, then two schema fields for the window, which need the maintainer's OK):
-  [design/confinement-restart-to-apply.md](../design/confinement-restart-to-apply.md) (t-577).
+  was launched with. Since t-577 the node's ledger records both levels and `agora agent list` says when a restart would confine a run
+  more; the window needs two schema fields (the maintainer's OK):
+  [design/confinement-restart-to-apply.md](../design/confinement-restart-to-apply.md).
 - **Agent accounts, what the node-local step left** (ADR-0134, 2026-11-30): a confined agent with a chosen account is refused
   (`agent.account_unavailable`, `confined`): its folder sits in the node's data folder, where a write grant is never given (T86).
   Where the folders should go, the grant on each system, a rule against escaping through the account's own files, and the move are

@@ -37,6 +37,7 @@ impl Supervisor {
         cfg.limits = self.cfg.limits.process;
         // ADR-0047 decision 1: this agent's confinement, by its project and kind.
         let sb = self.sandbox.for_agent(project, kind);
+        self.note_level(id, sb.level);
         cfg.sandbox = program.and_then(|p| self.sandbox_for(project, kind, worktree, &p));
         cfg.identity = extras.identity.clone();
         cfg.env_remove = inherited_session_markers(std::env::vars_os().map(|(k, _)| k));

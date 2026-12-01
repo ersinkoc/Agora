@@ -1,6 +1,7 @@
 # "Restart to apply" for a raised confinement: the plan (t-577)
 
-Status: plan, not built. It needs schema fields, so it waits for the maintainer's OK (AGENTS.md: schema changes need it).
+Status: step 1 built (2026-12-01, t-577); steps 2 and 3 need schema fields, so they wait for the maintainer's OK (AGENTS.md: schema
+changes need it).
 
 ## What happens today
 
@@ -25,6 +26,13 @@ keeps its folder, options, settings, shared items and, since t-574, its account,
 (the supervisor notes `sandbox.for_agent(project, kind).level` at `spawn_terminal` and at an adapter's launch; the node's tick writes
 it). At a take-up the node compares it with the level its policy gives the agent now. `agora agent list` (local CLI, no protocol) can
 then print `confined: worktree (a restart applies worktree-offline)`. This step alone is useful and needs no OK.
+
+*Built:* `Entry.confinement` (the launched level, written only by the node that launched the run, so a take-up keeps the one before)
+and `Entry.confinement_next` (what a launch would get under the running node's policy, which it read at its start), written on the
+node's tick from `AgentView`. `agora agent list` keeps its lines and adds, on the error stream, `cli-agent-restart-confines-more`
+for a running agent a restart would confine more and `cli-agent-confinement-unknown` for one whose launched level was never recorded
+(unless a launch now is `off`). Tests: `hold_node` (a run launched unconfined, the node restarted with `sandbox = worktree`, the
+ledger then says `off` and `worktree`; failed first), the ledger's round trip and the CLI's note rules.
 
 **Step 2, schema (needs the maintainer's OK).** Two additive fields, so the window can say it:
 - `AgentStarted.confinement = 37` (string, the level the run is confined at as a word; empty from an older node) and

@@ -652,6 +652,13 @@ impl Node {
                             if let Some(account) = &v.account {
                                 ledger_tick.set_account(v.id.as_str(), account, now_ms());
                             }
+                            // t-577: the level it was launched with (when this node launched it) and the one a launch would get now.
+                            ledger_tick.set_confinement(
+                                v.id.as_str(),
+                                v.confinement,
+                                v.confinement_next,
+                                now_ms(),
+                            );
                         }
                         // ADR-0093: what a later node needs to take up an adapter agent the holder runs (it cannot ask the adapter again).
                         for (agent, session, capabilities) in &adapter_states {

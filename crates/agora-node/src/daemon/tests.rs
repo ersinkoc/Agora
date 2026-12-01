@@ -233,6 +233,8 @@ mod announce_tests {
             skips_permissions: false,
             runs_inside: None,
             account: None,
+            confinement: None,
+            confinement_next: "off",
         }
     }
 
@@ -1304,6 +1306,8 @@ mod process_record_tests {
             skips_permissions: false,
             runs_inside: None,
             account: None,
+            confinement: None,
+            confinement_next: "off",
         };
         let exited = |code| SupervisorEvent::Exited {
             agent: AgentId::new("agent-1"),

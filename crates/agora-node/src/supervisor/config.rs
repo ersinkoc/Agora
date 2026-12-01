@@ -798,6 +798,15 @@ impl Supervisor {
 
     /// t-574 (ADR-0134 decision 5): the account the agent's current launch uses (`None`: its ordinary configuration), kept for the
     /// node's session ledger, so removing an account is refused only while a run that started with it runs or waits to be resumed.
+    /// t-577 (ADR-0047): the confinement level the agent's current launch gets, kept for the node's session ledger, so a run the holder
+    /// keeps through a node restart can say that a restart would confine it more.
+    pub(super) fn note_level(&self, id: &AgentId, level: crate::sandbox::Level) {
+        self.launched_levels
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id.clone(), level.name());
+    }
+
     pub(super) fn note_account(&self, id: &AgentId, account: Option<&str>) {
         self.launched_accounts
             .lock()
@@ -845,6 +854,7 @@ impl Supervisor {
         // a clean environment, so leaving the variable out would quietly give it its ordinary configuration).
         let account = self.account_launch(project, kind)?;
         self.note_account(id, account.as_ref().map(|a| a.2.as_str()));
+        self.note_level(id, self.sandbox.level_for(project, kind));
         if let Some((env, root, _)) = account {
             return Ok(vec![(env, root.display().to_string())]);
         }

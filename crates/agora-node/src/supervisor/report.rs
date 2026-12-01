@@ -382,6 +382,11 @@ impl Supervisor {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         // An agent the node no longer has does not keep its entry.
         launched.retain(|id, _| self.agents.contains_key(id) || self.adapters.contains_key(id));
+        let mut levels = self
+            .launched_levels
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        levels.retain(|id, _| self.agents.contains_key(id) || self.adapters.contains_key(id));
         let mut out: Vec<AgentView> = self
             .agents
             .iter()
@@ -405,28 +410,40 @@ impl Supervisor {
                 launch_settings: e.launch.settings.clone(),
                 runs_inside: e.inside.clone(),
                 account: launched.get(id).cloned(),
+                confinement: levels.get(id).copied(),
+                confinement_next: self
+                    .sandbox
+                    .level_for(&e.agent.project.to_string(), &e.agent.kind)
+                    .name(),
             })
             .collect();
-        out.extend(self.adapters.iter().map(|(id, e)| AgentView {
-            directory: e.agent.worktree.is_none(),
-            terminal: false,
-            level: e.agent.level,
-            id: id.clone(),
-            kind: e.agent.kind.clone(),
-            state: e.agent.state(),
-            reported: e.state_reported,
-            worktree: e.worktree.clone(),
-            branch: e.branch.clone(),
-            project: e.agent.project.to_string(),
-            running: e.running,
-            restarts: e.restarts,
-            run_id: e.run_id.filter(|_| e.running),
-            parent: self.parents.get(id).cloned(),
-            launch_options: e.launch.ids.clone(),
-            skips_permissions: e.launch.skips_permissions,
-            launch_settings: e.launch.settings.clone(),
-            runs_inside: None,
-            account: launched.get(id).cloned(),
+        out.extend(self.adapters.iter().map(|(id, e)| {
+            AgentView {
+                directory: e.agent.worktree.is_none(),
+                terminal: false,
+                level: e.agent.level,
+                id: id.clone(),
+                kind: e.agent.kind.clone(),
+                state: e.agent.state(),
+                reported: e.state_reported,
+                worktree: e.worktree.clone(),
+                branch: e.branch.clone(),
+                project: e.agent.project.to_string(),
+                running: e.running,
+                restarts: e.restarts,
+                run_id: e.run_id.filter(|_| e.running),
+                parent: self.parents.get(id).cloned(),
+                launch_options: e.launch.ids.clone(),
+                skips_permissions: e.launch.skips_permissions,
+                launch_settings: e.launch.settings.clone(),
+                runs_inside: None,
+                account: launched.get(id).cloned(),
+                confinement: levels.get(id).copied(),
+                confinement_next: self
+                    .sandbox
+                    .level_for(&e.agent.project.to_string(), &e.agent.kind)
+                    .name(),
+            }
         }));
         out.sort_by(|a, b| a.id.cmp(&b.id));
         out

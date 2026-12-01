@@ -119,6 +119,12 @@ pub struct Entry {
     /// written by the node that launched it ([`Ledger::set_account`]); `None` when not known (an entry from before, or not written yet),
     /// which `agora node account remove` treats as possibly any account of the kind. Never leaves the machine.
     pub account: Option<String>,
+    /// t-577 (ADR-0047): the confinement level its current run was launched with (`off`, `worktree` or `worktree-offline`), written by
+    /// the node that launched it; `None` when not known (an entry from before, or a run this node took up without one).
+    pub confinement: Option<String>,
+    /// t-577: the level a launch of this agent would get now, under the policy of the node that runs it (read when that node started).
+    /// Stricter than [`Self::confinement`] means a restart applies more confinement than the run has.
+    pub confinement_next: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -422,6 +428,14 @@ fn field(v: &Value, k: &str) -> String {
         .to_string()
 }
 
+/// A confinement level as the node writes it (`off`, `worktree`, `worktree-offline`); anything else is not known.
+fn level_word(v: &Value, k: &str) -> Option<String> {
+    v.get(k)
+        .and_then(Value::as_str)
+        .filter(|w| matches!(*w, "off" | "worktree" | "worktree-offline"))
+        .map(str::to_string)
+}
+
 fn number(v: &Value, k: &str) -> u64 {
     v.get(k).and_then(Value::as_u64).unwrap_or(0)
 }
@@ -502,6 +516,8 @@ impl Entry {
             "adapter_session": self.adapter_session,
             "adapter_capabilities": self.adapter_capabilities,
             "account": self.account,
+            "confinement": self.confinement,
+            "confinement_next": self.confinement_next,
         })
     }
 
@@ -606,6 +622,8 @@ impl Entry {
                 .and_then(Value::as_str)
                 .filter(|a| a.is_empty() || crate::accounts::is_account_id(a))
                 .map(str::to_string),
+            confinement: level_word(v, "confinement"),
+            confinement_next: level_word(v, "confinement_next"),
         };
         (!e.agent_id.is_empty() && !e.kind.is_empty()).then_some(e)
     }
@@ -927,6 +945,35 @@ impl Ledger {
             return true;
         }
         e.account = Some(account.to_string());
+        e.updated_at_ms = now_ms;
+        st.dirty = true;
+        drop(st);
+        let _ = self.flush();
+        true
+    }
+
+    /// t-577: the confinement level the agent's current run was launched with (`None`: this node did not launch it, so what was written
+    /// stays) and the one a launch would get now. Written when it changed. `false` when the ledger does not hold the agent yet (try
+    /// again later), as [`Self::set_process`].
+    pub fn set_confinement(
+        &self,
+        agent_id: &str,
+        launched: Option<&str>,
+        next: &str,
+        now_ms: u64,
+    ) -> bool {
+        let mut st = self.st();
+        let Some(e) = st.entries.get_mut(agent_id) else {
+            return false;
+        };
+        let launched = launched
+            .map(str::to_string)
+            .or_else(|| e.confinement.clone());
+        if e.confinement == launched && e.confinement_next.as_deref() == Some(next) {
+            return true;
+        }
+        e.confinement = launched;
+        e.confinement_next = Some(next.to_string());
         e.updated_at_ms = now_ms;
         st.dirty = true;
         drop(st);
@@ -1550,6 +1597,37 @@ mod tests {
             state: state as i32,
             reported: false,
         })
+    }
+
+    /// t-577: the level a run was launched with and the one a launch would get now are kept through a restart of the node; a take-up
+    /// (no level of its own) keeps what was written, and a word the node does not write is not known.
+    #[test]
+    fn a_runs_confinement_and_the_next_launchs_are_kept_and_a_take_up_keeps_the_launched_one() {
+        let dir = temp("confinement");
+        let l = Ledger::open(&dir, 1).unwrap();
+        l.observe(&started("agent-1", "/wt/a", ""), 1);
+        assert!(l.set_confinement("agent-1", Some("off"), "off", 2));
+        drop(l);
+        let l = Ledger::open(&dir, 20).unwrap();
+        // The next node's policy confines more; it took the run up, so it says only the next level.
+        assert!(l.set_confinement("agent-1", None, "worktree", 21));
+        let e = l.get("agent-1").unwrap();
+        assert_eq!(
+            (e.confinement.as_deref(), e.confinement_next.as_deref()),
+            (Some("off"), Some("worktree"))
+        );
+        drop(l);
+        let file = dir.join(LEDGER_DIR).join(LEDGER_FILE);
+        let text = std::fs::read_to_string(&file)
+            .unwrap()
+            .replace("\"worktree\"", "\"anything\"");
+        std::fs::write(&file, text).unwrap();
+        let l = Ledger::open(&dir, 30).unwrap();
+        let e = l.get("agent-1").unwrap();
+        assert_eq!(
+            (e.confinement.as_deref(), e.confinement_next),
+            (Some("off"), None)
+        );
     }
 
     /// t-574: the account a run started with is kept through a restart of the node; an entry with none written, or with a value that is
