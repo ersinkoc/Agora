@@ -545,6 +545,7 @@ cli-update-manifest = Sürümün imzalı listesi bu indirmeyle uyuşmuyor ({ $re
 cli-update-version-mismatch = İndirilen program, indirildiği sürüm olduğunu söylemiyor (söylediği: { $reason }); yeni bir adla sunulmuş eski bir sürüm olabilir. Hiçbir şey değişmedi.
 cli-update-older = { $version } kuruluyor; bu, bu programdan ({ $current }) eski bir sürüm, ama adıyla istendi.
 cli-update-needs-key = Yayının imzalı olması gerekir: açık anahtarını Agora klasörüne release-key adıyla kaydedin (ya da --release-key DOSYA verin). Yalnızca sağlama toplamıyla yetinmek için --unsigned kullanın. Hiçbir şey değişmedi.
+cli-release-key-missing = Yayın anahtarı dosyası { $path } yok. Hiçbir şey yapılmadı.
 cli-adapter-failed = Bağdaştırıcı kurulmadı: { $reason }
 cli-adapter-no-registry = Kayıt defteri belirtilmedi. --registry URL verin ya da adresini hub klasöründeki registry-url dosyasına yazın. Hiçbir şey değişmedi.
 cli-adapter-no-key = Kayıt defterinin kök anahtarı sabitlenmemiş: Agora klasörüne registry-root-key adıyla kaydedin (ya da --root-key DOSYA verin). Hiçbir şey değişmedi.

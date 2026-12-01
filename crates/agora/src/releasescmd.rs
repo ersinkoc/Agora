@@ -179,6 +179,9 @@ pub fn hub_releases(say: &Say, o: &Opts) -> ExitCode {
             if !hub.is_dir() {
                 return crate::hubcli::not_here(say, o);
             }
+            if let Some(code) = crate::update::typed_key_missing(say, o) {
+                return code;
+            }
             match add(o, &hub, version) {
                 Ok(m) => {
                     say.out(

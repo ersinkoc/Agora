@@ -290,6 +290,21 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
     );
     assert_eq!(std::fs::read(&program).unwrap(), original);
 
+    // A --release-key that is not there: refused before anything is fetched (a typo is never the built-in key), also with --unsigned.
+    for extra in [&[][..], &["--unsigned"][..]] {
+        let missing = dir.join("no-such-key");
+        let mut args = vec!["--release-key", missing.to_str().unwrap()];
+        args.extend_from_slice(extra);
+        let out = run(&args, &home);
+        assert!(
+            out.status.code() == Some(2)
+                && String::from_utf8_lossy(&out.stderr).contains("no-such-key"),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(std::fs::read(&program).unwrap(), original);
+    }
+
     // A key that did not sign it: refused.
     let wrong = allowed(&dir, &other_key, "wrong-signers");
     let out = run(&["--release-key", &wrong.to_string_lossy()], &home);
@@ -503,6 +518,16 @@ fn a_hub_keeps_a_release_only_as_its_signed_manifest_names_it() {
     // `--channel` only confirms the version's own channel: a stable version asked for as preview is refused before any download.
     let out = run(&["add", "9.9.9", "--channel", "preview"]);
     assert!(!out.status.success() && !kept("9.9.9"));
+    // A --release-key that is not there: refused, nothing fetched or kept (the hub's own pin would not be used either).
+    let missing = dir.join("no-such-key");
+    let out = run(&["add", "9.9.9", "--release-key", missing.to_str().unwrap()]);
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!kept("9.9.9"));
     // A version that is not a release tag never becomes a path or a URL: refused as bad arguments, nothing fetched or made.
     for bad in ["../9.9.9", "9.9.9/x", "9.9", ".."] {
         assert_eq!(run(&["add", bad]).status.code(), Some(2), "{bad}");

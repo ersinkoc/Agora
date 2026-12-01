@@ -557,6 +557,7 @@ cli-update-manifest = The release's signed list does not match this download ({ 
 cli-update-version-mismatch = The download does not say it is the version it was fetched as (it says: { $reason }), so it may be an older release under a newer name. Nothing was changed.
 cli-update-older = Installing { $version }, which is older than this program ({ $current }), because it was asked for by name.
 cli-update-needs-key = The release has to be signed: save its key as release-key in the Agora folder (or pass --release-key FILE), or accept a checksum only with --unsigned. Nothing was changed.
+cli-release-key-missing = The release key file { $path } does not exist. Nothing was done.
 cli-adapter-failed = The adapter was not installed: { $reason }
 cli-adapter-no-registry = No registry is set. Pass --registry URL, or put its address in registry-url in the hub folder. Nothing was changed.
 cli-adapter-no-key = The registry's root key is not pinned: save it as registry-root-key in the Agora folder (or pass --root-key FILE). Nothing was changed.

@@ -328,7 +328,24 @@ fn version_in(output: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// A `--release-key FILE` the person typed that is not there refuses (exit 2): a typo never quietly means another trust root. Only
+/// the default `<home>/release-key` (or `<hub>/release-key`) being absent falls back to the key this program carries.
+pub(crate) fn typed_key_missing(say: &Say, o: &Opts) -> Option<ExitCode> {
+    let key = o.release_key.as_ref()?;
+    if std::fs::symlink_metadata(key).is_ok() {
+        return None;
+    }
+    say.err(
+        key!("cli-release-key-missing"),
+        &[("path", key.display().to_string().into())],
+    );
+    Some(ExitCode::from(2))
+}
+
 pub fn update(say: &Say, o: &Opts) -> ExitCode {
+    if let Some(code) = typed_key_missing(say, o) {
+        return code;
+    }
     let base = o
         .release_url
         .clone()
