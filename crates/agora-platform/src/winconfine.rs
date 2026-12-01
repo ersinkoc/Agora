@@ -16,8 +16,9 @@ use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, LocalFree, FILET
 use windows_sys::Win32::Security::Authorization::{
     BuildTrusteeWithSidW, ConvertSidToStringSidW,
     ConvertStringSecurityDescriptorToSecurityDescriptorW, ConvertStringSidToSidW,
-    GetNamedSecurityInfoW, SetEntriesInAclW, SetNamedSecurityInfoW, EXPLICIT_ACCESS_W,
-    GRANT_ACCESS, REVOKE_ACCESS, SDDL_REVISION_1, SE_FILE_OBJECT,
+    GetNamedSecurityInfoW, GetSecurityInfo, SetEntriesInAclW, SetNamedSecurityInfoW,
+    SetSecurityInfo, EXPLICIT_ACCESS_W, GRANT_ACCESS, REVOKE_ACCESS, SDDL_REVISION_1,
+    SE_FILE_OBJECT,
 };
 use windows_sys::Win32::Security::Cryptography::{
     BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
@@ -98,10 +99,30 @@ fn self_grant_enabled() -> bool {
     SELF_GRANT_WRITE_OWNER
 }
 
+/// Whether `p` names a named pipe (`\\.\pipe\...`, also spelled with `/` or `?`), which a confinement never grants (ADR-0083
+/// Amendment A).
+pub(crate) fn pipe_path(p: &Path) -> bool {
+    let s = p.to_string_lossy().replace('/', "\\").to_ascii_lowercase();
+    s.starts_with(r"\\.\pipe\") || s.starts_with(r"\\?\pipe\")
+}
+
 /// Ledger line markers.
 const HERE_MARK: &str = "here";
 const LABEL_LINE: &str = "#label";
 const WO_LINE: &str = "#wo";
+/// `#socket\t<path>\t<agent SID>`: the agent's entry on an owner-listed socket file (ADR-0083 Amendment A); `#socketlabel\t<path>`:
+/// that file's Low label, shared by the agents given it. Both are changed only through a handle to the socket itself ([`open_socket`]),
+/// never by its path, and the lines come after every other line so a ledger an older node reads is undone as before.
+const SOCKET_LINE: &str = "#socket";
+const SOCKET_LABEL_LINE: &str = "#socketlabel";
+
+fn socket_line(path: &Path, sid: &str) -> String {
+    format!("{SOCKET_LINE}\t{}\t{sid}", ledger_path(path))
+}
+
+fn socket_label_line(path: &Path) -> String {
+    format!("{SOCKET_LABEL_LINE}\t{}", ledger_path(path))
+}
 /// The owner line of a ledger whose spawn has ended with entries it could not take back: no live process, so it is stale.
 const ENDED_OWNER: &str = "#owner\t0\t0";
 /// A ledger folder whose name is not valid Unicode is written as this mark followed by its UTF-16 units in hex. A lossy spelling would
@@ -680,6 +701,292 @@ fn has_other_names(path: &Path) -> io::Result<bool> {
     Ok(!reparse && links > 1)
 }
 
+/// `IO_REPARSE_TAG_AF_UNIX`: the reparse tag Windows gives an AF_UNIX socket file.
+const IO_REPARSE_TAG_AF_UNIX: u32 = 0x8000_0023;
+
+/// Whether the open `file` is an AF_UNIX socket file itself (a reparse point tagged `IO_REPARSE_TAG_AF_UNIX`), asked of the handle.
+fn is_af_unix(file: &std::fs::File) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileAttributeTagInfo, GetFileInformationByHandleEx, FILE_ATTRIBUTE_REPARSE_POINT,
+        FILE_ATTRIBUTE_TAG_INFO,
+    };
+    // SAFETY: an all-zero structure is a valid out-buffer.
+    let mut info: FILE_ATTRIBUTE_TAG_INFO = unsafe { std::mem::zeroed() };
+    // SAFETY: a live handle owned by `file`, and an out-buffer of the size given.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle() as HANDLE,
+            FileAttributeTagInfo,
+            (&raw mut info).cast(),
+            std::mem::size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+        )
+    };
+    ok != 0
+        && info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        && info.ReparseTag == IO_REPARSE_TAG_AF_UNIX
+}
+
+/// `path` opened as itself, never followed (a link or junction there is opened, not its target), with `access`.
+fn open_unfollowed(path: &Path, access: u32) -> Option<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    };
+    std::fs::OpenOptions::new()
+        .access_mode(access)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
+        .ok()
+}
+
+/// What an owner-listed socket file gets (ADR-0083 Amendment A): what a connection asks for, and no `DELETE`, so the agent cannot
+/// remove or replace the socket.
+const SOCKET_MASK: u32 = FILE_GENERIC_READ | FILE_GENERIC_WRITE;
+/// `READ_CONTROL | WRITE_DAC | WRITE_OWNER` (the label needs `WRITE_OWNER`) and the attributes, to check and change a socket file's
+/// security through one handle.
+const SOCKET_HANDLE_ACCESS: u32 = 0x0002_0000 | 0x0004_0000 | WRITE_OWNER | FILE_READ_ATTRIBUTES;
+
+/// The AF_UNIX socket file at `path`, opened as itself for changing its DACL and label, or `None` when `path` is not one now (also when
+/// it was swapped for a link or a junction). Every change to an owner-listed socket goes through such a handle, never through the path
+/// again: a name swapped after the check reaches nothing, and nothing is ever walked as a tree.
+fn open_socket(path: &Path) -> Option<std::fs::File> {
+    open_unfollowed(path, SOCKET_HANDLE_ACCESS).filter(is_af_unix)
+}
+
+/// What the socket's DACL says, asked of its handle: whether `Users` or `Everyone` may write it (or it has no DACL at all), and whether
+/// `sid` has an entry of its own there. `None` when the DACL cannot be read.
+fn socket_dacl_facts(file: &std::fs::File, sid: PSID) -> Option<(bool, bool)> {
+    use std::os::windows::io::AsRawHandle;
+    let refused: Vec<Sid> = REFUSED_WRITERS
+        .iter()
+        .map(|s| Sid::from_string(s))
+        .collect::<io::Result<_>>()
+        .ok()?;
+    let (mut dacl, mut descriptor) = (null_mut::<ACL>(), null_mut());
+    // SAFETY: a live handle; out pointers freed below.
+    let err = unsafe {
+        GetSecurityInfo(
+            file.as_raw_handle() as HANDLE,
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            &mut dacl,
+            null_mut(),
+            &mut descriptor,
+        )
+    };
+    if err != 0 {
+        return None;
+    }
+    let (mut broad, mut own) = (dacl.is_null(), false);
+    if !dacl.is_null() {
+        // SAFETY: a valid ACL from the call above.
+        let count = unsafe { (*dacl).AceCount };
+        for i in 0..u32::from(count) {
+            let mut ace = null_mut();
+            // SAFETY: index within AceCount.
+            if unsafe { GetAce(dacl, i, &mut ace) } == 0 {
+                continue;
+            }
+            // SAFETY: every ACE starts with an ACE_HEADER.
+            let header = unsafe { &*(ace.cast::<ACE_HEADER>()) };
+            // An allow entry (type 0) that applies to this object (not INHERIT_ONLY, 0x08).
+            if header.AceType != 0 || header.AceFlags & 0x08 != 0 {
+                continue;
+            }
+            // SAFETY: type 0 is an ACCESS_ALLOWED_ACE; its SID starts at `SidStart`.
+            let allowed = unsafe { &*(ace.cast::<ACCESS_ALLOWED_ACE>()) };
+            let ace_sid: PSID = (&allowed.SidStart as *const u32).cast_mut().cast();
+            // SAFETY: valid SIDs.
+            if allowed.Mask & ANY_WRITE != 0
+                && refused
+                    .iter()
+                    .any(|s| unsafe { EqualSid(ace_sid, s.0) } != 0)
+            {
+                broad = true;
+            }
+            // SAFETY: valid SIDs. INHERITED_ACE is 0x10.
+            if header.AceFlags & 0x10 == 0 && unsafe { EqualSid(ace_sid, sid) } != 0 {
+                own = true;
+            }
+        }
+    }
+    if !descriptor.is_null() {
+        // SAFETY: allocated by GetSecurityInfo.
+        unsafe { LocalFree(descriptor) };
+    }
+    Some((broad, own))
+}
+
+/// Whether the socket carries a mandatory label of its own (not inherited), asked of its handle; `None` when it cannot be read.
+fn socket_has_explicit_label(file: &std::fs::File) -> Option<bool> {
+    use std::os::windows::io::AsRawHandle;
+    let (mut sacl, mut descriptor) = (null_mut::<ACL>(), null_mut());
+    // SAFETY: a live handle; out pointers freed below.
+    let err = unsafe {
+        GetSecurityInfo(
+            file.as_raw_handle() as HANDLE,
+            SE_FILE_OBJECT,
+            LABEL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            &mut sacl,
+            &mut descriptor,
+        )
+    };
+    if err != 0 {
+        return None;
+    }
+    let mut explicit = false;
+    if !sacl.is_null() {
+        // SAFETY: a valid ACL from the call above.
+        let count = unsafe { (*sacl).AceCount };
+        for i in 0..u32::from(count) {
+            let mut ace = null_mut();
+            // SAFETY: index within AceCount; every ACE starts with an ACE_HEADER; INHERITED_ACE is 0x10.
+            if unsafe { GetAce(sacl, i, &mut ace) } != 0
+                && unsafe { &*(ace.cast::<ACE_HEADER>()) }.AceFlags & 0x10 == 0
+            {
+                explicit = true;
+            }
+        }
+    }
+    if !descriptor.is_null() {
+        // SAFETY: allocated by GetSecurityInfo.
+        unsafe { LocalFree(descriptor) };
+    }
+    Some(explicit)
+}
+
+/// Adds (`grant`) or removes `sid`'s entry on the socket through its handle, inheriting nothing (a file has no children).
+fn change_socket_acl(file: &std::fs::File, sid: PSID, grant: bool) -> io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    let handle = file.as_raw_handle() as HANDLE;
+    let (mut dacl, mut descriptor) = (null_mut::<ACL>(), null_mut());
+    // SAFETY: a live handle; out pointers freed below.
+    let err = unsafe {
+        GetSecurityInfo(
+            handle,
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            &mut dacl,
+            null_mut(),
+            &mut descriptor,
+        )
+    };
+    if err != 0 {
+        return Err(io::Error::from_raw_os_error(err as i32));
+    }
+    // SAFETY: an all-zero EXPLICIT_ACCESS_W is a valid start.
+    let mut access: EXPLICIT_ACCESS_W = unsafe { std::mem::zeroed() };
+    access.grfAccessPermissions = SOCKET_MASK;
+    access.grfAccessMode = if grant { GRANT_ACCESS } else { REVOKE_ACCESS };
+    access.grfInheritance = 0;
+    // SAFETY: `sid` is a valid SID that outlives the call.
+    unsafe { BuildTrusteeWithSidW(&mut access.Trustee, sid) };
+    let mut new_acl = null_mut();
+    // SAFETY: one entry, the existing DACL (kept alive by `descriptor`).
+    let err = unsafe { SetEntriesInAclW(1, &access, dacl, &mut new_acl) };
+    let result = if err != 0 {
+        Err(io::Error::from_raw_os_error(err as i32))
+    } else {
+        // SAFETY: a live handle opened with `WRITE_DAC` and a valid ACL.
+        let err = unsafe {
+            SetSecurityInfo(
+                handle,
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                null_mut(),
+                null_mut(),
+                new_acl,
+                null(),
+            )
+        };
+        if err == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::from_raw_os_error(err as i32))
+        }
+    };
+    // SAFETY: both were allocated by the calls above and are freed once.
+    unsafe {
+        if !new_acl.is_null() {
+            LocalFree(new_acl.cast());
+        }
+        LocalFree(descriptor);
+    }
+    result
+}
+
+/// Puts the Low label on the socket (`low`), or takes its label away, through its handle; the label inherits nothing.
+fn set_socket_label(file: &std::fs::File, low: bool) -> io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    let sddl: &std::ffi::OsStr = if low {
+        "S:(ML;;NW;;;LW)".as_ref()
+    } else {
+        "S:".as_ref()
+    };
+    let mut sd = null_mut();
+    // SAFETY: a valid NUL-terminated string and an out pointer.
+    if unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            wide(sddl).as_ptr(),
+            SDDL_REVISION_1,
+            &mut sd,
+            null_mut(),
+        )
+    } == 0
+    {
+        return Err(last_error());
+    }
+    let (mut present, mut defaulted, mut sacl) = (0i32, 0i32, null_mut::<ACL>());
+    // SAFETY: `sd` is valid until freed below.
+    unsafe { GetSecurityDescriptorSacl(sd, &mut present, &mut sacl, &mut defaulted) };
+    // SAFETY: a live handle opened with `WRITE_OWNER` and a valid (possibly empty) SACL.
+    let err = unsafe {
+        SetSecurityInfo(
+            file.as_raw_handle() as HANDLE,
+            SE_FILE_OBJECT,
+            LABEL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            null(),
+            sacl,
+        )
+    };
+    // SAFETY: allocated by the conversion above.
+    unsafe { LocalFree(sd) };
+    if err == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::from_raw_os_error(err as i32))
+    }
+}
+
+/// Takes back what one agent got on an owner-listed socket: its entry, and the label when `label` (no live agent uses it any more).
+/// Reopened as itself: a path that is no longer an AF_UNIX socket file (gone, or swapped for a link) is left alone. Whether all of it
+/// is gone.
+fn take_socket_back(path: &Path, sid: PSID, label: bool) -> bool {
+    let Some(file) = open_socket(path) else {
+        return true;
+    };
+    let mut done = true;
+    if matches!(socket_dacl_facts(&file, sid), Some((_, true)))
+        && change_socket_acl(&file, sid, false).is_err()
+    {
+        done = false;
+    }
+    if label && set_socket_label(&file, false).is_err() {
+        done = false;
+    }
+    done
+}
+
 /// The first file or folder at or below `root` whose own DACL lets `Users` or `Everyone` write (Amendment B, 4). Walks the whole tree:
 /// a single child with such a grant would let any confined agent write there through the Low label.
 ///
@@ -993,6 +1300,8 @@ struct Plan<'a> {
     labels: &'a [PathBuf],
     /// The node's logon SID, which may get `WRITE_OWNER` on the labelled folders.
     logon: &'a str,
+    /// Owner-listed socket files, each with whether this agent labels it.
+    sockets: &'a [(PathBuf, bool)],
 }
 
 fn wo_line(path: &Path, logon: &str) -> String {
@@ -1012,6 +1321,14 @@ fn write_ledger(file: &Path, plan: &Plan) -> io::Result<()> {
         text.push_str(&wo_line(p, plan.logon));
         text.push('\n');
         text.push_str(&format!("{LABEL_LINE}\t{}\n", ledger_path(p)));
+    }
+    for (p, label) in plan.sockets {
+        text.push_str(&socket_line(p, plan.sid));
+        text.push('\n');
+        if *label {
+            text.push_str(&socket_label_line(p));
+            text.push('\n');
+        }
     }
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
@@ -1035,6 +1352,8 @@ pub(crate) struct Confinement {
     granted_here: Vec<PathBuf>,
     /// Folders this agent labelled Low (or found labelled by a live agent and shares).
     labelled: Vec<PathBuf>,
+    /// Owner-listed socket files this agent was given, each with whether it labelled the file (ADR-0083 Amendment A).
+    sockets: Vec<(PathBuf, bool)>,
     logon: Option<LogonSid>,
     logon_text: String,
     ledger: PathBuf,
@@ -1080,6 +1399,37 @@ impl Confinement {
                 wanted.push((p.clone(), WRITE_MASK));
             }
         }
+        // ADR-0083 Amendment A: an AF_UNIX socket file the owner listed (`sandbox.sockets`) gets the agent's entry (what a connection
+        // asks for, no `DELETE`) and the Low label, recorded in the ledger and taken back with the rest. Only a socket file that exists
+        // at the start: a folder (the worktree and the private temp folder are write grants already; an owner's folder is not opened),
+        // a regular file listed by mistake and a path not made yet are left out. A named pipe is never granted: that would change
+        // another program's own ACL (`agora doctor` names one it ignores). A socket whose own ACL lets `Users` or `Everyone` write is
+        // left out too, as such a folder is refused (`preflight`): labelled Low it would be open to every Low process on the machine.
+        // Each is opened as itself once, here, and checked and changed through that handle only: a name swapped for a link or a
+        // junction after the check changes nothing but the socket, and nothing is walked as a tree. One the user labelled on purpose
+        // keeps its label (as a folder does).
+        let mut socket_paths: Vec<&PathBuf> = Vec::new();
+        for p in &sandbox.sockets {
+            if !pipe_path(p) && !wanted.iter().any(|(w, _)| w == p) && !socket_paths.contains(&p) {
+                socket_paths.push(p);
+            }
+        }
+        let sockets: Vec<(PathBuf, bool, std::fs::File)> = socket_paths
+            .into_iter()
+            .filter_map(|p| {
+                let file = open_socket(p)?;
+                if !matches!(socket_dacl_facts(&file, sid.0), Some((false, _))) {
+                    return None;
+                }
+                let label = match socket_has_explicit_label(&file)? {
+                    false => true,
+                    true => line_in_use_elsewhere(&socket_label_line(p), &ledger),
+                };
+                Some((p.clone(), label, file))
+            })
+            .collect();
+        let socket_plan: Vec<(PathBuf, bool)> =
+            sockets.iter().map(|(p, l, _)| (p.clone(), *l)).collect();
         // Recorded before anything is changed: a crash between the two leaves a ledger that recovery can undo.
         let all: Vec<PathBuf> = wanted.iter().map(|(p, _)| p.clone()).collect();
         let mut destinations = all.clone();
@@ -1117,6 +1467,7 @@ impl Confinement {
                 above: &above,
                 labels: &labels,
                 logon: &logon_text,
+                sockets: &socket_plan,
             },
         )?;
         let mut confinement = Self {
@@ -1125,6 +1476,7 @@ impl Confinement {
             granted: Vec::new(),
             granted_here: Vec::new(),
             labelled: Vec::new(),
+            sockets: Vec::new(),
             logon,
             logon_text,
             ledger,
@@ -1196,6 +1548,14 @@ impl Confinement {
                 return Err(refused(SandboxRefusal::LabelFailed));
             }
         }
+        for (path, label, file) in sockets {
+            // Recorded first (see above). One that cannot be changed is left out, never a reason to refuse the start: `drop` takes
+            // back what went on.
+            confinement.sockets.push((path, label));
+            if !(label && set_socket_label(&file, true).is_err()) {
+                let _ = change_socket_acl(&file, confinement.sid.0, true);
+            }
+        }
         confinement.token = restricted_token(&confinement.sid)?;
         Ok(confinement)
     }
@@ -1231,6 +1591,15 @@ impl Drop for Confinement {
                 {
                     all_removed = false;
                 }
+            }
+        }
+        // Owner-listed sockets, through a handle to each (see `open_socket`): the entry unless a relaunch still uses it, the label unless
+        // another live agent does.
+        for (path, label) in &self.sockets {
+            let entry = !line_in_use_elsewhere(&socket_line(path, &self.sid_text), &self.ledger);
+            let label = *label && !line_in_use_elsewhere(&socket_label_line(path), &self.ledger);
+            if entry && !take_socket_back(path, self.sid.0, label) {
+                all_removed = false;
             }
         }
         // A relaunch of the same agent keeps its SID; while that spawn's ledger lists the same entry, it is still in use. The line names
@@ -1702,6 +2071,16 @@ fn recover_in(ledgers: &Path) {
             let Some((mark, folder)) = line.split_once('\t') else {
                 continue;
             };
+            if mark == SOCKET_LABEL_LINE {
+                // Through a handle to the socket itself; one that is gone or no longer a socket is left alone.
+                if !line_in_use_elsewhere(line, &path)
+                    && open_socket(&path_from_ledger(folder))
+                        .is_some_and(|f| set_socket_label(&f, false).is_err())
+                {
+                    clean = false;
+                }
+                continue;
+            }
             let folder_path = &path_from_ledger(folder);
             if !folder_path.exists() || line_in_use_elsewhere(line, &path) {
                 continue;
@@ -1725,6 +2104,20 @@ fn recover_in(ledgers: &Path) {
                         && !line_in_use_elsewhere(line, &path)
                         && has_explicit_ace_for(folder_path, granter.0)
                         && change_acl(folder_path, granter.0, 0, false).is_err()
+                    {
+                        clean = false;
+                    }
+                }
+                continue;
+            }
+            if mark == SOCKET_LINE {
+                // `<path>\t<agent SID>`, taken back through a handle to the socket itself (the label above).
+                let Some((socket, sid)) = folder.rsplit_once('\t') else {
+                    continue;
+                };
+                if let Ok(sid) = Sid::from_string(sid) {
+                    if !line_in_use_elsewhere(line, &path)
+                        && !take_socket_back(&path_from_ledger(socket), sid.0, false)
                     {
                         clean = false;
                     }
@@ -1822,6 +2215,132 @@ mod tests {
             .flatten()
             .map(|e| e.path())
             .collect()
+    }
+
+    /// ADR-0083 Amendment A: every spelling of a named pipe is one (never granted), a socket file's path is not; and only a socket file
+    /// is taken as one, not a regular file, a folder or a path that does not exist.
+    #[test]
+    fn named_pipes_and_socket_files_are_told_apart() {
+        for p in [r"\\.\pipe\docker_engine", "//./pipe/x", r"\\?\PIPE\y"] {
+            assert!(pipe_path(Path::new(p)), "{p}");
+        }
+        for p in [r"C:\Users\x\agent.sock", r"\\.\C:\pipe\x", "pipe"] {
+            assert!(!pipe_path(Path::new(p)), "{p}");
+        }
+    }
+
+    /// A listening AF_UNIX socket at `path`, closed when the returned guard is dropped.
+    struct Listening(windows_sys::Win32::Networking::WinSock::SOCKET);
+
+    impl Listening {
+        fn at(path: &Path) -> Self {
+            use windows_sys::Win32::Networking::WinSock::{
+                bind, listen, socket, WSAStartup, AF_UNIX, INVALID_SOCKET, SOCKADDR, SOCKADDR_UN,
+                SOCK_STREAM, WSADATA,
+            };
+            // SAFETY: an all-zero WSADATA is a valid out-buffer.
+            let mut data: WSADATA = unsafe { std::mem::zeroed() };
+            // SAFETY: a valid out-pointer.
+            assert_eq!(unsafe { WSAStartup(0x0202, &mut data) }, 0);
+            // SAFETY: plain arguments.
+            let s = unsafe { socket(i32::from(AF_UNIX), SOCK_STREAM, 0) };
+            assert_ne!(s, INVALID_SOCKET);
+            let mut addr = SOCKADDR_UN {
+                sun_family: AF_UNIX,
+                sun_path: [0; 108],
+            };
+            for (d, b) in addr.sun_path.iter_mut().zip(path.to_str().unwrap().bytes()) {
+                *d = b as i8;
+            }
+            let len = std::mem::size_of::<SOCKADDR_UN>() as i32;
+            // SAFETY: `addr` is a SOCKADDR_UN of `len` bytes; then a bound socket.
+            unsafe {
+                assert_eq!(bind(s, (&raw const addr).cast::<SOCKADDR>(), len), 0);
+                assert_eq!(listen(s, 1), 0);
+            }
+            Self(s)
+        }
+    }
+
+    impl Drop for Listening {
+        fn drop(&mut self) {
+            // SAFETY: the socket, closed once.
+            unsafe { windows_sys::Win32::Networking::WinSock::closesocket(self.0) };
+        }
+    }
+
+    /// ADR-0083 Amendment A: only an AF_UNIX socket file is opened for a grant, never a regular file, a folder, a missing path or a
+    /// junction (not even one to a folder); a socket's entry and label go on and come off through its handle and inherit nothing; and
+    /// a socket path swapped for a junction after the grant is left alone by the take-back, its target untouched.
+    #[test]
+    fn only_a_socket_file_is_granted_through_its_handle_and_a_swapped_name_is_left_alone() {
+        let root = scratch("socket-grant");
+        let target = root.join("target");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(root.join("plain.txt"), "x").unwrap();
+        let junction = root.join("junction");
+        let made = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(&junction)
+            .arg(&target)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        for p in [
+            root.join("plain.txt"),
+            root.clone(),
+            root.join("missing.sock"),
+            junction.clone(),
+        ] {
+            assert!(open_socket(&p).is_none(), "{}", p.display());
+        }
+
+        let path = root.join("s.sock");
+        let listening = Listening::at(&path);
+        let sid = Sid::from_string(&random_sid_string().unwrap()).unwrap();
+        let file = open_socket(&path).unwrap();
+        assert_eq!(socket_dacl_facts(&file, sid.0), Some((false, false)));
+        set_socket_label(&file, true).unwrap();
+        change_socket_acl(&file, sid.0, true).unwrap();
+        drop(file);
+        let file = open_socket(&path).unwrap();
+        assert_eq!(socket_dacl_facts(&file, sid.0), Some((false, true)));
+        assert_eq!(socket_has_explicit_label(&file), Some(true));
+        drop(file);
+        assert!(take_socket_back(&path, sid.0, true));
+        let file = open_socket(&path).unwrap();
+        assert_eq!(socket_dacl_facts(&file, sid.0), Some((false, false)));
+        assert_eq!(socket_has_explicit_label(&file), Some(false));
+        drop(file);
+
+        // Granted again, then the name is swapped for a junction to a folder holding a Low-labelled file: the take-back reaches
+        // neither the junction's target nor that file.
+        let file = open_socket(&path).unwrap();
+        set_socket_label(&file, true).unwrap();
+        change_socket_acl(&file, sid.0, true).unwrap();
+        drop(file);
+        let keep = target.join("keep.txt");
+        std::fs::write(&keep, "x").unwrap();
+        set_low_label(&keep, true).unwrap();
+        drop(listening);
+        std::fs::remove_file(&path).unwrap();
+        let made = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(&path)
+            .arg(&target)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        assert!(take_socket_back(&path, sid.0, true));
+        assert!(
+            has_explicit_low_label(&keep),
+            "the take-back followed the junction"
+        );
+        assert!(!has_explicit_ace_for(&target, sid.0));
+        let _ = std::process::Command::new("cmd")
+            .args(["/c", "rmdir", "/s", "/q"])
+            .arg(&root)
+            .output();
     }
 
     /// Review of #273, 3: a start that fails after it has changed something (the first folder granted, the second refusing the DACL

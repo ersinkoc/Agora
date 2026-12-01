@@ -572,13 +572,16 @@ fn protected_path_reachable(
     ))
 }
 
-/// ADR-0083: whether this machine refuses a confined agent's connections to unix sockets it was not given (`sockets-profile` on macOS: measured on a real Mac for the agent's own socket, another one and the resolver; or why
-/// not: `sockets-abstract`, `sockets-none`), which socket variables the node leaves out of an agent's environment
-/// (`env-scrubbed`) and which of them the owner let through (`env-passed`). Names only, never values.
+/// ADR-0083: whether this machine refuses a confined agent's connections to unix sockets it was not given (`sockets-profile` on macOS: measured on a real Mac for the agent's own socket, another one and the resolver;
+/// `sockets-token` on Windows, Amendment A: measured on WHITE for the user's pipes, Docker's pipe and sockets inside and outside the
+/// grants; or why not: `sockets-abstract`, `sockets-none`), which socket variables the node leaves out of an agent's environment
+/// (`env-scrubbed`), which of them the owner let through (`env-passed`) and which named pipes the owner listed in `sandbox.sockets`
+/// that no confinement grants (`sockets-pipes-ignored`). Names only, never values.
 fn socket_checks(sandbox: &crate::sandbox::SandboxPolicy) -> Vec<Check> {
     use agora_platform::SocketConfinement as C;
     let mut out = vec![match agora_platform::socket_confinement() {
         // Measured on a real Mac (2026-11-17): own socket open, another closed, resolver open. Other system sockets are not (the text says so).
+        C::Full if std::env::consts::OS == "windows" => check("sockets-token", Status::Ok, ""),
         C::Full => check("sockets-profile", Status::Ok, ""),
         C::AbstractOnly => check("sockets-abstract", Status::Warn, ""),
         C::None => check("sockets-none", Status::Warn, std::env::consts::OS),
@@ -593,6 +596,19 @@ fn socket_checks(sandbox: &crate::sandbox::SandboxPolicy) -> Vec<Check> {
             "env-passed",
             Status::Warn,
             sandbox.pass_env.join(", "),
+        ));
+    }
+    let pipes: Vec<String> = sandbox
+        .sockets
+        .iter()
+        .filter(|s| agora_platform::pipe_path(s))
+        .map(|s| s.display().to_string())
+        .collect();
+    if !pipes.is_empty() {
+        out.push(check(
+            "sockets-pipes-ignored",
+            Status::Warn,
+            pipes.join(", "),
         ));
     }
     out
@@ -1069,6 +1085,9 @@ mod tests {
         .unwrap();
         let got = ids(&run(&inputs));
         let restriction = match agora_platform::socket_confinement() {
+            agora_platform::SocketConfinement::Full if std::env::consts::OS == "windows" => {
+                "sockets-token"
+            }
             agora_platform::SocketConfinement::Full => "sockets-profile",
             agora_platform::SocketConfinement::AbstractOnly => "sockets-abstract",
             agora_platform::SocketConfinement::None => "sockets-none",
@@ -1082,6 +1101,25 @@ mod tests {
                 .map(|c| c.1.as_str()),
             Some("DOCKER_HOST")
         );
+        assert!(!got.iter().any(|c| c.0 == "sockets-pipes-ignored"));
+        // ADR-0083 Amendment A: a named pipe listed in `sandbox.sockets` is named as ignored (Windows spellings; other systems have
+        // no such names and list nothing).
+        std::fs::write(
+            data.join(crate::daemon::POLICY_FILE),
+            "sandbox = worktree\nsandbox.sockets = //./pipe/docker_engine, ~/x.sock\n",
+        )
+        .unwrap();
+        let got = ids(&run(&inputs));
+        let ignored = got.iter().find(|c| c.0 == "sockets-pipes-ignored");
+        if std::env::consts::OS == "windows" {
+            let detail = &ignored.expect("the pipe is named").1;
+            assert!(
+                detail.contains("docker_engine") && !detail.contains("x.sock"),
+                "{detail}"
+            );
+        } else {
+            assert!(ignored.is_none(), "{got:?}");
+        }
     }
 
     /// ADR-0047 decision 1: a policy file that exists and cannot be read (here: a folder) fails the doctor, naming the file; a readable

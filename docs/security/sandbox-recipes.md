@@ -76,20 +76,27 @@ on a real Mac (macOS 27.2.1, 2026-11-17) that the agent's own socket connects, a
 the other system sockets a tool may need (DNS in every tool, `git` over https, `cargo`, `npm`, Claude Code, Codex under `worktree`); a tool that needs one the list does not name fails, and you add it with `sandbox.sockets`. `agora doctor` says which of these this machine does, and which variables the node scrubs and which you
 pass.
 
+**On Windows** (with its confinement switched on, ADR-0050) the confinement itself is the rule (ADR-0083 Amendment A, measured on
+2026-12-01): a confined agent reaches its own mesh pipe and the sockets in its worktree and temp folder, and is refused your named pipes
+(Docker Desktop's `\\.\pipe\docker_engine` among them) and AF_UNIX sockets outside its folders. An AF_UNIX socket file you list in
+`sandbox.sockets` is opened to each confined agent while it runs, and closed again when it ends; it must exist when the agent starts. A
+named pipe cannot be listed (it would change another program's own permissions): `agora doctor` names one you listed and ignores it. TCP to
+`localhost` is not restricted.
+
 **`git` over ssh (`git@host:...`, `ssh://`) does not work in a confined agent**: it reached the keys only through the ssh-agent, and a
 confined agent cannot read `~/.ssh`. Push from your own checkout, or use an https remote with a credential you give that agent on purpose.
 If you accept that the agent can then sign with every key in your ssh-agent, the steps are:
 
 1. In the node's policy file add `sandbox.pass_env = SSH_AUTH_SOCK` (names only; one that is not a plain name, for example `SSH_AUTH_SOCK=/x`
    or `SSH_*`, makes the whole list empty).
-2. On Linux nothing more is needed (the socket rule is not enforced for file-path sockets there). On macOS the socket itself has to be listed: `sandbox.sockets = /private/tmp/com.apple.launchd.XXXX/Listeners` (the value of `SSH_AUTH_SOCK` in your own shell).
+2. On Linux nothing more is needed (the socket rule is not enforced for file-path sockets there). On macOS the socket itself has to be listed: `sandbox.sockets = /private/tmp/com.apple.launchd.XXXX/Listeners` (the value of `SSH_AUTH_SOCK` in your own shell). On Windows the OpenSSH agent is a named pipe, which cannot be given to a confined agent.
 3. Restart the node (`agora node run`): the policy is read only at start. `agora doctor` then lists `SSH_AUTH_SOCK` as passed.
 
 `sandbox.sockets` entries are absolute or `~/` paths (a relative path is dropped); one below the node's own folders, also through a symbolic link, is ignored. A socket
 listed there is reachable by every confined agent on that node. Agents of the ACP kinds reach their client through pipes, and the mesh
 bridge (`agora mesh stdio`) reaches the agent's own mesh socket, which is always allowed; neither needs a line here. An agent hosted by an
 adapter (the ACP kinds) never inherits these variables and `sandbox.pass_env` does not change that. A dev server or a tool of
-yours that talks to a unix socket outside its worktree or temp folder will need that socket listed in `sandbox.sockets` once the macOS rule is switched on.
+yours that talks to a unix socket outside its worktree or temp folder will need that socket listed in `sandbox.sockets` on macOS and Windows.
 
 ## A confined agent's login (ADR-0084)
 

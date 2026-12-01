@@ -43,3 +43,7 @@ base64 = "0.22"
 # The delivery checks are tested against certificates built to be wrong in one way each; already in the tree through the hub.
 rcgen = { version = "0.14", features = ["pem", "x509-parser"] }
 time = "0.3"
+
+[target.'cfg(windows)'.dev-dependencies]
+# ADR-0083 Amendment A's test serves AF_UNIX sockets, which std cannot on Windows; already in the tree through agora-platform.
+windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock"] }

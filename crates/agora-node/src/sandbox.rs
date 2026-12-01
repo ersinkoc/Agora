@@ -232,7 +232,8 @@ pub struct SandboxPolicy {
     /// (`sandbox.pass_env = NAME, ...`). Names only, never values; any malformed entry empties the list.
     pub pass_env: Vec<String>,
     /// ADR-0083: unix sockets the owner adds to every confined agent's allow-list (`sandbox.sockets = <path>, ...`), each of which
-    /// hands the agent whatever the socket's service can do for the user.
+    /// hands the agent whatever the socket's service can do for the user. On Windows only an AF_UNIX socket file that exists at the
+    /// start is granted (Amendment A); a named pipe is ignored and `agora doctor` names it.
     pub sockets: Vec<PathBuf>,
     /// #1146: the folders in the node's home that a user may reach through a link of their own (set by the node: its installed agents,
     /// `<home>/agents`, and its worktrees, `~/proj -> <home>/worktrees/x`). Any other path of the node's reached through a link spelled
