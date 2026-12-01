@@ -8,6 +8,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Looking at a TUI agent asks "Allow typing…?" before anything is typed** (mac, 2026-12-01, real hub): a window signed in from
+  another machine (no grant yet) opened claude-code's tab on blackview and the grant question for **typing** came up at once, in Chrome
+  and in WebKit, with no key pressed. Cause, reproduced on a throw-away stack: a TUI that turns on focus reporting (`CSI ?1004h`; Claude
+  Code and Codex do) makes xterm answer every focus and blur of the terminal with `CSI I` / `CSI O`, which `TerminalView` forwards as
+  `terminal.input` (2 frames on focus, 2 on blur; none without `?1004h`). The node refuses it, and `useGrantFlow` asks. A viewer just
+  clicking through agents gets the question (whether "Not now" holds for the next focus is not checked). **decision** (approvals: needs
+  review): do not raise the grant question for the terminal's own replies (focus reports, and likely DA/CPR answers), only for keys
+  the person pressed; without a grant those replies are dropped.
 - **A focus-stealing plugin once kept the safe-mode key from the window in Google Chrome 158** (mac, 2026-12-01): in
   `scripts/e2e-plugin-sandbox.mjs`'s stealer case (an inert frame calling `window.focus()` every 20 ms), Chrome 158 on macOS takes the
   keyboard only now and then and the window takes it back, so the frame is not stopped (`STEALS_STOPPED` is never reached). In one run
