@@ -74,8 +74,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Remote echo** (t-472, 2026-12-01, 0.3.48): through a hub on another machine over a 1 ms LAN, a key's echo in the web window took
   a constant ~36 ms (p50 36.4, p95 36.7) against ~4 ms at the median with everything on one machine; throughput was the same
   (docs/design/performance.md, "Through a hub on another machine"). Not Nagle on Agora's sockets (TCP_NODELAY on both), not the
-  unused coalescer, not the hub's response time. Next: the same keys with the window on the hub's machine (only node ↔ hub over the
-  network) to find the leg, then the timer or buffer on it.
+  unused coalescer, not the hub's response time, not the network (direct, 1 ms). A mirror run (window on the hub's machine, only
+  node ↔ hub over the network) shows the same p50 36.4 / p95 36.6 ms, so the leg is hub ↔ node. Next: timestamps on one key at the hub
+  (key in, forwarded), the node (socket in, PTY write, PTY read, echo out) and the hub again (echo in, sent), on a throw-away build,
+  to name the timer or buffer; a fix is a hot-path change with a benchmark. On Windows the same constant shows on one machine too.
 - **Durable node handoff writes**: the node writes, syncs and prunes records while it holds the broker mutex. Measured 2026-11-30 on
   blackview (NVMe, load average 4, three runs of 1024 inserts of 30 KiB records): an insert (file and folder synced) takes 6-8 ms at
   p50 and p99 under 10 ms, but its worst was 0.35-1.1 s (a sync stall), during which every mesh call on that node waits; pruning a

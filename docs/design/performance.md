@@ -342,8 +342,14 @@ budget** (network round trip + ≤ 5 ms of Agora, here about 7 ms): every key to
 where the same machine takes about 4 ms at the median. Ruled out so far: Nagle's algorithm on Agora's own sockets (the hub sets
 `TCP_NODELAY` on every accepted connection, `server/accept.rs`, and the node on its uplink, `uplink_client.rs`), output batching on the
 node (`coalesce.rs` is not used on this path), and the hub's own response time (an HTTPS request to it answers its first byte about
-1.5 ms after the TLS handshake). A run with the window on the hub's machine, so that only node ↔ hub crosses the network, is set up to
-tell the two legs apart; until it says which leg holds the 34 ms, see [follow-ups](../backlog/follow-ups.md) ("Remote echo"). The same
+1.5 ms after the TLS handshake), and the network (Tailscale reports the direct LAN path both ways, 1.0 ms).
+
+**Which leg holds it (mirror run, the same day).** The window on the hub's machine (headless Chromium on blackview, the hub on blackview)
+and only the node on gmktec, so that only node ↔ hub crosses the network: key → echo drawn p50 36.4 ms, p95 36.6 ms, max 36.6 ms, and
+p50 36.3, p95 36.6, max 36.7 ms (2 runs of 60 keys, 30 ms apart). The whole delay stays with the node ↔ hub leg; window ↔ hub adds
+nothing measurable. **Attribution limit:** what on that leg holds about 34 ms (the hub's forwarding of the key to the node, the node's
+turnaround from socket to pseudo-terminal and back, or the hub's forwarding of the echo) is not measured yet; it needs a timestamp at
+each of those points on one key. See [follow-ups](../backlog/follow-ups.md) ("Remote echo"). The same
 constant appears with no network at all on Windows (above: hub, node and window on WHITE, quiet echo p50 36 ms, p95 36.6 ms), so the
 browser's drawing path is as much a suspect as either network leg.
 ### Commands through the hub while another machine floods output (architecture review R5)
