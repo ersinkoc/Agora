@@ -631,7 +631,10 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         ["agent", "kinds"] => Box::new(agent_kinds),
         ["agent", "explain"] => Box::new(explaincmd::explain),
         ["agent", "install"] => Box::new(agentcmd::install),
-        ["agent", "source", "add"] => Box::new(agentcmd::source_add),
+        // `split` keeps two words: the operation is the first positional (`agora agent source add FILE`).
+        ["agent", "source"] if opts.positional.first().map(String::as_str) == Some("add") => {
+            Box::new(agentcmd::source_add)
+        }
         ["terminal", "attach"] => Box::new(terminal_attach),
         ["panel"] => Box::new(|say, _| panelcmd::panel(say)),
         ["doctor"] => Box::new(doctor),
@@ -1829,6 +1832,41 @@ mod remote_error_tests {
             let en = Say(Catalog::english()).remote_error_text(&e);
             assert!(en.ends_with(end), "{en:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod source_add_route_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    /// t-621 (gmktec): `agora agent source add FILE` routes as `main` routes it, through `split`; a two-word route that missed it
+    /// printed the usage page.
+    #[test]
+    fn agent_source_add_is_routed_through_split() {
+        let args: Vec<String> = ["agent", "source", "add", "list.json"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let (words, opts) = split(&args).unwrap();
+        assert!(route(&words, &opts).is_some());
+        assert_eq!(
+            opts.positional,
+            vec!["add".to_string(), "list.json".to_string()]
+        );
+        let other: Vec<String> = ["agent", "source", "remove", "x"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let (words, opts) = split(&other).unwrap();
+        assert!(route(&words, &opts).is_none());
+        // `agora node github forget ACTION` takes the same shape.
+        let forget: Vec<String> = ["node", "github", "forget", "00"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let (words, opts) = split(&forget).unwrap();
+        assert!(route(&words, &opts).is_some());
     }
 }
 

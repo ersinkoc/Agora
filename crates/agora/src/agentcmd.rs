@@ -86,7 +86,8 @@ fn open_list(o: &Opts, h: &Path) -> Result<AgentList, InstallError> {
 /// the machine: the hub never writes it. Checked with the machine's root key (`agent-list-root-key` in the Agora folder) first; a list
 /// that does not open changes nothing.
 pub fn source_add(say: &Say, o: &Opts) -> ExitCode {
-    let Some(file) = o.positional.first() else {
+    // The first positional is the operation (`add`), which `route` checked.
+    let Some(file) = o.positional.get(1) else {
         say.err(key!("cli-bad-arguments"), &[]);
         return ExitCode::from(2);
     };
