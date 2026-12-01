@@ -397,6 +397,15 @@ export function chromeAttributes(theme: Pick<Theme, 'chrome' | 'text'>, look: Lo
   return data;
 }
 
+// Marks `root` so no transition runs while a theme is applied, and lifts the mark two frames later (with no frames, as in tests, at
+// once: nothing animates there).
+function holdTransitions(root: StyleTarget) {
+  const raf = typeof globalThis.requestAnimationFrame === 'function' ? globalThis.requestAnimationFrame.bind(globalThis) : undefined;
+  if (!raf) return;
+  root.dataset.themeSwitching = '';
+  raf(() => raf(() => { delete root.dataset.themeSwitching; }));
+}
+
 // Dark and Light are design/tokens.css itself: for them the page's own rules are left to work (nothing set inline), so a script
 // or the gallery that flips `data-theme` still sees both schemes. Any other theme sets its variables on the root, one by one.
 // `scheme` is the one on screen; a theme without it shows its own first scheme.
@@ -405,6 +414,10 @@ export function applyTheme(root: StyleTarget, theme: Pick<Theme, 'tokens' | 'sch
   const s: Scheme = looks[scheme] ? scheme : theme.scheme;
   const look = looks[s] ?? { tokens: theme.tokens, ...noExtras() };
   const plain = !!theme.builtIn && theme.id === DEFAULT_THEME[s];
+  // A change of scheme lands at once: the kit's rows, buttons and tabs fade their colours over 150 ms (`transition-colors`), which on a
+  // theme change drew every row in the other scheme's ink for that moment (and a screenshot taken then caught it). Transitions are off
+  // while the variables change and for two frames after (design/app.css `data-theme-switching`).
+  if (root.dataset.theme && root.dataset.theme !== s) holdTransitions(root);
   for (const [k, v] of Object.entries(cssVariables(look))) {
     if (plain) root.style.removeProperty(k);
     else root.style.setProperty(k, v);

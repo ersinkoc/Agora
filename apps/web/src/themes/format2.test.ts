@@ -483,3 +483,28 @@ describe('limits and the selection', () => {
     expect(readTheme(v2({ dark: { terminal: { selection: '#5cc8c2' } } })).ok && readTheme(v2({ dark: { terminal: { selection: '#5cc8c2' } } }))).toMatchObject({ ok: true });
   });
 });
+
+describe('a change of scheme', () => {
+  it('holds every transition while it is applied and for two frames after, only when the scheme changes', () => {
+    const frames: (() => void)[] = [];
+    const real = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = ((f: () => void) => { frames.push(f); return frames.length; }) as typeof requestAnimationFrame;
+    try {
+      const root = { style: { setProperty() {}, removeProperty() {} }, dataset: {} as Record<string, string | undefined> };
+      const dark = BUILT_IN.find((b) => b.id === 'dark') as Theme;
+      const light = BUILT_IN.find((b) => b.id === 'light') as Theme;
+      applyTheme(root, dark, 'dark');
+      expect(root.dataset.themeSwitching).toBeUndefined(); // the first one: nothing to fade from
+      applyTheme(root, light, 'light');
+      expect(root.dataset.themeSwitching).toBe('');
+      frames.shift()?.();
+      expect(root.dataset.themeSwitching).toBe('');
+      frames.shift()?.();
+      expect(root.dataset.themeSwitching).toBeUndefined();
+      applyTheme(root, light, 'light');
+      expect(root.dataset.themeSwitching).toBeUndefined(); // the same scheme again
+    } finally {
+      globalThis.requestAnimationFrame = real;
+    }
+  });
+});
