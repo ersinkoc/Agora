@@ -85,9 +85,15 @@ signed manifest from 0.3.50 on; `agora hub ssh install`'s remote step does not y
   p95 ~450 ms) that land on whatever runs (a minor GC, paint, layerize, an input event), and the echo while five panes flood is
   p95 1.1–1.2 s (Linux: no stall, p95 94 ms). Not the scale (the same at 100 %), not EcoQoS, and not the machine (a Node busy
   loop saw no gap over 48 ms meanwhile), and not headless: a headed Edge 158 with its GPU gives the same stalls and an echo p95 of
-  1.2–1.8 s (t-512). Left to try: the same run with no other agents on the machine, and a trace with the scheduler and memory
-  categories to see what the renderer's threads wait on. (The quiet echo's constant 36 ms there is most likely perf-panes' phase
-  lock, not Windows: performance.md's LAN section.)
+  1.2–1.8 s (t-512). (The quiet echo's constant 36 ms there is most likely perf-panes' phase lock, not Windows: performance.md's
+  LAN section.) Interim (2026-12-02, that day's main, measurement only): the stalls reproduce (frames p95 414–505 ms, echo p95
+  0.64–1.13 s). A trace shows the renderer main thread with ~450 ms of wall time and ~0 ms of CPU time, and the GPU, browser and
+  network threads idle at the same moments; a thread poller shows Chromium threads in the Ready state (runnable, waiting for a CPU)
+  for 150–1,086 ms while about 25 of the 32 logical CPUs ran the idle thread. Not a job CPU-rate cap (a run started outside every job
+  stalls the same), not memory, not core parking. Every Chromium process ran at priority class BelowNormal, inherited from the node:
+  the Windows logon task starts `agora supervise node` at Task Scheduler's default priority 7 (BelowNormal), and the node, `agora
+  hold` and every agent and build under it inherit that. Left to do: the same run at Normal priority as the control; if the stalls
+  follow the priority, the login service registers its task at Normal priority (`windows.rs`), with a doctor line if cheap.
 
 - **Board handoffs and members** (**decision**, narrowed): a member now gets the hub board's `HandoffCreated` and `MessagePosted`
   (stamped `producer_id: "hub"`, hub-wide agent keys) when the sender is theirs, and for a handoff when both ends are, as the node's
