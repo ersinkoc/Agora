@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **`agora node trust --data DIR` writes where the node never reads** (t-621, gmktec, 2026-12-01): given the Agora home instead of its
+  `data` folder, it writes `DIR/trusted-devices` and says the device "can now answer approvals", while the node reads
+  `<home>/data/trusted-devices`, so every signed action is refused (`not_approved`, `signature`). It should refuse a folder that is not
+  a node's data folder (no `policy`, ledger or identity there) and say which one it meant.
 - **GitHub unconfirmed reviews and comments** (ADR-0143): an unknown review or comment still blocks further writes to the item.
   Find a provider receipt that uniquely attributes the attempt before marking it observed. Close and reopen can use the issue state.
 - **GitHub agent proposals** (ADR-0143): connect a typed suggestion to the existing agent investigation report.

@@ -977,7 +977,10 @@ cli-agent-install-err-tool-missing = A program this needs is not installed: { $d
 cli-agent-install-err-io-failed = A file could not be written ({ $code }: { $detail }). Nothing was changed.
 cli-agent-install-err-conflict = That name is not available ({ $code }: { $detail }): another agent already owns that program name, or the agent is named bin. Nothing was changed.
 cli-agent-install-err-approval-mismatch = Not installed: what this machine would install now is not what was approved ({ $code }: { $detail }). Nothing was changed; look at it again and approve it again.
-cli-agent-source-added = Kept the signed agent list version { $version } ({ $count } agents) as this machine's own, in { $path }. The window can now offer them on this machine (policy `agents.install`); each install still needs a person's approval.
+cli-agent-source-added = Kept the signed agent list version { $version } ({ $count ->
+        [one] 1 agent
+       *[other] { $count } agents
+    }) as this machine's own, in { $path }. The window can now offer them on this machine (policy `agents.install`); each install still needs a person's approval.
 cli-agent-source-no-root-key = No root key to check the list with: save the 64-character key as { $path }. Nothing was changed.
 cli-github-forget-bad-id = Give the action's id: 32 hexadecimal characters, as the window shows it.
 cli-github-forget-node-running = The node is running and writes the same record. Stop it first (agora down) and keep it stopped until this is done.
