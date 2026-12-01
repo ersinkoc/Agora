@@ -13,6 +13,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   disk until then. Prune expired records during ledger maintenance, including when a node receives no more prepare requests.
 - **GitHub installation-token reuse during preparation** (ADR-0143, review F4): every preview mints a fresh repository-scoped read
   installation token. Reuse an unexpired read token for the same current binding and invalidate it when that binding changes.
+- **A cut sign-in command reads as a whole one** (t-591, `crates/agora-adapters/src/acp/mod.rs` `sign_in_required`): the terminal
+  method's command, the agent's command line plus up to 8 arguments of 100 bytes, is cut at 300 bytes with no mark, and
+  `agent.sign_in_required`'s `command` shows it as the command to run. A longer one should be left out (`how = terminal`, no
+  `command`), or carry a cut mark, never shown as a shorter runnable command. Found by the every-cut test's fix-forward.
 - **Release metadata is not signed** (t-581 F2, 2026-12-01): a release signature binds the bytes only. The version check `agora update` and
   `hub ssh install` now make (T93) stops a rollback under a newer tag; a signed manifest naming version, target and SHA-256 would also
   stop a freeze and bind the target. For the maintainer with ADR-0019 Amendment A (t-404).
