@@ -1,0 +1,1 @@
+- A machine joining a shared project no longer makes the board wait again for machines whose handover deadline already passed (ADR-0039).

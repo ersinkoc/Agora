@@ -1567,6 +1567,7 @@ impl Boards {
             // A hold that is still running keeps its end: joins one after another never hold grants longer than one wait.
             if entry.0 <= now_ms {
                 entry.0 = now_ms.saturating_add(JOIN_WAIT_MS);
+                entry.1.clear();
             }
             entry.1.extend(join.iter().cloned());
             out.extend(join.into_iter().map(|n| (n, project.clone())));

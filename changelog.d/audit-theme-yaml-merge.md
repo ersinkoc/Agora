@@ -1,0 +1,1 @@
+- Preserve an explicit Alacritty YAML colour when it appears before a merge with defaults (ADR-0113).

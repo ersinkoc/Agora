@@ -178,14 +178,16 @@ export function readYaml(text: string): Read {
   const anchors = new Map<string, string>();
   let aliases = 0; // each alias walks what was read so far: at most MAX_ALIASES of them are followed
   let skipBelow = -1; // the indent of a skipped list or block scalar: deeper lines belong to it
-  const alias = (name: string, to: string) => {
+  const alias = (name: string, to: string, merge: boolean) => {
     const from = anchors.get(name);
     if (from === undefined || ++aliases > MAX_ALIASES) { skip(out, to); return; }
     const prefix = from === '' ? '' : `${from}.`;
     for (const [k, v] of [...out.values]) {
       if (out.values.size >= MAX_KEYS) break;
       if (!k.startsWith(prefix)) continue;
-      add(out, to === '' ? k.slice(prefix.length) : `${to}.${k.slice(prefix.length)}`, v);
+      const target = to === '' ? k.slice(prefix.length) : `${to}.${k.slice(prefix.length)}`;
+      if (merge && out.values.has(target)) continue;
+      add(out, target, v);
       copied.add(k);
     }
   };
@@ -222,7 +224,7 @@ export function readYaml(text: string): Read {
       else add(out, path, scalar(m[2]));
       continue;
     }
-    if (value.startsWith('*')) { alias(value.slice(1).trim(), path); continue; }
+    if (value.startsWith('*')) { alias(value.slice(1).trim(), path, key === '<<'); continue; }
     if (value.startsWith('|') || value.startsWith('>') || value.startsWith('[') || value.startsWith('{')) { skipBelow = indent; skip(out, path); continue; }
     if (key !== '<<') add(out, path, scalar(value));
   }
@@ -252,6 +254,11 @@ export function readKeyValue(text: string): { pairs: [string, string][]; skipped
 // them outside strings, then the browser's JSON parser reads the rest. Undefined when it is not JSON even so.
 export function readJsonc(text: string): unknown {
   const s = text.replace(/^﻿/, '');
+  const lineEnd = (from: number) => {
+    let at = from;
+    while (at < s.length && s[at] !== '\r' && s[at] !== '\n') at++;
+    return at;
+  };
   let out = '';
   let i = 0;
   let chunk = 0;
@@ -265,15 +272,15 @@ export function readJsonc(text: string): unknown {
     }
     if (c === '/' && s[i + 1] === '/') {
       out += s.slice(chunk, i);
-      const nl = s.indexOf('\n', i);
-      i = nl < 0 ? s.length : nl;
+      i = lineEnd(i + 2);
       chunk = i;
       continue;
     }
     if (c === '/' && s[i + 1] === '*') {
-      out += s.slice(chunk, i);
       const end = s.indexOf('*/', i + 2);
-      i = end < 0 ? s.length : end + 2;
+      if (end < 0) return undefined;
+      out += s.slice(chunk, i) + ' ';
+      i = end + 2;
       chunk = i;
       continue;
     }
@@ -282,8 +289,13 @@ export function readJsonc(text: string): unknown {
       let j = i + 1;
       for (;;) {
         while (j < s.length && /\s/.test(s[j] as string)) j++;
-        if (s[j] === '/' && s[j + 1] === '/') { const nl = s.indexOf('\n', j); j = nl < 0 ? s.length : nl; continue; }
-        if (s[j] === '/' && s[j + 1] === '*') { const end = s.indexOf('*/', j + 2); j = end < 0 ? s.length : end + 2; continue; }
+        if (s[j] === '/' && s[j + 1] === '/') { j = lineEnd(j + 2); continue; }
+        if (s[j] === '/' && s[j + 1] === '*') {
+          const end = s.indexOf('*/', j + 2);
+          if (end < 0) return undefined;
+          j = end + 2;
+          continue;
+        }
         break;
       }
       if (s[j] === '}' || s[j] === ']') { out += s.slice(chunk, i); i++; chunk = i; continue; }

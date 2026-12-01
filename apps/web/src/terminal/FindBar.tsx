@@ -8,7 +8,11 @@ export function FindBar({ find, onClose }: { find: (text: string, backwards: boo
   const input = useRef<HTMLInputElement>(null);
   const [none, setNone] = useState(false);
   useEffect(() => { input.current?.focus(); input.current?.select(); }, []);
-  const go = (back: boolean) => { const q = input.current?.value ?? ''; setNone(q.length > 0 && !find(q, back)); };
+  const go = (back: boolean) => {
+    const q = input.current?.value ?? '';
+    const found = find(q, back); // An empty query clears the previous search in the renderer.
+    setNone(q.length > 0 && !found);
+  };
   return (
     <div role="search" className="terminal-find" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } }}>
       <input ref={input} type="search" className="terminal-find__input" aria-label={t('terminal-find')} placeholder={t('terminal-find')} aria-invalid={none || undefined}

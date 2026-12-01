@@ -103,6 +103,37 @@ fn the_conversation_keeps_at_most_the_nodes_ring() {
     assert_eq!(entries[0].entry_id, 21);
 }
 
+/// F510 (audit): an update for an entry older than a full hold is not a change (it would be trimmed at once); while older pages are
+/// held the hold is larger, and such an entry is still taken.
+#[test]
+fn an_entry_older_than_a_full_hold_is_no_change_but_one_within_the_pages_bound_is_taken() {
+    let ring = |from: u64, n: usize| -> Vec<ChatEntry> {
+        (from..from + n as u64)
+            .map(|i| entry(i, ChatKind::Text, "x"))
+            .collect()
+    };
+    let mut entries = Vec::new();
+    merge(&mut entries, ring(10, MAX_ENTRIES), false);
+    assert!(!merge(
+        &mut entries,
+        vec![entry(1, ChatKind::Text, "late")],
+        false
+    ));
+    assert_eq!((entries.len(), entries[0].entry_id), (MAX_ENTRIES, 10));
+    // Older pages held: the bound is MAX_ENTRIES + MAX_OLDER, so the same update goes in.
+    let mut older = Older::default();
+    let mut held = Vec::new();
+    merge_live(&mut held, &mut older, ring(100, MAX_ENTRIES), false);
+    assert_eq!(prepend_older(&mut held, &mut older, ring(10, 90), true), 90);
+    assert!(merge_live(
+        &mut held,
+        &mut older,
+        vec![entry(5, ChatKind::Text, "late")],
+        false
+    ));
+    assert_eq!(held[0].entry_id, 5);
+}
+
 #[test]
 fn rich_is_what_only_a_rich_node_sends() {
     assert!(!is_rich(&[entry(1, ChatKind::Text, "a")], &[]));

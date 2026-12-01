@@ -1,0 +1,1 @@
+- Discard touch movement made while the terminal program owns the mouse so it cannot scroll or send arrow keys later.

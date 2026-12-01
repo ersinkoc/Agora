@@ -284,26 +284,23 @@ pub(super) fn acp_config(list: Option<&Value>) -> Vec<Value> {
 /// `rawOutput`: bounded, with anything that looks like a secret replaced (the same removal as for a stderr tail), and the place it
 /// was cut, if it was. `None` when the update carries neither.
 pub(super) fn tool_output(u: &Value) -> Option<(String, Option<usize>)> {
-    let from_content = u.get("content").and_then(Value::as_array).map(|a| {
-        a.iter()
+    let from_content = u.get("content").and_then(Value::as_array).and_then(|a| {
+        let blocks: Vec<_> = a
+            .iter()
             .filter(|c| c.get("type").and_then(Value::as_str) == Some("content"))
             .filter_map(|c| c.pointer("/content/text").and_then(Value::as_str))
-            .collect::<Vec<_>>()
-            .join("\n")
+            .collect();
+        (!blocks.is_empty()).then(|| blocks.join("\n"))
     });
-    let raw = u
-        .get("rawOutput")
-        .filter(|v| !v.is_null())
-        .map(|v| match v {
-            Value::String(s) => s.clone(),
-            other => other.to_string(),
-        });
     // Text blocks win; a diff-only `content` carries no output (the diff has its own item), so `rawOutput` is used, or nothing.
-    let text = match (from_content, raw) {
-        (Some(c), _) if !c.is_empty() => c,
-        (_, Some(r)) => r,
-        _ => return None,
-    };
+    let text = from_content.or_else(|| {
+        u.get("rawOutput")
+            .filter(|v| !v.is_null())
+            .map(|v| match v {
+                Value::String(s) => s.clone(),
+                other => other.to_string(),
+            })
+    })?;
     Some(bounded_output_at(&text))
 }
 

@@ -528,6 +528,9 @@ fn a_tool_output_comes_from_text_blocks_or_the_raw_output_and_is_redacted() {
     let u = json!({"rawOutput": "token=abcdefghijklmnopqrstuvwxyz0123456789ABCDEF"});
     assert!(tool_output(&u)
         .is_some_and(|(o, _)| o.contains(REDACTED) && !o.contains("abcdefghijklmnopqrstuv")));
+    // F514 (audit): a text block that is explicitly empty is an empty output, not an absent one (and not the raw output instead).
+    let u = json!({"content": [{"type": "content", "content": {"type": "text", "text": ""}}], "rawOutput": "raw"});
+    assert_eq!(tool_output(&u), Some((String::new(), None)));
 }
 
 #[test]

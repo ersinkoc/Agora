@@ -107,6 +107,8 @@ export class Wheel {
     const mouseMode = s.mouse && !e.shiftKey;
     // A trackpad over the main screen: xterm.js's scroll bar scrolls it smoothly by its pixels.
     if (!mouseMode && !s.altScreen && !e.shiftKey && e.deltaMode === 0 && n === 0) return { kind: 'pass' };
+    // A wheel notch is a whole step, independent of any previous trackpad remainder.
+    if (n) this.carry = 0;
     const exact = e.deltaMode === 1 ? e.deltaY
       : e.deltaMode === 2 ? e.deltaY * s.rows
       : n ? Math.sign(e.deltaY) * n * LINES_PER_NOTCH
@@ -140,13 +142,17 @@ export class TouchScroll {
 
   move(y: number, s: WheelState): WheelAction {
     if (this.last === undefined) return { kind: 'ignore' };
-    this.carry += this.last - y;
+    const delta = this.last - y;
     this.last = y;
+    if (s.mouse) {
+      this.carry = 0;
+      return { kind: 'ignore' };
+    }
+    this.carry += delta;
     const rowHeight = Math.max(1, s.cellHeight);
     const whole = Math.trunc(this.carry / rowHeight);
     if (whole === 0) return { kind: 'ignore' };
     this.carry -= whole * rowHeight;
-    if (s.mouse) return { kind: 'ignore' };
     if (s.altScreen) return { kind: 'arrows', count: Math.min(Math.abs(whole), s.rows), up: whole < 0 };
     return { kind: 'scroll', lines: whole };
   }

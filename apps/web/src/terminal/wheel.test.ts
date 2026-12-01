@@ -143,6 +143,14 @@ describe('a finger dragging over the terminal', () => {
     expect(t.move(300, state({ altScreen: true }))).toEqual({ kind: 'arrows', count: 3, up: true });
     expect(t.move(100, state({ mouse: true }))).toEqual({ kind: 'ignore' });
   });
+  it('discards movement while the program has the mouse', () => {
+    const t = new TouchScroll();
+    const alt = state({ altScreen: true });
+    t.start(100);
+    expect(t.move(91, { ...alt, mouse: true })).toEqual({ kind: 'ignore' });
+    expect(t.move(82, alt)).toEqual({ kind: 'ignore' });
+    expect(t.move(73, alt)).toEqual({ kind: 'arrows', count: 1, up: false });
+  });
   it('does nothing before a touch starts or after it ends', () => {
     const t = new TouchScroll();
     expect(t.move(100, state())).toEqual({ kind: 'ignore' });

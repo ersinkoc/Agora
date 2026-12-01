@@ -10,13 +10,19 @@ const EDGE = 8;
 
 export function placeMenu(trigger: Box, menu: Size, viewport: Box, align: 'start' | 'end' = 'start', rtl = false): Placement {
   const vw = viewport.right - viewport.left;
-  const below = viewport.bottom - trigger.bottom - GAP - EDGE;
-  const above = trigger.top - viewport.top - GAP - EDGE;
+  const inset = Math.min(EDGE, (viewport.bottom - viewport.top) / 2);
+  const minTop = viewport.top + inset;
+  const maxBottom = viewport.bottom - inset;
+  const within = (y: number) => Math.min(maxBottom, Math.max(minTop, y));
+  const belowTop = within(trigger.bottom + GAP);
+  const aboveBottom = within(trigger.top - GAP);
+  const below = maxBottom - belowTop;
+  const above = aboveBottom - minTop;
   // Below wins whenever the whole menu fits there; otherwise the roomier side does.
   const side = menu.height <= below || below >= above ? 'below' : 'above';
   const room = Math.max(0, side === 'below' ? below : above);
   const height = Math.min(menu.height, room);
-  const top = side === 'below' ? trigger.bottom + GAP : trigger.top - GAP - height;
+  const top = side === 'below' ? belowTop : aboveBottom - height;
   const width = Math.min(menu.width, Math.max(0, vw - 2 * EDGE));
   const startEdge = (align === 'start') !== rtl; // line up with the trigger's left edge, else its right edge
   const wanted = startEdge ? trigger.left : trigger.right - width;

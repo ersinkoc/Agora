@@ -7,6 +7,7 @@
 // in this browser (localStorage, like keybindings and launch memory), validated on every read; they name kinds only, never a command line.
 import bundledFile from '../../../../manifests/agents/presets/helper.json';
 import { plainValue } from '../components/launchSettingsModel';
+import { replaceHidden } from '../net/hidden';
 
 export type FolderRule = 'project' | 'workspace';
 
@@ -34,21 +35,21 @@ const MAX_SETTINGS = 8;
 export const kindOk = (k: unknown): k is string => typeof k === 'string' && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(k) && k !== 'shell';
 const idOk = (k: unknown): k is string => typeof k === 'string' && /^[a-z0-9][a-z0-9-]{0,31}$/.test(k);
 const settingIdOk = (k: unknown): k is string => typeof k === 'string' && /^[a-z0-9-]{1,32}$/.test(k);
-
-// Control characters other than line break and tab, and bidirectional controls, are taken out of a person's text.
-// eslint-disable-next-line no-control-regex
-const HIDDEN = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F؜‎‏‪-‮⁦-⁩]/g;
+// A person's text loses every character the window shows as hidden everywhere else (ADR-0057): the one list in `net/hidden.ts`,
+// mirrored from `crates/agora-core/src/hidden-characters.txt` — control characters other than a line break and a tab, bidirectional
+// controls, and the invisible fillers a paste carries (U+00AD, U+200B, U+2060, U+FE0F, tag characters). A name that keeps one reads
+// as another preset's, and an instruction typed into the agent's terminal carries it unseen.
 
 /** The instruction as it is stored and sent: hidden characters out, Windows line ends folded, trimmed, cut to the limit (by code point). */
 export function cleanInstruction(text: string): string {
-  const clean = text.replace(/\r\n?/g, '\n').replace(HIDDEN, '').trim();
+  const clean = replaceHidden(text.replace(/\r\n?/g, '\n'), '').trim();
   const chars = Array.from(clean);
   return chars.length > INSTRUCTION_MAX ? chars.slice(0, INSTRUCTION_MAX).join('').trimEnd() : clean;
 }
 
 /** A person's name for a preset: one line, plain, cut to the limit. */
 export function cleanName(text: string): string {
-  return Array.from(text.replace(HIDDEN, '').replace(/\s+/g, ' ').trim()).slice(0, NAME_MAX).join('').trim();
+  return Array.from(replaceHidden(text, '').replace(/\s+/g, ' ').trim()).slice(0, NAME_MAX).join('').trim();
 }
 
 /** One preset from untrusted data (the bundled file or this browser's storage); `undefined` when it is not one. */

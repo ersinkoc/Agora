@@ -2,9 +2,10 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentTileModel } from '../model';
+import { hasHidden } from '../net/hidden';
 import { clearInstructions, firstMessageFor, firstMessageLeft, instructionWaiting, leftTyped, NOT_READY_AGAIN_MS, notSent, PROMPT_STARTUP, queueInstruction, readyStarted, READY_WAIT_MS, settleInstruction, takeDue } from './instruction';
 import {
-  INSTRUCTION_MAX, MAX_PRESETS, PRESETS_KEY, anyAgent, bundledPreset, cleanInstruction, cleanPreset, defaultPreset, newPresetId, pickKind,
+  INSTRUCTION_MAX, MAX_PRESETS, PRESETS_KEY, anyAgent, bundledPreset, cleanInstruction, cleanName, cleanPreset, defaultPreset, newPresetId, pickKind,
   readPresets, rememberKind, rememberReady, rememberedKind, startedAsReady, writePresets, type ReadyPreset,
 } from './presets';
 
@@ -50,6 +51,20 @@ describe('a preset from untrusted data', () => {
     expect(cleanInstruction(' a\r\nb\u0007c‮d\te ')).toBe('a\nbcd\te');
     expect(Array.from(cleanInstruction('é'.repeat(INSTRUCTION_MAX + 50)))).toHaveLength(INSTRUCTION_MAX);
     expect(cleanPreset({ ...ok, folder: 'elsewhere' })!.folder).toBe('project');
+  });
+  // ADR-0057: the window's one list of hidden characters (`net/hidden.ts`, mirrored from
+  // `crates/agora-core/src/hidden-characters.txt`) is wider than control and direction characters: a paste carries soft hyphens,
+  // zero-width spaces, word joiners, variation selectors and tag characters. A name that keeps one reads as another preset's in the
+  // picker, and an instruction is typed into the agent's terminal with the character unseen.
+  it('strips every hidden character the window\'s one list names from a preset\'s name and instruction', () => {
+    for (const hidden of ['\u00ad', '\u200b', '\u2060', '\ufe0f', '\u{e0041}']) {
+      expect(hasHidden(`Review${hidden}`)).toBe(true);
+      expect(cleanName(`Review${hidden}`)).toBe('Review');
+      expect(cleanName(`  Review${hidden}  `)).toBe('Review');
+      expect(hasHidden(cleanInstruction(`run${hidden} the tests`))).toBe(false);
+      // The older list's control and direction characters still go, a carriage return still folds to a line break, a tab stays.
+      expect(cleanInstruction(`a\u202e${hidden}b\rc\td`)).toBe('ab\nc\td');
+    }
   });
 });
 

@@ -40,12 +40,22 @@ export function depthOf(node: LayoutNode): number {
 export const bindOf = (pane: Pane): string | undefined => (pane.bind && 'agent' in pane.bind ? pane.bind.agent : undefined);
 export const followOf = (pane: Pane): Follow | undefined => (pane.bind && 'follow' in pane.bind ? pane.bind.follow : undefined);
 
-// A pane id nobody in `node` uses: `p<n>`, one past the highest. Deterministic, so the reducer stays a pure function.
+// A pane id nobody in `node` uses: one past the highest numeric suffix if it fits, otherwise the first free `p<n>`.
 export function freshId(node: LayoutNode, taken: ReadonlySet<string> = new Set()): string {
-  let n = 0;
-  for (const p of panesOf(node)) { const m = /^p(\d+)$/.exec(p.id); if (m) n = Math.max(n, Number(m[1])); }
-  for (const id of taken) { const m = /^p(\d+)$/.exec(id); if (m) n = Math.max(n, Number(m[1])); }
-  return `p${n + 1}`;
+  const ids = [...panesOf(node).map((pane) => pane.id), ...taken];
+  let highest = 0n;
+  for (const id of ids) {
+    const digits = /^p(\d+)$/.exec(id)?.[1];
+    if (digits === undefined) continue;
+    const n = BigInt(digits);
+    if (n > highest) highest = n;
+  }
+  const next = `p${highest + 1n}`;
+  if (next.length <= MAX_ID) return next;
+  const used = new Set(ids);
+  let n = 1;
+  while (used.has(`p${n}`)) n++;
+  return `p${n}`;
 }
 
 class Invalid extends Error {}
@@ -69,10 +79,18 @@ function equalRatios(n: number): number[] { return Array.from({ length: n }, () 
 // Positive and finite, summing to 1; anything else is shared out equally.
 export function normaliseRatios(ratios: readonly number[], n: number): number[] {
   if (ratios.length !== n || n === 0 || ratios.some((r) => typeof r !== 'number' || !Number.isFinite(r) || r <= 0)) return equalRatios(n);
-  const sum = ratios.reduce((a, b) => a + b, 0);
+  let weights = ratios;
+  let sum = weights.reduce((a, b) => a + b, 0);
   // Already normal: kept as is, so reading a saved layout back gives exactly what was saved.
-  if (Math.abs(sum - 1) < 1e-9) return [...ratios];
-  return ratios.map((r) => r / sum);
+  if (Math.abs(sum - 1) < 1e-9) return [...weights];
+  if (!Number.isFinite(sum)) {
+    // Scaling before summing preserves proportions when the original total overflows.
+    const largest = weights.reduce((a, b) => Math.max(a, b), 0);
+    weights = weights.map((r) => r / largest);
+    sum = weights.reduce((a, b) => a + b, 0);
+  }
+  const normal = weights.map((r) => r / sum);
+  return normal.some((r) => r === 0) ? equalRatios(n) : normal;
 }
 
 // Reads untrusted JSON into a node. `undefined` means the node held nothing (an empty split or tab group): it is dropped.

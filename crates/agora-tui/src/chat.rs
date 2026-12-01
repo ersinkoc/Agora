@@ -55,6 +55,8 @@ fn merge_up_to(
                     changed = true;
                 }
             }
+            // An entry older than everything held, while the hold is full, would be removed by trim below (F510).
+            Err(0) if entries.len() >= cap => {}
             Err(at) => {
                 entries.insert(at, e);
                 changed = true;

@@ -848,6 +848,22 @@ mod board_tests {
         assert!(text(&at_end).contains("lease_id"), "{}", text(&at_end));
     }
 
+    #[test]
+    fn a_new_join_does_not_restart_expired_waits() {
+        let b = Boards::new();
+        let initial = view(&["alpha", "beta"]);
+        let next = view(&["alpha", "beta", "gamma"]);
+        let start = 1_000;
+        b.membership(&initial, start);
+        assert_eq!(
+            b.membership(&next, start + JOIN_WAIT_MS),
+            [("gamma".into(), "p".into())]
+        );
+        assert!(b.joining("p", start + JOIN_WAIT_MS));
+        b.join_settled("gamma", "p");
+        assert!(!b.joining("p", start + JOIN_WAIT_MS + 1));
+    }
+
     fn run(b: &Boards, v: &View, node: &str, tool: &str, args: Value, now: u64) -> Answer {
         b.call(v, node, "a", "p", tool, &args.to_string(), now)
     }

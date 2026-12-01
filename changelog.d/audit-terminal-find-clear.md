@@ -1,0 +1,1 @@
+- Clear terminal search highlights as soon as the search box is emptied.
