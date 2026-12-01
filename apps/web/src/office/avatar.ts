@@ -1,4 +1,5 @@
 import { Group } from 'three';
+import { avatarMotion } from './avatarMotion';
 import type { OfficeAgent } from './model';
 import type { Blocks, Palette } from './scenery';
 
@@ -41,12 +42,14 @@ export function avatar(b: Blocks, p: Palette, agent: OfficeAgent, index: number,
     [0, 0.64, 0.176, 0.28, 0.31, 0.11, joint],
     [0, 0.89, 0, 0.19, 0.18, 0.18, joint],
   ];
+  const shoulder = width / 2 + 0.06;
+  const limbs: Part[] = [];
   for (const side of [-1, 1]) {
-    const shoulder = side * (width / 2 + 0.06);
-    body.push(
-      [shoulder, 0.78, 0.008, 0.16, 0.15, 0.19, shell],
-      [shoulder, 0.59, -0.029, 0.13, 0.25, 0.16, suit],
-      [shoulder, 0.459, -0.07, 0.103, 0.10, 0.13, shell],
+    const shoulderX = side * shoulder;
+    body.push([shoulderX, 0.78, 0.008, 0.16, 0.15, 0.19, shell]);
+    limbs.push(
+      [shoulderX, 0.59, -0.029, 0.13, 0.25, 0.16, suit],
+      [shoulderX, 0.459, -0.07, 0.103, 0.10, 0.13, shell],
       [side * 0.132, 0.32, 0.018, 0.16, 0.26, 0.17, joint],
       [side * 0.132, 0.16, -0.055, 0.195, 0.12, 0.28, suit],
     );
@@ -85,7 +88,12 @@ export function avatar(b: Blocks, p: Palette, agent: OfficeAgent, index: number,
         [0, 1.036, -0.24, 0.13, 0.023, 0.022, lens]);
       break;
   }
-  human.add(b.figure(body, false, detail ? 'bevel' : 'box'));
+  const firstLimb = body.length;
+  body.push(...limbs);
+  const chassis = b.figure(body, false, detail ? 'bevel' : 'box');
+  human.add(chassis);
+  const cadence = { visor: 13, pilot: 9, survey: 10.5, orb: 7.5, console: 12 }[profile];
+  const pose = detail && online ? avatarMotion(chassis, firstLimb, limbs, shoulder, cadence) : undefined;
   // Both marks are made, one shown: "needs you" (an exclamation) or the plain state block. A change of state shows the other and
   // paints it, with no rebuild.
   const marker = new Group();
@@ -105,5 +113,5 @@ export function avatar(b: Blocks, p: Palette, agent: OfficeAgent, index: number,
   };
   paint(agent.state);
   human.add(marker);
-  return { human, marker, paint };
+  return { human, marker, paint, pose };
 }

@@ -13,6 +13,7 @@ import { gardenPosition, gardenRoutes, moveInGarden, placeInGarden, placeOnBoard
 import { RECALL_LIMIT, RecallTrail, type RecallCue } from './recall';
 import { Blocks, LEVEL_H, capsule, desk, officeFloor, officePalette, paper, pet, roomInterior, tube } from './scenery';
 import { avatar } from './avatar';
+import type { AvatarPose } from './avatarMotion';
 import oakUrl from './assets/oak.webp';
 
 export const CAMPUS_LIMIT = 12;
@@ -29,6 +30,8 @@ interface Figure {
   board: Vector3;
   human: Group;
   marker: ReturnType<typeof avatar>['marker'];
+  pose: ReturnType<typeof avatar>['pose'];
+  stride: number;
   /** Paints the desk and the mark for a state, in place: a change of state rebuilds nothing. */
   paint: (state: OfficeAgent['state']) => void;
   agent: OfficeAgent;
@@ -380,7 +383,7 @@ export class OfficeScene {
           if (sameLot && previous) figure.human.position.copy(previous.human.position);
           else placeInGarden(gardens, trip, figure.human.position);
           const actor: Figure = { ...figure, paint: (state) => { paintDesk(state); figure.paint(state); }, home: at, board, agent, live: building.online, labelHeight,
-            gardens, trip, seat, heading: previous?.heading ?? 0, pendingVisit: previous?.pendingVisit, visit: previous?.visit, task: previous?.task };
+            gardens, trip, seat, heading: previous?.heading ?? 0, stride: previous?.stride ?? 0, pendingVisit: previous?.pendingVisit, visit: previous?.visit, task: previous?.task };
           this.figures.set(agent.id, actor);
           this.targets.push({ location: { machine: building.id, floor: floor.id, agent: agent.id },
             bounds: new Box3(), walker: actor });
@@ -651,13 +654,18 @@ export class OfficeScene {
   reset = () => {
     if (this.walker.active) { this.walker.reset(); return; }
     this.atHome = true;
-    const picked = this.selection?.agent ? this.figures.get(this.selection.agent)?.human.position : undefined;
-    let target = picked ? picked.clone().add(new Vector3(0, 0.72, -0.07)) : this.center;
-    const view = (this.plan ? this.view.set(0, 1, 0.005) : this.view.set(0.64, 1.05, 1.16)).normalize();
-    const right = new Vector3(0, 1, 0).cross(view).normalize();
+    const picked = this.selection?.agent ? this.figures.get(this.selection.agent)?.human : undefined;
+    let target = picked ? picked.position.clone().add(new Vector3(0, 0.72, -0.07)) : this.center;
+    const view = this.view;
+    const right = new Vector3(0, 1, 0);
+    if (this.plan) view.set(0, 1, 0.005);
+    else if (picked) view.set(1.05, 0.82, -0.54).applyAxisAngle(right, picked.rotation.y);
+    else view.set(0.64, 1.05, 1.16);
+    view.normalize();
+    right.cross(view).normalize();
     const up = new Vector3().crossVectors(view, right);
     const vertical = Math.tan(this.camera.fov * Math.PI / 360) * 0.79;
-    let distance = 10;
+    let distance = picked ? 5.2 : 10;
     if (this.repositoryVisible && this.campusFrames.length) {
       ({ target, distance } = fitCampus(this.campusFrames, target, view, right, up, vertical * this.camera.aspect, vertical));
     } else if (!picked && !this.frame.isEmpty()) {
@@ -829,9 +837,12 @@ export class OfficeScene {
     }
 
     human.rotation.set(0, 0, 0);
+    let pose: AvatarPose = 'rest';
+    let phase = 0;
     if (figure.trip.commute > 0) {
       placeInGarden(gardens, figure.trip, human.position);
-      this.turnWalker(figure, moving ? time : 0, resting ? 6 : 14);
+      const stride = this.turnWalker(figure, time, resting ? 6 : 14);
+      if (stride !== undefined) { pose = 'stride'; phase = stride; }
       if (moving && !resting) {
         this.addRecall(id, 'returning', figure, figure.pendingVisit?.title);
       }
@@ -846,28 +857,38 @@ export class OfficeScene {
         const progress = Math.max(0, Math.min(1, visiting * 2.7, (1 - visiting) * 2.7));
         const distance = gardens.board.length * progress;
         placeOnBoardWalk(gardens, distance, human.position);
-        this.turnWalker(figure, time, 14);
+        const stride = this.turnWalker(figure, time, 14);
         if (progress === 1) {
           human.rotation.y = 0;
+          pose = 'board';
+          phase = time;
           this.addRecall(id, 'board', figure, figure.task);
-        } else if (visiting < 0.5) {
-          this.addRecall(id, 'to-board', figure, figure.task, distance);
+        } else {
+          if (stride !== undefined) { pose = 'stride'; phase = stride; }
+          if (visiting < 0.5) this.addRecall(id, 'to-board', figure, figure.task, distance);
         }
       } else if (live && agent.state === 'idle') {
         human.rotation.x = -0.25;
         human.position.y -= 0.1 + Math.sin(time * 1.7) * 0.022;
       } else if (live && agent.state === 'working') {
-        human.rotation.x = 0.13 + Math.sin(time * 8 + home.x) * 0.055;
+        if (figure.pose) {
+          pose = 'work';
+          phase = moving ? time + figure.seat * 0.17 : 0;
+        } else {
+          human.rotation.x = moving ? 0.13 + Math.sin(time * 8 + home.x) * 0.055 : 0.13;
+        }
       } else if (live && agent.state === 'finished') {
         human.rotation.y = 0.65;
       }
     }
+    figure.pose?.(pose, phase);
     marker.position.y = live && agent.state === 'needs-you' ? Math.sin(time * 3) * 0.13 : 0;
     // Keep an idle agent's desk identifiable at floor scale. A visit to that agent or a traced
     // delivery follows the figure, as do the labels of agents returning to work.
     const deskLabel = resting && this.selection?.floor && !this.selection.agent && !this.route;
     const labelAt = deskLabel ? home : human.position;
-    this.agentLabels.get(id)?.set(labelAt.x, labelAt.y + figure.labelHeight, labelAt.z + 0.2);
+    const labelHeight = this.selection?.agent === id ? 2.0 : figure.labelHeight;
+    this.agentLabels.get(id)?.set(labelAt.x, labelAt.y + labelHeight, labelAt.z + 0.2);
     if (follow) {
       this.before.subVectors(human.position, this.previousActorPosition);
       this.camera.position.add(this.before);
@@ -879,11 +900,19 @@ export class OfficeScene {
     const { human } = figure;
     const dx = human.position.x - this.previousActorPosition.x;
     const dz = human.position.z - this.previousActorPosition.z;
-    if (time && dx * dx + dz * dz > 0.00000001) {
+    const traveled = dx * dx + dz * dz;
+    if (time && traveled > 0.00000001) {
       figure.heading = Math.atan2(-dx, -dz);
+      human.rotation.y = figure.heading;
+      if (figure.pose) {
+        figure.stride = (figure.stride + Math.sqrt(traveled) / 0.81) % 1;
+        human.position.y += Math.abs(Math.cos(figure.stride * Math.PI * 2)) * 0.024;
+        return figure.stride;
+      }
       human.position.y += Math.abs(Math.sin(time * pace + figure.seat)) * 0.062;
     }
     human.rotation.y = figure.heading;
+    return undefined;
   }
 
   private addRecall(id: string, phase: RecallCue['phase'], figure: Figure, task?: string, boardDistance?: number) {

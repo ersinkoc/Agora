@@ -92,6 +92,11 @@ The layout groups buildings into compact blocks as machines are added.
 A building's roofline and materials help tell it apart from the others. Zoom into a floor to see
 its oak flooring, fitted furniture and individual desks. The agent figures have different
 silhouettes by tool family. Their status markers and names show who is working or needs you.
+Select an agent to see its figure up close. On a floor, figures move their arms and legs as they
+walk, reach toward the keyboard while working, and raise a hand when they reach the task board.
+Pausing motion or using the system's reduced-motion setting keeps the figures still.
+See [a figure at work](../ux/screens/office-agent-work-dark.png) and
+[a figure in the garden](../ux/screens/office-agent-walk-light.png).
 
 Idle agents with no active claim walk in their machine's garden. On the floor overview, their
 names stay at their desks. Select an agent to see them in the garden. An assignment, delivered

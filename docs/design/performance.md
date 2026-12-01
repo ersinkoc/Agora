@@ -481,6 +481,12 @@ In a 10 s headless Chromium run on blackview (1136×863, 6 agents changing state
 p95 was 1.30 ms on the previous build and 1.00 ms with the new campus. Both runs had zero callbacks
 above 8 ms.
 
+Articulated figures (t-654) update eight limb matrices in the existing figure draw at floor scale.
+With `AGORA_PERF_FLOOR=1 AGORA_PERF_VIEW=1024x768 node scripts/perf-office.mjs 6 10` on blackview
+(headless Chromium, 748×731 canvas), callbacks measured 2.20 ms p95 on the previous build and
+1.80 ms with the new motion. One callback exceeded 8 ms on the previous build and none did on
+the new build.
+
 ### Commands through the hub while another machine floods output (architecture review R5)
 
 `crates/agora-hub/tests/flood_latency.rs` (release, `--ignored`; a real hub on loopback, Linux, 4 runtime threads): a window sends an

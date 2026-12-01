@@ -37,6 +37,16 @@ try {
   await page.reload();
   await page.getByRole('button', { name: 'Map and 3D Office' }).click();
   await page.getByRole('button', { name: '3D Office', pressed: true }).first().waitFor({ timeout: 15000 });
+  // AGORA_PERF_FLOOR=1: visit the agents' floor so the close-up figure animation is measured.
+  if (process.env.AGORA_PERF_FLOOR) {
+    const building = page.locator('[data-point]').filter({ visible: true });
+    await building.filter({ hasText: 'laptop' }).last().waitFor();
+    await building.evaluateAll((buttons) =>
+      buttons.find((button) => button.dataset.point === '["laptop"]').click());
+    await page.locator('[data-point]').evaluateAll((buttons) =>
+      buttons.find((button) => button.dataset.point.startsWith('["laptop",')).click());
+    await page.getByRole('button', { name: 'Walk inside' }).last().waitFor();
+  }
   // AGORA_PERF_PANE=1: back to the window first, so the office is measured in its pane (a smaller canvas) instead of the whole window.
   if (process.env.AGORA_PERF_PANE) { await page.keyboard.press('Escape'); await page.locator('.map-window').waitFor({ state: 'detached' }); }
   await page.waitForTimeout(5000);
