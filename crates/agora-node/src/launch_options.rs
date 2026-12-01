@@ -56,6 +56,20 @@ pub struct LaunchChoice {
     pub skips_permissions: bool,
     /// ADR-0066/ADR-0123: the settings applied, `(id, value)` in the manifest's order (their arguments are in `args`).
     pub settings: Vec<(String, String)>,
+    /// t-577 (ADR-0047): how the run is confined (`AgentStarted.confinement`), empty when not known.
+    pub confinement: String,
+    /// t-577: the level a new launch would get, when it differs (`AgentStarted.confinement_on_restart`), empty otherwise.
+    pub confinement_on_restart: String,
+}
+
+/// t-577: the two confinement words an announcement carries: the level the run was launched with (`launched`, `None` when not known)
+/// and, only when that is known and a launch now would get another level (`next`), that other level.
+pub fn confinement_words(launched: Option<&str>, next: &str) -> (String, String) {
+    match launched {
+        Some(l) if l != next => (l.to_string(), next.to_string()),
+        Some(l) => (l.to_string(), String::new()),
+        None => (String::new(), String::new()),
+    }
 }
 
 /// What a start asked for: the chosen ids, and the ids whose "act without asking" confirmation the window showed and the user
@@ -173,6 +187,20 @@ pub fn choose(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    /// t-577: the words an announcement carries: the launched level, and the restart's only when it is known and different.
+    #[test]
+    fn confinement_words_name_a_restarts_level_only_when_it_differs() {
+        let w = confinement_words;
+        assert_eq!(
+            w(Some("off"), "worktree"),
+            ("off".into(), "worktree".into())
+        );
+        assert_eq!(
+            w(Some("worktree"), "worktree"),
+            ("worktree".into(), String::new())
+        );
+        assert_eq!(w(None, "worktree"), (String::new(), String::new()));
+    }
 
     fn manifest() -> Manifest {
         Manifest::parse(concat!(

@@ -409,6 +409,9 @@ impl Supervisor {
             args: Vec::new(),
             skips_permissions: skips,
             settings: settings.to_vec(),
+            // The words are an announcement's (`launch_options::confinement_words`), not part of what the supervisor keeps.
+            confinement: String::new(),
+            confinement_on_restart: String::new(),
         };
         if let Some(e) = self.agents.get_mut(id) {
             e.launch = launch;

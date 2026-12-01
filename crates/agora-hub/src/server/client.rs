@@ -179,6 +179,8 @@ pub(super) fn snapshot_for_client(view: &View, pos: u64, owner: bool) -> v1::Sna
                 },
                 model: agent_model(a),
                 effort: agent_effort(a),
+                confinement: a.confinement.clone(),
+                confinement_on_restart: a.confinement_on_restart.clone(),
                 launch_settings: a
                     .launch_settings
                     .iter()

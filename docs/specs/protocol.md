@@ -912,6 +912,12 @@ All additions; nothing published changed.
   (52), filled by the hub's projection: `model` is the adapter's current model, else the launch setting `model`, else the model last
   reported with usage; `effort` is the THOUGHT_LEVEL option's current value, else the launch setting `effort`. The node fills
   `provider` from the manifest and `launch_settings` from the start (kept in its ledger for a take-up); the hub fills the snapshot.
+- `AgentStarted.confinement` (37) and `confinement_on_restart` (38), `AgentSnapshot.confinement` (54) and `confinement_on_restart` (55)
+  (t-577, ADR-0047): how the run is confined (`off`, `worktree`, `worktree-offline`; empty when not known: an older node, or a run
+  taken up with no record of its launch) and, only when that is known and a new start would get another level now (the machine's
+  policy changed since the run started), that level. The node fills both from its session ledger (a take-up re-states them); the hub
+  keeps only those three words and fills the snapshot. The window shows "Confined to its folder" and, when the new level is
+  stricter, that a new start applies it; nothing restarts by itself. Only the words leave the node, never its policy.
 
 ### Launch options (ADR-0059)
 

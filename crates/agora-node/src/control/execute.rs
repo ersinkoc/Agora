@@ -1342,12 +1342,7 @@ pub(crate) fn resume_agent(
                 &views
                     .iter()
                     .find(|v| v.id == id)
-                    .map(|v| crate::launch_options::LaunchChoice {
-                        ids: v.launch_options.clone(),
-                        args: Vec::new(),
-                        skips_permissions: v.skips_permissions,
-                        settings: v.launch_settings.clone(),
-                    })
+                    .map(super::actions::launch_of)
                     .unwrap_or_default(),
                 views.iter().find(|v| v.id == id).and_then(|v| v.run_id),
             );

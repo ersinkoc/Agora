@@ -362,6 +362,14 @@ fn a_kept_run_names_the_stricter_confinement_a_restart_would_apply() {
                 && e.confinement_next.as_deref() == Some("worktree")
         })
     });
+    // t-577 steps 2-3: the take-up's announcement says both, and the hub's view (what a window's snapshot carries) has them.
+    let key = agora_hub::projection::qualified("hold-node", &id);
+    wait_for("the hub to hear both levels", || {
+        hub_view(&node)
+            .agents
+            .get(&key)
+            .is_some_and(|a| a.confinement == "off" && a.confinement_on_restart == "worktree")
+    });
 }
 
 /// A held agent that stays idle and silent while no node is there: its screen no longer shows what a rule reads (it cleared it), so

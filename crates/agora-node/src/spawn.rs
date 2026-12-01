@@ -786,6 +786,21 @@ impl Spawner {
                     .as_ref()
                     .map(|v| v.launch_settings.clone())
                     .unwrap_or_default(),
+                ..view
+                    .as_ref()
+                    .map(|v| {
+                        let (confinement, confinement_on_restart) =
+                            crate::launch_options::confinement_words(
+                                v.confinement,
+                                v.confinement_next,
+                            );
+                        crate::launch_options::LaunchChoice {
+                            confinement,
+                            confinement_on_restart,
+                            ..Default::default()
+                        }
+                    })
+                    .unwrap_or_default()
             };
             let run_id = view.as_ref().and_then(|v| v.run_id);
             match remote {

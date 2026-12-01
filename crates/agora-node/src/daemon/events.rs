@@ -356,7 +356,22 @@ impl EventSink {
             (None, Some(e)) if same_process => shared_refs(&e.shared_items),
             _ => self.shared_given(agent),
         };
+        // t-577: a run this node launched says its own level; one taken up (the same process, ADR-0104) says what the node before
+        // it wrote in the ledger. Nothing else falls back, so a fresh launch never re-states an earlier run's level.
+        let launched = view.confinement.map(str::to_string).or_else(|| {
+            if !same_process {
+                return None;
+            }
+            self.ledger
+                .get()
+                .and_then(|l| l.get(agent))
+                .and_then(|e| e.confinement)
+        });
+        let (confinement, confinement_on_restart) =
+            crate::launch_options::confinement_words(launched.as_deref(), view.confinement_next);
         record(Body::AgentStarted(v1::AgentStarted {
+            confinement,
+            confinement_on_restart,
             shared_items,
             launch_settings: settings_of(&view.launch_settings),
             run_id: view.run_id.map(Vec::from).unwrap_or_default(),
@@ -562,6 +577,8 @@ impl EventSink {
         remote: Option<&RemoteParent>,
     ) {
         self.record(Body::AgentStarted(v1::AgentStarted {
+            confinement: launch.confinement.clone(),
+            confinement_on_restart: launch.confinement_on_restart.clone(),
             shared_items: self.shared_given(agent.as_str()),
             launch_settings: settings_of(&launch.settings),
             run_id: run_id.map(Vec::from).unwrap_or_default(),

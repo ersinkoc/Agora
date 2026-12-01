@@ -55,3 +55,8 @@ Agents are data, not code (AGENTS.md), so any confinement must apply to a manife
   is absent on Windows and many SSH-only servers.
 - **bubblewrap/firejail:** an outside program to install and trust; Landlock gives most of the file confinement from the kernel.
 - **Do nothing and document:** the status quo; leaves T8 open for the users who run unattended agents.
+
+2026-12-01 (t-577, built): an agent's confinement is shown in the window. The node records the level each run was launched with
+and the level a new start would get (its session ledger; `agora agent list` names a stricter one), announces both in `AgentStarted`
+(37, 38), and the hub carries them in `AgentSnapshot` (54, 55). The window says "Confined to its folder" (", no network") and, when a
+new start would confine more, "restart to apply" with the reason; nothing restarts by itself (docs/design/confinement-restart-to-apply.md).

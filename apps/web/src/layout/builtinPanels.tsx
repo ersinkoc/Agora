@@ -7,6 +7,7 @@ import { type AgentTileModel, endedWithError } from '../model';
 import { asksUnderHeader } from '../net/chatView';
 import { AgentAddress } from '../components/AgentAddress';
 import { AsksLessChip } from '../components/AllowAlways';
+import { ConfinedChip } from '../components/Confined';
 import { RunsInsideChip } from '../components/RunsInside';
 import { ModelChip, SharedChip } from '../components/ModelChip';
 import { ApprovalBanners } from '../components/ApprovalBanner';
@@ -96,6 +97,7 @@ function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
           <SharedChip agent={a} />
           <NoAskBadge agent={a} />
           <AsksLessChip agent={a} />
+          <ConfinedChip agent={a} />
         </div>
         <div className="flex max-w-full flex-wrap items-center gap-1">
           {(a.filesChanged ?? 0) > 0 && (loadDiff

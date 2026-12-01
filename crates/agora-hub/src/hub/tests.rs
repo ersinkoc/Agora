@@ -55,6 +55,8 @@ mod hub_tests {
         }));
         assert_eq!(spawn_audit(&view, &refused).unwrap().3, "mesh.helper_limit");
         let started = at(Body::AgentStarted(AgentStarted {
+            confinement: String::new(),
+            confinement_on_restart: String::new(),
             shared_items: Vec::new(),
             launch_settings: Vec::new(),
             run_id: Vec::new(),
@@ -90,6 +92,8 @@ mod hub_tests {
         };
         let started = |skips, options: &[&str]| {
             at(Body::AgentStarted(AgentStarted {
+                confinement: String::new(),
+                confinement_on_restart: String::new(),
                 shared_items: Vec::new(),
                 launch_settings: Vec::new(),
                 run_id: Vec::new(),
@@ -176,6 +180,8 @@ mod hub_tests {
             seq,
             at_ms: seq,
             body: Some(Body::AgentStarted(AgentStarted {
+                confinement: String::new(),
+                confinement_on_restart: String::new(),
                 shared_items: Vec::new(),
                 launch_settings: Vec::new(),
                 run_id: Vec::new(),

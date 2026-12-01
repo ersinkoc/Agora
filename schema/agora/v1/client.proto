@@ -127,6 +127,10 @@ message AgentSnapshot {
   repeated LaunchSetting launch_settings = 52;
   // ADR-0122: `AgentStarted.shared_items`.
   repeated SharedItemRef shared_items = 53;
+  // t-577: `AgentStarted.confinement`.
+  string confinement = 54;
+  // t-577: `AgentStarted.confinement_on_restart`.
+  string confinement_on_restart = 55;
 }
 
 message TerminalSnapshot {

@@ -60,6 +60,8 @@ export interface AgentTileModel {
   session?: SessionModel; // ADR-0058, for agents whose adapter reported it
   parentId?: string; // ADR-0057: the agent that started this one (hub-wide key)
   skipsPermissions?: boolean; // ADR-0059: started with an option that lets it act without asking (the "does not ask" badge)
+  confinement?: 'off' | 'worktree' | 'worktree-offline'; // t-577: how its run is confined, when its machine said
+  confinementOnRestart?: 'off' | 'worktree' | 'worktree-offline'; // t-577: the level a new start would get now, when it differs
   model?: string; // ADR-0123: the model it runs on (`modelAndEffort`), empty when not known; the agent's own words
   effort?: string; // ADR-0123: its reasoning effort, empty when not known
   provider?: string; // ADR-0123: the provider id (`anthropic`, …) from its kind's manifest, else from a `provider/model` model id; empty when not known

@@ -56,6 +56,14 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     "workspaces.v1",
 ];
 
+/// t-577: a confinement word from a node, kept only when it is one Agora knows (the window maps each to its own words).
+fn confinement_word(w: &str) -> String {
+    match w {
+        "off" | "worktree" | "worktree-offline" => w.to_string(),
+        _ => String::new(),
+    }
+}
+
 /// The published subset of `names`: allow-listed, sorted, once each.
 pub fn published_capabilities(names: &[String]) -> Vec<String> {
     let mut out: Vec<String> = names
@@ -180,6 +188,9 @@ pub struct AgentView {
     pub skips_permissions: bool,
     /// ADR-0123: `AgentStarted.launch_settings`, `(id, value)` (at most 8).
     pub launch_settings: Vec<(String, String)>,
+    /// t-577 (ADR-0047): `AgentStarted.confinement` and `confinement_on_restart`, each one of the known words or empty.
+    pub confinement: String,
+    pub confinement_on_restart: String,
     /// ADR-0060: the node found this agent interrupted (running when the node stopped). Cleared by its next `AgentStarted`.
     pub interrupted: Option<InterruptedView>,
     /// ADR-0101: the "always" answers the agent's process holds, as `(approval id, action)`, newest last, at most
@@ -1164,6 +1175,8 @@ impl View {
                             .map(|s| (s.id.clone(), s.value.clone()))
                             .collect(),
                         skips_permissions: e.skips_permissions,
+                        confinement: confinement_word(&e.confinement),
+                        confinement_on_restart: confinement_word(&e.confinement_on_restart),
                         always_allowed: Vec::new(),
                         runs_inside: String::new(),
                         shared_items: e
@@ -1211,6 +1224,8 @@ impl View {
                         launch_options: Vec::new(),
                         skips_permissions: false,
                         launch_settings: Vec::new(),
+                        confinement: String::new(),
+                        confinement_on_restart: String::new(),
                         always_allowed: Vec::new(),
                         runs_inside: String::new(),
                         shared_items: Vec::new(),
@@ -1934,6 +1949,8 @@ mod tests {
 
     fn started(id: &str) -> Body {
         Body::AgentStarted(AgentStarted {
+            confinement: String::new(),
+            confinement_on_restart: String::new(),
             shared_items: Vec::new(),
             launch_settings: Vec::new(),
             run_id: Vec::new(),
@@ -2218,6 +2235,42 @@ mod tests {
         assert_eq!(
             (b.kind.as_str(), b.project_id.as_str()),
             ("claude-code", "p")
+        );
+    }
+
+    /// t-577: an agent's confinement and the level a restart would apply reach the view from `AgentStarted`, a later
+    /// `AgentStarted` (a take-up) replaces them, and a word Agora does not know is kept as nothing.
+    #[test]
+    fn an_agents_confinement_words_come_from_its_start_and_only_known_ones() {
+        let start = |confinement: &str, next: &str| {
+            Body::AgentStarted(agora_protocol::v1::AgentStarted {
+                agent_id: "a1".into(),
+                project_id: "p".into(),
+                node_id: "n1".into(),
+                kind: "k".into(),
+                confinement: confinement.into(),
+                confinement_on_restart: next.into(),
+                ..Default::default()
+            })
+        };
+        let mut v = View::default();
+        v.apply(&ev("n1", 1, start("off", "worktree")));
+        let a = &v.agents[&qualified("n1", "a1")];
+        assert_eq!(
+            (a.confinement.as_str(), a.confinement_on_restart.as_str()),
+            ("off", "worktree")
+        );
+        v.apply(&ev("n1", 2, start("worktree-offline", "")));
+        let a = &v.agents[&qualified("n1", "a1")];
+        assert_eq!(
+            (a.confinement.as_str(), a.confinement_on_restart.as_str()),
+            ("worktree-offline", "")
+        );
+        v.apply(&ev("n1", 3, start("sandboxed!", "<b>")));
+        let a = &v.agents[&qualified("n1", "a1")];
+        assert_eq!(
+            (a.confinement.as_str(), a.confinement_on_restart.as_str()),
+            ("", "")
         );
     }
 

@@ -53,6 +53,21 @@ export function diskLevel(d: Pick<DiskFigures, 'total' | 'free'>): 'ok' | 'low' 
   if (d.free < 5 * GB || d.free < d.total * 0.1) return 'low';
   return 'ok';
 }
+/** t-577: a confinement level as the node names it; anything else from the wire is no level. */
+export type Confinement = 'off' | 'worktree' | 'worktree-offline';
+export const confinementOf = (w: string | null | undefined): Confinement | undefined =>
+  w === 'off' || w === 'worktree' || w === 'worktree-offline' ? w : undefined;
+/** Whether a restart would confine more than the run is now (`off` < `worktree` < `worktree-offline`). */
+export const confinesMoreOnRestart = (now: Confinement | undefined, next: Confinement | undefined): boolean => {
+  const rank = (c: Confinement | undefined) => (c === 'worktree-offline' ? 2 : c === 'worktree' ? 1 : 0);
+  return !!now && !!next && rank(next) > rank(now);
+};
+const confinementFields = (now: string | null | undefined, next: string | null | undefined) => {
+  const c = confinementOf(now);
+  const r = confinementOf(next);
+  return { ...(c ? { confinement: c } : {}), ...(c && r ? { confinementOnRestart: r } : {}) };
+};
+
 export interface WorkspaceV { nodeId: string; projectId: string; path: string; gitRoot: string; branch: string; managed: boolean; filesChanged: number }
 export interface WorktreeV { checkoutId: string; path: string; branch: string; filesChanged: number }
 export interface AgentV {
@@ -65,6 +80,9 @@ export interface AgentV {
   parentId?: string; // ADR-0057: the hub-wide key of the agent that started it
   interrupted?: InterruptedV; // ADR-0060: it was running when its machine stopped; cleared by its next start
   skipsPermissions?: boolean; // ADR-0059: started with an option that skips permissions, for its whole life
+  // t-577 (ADR-0047): how its run is confined, and the stricter level a new start would get now (only when it differs).
+  confinement?: Confinement;
+  confinementOnRestart?: Confinement;
   hidden?: boolean; // ADR-0073: still running when its machine was forgotten; shown again only if still running when it comes back
   // ADR-0101: the "always" answers its process holds (`AgentAlwaysAllowed`; the snapshot names actions only), newest last, at most 16.
   alwaysAllowed?: { id: string; action: string }[];
@@ -281,6 +299,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
       parentId: a.parentAgentId || remoteParent(a.parentNodeId, a.parentNodeAgentId),
       ...(a.interrupted ? { interrupted: { resumable: !!a.resumable, atMs: num(a.interruptedAtMs), folder: a.folder ?? '', stillRunning: !!a.stillRunning }, sinceMs: num(a.interruptedAtMs) } : {}),
       skipsPermissions: !!a.skipsPermissions,
+      ...confinementFields(a.confinement, a.confinementOnRestart),
       // #902: how a closed agent ended (`AgentSnapshot.exit_code`), so a reloaded window still shows one that failed as failed.
       ...(!a.running && a.exitCode !== undefined && a.exitCode !== null ? { exitCode: a.exitCode } : {}),
       ...(a.running && a.alwaysAllowed?.length ? { alwaysAllowed: a.alwaysAllowed.slice(-ALWAYS_LIST_MAX).map((action) => ({ id: '', action })) } : {}),
@@ -521,6 +540,7 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
         reported: false, running: true, sinceMs: at, tokens: kept ? kept.tokens : 0, startedMs: kept ? kept.startedMs : at,
         parentId: b.parentAgentId ? q(b.parentAgentId) : remoteParent(b.parentNodeId, b.parentNodeAgentId),
         skipsPermissions: !!b.skipsPermissions,
+        ...confinementFields(b.confinement, b.confinementOnRestart),
         ...(session ? { session } : {}),
         ...(b.launchSettings?.length ? { launchSettings: b.launchSettings.slice(0, 8).map((s: { id?: string | null; value?: string | null }) => ({ id: s.id ?? '', value: s.value ?? '' })) } : {}),
         ...(b.sharedItems?.length ? { sharedItems: sharedItemsOfStart(b.sharedItems) } : {}),
@@ -842,6 +862,8 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       parentId: a.parentId,
       interrupted: a.interrupted ? { resumable: a.interrupted.resumable, stillRunning: !!a.interrupted.stillRunning } : undefined,
       skipsPermissions: !!a.skipsPermissions,
+      ...(a.confinement ? { confinement: a.confinement } : {}),
+      ...(a.confinementOnRestart ? { confinementOnRestart: a.confinementOnRestart } : {}),
       ...me,
       provider: providerOf(shownKind ? kindProvider?.(a.nodeId, shownKind) : undefined, me.model),
       ...(a.running && a.alwaysAllowed?.length ? { alwaysAllowed: a.alwaysAllowed.map((h) => h.action) } : {}),

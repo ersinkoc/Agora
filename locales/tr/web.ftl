@@ -2764,3 +2764,10 @@ sessions-only-here = Yalnızca burada oturum açtınız.
 public-reachable = İnternetten erişilebilir: { $names }
 public-reachable-hint = Bu adresi bulan herkes ekran parolasıyla karşılaşır. Hub'ın makinesinde agora remote off ile kapatın.
 audit-action-session-end = Bir oturumu kapattı
+
+## t-577 (ADR-0047): how an agent's run is confined
+agent-confined-worktree = Klasörüyle sınırlı
+agent-confined-offline = Klasörüyle sınırlı, ağ yok
+agent-confined-none = Sınırlı değil
+agent-confined-restart = Bu makine artık { $kind } ajanlarını daha sıkı sınırlıyor. Uygulamak için yeniden başlatın.
+agent-confined-restart-short = uygulamak için yeniden başlatın

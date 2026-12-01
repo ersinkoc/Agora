@@ -2909,3 +2909,10 @@ sessions-only-here = You're signed in only here.
 public-reachable = Reachable from the internet at { $names }
 public-reachable-hint = Anyone who finds this address meets the screen password. Turn it off on the hub's machine with agora remote off.
 audit-action-session-end = Signed out a session
+
+## t-577 (ADR-0047): how an agent's run is confined
+agent-confined-worktree = Confined to its folder
+agent-confined-offline = Confined to its folder, no network
+agent-confined-none = Not confined
+agent-confined-restart = This machine now confines { $kind } agents more. Start it again to apply.
+agent-confined-restart-short = restart to apply

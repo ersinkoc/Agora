@@ -290,6 +290,12 @@ message AgentStarted {
   repeated LaunchSetting launch_settings = 35;
   // ADR-0122: the shared skills and MCP servers the agent was started with (at most 32).
   repeated SharedItemRef shared_items = 36;
+  // t-577 (ADR-0047): how the run is confined, as a word: `worktree`, `worktree-offline` or `off`; empty when not known (an older
+  // node, or a run taken up with no record of its launch). Re-stated at a take-up.
+  string confinement = 37;
+  // t-577: the level a new launch of this agent would get now, when it differs from `confinement` (the machine's policy changed
+  // since the run started); empty when the same or not known. The window says a restart applies it; nothing restarts by itself.
+  string confinement_on_restart = 38;
 }
 
 message AgentStateChanged {

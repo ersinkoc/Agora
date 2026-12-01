@@ -499,11 +499,15 @@ pub(super) fn resolve_in<'a>(
 
 /// ADR-0059: the launch options an agent was started with, as its events carry them.
 pub(super) fn launch_of(v: &crate::supervisor::AgentView) -> crate::launch_options::LaunchChoice {
+    let (confinement, confinement_on_restart) =
+        crate::launch_options::confinement_words(v.confinement, v.confinement_next);
     crate::launch_options::LaunchChoice {
         ids: v.launch_options.clone(),
         args: Vec::new(),
         skips_permissions: v.skips_permissions,
         settings: v.launch_settings.clone(),
+        confinement,
+        confinement_on_restart,
     }
 }
 

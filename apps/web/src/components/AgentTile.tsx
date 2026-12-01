@@ -8,6 +8,7 @@ import { Icon, type IconName } from './Icon';
 import { AgentAvatar, StatusPill, Tag } from './kit';
 import { NoAskBadge } from './NoAskBadge';
 import { AsksLessChip } from './AllowAlways';
+import { ConfinedChip } from './Confined';
 import { RunsInsideChip } from './RunsInside';
 import { LimitChip } from './Quota';
 import { ModelChip } from './ModelChip';
@@ -69,6 +70,7 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
         <RunsInsideChip agent={agent} nested />
         <NoAskBadge agent={agent} nested />
         <AsksLessChip agent={agent} nested />
+        <ConfinedChip agent={agent} nested />
         <span className="muted">
           {t('agent-on-machine', { machine: visible(agent.machine) })} · {t('agent-workspace', { name: visible(agent.workspace) })}
         </span>
@@ -100,6 +102,7 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
         <RunsInsideChip agent={agent} nested />
         <NoAskBadge agent={agent} nested />
         <AsksLessChip agent={agent} nested />
+        <ConfinedChip agent={agent} nested />
         <LimitChip agent={agent} />
         <ModelChip agent={agent} nested />
         {context.same && <ProjectChip spread={context.same} />}
