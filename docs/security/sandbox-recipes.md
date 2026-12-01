@@ -199,6 +199,15 @@ sandbox.write = ~/.cargo/registry, ~/.npm, ~/.cache
 
 `/tmp` is writable to agents already.
 
+A confined agent on Linux writes only the parts of its checkout's shared `.git` a commit needs (`objects`, `refs`, `logs/refs`, its own
+worktree admin folder); the shared `config`, `hooks` and `info/` are read-only, so it cannot plant a hook or setting that your git runs in
+the main checkout (G018, the same rule as macOS and Windows). Checked: status, commit, new branches and tags, fetch, rebase, stash and
+switch work. A confined agent on Linux **can't delete a branch or tag** (git locks `.git/packed-refs.lock`, a new file in the shared folder
+that Landlock cannot grant alone) and **can't write the shared config** (`git push -u`, `git branch --set-upstream-to`, `git config`,
+`git remote add`), the same as on macOS. Run those from your own checkout. A checkout below `/tmp` is the exception: every confined agent
+may write `/tmp`, its `.git` included, so keep projects you confine agents in elsewhere. A hook or setting an agent wrote into a shared
+`.git` before this change is not removed: look at `.git/hooks` and `.git/config` of checkouts agents worked in.
+
 Landlock can only allow, so the node keeps its own folders closed by refusing instead: a confined start is refused
 (`agent.sandbox_unavailable`) when a folder an agent is given contains the node's control token (`control_token_reachable`) or any other
 folder of the node's own, its data folder (stored secrets, the session ledger, chat transcripts) or its manifests (`protected_path_reachable`,

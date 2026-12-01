@@ -73,3 +73,11 @@ it did not start. Every confined start on a kernel with Landlock scopes (ABI 6) 
 agent's sockets: it signals only its own domain, never the node, the holder, another agent or the person's processes (threat model T100).
 On macOS the profile has `(deny signal)` and `(allow signal (target same-sandbox))`: the agent signals only its own sandbox (itself and
 what it started), and another agent is a sandbox of its own. Windows is to be checked (docs/backlog/follow-ups.md).
+
+2026-12-02 (G018, M1.5 audit; decided by agent-113 under the same standing rule): on Linux a confined agent no longer gets write on its
+checkout's whole shared Git folder. It writes only what a commit needs there (`objects`, `refs`, `logs/refs`, its own worktree admin
+folder) and reads the rest (`config`, `hooks`, `info/`), as ADR-0050 does on Windows and the macOS profile does
+(`agora_platform::GIT_CONFIG_READ_ONLY` on every system): before, an agent could plant a hook or a config line that the person's own git
+ran in the main checkout, outside the sandbox (threat model T8b). Landlock cannot grant one new file in a folder without the folder's tree,
+so git's `packed-refs.lock` cannot be made and a confined agent on Linux cannot delete a branch or tag; writes to the shared config
+(`git push -u`, `git config`) are refused there as on macOS. No owner setting brings the old grant back.

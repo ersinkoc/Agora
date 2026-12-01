@@ -797,7 +797,8 @@ impl SandboxPolicy {
         if agora_platform::GIT_CONFIG_READ_ONLY {
             let (git_write, git_read) = narrow_git(worktree);
             write.extend(git_write);
-            // Only reached on macOS, whose profile also opens a listed file's `<name>.*` siblings (here `packed-refs.lock`).
+            // macOS's profile also opens a listed file's `<name>.*` siblings (here `packed-refs.lock`), so a ref can be deleted there; on
+            // Linux (G018) only the file itself, which git never rewrites in place, so a confined agent cannot delete a branch or tag.
             write.extend(git_read.iter().filter_map(|common| packed_refs(common)));
             read.extend(git_read);
         } else {

@@ -1898,10 +1898,11 @@ pub fn git_config_env(file: &std::path::Path) -> [(String, String); 4] {
 pub const NARROW_GIT_WRITES: bool = cfg!(windows);
 
 /// True where a confined agent may write only the parts of its checkout's shared Git folder a commit needs (`objects`, `refs`,
-/// `logs/refs`, its own worktree admin folder; on macOS also `packed-refs`) and not `config` or `hooks`: a planted config or hook would
-/// run in the user's own git and the node's. Windows (narrow profile) and macOS; Linux still gives the whole shared folder. Callers use
-/// this instead of a `cfg`.
-pub const GIT_CONFIG_READ_ONLY: bool = cfg!(any(windows, target_os = "macos"));
+/// `logs/refs`, its own worktree admin folder; on macOS also `packed-refs` and its `packed-refs.*` siblings) and not `config`, `hooks`
+/// or `info`: a planted config or hook would run in the user's own git and the node's. Everywhere confinement exists since G018 (Linux
+/// gave the whole shared folder before). On Linux a new file cannot be granted in a folder without the folder's tree, so git's
+/// `packed-refs.lock` cannot be made there and a confined agent cannot delete a branch or tag. Callers use this instead of a `cfg`.
+pub const GIT_CONFIG_READ_ONLY: bool = cfg!(any(windows, target_os = "macos", target_os = "linux"));
 
 /// True where the node's control socket needs a token because the system gives a confined agent no other barrier to it (ADR-0082):
 /// Linux, whose Landlock rules do not restrict connecting to a pathname socket. macOS closes the node's home in the Seatbelt profile

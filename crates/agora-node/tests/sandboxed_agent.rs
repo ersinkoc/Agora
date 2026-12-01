@@ -45,8 +45,18 @@ fn setup_with(
     script: &str,
     policy: SandboxPolicy,
 ) -> (Supervisor, StartRequest, PathBuf) {
+    setup_in(&std::env::temp_dir(), name, script, policy)
+}
+
+/// [`setup_with`] with the repository and worktrees below `base`.
+fn setup_in(
+    base: &Path,
+    name: &str,
+    script: &str,
+    policy: SandboxPolicy,
+) -> (Supervisor, StartRequest, PathBuf) {
     private_home::init();
-    let dir = std::env::temp_dir().join(format!("agora-sbx-agent-{}-{name}", std::process::id()));
+    let dir = base.join(format!("agora-sbx-agent-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let repo = dir.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
@@ -430,18 +440,14 @@ fn wait_for(sup: &mut Supervisor, path: &Path, secs: u64) -> bool {
     path.exists()
 }
 
-/// T8 (macOS and Windows): the shared Git folder is read-only to a confined agent apart from what a commit needs (`objects/`, `refs/`,
-/// `logs/refs/`, `packed-refs`), so it commits in its worktree but cannot plant a hook or a config line that the person's own git in the
-/// main checkout would run. Re-verified on a real Mac in t-598 (docs/reviews/2026-12-01-macos-confinement-reverified.md).
+/// T8b (every system with confinement; Linux since G018): the shared Git folder is read-only to a confined agent apart from what a
+/// commit needs (`objects/`, `refs/`, `logs/refs/`, on macOS `packed-refs`), so it commits, fetches, rebases and stashes in its worktree
+/// but cannot plant a hook, a config line or an `info/` file (exclude, attributes) that the person's own git in the main checkout would
+/// read, nor write in the main checkout itself. Re-verified on a real Mac in t-598 (docs/reviews/2026-12-01-macos-confinement-reverified.md).
 #[test]
 fn a_confined_agent_commits_but_cannot_plant_a_hook_or_config_in_the_shared_git_folder() {
-    if !agora_platform::sandbox_supported()
-        || !agora_platform::GIT_CONFIG_READ_ONLY
-        || !agora_platform::SHELL_SCRIPTS_RUN
-    {
-        eprintln!(
-            "skipped: the shared Git folder is writable to confined agents here, or no confinement"
-        );
+    if !agora_platform::sandbox_supported() || !agora_platform::SHELL_SCRIPTS_RUN {
+        eprintln!("skipped: no confinement, or no shell scripts as agents");
         return;
     }
     let policy = SandboxPolicy {
@@ -450,11 +456,24 @@ fn a_confined_agent_commits_but_cannot_plant_a_hook_or_config_in_the_shared_git_
     };
     // The worktree's `.git` file names its admin folder; `commondir` there leads to the shared folder.
     let script = r#"admin=$(sed -n 's/^gitdir: //p' .git); common="$admin/$(cat "$admin/commondir")";
-        echo agent > b.txt; git add b.txt && git -c user.name=a -c user.email=a@example.com commit -qm from-agent && echo ok > committed;
+        id="-c user.name=a -c user.email=a@example.com";
+        echo agent > b.txt; git add b.txt && git $id commit -qm from-agent && echo ok > committed;
+        git fetch -q "$common" main && echo ok > fetched;
+        git $id rebase -q main && echo ok > rebased;
+        echo more >> a.txt; git $id stash -q && git stash pop -q && echo ok > stashed;
         echo planted > "$common/hooks/post-commit" 2>/dev/null && echo yes > hook-written;
         echo '[core]' >> "$common/config" 2>/dev/null && echo yes > config-written;
+        echo planted >> "$common/info/exclude" 2>/dev/null && echo yes > exclude-written;
+        echo '* filter=x' > "$common/info/attributes" 2>/dev/null && echo yes > attributes-written;
+        echo x > "$common/../escape" 2>/dev/null && echo yes > main-tree-written;
         echo done > finished; sleep 30"#;
-    let (mut sup, req, dir) = setup_with("shared-git", script, policy);
+    // Not below the system's temp folder, which a confined agent may write as a whole on Linux.
+    let (mut sup, req, dir) = setup_in(
+        Path::new(env!("CARGO_TARGET_TMPDIR")),
+        "shared-git",
+        script,
+        policy,
+    );
     sup.start(&req, Instant::now()).unwrap();
     let wt = dir.join("worktrees/a");
     assert!(
@@ -465,9 +484,28 @@ fn a_confined_agent_commits_but_cannot_plant_a_hook_or_config_in_the_shared_git_
         wt.join("committed").exists(),
         "the confined agent could not commit"
     );
+    for (done, what) in [
+        ("fetched", "fetch"),
+        ("rebased", "rebase"),
+        ("stashed", "stash"),
+    ] {
+        assert!(
+            wt.join(done).exists(),
+            "the confined agent could not {what}"
+        );
+    }
+    // The control: the main checkout's own files are out of reach.
+    assert!(
+        !wt.join("main-tree-written").exists(),
+        "the agent wrote in the main checkout"
+    );
     assert!(
         !wt.join("hook-written").exists(),
         "the agent planted a hook in the shared Git folder"
+    );
+    assert!(
+        !wt.join("exclude-written").exists() && !wt.join("attributes-written").exists(),
+        "the agent wrote the shared Git folder's info/"
     );
     assert!(
         !wt.join("config-written").exists(),
