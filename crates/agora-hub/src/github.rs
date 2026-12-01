@@ -424,6 +424,68 @@ mod tests {
     }
 
     #[test]
+    fn local_git_and_a_poll_without_a_delivery_cannot_confirm_publication() {
+        let mut view = View::default();
+        online(&mut view, "bound");
+        checkout(&mut view, "bound");
+        report(&mut view, "bound", 14);
+        apply(
+            &mut view,
+            "bound",
+            Body::WorktreeCreated(v1::WorktreeCreated {
+                worktree_id: "worktree".into(),
+                checkout_id: "c".into(),
+                path: "/checkout".into(),
+                branch: "main".into(),
+            }),
+        );
+
+        // A commit remains in local history even if a pre-push hook aborts transmission.
+        let oid = "0123456789abcdef0123456789abcdef01234567";
+        apply(
+            &mut view,
+            "bound",
+            Body::GitStatusChanged(v1::GitStatusChanged {
+                worktree_id: "worktree".into(),
+                head_commit: oid.into(),
+                ..Default::default()
+            }),
+        );
+        assert_eq!(view.worktrees["bound/worktree"].head_commit, oid);
+        assert!(view
+            .github_project("p", |_| true)
+            .recent_deliveries
+            .is_empty());
+
+        // The next poll reconciles missed item changes. Only a separate verified
+        // delivery can provide evidence of a published object.
+        apply(
+            &mut view,
+            "bound",
+            Body::GithubStateReported(GitHubStateReported {
+                project_id: "p".into(),
+                repository: "owner/repo".into(),
+                repository_id: 14,
+                state: GitHubPollState::Current.into(),
+                checked_at_ms: 20,
+                issues: vec![v1::GitHubItem {
+                    number: 7,
+                    title: "Recovered by the poll".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+        );
+        let project = view.github_project("p", |_| true);
+        let issue = project
+            .summary
+            .as_ref()
+            .and_then(|summary| summary.issues.first());
+        assert_eq!(issue.map(|issue| issue.number), Some(7));
+        assert!(project.recent_deliveries.is_empty());
+    }
+
+    #[test]
     fn a_project_grant_is_for_the_binding_machine_and_a_non_host_cannot_publish() {
         let mut view = View::default();
         for node in ["bound", "neighbor"] {
