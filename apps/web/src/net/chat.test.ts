@@ -29,3 +29,15 @@ describe('chat lines', () => {
     expect(noticeText(unknown, t)).toContain('future.thing');
   });
 });
+
+describe('resume markers (ADR-0089 decision 5)', () => {
+  it('a resume and a fresh start say where the conversation goes on, in English and Turkish', () => {
+    setLanguage('en');
+    const mark = (code: string): ChatLine => ({ id: 1, atMs: 0, role: 'agent', kind: 'notice', text: '', path: '', code });
+    expect(noticeText(mark('agent.resumed'), t)).toContain('goes on here');
+    expect(noticeText(mark('agent.started_again'), t)).toContain('kept on the machine');
+    setLanguage('tr');
+    expect(noticeText(mark('agent.resumed'), t)).toContain('devam');
+    setLanguage('en');
+  });
+});

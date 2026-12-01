@@ -1529,6 +1529,35 @@ mod board_tests {
         assert_eq!(rx.try_recv().unwrap().text, "x");
     }
 
+    /// ADR-0089 decision 5 (M3.3): a resume and a fresh start each leave a marker in the conversation, after what was seeded and before
+    /// the new session's first words.
+    #[test]
+    fn a_resume_and_a_fresh_start_mark_where_the_conversation_goes_on() {
+        let (_dir, s) = store("marker");
+        let a = AgentId::new("a");
+        let old = ChatBoard::saving(Arc::clone(&s));
+        old.push_item(&a, &ChatItem::Text("before".into()), 1);
+        save(&old);
+        let resumed = ChatBoard::saving(Arc::clone(&s));
+        let seed = resumed.read_seed(&a, false);
+        resumed.resumed(&a, seed, false, 2);
+        resumed.resume_marker(&a, false, 2);
+        resumed.push_item(&a, &ChatItem::Text("after".into()), 3);
+        let shown = resumed.snapshot(&a);
+        let codes: Vec<(&str, &str)> = shown
+            .iter()
+            .map(|e| (e.text.as_str(), e.code.as_str()))
+            .collect();
+        assert_eq!(
+            codes,
+            [("before", ""), ("", "agent.resumed"), ("after", "")]
+        );
+        let fresh = ChatBoard::default();
+        fresh.resume_marker(&a, true, 4);
+        assert_eq!(fresh.snapshot(&a)[0].code, "agent.started_again");
+        assert_eq!(fresh.snapshot(&a)[0].kind, ChatKind::Notice as i32);
+    }
+
     #[test]
     fn a_fresh_start_begins_a_new_file_and_numbers_after_the_earlier_session() {
         let (_dir, s) = store("fresh");

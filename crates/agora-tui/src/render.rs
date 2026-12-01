@@ -689,6 +689,9 @@ pub fn notice_text(e: &ChatEntry, t: Text<'_>) -> String {
         ),
         // #902: the node's own notices about an adapter that ended on its own.
         "adapter.restarting" => t(key!("tui-notice-restarting"), &[("attempt", p("attempt"))]),
+        // ADR-0089 decision 5: where a resumed conversation goes on, or where a fresh start began.
+        "agent.resumed" => t(key!("tui-notice-resumed"), &[]),
+        "agent.started_again" => t(key!("tui-notice-started_again"), &[]),
         // The exit code only when the node knows it (#902): an unknown one is left out, never said as `?` or as 1.
         "adapter.gave_up" => match e.params.get("exit_code") {
             Some(_) => t(
@@ -1546,6 +1549,20 @@ mod tests {
             "{said}"
         );
         // #902: the node's own notices about an adapter that ended on its own, with their numbers.
+        // ADR-0089 decision 5: the resume and fresh-start markers.
+        let marks: Vec<_> = ["agent.resumed", "agent.started_again"]
+            .iter()
+            .map(|c| {
+                let mut e = entry(ChatRole::Agent, ChatKind::Notice, "");
+                e.code = (*c).into();
+                e
+            })
+            .collect();
+        let said = render_chat(&marks, "a", "", (160, 24), false, &t, false).join("\n");
+        assert!(
+            said.contains("tui-notice-resumed") && said.contains("tui-notice-started_again"),
+            "{said}"
+        );
         let mut restarting = entry(ChatRole::Agent, ChatKind::Notice, "");
         restarting.code = "adapter.restarting".into();
         restarting.params.insert("attempt".into(), "2".into());

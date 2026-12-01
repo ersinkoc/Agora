@@ -980,6 +980,18 @@ impl ChatBoard {
         t.add(n, now_ms);
     }
 
+    /// ADR-0089 decision 5 (M3.3): where a resumed conversation goes on (`agent.resumed`: the entries above are the same session's)
+    /// or where a fresh start began (`agent.started_again`: the earlier session's conversation is kept apart on the node). The node's
+    /// own words, a fixed code; added before the new adapter's first words, so it sits on the boundary.
+    pub fn resume_marker(&self, agent: &AgentId, fresh: bool, now_ms: u64) {
+        let code = if fresh {
+            "agent.started_again"
+        } else {
+            "agent.resumed"
+        };
+        self.restart_notice(agent, code, &[], now_ms);
+    }
+
     /// ADR-0090: a permission entry for an approval the node itself queued. `approval_id` is the id the node minted for it (never the
     /// adapter's own id and never text from the agent); `action` is the label the approvals list shows, cut. The entry holds no
     /// decision: it starts `pending` and only [`Self::set_permission`] changes it, from the node's approval state.

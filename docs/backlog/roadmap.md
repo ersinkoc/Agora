@@ -218,7 +218,8 @@ checkpoint and retention decision.
   - [ ] node-local Review and subtasks, and links to conversation, workspace and branch
 - [ ] **M3.3 Chat history survives the node** (ADR-0089, **schema**): node writer and paging, resume and purge, pages in the window
   - [x] node writer, bounds, purge, resume (ADR-0104 C1); `chat.history` paging and the window's "Load earlier messages" (t-639, 2026-12-01)
-  - [ ] the "resumed" and "earlier session" markers (decision 5) and the terminal client's scroll-back
+  - [x] the "resumed" and "started again" markers in the conversation (decision 5, 2026-12-02)
+  - [ ] opening the earlier session's file from the window, and the terminal client's scroll-back
 - [x] **M3.4 A plain terminal shows its agent** (ADR-0094, **schema** for step 2, G3)
   - [x] Unix lookup and the node's mark: a program a manifest's `[process] names` lists, started by hand in a `shell` agent, is read
     with its kind's screen rules (state, needs you) until it ends

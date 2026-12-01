@@ -1282,8 +1282,12 @@ pub(crate) fn resume_agent(
             // Still under the supervisor's lock: the new adapter's first words are recorded by the supervision tick, which needs it,
             // so the transcript is seeded before any of them.
             Ok(events) => {
-                ctx.chat
-                    .resumed(&id, seed, new_session, crate::daemon::now_ms());
+                let now = crate::daemon::now_ms();
+                ctx.chat.resumed(&id, seed, new_session, now);
+                // ADR-0089 decision 5: a chat agent's conversation says where the resume or the fresh start begins.
+                if sup.terminal(&id).is_none() {
+                    ctx.chat.resume_marker(&id, new_session, now);
+                }
                 (
                     events,
                     sup.list(),
