@@ -2102,7 +2102,9 @@ the bound repository, exact issue number and current closed state before offerin
 `Event.github_delivery_observed` (115) carries a node's receipt for a verified delivery. It names
 the project, numeric repository and installation, provider delivery ID, and 32-byte SHA-256 digest
 of the verified body. The producer identifies the node. The receipt stays in the hub's internal log.
-The bound project's authorized read returns bounded `recent_deliveries` (10) in `ProjectGitHubResult`.
+The bound project's authorized read returns the latest 32 facts in `ProjectGitHubResult.recent_deliveries` (10),
+newest received first, from at most 256 binding histories kept across the hub. Duplicate IDs or body hashes
+within the retained history leave it unchanged. The hub validates the reporting machine's current repository binding.
 This field contains typed facts with receipt time and sender login. The provider delivery ID and
 body digest stay in the internal receipt. The raw body and webhook secret stay on the node.
 

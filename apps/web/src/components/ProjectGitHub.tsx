@@ -4,6 +4,7 @@ import { getLanguage, t } from '../i18n';
 import type { Device } from '../net/approval';
 import { CommandError, type CommandBody } from '../net/live';
 import { num } from '../net/view';
+import { visible } from '../net/hidden';
 import { plain } from './boardColumns';
 import { EmptyState, Tag } from './kit';
 import { ProjectGitHubDrafts, type DraftTarget } from './ProjectGitHubDrafts';
@@ -28,6 +29,60 @@ function repositoryUrl(name: string | null | undefined): string | undefined {
   const parts = name?.split('/');
   return parts?.length === 2 && parts.every(p => /^[A-Za-z0-9._-]+$/.test(p) && p !== '.' && p !== '..')
     ? `https://github.com/${parts.join('/')}` : undefined;
+}
+
+const Action = agora.v1.GitHubItemDeliveryAction;
+const DELIVERY_LABEL = {
+  [Action.GIT_HUB_ITEM_DELIVERY_ACTION_OPENED]: 'github-delivery-opened',
+  [Action.GIT_HUB_ITEM_DELIVERY_ACTION_EDITED]: 'github-delivery-edited',
+  [Action.GIT_HUB_ITEM_DELIVERY_ACTION_REOPENED]: 'github-delivery-reopened',
+  [Action.GIT_HUB_ITEM_DELIVERY_ACTION_CLOSED]: 'github-delivery-closed',
+  [Action.GIT_HUB_ITEM_DELIVERY_ACTION_MERGED]: 'github-delivery-merged',
+  [Action.GIT_HUB_ITEM_DELIVERY_ACTION_SYNCHRONIZED]: 'github-delivery-synchronized',
+  [Action.GIT_HUB_ITEM_DELIVERY_ACTION_READY_FOR_REVIEW]: 'github-delivery-ready',
+  [Action.GIT_HUB_ITEM_DELIVERY_ACTION_CONVERTED_TO_DRAFT]: 'github-delivery-draft',
+};
+
+function Deliveries({ repository, facts }: {
+  repository: string;
+  facts: readonly agora.v1.GitHubDeliveryFact.$Properties[];
+}) {
+  const format = new Intl.DateTimeFormat(getLanguage(), { dateStyle: 'medium', timeStyle: 'short' });
+  const rows = new Map<string, { heading: string; href?: string; object?: string; actor: string; time: string }>();
+  for (const fact of facts) {
+    const actor = visible(fact.actorLogin ?? '');
+    const at = num(fact.receivedAtMs);
+    const time = at > 0 && at < 8.64e15 ? format.format(at) : '';
+    if (fact.push?.fullRef && fact.push.objectId && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(fact.push.objectId)) {
+      const { fullRef, objectId } = fact.push;
+      rows.set(JSON.stringify([at, actor, fullRef, objectId]), {
+        heading: visible(fullRef), object: objectId, actor, time,
+      });
+    } else if (fact.item?.number && fact.item.action) {
+      const pull = fact.item.kind === Kind.GIT_HUB_ITEM_KIND_PULL_REQUEST;
+      if (!pull && fact.item.kind !== Kind.GIT_HUB_ITEM_KIND_ISSUE) continue;
+      const label = DELIVERY_LABEL[fact.item.action as keyof typeof DELIVERY_LABEL];
+      if (!label) continue;
+      const id = fact.item.number;
+      rows.set(JSON.stringify([at, actor, fact.item.kind, id, label]), {
+        heading: t(pull ? 'github-delivery-pr' : 'github-delivery-issue', { id, state: t(label) }),
+        href: `${repository}/${pull ? 'pull' : 'issues'}/${id}`, actor, time,
+      });
+    }
+  }
+  if (!rows.size) return null;
+  return <section className="kit-card min-w-0 content-start gap-2">
+    <h3 className="m-0 text-sm font-semibold normal-case tracking-normal">{t('github-delivery-history')}</h3>
+    <ul className="m-0 grid list-none gap-2 p-0">
+      {[...rows].map(([key, { heading, href, object, actor, time }]) => <li key={key} className="grid min-w-0 gap-1 border-t border-line pt-2">
+        {href ? <a className="w-fit text-sm font-medium text-accent" href={href} target="_blank" rel="noreferrer noopener">{heading}</a>
+          : <p className="m-0 flex min-w-0 flex-wrap items-baseline gap-2 text-sm"><span>{t('github-delivery-push')}</span>
+            <code className="break-all text-xs" dir="ltr">{heading}</code></p>}
+        {object && <code className="break-all text-xs text-muted" dir="ltr">{object}</code>}
+        {(actor || time) && <p className="m-0 flex flex-wrap gap-x-2 text-xs text-muted"><span dir="auto">{actor}</span><span>{time}</span></p>}
+      </li>)}
+    </ul>
+  </section>;
 }
 
 function Items({ repository, pull, items, partial, busy, onInvestigate, onDraft }: {
@@ -176,6 +231,7 @@ export function ProjectGitHub({ projectId, onInvestigated, showDrafts }: { proje
       device={source?.device}
       target={draftSelection?.scope === draftScope ? draftSelection?.target : undefined}
       onCloseEditor={target => setDraftSelection(current => current?.target === target ? undefined : current)} />}
+    {repository && !!result.recentDeliveries?.length && <Deliveries repository={repository} facts={result.recentDeliveries} />}
     {repository && checkedAt > 0 && <div className="grid gap-3 lg:grid-cols-2">
       <Items repository={repository} pull items={summary.pullRequests ?? []} partial={!!summary.pullsPartial} busy={adding} onInvestigate={investigate} onDraft={selectDraft} />
       <Items repository={repository} pull={false} items={summary.issues ?? []} partial={!!summary.issuesPartial} busy={adding} onInvestigate={investigate} onDraft={selectDraft} />

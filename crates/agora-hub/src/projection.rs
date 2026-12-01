@@ -281,6 +281,8 @@ pub struct View {
     /// Shared-board tasks (ADR-0040), keyed `<project>/<task id>`.
     pub tasks: BTreeMap<String, TaskView>,
     pub(crate) github: Arc<BTreeMap<(String, String), agora_protocol::v1::GitHubStateReported>>,
+    pub(crate) github_deliveries:
+        Arc<BTreeMap<(String, String), Arc<crate::github::DeliveryHistory>>>,
     /// ADR-0125: metadata only. Completion reports stay with the board.
     pub(crate) task_reviews: BTreeMap<String, agora_protocol::v1::TaskReview>,
     pub(crate) review_projects: BTreeSet<String>,
@@ -1063,6 +1065,9 @@ impl View {
             Body::NodeCapabilitiesChanged(_) => {}
             // ADR-0073: written by the hub only, for a machine that is offline.
             Body::NodeForgotten(e) if producer == RESERVED_HUB_ID => {
+                if self.github_deliveries.keys().any(|(node, _)| *node == e.node_id) {
+                    Arc::make_mut(&mut self.github_deliveries).retain(|(node, _), _| *node != e.node_id);
+                }
                 if let Some(n) = self.nodes.get_mut(&e.node_id) {
                     n.forgotten = true;
                 }
@@ -1506,7 +1511,10 @@ impl View {
                 self.remember_github(producer, report);
             }
             Body::GithubStateReported(_) => {}
-            Body::GithubDeliveryObserved(_) => {} // ADR-0144 schema step. No receiver yet.
+            Body::GithubDeliveryObserved(receipt) if producer != RESERVED_HUB_ID => {
+                self.remember_github_delivery(producer, receipt, pos);
+            }
+            Body::GithubDeliveryObserved(_) => {}
             Body::TaskParentLinked(e) if producer == RESERVED_HUB_ID => {
                 if let Some(child) = self.tasks.get_mut(&format!("{}/{}", e.project_id, e.task_id)) {
                     child.parent_task_id = Some(e.parent_task_id.clone());

@@ -105,3 +105,7 @@ The node acknowledges a verified delivery once its receipt is saved. Its private
 up to 2,048 receipts and keeps forwarded receipts for 30 days to recognize retries. If delivery
 fails, GitHub's delivery log can be used to send it again. The periodic GitHub check maintains the
 current lists even when a delivery is missed.
+
+The project's **Recent GitHub deliveries** section shows verified item activity and confirmed
+pushes. Each confirmed push names the full ref and exact object GitHub reported. The Office's
+local Git history stays separate and shows the commits found in the selected workspace.

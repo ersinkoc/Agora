@@ -1,15 +1,153 @@
-//! ADR-0141: the latest GitHub summaries, indexed by reporting machine and project.
+//! GitHub summaries and verified delivery facts, indexed by reporting machine and project.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 
-use agora_protocol::v1::{GitHubPollState, GitHubStateReported, ProjectGitHubResult};
+use agora_protocol::v1::{
+    git_hub_delivery_fact::Subject, GitHubDeliveryObserved, GitHubItemDeliveryAction,
+    GitHubItemKind, GitHubPollState, GitHubStateReported, ProjectGitHubResult,
+};
 
 use crate::projection::View;
 
 const MAX_BINDINGS: usize = 16;
 const MAX_ROWS: usize = 100;
 
+const RECENT_DELIVERIES: usize = 32;
+const MAX_DELIVERY_HISTORY: usize = 256;
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct DeliveryHistory {
+    latest_position: u64,
+    receipts: VecDeque<GitHubDeliveryObserved>,
+}
+
+fn valid_delivery(receipt: &GitHubDeliveryObserved) -> bool {
+    if receipt.repository_id == 0
+        || receipt.installation_id == 0
+        || receipt.project_id.is_empty()
+        || receipt.project_id.len() > 512
+        || receipt.delivery_id.len() != 36
+        || !receipt.delivery_id.bytes().enumerate().all(|(index, ch)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                ch == b'-'
+            } else {
+                matches!(ch, b'0'..=b'9' | b'a'..=b'f')
+            }
+        })
+        || receipt.body_sha256.len() != 32
+    {
+        return false;
+    }
+    let Some(fact) = &receipt.fact else {
+        return false;
+    };
+    if fact.received_at_ms == 0
+        || fact.actor_login.len() > 69
+        || !fact
+            .actor_login
+            .strip_suffix("[bot]")
+            .unwrap_or(&fact.actor_login)
+            .bytes()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == b'-')
+    {
+        return false;
+    }
+    match &fact.subject {
+        Some(Subject::Item(item)) => {
+            use GitHubItemDeliveryAction as Action;
+            (1..=i32::MAX as u32).contains(&item.number)
+                && match item.action() {
+                    Action::Opened | Action::Edited | Action::Reopened | Action::Closed => {
+                        matches!(
+                            item.kind(),
+                            GitHubItemKind::Issue | GitHubItemKind::PullRequest
+                        )
+                    }
+                    Action::Merged
+                    | Action::Synchronized
+                    | Action::ReadyForReview
+                    | Action::ConvertedToDraft => item.kind() == GitHubItemKind::PullRequest,
+                    Action::Unspecified => false,
+                }
+        }
+        Some(Subject::Push(push)) => {
+            push.full_ref.len() <= 255
+                && !push.full_ref.chars().any(char::is_control)
+                && ["refs/heads/", "refs/tags/"].iter().any(|prefix| {
+                    push.full_ref
+                        .strip_prefix(prefix)
+                        .is_some_and(|tail| !tail.is_empty())
+                })
+                && matches!(push.object_id.len(), 40 | 64)
+                && push
+                    .object_id
+                    .bytes()
+                    .all(|ch| matches!(ch, b'0'..=b'9' | b'a'..=b'f'))
+                && push.object_id.bytes().any(|ch| ch != b'0')
+        }
+        None => false,
+    }
+}
+
 impl View {
+    pub(crate) fn remember_github_delivery(
+        &mut self,
+        node: &str,
+        receipt: &GitHubDeliveryObserved,
+        position: u64,
+    ) {
+        if !valid_delivery(receipt) {
+            return;
+        }
+        let key = (
+            node.to_string(),
+            agora_core::fold_project_id(&receipt.project_id).into_owned(),
+        );
+        if !self
+            .github
+            .get(&key)
+            .is_some_and(|binding| binding.repository_id == receipt.repository_id)
+        {
+            return;
+        }
+        if self.github_deliveries.get(&key).is_some_and(|history| {
+            history.receipts.iter().any(|previous| {
+                previous.delivery_id == receipt.delivery_id
+                    || previous.body_sha256 == receipt.body_sha256
+            })
+        }) {
+            return;
+        }
+        let histories = Arc::make_mut(&mut self.github_deliveries);
+        if histories.len() >= MAX_DELIVERY_HISTORY && !histories.contains_key(&key) {
+            if let Some(oldest) = histories
+                .iter()
+                .min_by_key(|(_, history)| history.latest_position)
+                .map(|(key, _)| key.clone())
+            {
+                histories.remove(&oldest);
+            }
+        }
+        let history = Arc::make_mut(histories.entry(key).or_default());
+        history.latest_position = position;
+        if history.receipts.len() == RECENT_DELIVERIES {
+            history.receipts.pop_back();
+        }
+        history.receipts.push_front(receipt.clone());
+    }
+
+    fn remove_other_repository_history(&mut self, key: &(String, String), repository: u64) {
+        if self.github_deliveries.get(key).is_some_and(|history| {
+            history
+                .receipts
+                .front()
+                .is_some_and(|receipt| receipt.repository_id != repository)
+        }) {
+            Arc::make_mut(&mut self.github_deliveries).remove(key);
+        }
+    }
+
     pub(crate) fn remember_github(&mut self, node: &str, update: &GitHubStateReported) {
         if node.is_empty()
             || update.project_id.is_empty()
@@ -25,6 +163,7 @@ impl View {
         );
         if update.state() == GitHubPollState::Removed {
             Arc::make_mut(&mut self.github).remove(&key);
+            Arc::make_mut(&mut self.github_deliveries).remove(&key);
             return;
         }
         if !valid_repository(&update.repository)
@@ -52,6 +191,7 @@ impl View {
         {
             return;
         }
+        self.remove_other_repository_history(&key, update.repository_id);
         let mut state = update.clone();
         state.project_id.clone_from(&key.1);
         Arc::make_mut(&mut self.github).insert(key, state);
@@ -92,6 +232,14 @@ impl View {
             summary: Some(summary.clone()),
             node_id: node.clone(),
             online: known.online,
+            recent_deliveries: self
+                .github_deliveries
+                .get(&(node.clone(), project.to_string()))
+                .into_iter()
+                .flat_map(|history| &history.receipts)
+                .filter(|receipt| receipt.repository_id == summary.repository_id)
+                .filter_map(|receipt| receipt.fact.clone())
+                .collect(),
             ..Default::default()
         }
     }
@@ -161,6 +309,118 @@ mod tests {
                 ..Default::default()
             }),
         );
+    }
+
+    #[test]
+    fn github_delivery_history_is_scoped_deduplicated_and_keeps_pushes_separate_from_polls() {
+        let mut view = View::default();
+        for node in ["bound", "neighbor"] {
+            online(&mut view, node);
+        }
+        checkout(&mut view, "bound");
+        report(&mut view, "bound", 14);
+        let receipt = |n: u8, at_ms| v1::GitHubDeliveryObserved {
+            project_id: "p".into(),
+            repository_id: 14,
+            installation_id: 25,
+            delivery_id: format!("01234567-89ab-cdef-0123-{n:012x}"),
+            body_sha256: vec![n; 32],
+            fact: Some(v1::GitHubDeliveryFact {
+                received_at_ms: at_ms,
+                actor_login: "some-user".into(),
+                subject: Some(Subject::Push(v1::GitHubPushDelivery {
+                    full_ref: "refs/heads/main".into(),
+                    object_id: format!("{n:040x}"),
+                })),
+            }),
+        };
+        let observed = |view: &mut View, node, receipt| {
+            apply(view, node, Body::GithubDeliveryObserved(receipt));
+        };
+        observed(&mut view, "neighbor", receipt(1, 200));
+        observed(
+            &mut view,
+            "bound",
+            v1::GitHubDeliveryObserved {
+                repository_id: 9,
+                ..receipt(1, 200)
+            },
+        );
+        let mut malformed = receipt(1, 200);
+        malformed.body_sha256.clear();
+        observed(&mut view, "bound", malformed);
+        assert!(view
+            .github_project("p", |_| true)
+            .recent_deliveries
+            .is_empty());
+        let first = receipt(1, 200);
+        observed(&mut view, "bound", first.clone());
+        observed(
+            &mut view,
+            "bound",
+            v1::GitHubDeliveryObserved {
+                delivery_id: receipt(7, 210).delivery_id,
+                ..first.clone()
+            },
+        );
+        observed(
+            &mut view,
+            "bound",
+            v1::GitHubDeliveryObserved {
+                body_sha256: vec![8; 32],
+                ..first.clone()
+            },
+        );
+        let late = receipt(2, 100);
+        observed(&mut view, "bound", late.clone());
+        let result = view.github_project("p", |_| true);
+        assert_eq!(
+            result.summary.as_ref().map(|summary| summary.checked_at_ms),
+            Some(10)
+        );
+        assert_eq!(
+            result.recent_deliveries,
+            [late.fact, first.fact]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+        );
+        assert!(view
+            .github_project("p", |node| node == "neighbor")
+            .recent_deliveries
+            .is_empty());
+
+        // Reconnecting may temporarily clear the tracking report. Restating that binding
+        // recovers its historical facts without accepting another copy of a replay.
+        online(&mut view, "bound");
+        assert!(view
+            .github_project("p", |_| true)
+            .recent_deliveries
+            .is_empty());
+        report(&mut view, "bound", 14);
+        observed(&mut view, "bound", receipt(2, 300));
+        assert_eq!(
+            view.github_project("p", |_| true).recent_deliveries,
+            result.recent_deliveries
+        );
+
+        for n in 3..=40 {
+            observed(&mut view, "bound", receipt(n, u64::from(n) + 300));
+        }
+        assert_eq!(
+            view.github_project("p", |_| true).recent_deliveries.len(),
+            RECENT_DELIVERIES
+        );
+        report(&mut view, "bound", 15);
+        assert!(view
+            .github_project("p", |_| true)
+            .recent_deliveries
+            .is_empty());
+        report(&mut view, "bound", 14);
+        assert!(view
+            .github_project("p", |_| true)
+            .recent_deliveries
+            .is_empty());
     }
 
     #[test]
