@@ -1032,6 +1032,108 @@ fn agora_down_stops_the_node_cleanly_and_its_kept_agent_loses_nothing() {
     let _ = std::fs::remove_dir_all(home);
 }
 
+/// ADR-0050 with ADR-0104 O2 (t-557): a plain `agora down` keeps the agent the holder runs and ends the one the node confined itself,
+/// and that agent's permissions on its folder are taken back by the stop, before any node starts again (the next start's recovery took
+/// them back before 745656bb). Windows only: confinement there labels the folder and adds the agent's own SID to it.
+#[test]
+fn agora_down_keeps_the_held_agent_and_takes_back_a_confined_agents_permissions() {
+    if !agora_platform::HOLDER_BUILT || !agora_platform::NARROW_GIT_WRITES {
+        return;
+    }
+    let home = tmp("conf-down");
+    // Outside the node's home, which a confined agent is never given (`directory.protected`).
+    let repo = tmp("conf-down-proj");
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    // What sandbox-recipes.md asks of a folder an agent may write: no inherited `Users` entry, the user with Full control.
+    let who = Command::new("whoami").output().unwrap();
+    let who = String::from_utf8_lossy(&who.stdout).trim().to_string();
+    let out = Command::new("icacls")
+        .arg(&repo)
+        .args(["/inheritance:r", "/grant:r"])
+        .arg(format!("{who}:(OI)(CI)F"))
+        .args(["/grant:r", "*S-1-5-18:(OI)(CI)F", "/Q"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "icacls: {out:?}");
+    // Two kinds that run until they are ended; only `boxed` is confined (a kind line raises the default, which is off).
+    std::fs::create_dir_all(home.join("manifests")).unwrap();
+    for kind in ["held", "boxed"] {
+        std::fs::write(
+            home.join(format!("manifests/{kind}.toml")),
+            format!("kind = \"{kind}\"\ndisplay_name = \"{kind}\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"cmd.exe\", \"/c\", \"ping -n 300 127.0.0.1 > nul\"]\n"),
+        )
+        .unwrap();
+    }
+    std::fs::create_dir_all(home.join("data")).unwrap();
+    std::fs::write(home.join("data/policy"), "sandbox.kind.boxed = worktree\n").unwrap();
+    std::fs::write(
+        home.join("machine.toml"),
+        format!(
+            "roles = [\"node\"]\nui = \"none\"\nnode_projects = [{}]\n",
+            toml_string(&repo.to_string_lossy()),
+        ),
+    )
+    .unwrap();
+    let _down = DownAgents(home.clone());
+    // The switch for this node only (off by default until the maintainer turns it on); the tests here share one process.
+    let out = agora(&home, &[])
+        .env("AGORA_WINDOWS_CONFINEMENT", "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}{}", logs(&home));
+    wait_for("the node", Duration::from_secs(30), || {
+        run(&home, &["agent", "list"]).0 == 0
+    });
+    let folder_acl = || {
+        let out = Command::new("icacls").arg(&repo).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    for kind in ["held", "boxed"] {
+        let (code, out, err) = run(
+            &home,
+            &["agent", "start", kind, "--cwd", &repo.to_string_lossy()],
+        );
+        assert_eq!(code, 0, "{kind}: {out}{err}{}", logs(&home));
+    }
+    // The confined agent runs: its folder carries the Low label and an entry for the agent's own SID.
+    wait_for(
+        "the confined agent's grants",
+        Duration::from_secs(30),
+        || {
+            let acl = folder_acl();
+            acl.contains("Mandatory Label") && acl.contains("S-1-5-21-")
+        },
+    );
+    wait_for(
+        "the holder to keep one agent",
+        Duration::from_secs(30),
+        || {
+            std::fs::read_to_string(home.join("run/hold.pid"))
+                .is_ok_and(|t| t.trim_end().ends_with(" 1"))
+        },
+    );
+
+    let (code, out, err) = run(&home, &["down"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("1 agent keeps running"), "{out}");
+    assert!(!home.join("run/node.lock").exists());
+    // No node runs now: what is left on the folder is what the stop left.
+    let acl = folder_acl();
+    assert!(
+        !acl.contains("Mandatory Label") && !acl.contains("S-1-5-21-"),
+        "the stop left the confined agent's permissions: {acl}"
+    );
+    assert!(
+        std::fs::read_to_string(home.join("run/hold.pid"))
+            .is_ok_and(|t| t.trim_end().ends_with(" 1")),
+        "the held agent did not survive the stop"
+    );
+    drop(_down);
+    let _ = std::fs::remove_dir_all(home);
+    let _ = std::fs::remove_dir_all(repo);
+}
+
 /// Sends `signal` (a `kill` name such as `TERM`) to a process this test started.
 #[cfg(unix)]
 fn signal(pid: u32, signal: &str) {
