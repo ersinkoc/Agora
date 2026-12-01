@@ -20,6 +20,24 @@ use agora_protocol::v1::DeviceInfo;
 
 use crate::{home, Opts, Say};
 
+/// t-621: `--data` given the Agora home instead of its `data` folder would write a file the node never reads. A node's data folder
+/// holds no `data` folder of its own, so one that does is refused, naming the folder meant. Says so and returns the exit code.
+pub(crate) fn refuse_home_as_data(say: &Say, o: &Opts) -> Option<ExitCode> {
+    let dir = o.data.as_ref()?;
+    let meant = dir.join("data");
+    if !meant.is_dir() {
+        return None;
+    }
+    say.err(
+        key!("cli-trust-not-data-folder"),
+        &[
+            ("dir", dir.display().to_string().into()),
+            ("meant", meant.display().to_string().into()),
+        ],
+    );
+    Some(ExitCode::from(2))
+}
+
 fn trust_file(o: &Opts) -> PathBuf {
     o.data
         .clone()
@@ -29,6 +47,9 @@ fn trust_file(o: &Opts) -> PathBuf {
 
 /// `agora node trust ...`
 pub fn node_trust(say: &Say, o: &Opts) -> ExitCode {
+    if let Some(code) = refuse_home_as_data(say, o) {
+        return code;
+    }
     if o.from_hub {
         if !o.positional.is_empty() {
             return bad(say);
@@ -66,6 +87,9 @@ pub fn node_trust(say: &Say, o: &Opts) -> ExitCode {
 
 /// `agora node untrust DEVICE_ID`
 pub fn node_untrust(say: &Say, o: &Opts) -> ExitCode {
+    if let Some(code) = refuse_home_as_data(say, o) {
+        return code;
+    }
     let (Some(id), None) = (o.positional.first(), o.positional.get(1)) else {
         return bad(say);
     };

@@ -2338,6 +2338,10 @@ pub fn node_enroll(say: &Say, o: &Opts) -> ExitCode {
         say.err(key!("cli-usage"), &[]);
         return ExitCode::from(2);
     }
+    // t-673: the devices trusted at enrolment go to `--data`'s trust file; the Agora home given there is refused before anything.
+    if let Some(code) = crate::trustcli::refuse_home_as_data(say, o) {
+        return code;
+    }
     // `--code -` reads the code from the first line of standard input and `--ca -` the certificate from the rest of it (how `hub ssh
     // install` hands both over, ADR-0034), so the code is on no command line, which every user of the machine can read (t-581 F3).
     let from_stdin = code == "-" || ca_file.as_os_str() == "-";

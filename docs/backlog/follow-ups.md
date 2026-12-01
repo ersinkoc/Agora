@@ -29,10 +29,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **appViewerGates.test.tsx flakes under the full web suite** (t-618, 2026-12-01): "another device is not offered for removal" and
   "forgetting a machine is the owner's alone" failed once in a full `vitest run` and passed alone and in the next two full runs; a wait
   that settles one tick is the likely cause.
-- **`agora node trust --data DIR` writes where the node never reads** (t-621, gmktec, 2026-12-01): given the Agora home instead of its
-  `data` folder, it writes `DIR/trusted-devices` and says the device "can now answer approvals", while the node reads
-  `<home>/data/trusted-devices`, so every signed action is refused (`not_approved`, `signature`). It should refuse a folder that is not
-  a node's data folder (no `policy`, ledger or identity there) and say which one it meant.
 - **GitHub webhook connection latency** (ADR-0144, t-653). The loopback listener serves one connection at a time.
   A slow client can occupy its five-second read window and delay subsequent deliveries. The GitHub poll can recover the current
   lists. A missed push still needs provider evidence. Consider a shorter header deadline or bounded concurrency.
@@ -41,6 +37,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Opt-in local post-commit announcements** (ADR-0144). Local Git history already shows workspace commits.
   Add an operator-installed post-commit hook that can announce commit creation on that machine. Keep its signal with the
   workspace's local observations and require a GitHub fact for publication evidence.
+- **`--data` given some other wrong folder** (t-621, narrowed by t-673): `agora node trust|untrust|enroll` now refuse the Agora home given
+  as `--data` (it holds `data/`), naming the folder meant. Any other folder, also a mistyped one, is still taken and its trust file
+  written, because a node's data folder before its first start is empty too; telling them apart needs a marker the node writes.
 - **GitHub unconfirmed reviews and comments** (ADR-0143): an unknown review or comment still blocks further writes to the item.
   Find a provider receipt that uniquely attributes the attempt before marking it observed. Close and reopen can use the issue state.
 - **GitHub report retry while the node is busy** (ADR-0143, t-640). A brief supervisor lock can return `board.unavailable`

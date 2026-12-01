@@ -1073,6 +1073,69 @@ fn the_injected_mcp_config_launches_a_working_mesh_server() {
 }
 
 #[test]
+fn trust_given_the_agora_home_as_data_refuses_and_names_the_data_folder() {
+    // t-621: `--data` given the Agora home (which holds `data/`) used to write `<home>/trusted-devices`, which the node never reads,
+    // and say the device could now answer approvals.
+    let home = std::env::temp_dir().join(format!("agora-trusthome-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(home.join("data")).unwrap();
+    let key = format!("04{}", "ab".repeat(64));
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_agora"))
+            .args(args)
+            .env("AGORA_HOME", &home)
+            .env("AGORA_LANG", "en")
+            .output()
+            .unwrap()
+    };
+    let home_arg = home.to_str().unwrap();
+    for args in [
+        &["node", "trust", "phone", &key, "--data", home_arg][..],
+        &["node", "untrust", "phone", "--data", home_arg][..],
+        &["node", "trust", "--from-hub", "--data", home_arg][..],
+        &[
+            "node",
+            "enroll",
+            "--hub",
+            "wss://localhost:1",
+            "--ca",
+            "-",
+            "--code",
+            "x",
+            "--id",
+            "laptop",
+            "--data",
+            home_arg,
+        ][..],
+    ] {
+        let out = run(args);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{args:?}: {err}");
+        let meant = home.join("data").display().to_string();
+        assert!(
+            err.contains(&meant),
+            "{args:?} names the data folder: {err}"
+        );
+    }
+    assert!(!home.join("trusted-devices").exists());
+    assert!(!home.join("device-revocations").exists());
+    // The data folder itself still works.
+    let data = home.join("data");
+    assert!(run(&[
+        "node",
+        "trust",
+        "phone",
+        &key,
+        "--data",
+        data.to_str().unwrap()
+    ])
+    .status
+    .success());
+    assert!(data.join("trusted-devices").exists());
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
 fn a_node_owner_can_trust_a_device_and_bad_input_trusts_nothing() {
     let home = std::env::temp_dir().join(format!("agora-trustcli-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
