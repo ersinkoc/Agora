@@ -66,3 +66,68 @@ the agent's own sign-in; one that lists a terminal method anyway gets its comman
 1. Option A (new messages, recommended) or B (approvals)?
 2. May a member (not only the owner) sign an agent in on a machine of their project? (Proposed: yes, as starting one.)
 3. Build the no-decision slice now? (Proposed: yes.)
+
+## Build plan for option A (t-606, proposed 2026-12-01; the shapes beyond the approved ones wait for an OK)
+
+Marked **(added)**: a shape or rule the approved text above does not name. Marked **(safer choice)**: where a choice was taken.
+
+### What `agent_id` names before sign-in
+Today a start refused with `agent.sign_in_required` leaves nothing: the worktree is abandoned, no id, ledger entry or event survives.
+With the capability `agent.sign_in.v1` the node keeps a **pending sign-in** instead, in memory only: the refused start's id (the
+`agent-N` it would have had; ids only grow, so it is never reused by another start), its start request and launch choice, and the
+methods the bridge reported. The start's answer keeps its meaning: still the error `agent.sign_in_required`, with one more parameter,
+`agent_id` **(added; additive)**, so an older window shows today's refusal and a newer one finds the pending sign-in by that id. It is
+not an agent: no `AgentStarted`, no terminal, no ledger entry. It ends after 15 minutes (outcome `expired`), when a sign-in leads to a
+start, or with the node: a node restart forgets it, and the hub drops a node's pending sign-ins at its next `NodeOnline` **(safer
+choice: nothing about a login outlives the node process)**. The worktree is not kept; the retry creates it again like any start.
+
+### Messages (numbers above main's 161 / 69 / 111 and agent-161's 157-158 / 65-66)
+- `events.proto`: `AgentSignInRequired { agent_id, kind, project_id, repeated SignInMethod methods, expires_at_ms }` (Event 112;
+  `kind`, `project_id`, `expires_at_ms` **(added)**: the card's words and the hub's scope) with `SignInMethod { id, name, description,
+  SignInKind kind, repeated string args, repeated string env_names }`, `enum SignInKind { UNSPECIFIED, AGENT, TERMINAL }`;
+  `AgentSignInEnded { agent_id, SignInOutcome outcome }` (Event 113) with `enum SignInOutcome { UNSPECIFIED, STARTED, FAILED, EXPIRED,
+  STILL_REQUIRED }` **(added: the values)**. `STARTED` is followed by the ordinary `AgentStarted` of the same id; `STILL_REQUIRED` by a
+  new `AgentSignInRequired` (no loop: one start per signed choice).
+- `commands.proto`: `AgentSignIn { agent_id, method_id, bytes method_hash, AgentSignInAuthorization authorization }` (CommandRequest
+  162), `AgentSignInAuthorization { device_id, nonce, expires_at_ms, signature }` **(added; the shape of AgentInstallAuthorization)**;
+  answered at once with `AgentSignInAccepted { terminal_id }` (CommandOk 70) **(added)**: the terminal a terminal method runs in, empty
+  for an agent method. The outcome comes later as `AgentSignInEnded` (a browser sign-in can take minutes, past the 30 s deadline).
+- `client.proto`: `Snapshot.sign_ins` (15) of `SignInSnapshot { node_id, AgentSignInRequired required, string terminal_id }`
+  **(added)**: a window that reloads still shows the card and the running sign-in terminal.
+- `adapter.proto` (bridge and node only): adapter → node notification `auth/required` `{methods: [{id, name, description, type, args,
+  env}]}` before it refuses the session (raw values, bounded; env values reach the node and never leave it); node → adapter request
+  `auth/authenticate {methodId}`, sent after `initialize` and before `session/start`, only for an `agent` method the bridge listed
+  **(safer choice: never for a terminal method; the bridge refuses one)**. The bridge advertises `clientCapabilities.auth.terminal`.
+- Capability `agent.sign_in.v1`: the node offers it, the hub agrees, gates `AgentSignIn` on it and publishes it to windows.
+
+### What the person signs: `agora-agent-sign-in-v1`
+`agora-agent-sign-in-v1`, one NUL, then F(node_id) F(agent_id) F(method_id) F(hex(method_hash)) F(nonce) F(expires_at_ms), F as in
+`agent-install-v1`. `method_hash` is SHA-256 of `agora-agent-sign-in-method-v1`, one NUL, F(id) F(name) F(description) F(kind number)
+F(count of args) F(each arg) F(count of env names) F(each name), over the method **as the node announced it**. The node verifies against
+its own pending copy, never against what the hub relays; the nonce is single use, the expiry at most 10 minutes after signing; the
+device must be one the node trusts and not limited to some projects **(safer choice: a login acts for the whole account on the machine)**.
+Vectors from an independent implementation, as for `agent-install-v1`.
+
+### Rules on the node
+- **Owner only**: the hub relays `AgentSignIn` only from an owner's session (as ADR-0142's install); a member's scope sees no
+  `AgentSignInRequired`. Never from the mesh, never under a standing grant.
+- **Methods announced** only when exact: at most 8, ids and names plain and bounded, a terminal method's arguments at most 8 of at most
+  100 bytes with no control character, its env at most 8 names `[A-Z_][A-Z0-9_]*`. A method that sets a variable the ACP spec names as
+  sensitive (`PATH`, `LD_*`, `DYLD_*`, `NODE_OPTIONS`, `PYTHONPATH`, `BASH_ENV`, `HTTPS_PROXY`, `SSL_CERT_FILE`, and `HOME`) is **not
+  announced at all** in this first build **(safer choice)**.
+- **Agent method**: the node starts the bridge again for that id with the same request, sends `auth/authenticate` after `initialize`,
+  then `session/start`; the start goes on as any start.
+- **Terminal method**: the node runs the kind's own ACP program (`[structured] acp` argv, the part after `acp-bridge --`) with the
+  method's arguments appended as separate argv entries, its env applied, the same account variables (ADR-0134) and the same confinement
+  profile as the agent's launch, in the project folder, in a terminal of its own (`signin-agent-N`), never the agent's terminal: a
+  prompt, a dispatched task or a first message cannot reach it. Exit 0: the start is tried once again; anything else: `FAILED`.
+- **One sign-in at a time** per pending id (`agent.sign_in.busy`).
+- **Error codes (added)**: `agent.sign_in.not_pending` (no such pending sign-in, or it ended), `agent.sign_in.method_unknown`,
+  `agent.sign_in.approval_mismatch` (the hash differs from the method announced), `agent.sign_in.busy`; signature, nonce, expiry and
+  device refusals use the existing approval codes.
+- **Window**: a "Needs sign-in" card per pending sign-in (owner only): the agent's kind and folder, one row per method (name,
+  description; for a terminal method its arguments and variable names), one Sign in that signs the choice; a terminal method's terminal
+  opens as a pane. TUI later.
+- **Tests** with `agora-fake-agent`: `authenticate` accepted; a `--login` run that writes "signed in" to a throw-away folder and one
+  that exits 1; wrong hash, replayed nonce, expired, untrusted or limited device, a member, an unannounced id, `authenticate` for a
+  terminal method, a denied variable (not announced), an argument with a space arriving as one argv entry, and no retry loop.
