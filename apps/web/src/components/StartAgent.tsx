@@ -15,6 +15,7 @@ import { isBareName, machineFor, missingNote, shortBinary, trustCommand } from '
 import { LaunchSettings } from './LaunchSettings';
 import { recall, remember } from './launchMemory';
 import { anyAgent, pickKind, rememberKind, rememberedKind, type ReadyPreset } from '../readyAgent/presets';
+import { firstMessageFor, type FirstMessage } from '../readyAgent/instruction';
 import { chooseSetting, chosenSettings, noSettings, settingName, usableSettings, type LaunchSettingChoice, type SettingsState } from './launchSettingsModel';
 import { ASK, chosenIds, confirmedIds, confirmSkip, harmless, initialLaunch, keepAsking, labelOf, pickPermission, skipping, toggleHarmless, usableOptions, type LaunchOptionChoice } from './launchChoice';
 // ADR-0059: `options` are the kind's launch options as the machine lists them (none from an older machine).
@@ -119,7 +120,7 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
   list?: (node: string, path: string) => Promise<DirectoryListing>;
   // A failure is a Fluent message id, translated when rendered so an open form follows a language change.
   // `level` is the chosen kind's integration level as the machine listed it (3 ACP, 4 adapter: it has a conversation); it is not sent.
-  onStart: (node: string, info: DirectoryInfo, kind: string, separate: boolean, acceptIdentityChange: boolean, launch: { ids: string[]; confirmed: string[]; settings: [string, string][] }, level?: number) => Promise<string | undefined>;
+  onStart: (node: string, info: DirectoryInfo, kind: string, separate: boolean, acceptIdentityChange: boolean, launch: { ids: string[]; confirmed: string[]; settings: [string, string][] }, first?: FirstMessage) => Promise<string | undefined>;
   onClose: () => void;
 }) {
   const online = machines.filter(m => m.online);
@@ -237,7 +238,7 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
     const gen = chooseGen.current;
     setBusy(true);
     try {
-      const failure = await onStart(node, info, kind, separate, acceptIdentityChange, { ids: chosenIds(launch, offered), confirmed: confirmedIds(launch, offered), settings: sending }, chosenKind.level);
+      const failure = await onStart(node, info, kind, separate, acceptIdentityChange, { ids: chosenIds(launch, offered), confirmed: confirmedIds(launch, offered), settings: sending }, first);
       if (chooseGen.current !== gen) return;
       if (!failure) { remember(node, kind, sending, takes); if (ready) rememberKind(ready.id, node, kind); }
       setError(failure);
@@ -273,8 +274,10 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
   // "Add an agent" (nothing is installed or started by it).
   const noAgent = !!ready && Array.isArray(kinds) && !anyAgent(kinds);
   const noneSuggested = !!ready && Array.isArray(kinds) && !noAgent && !pickKind(ready, kinds);
-  // Its first message goes only to an agent with a conversation (readyAgent/instruction.ts); a terminal agent starts without it.
-  const noFirstMessage = !!ready && !!ready.instruction && !!startable && startable.level !== 3 && startable.level !== 4;
+  // Its first message goes to an agent with a conversation, or to a terminal agent whose machine waits for its ready screen
+  // (readyAgent/instruction.ts); any other terminal agent starts without it.
+  const first = startable ? firstMessageFor(startable.kind, startable.level, online.find((m) => m.id === node)?.capabilities) : undefined;
+  const noFirstMessage = !!ready && !!ready.instruction && !!startable && !first;
   const title = ready ? t('ready-start-title', { name: readyName(ready) }) : t('start-title');
 
   return <Dialog.Root open onOpenChange={open => { if (!open && !busy) onClose(); }}>

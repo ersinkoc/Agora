@@ -91,9 +91,8 @@ Steps 1 to 4 are built in the web window (branch `claude/helper-agent`), with no
 - **Step 4.** A person's own presets in Settings → Helper (kinds chosen from what the machines list, a folder rule, model and effort, a
   first message), one of them used for Helper; kept in the browser (per-person sync waits for #1233).
 
-Not built: a first message for an agent that runs in a terminal (the node types `AgentPrompt` into a terminal at once, which could land in
-a startup dialog; it needs the node to hold the prompt until the agent is idle, or a prompt on the signed launch, which is a protocol
-change), the "stale or blocked" marks (the board's data has no times or dependencies; counts are shown per
+A first message for an agent that runs in a terminal: ADR-0145 (the node waits for the agent's ready screen; the window sends it only
+to a machine that offers `prompt.startup`, 2026-12-01). Not built: the "stale or blocked" marks (the board's data has no times or dependencies; counts are shown per
 lane and for a filter), the rename of the other "helper" words for child agents (decision 5 is applied in the task picker only), and, in the
 terminal client, a person's own presets and the separate-workspace rule (its folder start offers no workspace yet). Threat-model entries:
 T89, T90, T91 (tested: `crates/agora/tests/helper_signin.rs`).

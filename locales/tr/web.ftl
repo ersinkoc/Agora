@@ -2684,6 +2684,7 @@ ready-none-body = { $name }, bir makinede oturum açmış, zaten kullandığın�
 ready-add-agent = Ajan ekle
 ready-none-suggested = { $name } için önerilen ajanların hiçbiri bu makinede yok. Başka birini seçin.
 ready-terminal-note = Bu ajan bir terminalde çalışır, bu yüzden { $name } ilk mesajı ona gönderilmez. Gerekirse kendiniz yazın.
+ready-first-typed = İlk mesaj bu ajanın giriş kutusuna yazıldı ama orada doğrulanamadı, bu yüzden gönderilmedi. Hâlâ orada: oradan tamamlayın.
 palette-start-helper = Yardımcı başlat
 palette-start-ready = { $name } başlat
 give-helper-start = Bu görev için { $name } başlat

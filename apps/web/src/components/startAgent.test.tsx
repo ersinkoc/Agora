@@ -110,7 +110,7 @@ describe('the start window, agent cards', () => {
     const choice = radios('Which agent')[0] as HTMLButtonElement;
     expect(choice.getAttribute('aria-label')).toBe('İş\\u{2066}\\u{1}');
     click(button('Start')); await flush();
-    expect(onStart).toHaveBeenCalledWith('n1', expect.anything(), 'raw-kind', false, false, expect.anything(), expect.any(Number));
+    expect(onStart).toHaveBeenCalledWith('n1', expect.anything(), 'raw-kind', false, false, expect.anything(), undefined);
   });
 
   it('is chosen by keyboard: one tab stop, the arrows move and choose (installed into not installed), Home and End go to the ends', async () => {
@@ -298,7 +298,7 @@ describe('the start window, machine, preview and errors', () => {
     const preview = win().querySelector('[data-start-preview]') as HTMLElement;
     expect(preview.querySelector('strong')?.textContent).toBe('cla\\u{2066}ude\\u{e000} · …');
     click(button('Start')); await flush();
-    expect(onStart).toHaveBeenCalledWith('n1', expect.anything(), raw, false, false, expect.anything(), expect.any(Number));
+    expect(onStart).toHaveBeenCalledWith('n1', expect.anything(), raw, false, false, expect.anything(), 'chat');
   });
 
   it('shows a refused start in red, and still offers the device approval ask (ADR-0061)', async () => {

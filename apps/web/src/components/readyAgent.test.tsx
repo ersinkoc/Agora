@@ -66,7 +66,7 @@ describe('starting Helper', () => {
     click(button('Start', startWindow()!));
     await flush();
     expect(onStart).toHaveBeenCalledTimes(1);
-    expect(onStart.mock.calls[0]!.slice(2, 7)).toEqual(['opencode-acp', false, false, { ids: [], confirmed: [], settings: [] }, 3]);
+    expect(onStart.mock.calls[0]!.slice(2, 7)).toEqual(['opencode-acp', false, false, { ids: [], confirmed: [], settings: [] }, 'chat']);
     expect(rememberedKind('helper', 'n1')).toBe('opencode-acp');
   });
 

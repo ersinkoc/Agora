@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentTileModel } from '../model';
-import { clearInstructions, instructionWaiting, notSent, queueInstruction, readyStarted, READY_WAIT_MS, settleInstruction, takeDue } from './instruction';
+import { clearInstructions, firstMessageFor, firstMessageLeft, instructionWaiting, leftTyped, NOT_READY_AGAIN_MS, notSent, PROMPT_STARTUP, queueInstruction, readyStarted, READY_WAIT_MS, settleInstruction, takeDue } from './instruction';
 import {
   INSTRUCTION_MAX, MAX_PRESETS, PRESETS_KEY, anyAgent, bundledPreset, cleanInstruction, cleanPreset, defaultPreset, newPresetId, pickKind,
   readPresets, rememberKind, rememberReady, rememberedKind, startedAsReady, writePresets, type ReadyPreset,
@@ -135,7 +135,10 @@ describe('the first message', () => {
     expect(takeDue([tile('n1/a-1', { state: 'idle' })], 5000)).toEqual([]);
   });
   it('is sent again only when the command never reached the machine or the agent waits for an answer first', () => {
-    expect([undefined, 'node.offline', 'agent.blocked', 'auth.grant_required', 'agent.not_found', 'agent.queue_full'].map(notSent)).toEqual([true, true, true, false, false, false]);
+    expect([undefined, 'node.offline', 'agent.blocked', 'auth.grant_required', 'agent.not_found', 'agent.queue_full'].map((c) => notSent(c))).toEqual([true, true, true, false, false, false]);
+    // ADR-0145: a terminal agent's screen was not ready yet: again later. Typed but not entered: left for the person, never again.
+    expect(notSent('agent.blocked', { reason: 'not_ready' })).toBe(true);
+    expect(notSent('agent.blocked', { reason: 'typed' })).toBe(false);
   });
   it('ends after the wait even when nothing in the view changes', () => {
     vi.useFakeTimers();
@@ -157,11 +160,57 @@ describe('the first message', () => {
   });
   it('is queued after a start only for a kind with a conversation, and an empty one waits for nothing', () => {
     const p = { ...bundledPreset()!, instruction: 'Hi' };
-    readyStarted('n1/a', p, 3);
-    readyStarted('n1/b', p, 4);
-    readyStarted('n1/c', p, 2);
-    readyStarted('n1/d', { ...p, instruction: '' }, 3);
+    readyStarted('n1/a', p, firstMessageFor('wrongstack-acp', 3, []));
+    readyStarted('n1/b', p, firstMessageFor('x', 4, undefined));
+    readyStarted('n1/c', p, firstMessageFor('claude-code', 2, []));
+    readyStarted('n1/d', { ...p, instruction: '' }, firstMessageFor('x', 3, []));
     expect(['n1/a', 'n1/b', 'n1/c', 'n1/d'].map(instructionWaiting)).toEqual([true, true, false, false]);
     expect(startedAsReady('n1/c')).toBe(true);
+  });
+  // ADR-0145 point 2.
+  it('goes to a terminal agent only of a kind with ready-screen rules, on a machine that waits for its ready screen', () => {
+    expect(firstMessageFor('claude-code', 2, [PROMPT_STARTUP])).toBe('terminal');
+    expect(firstMessageFor('codex', 1, ['task.dispatch', PROMPT_STARTUP])).toBe('terminal');
+    expect(firstMessageFor('wrongstack', 2, [PROMPT_STARTUP])).toBe('terminal');
+    // An older machine types at once; a kind without the rules has nothing to wait for.
+    expect(firstMessageFor('claude-code', 2, ['task.dispatch'])).toBeUndefined();
+    expect(firstMessageFor('claude-code', 2, undefined)).toBeUndefined();
+    expect(firstMessageFor('shell', 1, [PROMPT_STARTUP])).toBeUndefined();
+    expect(firstMessageFor('aider', 2, [PROMPT_STARTUP])).toBeUndefined();
+    // A conversation is still a conversation.
+    expect(firstMessageFor('claude-code', 4, [])).toBe('chat');
+  });
+  it('waits until a terminal agent has its terminal, is sent between turns, and again only a little after a not-ready answer', () => {
+    const p = { ...bundledPreset()!, instruction: 'Hi' };
+    readyStarted('n1/t', p, 'terminal', 0);
+    // Not known to have a terminal yet, or working: nothing.
+    expect(takeDue([tile('n1/t', { terminal: undefined, state: 'idle' })], 10)).toEqual([]);
+    expect(takeDue([tile('n1/t', { terminal: true, state: 'working' })], 20)).toEqual([]);
+    expect(takeDue([tile('n1/t', { terminal: true, state: 'idle' })], 30).map((d) => d.text)).toEqual(['Hi']);
+    // not_ready: again, but not before NOT_READY_AGAIN_MS.
+    settleInstruction('n1/t', false, 1000);
+    expect(takeDue([tile('n1/t', { terminal: true, state: 'idle' })], 1000 + NOT_READY_AGAIN_MS - 1)).toEqual([]);
+    expect(takeDue([tile('n1/t', { terminal: true, state: 'idle' })], 1000 + NOT_READY_AGAIN_MS).map((d) => d.text)).toEqual(['Hi']);
+    settleInstruction('n1/t', true);
+    expect(instructionWaiting('n1/t')).toBe(false);
+    expect(firstMessageLeft('n1/t')).toBe(false);
+    // Typed but not entered: done, never sent again, and the pane says where it is.
+    readyStarted('n1/v', p, 'terminal', 0);
+    expect(takeDue([tile('n1/v', { terminal: true, state: 'idle' })], 10)).toHaveLength(1);
+    expect(leftTyped('agent.blocked', { reason: 'typed' })).toBe(true);
+    expect(leftTyped('agent.blocked', { reason: 'not_ready' })).toBe(false);
+    settleInstruction('n1/v', !notSent('agent.blocked', { reason: 'typed' }), 20, true);
+    expect(instructionWaiting('n1/v')).toBe(false);
+    expect(firstMessageLeft('n1/v')).toBe(true);
+    expect(takeDue([tile('n1/v', { terminal: true, state: 'idle' })], 10_000)).toEqual([]);
+    // One queued for a terminal that turns out to be a chat agent is dropped, as the other way round.
+    readyStarted('n1/u', p, 'terminal', 0);
+    expect(takeDue([tile('n1/u', { terminal: false, state: 'idle' })], 10)).toEqual([]);
+    expect(instructionWaiting('n1/u')).toBe(false);
+    // A chat agent's own retry is not held back.
+    readyStarted('n1/c', p, 'chat', 0);
+    expect(takeDue([tile('n1/c', { state: 'idle' })], 10)).toHaveLength(1);
+    settleInstruction('n1/c', false, 20);
+    expect(takeDue([tile('n1/c', { state: 'idle' })], 21)).toHaveLength(1);
   });
 });

@@ -65,3 +65,5 @@ for an unsupported machine; a machine not known is offered as before and the win
 A machine whose current link is known to take tasks is offered again even if an older link refused (agora-ac's read of 8f213602). Tests:
 `a_nodes_published_capabilities_are_its_current_links_only`, `an_opened_link_publishes_what_it_negotiated_of_the_published_list`,
 `apps/web/src/net/nodeCapabilities.test.ts`.
+
+2026-12-01: `workspaces.v1` (ADR-0064) and `prompt.startup` (ADR-0145, t-602) are published too.

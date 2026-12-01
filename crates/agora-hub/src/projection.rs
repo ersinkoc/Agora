@@ -54,6 +54,8 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     "task.dispatch",
     // ADR-0064 decision 3: the window offers a machine's workspace clean-up only where the machine answers it.
     "workspaces.v1",
+    // ADR-0145 point 2: the window sends Helper's first message to a terminal agent only where its machine waits for the ready screen.
+    "prompt.startup",
 ];
 
 /// t-577: a confinement word from a node, kept only when it is one Agora knows (the window maps each to its own words).
@@ -2276,13 +2278,18 @@ mod tests {
 
     #[test]
     fn the_window_learns_which_machines_answer_a_workspace_clean_up() {
-        let names: Vec<String> = ["directory.list", "workspaces.v1", "task.dispatch"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
+        let names: Vec<String> = [
+            "directory.list",
+            "workspaces.v1",
+            "task.dispatch",
+            "prompt.startup",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
         assert_eq!(
             published_capabilities(&names),
-            ["task.dispatch", "workspaces.v1"]
+            ["prompt.startup", "task.dispatch", "workspaces.v1"]
         );
     }
 

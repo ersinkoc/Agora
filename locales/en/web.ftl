@@ -2829,6 +2829,7 @@ ready-none-body = { $name } is an agent you already use, signed in on a machine.
 ready-add-agent = Add an agent
 ready-none-suggested = None of the agents { $name } suggests is on this machine. Choose another one.
 ready-terminal-note = This agent runs in a terminal, so { $name }'s first message is not sent to it. Type it yourself if you need it.
+ready-first-typed = The first message was typed into this agent's input box but could not be confirmed there, so it was not sent. It is still there: finish it there.
 palette-start-helper = Start Helper
 palette-start-ready = Start { $name }
 give-helper-start = Start { $name } for this task

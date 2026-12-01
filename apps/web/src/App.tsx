@@ -25,7 +25,7 @@ import { outcomesOf, workspacesOf } from './net/workspaces';
 import type { WorkspaceActions } from './components/WorkspaceCleanup';
 import { StartAgent, readyName, type KindChoice } from './components/StartAgent';
 import { defaultPreset, presetStore, type ReadyPreset } from './readyAgent/presets';
-import { notSent, readyStarted, settleInstruction, takeDue } from './readyAgent/instruction';
+import { leftTyped, notSent, readyStarted, settleInstruction, takeDue, type FirstMessage } from './readyAgent/instruction';
 import { quotaObs, approvalList, boards, costByProject, projectChoices, projectChannels, projectLocations, recentMessages, machines, machinesOnline, shown, tiles, type ApprovalModel, type View } from './net/view';
 import { approvalFailureKey, indexedDbStore, remoteStartFailureKey, NO_REMOTE_GRANT, signApproval, signRemoteStart, signStart, thisDevice, type Device, type RemoteGrantChoice } from './net/approval';
 import { answerFields, answerPlan } from './net/always';
@@ -244,12 +244,12 @@ export function App() {
       return { failure: startRefusalKey(code) };
     }
   }, [api, device]);
-  const startAgent = useCallback(async (node: string, info: DirectoryInfo, kind: string, separateWorktree: boolean, acceptIdentityChange: boolean, launch: { ids: string[]; confirmed: string[]; settings: [string, string][] }, level?: number): Promise<string | undefined> => {
+  const startAgent = useCallback(async (node: string, info: DirectoryInfo, kind: string, separateWorktree: boolean, acceptIdentityChange: boolean, launch: { ids: string[]; confirmed: string[]; settings: [string, string][] }, first?: FirstMessage): Promise<string | undefined> => {
     const r = await launchAgent(node, info, kind, separateWorktree, acceptIdentityChange, launch);
     if ('failure' in r) return r.failure;
     const id = r.agentId;
     const ready = starting ? starting.ready : undefined;
-    if (id && ready) readyStarted(`${node}/${id}`, ready, level);
+    if (id && ready) readyStarted(`${node}/${id}`, ready, first);
     setStarting(false);
     if (id && startedAsTerminal.current && kind === 'shell') requestTool({ panel: 'terminal', agent: `${node}/${id}`, wait: true });
     else if (id) window.location.hash = `#/agent/${encodeURIComponent(`${node}/${id}`)}`;
@@ -654,13 +654,16 @@ export function App() {
 
   // ADR-0096: a ready agent's instruction, sent as its first message once it is in the view and between turns (readyAgent/instruction.ts).
   // Addressed by the agent's hub-wide key (`<node>/<agent>`), so a tile that does not know its workspace yet is still reached.
-  const sendFirst = useCallback(async (key: string, text: string): Promise<boolean> => {
+  const sendFirst = useCallback(async (key: string, text: string): Promise<{ reached: boolean; typed?: boolean }> => {
     const to = agentTarget(key);
-    if (!api || !to) return false;
-    try { await api.command(to.node, { agentPrompt: { agentId: to.agentId, text } }); return true; } catch (e) { return !notSent((e as { code?: string }).code); }
+    if (!api || !to) return { reached: false };
+    try { await api.command(to.node, { agentPrompt: { agentId: to.agentId, text } }); return { reached: true }; } catch (e) {
+      const err = e as { code?: string; params?: Record<string, string> };
+      return { reached: !notSent(err.code, err.params), typed: leftTyped(err.code, err.params) };
+    }
   }, [api]);
   useEffect(() => {
-    for (const { agent, text } of takeDue(agents)) void sendFirst(agent.id, text).then((reached) => settleInstruction(agent.id, reached));
+    for (const { agent, text } of takeDue(agents)) void sendFirst(agent.id, text).then((r) => settleInstruction(agent.id, r.reached, Date.now(), r.typed));
   }, [agents, sendFirst]);
 
   // ADR-0090: the agent's own settings (model, mode, effort, ...) and ending its turn. Both are the user's own commands, addressed by the
