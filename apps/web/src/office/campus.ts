@@ -1,4 +1,5 @@
 import type { Color, Vector3 } from 'three';
+import { PARK_D, PARK_W, type GardenPlot } from './campusPlan';
 import { BASE_FLOOR_Y } from './floorPlan';
 import { GARDEN_Y, GARDEN_Z, LIFT_X, LIFT_Z } from './garden';
 import { FLOOR_D, FLOOR_W, LEVEL_H, plants, type Blocks, type Palette } from './scenery';
@@ -24,7 +25,7 @@ function bench(b: Blocks, p: Palette, x: number, y: number, z: number) {
   b.shade(x + 0.15, y + 0.015, z + 0.12, 3.1, 1.5, p.shadow);
 }
 
-export function plaza(b: Blocks, p: Palette, lots: readonly Vector3[], width: number, depth: number, centerZ: number, close: boolean) {
+export function plaza(b: Blocks, p: Palette, lots: readonly Vector3[], width: number, depth: number, centerZ: number, close: boolean, parks: readonly GardenPlot[]) {
   const trim = p.stone.clone().lerp(p.muted, 0.15);
   b.add(0, -0.79, centerZ, width - 0.65, 0.36, depth - 0.65, p.line);
   b.add(0, -0.54, centerZ, width, 0.27, depth, trim);
@@ -70,16 +71,42 @@ export function plaza(b: Blocks, p: Palette, lots: readonly Vector3[], width: nu
     }
   }
 
-  if (width > 44 && !close) {
-    const front = Math.max(0, ...lots.map((lot) => lot.z));
-    for (const x of [-width * 0.34, width * 0.34]) {
-      if (lots.some((lot) => Math.abs(lot.x - x) < 11.1 && Math.abs(lot.z - front) < 8.6)) continue;
-      garden(b, p, x, front - 0.34);
-      // The reflecting pool stays inside its garden terrace.
-      b.roundProp(x, 0.19, front - 1.01, 2.75, 0.15, 1.81, p.stone);
-      b.roundProp(x, 0.273, front - 1.01, 2.44, 0.035, 1.51, p.water);
-      for (const gleam of [-0.38, 0.42]) b.add(x + gleam, 0.293, front - 1.18, 0.56, 0.012, 0.021, p.porcelain);
+  for (const park of parks) perimeterPark(b, p, park);
+}
+
+function perimeterPark(b: Blocks, p: Palette, { x, z, grove }: GardenPlot) {
+  const edge = p.wood.clone().lerp(p.stone, 0.62);
+  const grass = p.foliage.clone().lerp(p.stone, 0.48);
+  const hedge = p.foliage.clone().lerp(p.panel, 0.25);
+  const leaf = p.foliage.clone().lerp(p.porcelain, 0.16);
+  b.add(x, -0.123, z, PARK_W, 0.124, PARK_D, p.line);
+  b.add(x, -0.042, z, PARK_W - 0.11, 0.08, PARK_D - 0.11, edge);
+  b.add(x, 0.01, z, PARK_W - 0.29, 0.049, PARK_D - 0.29, grass);
+  for (let i = 0; i < 6; i++) {
+    b.add(x, 0.047, z + (i - 2.5) * 0.73, 1.1 + (i % 2) * 0.10, 0.025, 0.64, p.stone);
+  }
+  for (const side of [-1, 1]) {
+    const treeX = x + side * 1.33;
+    const treeZ = z - side * 0.88;
+    if (grove) {
+      // The grove uses irregular, ground-planted trees and understory alongside the path.
+      b.shade(treeX + 0.14, 0.04, treeZ + 0.22, 2.1, 2.7, p.shadow);
+      b.roundProp(treeX, 0.56, treeZ, 0.15, 1.05, 0.18, p.wood);
+      b.crown(treeX, 1.55, treeZ, 1.21, 1.48, 1.21, hedge);
+      b.crown(treeX + side * 0.33, 1.89, treeZ - 0.14, 0.84, 0.92, 0.84, leaf);
+      b.crown(treeX - side * 0.26, 1.19, treeZ - 0.12, 0.95, 0.84, 0.93, leaf);
+    } else {
+      plants(b, p, treeX, 0.035, treeZ, 1.25);
     }
+    for (let i = 0; i < 5; i++) {
+      const along = z + (i - 2) * 0.69;
+      b.crown(x + side * (1.90 - (i % 2) * 0.12), 0.25, along, 0.46, 0.48 + (i % 2) * 0.14, 0.72, i % 2 ? leaf : hedge);
+    }
+  }
+  if (!grove) {
+    // One courtyard bench faces the walk and leaves the path clear.
+    bench(b, p, x - 1.04, 0.038, z - 1.3);
+    lantern(b, p, x + 1.38, 0.038, z + 1.63, 1.34);
   }
 }
 

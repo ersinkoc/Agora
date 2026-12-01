@@ -1,0 +1,62 @@
+import { Box3, PerspectiveCamera, Vector3 } from 'three';
+import { describe, expect, it } from 'vitest';
+import { campusGrid, fitCampus, PARK_D, PARK_W, perimeterGardens } from './campusPlan';
+
+describe('campus grid', () => {
+  it('uses a compact site for one machine and square blocks for four and nine', () => {
+    expect(campusGrid(1, false, false).width).toBe(32);
+    expect(new Set(campusGrid(4, false, false).lots.map((lot) => lot.z)).size).toBe(2);
+    expect(new Set(campusGrid(9, false, false).lots.map((lot) => lot.z)).size).toBe(3);
+  });
+
+  it('puts gardens within the plaza and clear of all mail tracks and machine lots', () => {
+    for (let count = 0; count <= 12; count++) {
+      const campus = campusGrid(count, false, false);
+      const mailZ = campus.courtZ - 3.2;
+      const gardens = perimeterGardens(campus);
+      expect(gardens.length).toBeGreaterThan(0);
+      for (const { x, z } of gardens) {
+        expect(Math.abs(x) + PARK_W / 2).toBeLessThan(campus.width / 2);
+        expect(Math.abs(z - campus.centerZ) + PARK_D / 2).toBeLessThan(campus.depth / 2);
+        expect(Math.abs(z - mailZ)).toBeGreaterThan(PARK_D / 2);
+        for (const lot of campus.lots) {
+          expect(Math.abs(x - lot.x) >= PARK_W / 2 + 8.4 ||
+            Math.abs(z - (lot.z + 1.15)) >= PARK_D / 2 + 8.1).toBe(true);
+          expect(Math.abs(x - (lot.x + 7.55)) >= PARK_W / 2 + 0.55 ||
+            z + PARK_D / 2 <= lot.z + 4.65 ||
+            z - PARK_D / 2 >= mailZ).toBe(true);
+        }
+      }
+    }
+  });
+});
+
+describe('campus camera', () => {
+  it.each([0.45, 1.65])('fits a tall building and the grounds with aspect %s', (aspect) => {
+    const base = new Box3(new Vector3(-19, -1, -24), new Vector3(19, 0, 29));
+    const tower = new Box3(new Vector3(-16, 0, -14), new Vector3(-2, 15, -3));
+    const hall = new Box3(new Vector3(4, 0, 14), new Vector3(14, 6, 25));
+    const combined = base.clone().union(tower).union(hall);
+    const center = combined.getCenter(new Vector3());
+    const view = new Vector3(0.64, 1.05, 1.16).normalize();
+    const right = new Vector3(0, 1, 0).cross(view).normalize();
+    const up = new Vector3().crossVectors(view, right);
+    const padding = 0.79;
+    const slope = Math.tan(35 * Math.PI / 360) * padding;
+    const boxes = [base, tower, hall];
+    const { target, distance } = fitCampus(boxes, center, view, right, up, slope * aspect, slope);
+    expect(distance).toBeLessThan(fitCampus([combined], center, view, right, up, slope * aspect, slope).distance);
+
+    const camera = new PerspectiveCamera(35, aspect, 0.1, 750);
+    camera.position.copy(target).addScaledVector(view, distance);
+    camera.lookAt(target);
+    camera.updateMatrixWorld();
+    for (const { min, max } of boxes) {
+      for (const x of [min.x, max.x]) for (const y of [min.y, max.y]) for (const z of [min.z, max.z]) {
+        const projected = new Vector3(x, y, z).project(camera);
+        expect(Math.abs(projected.x)).toBeLessThanOrEqual(padding + 1e-8);
+        expect(Math.abs(projected.y)).toBeLessThanOrEqual(padding + 1e-8);
+      }
+    }
+  });
+});

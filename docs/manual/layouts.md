@@ -86,7 +86,9 @@ to the board. The approval marker comes from the same state as **Needs you**. Th
 are scenery. Offline machines stay in the directory. In dense scenes, use the directory to visit
 buildings, floors and desks beyond the ones displayed at first.
 
-The campus has cutaway buildings around a sorting pavilion, gardens and a reflecting pool.
+The campus has cutaway buildings around a sorting pavilion, planted paths and a reflecting pool.
+The default view fits the buildings and grounds to the available space, including narrow panes.
+The layout groups buildings into compact blocks as machines are added.
 A building's roofline and materials help tell it apart from the others. Zoom into a floor to see
 its oak flooring, fitted furniture and individual desks. The agent figures have different
 silhouettes by tool family. Their status markers and names show who is working or needs you.

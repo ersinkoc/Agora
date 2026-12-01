@@ -1,5 +1,5 @@
 // Capture the whole-window campus, a six-agent floor, and the walk view in both themes.
-// The three machines are temporary nodes. Each pictured tool kind runs the same fake adapter.
+// The four machines are temporary nodes. Each pictured tool kind runs the same fake adapter.
 //   PW_DIR=<dir with node_modules/playwright-core> AGORA_PERF_BIN=<agora> node scripts/screenshots-office-floor.mjs [outdir]
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,10 +22,12 @@ try {
   ].join('\n'));
   const studio = await addNode({ id: 'studio', project: proj, hostname: 'Studio' });
   const render = await addNode({ id: 'render', project: proj, hostname: 'Render' });
+  const workshop = await addNode({ id: 'workshop', project: proj, hostname: 'Workshop' });
   const start = (nodeRun, kind) => nodeRun(['agent', 'start', kind, '--cwd', proj]);
   for (const kind of kinds) start(run, kind);
   start(studio.run, 'codex');
   start(render.run, 'wrongstack');
+  start(workshop.run, 'claude-code');
   for (const scheme of ['dark', 'light']) {
     await page.emulateMedia({ colorScheme: scheme });
     await page.goto(`${origin}/#/`);

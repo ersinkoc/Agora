@@ -1,0 +1,1 @@
+- The 3D Office frames the campus more closely, groups buildings into compact blocks and adds gardens along the perimeter.

@@ -6,6 +6,7 @@ import type { OfficeActivity, OfficeAgent, OfficeBuilding, OfficeFloor, OfficeSe
 import { onBreak, taskColumns } from './model';
 import { includePlaces } from './directory';
 import { buildingCore, courtyard, houseStyle, officeGarden, plaza, postalStation, repositoryBuilding } from './campus';
+import { campusGrid, fitCampus, perimeterGardens, PARK_D, PARK_W } from './campusPlan';
 import { WalkControls, type WalkInput } from './walk';
 import { BASE_FLOOR_Y, FLOOR_D, FLOOR_W, deskPosition, floorObstacles } from './floorPlan';
 import { gardenPosition, gardenRoutes, moveInGarden, placeInGarden, placeOnBoardWalk, projectTrip, type GardenPosition, type GardenRoutes } from './garden';
@@ -89,6 +90,7 @@ export class OfficeScene {
   private buildingPorts = new Map<string, Vector3>();
   private agentPorts = new Map<string, Vector3>();
   private frame = new Box3();
+  private campusFrames: Box3[] = [];
   private atHome = true;
   private plan = false;
   private labels = new Map<string, Vector3>();
@@ -156,6 +158,7 @@ export class OfficeScene {
     host.append(canvas);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.listenToKeyEvents(canvas);
+    canvas.addEventListener('keydown', this.cameraKeyMoved);
     this.controls.minDistance = 2.4;
     this.controls.maxDistance = 260;
     this.controls.maxPolarAngle = Math.PI / 2 - 0.025;
@@ -212,15 +215,21 @@ export class OfficeScene {
       this.flights = [];
     }
     const cameraKey = JSON.stringify([layoutKey, selection?.agent]);
+    let campusBoundsChanged = false;
     if (geometryKey !== this.geometryKey) {
       this.geometryKey = geometryKey;
+      const previousFrames = this.campusFrames;
       this.rebuild(visible, floorsOf, desksOf);
       this.drawRoute();
+      // A new or taller floor can change the fit while the campus remains selected.
+      campusBoundsChanged = this.repositoryVisible && this.atHome &&
+        (previousFrames.length !== this.campusFrames.length ||
+          this.campusFrames.some((box, i) => !box.equals(previousFrames[i]!)));
     } else {
       if (routeChanged) this.drawRoute();
       this.restate(visible);
     }
-    if (cameraKey !== this.cameraKey) {
+    if (cameraKey !== this.cameraKey || campusBoundsChanged) {
       this.cameraKey = cameraKey;
       if (!this.walker.active) this.reset();
     }
@@ -277,23 +286,22 @@ export class OfficeScene {
     this.flights = [];
     this.trafficModels = { message: [], capsule: [], task: [] };
     const b = this.blocks;
-    const columns = Math.min(4, Math.ceil(Math.sqrt(buildings.length + 0.5)));
-    const rows = Math.max(1, Math.ceil(buildings.length / columns));
-    const origins = buildings.map((_, i) => {
-      const row = Math.floor(i / columns);
-      const rowLength = Math.min(columns, buildings.length - row * columns);
-      return new Vector3((i % columns - (rowLength - 1) / 2) * 18, 0, (row - (rows - 1) / 2) * 17);
-    });
-    const courtZ = (rows - 1) * 8.5 + 12.7;
+    const campus = campusGrid(buildings.length, active, showFloor);
+    const { lots: origins, width, depth, centerZ, courtZ } = campus;
     this.hub.set(0, 0.5, courtZ);
-    const width = showFloor ? 21 : active ? 29 : Math.max(29, columns * 18 + 2);
     this.repositoryVisible = !active;
-    const depth = showFloor ? 18 : rows * 17 + (this.repositoryVisible ? 22 : 14);
-    plaza(b, p, origins, width, depth, showFloor ? 1.1 : 3.6, showFloor);
+    const parks = active ? [] : perimeterGardens(campus);
+    plaza(b, p, origins, width, depth, centerZ, showFloor, parks);
+    this.campusFrames = [new Box3(new Vector3(-width / 2, -0.97, centerZ - depth / 2),
+      new Vector3(width / 2, -0.12, centerZ + depth / 2))];
+    for (const { x, z } of parks) this.campusFrames.push(new Box3(
+      new Vector3(x - PARK_W / 2, -0.18, z - PARK_D / 2), new Vector3(x + PARK_W / 2, 2.6, z + PARK_D / 2),
+    ));
     this.post.set(0, 0.62, courtZ - 3.2);
     if (!showFloor) {
       courtyard(b, p, this.hub, this.post);
       this.labels.set('hub', this.hub.clone().add(new Vector3(0, 2.29, 0.2)));
+      this.campusFrames.push(new Box3(new Vector3(-13.3, -0.18, courtZ - 3.45), new Vector3(13.3, 3.1, courtZ + 3.1)));
     }
     if (this.repositoryVisible) {
       const x = 9.45;
@@ -303,6 +311,7 @@ export class OfficeScene {
       this.labels.set('repository', new Vector3(x, 4.96, z));
       const bounds = new Box3().setFromCenterAndSize(new Vector3(x, 2.17, z), new Vector3(6.6, 4.34, 4.22));
       this.targets.push({ bounds });
+      this.campusFrames.push(new Box3(new Vector3(x - 4.45, -0.1, z - 2.97), new Vector3(x + 4.45, 5.55, z + 2.97)));
     }
     const runs = new Map<number, number>();
     for (const origin of origins) {
@@ -389,6 +398,10 @@ export class OfficeScene {
       });
       const top = 0.42 + (levels.length - 1) * LEVEL_H;
       tallest = Math.max(top, tallest);
+      this.campusFrames.push(new Box3(
+        new Vector3(base.x - 7.75, -0.18, base.z - 5.75 - (levels.length - 1) * 0.9),
+        new Vector3(base.x + 8.05, top + 3.9, base.z + 8.64),
+      ));
       this.labels.set(officeKey(building.id), base.clone().add(new Vector3(0, top + 3.34, -(levels.length - 1) * 0.9)));
     });
 
@@ -414,15 +427,18 @@ export class OfficeScene {
     }
 
     this.frame.makeEmpty();
-    for (const origin of origins) {
-      this.frame.expandByPoint(new Vector3(origin.x - 7.8, 0, origin.z - 5.2 - (tallest / LEVEL_H) * 0.9));
-      this.frame.expandByPoint(new Vector3(origin.x + 8.5, tallest + (showFloor ? 2.8 : 3.9), origin.z + 9.12));
+    if (this.repositoryVisible) {
+      for (const box of this.campusFrames) this.frame.union(box);
+    } else {
+      for (const origin of origins) {
+        this.frame.expandByPoint(new Vector3(origin.x - 7.8, 0, origin.z - 5.2 - (tallest / LEVEL_H) * 0.9));
+        this.frame.expandByPoint(new Vector3(origin.x + 8.5, tallest + (showFloor ? 2.8 : 3.9), origin.z + 9.12));
+      }
+      if (!showFloor) {
+        this.frame.expandByPoint(new Vector3(-12.2, 0, courtZ + 2.7));
+        this.frame.expandByPoint(new Vector3(12.2, 0, courtZ + 2.7));
+      }
     }
-    if (!showFloor) {
-      this.frame.expandByPoint(new Vector3(-12.2, 0, courtZ + 2.7));
-      this.frame.expandByPoint(new Vector3(12.2, 0, courtZ + 2.7));
-    }
-    if (this.repositoryVisible) this.frame.expandByPoint(new Vector3(14, 5.2, courtZ + 8.2));
     this.frame.getCenter(this.center);
     for (const flight of activeFlights) this.flights.push({ ...flight, model: this.flightModel(flight.kind, this.flights) });
     this.drawActors(performance.now());
@@ -636,13 +652,15 @@ export class OfficeScene {
     if (this.walker.active) { this.walker.reset(); return; }
     this.atHome = true;
     const picked = this.selection?.agent ? this.figures.get(this.selection.agent)?.human.position : undefined;
-    const target = picked ? picked.clone().add(new Vector3(0, 0.72, -0.07)) : this.center;
+    let target = picked ? picked.clone().add(new Vector3(0, 0.72, -0.07)) : this.center;
     const view = (this.plan ? this.view.set(0, 1, 0.005) : this.view.set(0.64, 1.05, 1.16)).normalize();
     const right = new Vector3(0, 1, 0).cross(view).normalize();
     const up = new Vector3().crossVectors(view, right);
     const vertical = Math.tan(this.camera.fov * Math.PI / 360) * 0.79;
     let distance = 10;
-    if (!picked && !this.frame.isEmpty()) {
+    if (this.repositoryVisible && this.campusFrames.length) {
+      ({ target, distance } = fitCampus(this.campusFrames, target, view, right, up, vertical * this.camera.aspect, vertical));
+    } else if (!picked && !this.frame.isEmpty()) {
       // Fit the architecture and labels to the actual pane, including a narrow pane beside other panels.
       for (const x of [this.frame.min.x, this.frame.max.x]) {
         for (const y of [this.frame.min.y, this.frame.max.y]) {
@@ -669,6 +687,15 @@ export class OfficeScene {
   }
 
   private cameraMoved = () => { this.atHome = false; };
+
+  // OrbitControls handles arrows without emitting the pointer and wheel "start" event.
+  private cameraKeyMoved = (event: KeyboardEvent) => {
+    const { LEFT, RIGHT, UP, BOTTOM } = this.controls.keys;
+    if (this.controls.enabled && event.defaultPrevented &&
+        (event.code === LEFT || event.code === RIGHT || event.code === UP || event.code === BOTTOM)) {
+      this.cameraMoved();
+    }
+  };
 
   setPaused(paused: boolean) {
     if (paused === this.paused) return;
@@ -915,6 +942,7 @@ export class OfficeScene {
     this.renderer.domElement.removeEventListener('pointermove', this.movePick);
     this.renderer.domElement.removeEventListener('pointerup', this.pick);
     this.renderer.domElement.removeEventListener('pointercancel', this.cancelPick);
+    this.renderer.domElement.removeEventListener('keydown', this.cameraKeyMoved);
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     this.renderer.domElement.remove();

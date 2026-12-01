@@ -475,6 +475,12 @@ number to keep.
 The campus refresh (t-651) keeps scenery instanced and uses beveled figures only at floor scale.
 The oak texture is a 56 KiB asset fetched when the 3D view opens and shared by its floor batches.
 
+The tighter campus fit and perimeter parks (t-652) are computed on scene rebuild. The camera fits
+again on reset, resize or a change to the campus bounds while it is at its default position.
+In a 10 s headless Chromium run on blackview (1136×863, 6 agents changing state), the callback
+p95 was 1.30 ms on the previous build and 1.00 ms with the new campus. Both runs had zero callbacks
+above 8 ms.
+
 ### Commands through the hub while another machine floods output (architecture review R5)
 
 `crates/agora-hub/tests/flood_latency.rs` (release, `--ignored`; a real hub on loopback, Linux, 4 runtime threads): a window sends an
