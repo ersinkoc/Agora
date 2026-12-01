@@ -33,6 +33,11 @@ expect_used = "warn"
 dbg_macro = "deny"
 todo = "warn"
 
+# Line tables keep file:line in panics and backtraces but drop variable-level
+# debug info, which made every test binary 300-400 MB and filled the disk.
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
