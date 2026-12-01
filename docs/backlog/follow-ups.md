@@ -379,7 +379,15 @@ No repro on gmktec-ubuntu either (2026-11-30): the resync tests 36 times, 6 at a
 - `crates/agora-tui/tests/history_replay.rs:166` `a_fresh_pane_holds_the_replayed_history_and_a_resize_refeed_does_not_repeat_it`: once on
   CI macos (run 46143422617, ea6982e5, a web-only commit; 6e01c433's macos passed): after the resize to 60x7 the screen still lacked
   "probe redrawn" (the redraw had not arrived when it was read). Prove whether the test reads before the refeed lands before widening
-  any wait. Again on macOS CI (run on 2806c410, a scripts-only commit).
+  any wait. Again on macOS CI (run on 2806c410, a scripts-only commit). **Cause found** (mac/agent-40, 2026-12-02, reproduced on a Mac:
+  with the probe's loop at `sleep 0.45` to `0.55`, 5 of 36 runs fail at :166 in the CI shape, the node's history ending in `probe redrawn` and the
+  pane's not): not a short wait but a gap in the pane. The node's emulator moves the screen into the history when it is cleared whole
+  (ED 2, the probe's redraw `\033[H\033[2J`). When the pane meets a size it subscribes again and takes the node's screen as a repaint,
+  clearing its own without moving it to the history (by design), and asks no history because it has its own. If the program's redraw
+  lands at the node before that new subscription, the pane never sees the clear, so the line the node moved into its history is missing
+  from the pane's (one row per such redraw; with the screen and the cursor equal on both sides). Waiting for the redraw before
+  following makes the gap certain (40 of 40 fail), so the fix belongs in the pane or the subscription (for example, the new subscription
+  hands the history lines the node added since the pane's last frame), not in the test (**decision**, ADR-0100).
 
 - `preview::a_connection_carries_bytes_both_ways_unchanged_and_reaches_only_its_port` (tests/preview.rs:570, `accepted == probed + 1`):
   failed once in CI on ubuntu-latest at a7cb134f (reported by the Windows session, 2026-11-27); later runs on main passed. The count of
