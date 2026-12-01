@@ -20,6 +20,8 @@ use agora_node::supervisor::{
 };
 use agora_node::terminal::TerminalOptions;
 
+const AF_UNIX_PATH_BYTES: usize = 108;
+
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")
         .arg("-C")
@@ -95,7 +97,7 @@ impl UnixServer {
         assert_ne!(s, INVALID_SOCKET);
         let mut addr = SOCKADDR_UN {
             sun_family: AF_UNIX,
-            sun_path: [0; 108],
+            sun_path: [0; AF_UNIX_PATH_BYTES],
         };
         let name = path.to_str().unwrap().as_bytes();
         assert!(name.len() < addr.sun_path.len(), "{}", path.display());
@@ -158,12 +160,24 @@ impl Home {
             eprintln!("skipped: agents cannot be confined on this machine");
             return None;
         }
-        let base = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("agora-csock-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).unwrap();
-        // No quotes in the agents' scripts: `cmd.exe` does not read the `\"` a quoted argument gets on its command line.
-        assert!(!base.display().to_string().contains(' '));
+        let name = format!("agora-csock-{name}-{}", std::process::id());
+        let base = [
+            PathBuf::from(env!("CARGO_TARGET_TMPDIR")),
+            std::env::temp_dir(),
+        ]
+        .into_iter()
+        .chain(std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
+        .map(|parent| parent.join(&name))
+        .find(|base| {
+            // This is the longest AF_UNIX path in the fixture. The cmd.exe scripts also need unquoted paths.
+            let socket = base.join(r"home\worktrees\a\wt.sock");
+            let fits = socket
+                .to_str()
+                .is_some_and(|path| path.len() < AF_UNIX_PATH_BYTES && !path.contains(' '));
+            base.is_absolute() && fits && std::fs::create_dir(base).is_ok()
+        })
+        .expect("a short, writable folder for the Windows AF_UNIX test");
+
         // Only the user and SYSTEM, as a node's home under the user's profile is (a folder every user may write in refuses a start).
         let who = Command::new("whoami").output().unwrap();
         let who = String::from_utf8_lossy(&who.stdout).trim().to_string();
