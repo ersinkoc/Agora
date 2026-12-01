@@ -1,0 +1,1 @@
+- `agora adapter install` refuses a registry package holding a file name Windows gives a second meaning (a reserved device name such as `CON` or `NUL`, a name ending in a dot or a space, an 8.3 short name or a wildcard), on every system, as it already refused a colon

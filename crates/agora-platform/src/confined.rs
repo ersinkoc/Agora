@@ -96,7 +96,17 @@ fn has_unix_separator_bytes(name: &OsStr) -> bool {
     }
 }
 
-#[cfg(any(windows, test))]
+/// Whether `name` is one plain component on every system: [`valid_component`]'s Windows rule (no `:` stream, reserved device name,
+/// trailing dot or space, 8.3 short name or wildcard) applied wherever this runs. For names written on one machine and used on another
+/// (an adapter package's files), so one is refused alike on every system.
+pub fn portable_component(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains(['/', '\\', '\0'])
+        && windows_valid(name)
+}
+
 fn windows_valid(text: &str) -> bool {
     if text.contains([':', '<', '>', '"', '|', '?', '*']) || text.chars().any(|c| c < ' ') {
         return false;

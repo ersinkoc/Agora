@@ -10,7 +10,9 @@ use std::sync::mpsc::Receiver;
 mod confined;
 #[cfg(windows)]
 mod conpty;
-pub use confined::{not_confined, valid_component, ConfinedDir, Entry, EntryKind, NotConfined};
+pub use confined::{
+    not_confined, portable_component, valid_component, ConfinedDir, Entry, EntryKind, NotConfined,
+};
 mod held;
 #[cfg(not(unix))]
 mod nohold;

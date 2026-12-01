@@ -60,11 +60,16 @@ fn text(field: &[u8]) -> String {
         .into_owned()
 }
 
+/// A file's path in a package: relative, `/`-separated, and every part a plain name on every system (`.` aside, as tar writes `./x`):
+/// no drive, `:` stream, reserved device name (`CON`, `NUL`, `COM1`...), trailing dot or space, 8.3 short name or wildcard, which
+/// Windows would give a second meaning (follow-ups, t-581).
 fn safe(path: &str) -> bool {
     !path.is_empty()
         && !path.starts_with('/')
         && !path.contains(['\\', ':', '\0'])
-        && path.split('/').all(|p| p != ".." && !p.is_empty())
+        && path
+            .split('/')
+            .all(|p| p == "." || agora_platform::portable_component(p))
 }
 
 /// Reads the regular files of a plain (uncompressed, ustar) tar.
@@ -265,6 +270,44 @@ mod tests {
             Err(PackageError::Malformed)
         );
         assert_eq!(unpack(&[1u8; 100]), Err(PackageError::Malformed));
+    }
+
+    /// Follow-ups, t-581: a part Windows gives a second meaning is refused on every system: a reserved device name (also with an
+    /// extension, `con.txt` opens the console), a trailing dot or space (dropped when written, so another name), an 8.3 short name
+    /// (another file's alias) or a wildcard. Ordinary names, dotfiles and a leading `./` still unpack.
+    #[test]
+    fn a_name_windows_gives_a_second_meaning_is_refused_on_every_system() {
+        for bad in [
+            "CON",
+            "bin/nul",
+            "lib/con.txt",
+            "COM1/x",
+            "LPT9.js",
+            "aux.d/run",
+            "run.",
+            "lib/x ",
+            "PROGRA~1/x",
+            "bin/r*n",
+            "bin/r?n",
+        ] {
+            assert!(
+                matches!(
+                    unpack(&tar(&[(bad, b"x", b'0')])),
+                    Err(PackageError::UnsafePath(_))
+                ),
+                "{bad}"
+            );
+        }
+        for ok in [
+            "./package/bin/run.js",
+            "node_modules/.bin/x",
+            ".env.example",
+            "console/x",
+            "COM/x",
+            "my file.txt",
+        ] {
+            assert!(unpack(&tar(&[(ok, b"x", b'0')])).is_ok(), "{ok}");
+        }
     }
 
     /// t-581: a name with a drive or a stream (`C:/...`, `C:x`, `run:s`) is absolute or another file on Windows, where `Path::join`

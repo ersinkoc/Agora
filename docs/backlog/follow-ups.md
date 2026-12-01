@@ -234,9 +234,6 @@ signed manifest from 0.3.50 on; `agora hub ssh install`'s remote step does not y
   grant a program's folder to its direct children only (`NO_PROPAGATE_INHERIT_ACE`, enough for the DLLs beside an `.exe`), or keep the
   entry across starts of the same program.
 
-- **Adapter package names Windows treats specially** (t-581, 2026-12-01): after F1 a package path with a colon is refused, but reserved
-  device names (`CON`, `NUL`, `AUX`, `COM1`...) and names ending in a dot or a space are still accepted and misbehave when written on
-  Windows (`crates/agora-adapters/src/package.rs` `safe`). Not an escape; refuse them as `agora_platform::valid_component` does.
 - **Node.js agents cannot spawn when confined** (was #895; ADR-0105). Cause in libuv's `src/win/pipe.c` (the server end of the stdio pipe
   is created with NULL security attributes). Filed upstream as libuv/libuv#5464 with a fix proposed in libuv/libuv#5467. Done when a
   Node.js release carrying the fix is verified confined on Windows (ADR-0105 decision 4); until then the docs say Node-based agents do not
