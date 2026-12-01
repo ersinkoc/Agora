@@ -189,10 +189,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
-- **Browser scripts share one fixed hub port** (`scripts/browser-harness.mjs`, `AGORA_TEST_PORT` default 17443): a run started right
-  after another can reach the previous run's hub before it has exited, and `node enroll` fails with "invalid peer certificate:
-  BadSignature" (seen once in four `e2e-sessions.mjs` runs on blackview, 2026-12-01, right after a failed run). Wait for the old hub's
-  exit in `close`, or pick a free port.
 - **The fake agent is copied into place under running tests when test processes run side by side** (macOS, measured 2026-11-30):
   each test binary process builds `agora-fake-agent` once (`static FRESH`, 12 test files), and on macOS even a build with nothing to do
   removes `target/debug/agora-fake-agent` and copies it again (cargo#10060). Another process that starts an agent at that moment gets
