@@ -187,6 +187,14 @@ signed manifest from 0.3.50 on; `agora hub ssh install`'s remote step does not y
   expiry (60 s), so a retry inside that window gets `update.busy`. Needs a congested link and heals itself; a fix would end the stream
   when no credit comes before the node's own answer wait.
 
+- **A shell opened on the phone sometimes shows a blank terminal** (t-638, gmktec/agent-17; reproduced on blackview, 2026-12-01).
+  `scripts/e2e-phone.mjs` times out waiting for the shell's `$` after one tap opens it at 360×740. The phone column, the terminal
+  host and the key bar are there, but the grid holds only spaces, with no page error. It is not one commit: with the same web build,
+  the v0.3.49 binary passed once and failed twice, and main's passed twice and failed twice, depending on the machine's load
+  (bisect over v0.3.49..e222afcda was inconsistent). The likely cause is a race between the phone pane's terminal subscribe/resize
+  and the repaint of a shell whose prompt was printed long before. The paced relay in hub server/client.rs (F495's `room` gate) is
+  one suspect. Next: log the frames the phone gets on open (snapshot, repaint, credit) in a failing run.
+
 ## Windows (**win**)
 
 - **`/dev/shm` is shared between confined agents** (G014 review nit, agora-86): the Linux device list keeps `/dev/shm` writable, as every
