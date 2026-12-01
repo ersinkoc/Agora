@@ -246,7 +246,9 @@ impl DiskEventLog {
         // event is still answered as appended: an error would invite a duplicate retry.
         let evicted_unacked = if self.end > self.max_bytes {
             self.evict().unwrap_or_else(|e| {
-                crate::log_line!("events: the buffer is over its cap and could not drop old events: {e}");
+                crate::log_line!(
+                    "events: the buffer is over its cap and could not drop old events: {e}"
+                );
                 0
             })
         } else {
@@ -606,7 +608,12 @@ mod tests {
             log.offsets[3]
         };
         // Events 4 and 5 were never synced: the power loss took them; the ack (5) was synced.
-        std::fs::OpenOptions::new().write(true).open(d.join("events.log")).unwrap().set_len(cut).unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(d.join("events.log"))
+            .unwrap()
+            .set_len(cut)
+            .unwrap();
         let mut log = DiskEventLog::open(&d, 1 << 20).unwrap();
         assert_eq!((log.next_seq(), log.acked()), (6, 5));
         assert_eq!(log.append(&ev(6)).unwrap().seq, 6);
@@ -626,7 +633,11 @@ mod tests {
         std::fs::create_dir_all(d.join("events.tmp")).unwrap();
         let mut seqs = Vec::new();
         for i in 1..=6 {
-            seqs.push(log.append(&ev(i)).expect("appended though the eviction failed").seq);
+            seqs.push(
+                log.append(&ev(i))
+                    .expect("appended though the eviction failed")
+                    .seq,
+            );
         }
         assert_eq!(seqs, vec![1, 2, 3, 4, 5, 6]);
         assert_eq!(log.replay_after(0).unwrap(), evs(1..=6));
