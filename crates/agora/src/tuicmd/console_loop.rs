@@ -95,7 +95,18 @@ pub(super) fn console(
                 c.quotas = session.quotas().to_vec();
                 // ADR-0096: a Helper started here that is now ready gets its first message.
                 if let Some(s) = c.snapshot.as_ref() {
-                    send_first_messages(session, s, &mut c.first_messages, Instant::now());
+                    // ADR-0145: one typed into its agent's input box but not entered is said, where it is left for the person.
+                    if let Some(agent) =
+                        send_first_messages(session, s, &mut c.first_messages, Instant::now())
+                            .into_iter()
+                            .last()
+                    {
+                        let line = say.text(
+                            key!("tui-helper-first-typed"),
+                            &[("agent", Arg::Str(agent))],
+                        );
+                        show_notice(say, c, line);
+                    }
                 }
                 dirty_since = None;
                 redraw = true;

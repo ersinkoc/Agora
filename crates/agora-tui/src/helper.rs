@@ -4,8 +4,9 @@
 //! without asking is asked and confirmed at the start, as for any start. Pure: no I/O, no time but what is given.
 //!
 //! The first message goes, as the window sends it, with the ordinary `agent.prompt` once the new agent is in the snapshot and between
-//! turns, only to an agent with a conversation (an ACP or adapter kind): a prompt typed into a terminal agent at once could land in a
-//! sign-in or trust dialog while the program starts, so a terminal agent starts without it.
+//! turns: to an agent with a conversation (an ACP or adapter kind), and to a terminal agent only of a kind with ready and typed screen
+//! rules on a machine that offers `prompt.startup` (ADR-0145: the node types it only once the agent's input box is seen ready). Any other
+//! terminal agent starts without it: a prompt typed at once could land in a sign-in or trust dialog while the program starts.
 
 use std::time::{Duration, Instant};
 
@@ -120,9 +121,29 @@ pub fn pick<'a>(preset: &Preset, installed: &[&'a str]) -> Option<&'a str> {
         .find_map(|k| installed.iter().copied().find(|i| *i == k))
 }
 
-/// Whether a kind of this integration level (`IntegrationLevel`) has a conversation (ACP or adapter), and so gets the first message.
-pub fn takes_first_message(level: i32) -> bool {
-    level == IntegrationLevel::L2Acp as i32 || level == IntegrationLevel::L3Adapter as i32
+/// ADR-0145 point 2: the terminal kinds whose manifest has `[[ready]]` and `[[typed]]` screen rules (the kind list does not say so yet).
+pub const READY_SCREEN_KINDS: &[&str] = &["claude-code", "codex", "wrongstack"];
+/// ADR-0145 point 1: the node holds a starting terminal agent's prompt until its screen is ready.
+pub const PROMPT_STARTUP: &str = "prompt.startup";
+/// After a `not_ready` answer, a terminal agent's first message is sent again no sooner than this.
+pub const NOT_READY_AGAIN: Duration = Duration::from_secs(3);
+
+/// How a new agent gets its first message: in its conversation, or typed by its node's ready-screen rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum First {
+    Chat,
+    Terminal,
+}
+
+/// How a new agent of `kind`, at integration `level` (`IntegrationLevel`), on a machine whose published capabilities are
+/// `capabilities` (`None`: not known), gets its first message, or `None`: it is not sent.
+pub fn first_message(kind: &str, level: i32, capabilities: Option<&[String]>) -> Option<First> {
+    if level == IntegrationLevel::L2Acp as i32 || level == IntegrationLevel::L3Adapter as i32 {
+        return Some(First::Chat);
+    }
+    (READY_SCREEN_KINDS.contains(&kind)
+        && capabilities.is_some_and(|c| c.iter().any(|n| n == PROMPT_STARTUP)))
+    .then_some(First::Terminal)
 }
 
 /// One agent as the snapshot says it: its hub-wide id, its state, whether it has a terminal, whether it runs.
@@ -140,6 +161,10 @@ struct Waiting {
     text: String,
     until: Instant,
     sending: bool,
+    /// Typed by the node's ready-screen rule into the agent's terminal (ADR-0145), not sent to a conversation.
+    terminal: bool,
+    /// Not sent again before this (after a `not_ready` answer).
+    not_before: Option<Instant>,
 }
 
 /// The first messages waiting for their agents (this client's memory only: a client closed before the agent is ready sends nothing).
@@ -149,8 +174,9 @@ pub struct FirstMessages {
 }
 
 impl FirstMessages {
-    /// Waits to send `text` to `agent` (hub-wide id) once it is ready. An empty text waits for nothing.
-    pub fn queue(&mut self, agent: &str, text: &str, now: Instant) {
+    /// Waits to send `text` to `agent` (hub-wide id) once it is ready: to its conversation, or (`First::Terminal`) typed by its node's
+    /// ready-screen rule. An empty text waits for nothing.
+    pub fn queue(&mut self, agent: &str, text: &str, now: Instant, first: First) {
         if agent.is_empty() || text.is_empty() {
             return;
         }
@@ -160,6 +186,8 @@ impl FirstMessages {
             text: text.to_string(),
             until: now + READY_WAIT,
             sending: false,
+            terminal: first == First::Terminal,
+            not_before: None,
         });
     }
 
@@ -167,8 +195,10 @@ impl FirstMessages {
         self.waiting.is_empty()
     }
 
-    /// The messages to send now: agents in the snapshot without a terminal, running and between turns. Each is marked as being sent
-    /// until [`Self::settle`]. One that turned out to have a terminal, stopped, or was not ready in time is dropped with no message.
+    /// The messages to send now: agents in the snapshot running and between turns, without a terminal (a conversation) or, for one
+    /// typed by the ready-screen rule, with its terminal and not sooner than a `not_ready` answer allows. Each is marked as being sent
+    /// until [`Self::settle`]. One for a conversation that turned out to have a terminal, one that stopped, or one not ready in time is
+    /// dropped with no message.
     pub fn due(&mut self, agents: &[Seen<'_>], now: Instant) -> Vec<(String, String)> {
         let mut out = Vec::new();
         self.waiting.retain_mut(|w| {
@@ -176,8 +206,13 @@ impl FirstMessages {
                 return true;
             }
             let agent = agents.iter().find(|a| a.id == w.agent);
-            if now > w.until || agent.is_some_and(|a| a.terminal || !a.running) {
+            if now > w.until || agent.is_some_and(|a| (a.terminal && !w.terminal) || !a.running) {
                 return false;
+            }
+            if w.terminal
+                && (agent.is_some_and(|a| !a.terminal) || w.not_before.is_some_and(|t| now < t))
+            {
+                return true;
             }
             if agent.is_some_and(|a| matches!(a.state, AgentState::Idle | AgentState::Done)) {
                 w.sending = true;
@@ -188,20 +223,33 @@ impl FirstMessages {
         out
     }
 
-    /// How a send went: it `reached` the machine (done, whatever it answered), or not (it waits for the next chance).
-    pub fn settle(&mut self, agent: &str, reached: bool) {
+    /// How a send went: it `reached` the machine (done, whatever it answered), or not (it waits for the next chance; one typed by the
+    /// ready-screen rule at least [`NOT_READY_AGAIN`] after `now`).
+    pub fn settle(&mut self, agent: &str, reached: bool, now: Instant) {
         if reached {
             self.waiting.retain(|w| w.agent != agent);
         } else if let Some(w) = self.waiting.iter_mut().find(|w| w.agent == agent) {
             w.sending = false;
+            if w.terminal {
+                w.not_before = Some(now + NOT_READY_AGAIN);
+            }
         }
     }
 }
 
 /// Whether a refused `agent.prompt` leaves the first message waiting for the next chance (within [`READY_WAIT`]) instead of dropping
-/// it, as the window does: the machine was not reached, or the agent waits for an answer first. A full queue is not retried.
-pub fn not_sent(code: &str) -> bool {
-    code.is_empty() || code == "node.offline" || code == "agent.blocked"
+/// it, as the window does: the machine was not reached, or the agent waits for an answer first (`reason`: the error's, empty when it
+/// has none). A full queue is not retried, nor a message [`left_typed`].
+pub fn not_sent(code: &str, reason: &str) -> bool {
+    code.is_empty()
+        || code == "node.offline"
+        || (code == "agent.blocked" && !left_typed(code, reason))
+}
+
+/// ADR-0145: the first message was typed into a terminal agent's input box but could not be confirmed there, so it was not entered:
+/// it is left there for the person and never sent again.
+pub fn left_typed(code: &str, reason: &str) -> bool {
+    code == "agent.blocked" && reason == "typed"
 }
 
 #[cfg(test)]
@@ -259,15 +307,15 @@ mod tests {
         let p = bundled().unwrap();
         assert_eq!(pick(&p, &["codex", "claude-code"]), Some("claude-code"));
         assert_eq!(pick(&p, &["shell", "other"]), None);
-        assert!(takes_first_message(3) && takes_first_message(4));
-        assert!(!takes_first_message(1) && !takes_first_message(2));
+        assert!((3..=4).all(|l| first_message("x", l, None) == Some(First::Chat)));
+        assert!((1..=2).all(|l| first_message("claude-code", l, None).is_none()));
     }
 
     #[test]
     fn the_first_message_waits_for_a_chat_agent_between_turns_and_is_sent_once() {
         let t0 = Instant::now();
         let mut m = FirstMessages::default();
-        m.queue("n/agent-1", "brief", t0);
+        m.queue("n/agent-1", "brief", t0, First::Chat);
         let seen = |state, terminal, running| Seen {
             id: "n/agent-1",
             state,
@@ -287,26 +335,91 @@ mod tests {
         );
         assert!(m.due(&idle, t0).is_empty());
         // The machine was away: it waits for the next chance; it reached: done.
-        m.settle("n/agent-1", false);
+        m.settle("n/agent-1", false, t0);
         assert_eq!(m.due(&idle, t0).len(), 1);
-        m.settle("n/agent-1", true);
+        m.settle("n/agent-1", true, t0);
         assert!(m.is_empty());
         // A terminal agent, one that stopped, and one not ready in time get nothing.
         for agents in [
             vec![seen(AgentState::Idle, true, true)],
             vec![seen(AgentState::Idle, false, false)],
         ] {
-            m.queue("n/agent-1", "brief", t0);
+            m.queue("n/agent-1", "brief", t0, First::Chat);
             assert!(m.due(&agents, t0).is_empty());
             assert!(m.is_empty());
         }
-        m.queue("n/agent-1", "brief", t0);
+        m.queue("n/agent-1", "brief", t0, First::Chat);
         assert!(m
             .due(&idle, t0 + READY_WAIT + Duration::from_secs(1))
             .is_empty());
         assert!(m.is_empty());
         assert!(
-            not_sent("node.offline") && not_sent("agent.blocked") && !not_sent("agent.queue_full")
+            not_sent("node.offline", "")
+                && not_sent("agent.blocked", "")
+                && !not_sent("agent.queue_full", "")
         );
+    }
+
+    /// ADR-0145 point 2: a terminal agent gets it only of a kind with ready-screen rules on a machine that offers `prompt.startup`.
+    #[test]
+    fn a_terminal_agent_gets_the_first_message_only_where_its_machine_waits_for_its_ready_screen() {
+        let caps = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let startup = caps(&["task.dispatch", PROMPT_STARTUP]);
+        let older = caps(&["task.dispatch"]);
+        let l1 = IntegrationLevel::L1Manifest as i32;
+        for kind in ["claude-code", "codex", "wrongstack"] {
+            assert_eq!(
+                first_message(kind, l1, Some(&startup)),
+                Some(First::Terminal)
+            );
+            assert_eq!(first_message(kind, l1, Some(&older)), None);
+            assert_eq!(first_message(kind, l1, None), None);
+        }
+        assert_eq!(first_message("shell", l1, Some(&startup)), None);
+        assert_eq!(first_message("aider", l1, Some(&startup)), None);
+        for level in [IntegrationLevel::L2Acp, IntegrationLevel::L3Adapter] {
+            assert_eq!(first_message("x", level as i32, None), Some(First::Chat));
+        }
+    }
+
+    /// ADR-0145: typed by the node's rule once the agent has its terminal and is between turns; after `not_ready` again only a
+    /// little later; after `typed` never again.
+    #[test]
+    fn a_terminal_agents_first_message_waits_for_its_terminal_and_a_not_ready_answer() {
+        let t0 = Instant::now();
+        let mut m = FirstMessages::default();
+        m.queue("n/t", "brief", t0, First::Terminal);
+        let seen = |state, terminal| Seen {
+            id: "n/t",
+            state,
+            terminal,
+            running: true,
+        };
+        // No terminal in the snapshot yet, or working: nothing, and it still waits.
+        assert!(m.due(&[seen(AgentState::Idle, false)], t0).is_empty());
+        assert!(m.due(&[seen(AgentState::Working, true)], t0).is_empty());
+        assert!(!m.is_empty());
+        let idle = [seen(AgentState::Idle, true)];
+        assert_eq!(m.due(&idle, t0).len(), 1);
+        // not_ready: not before NOT_READY_AGAIN.
+        assert!(not_sent("agent.blocked", "not_ready"));
+        m.settle("n/t", false, t0);
+        assert!(m
+            .due(&idle, t0 + NOT_READY_AGAIN - Duration::from_millis(1))
+            .is_empty());
+        assert_eq!(m.due(&idle, t0 + NOT_READY_AGAIN).len(), 1);
+        // typed: reached, never again.
+        assert!(left_typed("agent.blocked", "typed") && !not_sent("agent.blocked", "typed"));
+        assert!(!left_typed("agent.blocked", "not_ready") && !left_typed("agent.blocked", ""));
+        m.settle("n/t", true, t0);
+        assert!(m.is_empty());
+        // One that stopped is dropped.
+        m.queue("n/t", "brief", t0, First::Terminal);
+        let stopped = Seen {
+            running: false,
+            ..seen(AgentState::Idle, true)
+        };
+        assert!(m.due(&[stopped], t0).is_empty());
+        assert!(m.is_empty());
     }
 }

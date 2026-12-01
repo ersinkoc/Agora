@@ -100,4 +100,5 @@ T89, T90, T91 (tested: `crates/agora/tests/helper_signin.rs`).
 The terminal client (built 2026-12-01): "Start Helper in a folder" in its commands (`crates/agora-tui/src/helper.rs`, never a typed
 key): the bundled preset read with the window's checks, the first of its kinds the machine has installed (none: it says so and starts
 nothing), the same signed folder start as `f` (how the agent acts asked and confirmed every time; the preset's settings preselected),
-and the first message with `agent.prompt` once a chat agent is between turns, kept in that client's memory for at most five minutes.
+and the first message with `agent.prompt` once a chat agent is between turns (or, ADR-0145, a terminal agent on a machine that offers
+`prompt.startup`), kept in that client's memory for at most five minutes.

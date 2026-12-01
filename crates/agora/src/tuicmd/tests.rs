@@ -2869,7 +2869,8 @@ mod viewer_console_tests {
         }
         let mut session = Session::connect(&h.hub, "token").unwrap();
         let mut c = console();
-        c.first_messages.queue("n1/agent-1", "brief", now);
+        c.first_messages
+            .queue("n1/agent-1", "brief", now, agora_tui::helper::First::Chat);
         send_first_messages(
             &mut session,
             c.snapshot.as_ref().unwrap(),
@@ -2904,7 +2905,8 @@ mod viewer_console_tests {
         let mut session = Session::connect(&h.hub, "token").unwrap();
         let mut c = console();
         ready(&mut c, false);
-        c.first_messages.queue("n1/agent-1", "brief", now);
+        c.first_messages
+            .queue("n1/agent-1", "brief", now, agora_tui::helper::First::Chat);
         send_first_messages(
             &mut session,
             c.snapshot.as_ref().unwrap(),

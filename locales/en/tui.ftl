@@ -124,6 +124,7 @@ tui-started = Started { $agent }.
 tui-helper-started = Started Helper: { $agent }.
 tui-helper-started-terminal = Started Helper: { $agent }. It runs in a terminal, so its first message is not sent to it. Type it yourself if you need it.
 tui-helper-started-brief = Started Helper: { $agent }. Its first message goes to it once it is ready.
+tui-helper-first-typed = Helper's first message was typed into { $agent }'s input box but could not be confirmed there, so it was not sent. It is still there: finish it there.
 tui-helper-no-kind = None of the agents Helper suggests is installed on { $machine }. Add one there, or start another agent with f.
 tui-helper-no-preset = Helper cannot be started by this build.
 tui-start-failed = Could not start it ({ $code }).

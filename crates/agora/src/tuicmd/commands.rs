@@ -87,9 +87,9 @@ pub(super) fn command(
             });
             c.role = role;
             if let Some(st) = started {
-                if agora_tui::helper::takes_first_message(st.level) {
+                if let Some(first) = st.first {
                     c.first_messages
-                        .queue(&st.agent, &preset.instruction, Instant::now());
+                        .queue(&st.agent, &preset.instruction, Instant::now(), first);
                 }
             }
             true

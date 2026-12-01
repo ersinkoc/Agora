@@ -378,7 +378,8 @@ pub(super) fn start_in_folder(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Started {
     pub(super) agent: String,
-    pub(super) level: i32,
+    /// How its first message goes, if it gets one (ADR-0096, ADR-0145).
+    pub(super) first: Option<agora_tui::helper::First>,
 }
 
 /// The start in a folder (`f`), or Helper's (ADR-0096) with `helper`: then the kind is the first of the preset's kinds the machine
@@ -568,17 +569,20 @@ pub(super) fn start_folder(
                 let _ = agora_tui::launch::remember(&memory, &node, kind, &sent);
             }
             let level = levels.get(kind).copied().unwrap_or_default();
+            // ADR-0145: a terminal agent gets it only where its machine waits for the agent's ready screen (`prompt.startup`).
+            let capabilities = snapshot
+                .nodes
+                .iter()
+                .find(|n| n.node_id == node)
+                .and_then(|n| n.capabilities.as_ref())
+                .map(|c| c.names.as_slice());
+            let first = agora_tui::helper::first_message(kind, level, capabilities);
             let line = match helper {
                 None => say.text(key!("tui-started"), &[("agent", Arg::Str(agent.clone()))]),
-                Some(p)
-                    if !p.instruction.is_empty()
-                        && agora_tui::helper::takes_first_message(level) =>
-                {
-                    say.text(
-                        key!("tui-helper-started-brief"),
-                        &[("agent", Arg::Str(agent.clone()))],
-                    )
-                }
+                Some(p) if !p.instruction.is_empty() && first.is_some() => say.text(
+                    key!("tui-helper-started-brief"),
+                    &[("agent", Arg::Str(agent.clone()))],
+                ),
                 Some(p) if !p.instruction.is_empty() => say.text(
                     key!("tui-helper-started-terminal"),
                     &[("agent", Arg::Str(agent.clone()))],
@@ -588,7 +592,7 @@ pub(super) fn start_folder(
                     &[("agent", Arg::Str(agent.clone()))],
                 ),
             };
-            *started = Some(Started { agent, level });
+            *started = Some(Started { agent, first });
             line
         }
         Err(code) if code == "approval.signature_invalid" => not_trusted(&device, &node),
@@ -596,17 +600,20 @@ pub(super) fn start_folder(
     }
 }
 
-/// ADR-0096: sends the first messages that are due (each Helper in `snapshot` now running between turns, without a terminal), with
-/// the ordinary `agent.prompt`, as the window does. One the machine did not take for a reason that may pass (it was away, the agent
-/// waits for an answer) is tried at a later snapshot, within the wait; any other answer ends it.
+/// ADR-0096: sends the first messages that are due (each Helper in `snapshot` now running between turns: one with a conversation, or
+/// a terminal agent its machine types it into by the ready-screen rule, ADR-0145), with the ordinary `agent.prompt`, as the window
+/// does. One the machine did not take for a reason that may pass (it was away, the agent waits for an answer, its screen was not ready)
+/// is tried at a later snapshot, within the wait; any other answer ends it. Returns the agents whose message was typed into their input
+/// box but not entered (`reason = typed`): left there for the person, never sent again.
 pub(super) fn send_first_messages(
     session: &mut Session,
     snapshot: &Snapshot,
     messages: &mut agora_tui::helper::FirstMessages,
     now: Instant,
-) {
+) -> Vec<String> {
+    let mut left = Vec::new();
     if messages.is_empty() {
-        return;
+        return left;
     }
     let seen: Vec<agora_tui::helper::Seen<'_>> = snapshot
         .agents
@@ -620,14 +627,24 @@ pub(super) fn send_first_messages(
         .collect();
     for (agent, text) in messages.due(&seen, now) {
         let reached = match agent.split_once('/') {
-            Some((node, local)) => match session.prompt(node, local, &text) {
+            Some((node, local)) => match session.prompt_info(node, local, &text) {
                 Ok(()) => true,
-                Err(code) => !agora_tui::helper::not_sent(&code),
+                Err(e) => {
+                    let reason = match e.params.get("reason").and_then(|v| v.value.as_ref()) {
+                        Some(agora_protocol::v1::param_value::Value::Str(s)) => s.as_str(),
+                        _ => "",
+                    };
+                    if agora_tui::helper::left_typed(&e.code, reason) {
+                        left.push(agent.clone());
+                    }
+                    !agora_tui::helper::not_sent(&e.code, reason)
+                }
             },
             None => true,
         };
-        messages.settle(&agent, reached);
+        messages.settle(&agent, reached, now);
     }
+    left
 }
 
 /// ADR-0066: asks the start's settings ([`agora_tui::launch::Settings`]), one key at a time, with `remembered` (the last choice for

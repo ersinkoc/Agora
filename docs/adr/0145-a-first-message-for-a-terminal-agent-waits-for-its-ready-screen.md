@@ -74,4 +74,5 @@ Points 1 and 2, with no schema (accepted 2026-12-01). Point 3 (a first message o
 instead of its release version; the hub publishes it to windows (ADR-0132). The window queues Helper's first message for a terminal agent of `claude-code`, `codex` or `wrongstack` on such a machine
 (`apps/web/src/readyAgent/instruction.ts` `firstMessageFor`), sends it once the agent has its terminal and is idle, sends it again no
 sooner than 3 s after `reason = not_ready`, and never after `reason = typed`, when the agent's pane says the message is in its input box, not sent. Elsewhere the start window still says the first message is
-not sent. The terminal client follows (t-612).
+not sent. The terminal client does the same (t-612, `crates/agora-tui/src/helper.rs` `first_message`; a message left typed is said
+on its notice line).

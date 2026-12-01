@@ -119,6 +119,7 @@ tui-started = { $agent } başlatıldı.
 tui-helper-started = Yardımcı başlatıldı: { $agent }.
 tui-helper-started-terminal = Yardımcı başlatıldı: { $agent }. Bir terminalde çalıştığı için ilk mesajı ona gönderilmez. Gerekirse kendiniz yazın.
 tui-helper-started-brief = Yardımcı başlatıldı: { $agent }. İlk mesajı hazır olduğunda ona gönderilir.
+tui-helper-first-typed = Yardımcının ilk mesajı { $agent } ajanının giriş kutusuna yazıldı ama orada doğrulanamadı, bu yüzden gönderilmedi. Hâlâ orada: oradan tamamlayın.
 tui-helper-no-kind = Yardımcı için önerilen ajanların hiçbiri { $machine } makinesinde kurulu değil. Oraya birini ekleyin ya da f ile başka bir ajan başlatın.
 tui-helper-no-preset = Yardımcı bu sürümle başlatılamıyor.
 tui-start-failed = Başlatılamadı ({ $code }).

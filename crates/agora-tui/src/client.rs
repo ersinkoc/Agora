@@ -1166,8 +1166,13 @@ impl Session {
     /// Sends a request to an agent (a routed `agent.prompt`) and waits for the machine to take it. A viewer's session (ADR-0106) does not
     /// send it: `auth.forbidden` without a request, where the hub would refuse it and write the refusal down.
     pub fn prompt(&mut self, node: &str, agent_id: &str, text: &str) -> Result<(), String> {
-        self.viewer_refused()?;
-        self.command(
+        self.prompt_info(node, agent_id, text).map_err(|e| e.code)
+    }
+
+    /// [`Session::prompt`], keeping the refusal's parameters (ADR-0145: `agent.blocked`'s `reason`).
+    pub fn prompt_info(&mut self, node: &str, agent_id: &str, text: &str) -> Result<(), ErrorInfo> {
+        self.viewer_refused().map_err(|code| command_error(&code))?;
+        self.command_info(
             node,
             command_request::Command::AgentPrompt(agora_protocol::v1::AgentPrompt {
                 agent_id: agent_id.to_string(),
@@ -1175,6 +1180,7 @@ impl Session {
             }),
             Duration::from_secs(15),
         )
+        .map(|_| ())
     }
 
     /// ADR-0058: switches a chat agent's mode (`model == false`) or model to one of the ids it offered. Not sent for a viewer, as
