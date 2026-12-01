@@ -196,6 +196,7 @@ doctor-agent-broken = { $detail } ({ $from ->
     }): `{ $program }` orada ama bu hesap onu çalıştıramıyor. Dosyayı çalıştırılabilir yapın ya da yeniden kurun.
 doctor-policy-path-dropped = Node politikasındaki "{ $detail }" satırı node'un kullanamayacağı bir yol içeriyor (göreli, ".." ya da ev klasörü olmayan "~"); ajanlar bu yol olmadan başlar. Tam bir yol ya da "~/" ile başlayan bir yol yazın.
 doctor-policy-path-missing = Node politikasındaki "{ $detail }" satırı henüz var olmayan bir yol içeriyor; yol oluşana kadar ajanlar onsuz başlar.
+doctor-policy-write-terminals = Node politikasındaki "{ $detail }" satırı sınırlanmış ajanlara bu kullanıcının bütün terminallerini açıyor: bir ajan başka bir terminalde (başka bir ajanınkinde ya da kendi kabuğunuzda) yazdıklarınızı okuyabilir ve oraya yazabilir. Bunu yalnızca kendi terminalini açması gereken bir ajan için tutun (tmux, script, expect).
 doctor-policy-restart = Node, politika dosyası { $detail } dosyasını yalnızca başlarken okur: değiştirdikten sonra node'u yeniden başlatın ("agora node run"). Bir cihaza güvenmek ya da onu kaldırmak yeniden başlatma gerektirmez.
 doctor-policy-changed = Politika dosyası { $detail } bu node başladıktan sonra değişti, bu yüzden değişiklik henüz uygulanmıyor. Uygulamak için node'u yeniden başlatın ("agora node run").
 doctor-signed-commands = Hub üzerinden bu makineye gelen komutlar, güvendiğin cihazlarından birinin imzasını ister: { $detail }.

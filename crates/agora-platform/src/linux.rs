@@ -132,6 +132,8 @@ pub(crate) fn scopes_abstract_sockets() -> bool {
 pub(crate) struct Ruleset {
     fd: std::os::fd::OwnedFd,
     pub(crate) git_config: Option<PathBuf>,
+    /// The file rights this ruleset handles (a rule may grant only these).
+    handled: u64,
 }
 
 /// `folder`: the folder a start holds (F1012). Entries at or below its path are opened through the held folder, never by the path, so
@@ -281,6 +283,7 @@ pub(crate) fn ruleset(
     Ok(Ruleset {
         fd: set,
         git_config: granted_git_config,
+        handled: all,
     })
 }
 
@@ -528,6 +531,31 @@ pub(crate) fn open_held_dir(path: &std::path::Path) -> io::Result<std::fs::File>
 }
 
 impl Ruleset {
+    /// G014: lets the confined process read and write one terminal, `fd` (its own, the program side of the PTY it starts on), by that
+    /// terminal itself and not a path: it can open it again by name (`/dev/stdout`, `/dev/stderr`, `/proc/self/fd/1`) and no other
+    /// terminal of the user.
+    pub(crate) fn allow_terminal(&self, fd: std::os::fd::RawFd) -> io::Result<()> {
+        use std::os::fd::AsRawFd;
+        let rule = PathBeneath {
+            allowed_access: (READ_FILE_FS | (1 << 1) | TRUNCATE_FS) & self.handled,
+            parent_fd: fd,
+        };
+        // SAFETY: valid ruleset descriptor, rule type and a pointer to a live rule.
+        let r = unsafe {
+            libc::syscall(
+                SYS_LANDLOCK_ADD_RULE,
+                self.fd.as_raw_fd(),
+                RULE_PATH_BENEATH,
+                &rule as *const PathBeneath,
+                0 as libc::c_uint,
+            )
+        };
+        if r < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
     /// Confines the calling process for good. Only async-signal-safe calls, so it may run between fork and exec.
     pub(crate) fn enforce(&self) -> io::Result<()> {
         use std::os::fd::AsRawFd;

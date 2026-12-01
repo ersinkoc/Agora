@@ -60,3 +60,9 @@ Agents are data, not code (AGENTS.md), so any confinement must apply to a manife
 and the level a new start would get (its session ledger; `agora agent list` names a stricter one), announces both in `AgentStarted`
 (37, 38), and the hub carries them in `AgentSnapshot` (54, 55). The window says "Confined to its folder" (", no network") and, when a
 new start would confine more, "restart to apply" with the reason; nothing restarts by itself (docs/design/confinement-restart-to-apply.md).
+
+2026-12-01 (G014, M1.5 audit; decided by agent-113 under the maintainer's standing "confinement fails closed"): on Linux the profile no
+longer grants all of `/dev`. A confined agent gets the device files every program needs (`agora_platform::SANDBOX_DEVICE_WRITES`) and its own
+terminal by a rule made from that terminal, so it can no longer read or write another terminal of its user (threat model T99). A program
+that makes a terminal of its own needs the owner's `sandbox.write = /dev/pts`, which `agora doctor` names because it reopens every terminal
+of the user (docs/security/sandbox-recipes.md, "Terminals and device files").

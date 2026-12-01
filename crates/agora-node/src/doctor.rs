@@ -615,7 +615,9 @@ fn policy_read_at_start(policy: &Path, socket: &Path, running: bool) -> Option<C
 
 /// One note per `sandbox.read` / `sandbox.write` entry the node cannot use: dropped (`policy-path-dropped`: relative, `..`, `~` with
 /// no home folder) or not there (`policy-path-missing`: skipped until it exists). Detail: `<key> = <entry as written>`. Notes, not
-/// problems: agents still start, without that path.
+/// problems: agents still start, without that path. G014: a `sandbox.write` entry that reaches the user's terminals (`/dev/pts`, a folder
+/// above it, or a terminal in it; [`agora_platform::reaches_terminals`]) is named too (`policy-write-terminals`): it lets every confined
+/// agent read and write every other terminal of the user.
 fn policy_paths(file: &Path) -> Vec<Check> {
     crate::daemon::policy_sandbox_entries(file)
         .into_iter()
@@ -624,6 +626,9 @@ fn policy_paths(file: &Path) -> Vec<Check> {
             match crate::sandbox::expand(&raw) {
                 None => Some(check("policy-path-dropped", Status::Warn, detail)),
                 Some(p) if !p.exists() => Some(check("policy-path-missing", Status::Warn, detail)),
+                Some(p) if key == "sandbox.write" && agora_platform::reaches_terminals(&p) => {
+                    Some(check("policy-write-terminals", Status::Warn, detail))
+                }
                 Some(_) => None,
             }
         })
@@ -1103,6 +1108,49 @@ mod tests {
         assert_eq!(
             (c[0].status, c[0].detail.as_str()),
             (Status::Fail, file.display().to_string().as_str())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// G014: a `sandbox.write` grant that reaches the user's terminals is named, with its line; a read grant of them, or an ordinary
+    /// write folder, is not.
+    #[test]
+    fn a_write_grant_that_reaches_the_terminals_is_named() {
+        if !agora_platform::reaches_terminals(Path::new("/dev/pts"))
+            || !Path::new("/dev/pts").exists()
+        {
+            return;
+        }
+        let dir = tmp("policy-terminals");
+        let data = dir.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let here = dir.join("here");
+        std::fs::create_dir_all(&here).unwrap();
+        std::fs::write(
+            data.join(crate::daemon::POLICY_FILE),
+            format!(
+                "sandbox = worktree\nsandbox.read = /dev/pts\nsandbox.write = /dev/pts, /dev, {}\n",
+                here.display()
+            ),
+        )
+        .unwrap();
+        let inputs = Inputs {
+            data_dir: data.clone(),
+            socket: dir.join("none.sock"),
+            manifests_dir: dir.join("manifests"),
+            agora_home: none_home(),
+        };
+        let named: Vec<(String, Status)> = run(&inputs)
+            .into_iter()
+            .filter(|c| c.id == "policy-write-terminals")
+            .map(|c| (c.detail, c.status))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                ("sandbox.write = /dev/pts".to_string(), Status::Warn),
+                ("sandbox.write = /dev".to_string(), Status::Warn)
+            ]
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

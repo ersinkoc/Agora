@@ -1981,6 +1981,38 @@ pub const TERMINAL_REF_MAX: usize = 64;
 /// taken back when the agent ends, as for its worktree). `false` elsewhere: a confined launch with an account is refused there.
 pub const ACCOUNT_FOLDER_GRANT: bool = cfg!(any(target_os = "linux", target_os = "macos", windows));
 
+/// The device files a confined agent may write (and so read), as the node grants them every agent. Linux (G014): only these, never all of
+/// `/dev`: a grant that reaches `/dev/pts` opens every terminal of the user to the agent (another agent's, the person's own shells), to
+/// read what is typed there and write into it. The agent's own terminal is granted by itself at its start (a rule made from the PTY,
+/// not a path), so `/dev/stdout` and `/dev/stderr` work; a program that makes a terminal of its own (`script`, `tmux`, `expect`)
+/// needs `/dev/pts` granted by the owner (`sandbox.write = /dev/pts`, [`reaches_terminals`]), which reopens them all to that agent.
+/// macOS: `/dev` as before (its Seatbelt profile is checked on its own).
+#[cfg(target_os = "linux")]
+pub const SANDBOX_DEVICE_WRITES: &[&str] = &[
+    "/dev/null",
+    "/dev/zero",
+    "/dev/full",
+    "/dev/random",
+    "/dev/urandom",
+    "/dev/tty",
+    "/dev/ptmx",
+    "/dev/shm",
+];
+#[cfg(not(target_os = "linux"))]
+pub const SANDBOX_DEVICE_WRITES: &[&str] = &["/dev"];
+
+/// G014: whether a confinement grant at `path` reaches the terminals of the user (on Linux `/dev/pts`, a folder above it, or a terminal
+/// in it), which lets a confined agent read and write every other terminal of the user. `false` where [`SANDBOX_DEVICE_WRITES`] grants
+/// `/dev` whole anyway.
+pub fn reaches_terminals(path: &std::path::Path) -> bool {
+    if cfg!(target_os = "linux") {
+        let pts = std::path::Path::new("/dev/pts");
+        pts.starts_with(path) || path.starts_with(pts)
+    } else {
+        false
+    }
+}
+
 /// True where a confined agent gets a temp folder of its own (`TMPDIR`, `TEMP`, `TMP` point at it): on macOS the per-user temp folder
 /// is private to the sandbox and on Windows the profile's is out of reach, so without one compilers and `mktemp` fail. On Linux the
 /// shared `/tmp` is writable to the agent instead. Callers use this instead of a `cfg`.

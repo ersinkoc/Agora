@@ -173,6 +173,13 @@ signed manifest from 0.3.50 on; `agora hub ssh install`'s remote step does not y
 
 ## Windows (**win**)
 
+- **A private terminal space per confined agent** (G014 option B, an ADR candidate): today a Linux agent that must make terminals of its own
+  (`tmux`, `script`, `expect`) needs `sandbox.write = /dev/pts`, which opens every terminal of the user to every confined agent. A mount
+  namespace with its own `devpts` instance (`newinstance`) per confined agent would let it make terminals without reaching anyone else's.
+- **The rest of a pipe agent's session is ended by pid number** (M1.5 audit round 1, agora-platform unixhold.rs `kill_rest_of_session`, beside
+  t-582's kill-tree note): it reads `getsid(pid)` and then `kill(pid, SIGKILL)`; a session member that ends between the two calls, with its
+  pid reused at once, would be signalled. A microsecond window that needs the pid space to wrap; not reproducible without controlling pid
+  allocation. A pidfd per process (`pidfd_open`, check its session, `pidfd_send_signal`) would close it.
 - **ConPTY and Windows process review** (t-582, 2026-12-01, a static read; white/agent-73, see docs/reviews/2026-12-01-review-debt.md):
   (W1, a resize after the console was closed, W2, the process running before it was in its job, and W3, a bare program name looked up
   on the caller's PATH, W4, a kill that skipped the job once the root exited, and W6, a pipe's name left free after a failed

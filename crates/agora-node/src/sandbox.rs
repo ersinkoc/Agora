@@ -669,11 +669,12 @@ impl SandboxPolicy {
         if agora_platform::NARROW_GIT_WRITES {
             return self.narrow_profile(kind, needs, worktree, read);
         }
-        let mut write = vec![
-            worktree.to_path_buf(),
-            PathBuf::from("/tmp"),
-            PathBuf::from("/dev"),
-        ];
+        let mut write = vec![worktree.to_path_buf(), PathBuf::from("/tmp")];
+        write.extend(
+            agora_platform::SANDBOX_DEVICE_WRITES
+                .iter()
+                .map(PathBuf::from),
+        );
         if agora_platform::PRIVATE_TEMP {
             // It must exist before the profile is made: the platform skips folders that do not.
             let temp = agent_temp(worktree);

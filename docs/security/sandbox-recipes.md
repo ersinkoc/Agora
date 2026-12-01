@@ -44,6 +44,15 @@ project. A confined agent gets a write grant to that folder, as to its worktree 
 home); nothing else of the data folder. To run confined, `npx` and `uvx` will usually also need their caches and your own configuration (`~/.npm`, `~/.npmrc`,
 `~/.cache/uv`, `~/.config/uv`) in `sandbox.read` or `sandbox.write`. See `threat-model.md`, T52.
 
+## Terminals and device files (Linux, G014)
+
+A confined agent may use its own terminal (also by name: `/dev/stdout`, `/dev/stderr`, `/dev/tty`) and the device files every program
+needs (`/dev/null`, `zero`, `full`, `random`, `urandom`, `ptmx` and `/dev/shm`), and no other terminal of yours: it cannot read what you
+type in another terminal (another agent's, or your own shell) or write into one. A program that makes a terminal of its own (`tmux`,
+`script`, `expect`, a shell tool that runs commands in a terminal it opens) therefore fails in a confined agent. It works only with
+`sandbox.write = /dev/pts`, and that line gives every confined agent of the machine **every terminal of this user**, to read and to write;
+`agora doctor` names it. Keep it off unless an agent you trust must have it.
+
 ## Unix sockets, the ssh-agent and `git push` over ssh (ADR-0083)
 
 A confined agent does not get `SSH_AUTH_SOCK`, `GPG_AGENT_INFO`, `DBUS_SESSION_BUS_ADDRESS`, `DOCKER_HOST`, `TMUX` or `TMUX_PANE` from the

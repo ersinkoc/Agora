@@ -555,10 +555,6 @@ pub(crate) fn start_child(
         cmd.env("TERM", "xterm-256color");
     }
     cmd.envs(config.env.iter().map(|(k, v)| (k, v)));
-    cmd.stdin(Stdio::from(slave.try_clone()?));
-    cmd.stdout(Stdio::from(slave.try_clone()?));
-    cmd.stderr(Stdio::from(slave));
-    let limits = config.limits;
     // Made before the fork: the child only applies it.
     #[cfg(target_os = "linux")]
     let ruleset = config
@@ -566,6 +562,15 @@ pub(crate) fn start_child(
         .as_ref()
         .map(|sb| crate::linux::ruleset(sb, folder, config.cwd.as_deref()))
         .transpose()?;
+    // G014: the agent's own terminal, granted by itself (no other terminal of the user is in its grants).
+    #[cfg(target_os = "linux")]
+    if let Some(r) = &ruleset {
+        r.allow_terminal(slave.as_raw_fd())?;
+    }
+    cmd.stdin(Stdio::from(slave.try_clone()?));
+    cmd.stdout(Stdio::from(slave.try_clone()?));
+    cmd.stderr(Stdio::from(slave));
+    let limits = config.limits;
     #[cfg(target_os = "linux")]
     let git_config = ruleset.as_ref().and_then(|r| r.git_config.as_deref());
     #[cfg(target_os = "macos")]

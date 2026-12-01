@@ -848,6 +848,7 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
             ("manifest-older", _) => key!("doctor-manifest-older"),
             ("policy-path-dropped", _) => key!("doctor-policy-path-dropped"),
             ("policy-path-missing", _) => key!("doctor-policy-path-missing"),
+            ("policy-write-terminals", _) => key!("doctor-policy-write-terminals"),
             ("policy-restart", _) => key!("doctor-policy-restart"),
             ("policy-changed", _) => key!("doctor-policy-changed"),
             ("signed-commands", _) => key!("doctor-signed-commands"),
