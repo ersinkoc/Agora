@@ -302,8 +302,9 @@ while four or more panes flood, which also hold the echo. They land on whatever 
 of the six-pane flood): a minor GC whose parallel phase took 460 ms, a paint, a layerize, a mouse event, an animation-frame callback,
 a text-shaping layout, and small xterm functions charged hundreds of milliseconds of self time (`_syncTextArea`, `setScrollPosition`).
 The machine itself was not starving threads: a busy loop in Node during the 150 % run saw no gap over 48 ms. Turning off Chromium's
-EcoQoS for background processes changed nothing. The quiet echo is a frame slower than on Linux (36 ms against 18–19 ms). Both are in
-[follow-ups](../backlog/follow-ups.md) ("Renderer stalls on Windows with several panes flooding").
+EcoQoS for background processes changed nothing. They are in [follow-ups](../backlog/follow-ups.md) ("Renderer stalls on Windows with
+several panes flooding"). The quiet echo's constant 36 ms (18–19 ms on Linux) is most likely the measurement's phase lock described
+under "Through a hub on another machine" below, not a frame Windows adds.
 
 **The same in a headed Edge (2026-12-01, mesh task t-512).** Microsoft Edge 158, headed on WHITE's display (100 % scaling, 60 Hz), the page
 at a device scale factor of 1.25 and 1.5, a debug build of `main` at c5c38948. The stalls are the same, so they are not an artefact of
