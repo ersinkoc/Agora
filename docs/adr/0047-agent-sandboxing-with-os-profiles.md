@@ -71,4 +71,5 @@ gives the device files instead of `/dev`, closes every terminal by name and reop
 2026-12-02 (G017, M1.5 audit; decided by agent-113 under the same standing rule): on Linux a confined agent may no longer signal a process
 it did not start. Every confined start on a kernel with Landlock scopes (ABI 6) sets `LANDLOCK_SCOPE_SIGNAL` as well, whatever the
 agent's sockets: it signals only its own domain, never the node, the holder, another agent or the person's processes (threat model T100).
-macOS and Windows are to be checked (docs/backlog/follow-ups.md).
+On macOS the profile has `(deny signal)` and `(allow signal (target same-sandbox))`: the agent signals only its own sandbox (itself and
+what it started), and another agent is a sandbox of its own. Windows is to be checked (docs/backlog/follow-ups.md).

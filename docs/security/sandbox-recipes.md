@@ -57,7 +57,8 @@ started itself (and what those started): not the node, the holder, another agent
 with `EPERM`, and so does `kill -0` on a process outside the agent's domain (a tool that checks whether a process lives that way sees
 "not permitted", which most read as "it exists"). So an agent can't stop a dev server you or another agent started; stop it yourself, or
 let that agent start it. Signals to the agent (from the node, the holder, its terminal's Ctrl+C) are not affected. On an older kernel
-signals are not limited.
+signals are not limited. On macOS the same holds: a confined agent signals only processes of its own sandbox (itself and what it
+started); another agent is a sandbox of its own even with the same policy.
 
 ## Terminals and device files (G014)
 

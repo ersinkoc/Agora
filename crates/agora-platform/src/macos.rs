@@ -289,6 +289,7 @@ fn build_profile(
          (allow user-preference-read (preference-domain \"kCFPreferencesAnyApplication\"))\n",
         private.join(" ")
     );
+    out.push_str(SIGNALS);
     if !reads.is_empty() {
         out.push_str(&format!("(allow file-read-data {})\n", reads.join(" ")));
     }
@@ -555,6 +556,12 @@ const TTY_OPEN: &str = "(allow file-read-data file-write* (regex #\"^/dev/(ttys[
 /// G014: every terminal device by name (`/dev/ttysNNN`, and the old BSD `ttyXY`/`ptyXY` pairs), closed to reads and writes. `/dev/tty`
 /// (the controlling terminal) and `/dev/ttys` alone are not matched.
 const TTY_DENY: &str = "(deny file-read-data file-write* (regex #\"^/dev/(ttys[0-9]+|tty[p-wP-W][0-9a-f]|pty[p-wP-W][0-9a-f])$\"))\n";
+
+/// G017: signals only to processes in this same sandbox (the agent, its children and theirs), never to a process outside it: the
+/// node, the holder, another agent (each is a sandbox of its own, even with the same profile) or the person's shell. Under
+/// `(allow default)` a confined process could stop or kill any process of its user. The node signals the agent from outside, which
+/// this profile does not govern.
+const SIGNALS: &str = "(deny signal)\n(allow signal (target same-sandbox))\n";
 
 /// Every serial port by name (`/dev/tty.<name>` and `/dev/cu.<name>`), closed to reads and writes. `/dev/tty` itself has no dot after it
 /// and is not matched.
@@ -1528,6 +1535,57 @@ mod sandbox_tests {
     /// G014 (found by gmktec on Linux): a confined agent must not open another terminal of the same user, a pty it was never given,
     /// to read what is typed there or to write into it. Its own terminal is the descriptors it was started with (and `/dev/tty`); the
     /// devices every program needs (`/dev/null`, `/dev/zero`, the random sources) stay open.
+    #[test]
+    fn a_confined_process_cannot_signal_a_process_outside_its_sandbox() {
+        let dir = std::path::PathBuf::from(format!("/tmp/agora-sig-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("w")).unwrap();
+        // A process of the same user outside the sandbox: the node, the holder, another agent or the person's shell.
+        let mut victim = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let pid = victim.id();
+        let sb = crate::Sandbox {
+            read: vec!["/usr".into(), "/bin".into()],
+            write: vec![dir.join("w"), "/tmp".into(), "/dev".into()],
+            ..Default::default()
+        };
+        let p = super::profile(&sb).unwrap();
+        let script = format!(
+            "kill -0 {pid} 2>/dev/null && echo probe-open || echo probe-refused; \
+             kill -STOP {pid} 2>/dev/null && echo stop-open || echo stop-refused; kill -CONT {pid} 2>/dev/null; \
+             kill -TERM {pid} 2>/dev/null && echo term-open || echo term-refused; \
+             sleep 30 & c=$!; kill -TERM $c 2>/dev/null && echo own-child-ok || echo own-child-refused; \
+             kill -0 $$ && echo self-ok; echo x > $HOME/agora-sig-escape 2>/dev/null && echo outside-open || echo outside-refused"
+        );
+        let out = std::process::Command::new(super::SANDBOX_EXEC)
+            .args(["-p", &p, "/bin/sh", "-c", &script])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let alive = victim.try_wait().unwrap().is_none();
+        let _ = victim.kill();
+        let _ = victim.wait();
+        let _ = std::fs::remove_dir_all(&dir);
+        let escaped =
+            std::path::Path::new(&std::env::var("HOME").unwrap()).join("agora-sig-escape");
+        let _ = std::fs::remove_file(&escaped);
+        assert!(text.contains("outside-refused"), "control: {text}");
+        assert!(
+            text.contains("own-child-ok") && text.contains("self-ok"),
+            "its own processes: {text}"
+        );
+        assert!(
+            alive
+                && text.contains("probe-refused")
+                && text.contains("stop-refused")
+                && text.contains("term-refused"),
+            "alive {alive}: {text}"
+        );
+    }
+
     #[test]
     fn a_confined_process_cannot_open_a_serial_port() {
         // A callout device opens at once (no carrier wait); the machine's own ports differ, so take the first one that opens unconfined.
