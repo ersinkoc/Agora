@@ -327,6 +327,12 @@ and the hub's run 0.1 and wait 0.16–0.20; `/proc/pressure/cpu` ("some") grows 
 waits fall to 0. On this 12-thread machine the floods' own processes, the node moving 58 MB/s (about 70 ms of CPU per MB, through the
 pseudo-terminal reader, the local socket and a thread per relay) and Chromium take every CPU, and the hub and the node wait to be
 scheduled before they read a key or pass an echo on. It is not a queue in Agora, which is why none of the queue changes above helped.
+Per thread (`/proc/<pid>/task/*/stat` while the keys were typed, release): the node's `agora-terminal` threads (one per terminal, its
+own emulator) about 75 % of its CPU, the pseudo-terminal readers about 23 %, the uplink 3 %; the hub 55 ms/s in all. Two more
+experiments did not help: the agents' shells at `nice -n 10` (wire p95 22–30 ms: the floods' own processes are not the main cost) and
+every `agora-terminal` and reader thread of the node at nice 10 (p95 41–45 ms; that also slows the typed pane's own thread, which the
+echo passes through). What would: less CPU per byte in the node's emulator threads, or a lower priority for the threads of the
+terminals nobody is typing in.
 
 **On Windows at 125 % and 150 % (2026-12-01, mesh task t-393).** The same script on WHITE (Windows 11 Pro 10.0.26300, Ryzen 9 9950X3D,
 32 logical CPUs), a debug build of `main` at baf8f362 (window credits on), headless Chromium 1248 (Playwright 1.64), 1440x900 CSS

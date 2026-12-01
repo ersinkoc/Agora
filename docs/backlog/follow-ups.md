@@ -15,8 +15,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the window and writing it to the node), and the page drawing the echo a frame later while the others flood (not a backlog: the page's
   thread is 62 % idle). Cause of the spikes: CPU. While five panes flood, the node's threads run 4.1 CPU-s/s and wait 4.5 in the run
   queue, the hub's run 0.1 and wait 0.16–0.20 (schedstat); none of the queue changes helped (node reads first, node relay channel 8,
-  hub drains 32 KiB per pass then reads first, a smaller window budget, the five panes' xterm work). Ways on, for a decision: a cheaper
-  relay path on the node (~70 ms of CPU per MB today), or agents run at a lower CPU priority than the node and the hub.
+  hub drains 32 KiB per pass then reads first, a smaller window budget, the five panes' xterm work). Most of the node's CPU is its
+  per-terminal emulator threads (`agora-terminal`, ~75 %); agents at nice 10 and all terminal threads at nice 10 did not help either. Ways
+  on, for a decision: less CPU per byte in those threads, or a lower priority for the terminals nobody is typing in.
 - **Renderer stalls on Windows with several panes flooding** (design/performance.md "Many panes in a real browser", the Windows
   part, 2026-12-01): in headless Chromium on WHITE, four or six panes flooding give 4–8 main-thread stalls of 400–500 ms (frames
   p95 ~450 ms) that land on whatever runs (a minor GC, paint, layerize, an input event), and the echo while five panes flood is
