@@ -65,17 +65,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (and moving existing accounts). Removal refuses while any agent of the account's kind runs or waits to be resumed, since the account a
   run started with is not recorded; recording it (the ledger) would let removal refuse only for that account. `status` is run on
   request, not cached.
-- **Remote echo** (t-472, 2026-12-01, 0.3.48): through a hub on another machine over a 1 ms LAN, a key's echo in the web window took
-  a constant ~36 ms (p50 36.4, p95 36.7) against ~4 ms at the median with everything on one machine; throughput was the same
-  (docs/design/performance.md, "Through a hub on another machine"). Not Nagle on Agora's sockets (TCP_NODELAY on both), not the
-  unused coalescer, not the hub's response time, not the network (direct, 1 ms). A mirror run (window on the hub's machine, only
-  node ↔ hub over the network) shows the same p50 36.4 / p95 36.6 ms, so the leg is hub ↔ node. The node is not it: an strace of the
-  node during a third mirror run (p50 36.5 ms) shows each key read from its uplink, written to the PTY 0.36 ms later and the echo
-  frame written back to the uplink 0.73 ms after the key arrived (two frames per key: a 15-byte one, then the 5-byte echo); keys
-  arrive 66.7 ms apart, the test's 30 ms pause plus the echo. So about 31 ms of the 36 is spent in the hub, on the key's way to the
-  node or the echo's way to the window. Next: the same strace of the hub (window socket in → node socket out, node socket in →
-  window socket out) splits those two, then the timer or buffer on the slow one is named; a fix is a hot-path change with a benchmark.
-  On Windows the same constant shows on one machine too.
 - **Plugin frames in WebKitGTK** (t-318, 2026-12-01): in the Linux desktop app (WebKitGTK 2.52.6) the plugin frame's own script is refused
   under the hub's frame policy, so no plugin runs there. `script-src 'self'` of a sandboxed, opaque-origin frame matches nothing in this
   engine; written with the frame's own origin next to it (`script-src 'self' <origin> blob:`, the same in `style-src`), it runs and the

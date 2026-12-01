@@ -337,21 +337,22 @@ is the same machine with hub, node and window all on it (two runs; the machine w
 | key → echo drawn, the other five quiet | p50 3.8–4.3 ms, p95 34.7–35.6 ms | **p50 36.4 ms, p95 36.7 ms**, max 36.7 ms |
 | key → echo drawn, five panes flooding (credits) | p50 31–37 ms, p95 61 ms | p50 36.5 ms, p95 68.8 ms, max 97.5 ms |
 
-Throughput through the remote hub matches the same machine: a 1 ms network is not what limits it. **The quiet echo misses the remote
-budget** (network round trip + ≤ 5 ms of Agora, here about 7 ms): every key took about 36 ms, a constant about 34 ms over the round trips,
-where the same machine takes about 4 ms at the median. Ruled out so far: Nagle's algorithm on Agora's own sockets (the hub sets
-`TCP_NODELAY` on every accepted connection, `server/accept.rs`, and the node on its uplink, `uplink_client.rs`), output batching on the
-node (`coalesce.rs` is not used on this path), and the hub's own response time (an HTTPS request to it answers its first byte about
-1.5 ms after the TLS handshake), and the network (Tailscale reports the direct LAN path both ways, 1.0 ms).
+Throughput through the remote hub matches the same machine: a 1 ms network is not what limits it. **The echo meets the remote budget**
+(network round trip + ≤ 5 ms of Agora): timed on the wire, a key's echo is back in the browser about 3.7 ms after the key leaves it.
 
-**Which leg holds it (mirror run, the same day).** The window on the hub's machine (headless Chromium on blackview, the hub on blackview)
-and only the node on gmktec, so that only node ↔ hub crosses the network: key → echo drawn p50 36.4 ms, p95 36.6 ms, max 36.6 ms, and
-p50 36.3, p95 36.6, max 36.7 ms (2 runs of 60 keys, 30 ms apart). The whole delay stays with the node ↔ hub leg; window ↔ hub adds
-nothing measurable. **Attribution limit:** what on that leg holds about 34 ms (the hub's forwarding of the key to the node, the node's
-turnaround from socket to pseudo-terminal and back, or the hub's forwarding of the echo) is not measured yet; it needs a timestamp at
-each of those points on one key. See [follow-ups](../backlog/follow-ups.md) ("Remote echo"). The same
-constant appears with no network at all on Windows (above: hub, node and window on WHITE, quiet echo p50 36 ms, p95 36.6 ms), so the
-browser's drawing path is as much a suspect as either network leg.
+**Where the time goes (traces, the same day, mirror run: the window on the hub's machine, only the node on gmktec).** The node (strace
+of `gmk-mirror`): the key is read from its uplink, written to the pseudo-terminal 0.36 ms later, and the echo frame is back on the
+uplink 0.73 ms after the key arrived. The hub (strace on blackview): the key from the window is on its way to the node 0.8 ms after it
+arrived, the echo from the node goes to the window 0.5 ms after it arrived, about 3 ms for the whole round with the wire. The browser
+(its WebSocket wrapped and timed against the keydown, agent-113): the key frame leaves at 0.3 ms, the echo arrives at about 3.7 ms, and
+the row changes at about 20 ms: xterm draws it at the next animation frame. **The ~36 ms above is the measurement, not Agora:**
+perf-panes' echo step stops its clock in a `requestAnimationFrame` after the row changed (one more frame), and it types each key 30 ms
+after the last echo was drawn, so every key leaves at the same point of the frame clock, about 2 ms before the next frame. An echo back
+within ~2 ms (one machine, ~1 ms) is drawn in that frame and timed at about 4 ms; one back a little later (the LAN, ~3.7 ms) misses it,
+is drawn a frame later and timed with the extra frame, about 36 ms. The real difference between the two is the 2–3 ms of network. The
+same phase lock is the likely reason the Windows rows above read a constant 36 ms on one machine. A measurement that keys at random
+points of the frame, or reads the arrival time as above, gives the transport's own figure.
+
 ### Commands through the hub while another machine floods output (architecture review R5)
 
 `crates/agora-hub/tests/flood_latency.rs` (release, `--ignored`; a real hub on loopback, Linux, 4 runtime threads): a window sends an
