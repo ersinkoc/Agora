@@ -8,6 +8,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **The node's event buffer after a crash or a full disk** (t-582, 2026-12-01, `event_buffer.rs`; G013's partial append is fixed): C2: after a
+  power loss that loses the log's unsynced tail but not the synced ack, `open` clamps the ack to the log's last number and numbering
+  restarts below what the hub acked, so the new events (a restart's `NodeOnline`) are Duplicate on the hub and dropped silently
+  (start at `ack + 1`, as `advance_to` does). C3: `append` returns an error for an event it wrote when the eviction after it fails. C4:
+  `ack` renames without syncing the folder, against its doc (the worst effect is duplicates).
+- **The terminal client's chat foot in a short pane** (t-582, `agora-tui` render.rs `render_chat_foot`): `room.max(1)` and a wrapped
+  hint can give more lines than `rows`, so the line being typed and its cursor are cut off.
 - **Release metadata is not signed** (t-581 F2, 2026-12-01): a release signature binds the bytes only. The version check `agora update` and
   `hub ssh install` now make (T93) stops a rollback under a newer tag; a signed manifest naming version, target and SHA-256 would also
   stop a freeze and bind the target. For the maintainer with ADR-0019 Amendment A (t-404).
@@ -134,6 +141,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   - a `doctor` check that names a running holder older than v3.
 
 ## Windows (**win**)
+
+- **ConPTY and Windows process review** (t-582, 2026-12-01, a static read; white/agent-73, see docs/reviews/2026-12-01-review-debt.md):
+  W1 (high, checked in the code): `conpty.rs` `Inner::resize` calls `ResizePseudoConsole` without checking `console_closed`, after
+  `close_console` (exit watcher, hangup/terminate) freed the handle: a use-after-free (fix: the handle behind a lock, `None` once closed).
+  W2 (medium): the process starts without `CREATE_SUSPENDED` and joins its job only after it runs, so a quick grandchild is outside the
+  job; a failed `make_job` is silent. W3 (medium): a bare program name is found on the child's PATH but `CreateProcessW` searches the
+  caller's (a holder keeps a stale PATH). W4 (low): `kill` skips `TerminateJobObject` once the root exited. W5 (low, winproc.rs):
+  inheritable log/NUL handles without std's spawn lock. W6 (low, speculative, windows.rs): a pipe re-created without
+  `FILE_FLAG_FIRST_PIPE_INSTANCE` after a failed connect.
 
 - **Adapter package names Windows treats specially** (t-581, 2026-12-01): after F1 a package path with a colon is refused, but reserved
   device names (`CON`, `NUL`, `AUX`, `COM1`...) and names ending in a dot or a space are still accepted and misbehave when written on

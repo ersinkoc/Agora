@@ -36,6 +36,15 @@ gmktec (t-582).
 - **F3** (network, auth): `hub ssh install` put the one-time enrollment code on a command line, readable by every user of either
   machine, who could enroll a machine of theirs first. Fixed in 832db3cb (the code travels on stdin, `node enroll --code -`).
 
+- **G012** (files, mesh): a held folder no longer blocked a write to `src/a?.rs`: G007 had put the glob refusal into the lease
+  table's shared normalisation. Fixed in d94c4f1e (only taking a lease refuses a glob).
+- **G013** (node, durable events): an event append that failed part way (a full disk) left its partial record, so every later event
+  was replayed from the wrong offset and lost. Fix under review on review/gmktec-event-buffer.
+- **kill_process_tree** (process trees): a child collected by a plain `try_wait` still had its old group number signalled. Fix under
+  review on review/gmktec-kill-tree (a static trace: the pid-reuse race needs root to reproduce).
+- **W1-W6** (Windows, static, for white/agent-73): see the area 7 and 8 rows and `docs/backlog/follow-ups.md`; W1 (a resize after the
+  pseudo-console was closed) is a use-after-free and was checked in the code.
+
 Follow-ups (in `docs/backlog/follow-ups.md`): the signed release manifest, case-insensitive lease paths, Windows reserved names in
 adapter packages.
 
@@ -135,35 +144,35 @@ from (most lines first).
 
 | File | Lines | From | Result |
 |---|---|---|---|
-| `crates/agora-node/src/git.rs` | 647 | #1217, #18, #316, #310 ... | to do (gmktec, t-582) |
-| `crates/agora-platform/src/winproc.rs` | 234 | #463, #192, #461, #590 | to do (gmktec, t-582) |
-| `crates/agora-platform/src/windows.rs` | 185 | #190, #331, #318, #1078 ... | to do (gmktec, t-582) |
-| `crates/agora/src/hold.rs` | 181 | #1079, #1254, #1191, #982 | to do (gmktec, t-582) |
-| `crates/agora-platform/src/macservice.rs` | 168 | #562 | to do (gmktec, t-582) |
-| `crates/agora-node/src/files.rs` | 131 | #807, #1001 | to do (gmktec, t-582) |
-| `crates/agora-platform/src/winservice.rs` | 42 | #579 | to do (gmktec, t-582) |
-| `crates/agora-node/src/session_files.rs` | 34 | #807 | to do (gmktec, t-582) |
-| `crates/agora-platform/src/unixhold.rs` | 17 | #1085 | to do (gmktec, t-582) |
-| `crates/agora-node/src/holder.rs` | 11 | #961 | to do (gmktec, t-582) |
-| `crates/agora-platform/src/unix.rs` | 4 | #1001, #952 | to do (gmktec, t-582) |
+| `crates/agora-node/src/git.rs` | 647 | #1217, #18, #316, #310 ... | read: worktree removal (`keeps_work` and ADR-0064's ignored rule before `--force`), `put_back`, the pinning (`pin`, `links_hold`, `with_links`, `read_link_file`); no findings |
+| `crates/agora-platform/src/winproc.rs` | 234 | #463, #192, #461, #590 | read statically (a review agent; no Windows here): W5 (low): the log and NUL handles made inheritable without std's spawn lock; pid-reuse handling sound. For white/agent-73 (follow-ups) |
+| `crates/agora-platform/src/windows.rs` | 185 | #190, #331, #318, #1078 ... | read statically: W3 (medium, with conpty.rs): a bare program name found on the child's PATH but started by `CreateProcessW` searching the caller's; W6 (low, speculative): a pipe re-created without `FILE_FLAG_FIRST_PIPE_INSTANCE` after a failed connect. For white/agent-73 |
+| `crates/agora/src/hold.rs` | 181 | #1079, #1254, #1191, #982 | read: `admit_by_lock`, `end_agents` (a held agent's `signal` checks its exit first), run and cleanup; no findings |
+| `crates/agora-platform/src/macservice.rs` | 168 | #562 | read statically, no findings |
+| `crates/agora-node/src/files.rs` | 131 | #807, #1001 | read: `write_with` (confined opens, real path checked again, temp file and rename); G012 found here: a regression of G007 in the lease check, fixed in d94c4f1e |
+| `crates/agora-platform/src/winservice.rs` | 42 | #579 | read statically, no findings |
+| `crates/agora-node/src/session_files.rs` | 34 | #807 | read, no findings (reads only, under the manifest's `{home}` globs) |
+| `crates/agora-platform/src/unixhold.rs` | 17 | #1085 | read (`hung_up`), no findings |
+| `crates/agora-node/src/holder.rs` | 11 | #961 | read (`ended_after`), no findings |
+| `crates/agora-platform/src/unix.rs` | 4 | #1001, #952 | read, no findings. Beside it (lib.rs, tailscale.rs): `kill_process_tree` signalled a collected child's old group number; fix on review/gmktec-kill-tree (e30bc813; the pid-reuse race itself cannot be reproduced without root: a static trace) |
 
 ### 8. Hot paths
 
 | File | Lines | From | Result |
 |---|---|---|---|
-| `crates/agora-tui/src/render.rs` | 564 | #411, #175, #409, #178 ... | to do (gmktec, t-582) |
-| `crates/agora-platform/src/conpty.rs` | 394 | #191, #229, #832, #306 ... | to do (gmktec, t-582) |
-| `crates/agora-node/src/event_buffer.rs` | 319 | #28, #420, #152, #376 ... | to do (gmktec, t-582) |
-| `crates/agora-hub/src/projection.rs` | 274 | #1095, #781, #1100, #1239 ... | to do (gmktec, t-582) |
-| `crates/agora-vt/src/conformance.rs` | 247 | #17, #340, #525, #362 ... | to do (gmktec, t-582) |
-| `crates/agora-vt/src/alacritty.rs` | 193 | #17, #1253, #340, #362 ... | to do (gmktec, t-582) |
-| `crates/agora-vt/src/lib.rs` | 155 | #17, #346, #340, #525 ... | to do (gmktec, t-582) |
-| `crates/agora-node/src/terminal.rs` | 103 | #1253, #761, #1176, #1171 | to do (gmktec, t-582) |
-| `crates/agora-tui/src/pane.rs` | 62 | #1222, #433 | to do (gmktec, t-582) |
-| `crates/agora-node/src/coalesce.rs` | 45 | #29 | to do (gmktec, t-582) |
-| `crates/agora-adapters/src/pacer.rs` | 36 | #25 | to do (gmktec, t-582) |
-| `crates/agora-tui/src/termio.rs` | 34 | #1188 | to do (gmktec, t-582) |
-| `crates/agora-adapters/src/rules.rs` | 27 | #1161 | to do (gmktec, t-582) |
+| `crates/agora-tui/src/render.rs` | 564 | #411, #175, #409, #178 ... | read (a review agent, checked here): C5 (low): `render_chat_foot` can give more lines than `rows` in a short pane, cutting the typed line (follow-ups) |
+| `crates/agora-platform/src/conpty.rs` | 394 | #191, #229, #832, #306 ... | read statically: W1 (high, verified in the code): `resize` after `ClosePseudoConsole` is a use-after-free; W2 (medium): the job is assigned after the process runs (not suspended); W4 (low): kill skipped once the root exited. For white/agent-73 (follow-ups) |
+| `crates/agora-node/src/event_buffer.rs` | 319 | #28, #420, #152, #376 ... | G013: an append that failed part way lost every later event; fix on review/gmktec-event-buffer (f7b61eb5). C2 (numbering below the hub's ack after a power loss), C3, C4: follow-ups |
+| `crates/agora-hub/src/projection.rs` | 274 | #1095, #781, #1100, #1239 ... | read (a review agent), no findings |
+| `crates/agora-vt/src/conformance.rs` | 247 | #17, #340, #525, #362 ... | read in t-464's two rounds (ledgers), no findings |
+| `crates/agora-vt/src/alacritty.rs` | 193 | #17, #1253, #340, #362 ... | read in t-464 (G003 fixed in d45cd287) |
+| `crates/agora-vt/src/lib.rs` | 155 | #17, #346, #340, #525 ... | read in t-464 (G003's `settle`) |
+| `crates/agora-node/src/terminal.rs` | 103 | #1253, #761, #1176, #1171 | read in t-464 (G003), no further findings |
+| `crates/agora-tui/src/pane.rs` | 62 | #1222, #433 | read (a review agent), no findings |
+| `crates/agora-node/src/coalesce.rs` | 45 | #29 | read, no findings |
+| `crates/agora-adapters/src/pacer.rs` | 36 | #25 | read, no findings |
+| `crates/agora-tui/src/termio.rs` | 34 | #1188 | read (a review agent), no findings |
+| `crates/agora-adapters/src/rules.rs` | 27 | #1161 | read in t-570 (G005 fixed in 11e74112) |
 
 ## The pull requests without a recorded review
 
