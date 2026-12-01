@@ -40,6 +40,8 @@ pub const CAPABILITIES: &[&str] = &[
     "directory.list",
     // ADR-0064 decision 3: the window lists and cleans the worktrees the node made (`WorkspacesList`, `WorkspacesClean`).
     "workspaces.v1",
+    // ADR-0145 point 1: a prompt in a terminal agent's startup window waits for its ready screen (`agent.blocked` `reason`).
+    "prompt.startup",
     // ADR-0058
     "agent.set_mode",
     "agent.set_model",

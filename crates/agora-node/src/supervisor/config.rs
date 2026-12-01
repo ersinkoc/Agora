@@ -706,6 +706,43 @@ impl Supervisor {
         })
     }
 
+    /// ADR-0145: how an `AgentPrompt` for `id` is delivered now. `Gated` only for a terminal agent of a kind with `[[ready]]`,
+    /// `[[typed]]` and `input_box` rules, in its startup window (since its process started, until a prompt was entered by the rule or
+    /// [`crate::spawn::PROMPT_WAIT`] passed); the caller then delivers it with the rule and calls [`Self::startup_done`]. A kind
+    /// without those rules, or an agent past its window, is `Open`, as before.
+    pub fn startup_gate(&mut self, id: &AgentId) -> StartupGate {
+        let Some(e) = self.agents.get_mut(id) else {
+            return StartupGate::Open;
+        };
+        let Some(since) = e.startup else {
+            return StartupGate::Open;
+        };
+        let ruled = self.kinds.get(&e.agent.kind).is_some_and(|k| {
+            !k.manifest.ready.is_empty()
+                && !k.manifest.typed.is_empty()
+                && k.manifest.input_box.is_some()
+        });
+        if e.terminal.is_none() || !ruled || since.elapsed() >= crate::spawn::PROMPT_WAIT {
+            e.startup = None;
+            return StartupGate::Open;
+        }
+        if e.startup_prompt {
+            return StartupGate::Busy;
+        }
+        e.startup_prompt = true;
+        StartupGate::Gated
+    }
+
+    /// ADR-0145: a prompt [`Self::startup_gate`] let through is over; `entered` closes the agent's startup window.
+    pub fn startup_done(&mut self, id: &AgentId, entered: bool) {
+        if let Some(e) = self.agents.get_mut(id) {
+            e.startup_prompt = false;
+            if entered {
+                e.startup = None;
+            }
+        }
+    }
+
     /// ADR-0057: whether a scoped grant ("up to N more without asking") may cover `kind`: only a kind with an agent integration (a
     /// mesh section, an adapter or a structured mode) whose program (`process.launch`, else `structured.acp.argv`, else
     /// `adapter.command`) is not a shell, a wrapper or an interpreter, however many screen rules it has: a grant there would mean "run

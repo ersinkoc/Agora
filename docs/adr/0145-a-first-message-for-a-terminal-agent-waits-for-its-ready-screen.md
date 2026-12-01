@@ -3,6 +3,12 @@ Status: Accepted
 Date: 2026-12-01
 Accepted: 2026-12-01 (the maintainer's "evet hepsine evet" of 2026-12-01, to agent-113's recommendation list): points 1 and 2, no schema.
 
+Built: point 1, the node (t-602; `Supervisor::startup_gate`, `spawn::deliver_at_startup`, `crates/agora-node/tests/startup_prompt.rs`). The
+startup window opens at each start of the agent's process (a start, a restart, a resume; not a take-up of one the holder kept) and
+closes when a prompt is entered by the rule or after 120 s. A node that does this offers the capability `prompt.startup`; a client
+gates on that capability, not on `NodeOnline.binary` (agent-113's call under the maintainer's standing yes of 2026-12-01). Point 2,
+the clients, is not built yet.
+
 ## Context
 
 ADR-0096 sends Helper's first message only to agents with a conversation (ACP or adapter): the window and the terminal client wait until

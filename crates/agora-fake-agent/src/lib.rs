@@ -52,6 +52,10 @@ pub struct Frame {
     /// agent's own credentials file (`$AGORA_FAKE_AGENT_HOME/credentials`, only when that variable is set). Never anywhere else.
     #[serde(default)]
     pub signin: Option<String>,
+    /// ADR-0145: after drawing, read one line from standard input, as a program's input box does (the terminal echoes it after the
+    /// frame while it is typed), then show `SUBMITTED: <line>` on a line of its own once Enter came, and go on.
+    #[serde(default)]
+    pub input: bool,
 }
 
 fn default_clear() -> bool {
@@ -110,6 +114,12 @@ pub fn play<W: Write>(
         out.flush()?;
         if frame.report.is_some() || frame.hook.is_some() || frame.statusline.is_some() {
             report(frame);
+        }
+        if frame.input {
+            let mut line = String::new();
+            io::stdin().read_line(&mut line)?;
+            write!(out, "\r\nSUBMITTED: {}\r\n", line.trim_end())?;
+            out.flush()?;
         }
         if frame.delay_ms > 0 {
             sleep(Duration::from_millis(frame.delay_ms));

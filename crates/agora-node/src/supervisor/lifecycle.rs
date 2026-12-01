@@ -559,6 +559,7 @@ impl Supervisor {
             Ok(t) => {
                 entry.run_id = process_run_id(t.pid(), t.is_held());
                 entry.terminal = Some(t);
+                entry.startup = Some(now);
                 entry.native_since = (native && !from_nothing).then_some(now);
                 entry.pacer = Pacer::default();
                 // ADR-0117: a new process has a new terminal: its input count starts again, and nothing of the old screen waits.
@@ -850,6 +851,9 @@ impl Supervisor {
                 private_config: r.private_config,
                 carry_on: r.carry_on,
                 carried_on: false,
+                // Restored without a process: a take-up from the holder (`adopt_held`) is long past its start; a resume opens it.
+                startup: None,
+                startup_prompt: false,
                 native_since: None,
                 fresh_next: false,
                 // ADR-0060: no launch option comes back with a resume.
@@ -1109,6 +1113,7 @@ impl Supervisor {
         self.kept_shared.remove(id);
         entry.run_id = process_run_id(terminal.pid(), terminal.is_held());
         entry.terminal = Some(terminal);
+        entry.startup = Some(now);
         entry.pacer = Pacer::default();
         // ADR-0117: a new process has a new terminal: its input count starts again, and nothing of the old screen waits.
         entry.inputs_seen = 0;

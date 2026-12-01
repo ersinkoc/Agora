@@ -190,6 +190,100 @@ fn prompt_step(seen: Seen, typed: Option<Duration>, waited: Duration, agreed: &m
     }
 }
 
+/// ADR-0145: how far apart the startup rule's looks are (the supervision tick, as for a helper's first prompt).
+const LOOK_EVERY: Duration = Duration::from_millis(100);
+
+/// ADR-0145: why a prompt in an agent's startup window was not entered (the `reason` of its `agent.blocked`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartupRefusal {
+    /// Its screen was not ready: nothing was typed; it may be sent again.
+    NotReady,
+    /// It was typed but not confirmed in the box (a dialog came up, someone else typed): no Enter; the text stays for the person.
+    Typed,
+    /// The agent ended meanwhile.
+    Gone,
+}
+
+impl StartupRefusal {
+    /// The error the asker gets.
+    pub fn error(self, agent: &AgentId) -> Error {
+        match self {
+            Self::Gone => Error::new(ErrorCode::AgentNotFound).with("agent_id", agent.as_str()),
+            Self::NotReady | Self::Typed => Error::new(ErrorCode::AgentBlocked)
+                .with("agent_id", agent.as_str())
+                .with(
+                    "reason",
+                    if self == Self::NotReady {
+                        "not_ready"
+                    } else {
+                        "typed"
+                    },
+                ),
+        }
+    }
+}
+
+/// ADR-0145: a prompt for a terminal agent in its startup window ([`Supervisor::startup_gate`] gave `Gated`), delivered by the rule a
+/// helper's first prompt follows ([`prompt_step`]), now: typed only when [`LOOKS`] fresh looks show its empty input box and an idle
+/// state, entered only when [`LOOKS`] more show exactly the text in the box and nothing else. `Ok(())` once Enter was sent. A look that
+/// is not ready ends it at once (nothing typed, `NotReady`); typed text that does not show within the rule's settle time gets no Enter
+/// (`Typed`). Takes about half a second; the supervisor's lock is held only for each look and write. `typing` is called just before
+/// the text is typed (never for a prompt refused before that). Calls [`Supervisor::startup_done`] whatever the outcome.
+pub fn deliver_at_startup(
+    supervisor: &Mutex<Supervisor>,
+    agent: &AgentId,
+    text: &str,
+    typing: impl FnOnce(),
+) -> Result<(), StartupRefusal> {
+    let sup = || {
+        supervisor
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    let look = |text: &str| match sup().screen_check(agent, text) {
+        Some(c) => Seen::Screen(c),
+        None => Seen::Gone,
+    };
+    let input = || sup().terminal(agent).and_then(|t| t.input_handle().ok());
+    let outcome = (|| {
+        let mut agreed = Agreed::default();
+        // Ready: waited is zero, so a look that is not ready never waits for a better one (the asker may send it again).
+        loop {
+            match prompt_step(look(text), None, Duration::ZERO, &mut agreed) {
+                Step::Type => break,
+                Step::Wait if agreed.ready > 0 => std::thread::sleep(LOOK_EVERY),
+                Step::Drop => return Err(StartupRefusal::Gone),
+                Step::Wait | Step::GiveUp | Step::Enter => return Err(StartupRefusal::NotReady),
+            }
+        }
+        // As a helper's first prompt is typed: a line break would be Enter mid-prompt.
+        let control = input().ok_or(StartupRefusal::Gone)?;
+        typing();
+        control
+            .write_input(text.replace(['\n', '\t'], " ").as_bytes())
+            .map_err(|_| StartupRefusal::Gone)?;
+        let typed = Instant::now();
+        loop {
+            std::thread::sleep(LOOK_EVERY);
+            match prompt_step(
+                look(text),
+                Some(typed.elapsed()),
+                Duration::ZERO,
+                &mut agreed,
+            ) {
+                Step::Wait => {}
+                Step::Enter => break,
+                Step::Drop => return Err(StartupRefusal::Gone),
+                Step::GiveUp | Step::Type => return Err(StartupRefusal::Typed),
+            }
+        }
+        let control = input().ok_or(StartupRefusal::Gone)?;
+        control.write_input(b"\r").map_err(|_| StartupRefusal::Gone)
+    })();
+    sup().startup_done(agent, outcome.is_ok());
+    outcome
+}
+
 #[derive(Default)]
 struct State {
     requests: HashMap<String, Request>,

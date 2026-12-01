@@ -618,15 +618,32 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
         }
         Cmd::AgentPrompt(a) => {
             let id = AgentId::new(a.agent_id.clone());
-            // A person's prompt ends the agent's `inbox_wait`, so its turn ends and the prompt is read (a mesh-typed prompt never
-            // comes this way: `task_dispatch` types it).
-            person_input(ctx, &id);
-            let sup = ctx.sup();
+            let mut sup = ctx.sup();
             if sup.terminal(&id).is_none() {
+                // A person's prompt ends the agent's `inbox_wait`, so its turn ends and the prompt is read (a mesh-typed prompt never
+                // comes this way: `task_dispatch` types it).
+                person_input(ctx, &id);
                 // An adapter agent takes prompts through its adapter; the request is part of its conversation.
                 let (queued, queue_len) = submit_to_adapter(ctx, sup, &id, &a.text, |_| {})?;
                 return Ok(prompt_result(queued, queue_len));
             }
+            // ADR-0145: in a terminal agent's startup window the prompt waits for its ready screen: typed and entered by the startup
+            // rule now, or refused (`agent.blocked`, `reason`) with nothing entered. `person_input` only for a prompt that is typed.
+            match sup.startup_gate(&id) {
+                crate::supervisor::StartupGate::Open => {}
+                crate::supervisor::StartupGate::Busy => {
+                    return Err(crate::spawn::StartupRefusal::NotReady.error(&id));
+                }
+                crate::supervisor::StartupGate::Gated => {
+                    drop(sup);
+                    return crate::spawn::deliver_at_startup(&ctx.supervisor, &id, &a.text, || {
+                        person_input(ctx, &id)
+                    })
+                    .map(|()| ok_empty())
+                    .map_err(|r| r.error(&id));
+                }
+            }
+            person_input(ctx, &id);
             let control = sup
                 .terminal(&id)
                 .and_then(|h| h.input_handle().ok())

@@ -68,7 +68,11 @@ agent-account_unavailable = { $kind } was not started with the account chosen fo
         [unreadable] : the list of accounts on this machine cannot be read.
        *[other] .
     } Nothing else was used instead.
-agent-blocked = Agent { $agent_id } is waiting for input, so the message was not sent.
+agent-blocked = { $reason ->
+        [not_ready] Agent { $agent_id } is still starting and its input box is not showing yet, so the message was not sent. Try again in a moment.
+        [typed] The message was typed into agent { $agent_id } but not sent, because something else came up on its screen. It is still in the agent's input box: finish it there.
+       *[other] Agent { $agent_id } is waiting for input, so the message was not sent.
+    }
 agent-mode_unsupported = { $kind } does not support { $mode } mode.
 agent-option_forbidden = { $kind } was not started with option { $option }: { $policy ->
         [confined_only] this machine lets an agent act without asking only while it is confined to its folder, and it would not be confined here.

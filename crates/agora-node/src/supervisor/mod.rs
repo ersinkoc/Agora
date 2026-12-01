@@ -1477,6 +1477,22 @@ struct Entry {
     /// A selected folder (ADR-0052): its path as its start held it. A restart or resume holds it again and starts in it, or not at all
     /// when the path no longer leads to a folder there (F1020, F1021). `None` for a worktree the node made.
     folder: Option<PathBuf>,
+    /// ADR-0145: when its current process started (a start, a restart or a resume; never a take-up from the holder), until a prompt
+    /// was entered by the startup rule or [`crate::spawn::PROMPT_WAIT`] passed: meanwhile an `AgentPrompt` waits for its ready screen.
+    startup: Option<Instant>,
+    /// ADR-0145: a prompt is being delivered by the startup rule now; another one meanwhile is refused (`not_ready`).
+    startup_prompt: bool,
+}
+
+/// ADR-0145: how an `AgentPrompt` for an agent is delivered now ([`Supervisor::startup_gate`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartupGate {
+    /// As always: typed at once (or, for a chat agent, its adapter's).
+    Open,
+    /// In its startup window, with another prompt being delivered by the rule right now.
+    Busy,
+    /// In its startup window: delivered by the startup rule; [`Supervisor::startup_done`] must follow.
+    Gated,
 }
 
 pub struct Supervisor {
