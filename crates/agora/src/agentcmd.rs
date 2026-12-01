@@ -3,15 +3,14 @@
 //! the question and the words. The owner approves by typing the agent's name on this terminal: there is no `--yes`, and a
 //! stdin that is not a terminal refuses (`agent.install.not_approved`). No hub, no window, no protocol message.
 
-use std::io::{BufRead, IsTerminal, Read, Write};
+use std::io::{BufRead, IsTerminal, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
 use agora_adapters::agent_install::{
     self as inst, strict_tools, Approval, Change, Code, InstallError, Tools,
 };
-use agora_adapters::agent_packages::{verify_list, AgentList, ListError, MAX_LIST_BYTES};
-use agora_adapters::registry::RegistryError;
+use agora_adapters::agent_packages::AgentList;
 use agora_i18n::key;
 
 use crate::{home, Opts, Say};
@@ -41,6 +40,7 @@ fn failed(say: &Say, e: &InstallError) -> ExitCode {
         Code::ToolMissing => key!("cli-agent-install-err-tool-missing"),
         Code::IoFailed => key!("cli-agent-install-err-io-failed"),
         Code::Conflict => key!("cli-agent-install-err-conflict"),
+        Code::ApprovalMismatch => key!("cli-agent-install-err-approval-mismatch"),
     };
     say.err(
         id,
@@ -52,51 +52,14 @@ fn failed(say: &Say, e: &InstallError) -> ExitCode {
     ExitCode::from(1)
 }
 
-/// The most of a root-key file that is read: 64 hex characters and a line ending, with room for surrounding whitespace.
-const MAX_ROOT_KEY_FILE_BYTES: usize = 4096;
-
 /// The root key: 64 hex characters given directly, or the file that holds them.
 fn root_key(o: &Opts, h: &Path) -> Option<String> {
-    let given = o
-        .root_key
-        .clone()
-        .unwrap_or_else(|| h.join("agent-list-root-key"));
+    let given = o.root_key.clone().unwrap_or_else(|| inst::root_key_path(h));
     let text = given.to_string_lossy().trim().to_string();
     if text.len() == 64 && text.chars().all(|c| c.is_ascii_hexdigit()) {
         return Some(text);
     }
-    // A key file is 64 characters and a line ending: never read more than a small bound of it (F31). One byte past the bound is
-    // read so a longer file is refused before trimming, never cut into a key (as `open_list` does for the list).
-    let mut bytes = Vec::new();
-    std::fs::File::open(&given)
-        .and_then(|f| {
-            f.take(MAX_ROOT_KEY_FILE_BYTES as u64 + 1)
-                .read_to_end(&mut bytes)
-        })
-        .ok()?;
-    if bytes.len() > MAX_ROOT_KEY_FILE_BYTES {
-        return None;
-    }
-    let t = String::from_utf8(bytes).ok()?;
-    Some(t.trim().to_string()).filter(|t| !t.is_empty())
-}
-
-fn list_error(e: &ListError) -> InstallError {
-    let detail = match e {
-        ListError::Signed(RegistryError::BadSignature) => "signature".to_string(),
-        ListError::Signed(RegistryError::Expired) => "expired".into(),
-        ListError::Signed(RegistryError::Rollback { .. }) => "rollback".into(),
-        ListError::Signed(_) => "malformed".into(),
-        ListError::TooLarge => "too_large".into(),
-        ListError::Entry { reason, .. } => reason.code().into(),
-        ListError::Duplicate { .. } => "duplicate".into(),
-        ListError::UnknownPublisher(_) => "unknown_publisher".into(),
-        ListError::Revoked(_) | ListError::NotOffered(_) => "unexpected".into(),
-    };
-    InstallError {
-        code: Code::IndexInvalid,
-        detail,
-    }
+    inst::read_root_key(&given)
 }
 
 fn read_line() -> Option<String> {
@@ -115,25 +78,40 @@ fn open_list(o: &Opts, h: &Path) -> Result<AgentList, InstallError> {
             detail: "no_list_or_key".into(),
         });
     };
-    let unreadable = || InstallError {
-        code: Code::IndexInvalid,
-        detail: "unreadable".into(),
+    let text = inst::read_list_text(file)?;
+    inst::open_list(h, &text, &root, now_ms())
+}
+
+/// `agora agent source add FILE` (ADR-0142): keeps a signed list as this machine's own, so the window can offer its agents here. Only on
+/// the machine: the hub never writes it. Checked with the machine's root key (`agent-list-root-key` in the Agora folder) first; a list
+/// that does not open changes nothing.
+pub fn source_add(say: &Say, o: &Opts) -> ExitCode {
+    let Some(file) = o.positional.first() else {
+        say.err(key!("cli-bad-arguments"), &[]);
+        return ExitCode::from(2);
     };
-    // Read at most one byte past the cap, so an oversize or endless file is refused as too large, not read into memory (F31).
-    let mut bytes = Vec::new();
-    std::fs::File::open(file)
-        .and_then(|f| f.take(MAX_LIST_BYTES as u64 + 1).read_to_end(&mut bytes))
-        .map_err(|_| unreadable())?;
-    if bytes.len() > MAX_LIST_BYTES {
-        return Err(list_error(&ListError::TooLarge));
+    let h = home();
+    match inst::add_source(&h, std::path::Path::new(file), now_ms()) {
+        Ok(list) => {
+            say.out(
+                key!("cli-agent-source-added"),
+                &[
+                    ("version", (list.version as i64).into()),
+                    ("count", (list.names().len() as i64).into()),
+                    ("path", inst::source_path(&h).display().to_string().into()),
+                ],
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) if e.detail == "no_root_key" => {
+            say.err(
+                key!("cli-agent-source-no-root-key"),
+                &[("path", inst::root_key_path(&h).display().to_string().into())],
+            );
+            ExitCode::from(1)
+        }
+        Err(e) => failed(say, &e),
     }
-    let text = String::from_utf8(bytes).map_err(|_| unreadable())?;
-    // A state file that is there but cannot be read refuses every list (#923): never read as "no list seen yet".
-    let seen = inst::last_seen_version(h)?;
-    let list = verify_list(&text, &root, now_ms(), seen).map_err(|e| list_error(&e))?;
-    // A list this machine accepted is the newest it has seen: an older one is refused from now on.
-    inst::remember_list_version(h, list.version)?;
-    Ok(list)
 }
 
 pub fn install(say: &Say, o: &Opts) -> ExitCode {
@@ -303,7 +281,7 @@ mod tests {
         );
         // Exactly the cap: the key and whitespace to the last byte.
         let mut at_cap = format!("{KEY}\n").into_bytes();
-        at_cap.resize(MAX_ROOT_KEY_FILE_BYTES, b' ');
+        at_cap.resize(inst::MAX_ROOT_KEY_FILE_BYTES, b' ');
         assert_eq!(key_from_file(&at_cap), Some(KEY.into()));
         // One byte past the cap is refused, even though the part inside the cap trims to a valid-looking key.
         let mut over = at_cap.clone();

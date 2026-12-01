@@ -49,6 +49,10 @@ pub struct Policy {
     /// them are not (`agents.registry.deny = registry-a, registry-b`). A value other than `on` or `off` switches them off: a typo never
     /// widens. An unreadable policy file switches them off too.
     pub registry: crate::manifests::RegistryPolicy,
+    /// ADR-0142 item 9: whether a person may install an agent program on this machine from the window (`agents.install = on | off`,
+    /// default on; it is offered only once the owner added a signed list with `agora agent source add`). A value other than `on` or
+    /// `off` switches it off, and so does an unreadable policy file.
+    pub install_off: bool,
     /// ADR-0118: whether a terminal agent with hooks may report its own state (`agents.self_report = on | off`, default on). A value
     /// other than `on` or `off` switches it off, and so does an unreadable policy file.
     pub self_report: bool,
@@ -125,6 +129,7 @@ impl Default for Policy {
             credentials_malformed: Vec::new(),
             problems: Vec::new(),
             registry: crate::manifests::RegistryPolicy::default(),
+            install_off: false,
             self_report: true,
             history: crate::transcript::Limits::default(),
             workspaces: crate::workspaces::Settings::default(),
@@ -206,6 +211,7 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
             p.resume.no_carry_on = true;
             // ...and may switch the registry's kinds off (#1133), and the agents' own state reports (ADR-0118).
             p.registry.off = true;
+            p.install_off = true;
             p.self_report = false;
             // ...and may deny preview ports (ADR-0088 decision 3).
             p.preview_ports.deny_all = true;
@@ -413,6 +419,14 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
                         }
                     }
                 }
+                "agents.install" => match unquote(v) {
+                    "on" => p.install_off = false,
+                    "off" => p.install_off = true,
+                    _ => {
+                        p.install_off = true;
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                },
                 "agents.registry" => match unquote(v) {
                     "on" => p.registry.off = false,
                     "off" => p.registry.off = true,

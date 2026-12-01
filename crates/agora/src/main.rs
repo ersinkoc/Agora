@@ -630,6 +630,7 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         ["agent", "kinds"] => Box::new(agent_kinds),
         ["agent", "explain"] => Box::new(explaincmd::explain),
         ["agent", "install"] => Box::new(agentcmd::install),
+        ["agent", "source", "add"] => Box::new(agentcmd::source_add),
         ["terminal", "attach"] => Box::new(terminal_attach),
         ["panel"] => Box::new(|say, _| panelcmd::panel(say)),
         ["doctor"] => Box::new(doctor),

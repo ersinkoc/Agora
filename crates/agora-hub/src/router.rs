@@ -931,6 +931,12 @@ impl Router {
             }
             // ADR-0108: only the hub passes a forget on, and only to a node that removes what it keeps of the agent.
             Some(command_request::Command::AgentForget(_)) => Some("agent.forget.local"),
+            // ADR-0142 item 1: installing an agent goes only to a node that offers it (it holds a signed list and its policy allows it).
+            Some(
+                command_request::Command::AgentPackageList(_)
+                | command_request::Command::AgentInstallPlan(_)
+                | command_request::Command::AgentInstall(_),
+            ) => Some("agents.install"),
             // ADR-0064 decision 3: the window's clean-up goes only to a node that answers it.
             Some(
                 command_request::Command::WorkspacesList(_)
@@ -1336,6 +1342,32 @@ mod tests {
             assert_eq!(refused.code, ErrorCode::ProtocolCapabilityMissing);
             assert!(
                 format!("{refused:?}").contains("workspaces.v1"),
+                "{refused:?}"
+            );
+            assert!(old_rx.try_recv().is_err());
+            let mut request = req("new");
+            request.command = Some(c);
+            assert!(r.send("new", request).is_ok());
+            assert!(matches!(new_rx.try_recv(), Ok(ToNode::Command { .. })));
+        }
+    }
+
+    #[test]
+    fn installing_an_agent_goes_only_to_a_node_that_offers_it() {
+        let r = Router::new();
+        let (_old, mut old_rx) = r.register("old");
+        let (_new, mut new_rx) = r.register_with_capabilities("new", vec!["agents.install".into()]);
+        for c in [
+            command_request::Command::AgentPackageList(v1::AgentPackageList::default()),
+            command_request::Command::AgentInstallPlan(v1::AgentInstallPlan::default()),
+            command_request::Command::AgentInstall(v1::AgentInstall::default()),
+        ] {
+            let mut request = req("old");
+            request.command = Some(c.clone());
+            let refused = r.send("old", request).err().unwrap();
+            assert_eq!(refused.code, ErrorCode::ProtocolCapabilityMissing);
+            assert!(
+                format!("{refused:?}").contains("agents.install"),
                 "{refused:?}"
             );
             assert!(old_rx.try_recv().is_err());

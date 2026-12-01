@@ -1729,7 +1729,9 @@ remove ID`, docs/ux/plugins.md).
 ### Installing an agent from the window (ADR-0142)
 
 Three commands, client → hub → node, relayed by the hub only from an owner's session and only to a node with the capability
-`agents.install` (announced once a node can install from its signed list; added with the node's handlers): `AgentPackageList` (159)
+`agents.install` (a node offers it at each dial while its policy allows installs and the owner kept a signed list on the machine with
+`agora agent source add FILE`, `<AGORA_HOME>/agent-list.json`; the hub refuses the three commands from anyone but the unscoped owner
+outright and sends them only to a node that offers it, else `protocol.capability_missing`): `AgentPackageList` (159)
 answers `AgentPackageListResult` (CommandOk 67), what the node's signed list offers here and what is installed, read with no network and
 no signature; `AgentInstallPlan` (160) answers `AgentInstallPlanResult` (68), the node's own plan of the install (`AgentInstallAction`,
 every field the person signs) and its `action_hash`, SHA-256 over `agora_protocol::agent_install::action_bytes` (`agent-install-action-v1`);
@@ -1737,7 +1739,14 @@ every field the person signs) and its `action_hash`, SHA-256 over `agora_protoco
 F(expires_at_ms)`, vectors in `schema/fixtures/signing/agent-install-v1.json`), answers `AgentInstallStarted` (69) at once. The node
 verifies the device (a device limited to projects may not install), the expiry (at most 10 minutes) and a nonce never used, plans again
 under its install lock and refuses a plan whose hash differs (`agent.install.approval_mismatch`); its policy line `agents.install = off`
-refuses every install (`node.policy_denied`, `rule = install_off`). The outcome is the event `AgentInstallFinished` (111), recorded by
+refuses every install (`node.policy_denied`, `rule = install_off`). The signature, the device, the expiry and the nonce are checked where
+the hub's command enters (a node that cannot check signatures refuses it, `rule = install.authorization`; the routed command is tried once,
+never again on a lost answer); the local socket is the owner. Before answering, the node also plans once without the lock, so a plan that
+no longer matches is refused at once; a second install while one runs is `agent.install.in_progress`. This step offers only the list's own
+version: another `version` is `agent.install.not_offered` (`detail = version`), and a plan below the installed version is never approved by
+a signature (`agent.install.downgrade`; going back, ADR-0142 item 6, is a later step). Rung-3 results with no code of their own on the wire
+are carried by the nearest one with their word first in `detail`: a launcher name another agent owns as `not_offered`
+(`conflict_...`), a missing `curl` or `ssh-keygen` as `unsupported_platform` (`tool_missing_...`), a file system failure as `needs_admin`. The outcome is the event `AgentInstallFinished` (111), recorded by
 the node; agents already running keep the old program. Errors: the sixteen `agent.install.*` codes (error-codes.md), each with `name` and
 a stable `detail` word. No mesh tool installs, and an agent's message never fills a field of these commands.
 

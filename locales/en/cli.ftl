@@ -62,6 +62,7 @@ cli-usage =
       agora update [--check] [--version X] [--release-url URL] [--release-key FILE] [--unsigned]
       agora adapter install NAME [--registry URL] [--root-key FILE] [--yes] | update [NAME] | list | remove NAME
       agora agent install NAME --list FILE [--root-key HEX|FILE] [--go-back]
+      agora agent source add FILE
       agora plugin new ID [FOLDER] | check FOLDER|FILE | pack FOLDER [--out FILE] [--write-hashes] [--watch]
       agora doctor [--data DIR] [--manifests DIR] [--socket PATH]
       agora manual [TOPIC] [--json]
@@ -974,6 +975,9 @@ cli-agent-install-err-not-offered = The list does not offer that agent as a down
 cli-agent-install-err-tool-missing = A program this needs is not installed: { $detail } ({ $code }). Nothing was changed.
 cli-agent-install-err-io-failed = A file could not be written ({ $code }: { $detail }). Nothing was changed.
 cli-agent-install-err-conflict = That name is not available ({ $code }: { $detail }): another agent already owns that program name, or the agent is named bin. Nothing was changed.
+cli-agent-install-err-approval-mismatch = Not installed: what this machine would install now is not what was approved ({ $code }: { $detail }). Nothing was changed; look at it again and approve it again.
+cli-agent-source-added = Kept the signed agent list version { $version } ({ $count } agents) as this machine's own, in { $path }. The window can now offer them on this machine (policy `agents.install`); each install still needs a person's approval.
+cli-agent-source-no-root-key = No root key to check the list with: save the 64-character key as { $path }. Nothing was changed.
 
 ## agora agent explain: which screen rule decides a captured screen. Rule ids, regions and states are the manifest's own words.
 cli-explain-header = Agent kind { $kind } ({ $source ->

@@ -29,6 +29,22 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
             })),
         }),
         Cmd::TaskDispatch(d) => task_dispatch(ctx, d),
+        // ADR-0142: the list and a plan are read-only; an install arrives here only after its signature was verified where the hub's
+        // command entered (`grants::agent_install_action`), or from the local socket, which is the owner.
+        Cmd::AgentPackageList(_) | Cmd::AgentInstallPlan(_) | Cmd::AgentInstall(_) => {
+            let installs = ctx
+                .installs
+                .as_ref()
+                .ok_or_else(|| capability_missing(crate::agent_installs::CAPABILITY))?;
+            Ok(v1::CommandOk {
+                result: Some(match cmd {
+                    Cmd::AgentPackageList(_) => Ok_::AgentPackageList(installs.packages()?),
+                    Cmd::AgentInstallPlan(p) => Ok_::AgentInstallPlan(installs.plan_result(p)?),
+                    Cmd::AgentInstall(i) => Ok_::AgentInstallStarted(installs.start(i)?),
+                    _ => return Err(capability_missing(crate::agent_installs::CAPABILITY)),
+                }),
+            })
+        }
         Cmd::GithubActionPrepare(request) => {
             let prepared = ctx
                 .github_actions

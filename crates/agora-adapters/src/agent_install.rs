@@ -60,6 +60,8 @@ pub enum Code {
     IoFailed,
     /// The agent is named `bin`, or another agent already owns the launcher name.
     Conflict,
+    /// ADR-0142 item 4: the plan made again under the install lock is not the one the person signed.
+    ApprovalMismatch,
 }
 
 impl Code {
@@ -82,6 +84,7 @@ impl Code {
             Code::ToolMissing => "agent.install.tool_missing",
             Code::IoFailed => "agent.install.io_failed",
             Code::Conflict => "agent.install.conflict",
+            Code::ApprovalMismatch => "agent.install.approval_mismatch",
         }
     }
 }
@@ -351,6 +354,195 @@ impl Approval {
         }
         Ok(Self(()))
     }
+}
+
+/// ADR-0142 item 3: the exact action of `plan` on node `node_id` from the signed list of version `list_version`, as the window shows it
+/// and the person signs its hash (`agora_protocol::agent_install::action_bytes`). Every field comes from the node's own plan.
+pub fn action(
+    plan: &Plan,
+    node_id: &str,
+    list_version: u64,
+) -> agora_protocol::v1::AgentInstallAction {
+    use agora_protocol::v1::AgentInstallChange as C;
+    agora_protocol::v1::AgentInstallAction {
+        node_id: node_id.to_string(),
+        name: plan.name.clone(),
+        display: plan.display.clone(),
+        version: plan.version.clone(),
+        installed_version: plan.installed.clone().unwrap_or_default(),
+        change: match plan.change {
+            Change::Fresh => C::Fresh,
+            Change::Upgrade => C::Upgrade,
+            Change::Same => C::Same,
+            Change::Downgrade => C::GoBack,
+        }
+        .into(),
+        installer: "binary-download".into(),
+        platform: plan.platform.clone(),
+        url: plan.url.clone(),
+        sha256: plan.sha256.clone(),
+        archive_path: plan.archive.clone().unwrap_or_default(),
+        publisher: plan.publisher.clone(),
+        publisher_key: plan.publisher_key.clone(),
+        signature_key: plan
+            .signature
+            .as_ref()
+            .map(|(_, key)| key.clone())
+            .unwrap_or_default(),
+        target_dir: plan.target_dir.display().to_string(),
+        launcher: plan.exe.clone(),
+        list_version,
+        verify_args: plan.verify_args.clone(),
+    }
+}
+
+/// SHA-256 of [`action`]'s bytes: what the person's signature names (`action_hash`).
+pub fn action_hash(plan: &Plan, node_id: &str, list_version: u64) -> [u8; 32] {
+    Sha256::digest(agora_protocol::agent_install::action_bytes(&action(
+        plan,
+        node_id,
+        list_version,
+    )))
+    .into()
+}
+
+impl Approval {
+    /// ADR-0142 item 4: a person's device signed `approved_hash` for this node (the caller verified the signature, its device, its
+    /// expiry and its nonce). It approves `plan` only when the node's own plan hashes to exactly that; one byte of difference (the
+    /// list, the installed version, another install) is `approval_mismatch`. Going back is not offered through a signature yet
+    /// (ADR-0142 item 6 is a later step), so a plan lower than what is installed is refused as `downgrade` whatever was signed.
+    pub fn signed(
+        plan: &Plan,
+        node_id: &str,
+        list_version: u64,
+        approved_hash: &[u8],
+    ) -> Result<Self, InstallError> {
+        if plan.change == Change::Downgrade {
+            return err(Code::Downgrade, plan.installed.clone().unwrap_or_default());
+        }
+        if action_hash(plan, node_id, list_version).as_slice() != approved_hash {
+            return err(Code::ApprovalMismatch, "action_hash");
+        }
+        Ok(Self(()))
+    }
+}
+
+// ---- the node's own list (ADR-0142) -------------------------------------------------------------------------------------
+
+/// Where the owner's signed list lives for the node (`agora agent source add FILE` writes it; ADR-0142 Consequences): read by the node
+/// with no person typing, never written from the hub.
+pub fn source_path(home: &Path) -> PathBuf {
+    home.join("agent-list.json")
+}
+
+/// The file holding the root key the list must be signed by (`agora agent install --root-key` defaults to it too).
+pub fn root_key_path(home: &Path) -> PathBuf {
+    home.join("agent-list-root-key")
+}
+
+/// The most of a root-key file that is read: 64 hex characters and a line ending, with room for surrounding whitespace.
+pub const MAX_ROOT_KEY_FILE_BYTES: usize = 4096;
+
+/// The root key in `file` (64 hex characters and whitespace), read with a bound: one byte past it is read so a longer file is
+/// refused before trimming, never cut into a key (F31). `None`: missing, unreadable, too long or empty.
+pub fn read_root_key(file: &Path) -> Option<String> {
+    let mut bytes = Vec::new();
+    File::open(file)
+        .and_then(|f| {
+            f.take(MAX_ROOT_KEY_FILE_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+        })
+        .ok()?;
+    if bytes.len() > MAX_ROOT_KEY_FILE_BYTES {
+        return None;
+    }
+    let t = String::from_utf8(bytes).ok()?;
+    Some(t.trim().to_string()).filter(|t| !t.is_empty())
+}
+
+/// A list that does not open, as `agent.install.index_invalid` with a stable detail word.
+pub fn list_error(e: &ListError) -> InstallError {
+    use crate::registry::RegistryError;
+    let detail = match e {
+        ListError::Signed(RegistryError::BadSignature) => "signature".to_string(),
+        ListError::Signed(RegistryError::Expired) => "expired".into(),
+        ListError::Signed(RegistryError::Rollback { .. }) => "rollback".into(),
+        ListError::Signed(_) => "malformed".into(),
+        ListError::TooLarge => "too_large".into(),
+        ListError::Entry { reason, .. } => reason.code().into(),
+        ListError::Duplicate { .. } => "duplicate".into(),
+        ListError::UnknownPublisher(_) => "unknown_publisher".into(),
+        ListError::Revoked(_) | ListError::NotOffered(_) => "unexpected".into(),
+    };
+    InstallError {
+        code: Code::IndexInvalid,
+        detail,
+    }
+}
+
+/// The text of a list file, at most [`crate::agent_packages::MAX_LIST_BYTES`]: one byte past the cap is read, so an oversize or
+/// endless file is refused as too large, never read into memory (F31).
+pub fn read_list_text(file: &Path) -> Result<String, InstallError> {
+    let unreadable = || InstallError {
+        code: Code::IndexInvalid,
+        detail: "unreadable".into(),
+    };
+    let cap = crate::agent_packages::MAX_LIST_BYTES;
+    let mut bytes = Vec::new();
+    File::open(file)
+        .and_then(|f| f.take(cap as u64 + 1).read_to_end(&mut bytes))
+        .map_err(|_| unreadable())?;
+    if bytes.len() > cap {
+        return Err(list_error(&ListError::TooLarge));
+    }
+    String::from_utf8(bytes).map_err(|_| unreadable())
+}
+
+/// Opens list `text` with root key `root` at `now_ms`: signed, unexpired, and not older than the newest list this machine accepted
+/// (a state file that is there but cannot be read refuses every list, #923). The accepted version becomes the newest seen.
+pub fn open_list(
+    home: &Path,
+    text: &str,
+    root: &str,
+    now_ms: u64,
+) -> Result<AgentList, InstallError> {
+    let seen = last_seen_version(home)?;
+    let list =
+        crate::agent_packages::verify_list(text, root, now_ms, seen).map_err(|e| list_error(&e))?;
+    remember_list_version(home, list.version)?;
+    Ok(list)
+}
+
+/// The node's own list ([`source_path`]), opened with the root key in [`root_key_path`]. `index_invalid` with `no_list` when the
+/// owner never added one, `no_root_key` without a key.
+pub fn load_source(home: &Path, now_ms: u64) -> Result<AgentList, InstallError> {
+    let path = source_path(home);
+    // Only a plain file, never one reached through a link: the same test as the node's offer of the capability.
+    match std::fs::symlink_metadata(&path) {
+        Err(_) => return err(Code::IndexInvalid, "no_list"),
+        Ok(m) if !m.is_file() => return err(Code::IndexInvalid, "not_a_file"),
+        Ok(_) => {}
+    }
+    let root = read_root_key(&root_key_path(home)).ok_or(InstallError {
+        code: Code::IndexInvalid,
+        detail: "no_root_key".into(),
+    })?;
+    let text = read_list_text(&path)?;
+    open_list(home, &text, &root, now_ms)
+}
+
+/// `agora agent source add FILE` (ADR-0142): verifies the list in `file` with the machine's root key, then keeps it as the node's own
+/// list ([`source_path`]), owner-only and replaced atomically. A list that does not open (signature, expiry, an older version than
+/// this machine accepted) is refused and nothing changes.
+pub fn add_source(home: &Path, file: &Path, now_ms: u64) -> Result<AgentList, InstallError> {
+    let root = read_root_key(&root_key_path(home)).ok_or(InstallError {
+        code: Code::IndexInvalid,
+        detail: "no_root_key".into(),
+    })?;
+    let text = read_list_text(file)?;
+    let list = open_list(home, &text, &root, now_ms)?;
+    agora_platform::write_private(&source_path(home), text.as_bytes()).map_err(|e| io_err(&e))?;
+    Ok(list)
 }
 
 // ---- the network seams ---------------------------------------------------------------------------------------------------
@@ -1291,6 +1483,37 @@ pub fn install(
     if !valid_name(&plan.name) || !valid_component_text(&plan.version) {
         return err(Code::IoFailed, "bad_name");
     }
+    let (root, agents) = open_agents(home)?;
+    let _lock = Lock::acquire(&root, &agents)?;
+    install_locked(plan, home, tools, &root, &agents)
+}
+
+/// ADR-0142 item 4: an install approved by a person's signed word on a plan the node showed earlier. The machine's install lock is
+/// taken first; only then does `replan` plan again from the node's own list and check it against what was signed
+/// ([`Approval::signed`]), so the list, the installed version or another install cannot change between that check and the install.
+/// `replan` gives the plan to install and its approval, or the refusal (`approval_mismatch`, `downgrade`, ...) with nothing done.
+pub fn install_replanned(
+    home: &Path,
+    tools: &Tools<'_>,
+    replan: impl FnOnce() -> Result<(Plan, Approval), InstallError>,
+) -> Result<Outcome, InstallError> {
+    let (root, agents) = open_agents(home)?;
+    let _lock = Lock::acquire(&root, &agents)?;
+    let (plan, _approval) = replan()?;
+    if !valid_name(&plan.name) || !valid_component_text(&plan.version) {
+        return err(Code::IoFailed, "bad_name");
+    }
+    install_locked(&plan, home, tools, &root, &agents)
+}
+
+/// [`install`] once the machine's install lock is held.
+fn install_locked(
+    plan: &Plan,
+    home: &Path,
+    tools: &Tools<'_>,
+    root: &ConfinedDir,
+    agents: &Path,
+) -> Result<Outcome, InstallError> {
     let key_file = match &plan.signature {
         None => None,
         Some((_, key)) => {
@@ -1301,8 +1524,6 @@ pub fn install(
             Some(f)
         }
     };
-    let (root, agents) = open_agents(home)?;
-    let _lock = Lock::acquire(&root, &agents)?;
     // What the plan saw may have changed while waiting for the lock.
     let installed = installed_version(home, &plan.name);
     if installed.as_deref() == Some(plan.version.as_str()) {
@@ -1315,7 +1536,7 @@ pub fn install(
         });
     }
     check_names(home, &plan.name, &plan.exe)?;
-    clean_leftovers(&agents);
+    clean_leftovers(agents);
 
     let tmp_name = format!(".tmp-{}", std::process::id());
     let tmp = TempDir {

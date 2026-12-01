@@ -38,6 +38,9 @@ const HUB_CAPABILITIES: &[&str] = &[
     "workspaces.v1",
     // ADR-0145 point 1: a prompt in a terminal agent's startup window waits for its ready screen (`agent.blocked` `reason`).
     "prompt.startup",
+    // ADR-0142: installing an agent program from the node's own list (`AgentPackageList`, `AgentInstallPlan`, `AgentInstall`); a node
+    // offers it only while it holds a list and its policy allows installs, so it is not in the node's fixed list.
+    agora_node::agent_installs::CAPABILITY,
     "board.join",
     agora_protocol::handshake::TASK_HANDOFF_V1,
     agora_protocol::handshake::GITHUB_TRACKING_V1,
@@ -3229,6 +3232,11 @@ fn link_files(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_hub_agrees_on_the_install_capability_a_node_offers_only_sometimes() {
+        assert!(HUB_CAPABILITIES.contains(&agora_node::agent_installs::CAPABILITY));
+    }
 
     #[test]
     fn the_hub_agrees_on_every_capability_a_node_offers() {

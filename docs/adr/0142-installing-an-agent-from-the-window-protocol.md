@@ -3,6 +3,10 @@ Status: Accepted
 Date: 2026-11-30
 Accepted: 2026-12-01 (the maintainer's "evet hepsine evet" of 2026-12-01, to agent-113's recommendation list), with its proposed answers; its schema step is approved with it.
 
+Built: the schema (20e8a45bb, t-397) and the node, the hub's gate and `agora agent source add` (t-616): the list is
+`<AGORA_HOME>/agent-list.json`, `agents.install = on | off` (default on, offered only once a list is kept), going back (item 6) not yet
+(a signature never approves a plan below the installed version). The window's card follows.
+
 ## Context
 
 ADR-0087 (Accepted) decides how coding agents are installed and updated from the window: a signed list on the node, a device-signed

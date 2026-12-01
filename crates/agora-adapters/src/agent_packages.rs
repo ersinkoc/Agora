@@ -196,7 +196,8 @@ pub struct AgentList {
     pub version: u64,
     pub expires_ms: u64,
     pub publishers: Vec<Publisher>,
-    /// Private on purpose: every consumer goes through `offer`, which is the revoked-publisher gate, or `names`.
+    /// Private on purpose: everything that acts goes through `offer`, which is the revoked-publisher gate; `names` and `entries` only
+    /// show what the list holds.
     agents: Vec<AgentPackage>,
 }
 
@@ -342,6 +343,11 @@ impl AgentList {
             }
         }
         Ok(all)
+    }
+
+    /// Every entry, in list order (ADR-0142: what the window's list shows; acting on one still goes through [`Self::offer`]).
+    pub fn entries(&self) -> &[AgentPackage] {
+        &self.agents
     }
 
     /// The distinct agent kinds the list has entries for, in list order. Names only: the entries come from `offer`.

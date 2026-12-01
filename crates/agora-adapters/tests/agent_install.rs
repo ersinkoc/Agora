@@ -12,9 +12,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use agora_adapters::agent_install::{
-    blocked_address, compare_versions, curl_args, install, last_seen_version, plan,
-    remember_list_version, Approval, Change, Code, Fault, FetchRequest, Fetcher, InstallError,
-    Plan, Resolver, SignatureCheck, SshKeygen, Tools,
+    action, action_hash, blocked_address, compare_versions, curl_args, install, install_replanned,
+    last_seen_version, plan, remember_list_version, Approval, Change, Code, Fault, FetchRequest,
+    Fetcher, InstallError, Plan, Resolver, SignatureCheck, SshKeygen, Tools,
 };
 use agora_adapters::agent_packages::{verify_list, AgentList};
 use ring::digest;
@@ -1929,5 +1929,154 @@ fn a_record_that_fails_a_check_is_unsafe_not_absent() {
             lookup_installed(&home.0, "fake-agent"),
             Lookup::Installed(_)
         ));
+    }
+}
+
+/// ADR-0142 item 4: a person's signed word approves exactly the node's own plan: the hash of the action this node would show, for this
+/// node and list version. Anything else is `approval_mismatch`; going back is never approved by a signature in this step.
+#[test]
+fn a_signed_approval_holds_only_for_the_exact_plan_the_node_made() {
+    let home = Home::new();
+    let o = Opts::new("1.2.3", GOOD);
+    let p = plan(&list(&o), "fake-agent", PLATFORM, &home.0).unwrap();
+    let hash = action_hash(&p, "n1", 3);
+    assert!(Approval::signed(&p, "n1", 3, &hash).is_ok());
+    // Another node, another list version, one byte off, or nothing: refused.
+    for (node, version, h) in [
+        ("n2", 3, hash.to_vec()),
+        ("n1", 4, hash.to_vec()),
+        ("n1", 3, {
+            let mut h = hash.to_vec();
+            h[0] ^= 1;
+            h
+        }),
+        ("n1", 3, Vec::new()),
+    ] {
+        assert_eq!(
+            Approval::signed(&p, node, version, &h).unwrap_err().code,
+            Code::ApprovalMismatch,
+            "{node} {version}"
+        );
+    }
+    // The action is the node's own plan, field by field.
+    let a = action(&p, "n1", 3);
+    assert_eq!(
+        (a.name.as_str(), a.version.as_str()),
+        ("fake-agent", "1.2.3")
+    );
+    assert_eq!(a.sha256, p.sha256);
+    assert_eq!(a.target_dir, p.target_dir.display().to_string());
+    assert_eq!(a.verify_args, vec!["--version".to_string()]);
+}
+
+#[test]
+fn a_signature_never_approves_going_back() {
+    if skip() {
+        return;
+    }
+    let home = Home::new();
+    run(&home, &Opts::new("2.0.0", GOOD), GOOD).unwrap();
+    let p = plan(
+        &list(&Opts::new("1.0.0", GOOD)),
+        "fake-agent",
+        PLATFORM,
+        &home.0,
+    )
+    .unwrap();
+    assert_eq!(p.change, Change::Downgrade);
+    let hash = action_hash(&p, "n1", 3);
+    assert_eq!(
+        Approval::signed(&p, "n1", 3, &hash).unwrap_err().code,
+        Code::Downgrade
+    );
+}
+
+/// The plan is made again under the install lock: what the person signed is checked against the machine as it is then, and an
+/// install that ran meanwhile (here: the signed version is already there) turns the same signature into a mismatch.
+#[test]
+fn a_signed_install_plans_again_under_the_lock() {
+    if skip() {
+        return;
+    }
+    let home = Home::new();
+    let o = Opts::new("1.2.3", GOOD);
+    let l = list(&o);
+    let signed = action_hash(&plan(&l, "fake-agent", PLATFORM, &home.0).unwrap(), "n1", 3);
+    let net = Net::serving(GOOD);
+    let replan = || {
+        let p = plan(&l, "fake-agent", PLATFORM, &home.0)?;
+        let a = Approval::signed(&p, "n1", 3, &signed)?;
+        Ok((p, a))
+    };
+    let out = install_replanned(&home.0, &tools(&net, &Sig(true)), replan).unwrap();
+    assert_eq!(out.version, "1.2.3");
+    assert!(released(&home));
+    // The same signature again: the installed version changed, so the plan (SAME now) is not what was signed.
+    let again = install_replanned(&home.0, &tools(&net, &Sig(true)), replan).unwrap_err();
+    assert_eq!(again.code, Code::ApprovalMismatch);
+    assert!(released(&home));
+    // A refusal in the plan leaves nothing behind and downloads nothing.
+    let quiet = Net::serving(GOOD);
+    let refused = install_replanned(&home.0, &tools(&quiet, &Sig(true)), || {
+        Err(InstallError {
+            code: Code::ApprovalMismatch,
+            detail: "action_hash".into(),
+        })
+    })
+    .unwrap_err();
+    assert_eq!(refused.code, Code::ApprovalMismatch);
+    assert!(quiet.requests.borrow().is_empty());
+    nothing_live(&home, "none");
+}
+
+/// ADR-0142: `agora agent source add` keeps a list as the machine's own only once it opens with the machine's root key, and never an
+/// older one than this machine accepted; the node then reads it with no one typing.
+#[test]
+fn a_source_list_is_kept_only_when_it_opens() {
+    use agora_adapters::agent_install::{add_source, load_source, root_key_path, source_path};
+    let home = Home::new();
+    let o = Opts::new("1.2.3", GOOD);
+    let (v5, key) = signed_list(&o, 5);
+    let file = home.0.join("incoming.json");
+    std::fs::write(&file, &v5).unwrap();
+    // No root key yet: refused, nothing kept.
+    assert_eq!(
+        add_source(&home.0, &file, 1).unwrap_err().detail,
+        "no_root_key"
+    );
+    assert!(!source_path(&home.0).exists());
+    assert_eq!(load_source(&home.0, 1).unwrap_err().detail, "no_list");
+    std::fs::write(root_key_path(&home.0), format!("{key}\n")).unwrap();
+    assert_eq!(add_source(&home.0, &file, 1).unwrap().version, 5);
+    assert_eq!(load_source(&home.0, 1).unwrap().version, 5);
+    // An older list, or one another key signed, is refused and the kept one stays.
+    let (v4, _) = signed_list(&o, 4);
+    std::fs::write(&file, &v4).unwrap();
+    assert_eq!(
+        add_source(&home.0, &file, 1).unwrap_err().code,
+        Code::IndexInvalid
+    );
+    let mut forged: serde_json::Value = serde_json::from_str(&v5).unwrap();
+    forged["sig"] = json!("00".repeat(64));
+    std::fs::write(&file, forged.to_string()).unwrap();
+    assert_eq!(
+        add_source(&home.0, &file, 1).unwrap_err().detail,
+        "signature"
+    );
+    assert_eq!(load_source(&home.0, 1).unwrap().version, 5);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(source_path(&home.0))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+        // A list reached through a link is not read (the node does not offer installs for it either).
+        let real = home.0.join("real.json");
+        std::fs::rename(source_path(&home.0), &real).unwrap();
+        std::os::unix::fs::symlink(&real, source_path(&home.0)).unwrap();
+        assert_eq!(load_source(&home.0, 1).unwrap_err().detail, "not_a_file");
     }
 }

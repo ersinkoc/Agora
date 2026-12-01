@@ -545,6 +545,16 @@ impl Node {
         .with_show_secret(read_policy(&cfg.data_dir.join(POLICY_FILE)).show_secret)
         .with_previews(Arc::clone(&previews))
         .with_github_actions(cfg.data_dir.clone(), Arc::clone(&stop))
+        // ADR-0142: installs from the owner's signed list in `<AGORA_HOME>`, as `agora agent install` keeps them.
+        .with_installs(Arc::new(
+            crate::agent_installs::Installs::new(
+                agora_adapters::package::agora_home(),
+                cfg.node_id.clone(),
+                policy.install_off,
+                Some(Arc::clone(&events)),
+            )
+            .with_policy_file(cfg.data_dir.join(POLICY_FILE)),
+        ))
         .with_stopping(Arc::clone(&stop));
         if let Some((token, file)) = control_token {
             ctx = ctx.with_control_token(token, file);

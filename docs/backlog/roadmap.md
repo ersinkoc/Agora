@@ -162,7 +162,8 @@ checkpoint and retention decision.
 
 - [ ] **M2.1 Install coding agents from the window** (ADR-0087)
   - [x] an archive reader for `.tar.gz` (flate2 + tar; decided 2026-11-30), `.zip` later for Windows
-  - [ ] the window's "Add an agent": the signed list, what is installed where, install with the machine's typed approval
+  - [x] the protocol (ADR-0142): the schema, the node's own list (`agora agent source add`), the plan and the signed install (t-616)
+  - [ ] the window's "Add an agent": the signed list, what is installed where, install with a person's signed approval
   - [ ] update and roll back from the window (the CLI already keeps the previous version)
 - [x] **M2.2 Pickers everywhere** (ADR-0066): the terminal client's start picker for model, effort and mode (#1242); remembering the
   last choice per kind and machine (web window and terminal client; never how the agent acts)

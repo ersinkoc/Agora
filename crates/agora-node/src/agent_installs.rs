@@ -1,0 +1,643 @@
+//! ADR-0142 (ADR-0087 rung 4): installing an agent program on this machine from the window. The node answers three commands from its
+//! own signed list (`<AGORA_HOME>/agent-list.json`, which only `agora agent source add` on the machine writes):
+//!
+//! - `AgentPackageList`: what the list offers here and what is installed, with no network and no signature;
+//! - `AgentInstallPlan`: the exact action installing one of them would take, and the hash a person signs;
+//! - `AgentInstall`: the install itself, on a person's signed word (verified where the hub's command entered,
+//!   `grants::agent_install_action`; the local socket is the owner). The plan is made again under the machine's install lock and must
+//!   hash to exactly what was signed; it answers at once and runs on a thread of its own, one at a time, ending with
+//!   `AgentInstallFinished`.
+//!
+//! The hub never chooses what is offered or what is installed: every field comes from the node's own list and state.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+
+use agora_adapters::agent_install::{self as inst, Approval, Change, Code, InstallError};
+use agora_protocol::v1::{self, event::Body, AgentPackageState};
+use agora_protocol::{Error, ErrorCode};
+
+/// The capability a node offers while it can install from its list (ADR-0142 item 1).
+pub const CAPABILITY: &str = "agents.install";
+
+/// Whether this machine offers installs now: its policy allows them and the owner added a list. Read again at each dial.
+pub fn offered(home: &Path, install_off: bool) -> bool {
+    !install_off && std::fs::symlink_metadata(inst::source_path(home)).is_ok_and(|m| m.is_file())
+}
+
+/// [`offered`] for the node whose data folder is `data` (its policy file there), with `<AGORA_HOME>` from the environment, as the
+/// node's own installs use. `None` (a link without a data folder, tests): not offered.
+pub fn offered_for(data: Option<&Path>) -> bool {
+    data.is_some_and(|d| {
+        offered(
+            &agora_adapters::package::agora_home(),
+            crate::daemon::read_policy(&d.join(crate::daemon::POLICY_FILE)).install_off,
+        )
+    })
+}
+
+/// The installs of one node.
+pub struct Installs {
+    /// `<AGORA_HOME>`: the list, the root key, and `agents/` live here.
+    home: PathBuf,
+    node_id: String,
+    /// `agents.install = off` (or a typo, or an unreadable policy): every `AgentInstall` is refused; the list and plans stay readable.
+    /// Used only without a policy file ([`Self::with_policy_file`]), as in tests.
+    off: bool,
+    /// The node's policy file, read again at each install so the local socket and the hub's path (whose capability is offered at each
+    /// dial from the same file) always agree.
+    policy: Option<PathBuf>,
+    /// Set while an install runs (one at a time; the install lock also holds across processes).
+    busy: Arc<AtomicBool>,
+    attempts: AtomicU64,
+    /// Where `AgentInstallFinished` is recorded. `None` (tests): not recorded.
+    events: Option<Arc<crate::daemon::EventSink>>,
+}
+
+impl Installs {
+    pub fn new(
+        home: PathBuf,
+        node_id: String,
+        off: bool,
+        events: Option<Arc<crate::daemon::EventSink>>,
+    ) -> Self {
+        Self {
+            home,
+            node_id,
+            off,
+            policy: None,
+            busy: Arc::new(AtomicBool::new(false)),
+            attempts: AtomicU64::new(0),
+            events,
+        }
+    }
+
+    /// Reads `agents.install` from the node's policy file at each install instead of once.
+    #[must_use]
+    pub fn with_policy_file(mut self, path: PathBuf) -> Self {
+        self.policy = Some(path);
+        self
+    }
+
+    fn is_off(&self) -> bool {
+        self.policy
+            .as_deref()
+            .map_or(self.off, |p| crate::daemon::read_policy(p).install_off)
+    }
+
+    fn list(&self) -> Result<agora_adapters::agent_packages::AgentList, Error> {
+        inst::load_source(&self.home, crate::daemon::now_ms()).map_err(|e| wire("", &e))
+    }
+
+    /// `AgentPackageList`: every name the list has, with its state here.
+    pub fn packages(&self) -> Result<v1::AgentPackageListResult, Error> {
+        let list = self.list()?;
+        let platform = agora_platform::platform_key();
+        let platform = platform.as_deref();
+        let packages = list
+            .names()
+            .into_iter()
+            .filter_map(|name| {
+                let entry = list.entries().iter().find(|a| a.name == name)?;
+                let installed = inst::installed_version(&self.home, name);
+                let program = entry.provides.first().map(String::as_str).unwrap_or(name);
+                let state = match platform.map(|p| inst::plan(&list, name, p, &self.home)) {
+                    None | Some(Err(_)) => AgentPackageState::NotOfferedHere,
+                    Some(Ok(p)) => match p.change {
+                        Change::Fresh => AgentPackageState::Missing,
+                        Change::Same => AgentPackageState::Installed,
+                        Change::Upgrade => AgentPackageState::Outdated,
+                        Change::Downgrade => AgentPackageState::NewerThanAllowed,
+                    },
+                };
+                let state = if crate::doctor::install_unsafe(&self.home, program) {
+                    AgentPackageState::Broken
+                } else {
+                    state
+                };
+                let yours = installed.is_none()
+                    && matches!(
+                        crate::doctor::locate_in(&self.home, program),
+                        Some(crate::doctor::Found::You(_))
+                    );
+                Some(v1::AgentPackage {
+                    name: entry.name.clone(),
+                    display: entry.display.clone(),
+                    publisher: entry.publisher.clone(),
+                    version: entry.version.clone(),
+                    installed_version: installed.unwrap_or_default(),
+                    state: state.into(),
+                    installed_by_you: yours,
+                    changelog: entry.changelog.clone(),
+                })
+            })
+            .collect();
+        Ok(v1::AgentPackageListResult {
+            list_version: list.version,
+            packages,
+        })
+    }
+
+    /// The node's plan for `name` at `version` (empty: the list's). Another version (going back, ADR-0142 item 6) is a later step.
+    fn plan(
+        &self,
+        list: &agora_adapters::agent_packages::AgentList,
+        name: &str,
+        version: &str,
+    ) -> Result<inst::Plan, InstallError> {
+        if !agora_adapters::package::valid_name(name) {
+            return Err(InstallError {
+                code: Code::NotOffered,
+                detail: "unknown_name".into(),
+            });
+        }
+        let plan = inst::plan(list, name, &this_platform()?, &self.home)?;
+        if !version.is_empty() && version != plan.version {
+            return Err(InstallError {
+                code: Code::NotOffered,
+                detail: "version".into(),
+            });
+        }
+        Ok(plan)
+    }
+
+    /// `AgentInstallPlan`: the exact action and its hash.
+    pub fn plan_result(
+        &self,
+        req: &v1::AgentInstallPlan,
+    ) -> Result<v1::AgentInstallPlanResult, Error> {
+        let list = self.list()?;
+        let plan = self
+            .plan(&list, &req.name, &req.version)
+            .map_err(|e| wire(&req.name, &e))?;
+        let action = inst::action(&plan, &self.node_id, list.version);
+        Ok(v1::AgentInstallPlanResult {
+            action_hash: inst::action_hash(&plan, &self.node_id, list.version).to_vec(),
+            action: Some(Box::new(action)),
+        })
+    }
+
+    /// `AgentInstall`, its signature already verified. Refused at once when the policy is off, another install runs, or the plan now
+    /// is not what was signed; otherwise answered with the attempt's id and run on a thread, which plans again under the install lock.
+    pub fn start(&self, req: &v1::AgentInstall) -> Result<v1::AgentInstallStarted, Error> {
+        self.start_with(req, move |home, replan| {
+            let (resolver, fetcher, signatures) = inst::strict_tools();
+            let tools = inst::Tools::new(&resolver, &fetcher, &signatures);
+            inst::install_replanned(home, &tools, replan)
+        })
+    }
+
+    pub(crate) fn start_with(
+        &self,
+        req: &v1::AgentInstall,
+        install: impl FnOnce(
+                &Path,
+                &dyn Fn() -> Result<(inst::Plan, Approval), InstallError>,
+            ) -> Result<inst::Outcome, InstallError>
+            + Send
+            + 'static,
+    ) -> Result<v1::AgentInstallStarted, Error> {
+        if self.is_off() {
+            return Err(Error::new(ErrorCode::NodePolicyDenied)
+                .with("node_id", self.node_id.as_str())
+                .with("rule", "install_off"));
+        }
+        // What a person signed must be what this node would do now (checked again under the lock on the thread).
+        let list = self.list()?;
+        let plan = self
+            .plan(&list, &req.name, &req.version)
+            .map_err(|e| wire(&req.name, &e))?;
+        Approval::signed(&plan, &self.node_id, list.version, &req.action_hash)
+            .map_err(|e| wire(&req.name, &e))?;
+        if self.busy.swap(true, Ordering::AcqRel) {
+            return Err(wire(
+                &req.name,
+                &InstallError {
+                    code: Code::InProgress,
+                    detail: "node".into(),
+                },
+            ));
+        }
+        let install_id = format!(
+            "install-{}-{}",
+            crate::daemon::now_ms(),
+            self.attempts.fetch_add(1, Ordering::Relaxed)
+        );
+        let (home, node_id, busy, events) = (
+            self.home.clone(),
+            self.node_id.clone(),
+            Arc::clone(&self.busy),
+            self.events.clone(),
+        );
+        let (name, version, hash, id) = (
+            req.name.clone(),
+            req.version.clone(),
+            req.action_hash.clone(),
+            install_id.clone(),
+        );
+        let previous = plan.installed.clone().unwrap_or_default();
+        let planned_version = plan.version.clone();
+        let spawned = std::thread::Builder::new()
+            .name("agora-agent-install".into())
+            .spawn(move || {
+                // The slot is let go however the thread ends, a panic included, so one failed install never blocks the next.
+                let _release = Release(busy);
+                // Planned again from the list as it is now, under the install lock: the list, the installed version and any other
+                // install are what the person signed, or nothing is done.
+                let replan = || -> Result<(inst::Plan, Approval), InstallError> {
+                    let list = inst::load_source(&home, crate::daemon::now_ms())?;
+                    if !agora_adapters::package::valid_name(&name) {
+                        return Err(InstallError {
+                            code: Code::NotOffered,
+                            detail: "unknown_name".into(),
+                        });
+                    }
+                    let plan = inst::plan(&list, &name, &this_platform()?, &home)?;
+                    if !version.is_empty() && version != plan.version {
+                        return Err(InstallError {
+                            code: Code::NotOffered,
+                            detail: "version".into(),
+                        });
+                    }
+                    let approval = Approval::signed(&plan, &node_id, list.version, &hash)?;
+                    Ok((plan, approval))
+                };
+                let outcome = install(&home, &replan);
+                let finished = match &outcome {
+                    Ok(o) => v1::AgentInstallFinished {
+                        install_id: id,
+                        name: name.clone(),
+                        version: o.version.clone(),
+                        previous_version: o.previous.clone().unwrap_or_default(),
+                        error_code: String::new(),
+                        detail: String::new(),
+                    },
+                    Err(e) => v1::AgentInstallFinished {
+                        install_id: id,
+                        name: name.clone(),
+                        version: planned_version,
+                        previous_version: previous,
+                        error_code: wire_code(e.code).as_str().to_string(),
+                        detail: detail_word(e),
+                    },
+                };
+                if let Some(events) = events {
+                    events.record_bodies(vec![Body::AgentInstallFinished(finished)]);
+                }
+            });
+        if spawned.is_err() {
+            self.busy.store(false, Ordering::Release);
+            return Err(Error::new(ErrorCode::Internal).with("incident_id", "agent_install_thread"));
+        }
+        Ok(v1::AgentInstallStarted { install_id })
+    }
+}
+
+/// Lets go of the node's one install slot when dropped.
+struct Release(Arc<AtomicBool>);
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+/// The wire code of an install result. The rung-3 codes that have no `agent.install.*` code of their own on the wire (ADR-0142
+/// item 8 lists sixteen) are carried by the nearest one, their detail word saying which: a launcher name another agent owns is
+/// `not_offered` (`conflict`), a missing `curl` or `ssh-keygen` is `unsupported_platform` (`tool_missing`), and a file system failure
+/// is `needs_admin` (the I/O error's kind).
+pub fn wire_code(c: Code) -> ErrorCode {
+    match c {
+        Code::IndexInvalid => ErrorCode::AgentInstallIndexInvalid,
+        Code::NotApproved => ErrorCode::AgentInstallNotApproved,
+        Code::ApprovalMismatch => ErrorCode::AgentInstallApprovalMismatch,
+        Code::DownloadFailed => ErrorCode::AgentInstallDownloadFailed,
+        Code::ChecksumMismatch => ErrorCode::AgentInstallChecksumMismatch,
+        Code::SignatureInvalid => ErrorCode::AgentInstallSignatureInvalid,
+        Code::DiskFull => ErrorCode::AgentInstallDiskFull,
+        Code::VerifyFailed => ErrorCode::AgentInstallVerifyFailed,
+        Code::Timeout => ErrorCode::AgentInstallTimeout,
+        Code::UnsupportedPlatform | Code::ToolMissing => ErrorCode::AgentInstallUnsupportedPlatform,
+        Code::InProgress => ErrorCode::AgentInstallInProgress,
+        Code::Revoked => ErrorCode::AgentInstallRevoked,
+        Code::Downgrade => ErrorCode::AgentInstallDowngrade,
+        Code::UnsupportedFormat => ErrorCode::AgentInstallUnsupportedFormat,
+        Code::NotOffered | Code::Conflict => ErrorCode::AgentInstallNotOffered,
+        Code::IoFailed => ErrorCode::AgentInstallNeedsAdmin,
+    }
+}
+
+/// The detail word on the wire: the install's own, or for a code carried by another one, the rung-3 code's last word first.
+fn detail_word(e: &InstallError) -> String {
+    let word = match e.code {
+        Code::ToolMissing => format!("tool_missing_{}", e.detail),
+        Code::Conflict => format!("conflict_{}", e.detail),
+        _ => e.detail.clone(),
+    };
+    word.chars().take(64).collect()
+}
+
+fn wire(name: &str, e: &InstallError) -> Error {
+    let name: String = name.chars().take(64).collect();
+    Error::new(wire_code(e.code))
+        .with("name", name.as_str())
+        .with("detail", detail_word(e).as_str())
+}
+
+/// This machine's platform key, or `unsupported_platform` where Agora names none.
+fn this_platform() -> Result<String, InstallError> {
+    agora_platform::platform_key().ok_or(InstallError {
+        code: Code::UnsupportedPlatform,
+        detail: "this_system".into(),
+    })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    use serde_json::json;
+
+    fn hex(b: &[u8]) -> String {
+        b.iter().map(|x| format!("{x:02x}")).collect()
+    }
+
+    /// A home holding a list signed by a fake root key, offering `fake-agent` `version` for this machine.
+    struct Home(PathBuf);
+    impl Home {
+        fn with_list(tag: &str, version: &str) -> Self {
+            let home =
+                std::env::temp_dir().join(format!("agora-installs-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let root = Ed25519KeyPair::from_seed_unchecked(&[1; 32]).unwrap();
+            let publisher = Ed25519KeyPair::from_seed_unchecked(&[2; 32]).unwrap();
+            let platform = agora_platform::platform_key().unwrap();
+            let payload = json!({
+                "version": 3, "expires_ms": 4_000_000_000_000_u64,
+                "publishers": [{"id": "fake-official", "key": hex(publisher.public_key().as_ref()), "revoked": false}],
+                "agents": [{
+                    "name": "fake-agent", "display": "Fake Agent",
+                    "changelog": "https://agents.example.com/changes", "homepage": "https://agents.example.com",
+                    "publisher": "fake-official", "version_policy": "track", "version": version,
+                    "provides": ["fake-agent"],
+                    "verify": {"args": ["--version"], "regex": "fake-agent [0-9]+"},
+                    "installer": {"kind": "binary-download", "platforms": {platform: {
+                        "url": "https://agents.example.com/fake-agent", "sha256": "00".repeat(32)
+                    }}},
+                }],
+            })
+            .to_string();
+            let envelope =
+                json!({"payload": payload, "sig": hex(root.sign(payload.as_bytes()).as_ref())})
+                    .to_string();
+            std::fs::write(inst::source_path(&home), envelope).unwrap();
+            std::fs::write(inst::root_key_path(&home), hex(root.public_key().as_ref())).unwrap();
+            Self(home)
+        }
+        /// Writes a list offering `version` into an existing home (the returned value must not remove it: it is forgotten).
+        fn with_list_at(home: &Path, version: &str) -> Self {
+            let fresh = Self::with_list("rewrite", version);
+            std::fs::copy(inst::source_path(&fresh.0), inst::source_path(home)).unwrap();
+            Self(fresh.0.clone())
+        }
+
+        fn installs(&self, off: bool) -> Installs {
+            Installs::new(self.0.clone(), "node-a".into(), off, None)
+        }
+    }
+    impl Drop for Home {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn signed(i: &Installs, version: &str) -> v1::AgentInstall {
+        let plan = i
+            .plan_result(&v1::AgentInstallPlan {
+                name: "fake-agent".into(),
+                version: version.into(),
+            })
+            .unwrap();
+        v1::AgentInstall {
+            name: "fake-agent".into(),
+            version: version.into(),
+            action_hash: plan.action_hash,
+            authorization: None,
+        }
+    }
+
+    /// Waits for the install thread to let go of the node's one install slot.
+    fn settled(i: &Installs) {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while i.busy.load(Ordering::Acquire) && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(!i.busy.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn without_a_list_nothing_is_offered() {
+        let home = std::env::temp_dir().join(format!("agora-installs-none-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        assert!(!offered(&home, false));
+        let i = Installs::new(home.clone(), "node-a".into(), false, None);
+        let e = i.packages().unwrap_err();
+        assert_eq!(e.code, ErrorCode::AgentInstallIndexInvalid);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn the_list_says_what_is_offered_and_the_plan_is_the_nodes_own() {
+        let home = Home::with_list("list", "1.2.3");
+        assert!(offered(&home.0, false));
+        assert!(
+            !offered(&home.0, true),
+            "agents.install = off offers nothing"
+        );
+        let i = home.installs(false);
+        let list = i.packages().unwrap();
+        assert_eq!(list.list_version, 3);
+        assert_eq!(list.packages.len(), 1);
+        let p = &list.packages[0];
+        assert_eq!(
+            (p.name.as_str(), p.display.as_str(), p.version.as_str()),
+            ("fake-agent", "Fake Agent", "1.2.3")
+        );
+        assert_eq!(p.state(), AgentPackageState::Missing);
+        assert!(p.installed_version.is_empty());
+        let plan = i
+            .plan_result(&v1::AgentInstallPlan {
+                name: "fake-agent".into(),
+                version: String::new(),
+            })
+            .unwrap();
+        let action = plan.action.unwrap();
+        assert_eq!(
+            (action.node_id.as_str(), action.list_version),
+            ("node-a", 3)
+        );
+        assert_eq!(
+            plan.action_hash,
+            agora_protocol::agent_install::action_bytes(&action).pipe_sha256()
+        );
+        // Another version (going back) and an unknown name are not offered.
+        for (name, version) in [("fake-agent", "1.0.0"), ("other", ""), ("../x", "")] {
+            let e = i
+                .plan_result(&v1::AgentInstallPlan {
+                    name: name.into(),
+                    version: version.into(),
+                })
+                .unwrap_err();
+            assert_eq!(
+                e.code,
+                ErrorCode::AgentInstallNotOffered,
+                "{name} {version}"
+            );
+        }
+    }
+
+    trait Sha {
+        fn pipe_sha256(self) -> Vec<u8>;
+    }
+    impl Sha for Vec<u8> {
+        fn pipe_sha256(self) -> Vec<u8> {
+            ring::digest::digest(&ring::digest::SHA256, &self)
+                .as_ref()
+                .to_vec()
+        }
+    }
+
+    #[test]
+    fn an_install_runs_once_at_a_time_and_only_what_was_signed() {
+        let home = Home::with_list("start", "1.2.3");
+        let i = home.installs(false);
+        let good = signed(&i, "1.2.3");
+        // One byte off: refused at once, nothing started.
+        let mut off = good.clone();
+        off.action_hash[0] ^= 1;
+        let e = i.start_with(&off, |_, _| unreachable!()).unwrap_err();
+        assert_eq!(e.code, ErrorCode::AgentInstallApprovalMismatch);
+        assert!(!i.busy.load(Ordering::Acquire));
+        // The signed one starts; a second meanwhile is `in_progress`.
+        let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+        let (seen_tx, seen_rx) = std::sync::mpsc::channel();
+        let started = i
+            .start_with(&good, move |_, replan| {
+                let checked = replan().map(|(p, _)| p.version);
+                seen_tx.send(checked).unwrap();
+                let _ = go_rx.recv();
+                Err(InstallError {
+                    code: Code::DownloadFailed,
+                    detail: "test".into(),
+                })
+            })
+            .unwrap();
+        assert!(started.install_id.starts_with("install-"));
+        // On the thread, the plan made again still matches what was signed.
+        assert_eq!(seen_rx.recv().unwrap().unwrap(), "1.2.3");
+        let busy = i.start_with(&good, |_, _| unreachable!()).unwrap_err();
+        assert_eq!(busy.code, ErrorCode::AgentInstallInProgress);
+        go_tx.send(()).unwrap();
+        settled(&i);
+    }
+
+    #[test]
+    fn the_plan_is_checked_again_on_the_thread() {
+        let home = Home::with_list("replan", "1.2.3");
+        let i = home.installs(false);
+        // Signed for "the list's version" (empty): what is checked is the hash of the node's plan, not the version asked for.
+        let good = signed(&i, "");
+        let (seen_tx, seen_rx) = std::sync::mpsc::channel();
+        let path = home.0.clone();
+        i.start_with(&good, move |_, replan| {
+            // The list changed after the window showed the plan: the signature no longer holds.
+            drop(Home::with_list_at(&path, "1.2.4"));
+            let r = replan().map(|_| ()).map_err(|e| e.code);
+            seen_tx.send(r).unwrap();
+            Err(InstallError {
+                code: Code::ApprovalMismatch,
+                detail: "test".into(),
+            })
+        })
+        .unwrap();
+        assert_eq!(seen_rx.recv().unwrap(), Err(Code::ApprovalMismatch));
+        settled(&i);
+    }
+
+    /// The policy file is read at each install: switching `agents.install` off (or on) needs no restart, as the capability, offered at
+    /// each dial from the same file, needs none.
+    #[test]
+    fn the_policy_is_read_again_at_each_install() {
+        let home = Home::with_list("policy", "1.2.3");
+        let policy = home.0.join("policy");
+        std::fs::write(&policy, "agents.install = off\n").unwrap();
+        let i = home.installs(false).with_policy_file(policy.clone());
+        let good = signed(&i, "1.2.3");
+        let e = i.start_with(&good, |_, _| unreachable!()).unwrap_err();
+        assert_eq!(e.code, ErrorCode::NodePolicyDenied);
+        std::fs::write(&policy, "agents.install = on\n").unwrap();
+        i.start_with(&good, |_, _| {
+            Err(InstallError {
+                code: Code::DownloadFailed,
+                detail: "test".into(),
+            })
+        })
+        .unwrap();
+        settled(&i);
+    }
+
+    #[test]
+    fn a_panicking_install_lets_go_of_the_slot() {
+        let home = Home::with_list("panic", "1.2.3");
+        let i = home.installs(false);
+        let good = signed(&i, "1.2.3");
+        i.start_with(&good, |_, _| panic!("install panicked"))
+            .unwrap();
+        settled(&i);
+    }
+
+    #[test]
+    fn a_node_whose_policy_says_off_installs_nothing() {
+        let home = Home::with_list("off", "1.2.3");
+        let on = home.installs(false);
+        let good = signed(&on, "1.2.3");
+        let e = home
+            .installs(true)
+            .start_with(&good, |_, _| unreachable!())
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::NodePolicyDenied);
+        assert!(format!("{e:?}").contains("install_off"));
+        // The list and a plan stay readable.
+        assert!(home.installs(true).packages().is_ok());
+    }
+
+    #[test]
+    fn every_install_code_has_a_wire_code_in_the_agent_install_family() {
+        for c in [
+            Code::IndexInvalid,
+            Code::NotApproved,
+            Code::ApprovalMismatch,
+            Code::DownloadFailed,
+            Code::ChecksumMismatch,
+            Code::SignatureInvalid,
+            Code::DiskFull,
+            Code::VerifyFailed,
+            Code::Timeout,
+            Code::UnsupportedPlatform,
+            Code::ToolMissing,
+            Code::InProgress,
+            Code::Revoked,
+            Code::Downgrade,
+            Code::UnsupportedFormat,
+            Code::NotOffered,
+            Code::Conflict,
+            Code::IoFailed,
+        ] {
+            assert!(wire_code(c).as_str().starts_with("agent.install."), "{c:?}");
+        }
+    }
+}

@@ -687,6 +687,7 @@ async fn run_once_noting(
                 link.devices.clone(),
                 accepted,
                 link.certs.as_ref(),
+                crate::agent_installs::offered_for(link.state_dir.as_deref()),
             )
             .await
         };
@@ -784,6 +785,7 @@ async fn converse<S>(
     devices: Option<Arc<crate::device_trust::DeviceTrust>>,
     accepted: &AtomicBool,
     certs: Option<&Arc<dyn CertSource>>,
+    installs: bool,
 ) -> Result<(), LinkError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -844,6 +846,10 @@ where
     // ADR-0122: offered only while this node's policy gives shared items (`share.items`), so the hub answers its list and fetches.
     if shared.as_ref().is_some_and(|s| s.on()) {
         capabilities.push(agora_protocol::handshake::SHARE_ITEMS);
+    }
+    // ADR-0142 item 1: offered only while this machine's policy allows installs and the owner added a signed list.
+    if installs {
+        capabilities.push(crate::agent_installs::CAPABILITY);
     }
     if mesh.as_ref().is_some_and(|mesh| mesh.remote_allowed()) {
         capabilities.push(agora_protocol::handshake::BOARD_SUBTASKS_V1);
@@ -1984,6 +1990,14 @@ fn run_local_on(
                 .with("node_id", ""),
         );
     }
+    // ADR-0142: nor installs a program for the hub.
+    if grants.is_none() && matches!(req.command, Some(command_request::Command::AgentInstall(_))) {
+        return fail(
+            Error::new(ErrorCode::NodePolicyDenied)
+                .with("rule", "install.authorization")
+                .with("node_id", ""),
+        );
+    }
     // ADR-0088: a node that cannot check a device's signature opens no preview for the hub.
     if grants.is_none() && matches!(req.command, Some(command_request::Command::PreviewOpen(_))) {
         return fail(
@@ -2021,6 +2035,12 @@ fn run_local_on(
                 | command_request::Command::WorkspacesClean(_)),
             ) => {
                 if let Err(e) = g.workspaces_action(c, now) {
+                    return fail(e);
+                }
+            }
+            // ADR-0142 item 4: an install only at a person's signature over the node's own plan, never a grant.
+            Some(command_request::Command::AgentInstall(i)) => {
+                if let Err(e) = g.agent_install_action(i, now) {
                     return fail(e);
                 }
             }
@@ -2078,8 +2098,13 @@ fn run_local_on(
                 .with("rule", "commands.routed"),
         );
     };
-    // A kept connection may have gone stale since the last key; one fresh attempt follows its failure.
+    // A kept connection may have gone stale since the last key; one fresh attempt follows its failure. Not for an install (ADR-0142):
+    // its nonce is spent already, and a second attempt would find the first one running.
+    let once = matches!(req.command, Some(command_request::Command::AgentInstall(_)));
     for attempt in 0..2 {
+        if once && attempt > 0 {
+            break;
+        }
         let client = match kept.take() {
             Some(c) if attempt == 0 => Ok(c),
             _ => crate::control::Client::connect(socket),
@@ -2669,6 +2694,7 @@ mod tests {
                 None,
                 &AtomicBool::new(false),
                 None,
+                false,
             )
             .await;
             (r, started.elapsed())
@@ -3108,6 +3134,7 @@ mod tests {
             let none = AtomicBool::new(false);
             let talk = converse(
                 conn, &sink, &stop, None, None, None, None, None, None, live, None, &none, None,
+                false,
             );
             let r = tokio::time::timeout(live.deadline * 10, talk).await;
             hub.abort();
@@ -3275,7 +3302,7 @@ mod tests {
             let none = AtomicBool::new(false);
             let talk = converse(
                 conn, &sink, &stop, None, None, None, None, None, None, SLOW_LIVE, None, &none,
-                None,
+                None, false,
             );
             let stopper = async {
                 if seen_rx.await.is_ok() {

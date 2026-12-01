@@ -105,6 +105,9 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             // ADR-0122: a shared item reaches every agent on every machine: the owner's alone (a node asks on its own connection).
             && (!matches!(c, C::ShareItemPublish(_) | C::ShareItemRemove(_) | C::ShareItemList(_)) || who.role == Role::Owner)
             && !matches!(c, C::ShareItemGet(_))
+            // ADR-0142 item 9: installing a program on a machine is the owner's (a member's scope refuses it too; said here outright).
+            && (!matches!(c, C::AgentPackageList(_) | C::AgentInstallPlan(_) | C::AgentInstall(_))
+                || (who.role == Role::Owner && who.projects.is_none()))
             && (who.role != Role::Viewer || viewer_may(c))
             && scope.is_none_or(|s| s.command_allowed(&req.target_node, c))
     });
@@ -425,6 +428,41 @@ mod tests {
                     ..who(role)
                 };
                 assert!(matches!(route(&scoped, None, c), Route::Forbidden { .. }));
+            }
+        }
+    }
+
+    /// ADR-0142 item 9: the three install commands go to a machine only from the owner, never from a member or viewer, even one
+    /// whose scope was not applied (the check is outright, not left to the scope's default).
+    #[test]
+    fn installing_an_agent_is_the_owners_alone() {
+        for c in [
+            C::AgentPackageList(v1::AgentPackageList::default()),
+            C::AgentInstallPlan(v1::AgentInstallPlan::default()),
+            C::AgentInstall(v1::AgentInstall::default()),
+        ] {
+            let request = CommandRequest {
+                command: Some(c),
+                target_node: "n".into(),
+                ..Default::default()
+            };
+            let mut owner = who(Role::Owner);
+            owner.projects = None;
+            assert!(!matches!(
+                route(&owner, None, &request),
+                Route::Forbidden { .. }
+            ));
+            for role in [Role::Member, Role::Viewer] {
+                for projects in [None, Some(["n/p".to_string()].into())] {
+                    let other = Access {
+                        projects,
+                        ..who(role)
+                    };
+                    assert!(
+                        matches!(route(&other, None, &request), Route::Forbidden { .. }),
+                        "{role:?}"
+                    );
+                }
             }
         }
     }

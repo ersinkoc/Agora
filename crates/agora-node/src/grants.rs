@@ -487,6 +487,56 @@ impl Grants {
             .map_err(|NonceSpent| bad())
     }
 
+    /// ADR-0142 item 4: checks an `AgentInstall` the hub routed here: a device this node trusts signed exactly it (`agent-install-v1`:
+    /// this node, the name, the version, the plan's hash, the nonce, the expiry), unexpired and at most 10 minutes ahead, with a nonce
+    /// never used before (kept until it expires, across a restart). Installing a program concerns the whole machine, so a device the
+    /// owner limited to some projects is refused (`auth.forbidden`, `action: agent_install`). A grant never stands in for the
+    /// signature. Whether the plan still hashes to what was signed is the install's own check, under its lock.
+    pub fn agent_install_action(&self, c: &v1::AgentInstall, now: u64) -> Result<(), Error> {
+        let name: String = c.name.chars().take(64).collect();
+        let bad = |detail: &str| {
+            Error::new(ErrorCode::AgentInstallNotApproved)
+                .with("name", name.as_str())
+                .with("detail", detail)
+        };
+        let a = c.authorization.as_ref().ok_or_else(|| bad("signature"))?;
+        if a.device_id.is_empty()
+            || a.device_id.len() > 4096
+            || a.device_id.contains('\0')
+            || a.nonce.len() != 32
+            || !a.nonce.bytes().all(|b| b.is_ascii_hexdigit())
+            || c.action_hash.len() != 32
+            || c.name.is_empty()
+            || c.name.len() > 64
+            || c.version.len() > 64
+        {
+            return Err(bad("signature"));
+        }
+        if a.expires_at_ms <= now || a.expires_at_ms > now.saturating_add(10 * 60 * 1000) {
+            return Err(bad("expired"));
+        }
+        let msg = agora_protocol::agent_install::signed_message(
+            &self.node_id,
+            &c.name,
+            &c.version,
+            &c.action_hash,
+            &a.nonce,
+            a.expires_at_ms,
+        );
+        if !self
+            .approvals
+            .verify_device(&a.device_id, &msg, &a.signature)
+        {
+            return Err(bad("signature"));
+        }
+        // After the signature, as for the other signed actions: only a trusted device learns that it is limited.
+        if self.limits.is_limited(&a.device_id) {
+            return Err(Error::new(ErrorCode::AuthForbidden).with("action", "agent_install"));
+        }
+        self.spend_nonce(&a.device_id, &a.nonce, a.expires_at_ms, now)
+            .map_err(|NonceSpent| bad("nonce"))
+    }
+
     /// ADR-0088: checks a `PreviewOpen` the hub routed here: a device this node trusts signed exactly this open (this node, this port,
     /// this lifetime) under `preview-action-v1`, the signature is unexpired and at most 5 minutes ahead, and its nonce is new (kept,
     /// on disk, until the signature's expiry). The signing device's id, which the forward names as its creator. A device the owner

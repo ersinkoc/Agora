@@ -62,6 +62,7 @@ cli-usage =
       agora update [--check] [--version X] [--release-url URL] [--release-key DOSYA] [--unsigned]
       agora adapter install AD [--registry URL] [--root-key DOSYA] [--yes] | update [AD] | list | remove AD
       agora agent install AD --list DOSYA [--root-key HEX|DOSYA] [--go-back]
+      agora agent source add DOSYA
       agora plugin new KİMLİK [KLASÖR] | check KLASÖR|DOSYA | pack KLASÖR [--out DOSYA] [--write-hashes] [--watch]
       agora doctor [--data DİZİN] [--manifests DİZİN] [--socket YOL]
       agora manual [KONU] [--json]
@@ -957,6 +958,9 @@ cli-agent-install-err-not-offered = Liste bu ajanı indirme olarak sunmuyor ({ $
 cli-agent-install-err-tool-missing = Bunun için gereken bir program kurulu değil: { $detail } ({ $code }). Hiçbir şey değişmedi.
 cli-agent-install-err-io-failed = Bir dosya yazılamadı ({ $code }: { $detail }). Hiçbir şey değişmedi.
 cli-agent-install-err-conflict = Bu ad kullanılamaz ({ $code }: { $detail }): başka bir ajan bu program adına zaten sahip ya da ajanın adı bin. Hiçbir şey değişmedi.
+cli-agent-install-err-approval-mismatch = Kurulmadı: bu makinenin şimdi kuracağı şey onaylanan şey değil ({ $code }: { $detail }). Hiçbir şey değişmedi; yeniden bakıp yeniden onaylayın.
+cli-agent-source-added = İmzalı ajan listesi sürüm { $version } ({ $count } ajan) bu makinenin kendi listesi olarak { $path } içinde saklandı. Pencere artık bunları bu makinede sunabilir (`agents.install` politikası); her kurulum yine bir kişinin onayını ister.
+cli-agent-source-no-root-key = Listeyi doğrulayacak kök anahtar yok: 64 karakterlik anahtarı { $path } olarak kaydedin. Hiçbir şey değişmedi.
 
 ## agora agent explain: yakalanmış bir ekranda hangi ekran kuralının karar verdiği. Kural kimlikleri, bölgeler ve durumlar manifestin kendi sözcükleridir.
 cli-explain-header = Ajan türü { $kind } ({ $source ->

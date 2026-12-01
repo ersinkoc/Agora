@@ -92,6 +92,8 @@ pub struct ControlContext {
     pub mesh: Option<Arc<crate::mesh_server::MeshServer>>,
     pub approvals: Option<Arc<crate::approvals::NodeApprovals>>,
     github_actions: Option<crate::github::actions::Preparer>,
+    /// ADR-0142: installing agent programs from the node's own signed list. `None`: the three commands are a missing capability.
+    installs: Option<Arc<crate::agent_installs::Installs>>,
     /// Transcripts of agents without a terminal (ADR-0038).
     pub chat: Arc<crate::chat::ChatBoard>,
     directories: Mutex<crate::directory::Bindings>,
@@ -187,6 +189,7 @@ impl ControlContext {
             running: AtomicU64::new(0),
             previews: Arc::new(crate::preview::Previews::new(Vec::new())),
             github_actions: None,
+            installs: None,
             seen: Mutex::new(IdempotencyCache::default()),
             settled: Condvar::new(),
         }
@@ -236,6 +239,13 @@ impl ControlContext {
     #[must_use]
     pub(crate) fn with_github_actions(mut self, data: PathBuf, stop: Arc<AtomicBool>) -> Self {
         self.github_actions = Some(crate::github::actions::Preparer::new(data, stop));
+        self
+    }
+
+    /// ADR-0142: the node's agent installs.
+    #[must_use]
+    pub fn with_installs(mut self, installs: Arc<crate::agent_installs::Installs>) -> Self {
+        self.installs = Some(installs);
         self
     }
 
