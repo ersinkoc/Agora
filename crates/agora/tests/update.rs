@@ -220,6 +220,15 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
         "/releases/download/v9.9.8/agora-manifest.json".into(),
         manifest("9.9.8", triple, &name, b"other bytes"),
     );
+    // A release whose manifest is larger than a manifest may be (a hostile host): refused without reading it all.
+    files.insert(
+        format!("/releases/download/v9.9.5/{name}"),
+        new_program.clone(),
+    );
+    files.insert(
+        "/releases/download/v9.9.5/agora-manifest.json".into(),
+        vec![b' '; 200 * 1024],
+    );
     // A release with checksum and signature files but no manifest: refused from 0.3.50 on.
     files.insert(
         format!("/releases/download/v9.9.6/{name}"),
@@ -300,6 +309,15 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
         !out.status.success(),
         "{}",
         String::from_utf8_lossy(&out.stdout)
+    );
+    assert_eq!(std::fs::read(&program).unwrap(), original);
+    // A manifest larger than a manifest may be: refused, its body never read whole.
+    let out = run(&["--version", "9.9.5", "--unsigned"], &home);
+    assert!(
+        !out.status.success()
+            && String::from_utf8_lossy(&out.stderr).contains("larger than a release file"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(std::fs::read(&program).unwrap(), original);
 

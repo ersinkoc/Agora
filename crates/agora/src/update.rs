@@ -84,6 +84,48 @@ fn curl(args: &[&str]) -> Result<String, String> {
     }
 }
 
+/// How long a small release file (the manifest, its signature) may take to arrive.
+const SMALL_FETCH_SECONDS: &str = "60";
+
+/// `url`'s body, at most `max` bytes (ADR-0019 Amendment A: the manifest and its signature): curl is told the limit, and the body is
+/// read through it too, since a body sent without a length passes curl's own check. Larger, or a failed fetch: `Err`.
+fn fetch_small(url: &str, max: usize) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let mut child = Command::new("curl")
+        .args([
+            "--fail",
+            "--silent",
+            "--location",
+            "--max-time",
+            SMALL_FETCH_SECONDS,
+            "--max-filesize",
+            &max.to_string(),
+            url,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "curl is not installed".to_string())?;
+    let mut body = Vec::new();
+    let read = match child.stdout.take() {
+        Some(out) => out.take(max as u64 + 1).read_to_end(&mut body).is_ok(),
+        None => false,
+    };
+    let too_large = || "the file is larger than a release file may be".to_string();
+    if !read || body.len() > max {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(too_large());
+    }
+    match child.wait() {
+        Ok(status) if status.success() => Ok(body),
+        // curl's own "maximum file size exceeded": the length the host announced is over the limit, so nothing was read.
+        Ok(status) if status.code() == Some(63) => Err(too_large()),
+        _ => Err(format!("could not fetch {url}")),
+    }
+}
+
 fn sha256_hex(path: &Path) -> Result<String, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let d = ring::digest::digest(&ring::digest::SHA256, &bytes);
@@ -130,7 +172,7 @@ fn fetch(
     let file = dir.join(&name);
     let file_s = file.to_string_lossy().into_owned();
     if has_manifest(version) {
-        return fetch_with_manifest(base, version, triple, o, dir, &url, &file);
+        return fetch_with_manifest(base, version, triple, o, &url, &file);
     }
     curl(&["-o", &file_s, &url]).map_err(fail)?;
     let sum_text = curl(&[&format!("{url}.sha256")]).map_err(fail)?;
@@ -178,7 +220,6 @@ fn fetch_with_manifest(
     version: &str,
     triple: &str,
     o: &Opts,
-    dir: &Path,
     url: &str,
     file: &Path,
 ) -> Result<PathBuf, (&'static str, String)> {
@@ -208,10 +249,13 @@ fn fetch_with_manifest(
         base.trim_end_matches('/'),
         release::MANIFEST_FILE
     );
-    let manifest_file = dir.join(release::MANIFEST_FILE);
-    curl(&["-o", &manifest_file.to_string_lossy(), &manifest_url]).map_err(fail)?;
-    let bytes = std::fs::read(&manifest_file).map_err(|e| fail(e.to_string()))?;
-    let sig = curl(&[&format!("{manifest_url}.sig")]);
+    // Both bounded (a hostile or broken host could send an endless file): the manifest to its cap, the signature to the SSHSIG cap.
+    let bytes = fetch_small(&manifest_url, release::MAX_MANIFEST_BYTES).map_err(fail)?;
+    let sig = fetch_small(
+        &format!("{manifest_url}.sig"),
+        agora_protocol::sshsig::MAX_SIGNATURE_TEXT,
+    )
+    .map(|b| String::from_utf8_lossy(&b).into_owned());
     let manifest = match (sig, o.unsigned) {
         (Ok(sig), _) => {
             let key_file = o
