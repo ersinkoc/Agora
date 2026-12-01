@@ -352,6 +352,24 @@ socket and the uplink another 7 ms or so. So the machine runs out of CPU because
 the node is wasteful per byte; cutting what it adds could give back about a third of its CPU, not the several times the wrong figure
 suggested.
 
+**What trimming it gave (t-569, nothing kept).** Per thread over a whole run (release, perf-panes 16): the node's `agora-terminal` actors
+19.8 ms per MB, the pseudo-terminal readers 5.7, everything else about 3 (uplink 1.4, supervisor 0.7, relay and control under 1). Under
+a flood the pseudo-terminal is read in small pieces (456 bytes on average for `yes` on Linux, 2,000 and more pieces per MB), and the
+per-piece costs were the candidate: one lock, one wake-up and one broadcast each. Taking what already waits behind a piece (up to the
+reader's 16 KiB, so a lone echo is not held) gave in `agora-bench` 85 → 94 MB/s and 29.6 → 27.0 ms per MB for one terminal, 208 → 214
+MB/s for six; in the real path it did not: the node 27.3–27.8 ms per MB before, 28.1–28.4 after (3 runs each), the six-pane flood
+59.3–59.6 MB/s before, 53.8–54.3 after (the larger frames do worse further on), the echo while five flood p95 66 against 60–69 ms. It is
+not kept. The copy of each piece for subscribers is about a microsecond per 16 KiB and the relay's local-socket hop under 1 ms per MB:
+not worth a change either. The bench's own per-MB cost rises from 17 ms with one terminal to 26 with six (this machine is 6 cores with
+two threads each), which is what the node shows in the real run: the node's path is the emulator's cost under parallel load, about 10 %
+over the bare emulator.
+
+**Why not lower the priority of the terminals nobody types in (option b).** On Linux an unprivileged process can raise a thread's nice
+value but not lower it again unless `RLIMIT_NICE` allows it (`ulimit -e` is 0 here, the default on most distributions), and leaving
+`SCHED_IDLE` needs the same; a pane lowered while quiet would stay slow once its person starts typing in it, the one that matters.
+`SCHED_BATCH` can be left but does little, and the nice-10 run above showed the typed pane's own thread suffering. Windows and macOS can
+lower and restore; Linux, where it matters most here, cannot.
+
 **On Windows at 125 % and 150 % (2026-12-01, mesh task t-393).** The same script on WHITE (Windows 11 Pro 10.0.26300, Ryzen 9 9950X3D,
 32 logical CPUs), a debug build of `main` at baf8f362 (window credits on), headless Chromium 1248 (Playwright 1.64), 1440x900 CSS
 pixels at a device scale factor of 1.25 and 1.5 (`PERF_SCALE`). Other agents ran on the machine meanwhile (38–59 % CPU). The Shell

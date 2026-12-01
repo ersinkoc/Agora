@@ -18,8 +18,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   hub drains 32 KiB per pass then reads first, a smaller window budget, the five panes' xterm work). Most of the node's CPU is its
   per-terminal emulator threads (`agora-terminal`, ~75 %), 27.8 ms per MB in all (the bare emulator path ~16, the node's terminal path
   ~21: `agora-bench` `node-terminal-throughput`); the floods write ~140 MB/s. Agents at nice 10 and all terminal threads at nice 10 did
-  not help. Ways on, for a decision: trim the ~30 % the node adds around the emulator, or a lower priority for the terminals nobody is
-  typing in.
+  not help. Trimming what the node adds (batching what waits behind a piece) helped
+  the bench and not the real path (t-569, not kept); a lower priority for quiet terminals cannot be undone on Linux without
+  `RLIMIT_NICE`. Left as today's single-machine stress limit (performance.md); reopen if a faster emulator or a node on another machine
+  than the browser changes the numbers.
 - **Renderer stalls on Windows with several panes flooding** (design/performance.md "Many panes in a real browser", the Windows
   part, 2026-12-01): in headless Chromium on WHITE, four or six panes flooding give 4–8 main-thread stalls of 400–500 ms (frames
   p95 ~450 ms) that land on whatever runs (a minor GC, paint, layerize, an input event), and the echo while five panes flood is
