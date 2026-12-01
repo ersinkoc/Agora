@@ -238,16 +238,17 @@ export function App() {
       if (!ok.agentPackageList) throw { code: 'protocol.capability_missing' };
       return packagesOf(ok.agentPackageList);
     },
-    plan: async (node, name) => {
-      const ok = await api.command(node, { agentInstallPlan: { name, version: '' } });
+    plan: async (node, name, version) => {
+      const ok = await api.command(node, { agentInstallPlan: { name, version } });
       const plan = planOf(ok.agentInstallPlan);
       if (!plan) throw { code: 'protocol.capability_missing' };
       return plan;
     },
-    install: async (node, plan) => {
-      // Signed for the list's own version (empty): the node checks the hash of its plan, which names the version.
-      const authorization = await signInstall(device, node, plan, '');
-      const ok = await api.command(node, { agentInstall: { name: plan.action.name, version: '', actionHash: plan.hash, authorization } });
+    install: async (node, plan, version) => {
+      // Signed for the list's own version (empty), or, going back, for that version named outright: the node checks the hash of its
+      // plan, which names the version and the change.
+      const authorization = await signInstall(device, node, plan, version);
+      const ok = await api.command(node, { agentInstall: { name: plan.action.name, version, actionHash: plan.hash, authorization } });
       const id = ok.agentInstallStarted?.installId ?? '';
       if (!id) throw { code: 'protocol.capability_missing' };
       return id;

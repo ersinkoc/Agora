@@ -1743,8 +1743,10 @@ refuses every install (`node.policy_denied`, `rule = install_off`). The signatur
 the hub's command enters (a node that cannot check signatures refuses it, `rule = install.authorization`; the routed command is tried once,
 never again on a lost answer); the local socket is the owner. Before answering, the node also plans once without the lock, so a plan that
 no longer matches is refused at once; a second install while one runs is `agent.install.in_progress`. This step offers only the list's own
-version: another `version` is `agent.install.not_offered` (`detail = version`), and a plan below the installed version is never approved by
-a signature (`agent.install.downgrade`; going back, ADR-0142 item 6, is a later step). Rung-3 results with no code of their own on the wire
+version: another `version` is `agent.install.not_offered` (`detail = version`). Going back (ADR-0142 item 6) is the list's own version when
+it is below the installed one: the plan's change is `GO_BACK`, and a signature approves it only when the request named that version
+outright (`AgentInstallPlan` and `AgentInstall` with `version` set); for "the list's version" (`version` empty) it is
+`agent.install.downgrade`. Going back to a kept version the list no longer names is a later step. Rung-3 results with no code of their own on the wire
 are carried by the nearest one with their word first in `detail`: a launcher name another agent owns as `not_offered`
 (`conflict_...`), a missing `curl` or `ssh-keygen` as `unsupported_platform` (`tool_missing_...`), a file system failure the system
 refused for want of rights as `needs_admin`, any other as `internal` (`incident_id = agent_install_<io kind>`). The outcome is the event `AgentInstallFinished` (111), recorded by

@@ -208,8 +208,15 @@ impl Installs {
         let plan = self
             .plan(&list, &req.name, &req.version)
             .map_err(|e| wire(&req.name, &e))?;
-        Approval::signed(&plan, &self.node_id, list.version, &req.action_hash)
-            .map_err(|e| wire(&req.name, &e))?;
+        // ADR-0142 item 6: going back only when the request named the version itself (the window's "Go back to X").
+        Approval::signed(
+            &plan,
+            &self.node_id,
+            list.version,
+            &req.action_hash,
+            !req.version.is_empty(),
+        )
+        .map_err(|e| wire(&req.name, &e))?;
         if self.busy.swap(true, Ordering::AcqRel) {
             return Err(wire(
                 &req.name,
@@ -260,7 +267,13 @@ impl Installs {
                             detail: "version".into(),
                         });
                     }
-                    let approval = Approval::signed(&plan, &node_id, list.version, &hash)?;
+                    let approval = Approval::signed(
+                        &plan,
+                        &node_id,
+                        list.version,
+                        &hash,
+                        !version.is_empty(),
+                    )?;
                     Ok((plan, approval))
                 };
                 let outcome = install(&home, &replan);
@@ -612,6 +625,50 @@ mod tests {
         let good = signed(&i, "1.2.3");
         i.start_with(&good, |_, _| panic!("install panicked"))
             .unwrap();
+        settled(&i);
+    }
+
+    /// ADR-0142 item 6: when the list names a version below the one installed, going back to it starts only when the request names that
+    /// version itself (the window's "Go back to X"); the same signature for "the list's version" is `downgrade`.
+    #[test]
+    fn going_back_starts_only_when_the_version_is_named() {
+        let home = Home::with_list("goback", "1.0.0");
+        let dir = inst::agents_dir(&home.0).join("fake-agent");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("current"), "2.0.0").unwrap();
+        let i = home.installs(false);
+        let list = i.packages().unwrap();
+        assert_eq!(
+            list.packages[0].state(),
+            AgentPackageState::NewerThanAllowed
+        );
+        let named = signed(&i, "1.0.0");
+        assert_eq!(
+            i.plan_result(&v1::AgentInstallPlan {
+                name: "fake-agent".into(),
+                version: "1.0.0".into(),
+            })
+            .unwrap()
+            .action
+            .unwrap()
+            .change(),
+            v1::AgentInstallChange::GoBack
+        );
+        let mut unnamed = named.clone();
+        unnamed.version.clear();
+        let e = i.start_with(&unnamed, |_, _| unreachable!()).unwrap_err();
+        assert_eq!(e.code, ErrorCode::AgentInstallDowngrade);
+        i.start_with(&named, |_, replan| {
+            assert!(
+                replan().is_ok(),
+                "the plan made again under the lock is approved too"
+            );
+            Err(InstallError {
+                code: Code::DownloadFailed,
+                detail: "test".into(),
+            })
+        })
+        .unwrap();
         settled(&i);
     }
 

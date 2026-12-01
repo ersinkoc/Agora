@@ -1940,7 +1940,7 @@ fn a_signed_approval_holds_only_for_the_exact_plan_the_node_made() {
     let o = Opts::new("1.2.3", GOOD);
     let p = plan(&list(&o), "fake-agent", PLATFORM, &home.0).unwrap();
     let hash = action_hash(&p, "n1", 3);
-    assert!(Approval::signed(&p, "n1", 3, &hash).is_ok());
+    assert!(Approval::signed(&p, "n1", 3, &hash, false).is_ok());
     // Another node, another list version, one byte off, or nothing: refused.
     for (node, version, h) in [
         ("n2", 3, hash.to_vec()),
@@ -1953,7 +1953,9 @@ fn a_signed_approval_holds_only_for_the_exact_plan_the_node_made() {
         ("n1", 3, Vec::new()),
     ] {
         assert_eq!(
-            Approval::signed(&p, node, version, &h).unwrap_err().code,
+            Approval::signed(&p, node, version, &h, false)
+                .unwrap_err()
+                .code,
             Code::ApprovalMismatch,
             "{node} {version}"
         );
@@ -1970,7 +1972,7 @@ fn a_signed_approval_holds_only_for_the_exact_plan_the_node_made() {
 }
 
 #[test]
-fn a_signature_never_approves_going_back() {
+fn a_signature_approves_going_back_only_when_the_version_was_asked_for() {
     if skip() {
         return;
     }
@@ -1985,9 +1987,31 @@ fn a_signature_never_approves_going_back() {
     .unwrap();
     assert_eq!(p.change, Change::Downgrade);
     let hash = action_hash(&p, "n1", 3);
+    // Not asked for by its version: never, whatever was signed.
     assert_eq!(
-        Approval::signed(&p, "n1", 3, &hash).unwrap_err().code,
+        Approval::signed(&p, "n1", 3, &hash, false)
+            .unwrap_err()
+            .code,
         Code::Downgrade
+    );
+    // Asked for by its version and signed as GO_BACK (the change is in the hash): approved, and it installs.
+    assert_eq!(
+        action(&p, "n1", 3).change,
+        agora_protocol::v1::AgentInstallChange::GoBack as i32
+    );
+    let a = Approval::signed(&p, "n1", 3, &hash, true).unwrap();
+    let net = Net::serving(GOOD);
+    let o = install(&p, &a, &home.0, &tools(&net, &Sig(true))).unwrap();
+    assert_eq!(
+        (o.version.as_str(), o.previous.as_deref()),
+        ("1.0.0", Some("2.0.0"))
+    );
+    // A hash of anything else is still a mismatch.
+    assert_eq!(
+        Approval::signed(&p, "n1", 3, &[0; 32], true)
+            .unwrap_err()
+            .code,
+        Code::ApprovalMismatch
     );
 }
 
@@ -2005,7 +2029,7 @@ fn a_signed_install_plans_again_under_the_lock() {
     let net = Net::serving(GOOD);
     let replan = || {
         let p = plan(&l, "fake-agent", PLATFORM, &home.0)?;
-        let a = Approval::signed(&p, "n1", 3, &signed)?;
+        let a = Approval::signed(&p, "n1", 3, &signed, false)?;
         Ok((p, a))
     };
     let out = install_replanned(&home.0, &tools(&net, &Sig(true)), replan).unwrap();

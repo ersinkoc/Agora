@@ -409,15 +409,17 @@ pub fn action_hash(plan: &Plan, node_id: &str, list_version: u64) -> [u8; 32] {
 impl Approval {
     /// ADR-0142 item 4: a person's device signed `approved_hash` for this node (the caller verified the signature, its device, its
     /// expiry and its nonce). It approves `plan` only when the node's own plan hashes to exactly that; one byte of difference (the
-    /// list, the installed version, another install) is `approval_mismatch`. Going back is not offered through a signature yet
-    /// (ADR-0142 item 6 is a later step), so a plan lower than what is installed is refused as `downgrade` whatever was signed.
+    /// list, the installed version, another install) is `approval_mismatch`. Going back (ADR-0142 item 6, ADR-0087 item 9: never by
+    /// accident) is approved only when the request named that older version itself (`go_back`) and the signed action says `GO_BACK`
+    /// (its change is in the hash); a plan lower than what is installed that was not asked for by its version is `downgrade`.
     pub fn signed(
         plan: &Plan,
         node_id: &str,
         list_version: u64,
         approved_hash: &[u8],
+        go_back: bool,
     ) -> Result<Self, InstallError> {
-        if plan.change == Change::Downgrade {
+        if plan.change == Change::Downgrade && !go_back {
             return err(Code::Downgrade, plan.installed.clone().unwrap_or_default());
         }
         if action_hash(plan, node_id, list_version).as_slice() != approved_hash {

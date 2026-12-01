@@ -6,7 +6,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
-import type { InstallAction, InstallFinished, InstallPlan, Package } from '../net/agentInstall';
+import { actionBytes, type InstallAction, type InstallFinished, type InstallPlan, type Package } from '../net/agentInstall';
 import { InstallDialog, InstallList, type InstallActions } from './AgentInstall';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -58,6 +58,26 @@ describe('installing an agent from the window', () => {
     expect(buttons).toEqual(['Install', 'Update']);
   });
 
+  it('offers going back where the list names a version below the installed one, and names that version in the plan and the send', async () => {
+    const back = { ...PLAN.action, version: '0.8.0', installedVersion: '0.9.0', change: 4 };
+    const backPlan: InstallPlan = { action: back, hash: new Uint8Array(await crypto.subtle.digest('SHA-256', actionBytes(back) as BufferSource)) };
+    const plan = vi.fn(async () => backPlan);
+    const install = vi.fn(async () => 'install-9');
+    const actions: InstallActions = { list: async () => [pkg('codex', 'newer', { version: '0.8.0', installedVersion: '0.9.0' })], plan, install };
+    act(() => root.render(<InstallList machine={MACHINE} actions={actions} finished={[]} />));
+    await settle();
+    act(() => button(/^Go back to 0\.8\.0$/)!.click());
+    await settle();
+    expect(plan).toHaveBeenCalledWith('laptop', 'codex', '0.8.0');
+    for (let i = 0; i < 100 && !text().includes('Goes to'); i++) await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+    expect(text()).toContain('Go back to');
+    expect(text()).toContain('0.9.0 → 0.8.0');
+    const inDialog = [...document.querySelectorAll('[role=alertdialog] button')].find((b) => b.textContent === 'Go back to 0.8.0') as HTMLButtonElement;
+    act(() => inDialog.click());
+    await settle();
+    expect(install).toHaveBeenCalledWith('laptop', backPlan, '0.8.0');
+  });
+
   it('shows the machine\'s plan, signs it, and says how it ended', async () => {
     const install = vi.fn(async () => 'install-7');
     const actions: InstallActions = { list: async () => [], plan: async () => PLAN, install };
@@ -74,7 +94,7 @@ describe('installing an agent from the window', () => {
     expect(document.activeElement?.textContent).toBe('Not now');
     act(() => button(/^Install$/)!.click());
     await settle();
-    expect(install).toHaveBeenCalledWith('laptop', PLAN);
+    expect(install).toHaveBeenCalledWith('laptop', PLAN, '');
     expect(text()).toContain('Installing on laptop');
     render([{ node: 'laptop', installId: 'install-7', name: 'opencode', version: '1.4.2', previous: '', code: '', detail: '' }]);
     expect(text()).toContain('Installed OpenCode 1.4.2.');

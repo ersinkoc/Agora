@@ -8,6 +8,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **appViewerGates.test.tsx flakes under the full web suite** (t-618, 2026-12-01): "another device is not offered for removal" and
+  "forgetting a machine is the owner's alone" failed once in a full `vitest run` and passed alone and in the next two full runs; a wait
+  that settles one tick is the likely cause.
 - **`agora node trust --data DIR` writes where the node never reads** (t-621, gmktec, 2026-12-01): given the Agora home instead of its
   `data` folder, it writes `DIR/trusted-devices` and says the device "can now answer approvals", while the node reads
   `<home>/data/trusted-devices`, so every signed action is refused (`not_approved`, `signature`). It should refuse a folder that is not

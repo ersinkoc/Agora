@@ -28,6 +28,13 @@ for (const scheme of ['dark', 'light']) {
   await dialog.getByRole('button', { name: 'Update' }).click();
   await dialog.getByText(/^Installed Codex/).waitFor({ timeout: 5000 });
   await page.screenshot({ path: join(out, `settings-agent-install-done-${scheme}.png`) });
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  // ADR-0142 item 6: the list names a version below the installed one.
+  await page.getByRole('button', { name: 'Go back to 0.8.5' }).click();
+  await dialog.getByText('Goes to').waitFor();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(out, `settings-agent-go-back-${scheme}.png`) });
+  await dialog.getByRole('button', { name: 'Not now' }).click();
   await ctx.close();
 }
 await browser.close();

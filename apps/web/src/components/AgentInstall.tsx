@@ -6,13 +6,17 @@ import { plainText } from '../net/agentKinds';
 import { Icon } from './Icon';
 import { Button, KeyValue, Pill, Tag } from './kit';
 import { isolated } from './pairChoice';
+import { agora } from '../gen/agora.js';
+
+const CHANGE = agora.v1.AgentInstallChange;
 
 /** What installing asks of a machine: its list, its plan for one entry, and the install of that plan (signed by this device in the caller;
  * the answer is the machine's id for the attempt). */
 export interface InstallActions {
   list: (node: string) => Promise<Package[]>;
-  plan: (node: string, name: string) => Promise<InstallPlan>;
-  install: (node: string, plan: InstallPlan) => Promise<string>;
+  /** `version`: empty for the list's own; the list's version named outright to go back to it (ADR-0142 item 6). */
+  plan: (node: string, name: string, version: string) => Promise<InstallPlan>;
+  install: (node: string, plan: InstallPlan, version: string) => Promise<string>;
 }
 
 const STATE_TONE: Record<string, 'finished' | 'accent' | 'danger' | 'idle' | 'plain'> = {
@@ -51,6 +55,7 @@ export function InstallList({ machine, actions, finished }: { machine: { id: str
               </span>
               <Pill tone={STATE_TONE[p.state] ?? 'plain'}>{t(`install-state-${p.state}`, { version: plainText(p.installedVersion, 24) })}</Pill>
               {installable(p) && <Button size="sm" variant="primary" onClick={() => setOpen(p)}>{t(p.state === 'outdated' ? 'install-update' : 'install-install')}</Button>}
+              {p.state === 'newer' && <Button size="sm" onClick={() => setOpen(p)}>{t('install-go-back', { version: plainText(p.version, 24) })}</Button>}
             </li>
           ))}
         </ul>}
@@ -69,6 +74,8 @@ export function InstallDialog({ machine, pkg, actions, finished, onClose, initia
   /** The gallery: a plan to show at once, without asking a machine. */
   initial?: InstallPlan;
 }) {
+  // ADR-0142 item 6: the list names a version below the installed one; going back to it names that version in the plan and the signature.
+  const goingBack = pkg.state === 'newer';
   const [plan, setPlan] = useState<InstallPlan | undefined>(initial);
   const [failure, setFailure] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -78,7 +85,7 @@ export function InstallDialog({ machine, pkg, actions, finished, onClose, initia
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
     if (initial) return;
-    actions.plan(machine.id, pkg.name).then(async (p) => {
+    actions.plan(machine.id, pkg.name, goingBack ? pkg.version : '').then(async (p) => {
       if (!mounted.current) return;
       // A window signs only a hash it computed itself from the fields it shows.
       if (!(await planHolds(machine.id, p))) { setFailure('install-err-plan'); return; }
@@ -96,7 +103,7 @@ export function InstallDialog({ machine, pkg, actions, finished, onClose, initia
     setBusy(true);
     setFailure(undefined);
     try {
-      const id = await actions.install(machine.id, plan);
+      const id = await actions.install(machine.id, plan, goingBack ? plan.action.version : '');
       if (mounted.current) setInstallId(id);
     } catch (e) {
       if (mounted.current) setFailure(installErrorKey((e as { code?: string })?.code));
@@ -116,7 +123,8 @@ export function InstallDialog({ machine, pkg, actions, finished, onClose, initia
   ] : [];
   const waiting = !!installId && !done;
   // Worded from the plan once it is here (what is signed), else from the list: the list may have changed since it was read.
-  const updating = plan ? plan.action.change === 2 : pkg.state === 'outdated';
+  const updating = plan ? plan.action.change === CHANGE.AGENT_INSTALL_CHANGE_UPGRADE : pkg.state === 'outdated';
+  const back = plan ? plan.action.change === CHANGE.AGENT_INSTALL_CHANGE_GO_BACK : goingBack;
   return (
     <Dialog.Root open onOpenChange={(o) => { if (!o && !busy) onClose(); }}>
       <Dialog.Portal>
@@ -131,7 +139,7 @@ export function InstallDialog({ machine, pkg, actions, finished, onClose, initia
             <span aria-hidden className="kit-chip kit-tone-accent"><Icon name="download" /></span>
             <div className="grid min-w-0 gap-1">
               <Dialog.Title className="m-0 text-base font-semibold tracking-normal text-ink normal-case">
-                {t(updating ? 'install-title-update' : 'install-title', { agent: plainText(pkg.display || pkg.name, 40), name: isolated(machine.name) })}
+                {t(back ? 'install-title-go-back' : updating ? 'install-title-update' : 'install-title', { agent: plainText(pkg.display || pkg.name, 40), name: isolated(machine.name), version: plainText(pkg.version, 24) })}
               </Dialog.Title>
               <p id="install-explain" className="muted m-0">{t('install-explain')}</p>
             </div>
@@ -159,7 +167,7 @@ export function InstallDialog({ machine, pkg, actions, finished, onClose, initia
               <div className="flex flex-wrap justify-end gap-2">
                 <Button data-keep disabled={busy} onClick={onClose}>{t('install-not-now')}</Button>
                 <Button variant="primary" disabled={busy} onClick={() => void install()}>
-                  <Icon name="download" className="size-3.5" />{t(updating ? 'install-update' : 'install-install')}
+                  <Icon name="download" className="size-3.5" />{t(back ? 'install-go-back' : updating ? 'install-update' : 'install-install', { version: plainText(plan?.action.version ?? pkg.version, 24) })}
                 </Button>
               </div>
             </>

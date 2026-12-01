@@ -275,14 +275,17 @@ function useDemoInstalls(): { actions: InstallActions; finished: InstallFinished
       { name: 'opencode', display: 'OpenCode', publisher: 'sst', version: '1.4.2', installedVersion: '', state: 'missing', yours: false, changelog: '' },
       { name: 'codex', display: 'Codex', publisher: 'openai', version: '0.9.0', installedVersion: '0.8.0', state: 'outdated', yours: false, changelog: '' },
       { name: 'claude-code', display: 'Claude Code', publisher: 'anthropic', version: '2.1.0', installedVersion: '2.1.0', state: 'installed', yours: false, changelog: '' },
+      { name: 'gemini', display: 'Gemini CLI', publisher: 'google', version: '0.8.5', installedVersion: '0.9.0', state: 'newer', yours: false, changelog: '' },
     ],
-    plan: async (node, name) => {
+    plan: async (node, name, asked) => {
+      const back = name === 'gemini';
+      const version = back ? asked || '0.8.5' : name === 'codex' ? '0.9.0' : '1.4.2';
       const action: InstallAction = {
-        nodeId: node, name, display: name === 'codex' ? 'Codex' : 'OpenCode', version: name === 'codex' ? '0.9.0' : '1.4.2',
-        installedVersion: name === 'codex' ? '0.8.0' : '', change: name === 'codex' ? 2 : 1, installer: 'binary-download', platform: 'linux-x86_64',
-        url: `https://downloads.example.org/${name}-linux-x86_64.tar.gz`, sha256: 'a'.repeat(64), archivePath: name, publisher: name === 'codex' ? 'openai' : 'sst',
-        publisherKey: '1'.repeat(64), signatureKey: name === 'codex' ? 'openai-2026' : '', targetDir: `/home/you/.agora/agents/${name}/${name === 'codex' ? '0.9.0' : '1.4.2'}`,
-        launcher: name, listVersion: 7, verifyArgs: ['--version'],
+        nodeId: node, name, display: back ? 'Gemini CLI' : name === 'codex' ? 'Codex' : 'OpenCode', version,
+        installedVersion: back ? '0.9.0' : name === 'codex' ? '0.8.0' : '', change: back ? 4 : name === 'codex' ? 2 : 1, installer: 'binary-download',
+        platform: 'linux-x86_64', url: `https://downloads.example.org/${name}-linux-x86_64.tar.gz`, sha256: 'a'.repeat(64), archivePath: name,
+        publisher: back ? 'google' : name === 'codex' ? 'openai' : 'sst', publisherKey: '1'.repeat(64), signatureKey: name === 'codex' ? 'openai-2026' : '',
+        targetDir: `/home/you/.agora/agents/${name}/${version}`, launcher: name, listVersion: 7, verifyArgs: ['--version'],
       };
       const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', actionBytes(action) as BufferSource));
       return { action, hash };
