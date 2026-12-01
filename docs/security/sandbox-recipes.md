@@ -49,9 +49,11 @@ home); nothing else of the data folder. To run confined, `npx` and `uvx` will us
 A confined agent may use its own terminal (also by name: `/dev/stdout`, `/dev/stderr`, `/dev/tty`) and the device files every program
 needs (`/dev/null`, `zero`, `full`, `random`, `urandom`, `ptmx` and `/dev/shm`), and no other terminal of yours: it cannot read what you
 type in another terminal (another agent's, or your own shell) or write into one. A program that makes a terminal of its own (`tmux`,
-`script`, `expect`, a shell tool that runs commands in a terminal it opens) therefore fails in a confined agent. It works only with
-`sandbox.write = /dev/pts`, and that line gives every confined agent of the machine **every terminal of this user**, to read and to write;
-`agora doctor` names it. Keep it off unless an agent you trust must have it.
+`script`, `expect`, a shell tool that runs commands in a terminal it opens) therefore fails in a confined agent. The one owner opt-in, on
+Linux and macOS alike, is `sandbox.write = /dev/pts` ("confined agents may open terminals"); it **reopens every terminal of the user** to
+every confined agent of the machine, to read and to write, and `agora doctor` names it. Keep it off unless an agent you trust must have it.
+Other ways to another terminal stay closed on Linux: its name (`/dev/pts/N`), `/proc/<pid>/fd/<n>` of the process that holds it (Landlock
+keeps a confined process out of processes outside its domain), and `/dev/ptmx`, which only makes a new pair of the agent's own.
 
 ## Unix sockets, the ssh-agent and `git push` over ssh (ADR-0083)
 

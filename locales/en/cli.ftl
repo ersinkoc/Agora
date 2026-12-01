@@ -196,7 +196,7 @@ doctor-agent-missing = { $detail } ({ $from ->
     }): this machine cannot find `{ $program }` in its PATH. Install it there, or start the node from a terminal where `{ $program }` runs.
 doctor-policy-path-dropped = The node's policy line "{ $detail }" names a path the node cannot use (relative, "..", or "~" without a home folder); agents start without it. Write a full path or one starting with "~/".
 doctor-policy-path-missing = The node's policy line "{ $detail }" names a path that does not exist yet; agents start without it until it does.
-doctor-policy-write-terminals = The node's policy line "{ $detail }" gives confined agents every terminal of this user: an agent can read what you type in another terminal (another agent's, or your own shell) and write into it. Keep it only for an agent that must make terminals of its own (tmux, script, expect).
+doctor-policy-write-terminals = The node's policy line "{ $detail }" lets confined agents open terminals, and so reopens every terminal of the user to every confined agent on this machine: an agent can read what you type in another terminal (another agent's, or your own shell) and write into it. Keep it only if an agent must make terminals of its own (tmux, script, expect).
 doctor-policy-restart = The node reads its policy file { $detail } only when it starts: after you change it, restart the node ("agora node run"). Trusting or removing a device needs no restart.
 doctor-policy-changed = The policy file { $detail } changed after this node started, so the change does not apply yet. Restart the node ("agora node run") to apply it.
 doctor-signed-commands = Commands sent to this machine through the hub need a signature from one of your trusted devices: { $detail }.
