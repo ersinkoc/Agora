@@ -242,7 +242,7 @@ fn receive_within(
 // ---- an update on this node ------------------------------------------------------------------------------------------------
 
 /// The capability a node offers once it applies updates from its hub (offered when the apply step is built).
-pub const CAPABILITY: &str = "node.update.v1";
+pub const CAPABILITY: &str = agora_protocol::handshake::NODE_UPDATE_V1;
 /// Set by a supervisor that restarts its node into an update and puts the previous program back when the new one fails
 /// (`AGORA_SUPERVISOR=update-v1`); without it an update is `update.supervisor_too_old` until the service is restarted once.
 pub const SUPERVISOR_ENV: &str = "AGORA_SUPERVISOR";

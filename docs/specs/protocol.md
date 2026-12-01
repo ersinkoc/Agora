@@ -1819,7 +1819,9 @@ signature (a device it trusts and has not limited to projects, the nonce spent o
 policy follows (`update.channel = stable | preview`, default stable, a typo stable: else `update.channel`), its own target
 (`update.manifest`, `field` `target`), a release that never failed here (`<data>/update-failed`: `update.failed_before`), one at a
 time (`update.busy`); only then does it fetch into a fresh private folder under `<data>/update-staging` (an earlier update's leftovers
-removed). `update.auto = off | stable | preview` (default and typo off) is read but not used yet.
+removed). `update.auto = off | stable | preview` (default and typo off) is read but not used yet. The hub routes a window's `NodeUpdate` only from
+the unscoped owner (`auth.forbidden` otherwise), only to a node that offers `node.update.v1` (it does under a supervisor that restarts
+into an update: `protocol.capability_missing` otherwise), and never for a version newer than the hub's own (`update.not_available`).
 `NodeUpdateProgress` (Event 114: `node_id`, `version`, `stage` one of `downloading`, `verifying`, `restarting`, `done`, `refused`,
 `put_back`, `code`, `at_ms`) says how it goes; a member's scope never gets it. Errors: the eleven `update.*` codes (error-codes.md).
 What a node checks and when it applies one: ADR-0019 Amendment A.

@@ -102,6 +102,8 @@ const HUB_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::SHARE_ITEMS,
     // ADR-0019 Amendment A (t-601): keeps the releases its owner added (`agora hub releases`) and answers `ReleaseList`.
     agora_protocol::handshake::HUB_RELEASES_V1,
+    // ADR-0019 Amendment A: routes a window's `NodeUpdate` to a node that offers it (and none newer than this hub).
+    agora_protocol::handshake::NODE_UPDATE_V1,
     // ADR-0088 Amendment A: the hub routes a window's signed `PreviewOpen`, `PreviewClose` and `PreviewList`, and carries the forward's
     // connections itself (its own `PreviewConnect`; a window's stays refused).
     "preview.v1",

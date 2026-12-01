@@ -943,6 +943,11 @@ impl Router {
             ) => Some("agents.install"),
             // t-606: a sign-in goes only to a node that keeps pending sign-ins.
             Some(command_request::Command::AgentSignIn(_)) => Some("agent.sign_in.v1"),
+            // ADR-0019 Amendment A: an update goes only to a node that applies updates from the hub (under a supervisor that restarts
+            // into one).
+            Some(command_request::Command::NodeUpdate(_)) => {
+                Some(agora_protocol::handshake::NODE_UPDATE_V1)
+            }
             // ADR-0064 decision 3: the window's clean-up goes only to a node that answers it.
             Some(
                 command_request::Command::WorkspacesList(_)
@@ -965,6 +970,15 @@ impl Router {
             return Err(
                 Error::new(ErrorCode::ProtocolCapabilityMissing).with("capability", "device.trust")
             );
+        }
+        // ADR-0019 Amendment A decision 9: never an update to a version newer than this hub's own (nodes never run ahead of their
+        // hub). The node checks the person's signature, its own channel and target, and the release itself.
+        if let Some(command_request::Command::NodeUpdate(u)) = &request.command {
+            if agora_protocol::release::newer(&u.version, env!("CARGO_PKG_VERSION")) {
+                return Err(
+                    Error::new(ErrorCode::UpdateNotAvailable).with("version", u.version.as_str())
+                );
+            }
         }
         // ADR-0059: an older node would start the agent without the options it does not know (it would ask after all): refused here
         // instead, so the window says so rather than showing an agent that behaves otherwise than chosen.
@@ -1386,6 +1400,34 @@ mod tests {
         ));
         assert!(old_rx.try_recv().is_err());
         assert!(r.send("new", request).is_ok());
+        assert!(matches!(new_rx.try_recv(), Ok(ToNode::Command { .. })));
+    }
+
+    /// ADR-0019 Amendment A (t-645): a window's update goes only to a node that applies updates from the hub, and never to a version
+    /// newer than this hub's own; the node checks everything else itself.
+    #[test]
+    fn an_update_goes_only_to_a_node_that_offers_it_and_never_past_the_hub() {
+        let r = Router::new();
+        let cap = agora_protocol::handshake::NODE_UPDATE_V1;
+        let (_old, mut old_rx) = r.register("old");
+        let (_new, mut new_rx) = r.register_with_capabilities("new", vec![cap.into()]);
+        let update = |node: &str, version: &str| {
+            let mut request = req(node);
+            request.command = Some(command_request::Command::NodeUpdate(v1::NodeUpdate {
+                version: version.into(),
+                ..Default::default()
+            }));
+            request
+        };
+        let refused = r.send("old", update("old", "0.0.1")).err().unwrap();
+        assert_eq!(refused.code, ErrorCode::ProtocolCapabilityMissing);
+        assert!(old_rx.try_recv().is_err());
+        let ahead = r.send("new", update("new", "999.0.0")).err().unwrap();
+        assert_eq!(ahead.code, ErrorCode::UpdateNotAvailable);
+        assert!(new_rx.try_recv().is_err());
+        assert!(r
+            .send("new", update("new", env!("CARGO_PKG_VERSION")))
+            .is_ok());
         assert!(matches!(new_rx.try_recv(), Ok(ToNode::Command { .. })));
     }
 

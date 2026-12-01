@@ -110,6 +110,9 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             && (!matches!(c, C::AgentSignIn(_)) || (who.role == Role::Owner && who.projects.is_none()))
             && (!matches!(c, C::AgentPackageList(_) | C::AgentInstallPlan(_) | C::AgentInstall(_))
                 || (who.role == Role::Owner && who.projects.is_none()))
+            // ADR-0019 Amendment A: replacing a machine's program (the one that enforces every limit) is the unscoped owner's, said
+            // outright; the node refuses a device limited to projects too.
+            && (!matches!(c, C::NodeUpdate(_)) || (who.role == Role::Owner && who.projects.is_none()))
             && (who.role != Role::Viewer || viewer_may(c))
             && scope.is_none_or(|s| s.command_allowed(&req.target_node, c))
     });
@@ -470,6 +473,8 @@ mod tests {
             C::AgentPackageList(v1::AgentPackageList::default()),
             C::AgentInstallPlan(v1::AgentInstallPlan::default()),
             C::AgentInstall(v1::AgentInstall::default()),
+            // ADR-0019 Amendment A: so is updating a machine.
+            C::NodeUpdate(v1::NodeUpdate::default()),
         ] {
             let request = CommandRequest {
                 command: Some(c),

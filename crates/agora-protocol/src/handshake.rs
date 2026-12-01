@@ -33,6 +33,9 @@ pub const SHARE_ITEMS: &str = "share.items";
 /// ADR-0019 Amendment A (t-601): the hub keeps releases its owner added (`agora hub releases`) and answers `ReleaseList` (the owner's
 /// window: every channel; a node: its own).
 pub const HUB_RELEASES_V1: &str = "hub.releases.v1";
+/// ADR-0019 Amendment A (t-601): the node applies updates from the hub (`NodeUpdate`), under a supervisor that restarts into one and
+/// puts the previous program back. Offered by the node only then; the hub routes a window's `NodeUpdate` only to a node that offers it.
+pub const NODE_UPDATE_V1: &str = "node.update.v1";
 
 /// Every capability named by a constant above, so a check can tell when one is added (`the_hub_agrees_on_every_named_capability` in
 /// the hub's command; `every_named_capability_is_listed` here).
@@ -49,6 +52,7 @@ pub const NAMED: &[&str] = &[
     MESH_SPAWN_REMOTE,
     SHARE_ITEMS,
     HUB_RELEASES_V1,
+    NODE_UPDATE_V1,
 ];
 
 /// What one side supports.
