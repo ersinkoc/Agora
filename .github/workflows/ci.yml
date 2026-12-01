@@ -173,8 +173,8 @@ jobs:
         timeout-minutes: 6
 
   schema-breaking:
-    # A published message never changes (ADR-0006): compare schema/ with the target branch.
-    if: github.event_name == 'pull_request'
+    # A published message never changes (ADR-0006): compare schema/ with the latest release tag (scripts/check-schema.sh, which every
+    # machine runs against origin/main before pushing a schema change).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -182,16 +182,8 @@ jobs:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Reject edits to published fixtures
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: git diff --no-renames --exit-code --name-status --diff-filter=DMT "$BASE_SHA" HEAD -- schema/fixtures
-      - name: Extract base schema
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      - name: Schema and fixtures unchanged since the latest release
         run: |
-          mkdir -p base/schema
-          if git cat-file -e "$BASE_SHA:schema"; then
-            git archive "$BASE_SHA" schema | tar -x -C base
-          fi
-      - run: cargo run -q -p agora-schema-check -- base/schema schema
+          base=$(git describe --tags --abbrev=0 --match 'v*' HEAD^)
+          echo "comparing with $base"
+          scripts/check-schema.sh "$base"

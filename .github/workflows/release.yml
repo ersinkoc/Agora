@@ -24,8 +24,25 @@ jobs:
           name: web-dist
           path: apps/web/dist
 
+  schema:
+    # The last gate before anything ships (ADR-0006, schema/README.md): no published message or fixture changed since the previous
+    # release tag. The same check every machine runs before pushing a schema change (scripts/check-schema.sh, AGENTS.md).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: 1.99.1
+      - name: Schema and fixtures unchanged since the previous release
+        run: |
+          base=$(git describe --tags --abbrev=0 --match 'v*' HEAD^)
+          echo "comparing with $base"
+          scripts/check-schema.sh "$base"
+
   build:
-    needs: web
+    needs: [web, schema]
     strategy:
       fail-fast: false
       matrix:

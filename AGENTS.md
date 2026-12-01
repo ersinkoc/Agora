@@ -57,7 +57,8 @@ Read before any non-trivial change (start with `docs/map.md`, one page):
 The maintainer's rule: one line of history, no review queue.
 
 - **Work on `main`, no pull requests.** `git pull --rebase`, make the change, run the checks that cover it locally (`cargo fmt`,
-  `cargo clippy -- -D warnings`, the touched crates' tests, the web typecheck/tests/build for `apps/web`, `scripts/check-docs.sh`),
+  `cargo clippy -- -D warnings`, the touched crates' tests, the web typecheck/tests/build for `apps/web`, `scripts/check-docs.sh`,
+  `scripts/check-schema.sh` for any change under `schema/` or `crates/agora-protocol/`),
   commit with a Conventional Commit message, `git push origin main`. Pull right before pushing.
 - **CI runs only when started by hand** (`gh workflow run ci.yml --ref main`; also `bench.yml`, `desktop.yml`), not on every push: the
   local checks above are the gate. Start it before a release, or after a change whose other operating systems no machine ran (each OS
