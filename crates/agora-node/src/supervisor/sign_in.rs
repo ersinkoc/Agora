@@ -69,3 +69,65 @@ impl SignInRun {
         result
     }
 }
+
+/// The id of the terminal sign-in of pending sign-in `agent` (`signin-agent-N`); its terminal is `t-signin-agent-N`.
+pub fn sign_in_terminal_id(agent: &AgentId) -> AgentId {
+    AgentId::new(format!("signin-{}", agent.as_str()))
+}
+
+impl Supervisor {
+    /// t-606 step B: runs a terminal sign-in method of pending sign-in `agent` (of `kind`, in `folder` of `project`): the kind's own ACP
+    /// program (`[structured] acp`) with the method's `args` appended as separate arguments and its `env` set, launched as the agent's
+    /// own terminal would be (the account chosen for the kind, the same confinement, the node's scrubbed variables), never through the
+    /// holder. Its terminal is kept by [`sign_in_terminal_id`] until [`Self::end_sign_in_terminal`]. Refused as that start would be.
+    pub fn start_sign_in_terminal(
+        &mut self,
+        agent: &AgentId,
+        kind: &str,
+        project: &str,
+        folder: &Path,
+        args: &[String],
+        env: &[(String, String)],
+    ) -> Result<AgentId, SupervisorError> {
+        let id = sign_in_terminal_id(agent);
+        if self.sign_in_terminals.contains_key(&id) {
+            return Err(SupervisorError::StillRunning(id));
+        }
+        let (argv, acp_env) = self
+            .kinds
+            .get(kind)
+            .and_then(|k| k.manifest.structured.as_ref())
+            .and_then(|s| s.acp.as_ref())
+            .filter(|acp| !acp.argv.is_empty())
+            .map(|acp| (acp.argv.clone(), acp.env.clone()))
+            .ok_or_else(|| SupervisorError::UnknownKind(kind.to_string()))?;
+        let mut extra_env: Vec<(String, String)> = acp_env.into_iter().collect();
+        for (k, v) in env {
+            extra_env.retain(|(a, _)| a != k);
+            extra_env.push((k.clone(), v.clone()));
+        }
+        let extras = Extras {
+            argv: args.to_vec(),
+            env: extra_env,
+            not_held: true,
+            ..Extras::default()
+        };
+        let terminal = self.spawn_terminal(agent, project, kind, &argv, folder, &extras, None)?;
+        self.sign_in_terminals.insert(id.clone(), terminal);
+        Ok(id)
+    }
+
+    /// The terminal of a running terminal sign-in, by its id (`signin-agent-N`): for its stream, its input and its size only.
+    pub fn sign_in_terminal(&self, id: &AgentId) -> Option<&TerminalHandle> {
+        self.sign_in_terminals.get(id)
+    }
+
+    /// Ends a terminal sign-in's terminal (killed if it still runs) and says how its program exited (`None`: not known).
+    pub fn end_sign_in_terminal(&mut self, id: &AgentId) -> Option<agora_platform::ExitStatus> {
+        let t = self.sign_in_terminals.remove(id)?;
+        if t.exit_status().is_none() {
+            let _ = t.kill();
+        }
+        t.exit_status()
+    }
+}

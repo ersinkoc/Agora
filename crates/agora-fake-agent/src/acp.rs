@@ -48,7 +48,7 @@
 //! signed in by `authenticate` with `fake-account` (`api-key` is refused, a terminal method too), or by its terminal method's run
 //! ([`login`]: `--acp --login`, with `FAKE_LOGIN=1`), which writes `signed-in` into `AGORA_FAKE_ACP_SIGN_IN_DIR`; a later process sees
 //! that file and starts its session. `AGORA_FAKE_ACP_LOGIN_ARGS` (a JSON list) replaces the terminal method's announced arguments and
-//! `AGORA_FAKE_ACP_LOGIN_FAIL=1` makes the login exit 1. A node clears an agent's environment, so the sign-in and its folder can also be
+//! `AGORA_FAKE_ACP_LOGIN_FAIL=1` (or `--login-fail=1`) makes the login exit 1, and `--login-wait-ms=N` makes it wait first. A node clears an agent's environment, so the sign-in and its folder can also be
 //! given as the flags `--sign-in=agent|terminal` and `--sign-in-dir=DIR`. [`fail_at_start`] is an agent
 //! that dies before `initialize` (`agora-fake-agent --acp --fail-at-start`).
 
@@ -265,7 +265,14 @@ fn sign_in_marker() -> Option<std::path::PathBuf> {
 /// `AGORA_FAKE_ACP_LOGIN_FAIL=1`, it says so and exits 1.
 pub fn login<W: Write>(out: &mut W) -> i32 {
     let _ = writeln!(out, "Fake agent sign-in");
-    if std::env::var_os("AGORA_FAKE_ACP_LOGIN_FAIL").is_some()
+    let _ = out.flush();
+    // A sign-in that takes its time (a person reading a code): `--login-wait-ms=N`.
+    if let Some(ms) =
+        option("AGORA_FAKE_ACP_LOGIN_WAIT_MS", "login-wait-ms").and_then(|v| v.parse().ok())
+    {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    }
+    if option("AGORA_FAKE_ACP_LOGIN_FAIL", "login-fail").is_some()
         || std::env::var("FAKE_LOGIN").as_deref() != Ok("1")
     {
         let _ = writeln!(out, "Sign-in failed");

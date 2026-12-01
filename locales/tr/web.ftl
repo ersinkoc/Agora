@@ -2860,3 +2860,7 @@ sign-in-err-signature = O makine bu cihazın imzasını kabul etmedi. Bu cihaza 
 sign-in-err-capability = O makine henüz pencereden ajanlara oturum açamıyor.
 sign-in-err-offline = O makine bağlı değil.
 sign-in-err-other = Oturum açma gönderilemedi.
+sign-in-terminal-runs = Ajanın kendi programını o makinede bir terminalde şunlarla çalıştırır: { $args }
+sign-in-terminal-runs-vars = Ajanın kendi programını o makinede bir terminalde şunlarla çalıştırır: { $args } ({ $vars } ayarlanır)
+sign-in-running-terminal = Ajanın oturum açması { $machine } üzerinde bu terminalde sürüyor. İstediklerini izleyin; iyi biterse ajan başlar.
+sign-in-terminal-label = { $agent } oturum açması

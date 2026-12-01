@@ -3005,3 +3005,7 @@ sign-in-err-signature = That machine did not accept this device's signature. Che
 sign-in-err-capability = That machine cannot sign agents in from the window yet.
 sign-in-err-offline = That machine is not connected.
 sign-in-err-other = The sign-in could not be sent.
+sign-in-terminal-runs = Runs the agent's own program in a terminal on that machine, with: { $args }
+sign-in-terminal-runs-vars = Runs the agent's own program in a terminal on that machine, with: { $args } (and sets { $vars })
+sign-in-running-terminal = The agent's sign-in runs in this terminal on { $machine }. Follow what it asks; the agent starts when it ends well.
+sign-in-terminal-label = Sign-in of { $agent }

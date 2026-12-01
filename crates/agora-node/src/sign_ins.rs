@@ -7,8 +7,10 @@
 //! against its own copy here. The sign-in then runs off every lock (`control::execute`), the start is tried once again under the same id,
 //! and `AgentSignInEnded` says how it went. At most [`PENDING_MAX`] are kept, each for [`PENDING_FOR_MS`]; a node restart forgets them.
 //!
-//! This build runs agent methods only (`authenticate`); terminal methods are not announced until the node can run them in a terminal of
-//! their own (t-606 step B).
+//! An agent method signs in with `authenticate` through the kind's bridge; a terminal method runs the kind's own program with the method's
+//! arguments and variables in a terminal of its own (`signin-agent-N`, step B), the owner's only: what the person types there (a code, a
+//! choice) is the agent's own sign-in. A terminal method is announced only when every argument is plain text and every variable a name
+//! the node lets a sign-in set ([`env_allowed`]); its values stay on the node.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -32,8 +34,9 @@ struct Pending {
     launch: v1::AgentLaunch,
     kind: String,
     project_id: String,
-    /// The methods as announced, which the signed hash must match.
-    methods: Vec<SignInMethod>,
+    /// The methods as announced, which the signed hash must match, each with what the bridge said of it (a terminal method's
+    /// variables' values included: they never leave the node).
+    methods: Vec<(SignInMethod, AuthMethod)>,
     expires_at_ms: u64,
     /// A sign-in of it runs (one at a time).
     busy: bool,
@@ -47,11 +50,12 @@ struct State {
     seq: u64,
 }
 
-/// What [`SignIns::begin`] hands the sign-in run: the start to try again and the method to sign in with.
+/// What [`SignIns::begin`] hands the sign-in run: the start to try again and the method to sign in with, as the bridge said it.
 #[derive(Debug, Clone)]
 pub struct Begun {
     pub launch: v1::AgentLaunch,
     pub method_id: String,
+    pub method: AuthMethod,
 }
 
 /// The pending sign-ins of this node.
@@ -69,12 +73,72 @@ fn plain(s: &str) -> bool {
         .any(|c| c.is_control() || agora_core::text::is_hidden(c))
 }
 
-/// The methods this node announces of what the bridge said: agent methods with plain, non-empty ids and names (this build runs no
-/// terminal method), at most [`METHODS_MAX`], in the agent's order.
-pub fn announced(methods: &[AuthMethod]) -> Vec<SignInMethod> {
+/// A variable a terminal sign-in method may set: a name `[A-Z_][A-Z0-9_]*` of at most 64 bytes that is none of what the ACP spec asks a
+/// client not to let an agent set (`PATH`, `LD_*`, `DYLD_*`, `NODE_OPTIONS`, `PYTHONPATH`, `BASH_ENV`, `HTTPS_PROXY`, `SSL_CERT_FILE`),
+/// nor `HOME`, the temporary folders, what the node keeps from agents (`CLAUDECODE`, `CLAUDE_CODE_*`; the sockets a confined agent's
+/// environment leaves out, [`crate::sandbox::SOCKET_VARIABLES`], the same list, so the two never drift apart; the report socket and
+/// token), Agora's own (`AGORA_*`), or a hook that makes an interpreter or Git run more code in whatever the program starts
+/// (`PYTHONSTARTUP`, `PERL5OPT`, `RUBYOPT`, `JAVA_TOOL_OPTIONS`, `NODE_EXTRA_CA_CERTS`, `GIT_*`, ...). Compared without case (Windows).
+/// A method with any other is not announced at all.
+pub fn env_allowed(name: &str) -> bool {
+    const EXACT: &[&str] = &[
+        "PATH",
+        "NODE_OPTIONS",
+        "PYTHONPATH",
+        "BASH_ENV",
+        "HTTPS_PROXY",
+        "HTTP_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "HOME",
+        "USERPROFILE",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "CLAUDECODE",
+        "SHELL",
+        "ENV",
+        "PYTHONSTARTUP",
+        "PYTHONHOME",
+        "PERL5OPT",
+        "PERL5LIB",
+        "RUBYOPT",
+        "RUBYLIB",
+        "JAVA_TOOL_OPTIONS",
+        "_JAVA_OPTIONS",
+        "NODE_EXTRA_CA_CERTS",
+        "NODE_PATH",
+        "PROMPT_COMMAND",
+        "ZDOTDIR",
+    ];
+    const PREFIX: &[&str] = &["LD_", "DYLD_", "CLAUDE_CODE_", "AGORA_", "GIT_"];
+    let up = name.to_ascii_uppercase();
+    let mut chars = name.chars();
+    let shaped = chars
+        .next()
+        .is_some_and(|c| c.is_ascii_uppercase() || c == '_')
+        && chars.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+    let scrubbed = crate::sandbox::SOCKET_VARIABLES
+        .iter()
+        .chain(&[
+            crate::supervisor::REPORT_SOCKET_ENV,
+            crate::supervisor::REPORT_TOKEN_ENV,
+        ])
+        .any(|n| n.eq_ignore_ascii_case(name));
+    shaped
+        && name.len() <= 64
+        && !scrubbed
+        && !EXACT.contains(&up.as_str())
+        && !PREFIX.iter().any(|p| up.starts_with(p))
+}
+
+/// The methods this node announces of what the bridge said, each with the bridge's own: methods with plain, non-empty ids and names;
+/// a terminal method only with plain arguments and allowed variables ([`env_allowed`]); at most [`METHODS_MAX`], in the agent's order.
+fn usable(methods: &[AuthMethod]) -> Vec<(SignInMethod, AuthMethod)> {
     methods
         .iter()
-        .filter(|m| !m.terminal)
         .filter(|m| {
             !m.id.is_empty()
                 && !m.name.trim().is_empty()
@@ -82,16 +146,41 @@ pub fn announced(methods: &[AuthMethod]) -> Vec<SignInMethod> {
                 && plain(&m.name)
                 && plain(&m.description)
         })
+        .filter(|m| {
+            !m.terminal
+                || (m.args.iter().all(|a| plain(a)) && m.env.iter().all(|(k, _)| env_allowed(k)))
+        })
         .take(METHODS_MAX)
-        .map(|m| SignInMethod {
-            id: m.id.clone(),
-            name: m.name.clone(),
-            description: m.description.clone(),
-            kind: SignInKind::Agent.into(),
-            args: Vec::new(),
-            env_names: Vec::new(),
+        .map(|m| {
+            let shown = SignInMethod {
+                id: m.id.clone(),
+                name: m.name.clone(),
+                description: m.description.clone(),
+                kind: if m.terminal {
+                    SignInKind::Terminal
+                } else {
+                    SignInKind::Agent
+                }
+                .into(),
+                args: if m.terminal {
+                    m.args.clone()
+                } else {
+                    Vec::new()
+                },
+                env_names: if m.terminal {
+                    m.env.iter().map(|(k, _)| k.clone()).collect()
+                } else {
+                    Vec::new()
+                },
+            };
+            (shown, m.clone())
         })
         .collect()
+}
+
+/// The methods this node announces of what the bridge said ([`usable`]), as announced.
+pub fn announced(methods: &[AuthMethod]) -> Vec<SignInMethod> {
+    usable(methods).into_iter().map(|(m, _)| m).collect()
 }
 
 /// SHA-256 of a method's signed bytes (`agora-agent-sign-in-method-v1`).
@@ -145,7 +234,7 @@ impl SignIns {
         methods: &[AuthMethod],
         now_ms: u64,
     ) -> bool {
-        let methods = announced(methods);
+        let methods = usable(methods);
         if methods.is_empty() || agent.is_empty() {
             return false;
         }
@@ -186,7 +275,7 @@ impl SignIns {
             agent_id: agent.to_string(),
             kind,
             project_id: project_id.to_string(),
-            methods,
+            methods: methods.into_iter().map(|(m, _)| m).collect(),
             expires_at_ms,
         }));
         self.record(bodies);
@@ -213,10 +302,10 @@ impl SignIns {
             return Err(refuse(ErrorCode::AgentSignInBusy, agent));
         }
         let method_id_shown: String = method_id.chars().take(64).collect();
-        let m = p
+        let (m, raw) = p
             .methods
             .iter()
-            .find(|m| m.id == method_id)
+            .find(|(m, _)| m.id == method_id)
             .ok_or_else(|| {
                 refuse(ErrorCode::AgentSignInMethodUnknown, agent)
                     .with("method_id", method_id_shown.as_str())
@@ -229,6 +318,7 @@ impl SignIns {
         Ok(Begun {
             launch: p.launch.clone(),
             method_id: m.id.clone(),
+            method: raw.clone(),
         })
     }
 
@@ -299,7 +389,7 @@ mod tests {
     }
 
     #[test]
-    fn only_agent_methods_with_plain_text_are_announced_and_never_a_value() {
+    fn only_methods_with_plain_text_are_announced_and_never_a_value() {
         let mut odd = method("odd", false);
         odd.name = "two\nlines".into();
         let mut bidi = method("bidi", false);
@@ -314,15 +404,74 @@ mod tests {
             zero,
             method("", false),
         ]);
-        assert_eq!(a.len(), 1);
-        assert_eq!(a[0].id, "a");
+        assert_eq!(
+            a.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["a", "t"]
+        );
         assert_eq!(a[0].kind, i32::from(SignInKind::Agent));
+        // A terminal method: its arguments and variable names, never a value.
+        assert_eq!(a[1].kind, i32::from(SignInKind::Terminal));
+        assert_eq!(a[1].args, ["--login"]);
+        assert_eq!(a[1].env_names, ["K"]);
+        assert!(!format!("{:?}", a[1]).contains("secret"));
         let many: Vec<AuthMethod> = (0..12).map(|i| method(&format!("m{i}"), false)).collect();
         assert_eq!(announced(&many).len(), METHODS_MAX);
-        // A start with only terminal methods keeps nothing here (this build cannot run one).
-        let s = SignIns::new(None);
-        assert!(!s.keep("agent-1", launch("k"), "p", &[method("t", true)], 0));
-        assert!(s.pending().is_empty());
+    }
+
+    /// t-606 step B: a terminal method whose argument is not plain text, or that sets a variable a sign-in may not, is not announced.
+    #[test]
+    fn a_terminal_method_is_announced_only_with_plain_arguments_and_allowed_variables() {
+        let with = |args: &[&str], env: &[&str]| AuthMethod {
+            args: args.iter().map(|a| a.to_string()).collect(),
+            env: env.iter().map(|k| (k.to_string(), "v".into())).collect(),
+            ..method("t", true)
+        };
+        assert_eq!(
+            announced(&[with(&["--login", "two words"], &["FAKE_LOGIN"])]).len(),
+            1
+        );
+        for bad in [with(&["a\u{202e}b"], &[]), with(&["a\nb"], &[])] {
+            assert!(announced(&[bad]).is_empty());
+        }
+        for name in [
+            "PATH",
+            "Path",
+            "LD_PRELOAD",
+            "DYLD_INSERT_LIBRARIES",
+            "NODE_OPTIONS",
+            "PYTHONPATH",
+            "BASH_ENV",
+            "HTTPS_PROXY",
+            "SSL_CERT_FILE",
+            "HOME",
+            "TMPDIR",
+            "CLAUDECODE",
+            "CLAUDE_CODE_X",
+            "AGORA_HOME",
+            "lower",
+            "1ST",
+            "A-B",
+            "",
+            // The sockets a confined agent's environment leaves out, and the interpreter and Git hooks.
+            "SSH_AUTH_SOCK",
+            "ssh_auth_sock",
+            "DOCKER_HOST",
+            "PYTHONSTARTUP",
+            "PERL5OPT",
+            "RUBYOPT",
+            "JAVA_TOOL_OPTIONS",
+            "NODE_EXTRA_CA_CERTS",
+            "GIT_SSH_COMMAND",
+            "AGORA_AGENT_SOCKET",
+        ] {
+            assert!(!env_allowed(name), "{name}");
+            assert!(announced(&[with(&[], &[name])]).is_empty(), "{name}");
+        }
+        // Every name of the node's own scrub list, read from the list itself.
+        for name in crate::sandbox::SOCKET_VARIABLES {
+            assert!(!env_allowed(name), "{name}");
+        }
+        assert!(env_allowed("FAKE_LOGIN") && env_allowed("_X1"));
     }
 
     #[test]

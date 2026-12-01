@@ -232,6 +232,10 @@ mod snapshot_budget_tests {
         );
         let owner = snapshot_of(&view, SNAPSHOT_POS);
         assert_eq!(owner.sign_ins.len(), 1);
+        assert!(
+            owner.sign_ins[0].terminal_id.is_empty(),
+            "no sign-in terminal runs"
+        );
         assert_eq!(owner.sign_ins[0].node_id, "n1");
         assert_eq!(
             owner.sign_ins[0]
@@ -247,6 +251,29 @@ mod snapshot_budget_tests {
         assert!(snapshot_of(&scope.filter_view(&view), SNAPSHOT_POS)
             .sign_ins
             .is_empty());
+        // t-606 step B: its terminal sign-in runs: the owner's snapshot names the terminal; a member gets neither.
+        view.apply(&v1::Event {
+            producer_id: "n1".into(),
+            seq: 1,
+            at_ms: 1,
+            body: Some(Body::TerminalOpened(v1::TerminalOpened {
+                terminal_id: "t-signin-agent-7".into(),
+                node_id: "n1".into(),
+                purpose: v1::TerminalPurpose::Service.into(),
+                agent_id: String::new(),
+            })),
+        });
+        assert_eq!(
+            snapshot_of(&view, SNAPSHOT_POS).sign_ins[0].terminal_id,
+            "t-signin-agent-7"
+        );
+        let scope = Scope::from_view(["n1/p".into()].into(), &view);
+        let member = snapshot_of(&scope.filter_view(&view), SNAPSHOT_POS);
+        assert!(member.sign_ins.is_empty());
+        assert!(!member
+            .terminals
+            .iter()
+            .any(|t| t.terminal_id.contains("signin")));
     }
 
     #[test]

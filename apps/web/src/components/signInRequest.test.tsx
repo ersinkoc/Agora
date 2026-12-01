@@ -8,6 +8,9 @@ import { setLanguage } from '../i18n';
 import type { PendingSignIn } from '../net/signIn';
 import { SignInRequest } from './SignInRequest';
 
+// The terminal itself (xterm) is not drawn here: the card hands it a source for the terminal the machine named.
+vi.mock('../terminal/TerminalView', () => ({ TerminalView: ({ label }: { label: string }) => <div data-term-view>{label}</div> }));
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let root: Root;
@@ -27,7 +30,7 @@ const flush = () => act(async () => { await Promise.resolve(); await Promise.res
 
 describe('the sign-in card', () => {
   it('lists every way, sends nothing until one is picked, then says it runs and how it ended', async () => {
-    const onSignIn = vi.fn(async () => undefined);
+    const onSignIn = vi.fn(async () => ({}));
     const draw = (outcome?: 'started' | 'failed') => act(() => root.render(
       <SignInRequest inline request={request} machine="Laptop" agentName="Claude Agent" outcome={outcome} onSignIn={onSignIn} onLater={() => {}} />));
     draw();
@@ -47,11 +50,27 @@ describe('the sign-in card', () => {
   });
 
   it('says a refusal in words and offers the ways again', async () => {
-    const onSignIn = vi.fn(async () => 'agent.sign_in.not_pending');
+    const onSignIn = vi.fn(async () => ({ code: 'agent.sign_in.not_pending' }));
     act(() => root.render(<SignInRequest inline request={request} machine="Laptop" onSignIn={onSignIn} onLater={() => {}} />));
     act(() => buttons().find((b) => b.textContent === 'Sign in')!.click());
     await flush();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('no longer waits');
     expect(buttons().filter((b) => b.textContent === 'Sign in')).toHaveLength(2);
+  });
+
+  it('says what a terminal method runs, and shows its terminal once the machine started it', async () => {
+    const term: PendingSignIn = { ...request, methods: [{ id: 'login', name: 'Terminal login', description: '', kind: 2, args: ['--login', 'two words'], envNames: ['FAKE_LOGIN'] }] };
+    const source = { connect: vi.fn() };
+    const terminal = vi.fn(() => source);
+    const onSignIn = vi.fn(async () => ({ terminalId: 't-signin-agent-7' }));
+    act(() => root.render(<SignInRequest inline request={term} machine="Laptop" agentName="Claude Agent" onSignIn={onSignIn} onLater={() => {}} terminal={terminal} />));
+    expect(host.querySelector('[data-sign-in-runs]')?.textContent).toBe("Runs the agent's own program in a terminal on that machine, with: --login two words (and sets FAKE_LOGIN)");
+    act(() => buttons().find((b) => b.textContent === 'Sign in')!.click());
+    await flush();
+    expect(terminal).toHaveBeenCalledWith('t-signin-agent-7');
+    expect(host.querySelector('[data-term-view]')?.textContent).toBe('Sign-in of Claude Agent');
+    // A window that reloads while it runs shows the terminal again (the snapshot names it).
+    act(() => root.render(<SignInRequest key="again" inline request={{ ...term, terminalId: 't-signin-agent-7' }} machine="Laptop" onSignIn={onSignIn} onLater={() => {}} terminal={terminal} />));
+    expect(host.querySelector('[data-term-view]')).not.toBeNull();
   });
 });

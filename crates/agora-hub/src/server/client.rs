@@ -65,10 +65,14 @@ pub(super) fn snapshot_for_client(view: &View, pos: u64, owner: bool) -> v1::Sna
             view.sign_ins
                 .iter()
                 .filter_map(|(key, required)| {
+                    let node = key.split_once('/')?.0;
+                    // t-606 step B: a running terminal sign-in's terminal is `t-signin-<agent>` (the node names it so).
+                    let terminal = format!("t-signin-{}", required.agent_id);
+                    let running = view.terminals.contains_key(&format!("{node}/{terminal}"));
                     Some(v1::SignInSnapshot {
-                        node_id: key.split_once('/')?.0.to_string(),
+                        node_id: node.to_string(),
                         required: Some(required.clone()),
-                        terminal_id: String::new(),
+                        terminal_id: if running { terminal } else { String::new() },
                     })
                 })
                 .collect()

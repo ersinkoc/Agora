@@ -138,7 +138,7 @@ impl Supervisor {
         }
         // ADR-0079: an agent the node does not confine is started through the holder when this node has one, and run here when it
         // cannot be (no holder built, it cannot start, the link fails): exactly as before.
-        if cfg.sandbox.is_none() {
+        if cfg.sandbox.is_none() && !extras.not_held {
             if let Some(started) = self.launch_held(id, &cfg, folder) {
                 return started.map(|t| t.scoped(scoped).with_report_token(report_token));
             }

@@ -35,7 +35,7 @@ mod launch;
 mod lifecycle;
 mod report;
 mod sign_in;
-pub use sign_in::SignInRun;
+pub use sign_in::{sign_in_terminal_id, SignInRun};
 mod start;
 
 pub(crate) use helpers::log_call_failure;
@@ -164,6 +164,8 @@ struct Extras {
     /// node's own record of what the agent was given (its servers' file), and made again from it before a restart, after what was
     /// revoked since was taken out of it.
     servers: Vec<String>,
+    /// t-606 step B: never started through the holder (a sign-in's terminal ends with this node, and must not outlive it under an id).
+    not_held: bool,
 }
 
 /// What to start.
@@ -1520,6 +1522,9 @@ pub struct Supervisor {
     /// t-606: the id the next start takes instead of a new one: a pending sign-in's, started again once it is signed in (its id was
     /// given out when the start was first refused, and the ledger keeps it reserved). Taken by that start, whatever its outcome.
     reuse_id: Option<AgentId>,
+    /// t-606 step B: the terminals of running terminal sign-ins, by their own id (`signin-agent-N`). Not agents: nothing but the
+    /// terminal's stream, its input and its size reaches them ([`Self::sign_in_terminal`]), never a prompt or a task.
+    sign_in_terminals: BTreeMap<AgentId, TerminalHandle>,
     hook: Option<LaunchHook>,
     shared_hook: Option<SharedHook>,
     abort_hook: Option<AbortHook>,
@@ -1586,6 +1591,7 @@ impl Supervisor {
             ended_usage: Vec::new(),
             next_id: 1,
             reuse_id: None,
+            sign_in_terminals: BTreeMap::new(),
             hook: None,
             abort_hook: None,
             run_hook: None,

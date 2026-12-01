@@ -85,6 +85,18 @@ fn env(tag: &str) -> Option<Env> {
             ),
         ),
         ("acp-signin-mem", ", \"--sign-in=agent\"".to_string()),
+        // t-606 step B: a terminal method too (`--login`, which signs it in for later processes), and one whose login fails slowly.
+        (
+            "acp-signin-term",
+            format!(
+                ", \"--sign-in=terminal\", {:?}",
+                format!("--sign-in-dir={}", signed.display())
+            ),
+        ),
+        (
+            "acp-signin-term-fail",
+            ", \"--sign-in=terminal\", \"--login-fail=1\", \"--login-wait-ms=3000\"".to_string(),
+        ),
     ] {
         std::fs::write(
             dir.join(format!("manifests/{kind}.toml")),
@@ -330,4 +342,99 @@ fn a_refused_or_forgotten_sign_in_ends_without_a_loop() {
         2,
         "announced again once, and nothing runs by itself"
     );
+}
+
+/// t-606 step B: a terminal method is announced with its arguments and variable names (never values); signing in with it runs the
+/// kind's own program with them in a terminal of its own (`t-signin-agent-N`, no agent named), which ends before the start runs again
+/// under the same id; its exit 0 signed the agent in.
+#[test]
+fn a_terminal_method_signs_the_agent_in_from_a_terminal_of_its_own() {
+    let Some(env) = env("term") else {
+        return;
+    };
+    assert_eq!(
+        code(env.launch("acp-signin-term")),
+        ErrorCode::AgentSignInRequired.as_str()
+    );
+    let required = wait("the pending sign-in", || env.required().into_iter().next());
+    let login = required
+        .methods
+        .iter()
+        .find(|m| m.id == "login")
+        .expect("the terminal method");
+    assert_eq!(login.kind, v1::SignInKind::Terminal as i32);
+    assert_eq!(login.args, ["--login"]);
+    assert_eq!(login.env_names, ["FAKE_LOGIN"]);
+    let agent = required.agent_id.clone();
+    let terminal = match env.sign_in(&agent, login, hash(login)).unwrap().result {
+        Some(Ok_::AgentSignInAccepted(a)) => a.terminal_id,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(terminal, format!("t-signin-{agent}"));
+    assert_eq!(
+        wait("the sign-in's outcome", || env.ended(&agent)),
+        SignInOutcome::Started as i32
+    );
+    let bodies = env.bodies();
+    let at = |want: &dyn Fn(&Body) -> bool| bodies.iter().position(want).expect("an event");
+    let opened = at(
+        &|b| matches!(b, Body::TerminalOpened(t) if t.terminal_id == terminal && t.agent_id.is_empty()),
+    );
+    let closed = at(&|b| matches!(b, Body::TerminalClosed(t) if t.terminal_id == terminal));
+    let started = at(&|b| matches!(b, Body::AgentStarted(s) if s.agent_id == agent));
+    assert!(
+        opened < closed && closed < started,
+        "{opened} {closed} {started}"
+    );
+    // The program it ran: the kind's own, with the method's argument last, and its variable set (the login writes only then).
+    let ran: Vec<String> =
+        serde_json::from_str(&std::fs::read_to_string(env.dir.join("signed/signed-in")).unwrap())
+            .unwrap();
+    assert_eq!(ran.first().map(String::as_str), Some("--acp"));
+    assert_eq!(ran.last().map(String::as_str), Some("--login"));
+}
+
+/// t-606 step B: a terminal sign-in's terminal is no agent: a prompt for its id is refused while the person may type into it; a login
+/// that exits 1 ends the pending sign-in as failed, its terminal closed.
+#[test]
+fn a_terminal_sign_in_takes_no_prompt_and_a_failed_login_fails() {
+    let Some(env) = env("term-fail") else {
+        return;
+    };
+    assert_eq!(
+        code(env.launch("acp-signin-term-fail")),
+        ErrorCode::AgentSignInRequired.as_str()
+    );
+    let required = wait("the pending sign-in", || env.required().into_iter().next());
+    let login = required
+        .methods
+        .iter()
+        .find(|m| m.id == "login")
+        .expect("the terminal method");
+    let agent = required.agent_id.clone();
+    env.sign_in(&agent, login, hash(login)).unwrap();
+    let pseudo = format!("signin-{agent}");
+    let prompt = env.call(Cmd::AgentPrompt(v1::AgentPrompt {
+        agent_id: pseudo.clone(),
+        text: "hello".into(),
+    }));
+    assert_eq!(code(prompt), ErrorCode::AgentNotFound.as_str());
+    assert!(env
+        .call(Cmd::TerminalInput(v1::TerminalInput {
+            terminal_id: format!("t-{pseudo}"),
+            data: b"x".to_vec(),
+        }))
+        .is_ok());
+    assert_eq!(
+        wait("the outcome", || env.ended(&agent)),
+        SignInOutcome::Failed as i32
+    );
+    assert!(env
+        .bodies()
+        .iter()
+        .any(|b| matches!(b, Body::TerminalClosed(t) if t.terminal_id == format!("t-{pseudo}"))));
+    assert!(!env
+        .bodies()
+        .iter()
+        .any(|b| matches!(b, Body::AgentStarted(s) if s.agent_id == agent)));
 }

@@ -204,10 +204,11 @@ function Themed({ theme, onStart }: { theme: 'dark' | 'light'; onStart?: () => v
       <DeviceRequest inline request={{ id: 'web-3fa9c1d24e5b6a70', name: 'Firefox · Linux', fingerprint: 'f947-3cb5-e304-81be-ecf2-64cd' }}
         machines={[{ id: 'laptop', name: 'laptop' }, { id: 'vps-1', name: 'vps-1' }]} onApprove={async () => true} onLater={() => {}} />
       {/* t-606: an ACP agent waiting to be signed in on its machine, as the owner's window shows it. */}
-      <SignInRequest inline machine="laptop" agentName="Claude Agent" onSignIn={async () => undefined} onLater={() => {}}
+      <SignInRequest inline machine="laptop" agentName="Claude Agent" onSignIn={async () => ({})} onLater={() => {}}
         request={{ node: 'laptop', agentId: 'agent-7', kind: 'claude-acp', projectId: 'demo-login', expiresAtMs: 0, methods: [
           { id: 'oauth', name: 'Sign in with your browser', description: 'Opens a browser on this machine to sign in to your account', kind: 1, args: [], envNames: [] },
           { id: 'api-key', name: 'Use an API key', description: 'Reads the key from the agent\'s own settings', kind: 1, args: [], envNames: [] },
+          { id: 'login', name: 'Sign in from a terminal', description: '', kind: 2, args: ['login', '--device-code'], envNames: ['AGENT_REGION'] },
         ] }} />
       {/* ADR-0065: a machine's request to join as the owner sees it, in each state. The clock is fixed so the gallery does not change by itself. */}
       <div className="gallery__row items-start">

@@ -81,6 +81,18 @@ for sign-in on such a machine closes the owner's start window (and Give's dialog
 start window, and the owner's for a machine without it, says the agent needs signing in there and that its owner can do so. "Later" puts a card off for this window only, on purpose: after a reload it
 shows again while its sign-in still waits on the machine (at most 15 minutes).
 
+**Built (2026-12-01), step B, terminal methods:** announced when every argument is plain text and every variable a name a sign-in may
+set (`sign_ins::env_allowed`: `[A-Z_][A-Z0-9_]*`, none of the ACP spec's list, `HOME`, `USERPROFILE`, the temporary folders, `SHELL`,
+`ENV`, the proxies, `CLAUDECODE`/`CLAUDE_CODE_*`, the sockets a confined agent's environment leaves out (`sandbox::SOCKET_VARIABLES`
+itself: `SSH_AUTH_SOCK`, `DOCKER_HOST`, ...), the report socket and token, `AGORA_*`, or an interpreter or Git hook (`PYTHONSTARTUP`,
+`PERL5OPT`, `RUBYOPT`, `JAVA_TOOL_OPTIONS`, `NODE_EXTRA_CA_CERTS`, `GIT_*`, ...), compared without case), with the names only. The node runs the kind's
+`[structured] acp` program with the method's arguments appended and its variables set, through `Supervisor::spawn_terminal` (the
+account, the confinement, the scrubbed variables of the agent's own launch), never through the holder, in a terminal of its own:
+`signin-agent-N`, terminal `t-signin-agent-N`, announced by `TerminalOpened` with no agent (so only the owner's scope has it) and
+`TerminalClosed` before the start runs again. Only the terminal's stream, input and size reach it (`Supervisor::sign_in_terminal`); a
+prompt or a task asks for an agent's own terminal and never does. Exit 0 signs in; anything else, or 10 minutes, fails (ended). The
+window shows that terminal inside the card (`TerminalView`; after a reload, `SignInSnapshot.terminal_id`).
+
 The shapes marked (added) below: agent-113's call, 2026-12-01, under the maintainer's standing yes of 2026-12-01 (option A and its
 schema approved; these are additive refinements), with five conditions, part of this plan:
 1. Owner only: the hub relays `AgentSignIn` only when `who.role == Role::Owner` (checked explicitly, besides the scope), and neither

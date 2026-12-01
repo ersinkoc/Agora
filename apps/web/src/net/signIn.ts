@@ -40,7 +40,12 @@ export interface PendingSignIn {
   projectId: string;
   methods: SignInMethodV[];
   expiresAtMs: number;
+  /** t-606 step B: the terminal a running terminal method uses (`t-signin-<agent>`), when the hub's snapshot named one. */
+  terminalId?: string;
 }
+
+/** t-606 step B: a method that runs the agent's own program in a terminal on its machine. */
+export const isTerminalMethod = (m: Pick<SignInMethodV, 'kind'>): boolean => m.kind === 2;
 
 /** How many methods a window takes of one announcement, and how many pending sign-ins it keeps (as the hub: 16 per machine). */
 const METHODS_MAX = 8;

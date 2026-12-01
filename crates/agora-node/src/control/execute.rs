@@ -1414,7 +1414,12 @@ pub(super) fn with_terminal<R>(
     let not_found = || Error::new(ErrorCode::AgentNotFound).with("agent_id", terminal_id);
     let id = agent_of_terminal(terminal_id).ok_or_else(not_found)?;
     let sup = ctx.sup();
-    let h = sup.terminal(&id).ok_or_else(not_found)?;
+    // t-606 step B: a person's typing and size reach a terminal sign-in's terminal too (an agent's prompt never does: it asks for the
+    // agent's own terminal only).
+    let h = sup
+        .terminal(&id)
+        .or_else(|| sup.sign_in_terminal(&id))
+        .ok_or_else(not_found)?;
     f(h).map_err(|_| not_found())
 }
 

@@ -773,6 +773,7 @@ impl Supervisor {
             socket,
             options: Vec::new(),
             servers,
+            not_held: false,
         })
     }
 

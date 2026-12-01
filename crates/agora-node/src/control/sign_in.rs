@@ -3,8 +3,11 @@
 use super::execute::{launch_in_folder, NeedsSignIn};
 use super::*;
 
-/// How long an agent method's sign-in may take: a browser sign-in waits for the person.
+/// How long a sign-in may take, by either kind of method: a browser or a terminal sign-in waits for the person. A terminal sign-in still
+/// running then is ended.
 const AUTHENTICATE_WAIT: Duration = Duration::from_secs(10 * 60);
+/// How often a terminal sign-in's program is looked at to see whether it ended.
+const TERMINAL_POLL: Duration = Duration::from_millis(200);
 
 /// Keeps the refused start `a` as a pending sign-in (when this node keeps them and can run one of its methods), and ends it after
 /// [`crate::sign_ins::PENDING_FOR_MS`] unless a sign-in ends it first.
@@ -54,17 +57,85 @@ pub(super) fn sign_in(
         crate::grants::now_ms(),
     )?;
     let agent = AgentId::new(s.agent_id.clone());
+    // t-606 step B: a terminal method's program starts now, in a terminal of its own, so the window can open it with the answer.
+    let terminal = if begun.method.terminal {
+        match start_terminal(ctx, &agent, &begun) {
+            Ok(t) => Some(t),
+            Err(e) => {
+                crate::log_line!("agent sign-in of {} could not start: {e:?}", agent.as_str());
+                sign_ins.finish(&s.agent_id, v1::SignInOutcome::Failed);
+                return Err(e.to_protocol());
+            }
+        }
+    } else {
+        None
+    };
+    let terminal_id = terminal.as_ref().map(terminal_id_of).unwrap_or_default();
     let runs = Arc::clone(&sign_ins);
     let spawned = std::thread::Builder::new()
         .name("agora-sign-in".into())
-        .spawn(move || run(&me, &runs, &agent, &begun));
+        .spawn(move || run(&me, &runs, &agent, &begun, terminal.as_ref()));
     if spawned.is_err() {
         sign_ins.finish(&s.agent_id, v1::SignInOutcome::Failed);
         return Err(Error::new(ErrorCode::Internal).with("incident_id", "agent.sign_in"));
     }
-    Ok(v1::AgentSignInAccepted {
-        terminal_id: String::new(),
-    })
+    Ok(v1::AgentSignInAccepted { terminal_id })
+}
+
+/// Starts a terminal sign-in's program ([`Supervisor::start_sign_in_terminal`]) in the start's folder and says its terminal opened (no
+/// agent named: the owner's alone). Its id (`signin-agent-N`).
+fn start_terminal(
+    ctx: &ControlContext,
+    agent: &AgentId,
+    begun: &crate::sign_ins::Begun,
+) -> Result<AgentId, SupervisorError> {
+    let (info, project) = crate::directory::inspect(&begun.launch.path, &ctx.node_id, false)
+        .map_err(|e| SupervisorError::Spawn(format!("{e:?}")))?;
+    let id = ctx.sup().start_sign_in_terminal(
+        agent,
+        &begun.launch.kind,
+        &project.to_string(),
+        Path::new(&info.path),
+        &begun.method.args,
+        &begun.method.env,
+    )?;
+    if let Some(ev) = &ctx.events {
+        ev.record_bodies(vec![v1::event::Body::TerminalOpened(v1::TerminalOpened {
+            terminal_id: terminal_id_of(&id),
+            node_id: ctx.node_id.clone(),
+            purpose: v1::TerminalPurpose::Service.into(),
+            agent_id: String::new(),
+        })]);
+    }
+    Ok(id)
+}
+
+/// Waits for a terminal sign-in's program to end (at most [`AUTHENTICATE_WAIT`], then it is ended), ends its terminal and says so.
+/// Signed in when it exited 0.
+fn terminal_ended(ctx: &ControlContext, id: &AgentId) -> Result<(), SupervisorError> {
+    let end = std::time::Instant::now() + AUTHENTICATE_WAIT;
+    loop {
+        let done = ctx
+            .sup()
+            .sign_in_terminal(id)
+            .is_none_or(|t| t.exit_status().is_some());
+        if done || std::time::Instant::now() >= end {
+            break;
+        }
+        std::thread::sleep(TERMINAL_POLL);
+    }
+    let status = ctx.sup().end_sign_in_terminal(id);
+    if let Some(ev) = &ctx.events {
+        ev.record_bodies(vec![v1::event::Body::TerminalClosed(v1::TerminalClosed {
+            terminal_id: terminal_id_of(id),
+        })]);
+    }
+    match status {
+        Some(s) if s.code == Some(0) => Ok(()),
+        other => Err(SupervisorError::Spawn(format!(
+            "sign-in program ended: {other:?}"
+        ))),
+    }
 }
 
 /// The sign-in itself, off every lock: the agent signs in with the method, then the start runs once again under its id. Its outcome
@@ -74,9 +145,13 @@ fn run(
     sign_ins: &crate::sign_ins::SignIns,
     agent: &AgentId,
     begun: &crate::sign_ins::Begun,
+    terminal: Option<&AgentId>,
 ) {
     use v1::SignInOutcome as O;
-    let signed = signed_in(ctx, agent, begun);
+    let signed = match terminal {
+        Some(t) => terminal_ended(ctx, t),
+        None => signed_in(ctx, agent, begun),
+    };
     if let Err(e) = &signed {
         crate::log_line!("agent sign-in of {} failed: {e:?}", agent.as_str());
         sign_ins.finish(agent.as_str(), O::Failed);

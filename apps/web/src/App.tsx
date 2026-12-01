@@ -473,14 +473,14 @@ export function App() {
     : undefined;
   const shownSignIn = signing ?? nextSignIn;
   const signInOutcome = shownSignIn ? live?.signInsEnded?.find((x) => x.key === `${shownSignIn.node}/${shownSignIn.agentId}`)?.outcome : undefined;
-  const sendSignIn = async (p: PendingSignIn, m: SignInMethodV): Promise<string | undefined> => {
-    if (!api || !device) return 'protocol.capability_missing';
+  const sendSignIn = async (p: PendingSignIn, m: SignInMethodV): Promise<{ code?: string; terminalId?: string }> => {
+    if (!api || !device) return { code: 'protocol.capability_missing' };
     try {
       const s = await signSignIn(device, p, m);
-      await api.command(p.node, { agentSignIn: s });
+      const ok = await api.command(p.node, { agentSignIn: s });
       setSigning(p);
-      return undefined;
-    } catch (e) { return (e as { code?: string }).code ?? 'error'; }
+      return { terminalId: ok.agentSignInAccepted?.terminalId ?? '' };
+    } catch (e) { return { code: (e as { code?: string }).code ?? 'error' }; }
   };
   const others: MyDevice[] = mine.filter((d) => d.deviceId && d.deviceId !== device?.id).map((d) => ({
     id: d.deviceId ?? '', name: d.name ?? '', fingerprint: prints.get(d.deviceId ?? '') ?? '', lastUsedMs: num(d.lastUsedMs),
@@ -958,7 +958,7 @@ export function App() {
       {hub && live && changes && !waiting[0] && shownSignIn && <SignInRequest key={`${shownSignIn.node}/${shownSignIn.agentId}`} request={shownSignIn}
         machine={signInMachines.find((m) => m.id === shownSignIn.node)?.name || shownSignIn.node} outcome={signInOutcome}
         agentName={knownKinds.get(shownSignIn.node)?.kinds.find((k) => k.kind === shownSignIn.kind)?.name}
-        onSignIn={(m) => sendSignIn(shownSignIn, m)}
+        onSignIn={(m) => sendSignIn(shownSignIn, m)} terminal={api ? (id) => api.terminal(shownSignIn.node, id) : undefined}
         onLater={() => { if (signing) setSigning(undefined); else setSignInLater((l) => new Set(l).add(`${shownSignIn.node}/${shownSignIn.agentId}`)); }} />}
     </GiveContext.Provider>
     </ChannelNotices.Provider>

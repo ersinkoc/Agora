@@ -3,33 +3,40 @@ import { t } from '../i18n';
 import { plainText } from '../net/agentKinds';
 import { visible } from '../net/hidden';
 import { kindWords } from '../net/view';
-import { signInErrorKey, type PendingSignIn, type SignInMethodV, type SignInOutcome } from '../net/signIn';
+import { isTerminalMethod, signInErrorKey, type PendingSignIn, type SignInMethodV, type SignInOutcome } from '../net/signIn';
+import { TerminalView } from '../terminal/TerminalView';
+import type { TerminalSource } from '../terminal/source';
 import { Icon } from './Icon';
 import { Button } from './kit';
 
 // t-606 (ADR-0092 decision 4, option A): an ACP agent a person started could not start because nobody signed it in on that machine. Its
 // machine keeps the start and says how the agent signs in; the owner picks one of those ways, this device signs the choice, and the
 // machine signs the agent in and starts it. Nothing runs before the owner picks, and only the owner's window shows the card.
-export function SignInRequest({ request, machine, agentName, outcome, onSignIn, onLater, inline }: {
+export function SignInRequest({ request, machine, agentName, outcome, onSignIn, onLater, inline, terminal }: {
   request: PendingSignIn;
   machine: string;
   /** The kind's name as its machine lists it; the kind's id in words when the window does not know it. */
   agentName?: string;
   /** How the sign-in this card started ended, once the machine says so. */
   outcome?: SignInOutcome;
-  /** Signs and sends the choice; resolves to a refusal's error code, or undefined when the machine took it. */
-  onSignIn: (method: SignInMethodV) => Promise<string | undefined>;
+  /** Signs and sends the choice; resolves to a refusal's error code, or, when the machine took it, the terminal a terminal method runs
+   *  in (empty for the others). */
+  onSignIn: (method: SignInMethodV) => Promise<{ code?: string; terminalId?: string }>;
+  /** t-606 step B: a terminal of that machine, to show a terminal method's sign-in in the card (the person types there). */
+  terminal?: (terminalId: string) => TerminalSource;
   onLater: () => void;
   /** Shown in place (the gallery) instead of floating over the window. */
   inline?: boolean;
 }) {
-  const [state, setState] = useState<'idle' | 'busy' | 'sent'>('idle');
+  const [state, setState] = useState<'idle' | 'busy' | 'sent'>(request.terminalId ? 'sent' : 'idle');
   const [failure, setFailure] = useState<string>();
+  // A terminal method's terminal: the machine's answer, or after a reload the snapshot's.
+  const [terminalId, setTerminalId] = useState<string | undefined>(request.terminalId);
   const busyRef = useRef(false);
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const key = `${request.node}/${request.agentId}`;
-  useEffect(() => { busyRef.current = false; setState('idle'); setFailure(undefined); }, [key]);
+  useEffect(() => { busyRef.current = false; setState(request.terminalId ? 'sent' : 'idle'); setFailure(undefined); setTerminalId(request.terminalId); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   const agent = visible(agentName || kindWords(request.kind || 'agent'));
   const choose = async (m: SignInMethodV) => {
     if (busyRef.current) return;
@@ -37,9 +44,9 @@ export function SignInRequest({ request, machine, agentName, outcome, onSignIn, 
     setState('busy');
     setFailure(undefined);
     try {
-      const refused = await onSignIn(m);
+      const r = await onSignIn(m);
       if (!live.current) return;
-      if (refused) { setFailure(signInErrorKey(refused)); setState('idle'); } else setState('sent');
+      if (r.code) { setFailure(signInErrorKey(r.code)); setState('idle'); } else { setTerminalId(r.terminalId || undefined); setState('sent'); }
     } catch {
       if (live.current) { setFailure(signInErrorKey(undefined)); setState('idle'); }
     } finally {
@@ -58,6 +65,13 @@ export function SignInRequest({ request, machine, agentName, outcome, onSignIn, 
       </div>
       {ended ? (
         <p role="status" className={`m-0 text-[0.8125rem] ${ended === 'started' ? 'text-ink' : 'text-danger'}`}>{t(`sign-in-ended-${ended}`, { agent })}</p>
+      ) : state === 'sent' && terminalId && terminal ? (
+        <div className="grid gap-2">
+          <p role="status" className="m-0 text-[0.8125rem] text-ink">{t('sign-in-running-terminal', { machine: visible(machine) })}</p>
+          <div className="h-64 min-h-0 overflow-hidden rounded-s border border-line" data-sign-in-terminal>
+            <TerminalView source={terminal(terminalId)} label={t('sign-in-terminal-label', { agent })} />
+          </div>
+        </div>
       ) : state === 'sent' ? (
         <p role="status" className="m-0 text-[0.8125rem] text-ink">{t('sign-in-running', { machine: visible(machine) })}</p>
       ) : (
@@ -69,6 +83,10 @@ export function SignInRequest({ request, machine, agentName, outcome, onSignIn, 
                 <span className="grid min-w-0 flex-1">
                   <span className="truncate text-[0.8125rem] font-medium text-ink">{plainText(m.name, 60)}</span>
                   {m.description && <span className="text-xs text-muted">{plainText(m.description, 120)}</span>}
+                  {isTerminalMethod(m) && <span className="text-xs text-muted" data-sign-in-runs>
+                    {t(m.envNames.length ? 'sign-in-terminal-runs-vars' : 'sign-in-terminal-runs', {
+                      args: plainText(m.args.join(' '), 120), vars: plainText(m.envNames.join(', '), 120),
+                    })}</span>}
                 </span>
                 <Button variant="primary" disabled={state === 'busy'} onClick={() => void choose(m)}>{t('sign-in-action')}</Button>
               </li>

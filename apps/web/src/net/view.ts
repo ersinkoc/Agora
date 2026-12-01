@@ -349,7 +349,8 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
   // t-606: the pending sign-ins (the hub sends them to the owner only).
   for (const si of s.signIns ?? []) {
     const p = pendingOf(si.nodeId ?? '', si.required);
-    if (p && p.node) keepSignIn(v, p);
+    const terminalId = si.terminalId ?? '';
+    if (p && p.node) keepSignIn(v, terminalId === `t-signin-${p.agentId}` ? { ...p, terminalId } : p);
   }
   return v;
 }

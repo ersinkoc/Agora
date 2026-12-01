@@ -352,9 +352,13 @@ pub(super) fn subscribe(
         Error::new(ErrorCode::AgentNotFound).with("agent_id", sub.terminal_id.as_str())
     })?;
     let guard = ctx.sup();
-    let handle = guard.terminal(&id).ok_or_else(|| {
-        Error::new(ErrorCode::AgentNotFound).with("agent_id", sub.terminal_id.as_str())
-    })?;
+    // t-606 step B: also a terminal sign-in's terminal (its stream only, never a prompt).
+    let handle = guard
+        .terminal(&id)
+        .or_else(|| guard.sign_in_terminal(&id))
+        .ok_or_else(|| {
+            Error::new(ErrorCode::AgentNotFound).with("agent_id", sub.terminal_id.as_str())
+        })?;
     // ADR-0100: the window's count, capped by what the terminal keeps (and by the replay's byte cap).
     // Subscribed after the supervisor's lock is let go: copying and formatting a history must not hold up other commands.
     let lines = usize::try_from(sub.history_lines).unwrap_or(usize::MAX);
