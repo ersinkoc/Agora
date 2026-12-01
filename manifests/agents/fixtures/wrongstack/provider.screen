@@ -1,0 +1,18 @@
+
+  [2mLast settings:[22m [1manthropic[22m / [1mclaude-model-that-is-gone[22m
+[33m⚠[39m Saved provider/model is no longer usable (provider "anthropic" has no usable key); choose a provider.
+
+
+[38;5;214m[1m▌ WrongStack[22m[39m  [2mProvider & Model Selection[22m
+[2m[90m·[39m Loading provider catalog…
+[22m[90m╭─[38;5;214m[1m Select a provider [22m[39m[90m────────────────────────────────────────────────────────────────────────────────[39m╮[39m
+[90m│[39m [38;5;214m❯[39m [2mSelect provider:[22m [38;5;214m[1m▏[22m[39m                                                                               [90m│[39m
+[90m│────────────────────────────────────────────────────────────────────────────────────────────────────│[39m
+[90m│[39m [38;5;214m·[39m [2mOPENAI-COMPATIBLE[22m                                                                                [90m│[39m
+[90m│[39m [38;5;214m[1m▶[22m[39m [38;5;214m[1mlmstudio[22m[39m                 LM Studio                                                               [90m│[39m
+[90m│[39m   ollama                   [2mollama[22m                                                                  [90m│[39m
+[90m│[39m   omniroute                [2mOmniRoute[22m                                                               [90m│[39m
+[90m│[39m   vllm                     [2mvLLM[22m                                                                    [90m│[39m
+[90m│────────────────────────────────────────────────────────────────────────────────────────────────────│[39m
+[90m│[39m [38;5;214m↑↓[39m [2mscroll[22m[2m · [22m[38;5;214mEnter[39m [2mselect[22m[2m · [22m[38;5;214mEsc[39m [2mclear[22m[2m · [22m[38;5;214mCtrl+C[39m [2mquit[22m                                                 [90m│[39m
+[90m╰────────────────────────────────────────────────────────────────────────────────────────────────────╯[39m7[9A[22G

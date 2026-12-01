@@ -1,6 +1,6 @@
 kind = "wrongstack"
 display_name = "WrongStack"
-version = "2026.11.30.1"
+version = "2026.12.01.1"
 min_engine = 2
 # ADR-0057: before Enter, the input box under the idle header must hold the typed prompt (and only it), with no approval on screen.
 input_box = 'idle ─╮[^\n]*\n│[^\S\n]*❯[^\S\n]?([^│\n]*?)[^\S\n]*│'
@@ -66,6 +66,23 @@ state = "blocked"
 priority = 900
 region = "bottom_non_empty_lines(24)"
 all = [{ contains = "Continue anyway? [Y/n/q]" }]
+
+# WrongStack 1.7.31 (captured 2026-12-01): a start whose saved provider or model can no longer be used ("Saved provider/model is no
+# longer usable … choose a provider") opens a provider list that waits for a choice, and the first start with nothing set up opens a
+# numbered "Connect a provider" menu. Both wait for the person.
+[[rules]]
+id = "provider_select"
+state = "blocked"
+priority = 900
+region = "bottom_non_empty_lines(24)"
+all = [{ contains = "Select a provider" }, { contains = "Enter select" }]
+
+[[rules]]
+id = "setup_menu"
+state = "blocked"
+priority = 900
+region = "bottom_non_empty_lines(24)"
+all = [{ contains = "Connect a provider, then choose your default model" }, { contains = "[q to quit]" }]
 
 [[rules]]
 id = "title_spinner"

@@ -1,0 +1,18 @@
+
+[90m╭─[38;5;214m[1m Welcome to WrongStack [22m[39m[90m────────────────────────────────────────────────────────────────────────────[39m╮[39m
+[90m│[39m [2mConnect a provider, then choose your default model.[22m                                                [90m│[39m
+[90m│────────────────────────────────────────────────────────────────────────────────────────────────────│[39m
+[90m│[39m [38;5;214m1[39m  [1mContinue with ChatGPT  [22m[2mauthorize plan usage in your browser[22m                                     [90m│[39m
+[90m│[39m [38;5;214m2[39m  [1mAdd an API key         [22m[2mAnthropic · OpenAI · Google · OpenRouter[22m                                 [90m│[39m
+[90m│[39m [38;5;214m3[39m  [1mUse a local server     [22m[2mOllama · LM Studio · vLLM · OmniRoute[22m                                    [90m│[39m
+[90m│[39m [38;5;214m4[39m  [1mContinue without a key [22m[2mexplore without connecting a model[22m                                       [90m│[39m
+[90m│[39m [38;5;214m5[39m  [1mOther account sign-ins [22m[2mGitHub Copilot · OpenRouter · …[22m                                          [90m│[39m
+[90m│[39m [38;5;214m6[39m  [1mUse with an ACP client [22m[2msee installed clients and setup[22m                                          [90m│[39m
+[90m│────────────────────────────────────────────────────────────────────────────────────────────────────│[39m
+[90m│[39m [2mEditors and ACP clients found on this computer:[22m                                                    [90m│[39m
+[90m│[39m [2m  • Some Editor 1.0   [22m                                                                             [90m│[39m
+[90m│[39m [2m  • Kate[22m                                                                                           [90m│[39m
+[90m│[39m [2mManage connections later with /auth or wstack auth.[22m                                                [90m│[39m
+[90m╰────────────────────────────────────────────────────────────────────────────────────────────────────╯[39m
+[1G[0J
+[38;5;214m?[39m Choose [2m(1-6)[22m [2m[q to quit][22m: [29G

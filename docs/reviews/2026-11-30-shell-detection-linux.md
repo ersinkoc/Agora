@@ -40,7 +40,8 @@ so it ships with the next release.
 On this machine WrongStack's saved model is gone ("Saved provider/model is no longer usable … choose a provider"), so both starts
 end on a "Select a provider" list (`↑↓ scroll · Enter select · Esc clear · Ctrl+C quit`) that waits for a choice. No rule reads it,
 on 0.3.47 or on main, so the Shell shows no state where "needs you" is right. Recorded in `follow-ups.md`; the machine's WrongStack
-setup was left as it was.
+setup was left as it was. Fixed on 2026-12-01 (t-573): `wrongstack` rules `provider_select` and `setup_menu` (blocked), from screens of
+WrongStack 1.7.31 captured with a throw-away home (`manifests/agents/fixtures/wrongstack/provider.screen`, `setup.screen`).
 
 ## gemini typed by hand gets no mark (as designed)
 
