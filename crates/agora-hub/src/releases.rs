@@ -268,7 +268,17 @@ pub async fn send_binary(
             None
         }
     };
-    'stream: while sent < size {
+    // Nothing goes before the node's first credit, an end included: until then the node may not hold the stream yet (it takes it
+    // after the answer), so an early end would be lost. The loop below waits for it; a file that could not be opened waits here.
+    if file.is_none() {
+        match tokio::time::timeout(idle, link.recv()).await {
+            Ok(Some(f)) if f.kind == RELEASE_END => ended_by_node = true,
+            Ok(None) => ended_by_node = true,
+            Ok(Some(_)) => {}
+            Err(_) => why = Why::Expired,
+        }
+    }
+    'stream: while sent < size && !ended_by_node {
         // What the node sent meanwhile, without waiting: more credit, or its end (then nothing more goes, even within the credit
         // already granted; at most one read's worth was on its way).
         loop {
@@ -673,6 +683,40 @@ mod tests {
             hub.release_fetches().begin("n").is_ok(),
             "its place was given back"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A file that is gone by the time it is sent: nothing before the node's first credit (it may not hold the stream yet), then the
+    /// end (`TARGET_GONE`, nothing sent) and the close.
+    #[tokio::test]
+    async fn a_file_gone_before_sending_ends_only_after_the_first_credit() {
+        let dir = temp("releases-gone");
+        keep_binary(&dir, "0.3.50", b"abc");
+        let hub =
+            crate::hub::Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap();
+        let (reg, _commands) = hub.router().register_with_capabilities("n", vec![]);
+        let mut q = reg.preview_queue().unwrap();
+        let (path, t) = file_for(&dir, "0.3.50", TARGET).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let slot = hub.release_fetches().begin("n").unwrap();
+        let link = hub.router().open_release_stream("n").unwrap();
+        let stream = link.stream();
+        let task = tokio::spawn(send_binary(link, path, t.size, slot, IDLE));
+        assert!(
+            next(&mut q).await.is_none(),
+            "nothing before the first credit"
+        );
+        credit(&hub, stream, 1024);
+        let end = next(&mut q).await.unwrap();
+        assert_eq!((end.stream, end.kind), (stream, RELEASE_END));
+        let end = v1::PreviewEnd::decode(end.payload.as_slice()).unwrap();
+        assert_eq!(
+            (end.reason(), end.bytes_from_target),
+            (v1::PreviewCloseReason::TargetGone, 0)
+        );
+        let close = next(&mut q).await.unwrap();
+        assert_eq!(close.kind, agora_protocol::frame::STREAM_CLOSE);
+        task.await.unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
