@@ -173,6 +173,9 @@ signed manifest from 0.3.50 on; `agora hub ssh install`'s remote step does not y
 
 ## Windows (**win**)
 
+- **`/dev/shm` is shared between confined agents** (G014 review nit, agora-86): the Linux device list keeps `/dev/shm` writable, as every
+  confined agent of the user needs it for POSIX shared memory, so one confined agent can read or replace another's shared-memory objects
+  there. Not a regression (it was writable before G014 with all of `/dev`); a per-agent `/dev/shm` would come with the private devpts below.
 - **A private terminal space per confined agent** (G014 option B, an ADR candidate): today a Linux agent that must make terminals of its own
   (`tmux`, `script`, `expect`) needs `sandbox.write = /dev/pts`, which opens every terminal of the user to every confined agent. A mount
   namespace with its own `devpts` instance (`newinstance`) per confined agent would let it make terminals without reaching anyone else's.
