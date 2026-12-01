@@ -1099,16 +1099,22 @@ mod tests {
         );
         assert_eq!(e.to_protocol().code, ErrorCode::LeaseHeld);
         assert_eq!(f.read("src/a.rs").unwrap(), b"fn a2() {}");
-        // G012 (t-582): a name with a glob character (a file name character on Unix) is under the folder's lease too; the lease is
-        // checked before the disk is touched, so this holds where such a name cannot be written.
+        // G012 (t-582): a name with a glob character (a file name character on Unix) is under the folder's lease too. Where the
+        // platform cannot have such a name (Windows), the write is refused before the lease is looked at; either way nothing is written.
         for name in ["src/a?.rs", "src/b*.rs"] {
-            assert!(
-                matches!(
-                    f.write(name, b"sneak", &b, &leases, 2_000),
-                    Err(FilesError::LeaseHeld { .. })
-                ),
-                "{name}"
-            );
+            let file = Path::new(name).file_name().unwrap_or_default();
+            let refused = f.write(name, b"sneak", &b, &leases, 2_000);
+            if agora_platform::valid_component(file) {
+                assert!(
+                    matches!(refused, Err(FilesError::LeaseHeld { .. })),
+                    "{name}: {refused:?}"
+                );
+            } else {
+                assert!(
+                    matches!(refused, Err(FilesError::OutsideRoot(_))),
+                    "{name}: {refused:?}"
+                );
+            }
         }
         // After expiry the other agent may write.
         f.write("src/a.rs", b"b wins", &b, &leases, 61_000).unwrap();
