@@ -147,12 +147,12 @@ impl DiskEventLog {
         let next_seq = first_seq
             .checked_add(offsets.len() as u64)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "sequence overflow"))?;
-        let acked = fs::read(dir.join("ack"))
+        let stored_ack = fs::read(dir.join("ack"))
             .ok()
             .and_then(|b| <[u8; 8]>::try_from(b.as_slice()).ok())
-            .map_or(0, u64::from_le_bytes)
-            .min(next_seq.saturating_sub(1));
-        Ok(Self {
+            .map_or(0, u64::from_le_bytes);
+        let acked = stored_ack.min(next_seq.saturating_sub(1));
+        let mut log = Self {
             dir: dir.to_path_buf(),
             file,
             offsets,
@@ -163,7 +163,16 @@ impl DiskEventLog {
             torn: false,
             #[cfg(test)]
             fail_after: None,
-        })
+        };
+        // t-584 (C2): the ack is synced, the log's last records may not be: after a power loss the hub can hold numbers the log lost.
+        // Numbering goes on after the ack (everything retained is acknowledged then), so no new event takes a number the hub would take
+        // for a Duplicate and drop.
+        if stored_ack > acked {
+            if let Some(next) = stored_ack.checked_add(1) {
+                log.advance_to(next)?;
+            }
+        }
+        Ok(log)
     }
 
     /// [`Self::open`], and a log that is not one (its header damaged or missing: a disk fault, a file put there by hand) is set aside
@@ -233,8 +242,13 @@ impl DiskEventLog {
         }
         self.offsets.push(self.end);
         self.end += buf.len() as u64;
+        // t-584 (C3): the event is written; an eviction that fails now (a full disk at the cap) leaves the log over its cap, and the
+        // event is still answered as appended: an error would invite a duplicate retry.
         let evicted_unacked = if self.end > self.max_bytes {
-            self.evict()?
+            self.evict().unwrap_or_else(|e| {
+                crate::log_line!("events: the buffer is over its cap and could not drop old events: {e}");
+                0
+            })
         } else {
             0
         };
@@ -280,6 +294,8 @@ impl DiskEventLog {
             f.sync_data()?;
         }
         fs::rename(&tmp, self.dir.join("ack"))?;
+        // t-584 (C4): the rename itself lasts through a power loss too, as this doc promises.
+        agora_platform::sync_parent_dir(&self.dir.join("ack"));
         self.acked = seq;
         self.compact()
     }
@@ -573,6 +589,47 @@ mod tests {
         let log = DiskEventLog::open(&d, 1 << 20).unwrap();
         assert_eq!(log.replay_after(0).unwrap(), evs(1..=4));
         assert_eq!(log.next_seq(), 5);
+    }
+
+    /// t-584 (C2): after a power loss that lost the log's unsynced tail but not the synced ack, numbering goes on after the ack: the
+    /// hub holds everything up to it, so a number at or below it would be its Duplicate and dropped silently (a restart's
+    /// `NodeOnline` among them). Before, the ack was clamped to the log's last number and numbering restarted below it.
+    #[test]
+    fn numbering_goes_on_after_an_ack_the_log_lost_the_tail_of() {
+        let d = dir();
+        let cut = {
+            let mut log = DiskEventLog::open(&d, 1 << 20).unwrap();
+            for i in 1..=5 {
+                log.append(&ev(i)).unwrap();
+            }
+            log.ack(5).unwrap();
+            log.offsets[3]
+        };
+        // Events 4 and 5 were never synced: the power loss took them; the ack (5) was synced.
+        std::fs::OpenOptions::new().write(true).open(d.join("events.log")).unwrap().set_len(cut).unwrap();
+        let mut log = DiskEventLog::open(&d, 1 << 20).unwrap();
+        assert_eq!((log.next_seq(), log.acked()), (6, 5));
+        assert_eq!(log.append(&ev(6)).unwrap().seq, 6);
+        assert_eq!(log.replay_after(5).unwrap(), evs(6..=6));
+        drop(log);
+        let log = DiskEventLog::open(&d, 1 << 20).unwrap();
+        assert_eq!((log.next_seq(), log.acked()), (7, 5));
+    }
+
+    /// t-584 (C3): an event written whose eviction afterwards fails (a full disk at the cap: the rewrite cannot be made) is answered
+    /// as appended, and stays to be replayed: an error for it would invite a duplicate retry.
+    #[test]
+    fn an_append_that_wrote_its_event_succeeds_when_only_the_eviction_fails() {
+        let d = dir();
+        let mut log = DiskEventLog::open(&d, 64).unwrap();
+        // The rewrite's temporary file cannot be made: a folder stands at its name.
+        std::fs::create_dir_all(d.join("events.tmp")).unwrap();
+        let mut seqs = Vec::new();
+        for i in 1..=6 {
+            seqs.push(log.append(&ev(i)).expect("appended though the eviction failed").seq);
+        }
+        assert_eq!(seqs, vec![1, 2, 3, 4, 5, 6]);
+        assert_eq!(log.replay_after(0).unwrap(), evs(1..=6));
     }
 
     #[test]
