@@ -152,7 +152,9 @@ checkpoint and retention decision.
   - [x] fix what does not follow `docs/ux/visual-language.md` (tokens only, UI vocabulary, no internal terms): eleven small fixes; the
     larger ones are follow-ups in the review's findings table
 - [ ] **M1.5 Review debt**
-  - [ ] Codex reviews still owed on merged PRs: list them, review, follow-up PRs for findings
+  - [x] Codex reviews still owed on merged PRs: list them, review, follow-up PRs for findings (2026-12-01: the lines on main from 761
+    merged PRs with no recorded review, 79 files, read by area; findings fixed with tests, the rest recorded:
+    [the review note](../reviews/2026-12-01-review-debt.md), t-581 and t-582)
   - [ ] the evidence audit task (#708): the scopes not yet covered
 
 ## M2. Finish what is half built (all ADRs Accepted)
