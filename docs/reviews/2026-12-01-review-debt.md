@@ -31,13 +31,15 @@ gmktec (t-582).
   and `agora adapter install` joins it to the package folder, which a drive path replaces: the file landed wherever it named.
   Fixed in 866ed8e7 (a colon is refused everywhere; the test fails on the old reader on every system).
 - **F2** (network, supply chain): a release signature binds the bytes, not the version, so a release host could serve an older signed
-  program under a newer tag and `agora update` or `hub ssh install` would install it. Fix under review on review/agent86-t581-rollback
-  (a version check before installing, threat model T93); the signed release manifest is a follow-up for the ADR-0019 amendment.
+  program under a newer tag and `agora update` or `hub ssh install` would install it. Fixed in 137d6cf7 (the download must say it is
+  the version it was fetched as; threat model T93); the signed release manifest is a follow-up for the ADR-0019 amendment.
 - **F3** (network, auth): `hub ssh install` put the one-time enrollment code on a command line, readable by every user of either
   machine, who could enroll a machine of theirs first. Fixed in 832db3cb (the code travels on stdin, `node enroll --code -`).
 
-Follow-ups (recorded in `docs/backlog/follow-ups.md` with F2's fix): the signed release manifest, case-insensitive lease paths, Windows
-reserved names in adapter packages.
+Follow-ups (in `docs/backlog/follow-ups.md`): the signed release manifest, case-insensitive lease paths, Windows reserved names in
+adapter packages.
+
+**Areas 1-6 are done** (linux, t-581): every file read on `main`, three findings, all fixed. Areas 7-8 are gmktec's (t-582).
 
 ## Files
 
@@ -118,16 +120,16 @@ from (most lines first).
 | `crates/agora/src/update.rs` | 188 | #182, #952, #603 | **finding F2** (design): a release signature binds bytes, not the version, so a release host can roll a machine back to an older signed build; for the maintainer with the ADR-0019 amendment |
 | `crates/agora-hub/src/ssh.rs` | 188 | #104 | read, no findings |
 | `crates/agora-hub/src/notify.rs` | 184 | #55, #100, #1188 | read, no findings |
-| `crates/agora-node/src/uplink.rs` | 147 | #59, #381, #152, #387 ... | to do |
+| `crates/agora-node/src/uplink.rs` | 147 | #59, #381, #152, #387 ... | read, no findings |
 | `crates/agora-hub/src/notifier.rs` | 104 | #100, #197, #484 | read, no findings |
-| `crates/agora-hub/src/router.rs` | 91 | #1188, #1155, #771, #780 | to do |
-| `crates/agora/src/frontdoor.rs` | 56 | #761, #1235, #1247 | to do |
-| `crates/agora-desktop-tunnel/src/lib.rs` | 33 | #1188, #832 | to do |
-| `crates/agora-node/src/uplink_client.rs` | 27 | #1155, #1188, #785 | to do |
-| `crates/agora-node/src/holder_link.rs` | 24 | #1085, #982, #1079 | to do |
-| `crates/agora-protocol/src/frame.rs` | 3 | #761 | to do |
-| `crates/agora-protocol/src/handshake.rs` | 2 | #1155, #1139 | to do |
-| `crates/agora-hub/src/transport.rs` | 1 | #78 | to do |
+| `crates/agora-hub/src/router.rs` | 91 | #1188, #1155, #771, #780 | read, no findings |
+| `crates/agora/src/frontdoor.rs` | 56 | #761, #1235, #1247 | read, no findings |
+| `crates/agora-desktop-tunnel/src/lib.rs` | 33 | #1188, #832 | read, no findings |
+| `crates/agora-node/src/uplink_client.rs` | 27 | #1155, #1188, #785 | read (27 lines), no findings (secret redaction is t-580's) |
+| `crates/agora-node/src/holder_link.rs` | 24 | #1085, #982, #1079 | read (24 lines), no findings |
+| `crates/agora-protocol/src/frame.rs` | 3 | #761 | read (3 lines), no findings |
+| `crates/agora-protocol/src/handshake.rs` | 2 | #1155, #1139 | read (2 lines), no findings |
+| `crates/agora-hub/src/transport.rs` | 1 | #78 | read (1 line), no findings |
 
 ### 7. Process trees and files
 
