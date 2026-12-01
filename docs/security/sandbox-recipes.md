@@ -64,7 +64,9 @@ keeps a confined process out of processes outside its domain), and `/dev/ptmx`, 
 On macOS the device files are the same set (with `dtracehelper`, `/dev/std*` and `/dev/fd`; no `full` or `shm`), and the agent's own terminal
 stays open by its name (`/dev/ttysNNN`). Every other terminal device is closed by name, to reads and writes. Seatbelt cannot tell a terminal
 the agent made from another, so there `/dev/ptmx` alone does not make a usable pair: `script`, `tmux` and the like fail confined unless the
-owner writes the same `sandbox.write = /dev/pts` (macOS has no such folder; the line is the opt-in), which leaves every terminal open.
+owner writes the same `sandbox.write = /dev/pts` (macOS has no such folder; the line is the opt-in), which leaves every terminal open. Serial
+ports (`/dev/tty.*`, `/dev/cu.*`: Bluetooth, USB adapters, the debug console) are closed to a confined agent on macOS, with or without
+that line.
 
 ## Unix sockets, the ssh-agent and `git push` over ssh (ADR-0083)
 

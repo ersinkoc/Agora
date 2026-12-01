@@ -505,6 +505,9 @@ fn build_profile(
             ));
         }
     }
+    // Serial ports (`/dev/tty.*`, `/dev/cu.*`: Bluetooth, USB adapters, the debug console) are no terminal of the person and are closed
+    // either way, the owner's terminal opt-in included (agora-86's review of G014 on macOS).
+    out.push_str(SERIAL_DENY);
     Ok(out)
 }
 
@@ -552,6 +555,10 @@ const TTY_OPEN: &str = "(allow file-read-data file-write* (regex #\"^/dev/(ttys[
 /// G014: every terminal device by name (`/dev/ttysNNN`, and the old BSD `ttyXY`/`ptyXY` pairs), closed to reads and writes. `/dev/tty`
 /// (the controlling terminal) and `/dev/ttys` alone are not matched.
 const TTY_DENY: &str = "(deny file-read-data file-write* (regex #\"^/dev/(ttys[0-9]+|tty[p-wP-W][0-9a-f]|pty[p-wP-W][0-9a-f])$\"))\n";
+
+/// Every serial port by name (`/dev/tty.<name>` and `/dev/cu.<name>`), closed to reads and writes. `/dev/tty` itself has no dot after it
+/// and is not matched.
+const SERIAL_DENY: &str = "(deny file-read-data file-write* (regex #\"^/dev/(tty|cu)\\.\"))\n";
 
 /// Whether a component of `p`, from the end up to (not including) the first that is a `denied` folder, is a symbolic link.
 ///
@@ -1521,6 +1528,60 @@ mod sandbox_tests {
     /// G014 (found by gmktec on Linux): a confined agent must not open another terminal of the same user, a pty it was never given,
     /// to read what is typed there or to write into it. Its own terminal is the descriptors it was started with (and `/dev/tty`); the
     /// devices every program needs (`/dev/null`, `/dev/zero`, the random sources) stay open.
+    #[test]
+    fn a_confined_process_cannot_open_a_serial_port() {
+        // A callout device opens at once (no carrier wait); the machine's own ports differ, so take the first one that opens unconfined.
+        let mut ports: Vec<String> = ["/dev/cu.debug-console", "/dev/cu.Bluetooth-Incoming-Port"]
+            .map(String::from)
+            .to_vec();
+        ports.extend(
+            std::fs::read_dir("/dev")
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|e| e.file_name().into_string().ok())
+                .filter(|n| n.starts_with("cu."))
+                .map(|n| format!("/dev/{n}")),
+        );
+        let Some(port) = ports.into_iter().find(|p| {
+            std::process::Command::new("/bin/sh")
+                .args(["-c", &format!("exec 3<{p}")])
+                .status()
+                .is_ok_and(|s| s.success())
+        }) else {
+            eprintln!("skipped: no serial port opens on this machine");
+            return;
+        };
+        let sb = crate::Sandbox {
+            read: vec!["/usr".into(), "/bin".into()],
+            write: vec!["/tmp".into(), "/dev".into()],
+            ..Default::default()
+        };
+        let script = format!(
+            "(exec 3<{port}) 2>/dev/null && echo read-open || echo read-refused; \
+             (exec 3>{port}) 2>/dev/null && echo write-open || echo write-refused; echo x > /dev/null && echo null-ok"
+        );
+        for opt_in in [false, true] {
+            let mut sb = sb.clone();
+            if opt_in {
+                sb.write.push("/dev/pts".into());
+            }
+            let p = super::profile(&sb).unwrap();
+            assert!(p.contains(super::SERIAL_DENY));
+            let out = std::process::Command::new(super::SANDBOX_EXEC)
+                .args(["-p", &p, "/bin/sh", "-c", &script])
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout).into_owned();
+            assert!(
+                text.contains("read-refused")
+                    && text.contains("write-refused")
+                    && text.contains("null-ok"),
+                "{port} (terminal opt-in {opt_in}): {text}"
+            );
+        }
+    }
+
     #[test]
     fn a_confined_process_cannot_open_another_terminal_of_the_user() {
         use std::io::{Read, Write};

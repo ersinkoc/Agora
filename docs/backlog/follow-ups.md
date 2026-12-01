@@ -157,9 +157,6 @@ signed manifest from 0.3.50 on; `agora hub ssh install`'s remote step does not y
 - **A confined agent's private temp folder outlives it** (macOS and Windows, t-598, 2026-12-01): `agent_temp` (`TMPDIR`,
   `agora-agent-<worktree>-<hash>` in the user's temp folder) is left after the agent ends and after its worktree is removed. Only the
   user can read it and the system clears old files there, but removing it with the worktree would keep the temp folder tidy.
-- **Serial devices stay readable to a confined agent on macOS** (agora-86's review of G014 on macOS, 2026-12-01): the profile closes
-  every terminal device by name, but `/dev/tty.*` and `/dev/cu.*` (Bluetooth and USB serial ports) stay readable under `(allow default)`;
-  close them too, or list why not (out of G014's scope).
 - **The 3D Office in the macOS desktop app: camera input and the WebCrypto key** (t-634, mac/agent-40, 2026-12-01; **human** at the
   Mac): drag, wheel and arrow keys on the canvas, the project filter and flights between two buildings passed in Playwright WebKit and
   in Safari 27.2 (before/after pictures of the paused canvas), not yet in the desktop app's WKWebView, which needs someone at the Mac
