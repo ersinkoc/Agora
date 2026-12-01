@@ -5,9 +5,10 @@
 //! `<hub dir>/releases/<version>/`, the newest three of each channel. The hub's check is a convenience only: every node checks the
 //! manifest under its own pin and the binary against its own copy of the entry again, whatever the hub says.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 
+use agora_hub::releases::{kept, prune, ADDED_FILE};
 use agora_i18n::key;
 use agora_node::release;
 
@@ -15,60 +16,10 @@ use crate::hubcli::hub_dir;
 use crate::update::{create_staging_dir, curl, fetch_small, RELEASE_BASE};
 use crate::{Opts, Say};
 
-/// The folder of the releases a hub keeps.
-pub fn releases_dir(hub: &Path) -> PathBuf {
-    hub.join("releases")
-}
-
-/// How many releases of each channel are kept.
-pub const KEEP_PER_CHANNEL: usize = 3;
-/// The file that says when a release was added (milliseconds), beside its manifest.
-pub const ADDED_FILE: &str = "added-ms";
-
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-}
-
-/// The versions kept, each with its channel (read from its folder's name: the manifest was checked when it was added).
-fn kept(dir: &Path) -> Vec<String> {
-    let mut out: Vec<String> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|v| release::version_shape(v))
-        .collect();
-    out.sort_by(|a, b| order(a, b));
-    out
-}
-
-/// Older first: by the version's numbers, a preview before the release it leads to, and by its preview number.
-fn order(a: &str, b: &str) -> std::cmp::Ordering {
-    let key = |v: &str| {
-        let (core, pre) = v
-            .split_once("-preview.")
-            .map_or((v, None), |(c, n)| (c, Some(n)));
-        let nums: Vec<u64> = core.split('.').filter_map(|p| p.parse().ok()).collect();
-        let pre: u64 = pre.and_then(|n| n.parse().ok()).unwrap_or(u64::MAX);
-        (nums, pre)
-    };
-    key(a).cmp(&key(b))
-}
-
-/// Keeps the newest [`KEEP_PER_CHANNEL`] of each channel; the older ones are removed.
-fn prune(dir: &Path) {
-    for channel in ["stable", "preview"] {
-        let of: Vec<String> = kept(dir)
-            .into_iter()
-            .filter(|v| release::channel_of(v) == channel)
-            .collect();
-        for old in of.iter().take(of.len().saturating_sub(KEEP_PER_CHANNEL)) {
-            let _ = std::fs::remove_dir_all(dir.join(old));
-        }
-    }
 }
 
 /// `add`: everything checked in a private folder of its own, then put in place in one rename.
@@ -115,7 +66,7 @@ fn add(o: &Opts, hub: &Path, version: &str) -> Result<release::Manifest, (&'stat
                 .with("field", "version"),
         ));
     }
-    let releases = releases_dir(hub);
+    let releases = agora_hub::releases::dir_in(hub);
     // Private to the hub's user, like the hub's other data: the folder, its staging folder and every file kept in them.
     agora_platform::ensure_private_dir(&releases).map_err(|e| fail(e.to_string()))?;
     let staging = create_staging_dir(&releases).map_err(|e| fail(e.to_string()))?;
@@ -156,7 +107,7 @@ fn add(o: &Opts, hub: &Path, version: &str) -> Result<release::Manifest, (&'stat
 pub fn hub_releases(say: &Say, o: &Opts) -> ExitCode {
     let words: Vec<&str> = o.positional.iter().map(String::as_str).collect();
     let hub = hub_dir(o);
-    let releases = releases_dir(&hub);
+    let releases = agora_hub::releases::dir_in(&hub);
     match words.as_slice() {
         ["add", version] => {
             let version = version.trim_start_matches('v');
@@ -246,64 +197,5 @@ pub fn hub_releases(say: &Say, o: &Opts) -> ExitCode {
             say.err(key!("cli-bad-arguments"), &[]);
             ExitCode::from(2)
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn releases_are_ordered_by_version_and_a_preview_before_its_release() {
-        let mut v = vec![
-            "0.3.50",
-            "0.3.9",
-            "0.3.50-preview.2",
-            "0.3.50-preview.10",
-            "0.4.0",
-            "0.3.49",
-        ];
-        v.sort_by(|a, b| order(a, b));
-        assert_eq!(
-            v,
-            [
-                "0.3.9",
-                "0.3.49",
-                "0.3.50-preview.2",
-                "0.3.50-preview.10",
-                "0.3.50",
-                "0.4.0"
-            ]
-        );
-    }
-
-    #[test]
-    #[allow(clippy::unwrap_used)]
-    fn only_the_newest_three_of_each_channel_are_kept() {
-        let dir = std::env::temp_dir().join(format!("agora-releases-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        for v in [
-            "0.3.47",
-            "0.3.48",
-            "0.3.49",
-            "0.3.50",
-            "0.3.51-preview.1",
-            "0.3.51-preview.2",
-            "not-a-version",
-        ] {
-            std::fs::create_dir_all(dir.join(v)).unwrap();
-        }
-        prune(&dir);
-        assert_eq!(
-            kept(&dir),
-            [
-                "0.3.48",
-                "0.3.49",
-                "0.3.50",
-                "0.3.51-preview.1",
-                "0.3.51-preview.2"
-            ]
-        );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

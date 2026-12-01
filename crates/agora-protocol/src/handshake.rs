@@ -30,6 +30,9 @@ pub const MESH_SPAWN_REMOTE: &str = "mesh.spawn.remote";
 /// ADR-0122: shared skills and MCP servers (`ShareItemPublish`, `ShareItemList`, `ShareItemRemove`, `ShareItemGet`). Named in the
 /// schema step; no node or hub offers it until the build steps.
 pub const SHARE_ITEMS: &str = "share.items";
+/// ADR-0019 Amendment A (t-601): the hub keeps releases its owner added (`agora hub releases`) and answers `ReleaseList` (the owner's
+/// window: every channel; a node: its own).
+pub const HUB_RELEASES_V1: &str = "hub.releases.v1";
 
 /// Every capability named by a constant above, so a check can tell when one is added (`the_hub_agrees_on_every_named_capability` in
 /// the hub's command; `every_named_capability_is_listed` here).
@@ -45,6 +48,7 @@ pub const NAMED: &[&str] = &[
     TASK_ACCEPTANCE_NOTICE_V1,
     MESH_SPAWN_REMOTE,
     SHARE_ITEMS,
+    HUB_RELEASES_V1,
 ];
 
 /// What one side supports.

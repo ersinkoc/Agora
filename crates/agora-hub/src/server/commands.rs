@@ -89,6 +89,12 @@ where
             .await?;
         return Ok(());
     }
+    // ADR-0019 Amendment A (t-601): the releases the hub keeps, for the owner's window.
+    if let Some(resp) = release_command(hub, who, &req) {
+        conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
+            .await?;
+        return Ok(());
+    }
     // ADR-0113 decision 6 (step 4): each person's own settings value, answered by the hub for owner, member and viewer alike.
     if let Some(resp) = settings_command(hub, who, &req) {
         conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))

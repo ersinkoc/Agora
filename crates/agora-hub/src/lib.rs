@@ -45,6 +45,7 @@ pub mod project_names;
 pub mod project_notice;
 pub mod projection;
 pub mod proxy;
+pub mod releases;
 pub mod router;
 pub mod scope;
 pub mod server;

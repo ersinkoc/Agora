@@ -14,14 +14,13 @@ use std::path::Path;
 use agora_protocol::sshsig::{self, PublicKey};
 use agora_protocol::{Error, ErrorCode};
 
-/// The manifest's file name in a release.
-pub const MANIFEST_FILE: &str = "agora-manifest.json";
+// The plain facts shared with the hub and the CLI (one definition): the version's shape, its channel, the manifest's name and limits.
+pub use agora_protocol::release::{
+    channel_of, version_shape, MANIFEST_FILE, MAX_MANIFEST_BYTES, MAX_PROGRAM_BYTES,
+};
+
 /// The namespace its signature is made under (`ssh-keygen -Y sign -n agora-release-manifest`).
 pub const MANIFEST_NAMESPACE: &str = "agora-release-manifest";
-/// The most of a manifest that is read.
-pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
-/// The largest program an update takes (`update.too_large`).
-pub const MAX_PROGRAM_BYTES: u64 = 200 * 1024 * 1024;
 /// The release key every program carries as its pin (ADR-0019 Amendment A decision 2).
 pub const BUILT_IN_KEY: &str = include_str!("../../../docs/security/release-key.pub");
 
@@ -63,16 +62,6 @@ pub fn pinned_key(key_file: &Path) -> Result<PublicKey, Error> {
         Err(_) => return Err(signature_error("key")),
     };
     PublicKey::parse(&text).map_err(|_| signature_error("key"))
-}
-
-/// A version as a release tag names it: `X.Y.Z` or `X.Y.Z-preview.N`, digits only.
-pub fn version_shape(v: &str) -> bool {
-    let (core, pre) = match v.split_once("-preview.") {
-        Some((c, n)) => (c, Some(n)),
-        None => (v, None),
-    };
-    let digits = |s: &str| !s.is_empty() && s.len() <= 9 && s.bytes().all(|b| b.is_ascii_digit());
-    core.split('.').count() == 3 && core.split('.').all(digits) && pre.is_none_or(digits)
 }
 
 /// The manifest's bytes exactly as the release workflow writes them for `m`: compact JSON, keys in this order, one line end.
@@ -215,15 +204,6 @@ pub fn check_program(path: &Path, t: &Target) -> Result<(), Error> {
         return Err(signature_error("binary"));
     }
     Ok(())
-}
-
-/// The channel a release version belongs to.
-pub fn channel_of(version: &str) -> &'static str {
-    if version.contains("-preview.") {
-        "preview"
-    } else {
-        "stable"
-    }
 }
 
 #[cfg(test)]

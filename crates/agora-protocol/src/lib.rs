@@ -12,6 +12,7 @@ pub mod github_action;
 pub mod handshake;
 pub mod jsonrpc;
 pub mod node_update;
+pub mod release;
 pub mod share;
 pub mod sign_in;
 #[cfg(feature = "sshsig")]

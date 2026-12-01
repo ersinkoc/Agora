@@ -1,0 +1,98 @@
+//! ADR-0019 Amendment A (t-601): the plain facts about a release that the node, the hub and the CLI share: its version's shape, the
+//! channel a version belongs to, their order, and the names and limits of its files. Pure: no I/O, no hashing (the manifest's checks are
+//! the node's, `agora_node::release`).
+
+use std::cmp::Ordering;
+
+/// The manifest's file name in a release (`<file>.sig` beside it is its signature).
+pub const MANIFEST_FILE: &str = "agora-manifest.json";
+/// The most of a manifest that is read.
+pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
+/// The largest program an update takes (`update.too_large`).
+pub const MAX_PROGRAM_BYTES: u64 = 200 * 1024 * 1024;
+
+/// A version as a release tag names it: `X.Y.Z` or `X.Y.Z-preview.N`, digits only (at most nine in each part), so it is safe as a
+/// folder name and in an address.
+pub fn version_shape(v: &str) -> bool {
+    let (core, pre) = match v.split_once("-preview.") {
+        Some((c, n)) => (c, Some(n)),
+        None => (v, None),
+    };
+    let digits = |s: &str| !s.is_empty() && s.len() <= 9 && s.bytes().all(|b| b.is_ascii_digit());
+    core.split('.').count() == 3 && core.split('.').all(digits) && pre.is_none_or(digits)
+}
+
+/// The channel a release version belongs to.
+pub fn channel_of(version: &str) -> &'static str {
+    if version.contains("-preview.") {
+        "preview"
+    } else {
+        "stable"
+    }
+}
+
+/// Older first: by the version's numbers, a preview before the release it leads to, and by its preview number.
+pub fn order(a: &str, b: &str) -> Ordering {
+    let key = |v: &str| {
+        let (core, pre) = v
+            .split_once("-preview.")
+            .map_or((v, None), |(c, n)| (c, Some(n)));
+        let nums: Vec<u64> = core.split('.').filter_map(|p| p.parse().ok()).collect();
+        let pre: u64 = pre.and_then(|n| n.parse().ok()).unwrap_or(u64::MAX);
+        (nums, pre)
+    };
+    key(a).cmp(&key(b))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_version_is_a_release_tag_without_its_v() {
+        for good in ["0.3.50", "1.0.0", "0.3.51-preview.2", "999999999.0.0"] {
+            assert!(version_shape(good), "{good}");
+        }
+        for bad in [
+            "",
+            "0.3",
+            "0.3.50.1",
+            "v0.3.50",
+            "0.3.50-rc.1",
+            "0.3.50-preview.",
+            "0.3.50-preview.x",
+            "../0.3.50",
+            "0.3.50/x",
+            "0.3.+5",
+            "1000000000.0.0",
+        ] {
+            assert!(!version_shape(bad), "{bad}");
+        }
+        assert_eq!(channel_of("0.3.51-preview.2"), "preview");
+        assert_eq!(channel_of("0.3.50"), "stable");
+    }
+
+    #[test]
+    fn releases_are_ordered_by_version_and_a_preview_before_its_release() {
+        let mut v = vec![
+            "0.3.50",
+            "0.3.9",
+            "0.3.50-preview.2",
+            "0.3.50-preview.10",
+            "0.4.0",
+            "0.3.49",
+        ];
+        v.sort_by(|a, b| order(a, b));
+        assert_eq!(
+            v,
+            [
+                "0.3.9",
+                "0.3.49",
+                "0.3.50-preview.2",
+                "0.3.50-preview.10",
+                "0.3.50",
+                "0.4.0"
+            ]
+        );
+    }
+}

@@ -1780,7 +1780,11 @@ its rules: `docs/design/acp-authenticate.md`.
 Schema `release.proto`. Capabilities `node.update.v1` (a node that applies updates from the hub) and `hub.releases.v1` (a hub that
 keeps releases); a peer without them keeps today's behaviour, and the window offers nothing for a node without `node.update.v1`.
 `ReleaseList` (163: `channel`) answers `ReleaseListResult` (CommandOk 71: the `releases` the hub keeps, each a `ReleaseEntry` with its
-targets and the published `agora-manifest.json` and its signature as they are, and the hub's own version); `ReleaseFetch` (164:
+targets and the published `agora-manifest.json` and its signature as they are, newest first, and the hub's own version). The hub
+answers it from `<hub dir>/releases` (`agora hub releases add`): to the owner's window for `channel` `stable`, `preview` or empty
+(every channel), refusing a member or a viewer (`auth.forbidden`) and a request that names a node; to a node only for `stable` or
+`preview` (the channel it follows), never every channel. A hub that keeps no releases folder answers `protocol.capability_missing`
+(`hub.releases.v1`). What the hub hands on is checked on the node again under its own pin before anything is used. `ReleaseFetch` (164:
 `version`, `target`), from a node, answers `ReleaseFetchResult` (72: the dynamic `stream`, `size`, `sha256`) and sends the binary on
 that stream with credits: frame kinds `RELEASE_DATA` (23, raw bytes), `RELEASE_CREDIT` (24, an encoded `PreviewCredit`) and
 `RELEASE_END` (25, an encoded `PreviewEnd`), never as events. `NodeUpdate` (165), client → hub → node, carries the release

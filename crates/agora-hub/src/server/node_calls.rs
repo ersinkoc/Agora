@@ -31,6 +31,20 @@ pub(super) fn post_for_node(
         ) => {
             return helper_for_node(hub, node_id, req, open, answers);
         }
+        // ADR-0019 Amendment A (t-601): a node asks for the releases of its own channel (`stable` or `preview`, never every channel). What
+        // it gets is checked on the node again, under its own pin, before anything is used.
+        Some(command_request::Command::ReleaseList(l)) => {
+            let _ = answers.send(match release_list(hub, &l.channel, false) {
+                Ok(ok) => v1::CommandResponse {
+                    request_id: rid.clone(),
+                    result: Some(command_response::Result::Ok(v1::CommandOk {
+                        result: Some(ok),
+                    })),
+                },
+                Err(e) => error_response(&rid, &e),
+            });
+            return;
+        }
         // ADR-0122: a node asks for the list (names, versions and scopes, never content) to see what changed, once both agreed on it.
         Some(command_request::Command::ShareItemList(_)) => {
             use agora_protocol::handshake::SHARE_ITEMS;

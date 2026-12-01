@@ -221,6 +221,56 @@ pub(crate) fn plugin_command(
     })
 }
 
+/// ADR-0019 Amendment A (t-601): the releases this hub keeps (`ReleaseList`), for its owner only: updating a machine is the owner's
+/// decision, so a member or a viewer is refused. `channel` empty lists every channel. A request that names a node is refused, as for the
+/// device commands. `None` for any other command.
+pub(crate) fn release_command(
+    hub: &Hub,
+    who: &crate::users::Access,
+    req: &v1::CommandRequest,
+) -> Option<v1::CommandResponse> {
+    let Some(command_request::Command::ReleaseList(l)) = &req.command else {
+        return None;
+    };
+    let result = if !req.target_node.is_empty() {
+        Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "target_node"))
+    } else if who.role != crate::users::Role::Owner {
+        Err(Error::new(ErrorCode::AuthForbidden).with("action", "release.list"))
+    } else {
+        release_list(hub, &l.channel, true)
+    };
+    Some(match result {
+        Ok(ok) => v1::CommandResponse {
+            request_id: req.request_id.clone(),
+            result: Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(ok),
+            })),
+        },
+        Err(e) => error_response(&req.request_id, &e),
+    })
+}
+
+/// The releases the hub keeps of `channel`, newest first, with the hub's own version (a window never offers a machine a newer one than
+/// the hub's, ADR-0019 Amendment A decision 9). `channel` is `stable` or `preview`, or empty (every channel) when `any_channel`: the
+/// owner's window may ask for all; a node asks only for its own. A hub that keeps no releases folder does not offer `hub.releases.v1`.
+pub(crate) fn release_list(
+    hub: &Hub,
+    channel: &str,
+    any_channel: bool,
+) -> Result<command_ok::Result, Error> {
+    let Some(dir) = hub.releases_dir() else {
+        return Err(Error::new(ErrorCode::ProtocolCapabilityMissing)
+            .with("capability", agora_protocol::handshake::HUB_RELEASES_V1));
+    };
+    if !(matches!(channel, "stable" | "preview") || (any_channel && channel.is_empty())) {
+        return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "channel"));
+    }
+    Ok(command_ok::Result::ReleaseList(v1::ReleaseListResult {
+        releases: crate::releases::list(dir, channel),
+        hub_version: env!("CARGO_PKG_VERSION").to_string(),
+    }))
+}
+
 /// ADR-0130 Amendment B: a page of the signed-in person's own notices (the tasks they gave that were accepted), answered here; `None` for
 /// any other command. Nothing in the request names a person: the page is the session's person's (`who.user`), and a notice of a project
 /// they can no longer read is left out of every page. A request that names a node is refused.

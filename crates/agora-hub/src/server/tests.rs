@@ -1634,3 +1634,107 @@ mod preview_suggestion_tests {
         assert_eq!(hub.started_by("n", "agent-x"), None);
     }
 }
+
+/// ADR-0019 Amendment A (t-601): `ReleaseList` lists what `<hub>/releases` keeps, newest first: every channel for the owner's window,
+/// none for a member or a viewer, and only the asked channel for a node (never every channel); a hub that keeps no releases says so.
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod release_list_tests {
+    use super::*;
+    use crate::users::{Access, Role};
+
+    fn keep(dir: &std::path::Path, version: &str) {
+        let at = dir.join(version);
+        std::fs::create_dir_all(&at).unwrap();
+        let channel = agora_protocol::release::channel_of(version);
+        std::fs::write(
+            at.join("agora-manifest.json"),
+            format!(
+                "{{\"format\":1,\"version\":\"{version}\",\"channel\":\"{channel}\",\"published_ms\":1,\"targets\":[{{\"target\":\"x86_64-unknown-linux-gnu\",\"file\":\"agora-x86_64-unknown-linux-gnu\",\"size\":3,\"sha256\":\"{}\"}}]}}\n",
+                "b".repeat(64)
+            ),
+        )
+        .unwrap();
+        std::fs::write(at.join("agora-manifest.json.sig"), "sig").unwrap();
+    }
+
+    fn ask(channel: &str) -> v1::CommandRequest {
+        v1::CommandRequest {
+            request_id: "r".into(),
+            command: Some(command_request::Command::ReleaseList(v1::ReleaseList {
+                channel: channel.into(),
+            })),
+            ..Default::default()
+        }
+    }
+
+    fn versions(resp: v1::CommandResponse) -> Result<Vec<String>, String> {
+        match resp.result {
+            Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(command_ok::Result::ReleaseList(l)),
+            })) => {
+                assert_eq!(l.hub_version, env!("CARGO_PKG_VERSION"));
+                Ok(l.releases.into_iter().map(|r| r.version).collect())
+            }
+            Some(command_response::Result::Err(e)) => Err(e.code),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_owner_lists_every_channel_a_node_only_the_one_it_asks_for() {
+        let hub =
+            Arc::new(Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap());
+        let who = |role| Access {
+            role,
+            user: "u".into(),
+            projects: None,
+            session: String::new(),
+        };
+        // No releases folder told: the hub keeps none.
+        let r = release_command(&hub, &who(Role::Owner), &ask("")).unwrap();
+        assert_eq!(versions(r), Err("protocol.capability_missing".into()));
+
+        let dir =
+            std::env::temp_dir().join(format!("agora-hub-release-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for v in ["0.3.50", "0.3.51", "0.3.52-preview.1"] {
+            keep(&dir, v);
+        }
+        hub.keep_releases_in(dir.clone());
+        let owner = |c: &str| versions(release_command(&hub, &who(Role::Owner), &ask(c)).unwrap());
+        assert_eq!(
+            owner(""),
+            Ok(vec![
+                "0.3.52-preview.1".into(),
+                "0.3.51".into(),
+                "0.3.50".into()
+            ])
+        );
+        assert_eq!(owner("stable"), Ok(vec!["0.3.51".into(), "0.3.50".into()]));
+        assert_eq!(owner("nightly"), Err("protocol.invalid_message".into()));
+        for role in [Role::Member, Role::Viewer] {
+            let r = release_command(&hub, &who(role), &ask("")).unwrap();
+            assert_eq!(versions(r), Err("auth.forbidden".into()));
+        }
+        // A request that names a node is not the hub's to answer this way.
+        let mut aimed = ask("");
+        aimed.target_node = "n".into();
+        assert_eq!(
+            versions(release_command(&hub, &who(Role::Owner), &aimed).unwrap()),
+            Err("protocol.invalid_message".into())
+        );
+
+        // A node: only the channel it asks for.
+        let node = |c: &str| {
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            let open = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            node_calls::post_for_node(&hub, "n", ask(c), &open, tx, false);
+            versions(rx.try_recv().unwrap())
+        };
+        assert_eq!(node("preview"), Ok(vec!["0.3.52-preview.1".into()]));
+        assert_eq!(node("stable"), Ok(vec!["0.3.51".into(), "0.3.50".into()]));
+        assert_eq!(node(""), Err("protocol.invalid_message".into()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

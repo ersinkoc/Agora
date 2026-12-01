@@ -236,6 +236,8 @@ pub struct Hub {
     forgets: Arc<crate::forgets::Forgets>,
     /// ADR-0119: the cross-machine helper starts this hub carries (chains, pending starts, per-machine limits), in memory only.
     helpers: std::sync::Mutex<crate::helpers::HelperBroker>,
+    /// ADR-0019 Amendment A decision 3: the folder of the releases this hub keeps (`agora hub releases`), set once at its start.
+    releases: std::sync::OnceLock<std::path::PathBuf>,
     inner: Mutex<Inner>,
 }
 
@@ -434,6 +436,7 @@ impl Hub {
             recording_later: std::sync::atomic::AtomicBool::new(false),
             previews,
             router,
+            releases: std::sync::OnceLock::new(),
             inner: Mutex::new(Inner {
                 view,
                 pos,
@@ -660,6 +663,17 @@ impl Hub {
 
     pub fn router(&self) -> &std::sync::Arc<crate::router::Router> {
         &self.router
+    }
+
+    /// ADR-0019 Amendment A decision 3: keeps the releases in `dir` (`<hub dir>/releases`, filled by `agora hub releases add`), said
+    /// once at the hub's start; a hub never told keeps none and answers `ReleaseList` with `protocol.capability_missing`.
+    pub fn keep_releases_in(&self, dir: std::path::PathBuf) {
+        let _ = self.releases.set(dir);
+    }
+
+    /// The folder of the releases this hub keeps, when it keeps any.
+    pub fn releases_dir(&self) -> Option<&std::path::Path> {
+        self.releases.get().map(std::path::PathBuf::as_path)
     }
 
     /// ADR-0088 Amendment A: the preview origins.
