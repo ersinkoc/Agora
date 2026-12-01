@@ -200,7 +200,7 @@ checkpoint and retention decision.
 
 ## M3. New features (Accepted, not built)
 
-- [ ] **M3.1 The Helper agent** (ADR-0096): the web window's part, no schema change (brought from the archived `claude/helper-agent`, 2026-12-01)
+- [x] **M3.1 The Helper agent** (ADR-0096): the web window's part, no schema change (brought from the archived `claude/helper-agent`, 2026-12-01)
   - [x] the preset format, one bundled preset, start from the palette; tests with `agora-fake-agent` (`scripts/e2e-helper.mjs`)
   - [x] the Helper in the dispatch picker; the empty state that opens "Add an agent"
   - [x] presets from settings (kept in the browser until #1233)
@@ -208,8 +208,8 @@ checkpoint and retention decision.
   - [x] the fake sign-in test (T91): `crates/agora/tests/helper_signin.rs`
   - [x] the terminal client's Helper: "Start Helper in a folder" in its commands (the bundled preset, the same signed folder start; the
     first message to a chat agent once it is between turns)
-  - [ ] a first message for terminal agents: [ADR-0145](../adr/0145-a-first-message-for-a-terminal-agent-waits-for-its-ready-screen.md)
-    (Proposed: a node rule for the startup window, no schema; or a first message on the signed launch, schema)
+  - [x] a first message for terminal agents: [ADR-0145](../adr/0145-a-first-message-for-a-terminal-agent-waits-for-its-ready-screen.md)
+    point 1 (the node's startup rule, capability `prompt.startup`, t-602) and point 2 (the window and the terminal client, t-602, t-612)
 - [ ] **M3.2 The board's Review column and subtasks** (ADR-0095 steps 4–5, **schema**)
   - [x] shared-board Review with a person accepting a report into Done or returning the task to Backlog (ADR-0125)
   - [x] shared-board subtasks and parent progress ([ADR-0126](../adr/0126-subtasks-on-the-shared-board.md))
