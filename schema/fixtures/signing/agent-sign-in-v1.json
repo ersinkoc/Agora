@@ -1,0 +1,68 @@
+{
+ "about": "t-606 (ADR-0092 decision 4, option A) agora-agent-sign-in-v1: what a device signs for an AgentSignIn. method_hash is SHA-256 over agora-agent-sign-in-method-v1, one NUL byte, then F(id) F(name) F(description) F(kind as its number) F(count of args) each F(arg) F(count of env names) each F(name) (F(x) = decimal byte length, `:`, x; env values are never included). The signed bytes: agora-agent-sign-in-v1, one NUL byte, then F(node_id) F(agent_id) F(method_id) F(hex(method_hash)) F(nonce) F(expires_at_ms). Written from docs/design/acp-authenticate.md by a separate implementation (Python); checked by crates/agora-protocol/tests/agent_sign_in_signing.rs, the node and the web window.",
+ "cases": [
+  {
+   "name": "an agent method",
+   "node_id": "laptop",
+   "agent_id": "agent-7",
+   "method": {
+    "id": "oauth",
+    "name": "Sign in with a browser",
+    "description": "Opens your browser on this machine",
+    "kind": 1,
+    "args": [],
+    "env_names": []
+   },
+   "method_bytes_hex": "61676f72612d6167656e742d7369676e2d696e2d6d6574686f642d763100353a6f6175746832323a5369676e20696e207769746820612062726f7773657233343a4f70656e7320796f75722062726f77736572206f6e2074686973206d616368696e65313a31313a30313a30",
+   "method_hash": "3b381ca8499993e0a8bcb3c7f7e99a8a249a9b8f318cbc7b1f88886af7b30c3a",
+   "nonce": "00112233445566778899aabbccddee00",
+   "expires_at_ms": 1700000600000,
+   "signed_hex": "61676f72612d6167656e742d7369676e2d696e2d763100363a6c6170746f70373a6167656e742d37353a6f6175746836343a3362333831636138343939393933653061386263623363376637653939613861323439613962386633313863626337623166383838383661663762333063336133323a303031313232333334343535363637373838393961616262636364646565303031333a31373030303030363030303030"
+  },
+  {
+   "name": "a terminal method with arguments and variables",
+   "node_id": "build-server",
+   "agent_id": "agent-12",
+   "method": {
+    "id": "login",
+    "name": "Terminal login",
+    "description": "",
+    "kind": 2,
+    "args": [
+     "--login",
+     "two words",
+     "--org=ä:1"
+    ],
+    "env_names": [
+     "FAKE_LOGIN",
+     "AGENT_REGION"
+    ]
+   },
+   "method_bytes_hex": "61676f72612d6167656e742d7369676e2d696e2d6d6574686f642d763100353a6c6f67696e31343a5465726d696e616c206c6f67696e303a313a32313a33373a2d2d6c6f67696e393a74776f20776f72647331303a2d2d6f72673dc3a43a31313a3231303a46414b455f4c4f47494e31323a4147454e545f524547494f4e",
+   "method_hash": "d1a200b2af5d14e1848930c3274e84b68896ba6aaeb4dd3d1dc88f68cee13db6",
+   "nonce": "00112233445566778899aabbccddee01",
+   "expires_at_ms": 1700000600001,
+   "signed_hex": "61676f72612d6167656e742d7369676e2d696e2d76310031323a6275696c642d736572766572383a6167656e742d3132353a6c6f67696e36343a6431613230306232616635643134653138343839333063333237346538346236383839366261366161656234646433643164633838663638636565313364623633323a303031313232333334343535363637373838393961616262636364646565303131333a31373030303030363030303031"
+  },
+  {
+   "name": "field boundaries: a colon and digits inside fields, empty lists",
+   "node_id": "n:1",
+   "agent_id": "agent-1",
+   "method": {
+    "id": "12:ab",
+    "name": "3:x",
+    "description": "0:",
+    "kind": 2,
+    "args": [
+     ""
+    ],
+    "env_names": []
+   },
+   "method_bytes_hex": "61676f72612d6167656e742d7369676e2d696e2d6d6574686f642d763100353a31323a6162333a333a78323a303a313a32313a31303a313a30",
+   "method_hash": "3d6bcd1ecac6dc7cf99158483b9f7e43f6f228f7859abe0ed00f43fc47188414",
+   "nonce": "00112233445566778899aabbccddee02",
+   "expires_at_ms": 1700000600002,
+   "signed_hex": "61676f72612d6167656e742d7369676e2d696e2d763100333a6e3a31373a6167656e742d31353a31323a616236343a3364366263643165636163366463376366393931353834383362396637653433663666323238663738353961626530656430306634336663343731383834313433323a303031313232333334343535363637373838393961616262636364646565303231333a31373030303030363030303032"
+  }
+ ]
+}

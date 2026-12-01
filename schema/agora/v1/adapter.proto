@@ -215,3 +215,27 @@ message LogParams {
   LogLevel level = 1;
   string message = 2;
 }
+
+// ---- ADR-0092 decision 4, option A (t-606): signing in an ACP agent (the node's ACP bridge only) ----
+
+// adapter -> node, method "auth/required" (notification): the agent answered its new session with ACP `auth_required`; these are the
+// methods it listed in `initialize`, raw and bounded, sent before the session is refused. The node keeps them (env values included,
+// which never leave the node) and announces what it can run.
+message AuthRequiredParams {
+  repeated AuthMethod methods = 1;
+}
+
+message AuthMethod {
+  string id = 1;
+  string name = 2;
+  string description = 3;
+  string type = 4;                  // "agent" or "terminal" (ACP: absent means "agent")
+  repeated string args = 5;
+  map<string, string> env = 6;
+}
+
+// node -> adapter, method "auth/authenticate": after `initialize` and before `session/start`, for an "agent" method the adapter
+// listed (never a "terminal" one: the adapter refuses it). Answered with an empty result once the agent says it is signed in.
+message AuthAuthenticateParams {
+  string method_id = 1;
+}

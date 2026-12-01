@@ -1,0 +1,12 @@
+{
+  "id": "x",
+  "name": "x",
+  "description": "x",
+  "type": "x",
+  "args": [
+    "x"
+  ],
+  "env": {
+    "x": "x"
+  }
+}

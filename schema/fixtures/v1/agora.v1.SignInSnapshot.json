@@ -1,0 +1,24 @@
+{
+  "nodeId": "x",
+  "required": {
+    "agentId": "x",
+    "kind": "x",
+    "projectId": "x",
+    "methods": [
+      {
+        "id": "x",
+        "name": "x",
+        "description": "x",
+        "kind": "SIGN_IN_KIND_AGENT",
+        "args": [
+          "x"
+        ],
+        "envNames": [
+          "x"
+        ]
+      }
+    ],
+    "expiresAtMs": "1"
+  },
+  "terminalId": "x"
+}

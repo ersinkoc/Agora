@@ -453,6 +453,8 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         Cmd::AgentPackageList(_) => "agent.package_list",
         Cmd::AgentInstallPlan(_) => "agent.install_plan",
         Cmd::AgentInstall(_) => "agent.install",
+        // t-606: answered once the node keeps pending sign-ins (the node step).
+        Cmd::AgentSignIn(_) => "agent.sign_in",
     }
 }
 

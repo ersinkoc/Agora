@@ -171,6 +171,9 @@ message CommandRequest {
     AgentPackageList agent_package_list = 159;
     AgentInstallPlan agent_install_plan = 160;
     AgentInstall agent_install = 161;
+    // ADR-0092 decision 4, option A (t-606): sent only to a node with the capability `agent.sign_in.v1`, relayed by the hub only from
+    // the owner's session, signed by the person's device over `agora-agent-sign-in-v1`.
+    AgentSignIn agent_sign_in = 162;
   }
 }
 
@@ -260,6 +263,8 @@ message CommandOk {
     AgentPackageListResult agent_package_list = 67;
     AgentInstallPlanResult agent_install_plan = 68;
     AgentInstallStarted agent_install_started = 69;
+    // ADR-0092 decision 4, option A (t-606).
+    AgentSignInAccepted agent_sign_in_accepted = 70;
   }
 }
 
@@ -1489,4 +1494,26 @@ message AgentInstallAuthorization {   // the shape of DirectoryAuthorization
 
 message AgentInstallStarted {
   string install_id = 1;              // the node's id for this attempt
+}
+
+// ADR-0092 decision 4, option A (t-606): sign in a pending sign-in's agent with one of the methods its `AgentSignInRequired` announced.
+// The node checks `method_hash` against its own copy of that method (`agora-agent-sign-in-method-v1`), never against anything relayed.
+message AgentSignIn {
+  string agent_id = 1;
+  string method_id = 2;
+  bytes method_hash = 3;
+  AgentSignInAuthorization authorization = 4;
+}
+
+message AgentSignInAuthorization {    // the shape of AgentInstallAuthorization
+  string device_id = 1;
+  string nonce = 2;                   // single use on the node
+  uint64 expires_at_ms = 3;           // at most 10 minutes after signing; the node refuses a later one
+  bytes signature = 4;
+}
+
+// Taken: the sign-in runs. `terminal_id`: the terminal a TERMINAL method runs in (the owner's only), empty for an AGENT method. How it
+// ends comes as `AgentSignInEnded`.
+message AgentSignInAccepted {
+  string terminal_id = 1;
 }

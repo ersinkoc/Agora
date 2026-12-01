@@ -59,6 +59,10 @@ agent-sign_in_required = Bu ajanın başlayabilmesi için bu makinede oturum aç
         [terminal] Oturum açmak için bu makinede bir terminalde { $command } komutunu çalıştırın, sonra ajanı yeniden başlatın.
        *[other] Bu makinede ajanın kendi girişiyle, belgelerinin söylediği gibi oturum açın, sonra ajanı yeniden başlatın.
     }
+agent-sign_in-not_pending = Bu makinede artık { $agent_id } olarak oturum açılmayı bekleyen bir şey yok: ajanı yeniden başlatın.
+agent-sign_in-method_unknown = { $agent_id } ajanı { $method_id } oturum açma yöntemini sunmuyor.
+agent-sign_in-approval_mismatch = { $agent_id } için seçilen { $method_id } oturum açma yöntemi bu makinenin sunduğu yöntem değil, bu yüzden hiçbir şey çalıştırılmadı. Yeniden seçin.
+agent-sign_in-busy = { $agent_id } için bu makinede zaten bir oturum açma sürüyor.
 agent-account_unavailable = { $kind }, bu makinede onun için seçilen hesapla başlatılmadı{ $reason ->
         [no_isolation] : bu tür bir hesabın ayarlarını ayrı tutamıyor, bu yüzden onun için hesap seçilemez.
         [missing] : o hesabın klasörü yok. agora node account use ile başka bir hesap seçin ya da hiçbirini.

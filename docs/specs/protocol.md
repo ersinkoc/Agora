@@ -1741,6 +1741,27 @@ refuses every install (`node.policy_denied`, `rule = install_off`). The outcome 
 the node; agents already running keep the old program. Errors: the sixteen `agent.install.*` codes (error-codes.md), each with `name` and
 a stable `detail` word. No mesh tool installs, and an agent's message never fills a field of these commands.
 
+### Signing an ACP agent in from the window (ADR-0092 decision 4, option A; t-606)
+
+Capability `agent.sign_in.v1` (offered by a node once its handlers are built). A start the ACP bridge refuses as
+`agent.sign_in_required` is kept by such a node, in memory only, as a **pending sign-in** under the id that start would have had: the
+start's answer is still that error, unchanged, and the event `AgentSignInRequired` (112: `agent_id`, `kind`, `project_id`,
+`methods`, `expires_at_ms`) announces the methods the node can run (`SignInMethod`: `id`, `name`, `description`, `kind` AGENT or
+TERMINAL, a terminal method's `args` and `env_names`; env values never leave the node). It is not an agent: no `AgentStarted`, no
+terminal, no ledger entry; it ends with `AgentSignInEnded` (113: `outcome` STARTED, FAILED, EXPIRED or STILL_REQUIRED), after
+`expires_at_ms`, or with the node process (the hub drops a node's pending sign-ins at its next `NodeOnline`); `Snapshot.sign_ins` (15,
+`SignInSnapshot`: `node_id`, `required`, `terminal_id`) carries the pending ones to a window that reloads. `AgentSignIn` (162:
+`agent_id`, `method_id`, `method_hash`, `authorization`), relayed by the hub only from the owner's session, is signed by the person's
+device over `agora-agent-sign-in-v1` (`F(node_id) F(agent_id) F(method_id) F(hex(method_hash)) F(nonce) F(expires_at_ms)`), where
+`method_hash` is SHA-256 over `agora_protocol::sign_in::method_bytes` (`agora-agent-sign-in-method-v1`; vectors in
+`schema/fixtures/signing/agent-sign-in-v1.json`); the node checks it against its own copy of the method. It answers
+`AgentSignInAccepted` (CommandOk 70: the `terminal_id` a TERMINAL method runs in, the owner's only) at once; the outcome follows as
+`AgentSignInEnded`, then, for STARTED, the ordinary `AgentStarted` of the same id. Between the node and its ACP bridge (adapter
+protocol): the notification `auth/required` (`AuthRequiredParams`, the agent's methods, raw and bounded) and the request
+`auth/authenticate` (`AuthAuthenticateParams`), sent only for an agent method the bridge listed. Errors: `agent.sign_in.not_pending`,
+`method_unknown`, `approval_mismatch`, `busy`; the device, signature, nonce and expiry as for other signed commands. The design and
+its rules: `docs/design/acp-authenticate.md`.
+
 ## Helpers on another machine (ADR-0119)
 
 Capability `mesh.spawn.remote`, named in the schema; no node or hub offers it until ADR-0119's build steps 2 to 4, and both refuse the

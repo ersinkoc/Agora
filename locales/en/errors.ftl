@@ -60,6 +60,10 @@ agent-sign_in_required = This agent needs signing in on this machine before it c
         [terminal] Run { $command } in a terminal on this machine to sign it in, then start it again.
        *[other] Sign in with the agent's own login on this machine, as its documentation says, then start it again.
     }
+agent-sign_in-not_pending = Nothing waits to be signed in as { $agent_id } on this machine any more: start the agent again.
+agent-sign_in-method_unknown = Agent { $agent_id } offers no sign-in method { $method_id }.
+agent-sign_in-approval_mismatch = Sign-in method { $method_id } for { $agent_id } is not the one this machine offered, so nothing was run. Choose it again.
+agent-sign_in-busy = A sign-in for { $agent_id } is already running on this machine.
 agent-account_unavailable = { $kind } was not started with the account chosen for it on this machine{ $reason ->
         [no_isolation] : this kind cannot keep an account's settings apart, so accounts cannot be chosen for it.
         [missing] : that account's folder is gone. Choose another account or none with agora node account use.

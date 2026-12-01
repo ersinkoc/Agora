@@ -1,0 +1,11 @@
+{
+  "agentId": "x",
+  "methodId": "x",
+  "methodHash": "AQID",
+  "authorization": {
+    "deviceId": "x",
+    "nonce": "x",
+    "expiresAtMs": "1",
+    "signature": "AQID"
+  }
+}

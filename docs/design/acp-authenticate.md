@@ -67,7 +67,19 @@ the agent's own sign-in; one that lists a terminal method anyway gets its comman
 2. May a member (not only the owner) sign an agent in on a machine of their project? (Proposed: yes, as starting one.)
 3. Build the no-decision slice now? (Proposed: yes.)
 
-## Build plan for option A (t-606, proposed 2026-12-01; the shapes beyond the approved ones wait for an OK)
+## Build plan for option A (t-606)
+
+The shapes marked (added) below: agent-113's call, 2026-12-01, under the maintainer's standing yes of 2026-12-01 (option A and its
+schema approved; these are additive refinements), with five conditions, part of this plan:
+1. Owner only: the hub relays `AgentSignIn` only when `who.role == Role::Owner` (checked explicitly, besides the scope), and neither
+   `Snapshot.sign_ins` nor the two events reach anyone else.
+2. At most 16 pending sign-ins per node (the oldest dropped with `AgentSignInEnded` EXPIRED), at most 8 methods each, every field bounded.
+3. A method is not announced when one of its variables is not `[A-Z_][A-Z0-9_]*`, is one the ACP spec names as sensitive (or `HOME`),
+   or is one the node scrubs for agents (its inherited-session and pass-env rules). Values never appear in an event, the snapshot or
+   the hashed text; only names are hashed.
+4. The `signin-agent-N` terminal is the owner's only: never granted to a member, even one of the project, and no transcript or log
+   keeps anything of it (T91: a sign-in code passes only through the live terminal bytes).
+5. Signing vectors from an implementation independent of the Rust one (`schema/fixtures/signing/agent-sign-in-v1.json`, Python).
 
 Marked **(added)**: a shape or rule the approved text above does not name. Marked **(safer choice)**: where a choice was taken.
 
@@ -75,8 +87,9 @@ Marked **(added)**: a shape or rule the approved text above does not name. Marke
 Today a start refused with `agent.sign_in_required` leaves nothing: the worktree is abandoned, no id, ledger entry or event survives.
 With the capability `agent.sign_in.v1` the node keeps a **pending sign-in** instead, in memory only: the refused start's id (the
 `agent-N` it would have had; ids only grow, so it is never reused by another start), its start request and launch choice, and the
-methods the bridge reported. The start's answer keeps its meaning: still the error `agent.sign_in_required`, with one more parameter,
-`agent_id` **(added; additive)**, so an older window shows today's refusal and a newer one finds the pending sign-in by that id. It is
+methods the bridge reported. The start's answer is unchanged: still the error `agent.sign_in_required`, so an older window shows
+today's refusal, and a newer one finds the pending sign-in from `AgentSignInRequired` (or `Snapshot.sign_ins`). (Proposed first with an
+added `agent_id` parameter; left out, since the event names the id and the refusal's words would have had to name it too.) It is
 not an agent: no `AgentStarted`, no terminal, no ledger entry. It ends after 15 minutes (outcome `expired`), when a sign-in leads to a
 start, or with the node: a node restart forgets it, and the hub drops a node's pending sign-ins at its next `NodeOnline` **(safer
 choice: nothing about a login outlives the node process)**. The worktree is not kept; the retry creates it again like any start.

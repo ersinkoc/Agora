@@ -1,0 +1,12 @@
+{
+  "id": "x",
+  "name": "x",
+  "description": "x",
+  "kind": "SIGN_IN_KIND_AGENT",
+  "args": [
+    "x"
+  ],
+  "envNames": [
+    "x"
+  ]
+}

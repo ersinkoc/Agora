@@ -51,6 +51,10 @@ pub enum ErrorCode {
     AgentAccountUnavailable,
     /// ADR-0092 decision 4 (t-591): the agent answered its new session with ACP `auth_required`: nobody signed it in on this machine.
     AgentSignInRequired,
+    AgentSignInNotPending,
+    AgentSignInMethodUnknown,
+    AgentSignInApprovalMismatch,
+    AgentSignInBusy,
     AgentBlocked,
     AgentModeUnsupported,
     /// ADR-0059: a launch option the node's policy does not allow, or that cannot be used this way.
@@ -228,6 +232,10 @@ impl ErrorCode {
         ErrorCode::AgentNotAuthenticated,
         ErrorCode::AgentAccountUnavailable,
         ErrorCode::AgentSignInRequired,
+        ErrorCode::AgentSignInNotPending,
+        ErrorCode::AgentSignInMethodUnknown,
+        ErrorCode::AgentSignInApprovalMismatch,
+        ErrorCode::AgentSignInBusy,
         ErrorCode::AgentBlocked,
         ErrorCode::AgentModeUnsupported,
         ErrorCode::AgentOptionForbidden,
@@ -370,6 +378,10 @@ impl ErrorCode {
             ErrorCode::AgentSandboxUnavailable => "agent.sandbox_unavailable",
             ErrorCode::AgentAccountUnavailable => "agent.account_unavailable",
             ErrorCode::AgentSignInRequired => "agent.sign_in_required",
+            ErrorCode::AgentSignInNotPending => "agent.sign_in.not_pending",
+            ErrorCode::AgentSignInMethodUnknown => "agent.sign_in.method_unknown",
+            ErrorCode::AgentSignInApprovalMismatch => "agent.sign_in.approval_mismatch",
+            ErrorCode::AgentSignInBusy => "agent.sign_in.busy",
             ErrorCode::AgentNotAuthenticated => "agent.not_authenticated",
             ErrorCode::AgentBlocked => "agent.blocked",
             ErrorCode::AgentModeUnsupported => "agent.mode_unsupported",
@@ -527,6 +539,10 @@ impl ErrorCode {
             ErrorCode::AgentNotAuthenticated => &["kind", "node_id"],
             ErrorCode::AgentAccountUnavailable => &["kind", "reason"],
             ErrorCode::AgentSignInRequired => &["methods", "how", "command"],
+            ErrorCode::AgentSignInNotPending | ErrorCode::AgentSignInBusy => &["agent_id"],
+            ErrorCode::AgentSignInMethodUnknown | ErrorCode::AgentSignInApprovalMismatch => {
+                &["agent_id", "method_id"]
+            }
             ErrorCode::AgentBlocked => &["agent_id"],
             ErrorCode::AgentModeUnsupported => &["kind", "mode"],
             ErrorCode::AgentOptionForbidden => &["kind", "option", "policy"],

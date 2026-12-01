@@ -194,6 +194,15 @@ message Snapshot {
   // ADR-0121: bounded delivery states, oldest to newest by hub event sequence.
   repeated TaskHandoffDeliveryChanged task_handoff_deliveries = 13;
   repeated string review_enabled_project_ids = 14; // ADR-0125.
+  // ADR-0092 decision 4, option A (t-606): the pending sign-ins, the owner's only (empty for anyone else).
+  repeated SignInSnapshot sign_ins = 15;
+}
+
+// A pending sign-in as the hub keeps it: the node's announcement, and the terminal a running TERMINAL method uses (empty: none).
+message SignInSnapshot {
+  string node_id = 1;
+  AgentSignInRequired required = 2;
+  string terminal_id = 3;
 }
 
 // hub -> client for every live or replayed event.

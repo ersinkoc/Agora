@@ -12,6 +12,7 @@ pub mod github_action;
 pub mod handshake;
 pub mod jsonrpc;
 pub mod share;
+pub mod sign_in;
 #[cfg(feature = "ws")]
 pub mod ws;
 

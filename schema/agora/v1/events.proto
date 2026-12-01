@@ -90,6 +90,10 @@ message Event {
     PersonalNoticesChanged personal_notices_changed = 101; // ADR-0130 Amendment B.
     GitHubStateReported github_state_reported = 110; // ADR-0141, hub projection only.
     AgentInstallFinished agent_install_finished = 111; // ADR-0142, recorded by the node.
+    // ADR-0092 decision 4, option A (t-606), capability `agent.sign_in.v1`: an ACP agent's start waits for the owner to sign it in on
+    // its machine, and how that ended. The owner's only (never in a member's scope).
+    AgentSignInRequired agent_sign_in_required = 112;
+    AgentSignInEnded agent_sign_in_ended = 113;
     // ADR-0095, capability `task.dispatch`: a person gave a task to an agent (the audit record of `TaskDispatch`).
     TaskDispatched task_dispatched = 68;
     // ADR-0057: the node refused an agent's `agent_start` before any approval was asked (limits, folder, kind).
@@ -640,4 +644,46 @@ message AgentInstallFinished {
   string previous_version = 4;      // empty: there was none
   string error_code = 5;            // empty: installed and switched; else an agent.install.* code
   string detail = 6;                // the code's stable detail word (`sha256`, `archive_unsafe_path`, ...), never text
+}
+
+// ADR-0092 decision 4, option A (t-606): a start the node refused as `agent.sign_in_required` and keeps, in memory only, as a pending
+// sign-in under the id that start would have had (`agent_id`, never another start's). It is not an agent: no `AgentStarted`, no
+// terminal. It ends with `AgentSignInEnded`, after `expires_at_ms`, or with the node process (the hub drops a node's pending sign-ins at
+// its next `NodeOnline`).
+message AgentSignInRequired {
+  string agent_id = 1;
+  string kind = 2;
+  string project_id = 3;
+  repeated SignInMethod methods = 4;  // at most 8, as the node will run them; a method the node would refuse is not listed
+  uint64 expires_at_ms = 5;
+}
+
+// One way an ACP agent signs in (ACP `authMethods`), as the node announces it and the person signs it (`agora-agent-sign-in-method-v1`).
+message SignInMethod {
+  string id = 1;
+  string name = 2;
+  string description = 3;
+  SignInKind kind = 4;
+  repeated string args = 5;       // TERMINAL: appended to the agent's own program as separate arguments, exactly as listed
+  repeated string env_names = 6;  // TERMINAL: the variables it sets; their values stay on the node
+}
+
+enum SignInKind {
+  SIGN_IN_KIND_UNSPECIFIED = 0;
+  SIGN_IN_KIND_AGENT = 1;         // the agent signs itself in (ACP `authenticate`)
+  SIGN_IN_KIND_TERMINAL = 2;      // the agent's program is run again with the method's arguments in a terminal on the machine
+}
+
+// ADR-0092 decision 4, option A (t-606): how a pending sign-in ended.
+message AgentSignInEnded {
+  string agent_id = 1;
+  SignInOutcome outcome = 2;
+}
+
+enum SignInOutcome {
+  SIGN_IN_OUTCOME_UNSPECIFIED = 0;
+  SIGN_IN_OUTCOME_STARTED = 1;         // signed in, and the start went on: its `AgentStarted` follows under the same id
+  SIGN_IN_OUTCOME_FAILED = 2;          // the method failed (the sign-in program did not exit 0, the agent refused) or the start then failed
+  SIGN_IN_OUTCOME_EXPIRED = 3;         // nobody signed it in in time, or newer pending sign-ins pushed it out
+  SIGN_IN_OUTCOME_STILL_REQUIRED = 4;  // signed in, yet the agent asked again: a new `AgentSignInRequired` follows (one start per choice)
 }
