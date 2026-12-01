@@ -1,5 +1,5 @@
 // The review screen (docs/ux/review.md) on a real node: a workspace with a changed, a deleted, a renamed, a binary and a new file,
-// opened from the agent's "files changed" chip. Checks the file list and its filters, one file at a time, unchanged lines shown from
+// opened from the workspace's row in the Changes panel. Checks the file list and its filters, one file at a time, unchanged lines shown from
 // the file as it is now (and refused once the file changed), side by side, keys, and reading the changes again.
 // Uses only a throw-away project and a shell. See browser-harness.mjs for prerequisites. AGORA_SCREENSHOTS=<dir> saves both themes.
 import { execFileSync } from 'node:child_process';
@@ -25,6 +25,7 @@ try {
   writeFileSync(join(proj, 'before.txt'), lines(30));
   // A name that is also a member of every JavaScript object: the view must treat it as any other file.
   writeFileSync(join(proj, 'constructor'), lines(30));
+  writeFileSync(join(proj, 'trojan.ts'), 'let ok = true;\n');
   git('add', '.');
   git('commit', '-q', '-m', 'files');
   writeFileSync(join(proj, 'src', 'app.txt'), lines(40, { 3: 'line three', 30: 'line thirty' }));
@@ -34,14 +35,17 @@ try {
   writeFileSync(join(proj, 'after.txt'), lines(30, { 2: 'second', 28: 'twenty-eighth' })); // renamed and edited
   writeFileSync(join(proj, 'constructor'), lines(30, { 2: 'built two', 27: 'built twenty-seven' }));
   writeFileSync(join(proj, 'notes.md'), '# notes\n\nwritten by the agent\n');
+  // t-583 W001: a change whose direction-changing characters make it read differently from what it does ("Trojan Source").
+  writeFileSync(join(proj, 'trojan.ts'), 'if (access_level != "user\u202e \u2066// Check if admin\u2069 \u2066") {\n');
   writeFileSync(join(proj, 'blob.bin'), Buffer.from([0, 1, 2, 3, 0, 255]));
 
   await start('Shell');
   await page.goto(`${origin}/#/`);
-  // The node counts changed files every few seconds; the chip appears with the count.
-  const chip = page.getByRole('button', { name: /\d+ files changed/ }).first();
-  await chip.waitFor({ timeout: 30_000 });
-  await chip.click();
+  // The node counts changed files every few seconds; the chip appears with the count. The review opens from the workspace's row in the
+  // Changes panel (the rail's Changes tab).
+  await page.getByRole('button', { name: /\d+ files changed/ }).first().waitFor({ timeout: 30_000 });
+  await page.getByRole('tab', { name: /^Changes, \d+/ }).click();
+  await page.getByRole('tabpanel').getByRole('button', { name: /\d+ files changed/ }).first().click();
   const list = page.getByRole('listbox', { name: 'Changed files' });
   await list.waitFor();
   const names = async () => (await list.getByRole('option').allInnerTexts()).map((s) => s.split('\n').filter(Boolean)[1] ?? s);
@@ -114,6 +118,13 @@ try {
   await page.getByText('line 29', { exact: true }).waitFor();
   check(!(await body.innerText()).includes('@@'), 'a file named constructor opens, unfolds and shows whole like any other');
   await page.getByRole('button', { name: 'Whole file', exact: true }).click();
+
+  // W001: the direction-changing characters are drawn as escapes, and the file says it holds some.
+  await list.getByRole('option', { name: /trojan\.ts/ }).click();
+  await page.getByText(/This file contains hidden or direction-changing characters/).waitFor();
+  const trojan = await body.innerText();
+  check(trojan.includes('\\u{202e}') && !trojan.includes('\u202e') && !trojan.includes('\u2066'),
+    'a change with direction-changing characters shows them as escapes, with a note');
 
   // Keys: j and k move through the list in its order (top folder first, then src/).
   await list.focus();
