@@ -518,9 +518,24 @@ pub fn private_folder(
 impl SandboxPolicy {
     /// The folder of the file a bare program name starts from (`agora_platform::program_file`: Windows only), opened for reading as a
     /// program named by path is: a confined `codex` found on `PATH` gets its folder as `C:\...\codex.exe` would. `None` elsewhere, where
-    /// no folder has it, and where [`Self::program_folder_opened`] refuses the folder.
+    /// no folder has it, and where [`Self::program_folder_opened`] refuses the folder. The tests' view of
+    /// [`Self::bare_program_reads`].
+    #[cfg(test)]
     fn bare_program_dir(&self, program: &str, home: Option<&Path>) -> Option<PathBuf> {
         self.program_folder_opened(&agora_platform::program_file(program, None)?, home)
+    }
+
+    /// What a bare program name opens to read: its folder, on itself and its direct files only (`Sandbox::read_here`, no tree walked:
+    /// npm's global folder holds every global package), and, for an npm command shim, the one package folder the shim runs
+    /// (`agora_platform::npm_package`), whole.
+    fn bare_program_reads(
+        &self,
+        program: &str,
+        home: Option<&Path>,
+    ) -> Option<(PathBuf, Option<PathBuf>)> {
+        let file = agora_platform::program_file(program, None)?;
+        let dir = self.program_folder_opened(&file, home)?;
+        Some((dir, agora_platform::npm_package(&file)))
     }
 
     /// `file`'s folder, unless opening it for reading would open more than the program's own folder may (agora-86's review, and the
@@ -720,20 +735,24 @@ impl SandboxPolicy {
             SYSTEM_READ.iter().map(PathBuf::from).collect()
         };
         // The agent's own program folder, when it is named by path (never a filesystem root).
+        let mut read_here = Vec::new();
         if program.contains(['/', std::path::MAIN_SEPARATOR]) {
             if let Some(dir) = Path::new(program).parent() {
                 if !dir.as_os_str().is_empty() && dir.parent().is_some() {
                     read.push(dir.to_path_buf());
                 }
             }
-        } else if let Some(dir) =
-            self.bare_program_dir(program, crate::usage_files::home_dir().as_deref())
+        } else if let Some((dir, package)) =
+            self.bare_program_reads(program, crate::usage_files::home_dir().as_deref())
         {
-            read.push(dir);
+            read_here.push(dir);
+            read.extend(package);
         }
         read.extend(self.read.iter().cloned());
         if agora_platform::NARROW_GIT_WRITES {
-            return self.narrow_profile(kind, needs, worktree, read);
+            let mut sb = self.narrow_profile(kind, needs, worktree, read);
+            sb.read_here = read_here;
+            return sb;
         }
         let mut write = vec![worktree.to_path_buf(), PathBuf::from("/tmp")];
         write.extend(
@@ -766,6 +785,7 @@ impl SandboxPolicy {
         // The worktree the node made is the one folder of its home the agent gets back; checked again at every start, so a worktree
         // the agent turned into a link stays closed.
         sb.reopen = vec![worktree.to_path_buf()];
+        sb.read_here = read_here;
         sb
     }
 
@@ -1723,11 +1743,9 @@ mod tests {
         );
         let wt = std::env::temp_dir().join(format!("agora-sb-bare-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&wt);
-        assert!(p
-            .profile("k", None, &wt, "cmd")
-            .unwrap()
-            .read
-            .contains(&dir));
+        // On itself and its direct files only, never as a tree (npm's global folder holds every global package).
+        let sb = p.profile("k", None, &wt, "cmd").unwrap();
+        assert!(sb.read_here.contains(&dir) && !sb.read.contains(&dir));
         let _ = std::fs::remove_dir_all(&wt);
     }
 

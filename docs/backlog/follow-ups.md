@@ -223,13 +223,15 @@ signed manifest from 0.3.50 on; `agora hub ssh install`'s remote step does not y
   it needs every start in the process to go through one lock of ours; worth revisiting only if Agora ever starts processes from many
   threads at once.
 
-- **A confined Windows agent's program folder on a big tree** (agora-86's nit on the bare-program grant, 2026-12-01): the read entry is
-  inherited, so Windows writes it on every file below at each start and takes it back at each stop. Measured on WHITE (debug build,
-  scratch node, a bare-name tool in a folder holding 100,000 files): start 11.1-13.9 s and stop 7.8-11.2 s, against 1.6-2.9 s and
-  0.1-0.25 s without the grant; nothing left behind after a stop. An npm-installed tool's shim folder (`%APPDATA%\npm`) holds all of
-  `node_modules`, so this is the cost there, and for a program named by path in such a folder too. Before confinement is on by default:
-  grant a program's folder to its direct children only (`NO_PROPAGATE_INHERIT_ACE`, enough for the DLLs beside an `.exe`), or keep the
-  entry across starts of the same program.
+- **A confined Windows agent's npm package on a big tree** (agora-86's nit on the bare-program grant, 2026-12-01; option A, agent-113):
+  a bare-named program's folder is now read on itself and its direct files only (no walk), and an npm shim's one package as a tree.
+  Measured on WHITE (debug build), with 100,000 files in another package of the same `node_modules`: start 0.7 s and stop 0.02 s,
+  against 19-41 s each for the inherited entry on the whole folder (`NO_PROPAGATE_INHERIT_ACE` does not avoid that walk: same times).
+  Left:
+  - the package's own tree is still walked at each start and stop. WHITE's global packages hold 2,000-20,000 files each, and one
+    holds 152,000, which costs as the whole folder did. If that is too much before confinement is on by default: a lasting
+    "program readers" SID in every agent's restricting list, given once (option B, needs an ADR-0050 amendment);
+  - a program named by path in such a folder still gets its whole folder as a tree.
 
 - **Node.js agents cannot spawn when confined** (was #895; ADR-0105). Cause in libuv's `src/win/pipe.c` (the server end of the stdio pipe
   is created with NULL security attributes). Filed upstream as libuv/libuv#5464 with a fix proposed in libuv/libuv#5467. Done when a

@@ -1599,6 +1599,87 @@ pub(crate) fn program_path(program: &str, child_path: Option<&std::ffi::OsStr>) 
         .unwrap_or(unchanged)
 }
 
+/// The largest npm shim read; real ones are well under 1 KiB.
+const MAX_SHIM_BYTES: u64 = 16 * 1024;
+
+/// The package folders an npm `.cmd` shim's text names through `"%dp0%\node_modules\...`, relative to `node_modules`, or `None` when
+/// one of them is not plain (an empty, `.` or `..` component, a drive, a variable, a wildcard) or they do not all name the same package.
+fn npm_shim_packages(text: &str) -> Option<Vec<String>> {
+    const MARK: &str = "\"%dp0%\\node_modules\\";
+    let mut found: Vec<String> = Vec::new();
+    for (at, _) in text.match_indices(MARK) {
+        let rest = &text[at + MARK.len()..];
+        let rel = &rest[..rest.find('"')?];
+        let parts: Vec<&str> = rel.split('\\').collect();
+        let take = if parts.first()?.starts_with('@') {
+            2
+        } else {
+            1
+        };
+        if parts.len() <= take {
+            return None;
+        }
+        let pkg = &parts[..take];
+        let plain = |c: &&str| {
+            !c.is_empty()
+                && *c != "."
+                && *c != ".."
+                && !c.contains(['%', ':', '*', '?', '/', '<', '>', '|', '\0'])
+        };
+        if !parts.iter().all(plain) {
+            return None;
+        }
+        let name = pkg.join("\\");
+        if !found.contains(&name) {
+            found.push(name);
+        }
+    }
+    Some(found)
+}
+
+/// See [`crate::npm_package`].
+pub(crate) fn npm_package(shim: &Path) -> Option<PathBuf> {
+    use std::os::windows::fs::MetadataExt;
+    if !shim
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("cmd"))
+    {
+        return None;
+    }
+    let meta = std::fs::symlink_metadata(shim).ok()?;
+    if !meta.is_file() || meta.len() > MAX_SHIM_BYTES {
+        return None;
+    }
+    let text = std::fs::read_to_string(shim).ok()?;
+    let [name] = npm_shim_packages(&text)?.try_into().ok()?;
+    let dir = shim.parent()?;
+    // Each folder from `node_modules` down to the package: a real folder, not a link or a junction (a reparse point of any kind).
+    let mut at = dir.join("node_modules");
+    let mut steps = vec![at.clone()];
+    for part in name.split('\\') {
+        at = at.join(part);
+        steps.push(at.clone());
+    }
+    for step in &steps {
+        let m = std::fs::symlink_metadata(step).ok()?;
+        if !m.is_dir()
+            || m.file_attributes()
+                & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
+                != 0
+        {
+            return None;
+        }
+    }
+    // Where it really is: still inside the shim's folder.
+    let (real_dir, real_pkg) = (
+        std::fs::canonicalize(dir).ok()?,
+        std::fs::canonicalize(&at).ok()?,
+    );
+    real_pkg
+        .starts_with(real_dir.join("node_modules"))
+        .then_some(at)
+}
+
 /// W3 (t-582 review): where a bare name with no extension is found as `<name>.exe`, in [`search_dirs`]' order (the child's own `PATH`
 /// first), as the standard library starts it. For a caller of `CreateProcessW` itself, which would search this process's `PATH` and
 /// current folder instead. `None` for any other name, or where no folder has it.
@@ -2754,6 +2835,120 @@ mod tests {
         assert_eq!(&b, b"hi");
         s.write_all(b"ok").unwrap();
         assert_eq!(&client.join().unwrap(), b"ok");
+    }
+
+    /// The `.cmd` npm writes for a global package (npm 10), naming `rel` below `node_modules`.
+    fn npm_shim(rel: &str) -> String {
+        format!(
+            "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\n\
+             IF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n)\r\n\r\n\
+             endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\{rel}\" %*\r\n"
+        )
+    }
+
+    /// Option A of the program folder's cost (agent-113): an npm shim's package is read strictly from its `"%dp0%\node_modules\...`
+    /// paths: one package, plain or scoped, with plain components; anything else names none.
+    #[test]
+    fn an_npm_shim_names_its_one_package_strictly() {
+        let one = |rel: &str| npm_shim_packages(&npm_shim(rel));
+        assert_eq!(
+            one(r"agent-browser\bin\agent-browser.js"),
+            Some(vec!["agent-browser".into()])
+        );
+        assert_eq!(
+            one(r"@anthropic-ai\claude-code\cli.js"),
+            Some(vec![r"@anthropic-ai\claude-code".into()])
+        );
+        for bad in [
+            r"..\..\secret\x.js",
+            r"pkg\..",
+            r"@scope",
+            r"@scope\..\x.js",
+            r"%HOME%\x.js",
+            r"C:\x\y.js",
+            r"pkg",
+            r"\x.js",
+            r"p*g\x.js",
+        ] {
+            assert_eq!(one(bad), None, "{bad}");
+        }
+        // Two different packages in one shim: none.
+        let two = format!("{}{}", npm_shim(r"a\x.js"), npm_shim(r"b\y.js"));
+        assert_eq!(npm_shim_packages(&two).map(|v| v.len()), Some(2));
+        // No such path at all: an empty list (not an npm shim).
+        assert_eq!(
+            npm_shim_packages("@echo off\r\nnode x.js\r\n"),
+            Some(vec![])
+        );
+    }
+
+    /// The package folder is given only when it is a real folder in the shim's own `node_modules` (no link or junction on the way) and
+    /// the shim is a `.cmd`; never for two packages or none.
+    #[test]
+    fn an_npm_package_is_a_real_folder_in_the_shims_own_node_modules() {
+        let root = std::env::temp_dir().join(format!("agora-npm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (npm, elsewhere) = (root.join("npm"), root.join("elsewhere"));
+        for d in [
+            npm.join("node_modules").join("plain").join("bin"),
+            npm.join("node_modules").join("@s").join("pkg"),
+            elsewhere.join("target"),
+        ] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let shim = |name: &str, body: &str| {
+            let p = npm.join(name);
+            std::fs::write(&p, body).unwrap();
+            p
+        };
+        let junction = |link: &Path, target: &Path| {
+            let made = std::process::Command::new("cmd")
+                .args(["/c", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "{made:?}");
+        };
+        let plain = shim("plain.cmd", &npm_shim(r"plain\bin\x.js"));
+        assert_eq!(
+            npm_package(&plain),
+            Some(npm.join("node_modules").join("plain"))
+        );
+        let scoped = shim("scoped.cmd", &npm_shim(r"@s\pkg\cli.js"));
+        assert_eq!(
+            npm_package(&scoped),
+            Some(npm.join("node_modules").join("@s").join("pkg"))
+        );
+        // The same text in a file that is not a `.cmd`: none.
+        let ps = shim("plain.ps1", &npm_shim(r"plain\bin\x.js"));
+        assert_eq!(npm_package(&ps), None);
+        // A package that is not there, two packages, or none: none.
+        assert_eq!(
+            npm_package(&shim("gone.cmd", &npm_shim(r"gone\x.js"))),
+            None
+        );
+        let two = format!("{}{}", npm_shim(r"plain\x.js"), npm_shim(r"@s\pkg\y.js"));
+        assert_eq!(npm_package(&shim("two.cmd", &two)), None);
+        assert_eq!(npm_package(&shim("none.cmd", "@echo off\r\n")), None);
+        // A package that is a junction (`npm link`), or below a scope that is one: none, wherever it leads.
+        junction(
+            &npm.join("node_modules").join("linked"),
+            &elsewhere.join("target"),
+        );
+        assert_eq!(
+            npm_package(&shim("linked.cmd", &npm_shim(r"linked\x.js"))),
+            None
+        );
+        junction(&npm.join("node_modules").join("@j"), &elsewhere);
+        assert_eq!(
+            npm_package(&shim("j.cmd", &npm_shim(r"@j\target\x.js"))),
+            None
+        );
+        let _ = std::process::Command::new("cmd")
+            .args(["/c", "rmdir", "/s", "/q"])
+            .arg(&root)
+            .output();
     }
 
     #[test]

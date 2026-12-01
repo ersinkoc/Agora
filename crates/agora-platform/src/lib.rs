@@ -1833,6 +1833,10 @@ pub struct Sandbox {
     /// metadata, with the metadata of the folders on the way), as it does `git_config`, while the walk to it meets no link the agent
     /// could have made; any other `read` entry below `deny` stays left out (#545). Elsewhere `read` grants them already.
     pub node_reads: Vec<PathBuf>,
+    /// Folders read on themselves and their direct files only, never below (a bare-named program's own folder). Windows grants each of
+    /// these objects an entry of its own, without walking a tree: a folder holding a large tree (npm's global folder) would otherwise
+    /// cost a walk of that tree at every start and stop. Ignored elsewhere, where bare names add no folder ([`program_file`]).
+    pub read_here: Vec<PathBuf>,
 }
 
 impl Sandbox {
@@ -2571,6 +2575,22 @@ pub fn program_file(program: &str, child_path: Option<&std::ffi::OsStr>) -> Opti
     #[cfg(not(windows))]
     {
         let _ = (program, child_path);
+        None
+    }
+}
+
+/// The package folder an npm command shim runs from (`<shim folder>\node_modules\<pkg>` or `...\@scope\pkg`), so a confinement can
+/// open just that package's tree beside the shim's own folder. Parsed strictly from the shim's `"%dp0%\node_modules\...` paths: every
+/// one must name the same package with plain components, and the package and each folder on the way to it must be a real folder, not a
+/// link or junction, lying in the shim's folder where it really is. `None` for anything else, and on every system but Windows.
+pub fn npm_package(shim: &std::path::Path) -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        windows::npm_package(shim)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = shim;
         None
     }
 }

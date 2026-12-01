@@ -234,9 +234,12 @@ the creating token's default permissions. Until a Node release carries it, run N
 installed from the Store cannot be reached (its alias in `WindowsApps` is under the profile). An agent whose tools run through PowerShell
 cannot run them confined; `cmd` works.
 
-**A program named by bare name in a manifest gets no read grant on its folder** (the node grants a program's folder only for a path).
-A tool installed under the profile (`~\.local\bin`, `~\.bun\bin`) is then closed to its own agent; list its folder, the narrowest one, in
-`sandbox.read`. Its home (`~\.claude`, `~\.codex`, `~\.wrongstack`) must be readable and usually writable as well, which relabels the folder
+**A program named by bare name in a manifest** (found on `PATH`) can read the folder it starts from: that folder and the files directly in
+it, not the folders below. For an npm command shim (`%APPDATA%\npm\<name>.cmd`), the agent can also read the one package the shim runs
+(`node_modules\<package>`), but not the other packages beside it. Nothing is opened when that folder is a root, your home or a folder above
+it, a secret folder, `AppData\Roaming`, `Local` or `LocalLow` themselves, the temp folder, or one that holds the node's own files. Nor is
+a package opened when the shim names more than one, or when it is a link or junction (`npm link`). A tool that needs more than that (a
+folder below its own) needs that folder listed in `sandbox.read`. Its home (`~\.claude`, `~\.codex`, `~\.wrongstack`) must be readable and usually writable as well, which relabels the folder
 that holds its login.
 
 **Adapter and ACP (structured) agents cannot be confined on Windows** (#897). Windows confines terminal (PTY) agents only, so with any

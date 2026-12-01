@@ -310,6 +310,24 @@ fn change_acl(path: &Path, sid: PSID, mask: u32, grant: bool) -> io::Result<()> 
     result
 }
 
+/// The plain files directly in `dir` (not folders, links or other reparse points), in no particular order.
+fn direct_files(dir: &Path) -> Vec<PathBuf> {
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|e| {
+            std::fs::symlink_metadata(e.path()).is_ok_and(|m| {
+                m.is_file() && m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+            })
+        })
+        .map(|e| e.path())
+        .collect()
+}
+
 /// The folders above `paths`, without the drive root and without the paths themselves, each once.
 fn ancestors_of(paths: &[PathBuf]) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
@@ -1457,10 +1475,33 @@ impl Confinement {
             sockets.iter().map(|(p, l, _)| (p.clone(), *l)).collect();
         // Recorded before anything is changed: a crash between the two leaves a ledger that recovery can undo.
         let all: Vec<PathBuf> = wanted.iter().map(|(p, _)| p.clone()).collect();
+        // Folders read on themselves and their direct files only (`Sandbox::read_here`): an entry of its own on each of these objects,
+        // none inherited, so no tree is walked. A folder granted whole already is not one of them.
+        let here_folders: Vec<PathBuf> = sandbox
+            .read_here
+            .iter()
+            .filter(|p| p.is_dir() && !all.contains(p))
+            .fold(Vec::new(), |mut v, p| {
+                if !v.contains(p) {
+                    v.push(p.clone());
+                }
+                v
+            });
+        let here_reads: Vec<(PathBuf, Vec<PathBuf>)> = here_folders
+            .iter()
+            .map(|dir| (dir.clone(), direct_files(dir)))
+            .collect();
         let mut destinations = all.clone();
         destinations.extend(git_config.iter().cloned());
+        destinations.extend(here_folders.iter().cloned());
         let mut above = ancestors_of(&destinations);
+        above.retain(|a| !here_folders.contains(a));
         above.extend(git_config.iter().cloned());
+        let mut planned_here = above.clone();
+        for (dir, files) in &here_reads {
+            planned_here.push(dir.clone());
+            planned_here.extend(files.iter().cloned());
+        }
         // A folder the user labelled on purpose is left as it is (and not undone later). One that a live agent labelled (a shared
         // `objects`, `refs`) is recorded here too, so the label stays until the last agent using it has ended.
         let label_line = |p: &Path| format!("{LABEL_LINE}\t{}", ledger_path(p));
@@ -1489,7 +1530,7 @@ impl Confinement {
             &Plan {
                 sid: &sid_text,
                 grants: &all,
-                above: &above,
+                above: &planned_here,
                 labels: &labels,
                 logon: &logon_text,
                 sockets: &socket_plan,
@@ -1545,6 +1586,22 @@ impl Confinement {
                 Ok(()) => confinement.granted_here.push(path),
                 Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {}
                 Err(e) => return Err(e),
+            }
+        }
+        for (dir, files) in here_reads {
+            // As a folder to read: one the user may not change (`System32`) is left out, and its files with it, since they are read
+            // through `Users` as the folder is.
+            match change_acl_here(&dir, confinement.sid.0, READ_MASK, true) {
+                Ok(()) => confinement.granted_here.push(dir),
+                Err(e) if e.kind() == io::ErrorKind::PermissionDenied => continue,
+                Err(e) => return Err(e),
+            }
+            for file in files {
+                match change_acl_here(&file, confinement.sid.0, READ_MASK, true) {
+                    Ok(()) => confinement.granted_here.push(file),
+                    Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {}
+                    Err(e) => return Err(e),
+                }
             }
         }
         for path in labels {

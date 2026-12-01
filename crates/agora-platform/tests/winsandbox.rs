@@ -170,6 +170,99 @@ fn a_program_file_given_to_read_runs_from_a_user_only_folder_and_nothing_beside_
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Option A of the program folder's cost (agent-113): a folder given in `read_here` is read on itself and its direct files only. A
+/// program and a file beside it are read; a file in a folder below it is not, and nothing below it gets an entry, so a folder holding a
+/// large tree (npm's global folder) costs no walk. Every entry goes with the agent.
+#[test]
+fn a_folder_read_here_opens_its_direct_files_and_nothing_below() {
+    enable();
+    let root = scratch("read-here");
+    let (allowed, programs) = (root.join("work"), root.join("programs"));
+    let deep = programs.join("node_modules").join("pkg");
+    for d in [&allowed, &deep] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let exe = programs.join("tool.exe");
+    std::fs::copy(r"C:\Windows\System32\hostname.exe", &exe).unwrap();
+    std::fs::write(programs.join("beside.txt"), "BESIDE-CONTENT").unwrap();
+    std::fs::write(deep.join("below.txt"), "BELOW-CONTENT").unwrap();
+    let script = allowed.join("run.cmd");
+    std::fs::write(
+        &script,
+        format!(
+            "@echo off\r\n\
+             \"{e}\" >nul && echo RAN-PROGRAM|| echo REFUSED-PROGRAM\r\n\
+             type \"{b}\"\r\n\
+             type \"{d}\" || echo REFUSED-BELOW\r\n",
+            e = exe.display(),
+            b = programs.join("beside.txt").display(),
+            d = deep.join("below.txt").display()
+        ),
+    )
+    .unwrap();
+    let mut cfg = PtyConfig::new(vec![
+        "cmd.exe".into(),
+        "/c".into(),
+        script.display().to_string(),
+    ]);
+    cfg.cwd = Some(allowed.clone());
+    cfg.sandbox = Some(Sandbox {
+        write: vec![allowed.clone()],
+        read_here: vec![programs.clone()],
+        ..Default::default()
+    });
+    // What lies below the folder before the start: unchanged while the agent runs. The agent's entries are told apart by its SID, which
+    // no entry had before (a copied file's entries may come back marked inherited after any change to its DACL: Windows re-derives
+    // them; what they let through is the same).
+    let below_before = (acl_text(&deep), acl_text(&deep.join("below.txt")));
+    let known = format!("{}{}", acl_text(&programs), acl_text(&exe));
+    let fresh_entries = |p: &Path| {
+        acl_text(p)
+            .lines()
+            .filter_map(|l| l.split_whitespace().find(|w| w.starts_with("S-1-5-21-")))
+            .filter(|e| !e.contains("(I)") && !known.contains(e.split(':').next().unwrap_or(e)))
+            .count()
+    };
+    let pty = spawn(&cfg).unwrap();
+    // While it runs: an entry of its own on the folder and each direct file, and nothing below changed (no inherited entry walked).
+    let (on_folder, on_exe, below) = (
+        fresh_entries(&programs) == 1,
+        fresh_entries(&exe) == 1,
+        (acl_text(&deep), acl_text(&deep.join("below.txt"))) != below_before,
+    );
+    let mut out = Vec::new();
+    let end = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < end {
+        match pty.output().recv_timeout(Duration::from_millis(100)) {
+            Ok(b) => out.extend(b),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(_) => {}
+        }
+    }
+    drop(pty);
+    let out = String::from_utf8_lossy(&out).into_owned();
+    assert!(
+        on_folder && on_exe && !below,
+        "{on_folder} {on_exe} {below}"
+    );
+    assert!(out.contains("RAN-PROGRAM"), "{out}");
+    assert!(out.contains("BESIDE-CONTENT"), "{out}");
+    assert!(
+        out.contains("REFUSED-BELOW") && !out.contains("BELOW-CONTENT"),
+        "{out}"
+    );
+    assert_eq!(
+        (fresh_entries(&programs), fresh_entries(&exe)),
+        (0, 0),
+        "an entry outlived the agent"
+    );
+    assert_eq!(
+        (acl_text(&deep), acl_text(&deep.join("below.txt"))),
+        below_before
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn a_second_agents_folder_is_out_of_reach() {
     enable();
