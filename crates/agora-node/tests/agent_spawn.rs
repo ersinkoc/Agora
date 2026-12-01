@@ -6,6 +6,8 @@
 mod fake_agent_bin;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+// Only the Unix test kills a helper with `kill`.
+#[cfg(unix)]
 use std::process::Command;
 use std::time::{Duration, Instant};
 
