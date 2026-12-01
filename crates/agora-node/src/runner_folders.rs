@@ -514,7 +514,9 @@ mod tests {
         let base = tmp("deep");
         let deep = base.join("deep");
         std::fs::create_dir_all(&deep).unwrap();
-        chain(&deep, 400);
+        // Deeper than the depth limit, but within macOS's default 256 open files: the walk holds one handle per level (t-637, mac/agent-57:
+        // a 400-deep chain failed there with TooManyOpenFiles).
+        chain(&deep, MAX_DEPTH + 60);
         let wide = base.join("wide");
         std::fs::create_dir_all(&wide).unwrap();
         for i in 0..3000 {
