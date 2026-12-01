@@ -64,3 +64,58 @@ override the explicit selection. Cover denied policy, incompatible kind, failed 
 launch without hub, removal with a live or interrupted run, substituted account ID in a signed
 launch, and unauthorized enumeration. On each supported kind, a person verifies its documented
 login and configuration isolation on a real release before enablement.
+
+## Amendment A: where account folders live, so a confined agent can be given its own (Proposed, 2026-12-01, t-574)
+
+Status: **Proposed**, for the maintainer's decision. Nothing below is built.
+
+**The problem.** Decision 2 says a confined agent gets only the access it needs to its selected account folder. The node-local step put
+the folders at `<data>/accounts/<id>/home`, inside the node's data folder, so a confined agent with a chosen account is refused
+(`agent.account_unavailable`, `confined`). On Linux, Landlock cannot grant a folder and keep a part of it closed, so the node keeps its
+own paths closed by refusing any grant that reaches them, and it refuses any write grant at or below the data folder (T86: one
+agent could rewrite what the node keeps there for others). A login and the tool's settings are written into the account folder, so
+the grant has to allow writing, and inside `<data>` it never can. The one exception today is a per-start runner folder the node makes
+and removes.
+
+**Proposal.**
+1. **Folders beside the data folder.** Account folders move to `<agora home>/accounts/<id>/home`, a sibling of `data` like `worktrees`.
+   The index (`account`, `use` lines) stays in `<data>/accounts/index`, which no agent is granted. The node's home is protected as a
+   whole, but a grant spelled below it is the opening the node meant, as worktrees are today (`first_protected_reachable`), and the
+   write rule of T86 covers only the data folder. A node whose data folder is not inside a home of its own (an explicit `--data` in
+   the user's home) uses `<data>/../agora-accounts/<id>` only when that parent is the node's own; otherwise a confined launch with an
+   account stays refused (`confined`), as now.
+2. **The grant.** A confined launch with account `A` gets read and write on `<home>/accounts/A/home` and nothing else of the accounts
+   folder: no other account's folder, not the index, not the folder above. No change to the agent's other grants.
+   - Linux (Landlock): one more `write` path in the profile; the node's refusal check and the platform's `closed` check run as for any
+     grant. A link planted inside the account folder is caught as for a worktree (#1146): the folder is opened by its own path.
+   - macOS (Seatbelt): the folder is added to the writes and, if the node's home is in `deny`, reopened after the deny rules (the last
+     matching rule wins, as for the agent's own sockets).
+   - Windows (ADR-0050 restricted token): an ACL entry for the agent's own SID on that folder, recorded in the confinement ledger before
+     it is added and removed when the agent ends (`recover_stale` undoes one a crashed node left), exactly as for its worktree.
+3. **No way out through the account (new rule).** An account folder holds files the tool runs or obeys later (settings with hooks,
+   plugins). A confined agent that writes them could make a later run of the same account that is not confined, or confined more
+   loosely, run its commands: an escape. So an account records the strictest confinement it has been granted to; a launch confined
+   less strictly than that is refused with `agent.account_unavailable` and a new reason `confinement`, until the owner resets it
+   (`agora node account trust <id>`, which says what it means). The ordinary configuration is never affected, since it is not an
+   account.
+4. **Moving the existing folders.** At node start, and again before a launch that needs it, each account whose folder is still at
+   `<data>/accounts/<id>` is moved to the new place with one rename (both are in the node's home, normally on one file system; across
+   file systems, copy and then remove, with the move recorded first so a crash midway finishes it at the next start). An account in
+   use is not moved: the ledger now says which run started with which account (t-574), and a running or interrupted agent of that
+   account keeps the old path, so that account moves when it is no longer used. A resume after the move gets the new path (the tool
+   finds its own files there, since only the folder above changed). Moving changes nothing the hub sees.
+5. **Audit.** The node's audit gets `account_move` and `account_grant` rows (id, kind, outcome), with no path and no provider
+   identifier, as decision 5 says for the others.
+
+**What it changes in the decisions.** Decision 2 is built as written (a confined agent gets its own account folder). Point 3 is new:
+an account can be held to a confinement level. Point 4 is a one-time move of node-local files. No protocol change.
+
+**Questions for the maintainer.**
+1. Is point 3 wanted, or is the account folder considered the owner's own (so a confined run may write anything a later run trusts)?
+2. Is `trust` the right owner command for resetting it, or should a reset need a new account (the folder is the risk, not the label)?
+3. Move at start (as proposed), or only when the owner runs `agora node account move`?
+
+**Verification (when built).** A confined fake agent with account A reads and writes `A/home`, and cannot read `B/home` or the
+index, on Linux, macOS and Windows. A grant swapped for a link into `<data>` is refused. An unconfined launch of an account a confined
+run wrote is refused until it is reset. A crash midway through a move finishes at the next start. A running agent's account is not
+moved under it.
