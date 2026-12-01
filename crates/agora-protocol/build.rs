@@ -22,6 +22,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         out.join("agora_descriptor.bin"),
         prost::Message::encode_to_vec(&fds),
     )?;
-    prost_build::compile_fds(fds)?;
+    // A plan result carries the whole install action (ADR-0142, 18 fields): boxed, so it does not make every `CommandOk` (and every
+    // value holding one) several hundred bytes bigger. Rust only; the wire is the same.
+    prost_build::Config::new()
+        .boxed(".agora.v1.AgentInstallPlanResult.action")
+        .compile_fds(fds)?;
     Ok(())
 }

@@ -607,6 +607,8 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         | Body::PreviewSuggested(_)
         | Body::PreviewChanged(_)
         | Body::GithubStateReported(_)
+        // ADR-0142: an install on the producer's own machine; it names no other node.
+        | Body::AgentInstallFinished(_)
         | Body::FilesChanged(_) => return Ok(None),
     }))
 }
@@ -1473,6 +1475,8 @@ impl View {
                 }
             }
             Body::TaskParentLinked(_) => {}
+            // ADR-0142: the outcome of an install; the view keeps nothing of it yet (t-397 step 2).
+            Body::AgentInstallFinished(_) => {}
             // ADR-0131: the hub's word only.
             Body::TaskPickupEligible(e) if producer == RESERVED_HUB_ID => {
                 if let Some(task) = self.tasks.get_mut(&format!("{}/{}", e.project_id, e.task_id)) {

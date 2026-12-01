@@ -89,6 +89,7 @@ message Event {
     TaskPickedUp task_picked_up = 100;
     PersonalNoticesChanged personal_notices_changed = 101; // ADR-0130 Amendment B.
     GitHubStateReported github_state_reported = 110; // ADR-0141, hub projection only.
+    AgentInstallFinished agent_install_finished = 111; // ADR-0142, recorded by the node.
     // ADR-0095, capability `task.dispatch`: a person gave a task to an agent (the audit record of `TaskDispatch`).
     TaskDispatched task_dispatched = 68;
     // ADR-0057: the node refused an agent's `agent_start` before any approval was asked (limits, folder, kind).
@@ -623,4 +624,14 @@ message TaskParentLinked {
 
 message TaskReviewEnabled {
   string project_id = 1;
+}
+
+// ADR-0142: how an agent install the node started (`AgentInstallStarted`) ended. Agents already running keep the old program.
+message AgentInstallFinished {
+  string install_id = 1;
+  string name = 2;
+  string version = 3;
+  string previous_version = 4;      // empty: there was none
+  string error_code = 5;            // empty: installed and switched; else an agent.install.* code
+  string detail = 6;                // the code's stable detail word (`sha256`, `archive_unsafe_path`, ...), never text
 }

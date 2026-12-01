@@ -1720,6 +1720,21 @@ remove ID`, docs/ux/plugins.md).
   image (a `data:` address with the fixed media type). Golden fixtures: `schema/fixtures/catalog-gallery/`
   (`crates/agora-protocol/tests/catalog_gallery.rs`).
 
+### Installing an agent from the window (ADR-0142)
+
+Three commands, client → hub → node, relayed by the hub only from an owner's session and only to a node with the capability
+`agents.install` (announced once a node can install from its signed list; added with the node's handlers): `AgentPackageList` (159)
+answers `AgentPackageListResult` (CommandOk 67), what the node's signed list offers here and what is installed, read with no network and
+no signature; `AgentInstallPlan` (160) answers `AgentInstallPlanResult` (68), the node's own plan of the install (`AgentInstallAction`,
+every field the person signs) and its `action_hash`, SHA-256 over `agora_protocol::agent_install::action_bytes` (`agent-install-action-v1`);
+`AgentInstall` (161), signed by the person's device over `agent-install-v1` (`F(node_id) F(name) F(version) F(hex(action_hash)) F(nonce)
+F(expires_at_ms)`, vectors in `schema/fixtures/signing/agent-install-v1.json`), answers `AgentInstallStarted` (69) at once. The node
+verifies the device (a device limited to projects may not install), the expiry (at most 10 minutes) and a nonce never used, plans again
+under its install lock and refuses a plan whose hash differs (`agent.install.approval_mismatch`); its policy line `agents.install = off`
+refuses every install (`node.policy_denied`, `rule = install_off`). The outcome is the event `AgentInstallFinished` (111), recorded by
+the node; agents already running keep the old program. Errors: the sixteen `agent.install.*` codes (error-codes.md), each with `name` and
+a stable `detail` word. No mesh tool installs, and an agent's message never fills a field of these commands.
+
 ## Helpers on another machine (ADR-0119)
 
 Capability `mesh.spawn.remote`, named in the schema; no node or hub offers it until ADR-0119's build steps 2 to 4, and both refuse the

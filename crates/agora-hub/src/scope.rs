@@ -431,6 +431,8 @@ impl Scope {
             Body::PersonalNoticesChanged(_) => false,
             // ADR-0122: shared items are the owner's (they reach every agent on every machine).
             Body::ShareItemChanged(_) | Body::ShareItemRefused(_) => false,
+            // ADR-0142 item 9: installing a program on a machine is the owner's.
+            Body::AgentInstallFinished(_) => false,
             // ADR-0095: a dispatch is about one agent of the producer; it is theirs when that agent is.
             Body::TaskDispatched(e) => self.granted(self.agents.get(&q(&e.agent_id))),
         }

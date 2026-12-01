@@ -1,0 +1,15 @@
+{
+  "listVersion": "1",
+  "packages": [
+    {
+      "name": "x",
+      "display": "x",
+      "publisher": "x",
+      "version": "x",
+      "installedVersion": "x",
+      "state": "AGENT_PACKAGE_STATE_MISSING",
+      "installedByYou": true,
+      "changelog": "x"
+    }
+  ]
+}

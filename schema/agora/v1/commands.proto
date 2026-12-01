@@ -166,6 +166,11 @@ message CommandRequest {
     // refuses them for any other node). Both are signed by the person's device (docs/specs/protocol.md, "Workspace clean-up").
     WorkspacesList workspaces_list = 141;
     WorkspacesClean workspaces_clean = 142;
+    // ADR-0142 (installing an agent from the window): sent only to a node with the capability `agents.install`, and relayed by the
+    // hub only from an owner's session. `AgentInstall` is signed by the person's device over the node's own plan.
+    AgentPackageList agent_package_list = 159;
+    AgentInstallPlan agent_install_plan = 160;
+    AgentInstall agent_install = 161;
   }
 }
 
@@ -251,6 +256,10 @@ message CommandOk {
     // ADR-0064 decision 3.
     WorkspacesListResult workspaces_list = 51;
     WorkspacesCleanResult workspaces_clean = 52;
+    // ADR-0142.
+    AgentPackageListResult agent_package_list = 67;
+    AgentInstallPlanResult agent_install_plan = 68;
+    AgentInstallStarted agent_install_started = 69;
   }
 }
 
@@ -1389,4 +1398,95 @@ message WorkspaceCleanOutcome {
 }
 message WorkspacesCleanResult {
   repeated WorkspaceCleanOutcome outcomes = 1;
+}
+
+// ADR-0142: what the node's signed list offers here (capability `agents.install`). Read from the node's own list and what is installed,
+// with no network; no signature.
+message AgentPackageList {}
+
+message AgentPackageListResult {
+  uint64 list_version = 1;          // the signed list's version (ADR-0044 roll-back counter)
+  repeated AgentPackage packages = 2;
+}
+
+message AgentPackage {
+  string name = 1;                  // the entry's name, which is its manifest kind
+  string display = 2;
+  string publisher = 3;             // the publisher id the list names
+  string version = 4;               // the newest version the list allows here
+  string installed_version = 5;     // empty: not installed by Agora
+  AgentPackageState state = 6;
+  bool installed_by_you = 7;        // a program of that name found outside Agora's folder (left alone)
+  string changelog = 8;             // https link from the entry
+}
+
+enum AgentPackageState {
+  AGENT_PACKAGE_STATE_UNSPECIFIED = 0;
+  AGENT_PACKAGE_STATE_MISSING = 1;
+  AGENT_PACKAGE_STATE_INSTALLED = 2;
+  AGENT_PACKAGE_STATE_OUTDATED = 3;
+  AGENT_PACKAGE_STATE_NEWER_THAN_ALLOWED = 4;
+  AGENT_PACKAGE_STATE_BROKEN = 5;
+  AGENT_PACKAGE_STATE_NOT_OFFERED_HERE = 6;   // no download for this OS and architecture, or a format this node cannot read
+}
+
+// ADR-0142: what installing `name` would do, planned by the node from its own list (never from anything the hub sent), with every field
+// the person will sign and their hash; no signature.
+message AgentInstallPlan {
+  string name = 1;
+  string version = 2;               // empty: the list's version; another one only to go back
+}
+
+message AgentInstallPlanResult {
+  AgentInstallAction action = 1;
+  bytes action_hash = 2;            // SHA-256 of agent_install_action_bytes(action)
+}
+
+message AgentInstallAction {
+  string node_id = 1;
+  string name = 2;
+  string display = 3;
+  string version = 4;
+  string installed_version = 5;
+  AgentInstallChange change = 6;
+  string installer = 7;             // "binary-download" (the only kind built)
+  string platform = 8;              // agora_platform::platform_key()
+  string url = 9;
+  string sha256 = 10;               // of the download as fetched
+  string archive_path = 11;         // the entry's `cmd`; empty: the download is the program
+  string publisher = 12;
+  string publisher_key = 13;        // hex public key the list pins for the publisher
+  string signature_key = 14;        // name of the detached-signature key; empty: none
+  string target_dir = 15;           // <AGORA_HOME>/agents/<name>/<version>, as the node will write it
+  string launcher = 16;             // the program name put in agents/bin
+  uint64 list_version = 17;
+  repeated string verify_args = 18;
+}
+
+enum AgentInstallChange {
+  AGENT_INSTALL_CHANGE_UNSPECIFIED = 0;
+  AGENT_INSTALL_CHANGE_FRESH = 1;
+  AGENT_INSTALL_CHANGE_UPGRADE = 2;
+  AGENT_INSTALL_CHANGE_SAME = 3;
+  AGENT_INSTALL_CHANGE_GO_BACK = 4;
+}
+
+// ADR-0142: the install, signed by the person's device over `agent-install-v1` (the node plans again under its install lock and refuses a
+// plan whose hash differs by one byte, `agent.install.approval_mismatch`).
+message AgentInstall {
+  string name = 1;
+  string version = 2;               // as planned
+  bytes action_hash = 3;            // the hash the window was shown
+  AgentInstallAuthorization authorization = 4;
+}
+
+message AgentInstallAuthorization {   // the shape of DirectoryAuthorization
+  string device_id = 1;
+  string nonce = 2;
+  uint64 expires_at_ms = 3;           // at most 10 minutes after signing; the node refuses a later one
+  bytes signature = 4;
+}
+
+message AgentInstallStarted {
+  string install_id = 1;              // the node's id for this attempt
 }

@@ -449,6 +449,10 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         Cmd::TaskPickupSettingsSet(_) => "task_pickup.settings_set",
         Cmd::TaskPickupSettingsGet(_) => "task_pickup.settings_get",
         Cmd::TaskPickupEligibleSet(_) => "task_pickup.eligible_set",
+        // ADR-0142: answered once the node can install from its signed list (t-397 step 2).
+        Cmd::AgentPackageList(_) => "agent.package_list",
+        Cmd::AgentInstallPlan(_) => "agent.install_plan",
+        Cmd::AgentInstall(_) => "agent.install",
     }
 }
 

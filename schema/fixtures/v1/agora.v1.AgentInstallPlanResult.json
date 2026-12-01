@@ -1,0 +1,25 @@
+{
+  "action": {
+    "nodeId": "x",
+    "name": "x",
+    "display": "x",
+    "version": "x",
+    "installedVersion": "x",
+    "change": "AGENT_INSTALL_CHANGE_FRESH",
+    "installer": "x",
+    "platform": "x",
+    "url": "x",
+    "sha256": "x",
+    "archivePath": "x",
+    "publisher": "x",
+    "publisherKey": "x",
+    "signatureKey": "x",
+    "targetDir": "x",
+    "launcher": "x",
+    "listVersion": "1",
+    "verifyArgs": [
+      "x"
+    ]
+  },
+  "actionHash": "AQID"
+}
