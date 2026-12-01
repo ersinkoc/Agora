@@ -1,6 +1,8 @@
 // Shared by the real-browser scripts: a throw-away hub and node on this machine, and a signed-in Chromium page.
 // Needs `cargo build -p agora -p agora-fake-agent`, a built `apps/web/dist`, playwright-core (PW_DIR) and a Chromium (CHROME).
 // AGORA_PERF_BIN names another `agora` (a release build; the fake agent is taken from beside it).
+// E2E_ENGINE=webkit runs the page in Playwright's WebKit instead (the engine of the desktop app on macOS; WEBKIT names its executable,
+// else Playwright's own from PLAYWRIGHT_BROWSERS_PATH). Scripts that use Chromium-only calls (CDP, clipboard permissions) may not.
 //
 // A hub on another machine instead (measurements over a real network, performance.md): set AGORA_REMOTE_ORIGIN
 // (`https://host:port`, the window's address), AGORA_REMOTE_CA (that hub's `ca.pem`), AGORA_REMOTE_ENROLL (a node enrollment code
@@ -51,7 +53,8 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     ? { origin: process.env.AGORA_REMOTE_ORIGIN.replace(/\/$/, ''), ca: process.env.AGORA_REMOTE_CA, enroll: process.env.AGORA_REMOTE_ENROLL, login: process.env.AGORA_REMOTE_LOGIN }
     : null;
   if (remote && !(remote.ca && remote.enroll && remote.login)) throw new Error('AGORA_REMOTE_ORIGIN needs AGORA_REMOTE_CA, AGORA_REMOTE_ENROLL and AGORA_REMOTE_LOGIN');
-  const { chromium } = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
+  const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
+  const webkit = process.env.E2E_ENGINE === 'webkit';
   const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
   const port = remote ? 0 : process.env.AGORA_TEST_PORT ? Number(process.env.AGORA_TEST_PORT) : await freePort();
   // A port named by hand may still be held by an earlier run's hub that is shutting down: wait for it, or say so.
@@ -123,7 +126,9 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     }
     children.push(spawn(bin, ['node', 'run', '--project', proj, ...projects.flatMap(path => ['--project', path])], { env, stdio: 'ignore' }));
     await new Promise((r) => setTimeout(r, 3000));
-    browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbox'] });
+    browser = webkit
+      ? await pw.webkit.launch(process.env.WEBKIT ? { executablePath: process.env.WEBKIT } : {})
+      : await pw.chromium.launch({ executablePath: exe, args: ['--no-sandbox'] });
     const page = await (await browser.newContext({ ignoreHTTPSErrors: true, viewport, deviceScaleFactor: scale })).newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
