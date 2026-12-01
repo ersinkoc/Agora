@@ -1495,10 +1495,33 @@ mod github_access_tests {
         );
         let dismiss = v1::ProjectGitHubDrafts {
             change: Some(Change::Dismiss(saved.drafts[0].draft_id.clone())),
+            ..binding.clone()
+        };
+        assert!(matches!(call(owner.clone(), dismiss).await,
+            command_response::Result::Ok(v1::CommandOk { result: Some(command_ok::Result::ProjectGithubDrafts(queue)) }) if queue.drafts.is_empty()));
+        let closed = v1::GitHubActionDraftInput {
+            kind: v1::GitHubItemKind::Issue.into(),
+            operation: v1::GitHubActionOperation::IssueReopen.into(),
+            number: 42,
+            text: String::new(),
+        };
+        let reopen = v1::ProjectGitHubDrafts {
+            change: Some(Change::Create(closed.clone())),
+            ..binding.clone()
+        };
+        assert!(matches!(call(owner.clone(), reopen).await,
+            command_response::Result::Ok(v1::CommandOk { result: Some(command_ok::Result::ProjectGithubDrafts(queue)) })
+            if queue.drafts[0].input.as_ref() == Some(&closed)));
+        let close = v1::ProjectGitHubDrafts {
+            change: Some(Change::Create(v1::GitHubActionDraftInput {
+                operation: v1::GitHubActionOperation::IssueClose.into(),
+                ..closed
+            })),
             ..binding
         };
-        assert!(matches!(call(owner, dismiss).await,
-            command_response::Result::Ok(v1::CommandOk { result: Some(command_ok::Result::ProjectGithubDrafts(queue)) }) if queue.drafts.is_empty()));
+        assert!(
+            matches!(call(owner, close).await, command_response::Result::Err(e) if e.code == "protocol.invalid_message")
+        );
         assert!(hub.view().0.tasks.is_empty());
     }
 }

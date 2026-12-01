@@ -2035,4 +2035,9 @@ device and project allowance, requires the current local `allow_actions` setting
 fresh provider revision with the scoped installation credential. The machine does not retry the
 provider mutation. It writes the nonce and an unknown outcome atomically before sending, then
 stores the provider receipt if confirmed. Prior attempts for a draft return its recorded result.
-An unresolved attempt prevents another mutation on the same item. Status reads do not call GitHub.
+An unresolved attempt prevents another mutation on the same item. Ordinary status reads do not
+call GitHub. An owner may supply `check_action_id` for a close or reopen with an unknown outcome.
+The node checks the exact stored item using its read token. It records `Observed` and releases the
+block if it finds the requested state. The evidence records the state rather than attribution.
+A reopen draft may name a closed issue that is outside the open-item feed. Preparation checks
+the bound repository, exact issue number and current closed state before offering approval.

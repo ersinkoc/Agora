@@ -1,0 +1,1 @@
+- The project owner can draft reopening a closed GitHub issue by number and check the actual issue state after an unconfirmed close or reopen.

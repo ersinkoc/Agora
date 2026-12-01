@@ -28,7 +28,11 @@ GitHub App to write the corresponding **Issues** or **Pull requests** permission
 signs the action with its trusted device key. The machine checks the exact decision, current
 binding and current item revision before sending it. The **Recent actions** list reads receipts
 from the machine, including unconfirmed attempts. An unconfirmed attempt blocks another action
-for that item. Check GitHub manually when delivery is unconfirmed. The node prunes expired
+for that item. For an unconfirmed close or reopen, choose **Check issue on GitHub** to resolve
+the attempt when the machine observes the requested issue state. Other unconfirmed operations
+still need a manual check on GitHub. Choose **Draft reopening a closed issue** and enter its
+number to prepare a reopen request. The machine verifies the issue is closed during preparation.
+The node prunes expired
 prepared text periodically.
 The machine keeps up to 1,024 delivery attempts. Further sends are refused when the journal is
 full. The journal preserves the evidence used to prevent repeated sends.

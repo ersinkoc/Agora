@@ -60,7 +60,11 @@ impl Hub {
                     GitHubItemKind::PullRequest => &summary.pull_requests,
                     GitHubItemKind::Unspecified => return Err(invalid("kind")),
                 };
-                if !items.iter().any(|item| item.number == input.number) {
+                // Closed issues are outside the open-item feed. For a reopen draft, the bound
+                // node resolves its number and verifies its identity and closed state at prepare.
+                if input.operation() != agora_protocol::v1::GitHubActionOperation::IssueReopen
+                    && !items.iter().any(|item| item.number == input.number)
+                {
                     return Err(invalid("number"));
                 }
                 if queue.drafts.iter().any(|d| d.input.as_ref() == Some(input)) {

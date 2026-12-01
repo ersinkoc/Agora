@@ -2679,6 +2679,11 @@ github-action-delivery-completed = GitHub işlemi doğruladı.
 github-action-delivery-unknown = Gönderim doğrulanamadı. Öğeyi GitHub’da kontrol edin.
 github-action-delivery-refused = İşlem reddedildi. Tekrar denemek için öğenin güncel durumunu inceleyin.
 github-action-history = Son işlemler
+github-action-delivery-observed = İstenen issue durumu GitHub’da görüldü.
+github-action-check-delivery = Issue’yu GitHub’da kontrol et
+github-action-check-failed = Issue’nun güncel durumu kontrol edilemedi. Yeniden deneyin.
+github-action-draft-reopen = Kapalı issue için yeniden açma taslağı oluştur
+github-action-closed-issue-number = Kapalı issue numarası
 
 ## ADR-0096: Yardımcı, işlere hazır bir ajan (kodda "ready agent") ve panonun kendi işleri
 ready-helper = Yardımcı

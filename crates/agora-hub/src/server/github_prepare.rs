@@ -299,6 +299,15 @@ pub(super) fn statuses(
     if inflight_count >= MAX_INFLIGHT {
         return Err(Error::new(ErrorCode::RateLimited).with("limit", MAX_INFLIGHT as i64));
     }
+    let checking = !request.check_action_id.is_empty();
+    if checking {
+        if request.check_action_id.len() != 16 {
+            return Err(invalid("action_id"));
+        }
+        if hub.github_tasks.admit(&who.user, std::time::Instant::now()) != Admit::Yes {
+            return Err(Error::new(ErrorCode::RateLimited).with("limit", 10_i64));
+        }
+    }
     let scope = v1::ProjectGitHubDrafts {
         project_id: agora_core::fold_project_id(&request.project_id).into_owned(),
         binding_node_id: request.binding_node_id.clone(),
@@ -312,6 +321,7 @@ pub(super) fn statuses(
                 project_id: scope.project_id.clone(),
                 binding_node_id: String::new(),
                 repository_id: scope.repository_id,
+                check_action_id: request.check_action_id.clone(),
             },
         )),
         ..Default::default()
@@ -324,7 +334,20 @@ pub(super) fn statuses(
         reply,
         answered: None,
         deadline: tokio::time::Instant::now() + COMMAND_DEADLINE,
-        audit: None,
+        audit: checking
+            .then(|| {
+                crate::audit::Audit::new(hub.store())
+                    .record_in(
+                        &who.session,
+                        now_ms(),
+                        &who.user,
+                        "github.action_check",
+                        &scope.binding_node_id,
+                        "sent",
+                    )
+                    .ok()
+            })
+            .flatten(),
         fresh_command: true,
         confined: None,
         dispatch_ref: None,

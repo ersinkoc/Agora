@@ -18,13 +18,31 @@ struct Attempt {
     device: String,
     nonce: Vec<u8>,
     provider_id: Option<String>,
+    #[serde(default)]
+    item_id: String,
+    #[serde(default)]
+    observed: bool,
 }
 
 impl Attempt {
+    fn issue_transition(&self) -> Option<&'static str> {
+        use agora_protocol::v1::GitHubItemKind;
+        if self.kind != i32::from(GitHubItemKind::Issue) || self.item_id.is_empty() {
+            return None;
+        }
+        match GitHubActionOperation::try_from(self.operation) {
+            Ok(GitHubActionOperation::IssueClose) => Some("CLOSED@"),
+            Ok(GitHubActionOperation::IssueReopen) => Some("OPEN@"),
+            _ => None,
+        }
+    }
+
     fn receipt(&self) -> GitHubActionDelivery {
         GitHubActionDelivery {
             action_id: self.action.clone(),
-            state: if self.provider_id.is_some() {
+            state: if self.observed {
+                GitHubDeliveryState::Observed
+            } else if self.provider_id.is_some() {
                 GitHubDeliveryState::Completed
             } else {
                 GitHubDeliveryState::Unknown
@@ -175,6 +193,8 @@ impl Preparer {
             device: decision.device_id.clone(),
             nonce: decision.nonce.clone(),
             provider_id: None,
+            item_id: item.clone(),
+            observed: false,
         };
         send_once(
             attempts,
@@ -197,18 +217,69 @@ impl Preparer {
         &self,
         request: &agora_protocol::v1::GitHubActionStatuses,
     ) -> Result<agora_protocol::v1::GitHubActionStatusList, Error> {
+        self.statuses_with(request, |binding, attempt| {
+            let api = self.api.get_or_init(|| Http::new(Arc::clone(&self.stop)));
+            app_jwt(&self.data, binding.app_id)
+                .and_then(|jwt| install(api, binding, &jwt))
+                .and_then(|auth| observe_transition(api, &auth, attempt))
+        })
+    }
+
+    fn statuses_with(
+        &self,
+        request: &agora_protocol::v1::GitHubActionStatuses,
+        observe: impl FnOnce(&Binding, &Attempt) -> Result<bool, PollError>,
+    ) -> Result<agora_protocol::v1::GitHubActionStatusList, Error> {
         if !request.binding_node_id.is_empty() || request.project_id.len() > 512 {
             return Err(invalid("binding"));
         }
-        find_binding(&self.data, &request.project_id, request.repository_id)?;
-        let attempts = read_attempts(&self.data.join("github-action-attempts.json"))?;
+        let binding = find_binding(&self.data, &request.project_id, request.repository_id)?;
+        let path = self.data.join("github-action-attempts.json");
+        let belongs =
+            |a: &Attempt| a.project == request.project_id && a.repository == request.repository_id;
+        let attempts = if request.check_action_id.is_empty() {
+            read_attempts(&path)?
+        } else {
+            if request.check_action_id.len() != 16 {
+                return Err(invalid("action_id"));
+            }
+            let mut gate = self.next.try_lock().map_err(|_| rate_limited())?;
+            if gate.is_some_and(|until| until > Instant::now()) {
+                return Err(rate_limited());
+            }
+            let mut attempts = read_attempts(&path)?;
+            let attempt = attempts
+                .iter_mut()
+                .find(|a| belongs(a) && a.action == request.check_action_id)
+                .ok_or_else(|| invalid("action_id"))?;
+            if attempt.provider_id.is_none() && attempt.issue_transition().is_some() {
+                let result = observe(&binding, attempt);
+                *gate = Some(
+                    Instant::now()
+                        + match &result {
+                            Err(PollError::RateLimited(delay)) => {
+                                (*delay).clamp(Duration::from_secs(3), Duration::from_secs(3600))
+                            }
+                            _ => Duration::from_secs(3),
+                        },
+                );
+                if result.map_err(provider_error)? {
+                    if current_revision(&self.data, &request.project_id, request.repository_id)?
+                        != binding_revision(&binding)
+                    {
+                        return Err(invalid("binding"));
+                    }
+                    attempt.provider_id = Some(attempt.item_id.clone());
+                    attempt.observed = true;
+                    write_attempts(&path, &attempts)?;
+                }
+            }
+            attempts
+        };
         Ok(agora_protocol::v1::GitHubActionStatusList {
             deliveries: attempts
                 .into_iter()
-                .filter(|attempt| {
-                    attempt.project == request.project_id
-                        && attempt.repository == request.repository_id
-                })
+                .filter(belongs)
                 .map(|attempt| {
                     let delivery = Some(attempt.receipt());
                     agora_protocol::v1::GitHubDraftDelivery {
@@ -221,6 +292,24 @@ impl Preparer {
                 .collect(),
         })
     }
+}
+
+fn observe_transition(
+    api: &impl GetGitHub,
+    auth: &Installation,
+    attempt: &Attempt,
+) -> Result<bool, PollError> {
+    let Some(expected) = attempt.issue_transition() else {
+        return Ok(false);
+    };
+    let input = GitHubActionDraftInput {
+        kind: attempt.kind,
+        number: attempt.number,
+        operation: GitHubActionOperation::IssueComment.into(),
+        text: String::new(),
+    };
+    let (_, revision, id) = item_revision(api, auth, &input)?;
+    Ok(id == attempt.item_id && revision.starts_with(expected))
 }
 
 fn send_once(
@@ -464,6 +553,87 @@ mod tests {
         assert_eq!(send(Reply("issue-9", "CLOSED")).as_deref(), Some("issue-9"));
         assert_eq!(send(Reply("other-issue", "CLOSED")), None);
         assert_eq!(send(Reply("issue-9", "OPEN")), None);
+    }
+
+    #[test]
+    fn evidence_for_an_unknown_issue_must_match_the_original_item_and_state() {
+        struct Evidence(&'static str, &'static str);
+        impl GetGitHub for Evidence {
+            fn request(
+                &self,
+                path: &str,
+                _: &str,
+                payload: Option<Value>,
+            ) -> Result<Response, PollError> {
+                assert_eq!(path, "/graphql");
+                let payload = payload.unwrap();
+                assert!(payload["query"].as_str().unwrap().starts_with("query "));
+                assert_eq!(payload["variables"]["number"], 9);
+                Ok(Response {
+                    status: 200,
+                    retry_after: None,
+                    value: json!({"data":{"node":{
+                        "id":"bound-repo","nameWithOwner":"owner/repo","issueOrPullRequest":{
+                            "id": self.0, "__typename":"Issue", "number":9, "state":self.1, "updatedAt":"2026-12-01T00:01:00Z"
+                        }
+                    }}}),
+                })
+            }
+        }
+        let auth = Installation {
+            token: "fake-read-token".into(),
+            node_id: "bound-repo".into(),
+            refresh_at: Instant::now(),
+        };
+        let mut attempt: Attempt = serde_json::from_value(json!({
+            "action": vec![1;16], "project":"p", "repository":14, "draft":"d", "kind":2, "number":9,
+            "operation":5, "device":"device", "nonce":[2], "provider_id":null, "item_id":"issue-9"
+        }))
+        .unwrap();
+        assert!(observe_transition(&Evidence("issue-9", "CLOSED"), &auth, &attempt).unwrap());
+        assert!(!observe_transition(&Evidence("issue-9", "OPEN"), &auth, &attempt).unwrap());
+        assert!(!observe_transition(&Evidence("wrong-id", "CLOSED"), &auth, &attempt).unwrap());
+        attempt.operation = GitHubActionOperation::IssueComment.into();
+        assert!(!observe_transition(&Evidence("issue-9", "CLOSED"), &auth, &attempt).unwrap());
+        assert_eq!(attempt.receipt().state(), GitHubDeliveryState::Unknown);
+        attempt.operation = GitHubActionOperation::IssueClose.into();
+        let data = std::env::temp_dir().join(format!(
+            "agora-github-observe-{}-{}",
+            std::process::id(),
+            crate::daemon::now_ms()
+        ));
+        std::fs::create_dir(&data).unwrap();
+        std::fs::write(data.join("github.toml"), "[[bindings]]\nproject_id = 'p'\nrepository_id = 14\napp_id = 6\ninstallation_id = 17\n").unwrap();
+        write_attempts(&data.join("github-action-attempts.json"), &[attempt]).unwrap();
+        let node = Preparer::new(data.clone(), Arc::new(AtomicBool::new(false)));
+        let request = agora_protocol::v1::GitHubActionStatuses {
+            project_id: "p".into(),
+            repository_id: 14,
+            check_action_id: vec![1; 16],
+            ..Default::default()
+        };
+        let observed = node
+            .statuses_with(&request, |binding, attempt| {
+                assert_eq!(binding.repository_id, 14);
+                observe_transition(&Evidence("issue-9", "CLOSED"), &auth, attempt)
+            })
+            .unwrap();
+        assert_eq!(
+            observed.deliveries[0].delivery.as_ref().unwrap().state(),
+            GitHubDeliveryState::Observed
+        );
+        let read = agora_protocol::v1::GitHubActionStatuses {
+            check_action_id: Vec::new(),
+            ..request
+        };
+        let restarted = Preparer::new(data.clone(), Arc::new(AtomicBool::new(false)));
+        assert_eq!(
+            restarted
+                .statuses_with(&read, |_, _| panic!("reading history uses no provider"))
+                .unwrap(),
+            observed
+        );
+        std::fs::remove_dir_all(&data).unwrap();
     }
 
     #[test]

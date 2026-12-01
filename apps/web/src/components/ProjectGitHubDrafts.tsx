@@ -20,6 +20,13 @@ const OPERATIONS = {
 };
 const PULL = [Op.GIT_HUB_ACTION_OPERATION_PULL_APPROVE, Op.GIT_HUB_ACTION_OPERATION_PULL_REQUEST_CHANGES, Op.GIT_HUB_ACTION_OPERATION_PULL_COMMENT] as const;
 const ISSUE = [Op.GIT_HUB_ACTION_OPERATION_ISSUE_COMMENT, Op.GIT_HUB_ACTION_OPERATION_ISSUE_CLOSE] as const;
+const isTransition = (operation: number | null | undefined) => operation === Op.GIT_HUB_ACTION_OPERATION_ISSUE_CLOSE || operation === Op.GIT_HUB_ACTION_OPERATION_ISSUE_REOPEN;
+
+function deliveryState(state?: number | null) {
+  if (state === Delivery.GIT_HUB_DELIVERY_STATE_COMPLETED) return 'completed';
+  if (state === Delivery.GIT_HUB_DELIVERY_STATE_OBSERVED) return 'observed';
+  return 'unknown';
+}
 
 type DraftInput = agora.v1.GitHubActionDraftInput.$Properties;
 type DraftRequest = agora.v1.ProjectGitHubDrafts.$Properties;
@@ -116,9 +123,10 @@ export function ProjectGitHubDrafts({ scope, command, canPrepare, canReadStatus,
 }) {
   const { projectId, repositoryId, bindingNodeId } = scope;
   const [drafts, setDrafts] = useState<readonly agora.v1.GitHubActionDraft.$Properties[]>();
-  const [error, setError] = useState<'load' | 'save' | 'dismiss' | 'prepare'>();
+  const [error, setError] = useState<'load' | 'save' | 'dismiss' | 'prepare' | 'check'>();
   const [prepared, setPrepared] = useState<PreparedAction>();
-  const [delivery, setDelivery] = useState<'completed' | 'unknown' | 'refused'>();
+  const [delivery, setDelivery] = useState<'completed' | 'unknown' | 'refused' | 'observed'>();
+  const [reopenNumber, setReopenNumber] = useState<string>();
   const [history, setHistory] = useState<readonly agora.v1.GitHubDraftDelivery.$Properties[]>([]);
   const [refreshHistory, setRefreshHistory] = useState(0);
   const previewTrigger = useRef<HTMLButtonElement>(null);
@@ -159,7 +167,7 @@ export function ProjectGitHubDrafts({ scope, command, canPrepare, canReadStatus,
     if (shown.trigger?.isConnected) shown.trigger.focus();
   };
   const change = async (update: Pick<DraftRequest, 'create' | 'dismiss'>, shown?: DraftTarget) => {
-    if (writing.current || !drafts) return;
+    if (writing.current || !drafts) return false;
     writing.current = true;
     const token = generation.current;
     setBusy(true);
@@ -171,9 +179,11 @@ export function ProjectGitHubDrafts({ scope, command, canPrepare, canReadStatus,
         setDrafts(result.projectGithubDrafts.drafts ?? []);
         if (update.dismiss) setPrepared(current => current?.draftId === update.dismiss ? undefined : current);
         if (shown) close(shown);
+        return true;
       }
     } catch { if (token === generation.current) setError(shown ? 'save' : 'dismiss'); }
     finally { if (token === generation.current) { writing.current = false; setBusy(false); } }
+    return false;
   };
 
   const prepare = async (draftId: string, trigger: HTMLButtonElement) => {
@@ -209,7 +219,7 @@ export function ProjectGitHubDrafts({ scope, command, canPrepare, canReadStatus,
       sent = true;
       const result = await command('', { githubActionExecute: { projectId, repositoryId, bindingNodeId, decision } });
       if (token === generation.current) {
-        setDelivery(result.githubActionDelivery?.state === agora.v1.GitHubDeliveryState.GIT_HUB_DELIVERY_STATE_COMPLETED ? 'completed' : 'unknown');
+        setDelivery(deliveryState(result.githubActionDelivery?.state));
         setPrepared(undefined);
       }
     } catch (error) {
@@ -226,9 +236,49 @@ export function ProjectGitHubDrafts({ scope, command, canPrepare, canReadStatus,
     } }
   };
 
+  const checkDelivery = async (actionId: Uint8Array) => {
+    if (writing.current || !canReadStatus) return;
+    const token = generation.current;
+    writing.current = true;
+    setBusy(true);
+    setDelivery(undefined);
+    setError(undefined);
+    try {
+      const { githubActionStatuses } = await command('', { githubActionStatuses: { projectId, repositoryId, bindingNodeId, checkActionId: actionId } });
+      if (!githubActionStatuses) throw new Error();
+      if (token === generation.current) {
+        setHistory(githubActionStatuses.deliveries ?? []);
+        setRefreshHistory(value => value + 1);
+      }
+    } catch { if (token === generation.current) setError('check'); }
+    finally { if (token === generation.current) { writing.current = false; setBusy(false); } }
+  };
+  const reopen = Number(reopenNumber);
+  const validReopen = Number.isInteger(reopen) && reopen >= 1 && reopen <= 2_147_483_647;
+  const visibleHistory = history.filter((record, index) => index >= history.length - 24
+    || deliveryState(record.delivery?.state) === 'unknown').reverse();
+
   return <>
     {target && <Editor key={`${target.pull}/${target.number}`} target={target} busy={busy} ready={!!drafts}
       onCancel={() => close(target)} onSave={input => void change({ create: input }, target)} />}
+    {drafts && reopenNumber === undefined && <button className="kit-btn kit-btn--ghost kit-btn--sm justify-self-start" type="button"
+      disabled={busy} onClick={() => setReopenNumber('')}>{t('github-action-draft-reopen')}</button>}
+    {reopenNumber !== undefined && <form className="kit-card min-w-0 gap-2" onSubmit={event => {
+      event.preventDefault();
+      if (!validReopen || busy) return;
+      void change({ create: { kind: Kind.GIT_HUB_ITEM_KIND_ISSUE, operation: Op.GIT_HUB_ACTION_OPERATION_ISSUE_REOPEN,
+        number: reopen, text: '' } }).then(saved => { if (saved) setReopenNumber(undefined); });
+    }}>
+      <label className="grid max-w-xs gap-1 text-sm">{t('github-action-closed-issue-number')}
+        <input autoFocus type="number" min="1" max="2147483647" step="1" required value={reopenNumber} disabled={busy}
+          onChange={event => setReopenNumber(event.target.value)} />
+      </label>
+      <div className="flex gap-2">
+        <button className="kit-btn kit-btn--sm" type="submit" disabled={busy || !validReopen}>{t('github-action-save-draft')}</button>
+        <button className="kit-btn kit-btn--ghost kit-btn--sm" type="button" disabled={busy}
+          onClick={() => setReopenNumber(undefined)}>{t('start-cancel')}</button>
+      </div>
+    </form>}
     {error && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-danger">
       {t(`github-action-${error}-failed`)}
       {error === 'load' && <button className="kit-btn kit-btn--ghost kit-btn--sm" type="button"
@@ -265,13 +315,17 @@ export function ProjectGitHubDrafts({ scope, command, canPrepare, canReadStatus,
     {history.length > 0 && <section className="kit-card min-w-0 gap-2">
       <h3 className="m-0 text-sm font-semibold normal-case tracking-normal">{t('github-action-history')}</h3>
       <ul className="m-0 grid list-none gap-2 p-0">
-        {history.slice(-24).reverse().map(record => {
+        {visibleHistory.map(record => {
           const label = record.operation && OPERATIONS[record.operation as keyof typeof OPERATIONS];
           if (!label || !record.number || !record.draftId) return null;
-          const state = record.delivery?.state === Delivery.GIT_HUB_DELIVERY_STATE_COMPLETED ? 'completed' : 'unknown';
+          const state = deliveryState(record.delivery?.state);
+          const id = record.delivery?.actionId;
           return <li key={record.draftId} className="grid min-w-0 gap-1 border-t border-line pt-2 text-sm">
             <span className="font-medium">#{record.number} · {t(label)}</span>
-            <span className="text-muted">{t(`github-action-delivery-${state}`)}</span>
+            <span className="text-muted" role={isTransition(record.operation) ? 'status' : undefined}>{t(`github-action-delivery-${state}`)}</span>
+            {state === 'unknown' && isTransition(record.operation) && canReadStatus && id instanceof Uint8Array && id.length === 16
+              && <button className="kit-btn kit-btn--ghost kit-btn--sm justify-self-start" type="button" disabled={busy}
+                onClick={() => void checkDelivery(id)}>{t('github-action-check-delivery')}</button>}
           </li>;
         })}
       </ul>

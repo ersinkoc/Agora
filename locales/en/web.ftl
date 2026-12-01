@@ -2824,6 +2824,11 @@ github-action-delivery-completed = GitHub confirmed the action.
 github-action-delivery-unknown = Delivery is unconfirmed. Check the item on GitHub.
 github-action-delivery-refused = The action was refused. Review the current item to try again.
 github-action-history = Recent actions
+github-action-delivery-observed = The requested issue state was observed on GitHub.
+github-action-check-delivery = Check issue on GitHub
+github-action-check-failed = Could not check the current issue state. Try again.
+github-action-draft-reopen = Draft reopening a closed issue
+github-action-closed-issue-number = Closed issue number
 
 ## ADR-0096: Helper, an agent ready for chores (a "ready agent" in code), and the board's own chores
 ready-helper = Helper

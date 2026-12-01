@@ -170,6 +170,7 @@ enum GitHubDeliveryState {
   GIT_HUB_DELIVERY_STATE_UNSPECIFIED = 0;
   GIT_HUB_DELIVERY_STATE_UNKNOWN = 1;
   GIT_HUB_DELIVERY_STATE_COMPLETED = 2;
+  GIT_HUB_DELIVERY_STATE_OBSERVED = 3; // The requested issue state was observed after an unconfirmed send.
 }
 
 message GitHubActionDelivery {
@@ -182,6 +183,7 @@ message GitHubActionStatuses {
   string project_id = 1;
   uint64 repository_id = 2;
   string binding_node_id = 3;
+  bytes check_action_id = 4; // Optional, owner-requested evidence check for one unknown issue transition.
 }
 
 message GitHubDraftDelivery {
