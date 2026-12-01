@@ -76,7 +76,10 @@ start makes it, `authenticate`, then the start once again under the same id), th
 the owner's snapshot). Terminal methods are not announced until step B (their terminal, `signin-agent-N`). The window: a card for the
 owner (`apps/web/src/components/SignInRequest.tsx`, `net/signIn.ts`: the method's hash computed in the window from the method as
 announced, `agora-agent-sign-in-v1` checked against the shared vectors), one row per method and Sign in, then how it ended; only on a
-machine that offers `agent.sign_in.v1`, never for a member (screenshots `docs/ux/screens/sign-in-request-{dark,light}.png`).
+machine that offers `agent.sign_in.v1`, never for a member (screenshots `docs/ux/screens/sign-in-request-{dark,light}.png`). A start refused
+for sign-in on such a machine closes the owner's start window (and Give's dialog), so the card is in front (t-621 F4); anyone else's
+start window, and the owner's for a machine without it, says the agent needs signing in there and that its owner can do so. "Later" puts a card off for this window only, on purpose: after a reload it
+shows again while its sign-in still waits on the machine (at most 15 minutes).
 
 The shapes marked (added) below: agent-113's call, 2026-12-01, under the maintainer's standing yes of 2026-12-01 (option A and its
 schema approved; these are additive refinements), with five conditions, part of this plan:

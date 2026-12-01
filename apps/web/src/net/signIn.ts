@@ -12,6 +12,16 @@ import { num, type MachineModel } from './view';
 export const canSignIn = (m: Pick<MachineModel, 'online' | 'capabilities'> | undefined): boolean =>
   !!m && m.online && !!m.capabilities?.includes('agent.sign_in.v1');
 
+/** What a start refused as needing a sign-in tells the window that asked for it: the start window (or Give's) closes, so the sign-in
+ *  card the machine's announcement brings is in front and can be used (t-621 F4). Never a reason shown in the start window. */
+export const SIGN_IN_CARD = 'sign-in-card';
+
+/** Whether a start refused with `code` by `machine` is signed in from the card: the machine keeps such a start (it signs agents in) and
+ *  this window shows the card (`showsCards`: the owner's, with this device; App's own condition for `SignInRequest`). A member's window
+ *  shows no card, so its start window says the refusal instead. */
+export const opensSignInCard = (code: string | undefined, machine: Pick<MachineModel, 'online' | 'capabilities'> | undefined, showsCards: boolean): boolean =>
+  showsCards && code === 'agent.sign_in_required' && canSignIn(machine);
+
 /** One method as the machine announced it: kept byte for byte (its hash is what is signed); shown only through `plainText`. */
 export interface SignInMethodV {
   id: string;

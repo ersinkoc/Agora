@@ -9,6 +9,8 @@ const KEYS: Record<string, string> = {
   // #903: the machine cannot find the kind's program (the same check that marks it "not installed").
   'agent.program_missing': 'start-program-missing',
   'node.resource_limit': 'start-limit',
+  // t-591/t-606: an ACP agent nobody signed in, on a machine that cannot sign it in from the window (one that can opens its card).
+  'agent.sign_in_required': 'start-needs-sign-in',
   // A machine that limits this device to other projects (ADR-0049 T1c); the hub's refusal for the person's role is `ROLE_REFUSAL`.
   'auth.forbidden': 'start-directory-forbidden',
   role: 'start-role',

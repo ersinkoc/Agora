@@ -49,7 +49,7 @@ import { AuditPage, DevicePage, Focus, Gallery, MachinesPage, SettingsDemo, Sign
 import { browserName, canBeApprovedOn, deviceLabel, fingerprint, fromHex, registrationVerifies, signAsk, signEndorsement, signRegistration, signRevocation, trustedBy, waitingForApproval, type DeviceInfo } from './net/devices';
 import { DeviceRequest } from './components/DeviceRequest';
 import { SignInRequest } from './components/SignInRequest';
-import { canSignIn, signSignIn, type PendingSignIn, type SignInMethodV } from './net/signIn';
+import { canSignIn, opensSignInCard, SIGN_IN_CARD, signSignIn, type PendingSignIn, type SignInMethodV } from './net/signIn';
 import { num } from './net/view';
 import { plainText, validProvider } from './net/agentKinds';
 import { loadAudit } from './net/audit';
@@ -264,6 +264,8 @@ export function App() {
       return { agentId: id };
     } catch (e) {
       const code = refusalCode(e, 'AgentLaunch');
+      // t-606 (t-621 F4): the machine keeps this start for its sign-in; its card, not the start window, is where that happens.
+      if (opensSignInCard(code, live ? machines(live).find((m) => m.id === node) : undefined, ownsMachines(role) && changes)) return { failure: SIGN_IN_CARD };
       if (code === 'agent.option_forbidden') return { failure: optionForbidden(e) };
       if (code === 'agent.option_unconfirmed') return { failure: 'start-option-unconfirmed' };
       if (code === 'agent.option_invalid') return { failure: 'start-option-invalid' };
@@ -272,9 +274,11 @@ export function App() {
       if (code === 'protocol.capability_missing' && launch.ids.length > 0) return { failure: 'start-options-unsupported' };
       return { failure: startRefusalKey(code) };
     }
-  }, [api, device]);
+  }, [api, device, live, role, changes]);
   const startAgent = useCallback(async (node: string, info: DirectoryInfo, kind: string, separateWorktree: boolean, acceptIdentityChange: boolean, launch: { ids: string[]; confirmed: string[]; settings: [string, string][] }, first?: FirstMessage): Promise<string | undefined> => {
     const r = await launchAgent(node, info, kind, separateWorktree, acceptIdentityChange, launch);
+    // t-606 (t-621 F4): the start window steps aside for the sign-in card (shown again even if put off before).
+    if ('failure' in r && r.failure === SIGN_IN_CARD) { setSignInLater(new Set()); setStarting(false); return undefined; }
     if ('failure' in r) return r.failure;
     const id = r.agentId;
     const ready = starting ? starting.ready : undefined;

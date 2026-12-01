@@ -1,4 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog';
+import { SIGN_IN_CARD } from '../net/signIn';
 import { matchesModelPick, modelPicks } from '../net/fleet';
 import { modelWords } from './ModelChip';
 import { ModelPick } from './ModelPick';
@@ -287,6 +288,8 @@ export function GiveDialog({ task, give, onClose }: { task: GiveTask; give: Give
         const gen = taskGen.current;
         const r = await starter.launch(node, info, kind, separate, acceptIdentityChange, launch);
         if (taskGen.current !== gen) return undefined;
+        // t-606 (t-621 F4): the agent waits to be signed in from its card, which this dialog would cover: it closes.
+        if ('failure' in r && r.failure === SIGN_IN_CARD) { onClose(); return undefined; }
         if ('failure' in r) { setStep({ at: 'start', refusal: r.failure, ready }); return r.failure; }
         if (ready && r.agentId) readyStarted(`${node}/${r.agentId}`, ready, first);
         // An older machine that does not say which agent it started: back to the picker, where the new agent is listed once it shows up.

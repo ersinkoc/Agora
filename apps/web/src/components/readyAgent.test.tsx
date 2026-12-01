@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from 'react';
+import { SIGN_IN_CARD } from '../net/signIn';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
@@ -148,6 +149,23 @@ describe('Helper in "Give to an agent"', () => {
     act(() => settleInstruction('n1/agent-7', true));
     expect(dialog().querySelector('[data-give-step="confirm"]')).not.toBeNull();
     expect(send).not.toHaveBeenCalled();
+  });
+
+  // t-621 F4: a start the machine keeps for its sign-in closes the dialog, so the sign-in card it brings is in front and usable.
+  it('closes for the sign-in card when the machine keeps the start for its sign-in', async () => {
+    const launch = vi.fn<StartForTask['launch']>(async () => ({ failure: SIGN_IN_CARD }));
+    const onClose = vi.fn();
+    render(<GiveDialog task={theTask} give={give([], launch)} onClose={onClose} />);
+    await flush();
+    click(dialog().querySelector('[data-give-helper]') as HTMLButtonElement);
+    await flush();
+    click(button('Use this folder', startWindow()!));
+    await flush();
+    click(button('Start', startWindow()!));
+    await flush();
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).not.toContain('did not start');
   });
 
   it('marks a running agent started as Helper here', async () => {

@@ -3,8 +3,10 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { toHex } from './approval';
-import { canSignIn, methodBytes, outcomeOf, pendingOf, signInErrorKey, signInMessage, signSignIn, type SignInMethodV } from './signIn';
+import { canSignIn, opensSignInCard, methodBytes, outcomeOf, pendingOf, signInErrorKey, signInMessage, signSignIn, type SignInMethodV } from './signIn';
 import { applyEvent, emptyView, fromSnapshot } from './view';
+import { startRefusalKey } from './startRefusal';
+import { t, setLanguage } from '../i18n';
 
 type Vector = {
   name: string; node_id: string; agent_id: string; nonce: string; expires_at_ms: number;
@@ -64,5 +66,18 @@ describe('signing an agent in', () => {
     expect(canSignIn({ online: true, capabilities: ['agent.sign_in.v1'] })).toBe(true);
     expect(canSignIn({ online: false, capabilities: ['agent.sign_in.v1'] })).toBe(false);
     expect(canSignIn({ online: true, capabilities: [] })).toBe(false);
+  });
+
+  // t-621 F4: a start the machine keeps for its sign-in closes the start window for the card; one it cannot sign in says so itself.
+  it('sends a start that needs signing in to the card only where the machine signs agents in', () => {
+    const able = { online: true, capabilities: ['agent.sign_in.v1'] };
+    expect(opensSignInCard('agent.sign_in_required', able, true)).toBe(true);
+    expect(opensSignInCard('agent.sign_in_required', { online: true, capabilities: [] }, true)).toBe(false);
+    expect(opensSignInCard('agent.sign_in_required', undefined, true)).toBe(false);
+    expect(opensSignInCard('agent.kind_unknown', able, true)).toBe(false);
+    // A member's window shows no card (only the owner's does): its start window keeps the refusal, never closes onto nothing.
+    expect(opensSignInCard('agent.sign_in_required', able, false)).toBe(false);
+    setLanguage('en');
+    expect(t(startRefusalKey('agent.sign_in_required'))).toBe("This agent needs signing in on that machine before it can start. Its owner can sign it in from their window, or sign in there with the agent's own login; then start it again.");
   });
 });

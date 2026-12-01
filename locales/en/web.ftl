@@ -303,6 +303,7 @@ start-kind-unknown = That machine does not know this agent.
 start-program-missing = That machine cannot find this agent's program in its PATH. Install it there, or start Agora on that machine from a terminal where it runs.
 start-limit = That machine is at its limit. Stop an agent and try again.
 start-failed = The agent did not start. Try again.
+start-needs-sign-in = This agent needs signing in on that machine before it can start. Its owner can sign it in from their window, or sign in there with the agent's own login; then start it again.
 signin-passkey = Use a passkey
 signin-passkey-failed = The passkey did not work. Use a code instead.
 device-passkey-intro = Add a passkey to sign in on this device without a code.
