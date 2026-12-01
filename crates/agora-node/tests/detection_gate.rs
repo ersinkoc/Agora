@@ -2,6 +2,8 @@
 //! of 400 ms (longer than a check's worst gap on a busy machine). Under a kind with `idle_confirm_ms = 600` the agent is said idle once,
 //! when the box stays; under the same kind without the gate each glimpse of the box reads as idle.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 use agora_node::{
     control::Client,
     daemon::{Node, NodeConfig},
@@ -10,31 +12,11 @@ use agora_node::{
 use agora_protocol::v1::{self, command_ok::Result as Ok_, command_request::Command as Cmd};
 use std::{
     path::PathBuf,
-    process::Command,
     time::{Duration, Instant},
 };
 
 fn fake() -> String {
-    let p = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-    static BUILD: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-    BUILD.get_or_init(|| {
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-        let mut command = Command::new(cargo);
-        command
-            .args(["build", "-q", "-p", "agora-fake-agent", "--target-dir"])
-            .arg(p.parent().unwrap().parent().unwrap());
-        if p.parent().unwrap().ends_with("release") {
-            command.arg("--release");
-        }
-        assert!(command.status().unwrap().success());
-    });
-    p.to_string_lossy().into_owned()
+    fake_agent_bin::path()
 }
 
 /// The states the node said for `agent`, in order.

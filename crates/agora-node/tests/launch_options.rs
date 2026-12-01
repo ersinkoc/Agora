@@ -3,6 +3,8 @@
 //! window lists, and the events that carry the badge.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 #[path = "private_home/mod.rs"]
 mod private_home;
 #[path = "short_socket/mod.rs"]
@@ -17,37 +19,13 @@ use agora_protocol::v1::{
 };
 use std::{
     path::{Path, PathBuf},
-    process::Command,
     time::{Duration, Instant},
 };
 
 const FLAG: &str = "--fake-skip-permissions";
 
 fn fake() -> String {
-    let p = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-    static BUILD: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-    BUILD.get_or_init(|| {
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-        let mut command = Command::new(cargo);
-        command
-            .args(["build", "-q", "-p", "agora-fake-agent", "--target-dir"])
-            .arg(p.parent().unwrap().parent().unwrap());
-        if p.parent().unwrap().ends_with("release") {
-            command.arg("--release");
-        }
-        assert!(
-            command.status().unwrap().success(),
-            "building the fake failed"
-        );
-    });
-    assert!(p.exists());
-    p.to_string_lossy().into_owned()
+    fake_agent_bin::path()
 }
 
 fn supported() -> bool {

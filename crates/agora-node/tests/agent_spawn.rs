@@ -2,6 +2,8 @@
 //! processes; no accounts, tokens or real coding agents.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -23,29 +25,7 @@ const NODE: &str = "node-spawn";
 const DEVICE: &str = "dev-1";
 
 fn fake() -> String {
-    let p = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-    static BUILD: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-    BUILD.get_or_init(|| {
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-        let mut command = Command::new(cargo);
-        command
-            .args(["build", "-q", "-p", "agora-fake-agent", "--target-dir"])
-            .arg(p.parent().unwrap().parent().unwrap());
-        if p.parent().unwrap().ends_with("release") {
-            command.arg("--release");
-        }
-        assert!(
-            command.status().unwrap().success(),
-            "building fake fixture failed"
-        );
-    });
-    p.to_string_lossy().into_owned()
+    fake_agent_bin::path()
 }
 
 struct Env {

@@ -6,6 +6,8 @@
 //! code in the hub's database and shows the scan finds it, so a clean scan is not a blind one. Never a real agent or account.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -33,23 +35,7 @@ fn run(home: &Path, args: &[&str]) -> (i32, String, String) {
 }
 
 fn fake_agent() -> PathBuf {
-    let mut p = PathBuf::from(AGORA);
-    p.pop();
-    let target = p.parent().map(Path::to_path_buf).unwrap_or_default();
-    p.push(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-    static FRESH: std::sync::Once = std::sync::Once::new();
-    FRESH.call_once(|| {
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-        let mut build = Command::new(cargo);
-        build
-            .args(["build", "-q", "-p", "agora-fake-agent", "--target-dir"])
-            .arg(&target);
-        if p.parent().is_some_and(|d| d.ends_with("release")) {
-            build.arg("--release");
-        }
-        assert!(build.status().expect("run cargo").success());
-    });
-    p
+    fake_agent_bin::path_buf()
 }
 
 fn git(dir: &Path, args: &[&str]) {

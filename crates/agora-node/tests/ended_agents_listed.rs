@@ -3,6 +3,8 @@
 //! worktree the node made for a folder, or a folder outside Git. Agents are `agora-fake-agent` (never a real agent); the node is
 //! dropped and started again on the same data folder, as `agora down` and a new start do.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 use agora_node::{
     control::Client,
     daemon::{Node, NodeConfig},
@@ -16,30 +18,7 @@ use std::{
 };
 
 fn fake() -> String {
-    let p = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-    static BUILD: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-    BUILD.get_or_init(|| {
-        // Even when present: a binary left from an older checkout may lack newer behaviour.
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-        let mut command = Command::new(cargo);
-        command
-            .args(["build", "-q", "-p", "agora-fake-agent", "--target-dir"])
-            .arg(p.parent().unwrap().parent().unwrap());
-        if p.parent().unwrap().ends_with("release") {
-            command.arg("--release");
-        }
-        assert!(
-            command.status().unwrap().success(),
-            "building the fake failed"
-        );
-    });
-    p.to_string_lossy().into_owned()
+    fake_agent_bin::path()
 }
 
 fn git(dir: &Path, args: &[&str]) {

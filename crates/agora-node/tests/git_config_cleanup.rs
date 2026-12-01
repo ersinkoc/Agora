@@ -4,6 +4,8 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -311,19 +313,7 @@ fn a_start_that_fails_after_the_file_was_written_leaves_none() {
 }
 
 fn fake_agent() -> PathBuf {
-    let path = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("agora-fake-agent");
-    assert!(Command::new(env!("CARGO"))
-        .args(["build", "--locked", "-q", "-p", "agora-fake-agent"])
-        .status()
-        .unwrap()
-        .success());
-    path
+    fake_agent_bin::path_buf()
 }
 
 #[test]

@@ -4,6 +4,8 @@
 //! and the node's renewals decide how long a lease lasts. Another machine's agent (`n2/b`) probes the path on that board.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{ChildStdin, Command, Stdio};
@@ -32,22 +34,7 @@ fn now_ms() -> u64 {
 }
 
 fn fake_agent() -> PathBuf {
-    let mut p = std::env::current_exe().expect("exe");
-    p.pop();
-    p.pop();
-    p.push(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-    // Built once per test binary, even when present: a binary left from an older checkout may lack newer flags.
-    static FRESH: std::sync::Once = std::sync::Once::new();
-    FRESH.call_once(|| {
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-        let ok = Command::new(cargo)
-            .args(["build", "-q", "-p", "agora-fake-agent"])
-            .status()
-            .expect("run cargo")
-            .success();
-        assert!(ok, "building agora-fake-agent failed");
-    });
-    p
+    fake_agent_bin::path_buf()
 }
 
 struct Directory(PathBuf);

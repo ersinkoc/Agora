@@ -3,6 +3,8 @@
 //! keeps it working until a file `go.txt` appears in its folder, `ask` makes it wait for the person (blocked).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
@@ -10,29 +12,9 @@ use std::time::{Duration, Instant};
 
 const AGORA: &str = env!("CARGO_BIN_EXE_agora");
 
-/// `agora-fake-agent` next to the `agora` under test, built once per test binary (a binary left from an older checkout may lack what
-/// the tests need).
+/// The fake agent: this test process's own copy, built once (`crates/agora-fake-agent/support/mod.rs`).
 fn fake_agent() -> String {
-    let mut p = PathBuf::from(AGORA);
-    p.pop();
-    let target = p.parent().map(Path::to_path_buf).unwrap_or_default();
-    p.push(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-    static FRESH: std::sync::Once = std::sync::Once::new();
-    FRESH.call_once(|| {
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-        let mut build = Command::new(cargo);
-        build
-            .args(["build", "-q", "-p", "agora-fake-agent", "--target-dir"])
-            .arg(&target);
-        if p.parent().is_some_and(|d| d.ends_with("release")) {
-            build.arg("--release");
-        }
-        assert!(
-            build.status().expect("run cargo").success(),
-            "building agora-fake-agent failed"
-        );
-    });
-    p.to_string_lossy().into_owned()
+    fake_agent_bin::path()
 }
 
 fn git(dir: &Path, args: &[&str]) {

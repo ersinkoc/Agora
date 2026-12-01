@@ -4,38 +4,16 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 #![cfg(unix)]
 
-use std::process::Command;
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 use std::time::{Duration, Instant};
 
 use agora_node::holder_link::{write_frame, LinkError, FRAME_TIMEOUT, WRITE_SLICE};
 use agora_platform::{HeldTerminal, ProcessLimits, PtyConfig};
 
-/// The fake agent, built into this test's own target directory and profile (as `launch_options.rs` does).
+/// The fake agent: this test process's own copy, built once (`crates/agora-fake-agent/support/mod.rs`).
 fn fake_agent() -> String {
-    let p = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-    static BUILD: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-    BUILD.get_or_init(|| {
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-        let mut command = Command::new(cargo);
-        command
-            .args(["build", "-q", "-p", "agora-fake-agent", "--target-dir"])
-            .arg(p.parent().unwrap().parent().unwrap());
-        if p.parent().unwrap().ends_with("release") {
-            command.arg("--release");
-        }
-        assert!(
-            command.status().unwrap().success(),
-            "building the fake agent failed"
-        );
-    });
-    assert!(p.exists());
-    p.to_string_lossy().into_owned()
+    fake_agent_bin::path()
 }
 
 #[test]

@@ -3,7 +3,10 @@
 - **Unit:** `agora-core` pure logic; manifest rule engine against fixture screens.
 - **Protocol:** golden fixtures per message (binary + JSON), compatibility tests between generations.
 - **Fake agent:** `agora-fake-agent` simulates screens (L1), ACP (L2), and the adapter protocol (L3) from a
-  script, so integration tests never need real agents, accounts, or tokens.
+  script, so integration tests never need real agents, accounts, or tokens. A test process runs its own copy of it
+  (`crates/agora-fake-agent/support/mod.rs`, included by every test that starts one): it builds the binary under a lock file and
+  copies it to `target/<profile>/fake-agent/<pid>/`, because on macOS every `cargo build` removes and copies the shared binary again
+  (cargo#10060), and a test process that started an agent from that path while another one built got a missing or partial file.
 - **Integration:** in-process hub + multiple nodes + fake agents; scenarios: disconnect/replay, handoff,
   leases, approvals with signatures, update with live handoff.
 - **Platform:** CI matrix Linux, macOS, Windows; PTY/ConPTY conformance tests in `agora-platform`.

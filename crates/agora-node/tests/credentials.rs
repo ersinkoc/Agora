@@ -4,6 +4,8 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 #[path = "private_home/mod.rs"]
 mod private_home;
 #[path = "short_socket/mod.rs"]
@@ -482,22 +484,9 @@ fn the_policy_file_lists_names_per_kind_and_a_bad_line_lists_none() {
     assert_eq!(p.problems.len(), 2);
 }
 
-/// `agora-fake-agent --adapter`, built once per test binary.
+/// The fake agent: this test process's own copy, built once (`crates/agora-fake-agent/support/mod.rs`).
 fn fake_agent() -> String {
-    let mut p = std::env::current_exe().expect("exe");
-    p.pop();
-    p.pop();
-    p.push(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-    static FRESH: std::sync::Once = std::sync::Once::new();
-    FRESH.call_once(|| {
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-        assert!(Command::new(cargo)
-            .args(["build", "-q", "-p", "agora-fake-agent"])
-            .status()
-            .expect("run cargo")
-            .success());
-    });
-    p.to_string_lossy().into_owned()
+    fake_agent_bin::path()
 }
 
 /// Audit F830: the refusal holds for an adapter (L2/L3) kind too, at its first start and when it is resumed after a secret was stored.

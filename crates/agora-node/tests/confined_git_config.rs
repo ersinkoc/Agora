@@ -2,6 +2,8 @@
 //! every kind of dangerous key; the agent's git sees the identity and none of the rest.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 #[path = "private_home/mod.rs"]
 mod private_home;
 #[path = "short_socket/mod.rs"]
@@ -61,18 +63,7 @@ fn two_confined_nodes_keep_generated_git_config_in_their_own_roots() {
         } > observed
     "#;
     let terminal = format!("{script}\nsleep 30");
-    let fake_adapter = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("agora-fake-agent");
-    assert!(Command::new(env!("CARGO"))
-        .args(["build", "--locked", "-q", "-p", "agora-fake-agent"])
-        .status()
-        .unwrap()
-        .success());
+    let fake_adapter = fake_agent_bin::path_buf();
     let adapter = format!("{script}\nexec \"$0\" --adapter");
     let terminal_manifest = format!(
         "kind = \"shy\"\ndisplay_name = \"Shy\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"/bin/sh\", \"-c\", {terminal:?}]\n"

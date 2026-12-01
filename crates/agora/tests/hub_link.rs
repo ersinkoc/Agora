@@ -4,6 +4,8 @@
 //! in one view.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -334,21 +336,7 @@ mod shared_board {
     }
 
     fn fake_agent() -> PathBuf {
-        let mut fake = PathBuf::from(env!("CARGO_BIN_EXE_agora"));
-        fake.pop();
-        fake.push(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-        // Built once per test binary, even when present: a binary left from an older checkout may lack newer flags.
-        static FRESH: std::sync::Once = std::sync::Once::new();
-        FRESH.call_once(|| {
-            assert!(std::process::Command::new(
-                std::env::var("CARGO").unwrap_or_else(|_| "cargo".into())
-            )
-            .args(["build", "-q", "-p", "agora-fake-agent"])
-            .status()
-            .unwrap()
-            .success());
-        });
-        fake
+        crate::fake_agent_bin::path_buf()
     }
 
     /// One connection of `sink` to `hub` through the hub's own ingest (so its boards see what arrives), until the node has nothing

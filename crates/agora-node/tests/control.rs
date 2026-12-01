@@ -2,6 +2,8 @@
 //! `sh` and the fake agent as the "agents". PTY and local sockets: Unix and Windows (ADR-0045).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -1163,21 +1165,7 @@ impl agora_node::approvals::Verifier for EchoVerifier {
 }
 
 fn fake_adapter_path() -> String {
-    let mut p = std::env::current_exe().unwrap();
-    p.pop();
-    p.pop();
-    p.push(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-    // Built once per test binary, even when present: a binary left from an older checkout may lack newer flags.
-    static FRESH: std::sync::Once = std::sync::Once::new();
-    FRESH.call_once(|| {
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-        assert!(Command::new(cargo)
-            .args(["build", "-q", "-p", "agora-fake-agent"])
-            .status()
-            .unwrap()
-            .success());
-    });
-    p.to_string_lossy().into_owned()
+    fake_agent_bin::path()
 }
 
 #[test]
@@ -1829,24 +1817,7 @@ fn git_log_lists_the_workspaces_commits_newest_first() {
 }
 
 fn fake_agent_path() -> String {
-    let mut p = std::env::current_exe().expect("exe");
-    p.pop();
-    p.pop();
-    p.push(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-    // Built once per test binary, even when present: a binary left from an older checkout may lack newer flags.
-    static FRESH: std::sync::Once = std::sync::Once::new();
-    FRESH.call_once(|| {
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-        assert!(
-            Command::new(cargo)
-                .args(["build", "-q", "-p", "agora-fake-agent"])
-                .status()
-                .expect("run cargo")
-                .success(),
-            "building agora-fake-agent failed"
-        );
-    });
-    p.to_string_lossy().into_owned()
+    fake_agent_bin::path()
 }
 
 #[test]

@@ -7,6 +7,8 @@
 //! what is typed unless the program reads it), so output is compared as the text it shows ([`shown`]).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -24,33 +26,13 @@ const AGORA: &str = env!("CARGO_BIN_EXE_agora");
 /// The path a helper is handed, so that it never runs `cargo` itself (see [`fake_agent`]).
 const FAKE_AGENT_ENV: &str = "AGORA_HOLD_FAKE_AGENT";
 
-/// `agora-fake-agent`, built once by this test process. A helper (a copy of this binary) takes the path its parent hands it and never
-/// builds: on macOS cargo copies a binary into place (never a hard link, cargo issue 10060), so the copy is never "the same file" as
-/// its source and every `cargo build`, even one with nothing to do, removes `target/debug/agora-fake-agent` and copies it again. A
-/// helper that built while another test's holder started an agent made that start fail (`ENOENT`, refused `Failed`).
+/// The fake agent: this test process's own copy, built once (`crates/agora-fake-agent/support/mod.rs`, which says why a shared path
+/// fails on macOS). A helper (a copy of this binary) takes the path its parent hands it and never builds or copies.
 fn fake_agent() -> String {
     if let Ok(path) = std::env::var(FAKE_AGENT_ENV) {
         return path;
     }
-    let mut p = PathBuf::from(AGORA);
-    p.pop();
-    let target = p.parent().map(Path::to_path_buf).unwrap_or_default();
-    p.push(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-    // Built once per test binary: a binary left from an older checkout may lack what the tests need.
-    static FRESH: std::sync::Once = std::sync::Once::new();
-    FRESH.call_once(|| {
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-        assert!(
-            Command::new(cargo)
-                .args(["build", "-q", "-p", "agora-fake-agent", "--target-dir"])
-                .arg(&target)
-                .status()
-                .expect("run cargo")
-                .success(),
-            "building agora-fake-agent failed"
-        );
-    });
-    p.to_string_lossy().into_owned()
+    fake_agent_bin::path()
 }
 
 fn temp_home(tag: &str) -> PathBuf {

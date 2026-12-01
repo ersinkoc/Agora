@@ -7,6 +7,8 @@
 //! drop is a clean stop: it records what the node had read and not recorded and writes what it held, before it lets go.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -27,24 +29,7 @@ fn serial() -> std::sync::MutexGuard<'static, ()> {
 }
 
 fn fake_agent() -> String {
-    let mut p = PathBuf::from(AGORA);
-    p.pop();
-    let target = p.parent().map(Path::to_path_buf).unwrap_or_default();
-    p.push(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-    static FRESH: std::sync::Once = std::sync::Once::new();
-    FRESH.call_once(|| {
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-        assert!(
-            Command::new(cargo)
-                .args(["build", "-q", "-p", "agora-fake-agent", "--target-dir"])
-                .arg(&target)
-                .status()
-                .expect("run cargo")
-                .success(),
-            "building agora-fake-agent failed"
-        );
-    });
-    p.to_string_lossy().into_owned()
+    fake_agent_bin::path()
 }
 
 /// Whether these tests run here: only where the build has the holder (`HOLDER_BUILT`). On Windows this process then joins the

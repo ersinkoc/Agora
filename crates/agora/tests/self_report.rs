@@ -2,6 +2,8 @@
 //! agent is `agora-fake-agent --script` (never a real one); a frame's `report` runs `agora agent report` as a hook would, with the
 //! socket and token the node gave the agent. Its screen matches no rule, so every state seen is the report's.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 #[path = "short_socket/mod.rs"]
 mod short_socket;
 
@@ -12,26 +14,7 @@ use std::time::{Duration, Instant};
 const AGORA: &str = env!("CARGO_BIN_EXE_agora");
 
 fn fake_agent() -> String {
-    let mut p = PathBuf::from(AGORA);
-    p.pop();
-    let target = p.parent().map(Path::to_path_buf).unwrap_or_default();
-    p.push(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-    static FRESH: std::sync::Once = std::sync::Once::new();
-    FRESH.call_once(|| {
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-        let mut build = Command::new(cargo);
-        build
-            .args(["build", "-q", "-p", "agora-fake-agent", "--target-dir"])
-            .arg(&target);
-        if p.parent().is_some_and(|d| d.ends_with("release")) {
-            build.arg("--release");
-        }
-        assert!(
-            build.status().expect("run cargo").success(),
-            "building agora-fake-agent failed"
-        );
-    });
-    p.to_string_lossy().into_owned()
+    fake_agent_bin::path()
 }
 
 fn git(dir: &Path, args: &[&str]) {

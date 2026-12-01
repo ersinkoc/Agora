@@ -3,6 +3,8 @@
 //! a temporary folder, the hub port one found free from 17900 on (never the real `~/.agora` or a running hub).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -63,20 +65,7 @@ fn git(dir: &Path, args: &[&str]) {
 }
 
 fn fake_agent() -> PathBuf {
-    let mut fake = PathBuf::from(AGORA);
-    fake.pop();
-    fake.push(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-    static FRESH: std::sync::Once = std::sync::Once::new();
-    FRESH.call_once(|| {
-        assert!(
-            Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
-                .args(["build", "-q", "-p", "agora-fake-agent"])
-                .status()
-                .unwrap()
-                .success()
-        );
-    });
-    fake
+    fake_agent_bin::path_buf()
 }
 
 /// A free port from `from` on; each test has its own range, as the tests run at the same time.

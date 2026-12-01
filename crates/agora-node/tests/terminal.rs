@@ -1,6 +1,8 @@
 //! PTY-backed tests, on every platform with a pseudo-terminal (ADR-0045).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 use std::time::{Duration, Instant};
 
 use agora_node::terminal::{TerminalHandle, TerminalOptions};
@@ -45,24 +47,7 @@ fn wait_for(
 }
 
 fn fake_agent() -> String {
-    // The fake agent binary is built by cargo for this workspace.
-    let mut p = std::env::current_exe().expect("exe");
-    p.pop(); // deps
-    p.pop(); // debug
-    p.push(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-    // Built once per test binary, even when present: a binary left from an older checkout may lack newer flags.
-    static FRESH: std::sync::Once = std::sync::Once::new();
-    FRESH.call_once(|| {
-        // `cargo test` only builds binaries of the package under test; build the fake agent on demand.
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-        let ok = std::process::Command::new(cargo)
-            .args(["build", "-q", "-p", "agora-fake-agent"])
-            .status()
-            .expect("run cargo")
-            .success();
-        assert!(ok, "building agora-fake-agent failed");
-    });
-    p.to_string_lossy().into_owned()
+    fake_agent_bin::path()
 }
 
 #[test]

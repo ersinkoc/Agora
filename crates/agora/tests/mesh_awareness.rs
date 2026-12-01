@@ -5,6 +5,8 @@
 //! notice in the other agent's inbox.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -39,20 +41,7 @@ fn git(dir: &Path, args: &[&str]) {
 }
 
 fn fake_agent() -> PathBuf {
-    let mut fake = PathBuf::from(env!("CARGO_BIN_EXE_agora"));
-    fake.pop();
-    fake.push(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-    static FRESH: std::sync::Once = std::sync::Once::new();
-    FRESH.call_once(|| {
-        assert!(std::process::Command::new(
-            std::env::var("CARGO").unwrap_or_else(|_| "cargo".into())
-        )
-        .args(["build", "-q", "-p", "agora-fake-agent"])
-        .status()
-        .unwrap()
-        .success());
-    });
-    fake
+    fake_agent_bin::path_buf()
 }
 
 /// Every event `sink` has, into `hub` through its own ingest.

@@ -6,6 +6,8 @@
 //! and, once armed, stops at `symbolic-ref` (the check's last git call) until released. No sleeps; waits are bounded condition loops.
 //! In a test binary of its own, because it changes PATH for the whole process.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 #[path = "private_home/mod.rs"]
 mod private_home;
 use agora_node::{
@@ -23,23 +25,7 @@ const OWN: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const OTHER: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
 fn fake() -> String {
-    let p = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-    if !p.exists() {
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-        assert!(Command::new(cargo)
-            .args(["build", "-q", "-p", "agora-fake-agent", "--target-dir"])
-            .arg(p.parent().unwrap().parent().unwrap())
-            .status()
-            .unwrap()
-            .success());
-    }
-    p.to_string_lossy().into_owned()
+    fake_agent_bin::path()
 }
 
 fn repo(x: &Path, id: &str) {

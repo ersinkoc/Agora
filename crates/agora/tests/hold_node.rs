@@ -6,6 +6,8 @@
 //! node that stops is [`Node`] dropped, which lets its held agents go and leaves them running.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -958,22 +960,9 @@ fn a_kept_agent_is_on_the_mesh_again_and_shown_running_after_its_node_restarts()
     );
 }
 
-/// `agora-fake-agent`, built fresh once per test binary (a binary left from an older checkout may lack newer flags).
+/// The fake agent: this test process's own copy, built once (`crates/agora-fake-agent/support/mod.rs`).
 fn fake_agent() -> PathBuf {
-    let mut fake = PathBuf::from(AGORA);
-    fake.pop();
-    fake.push(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-    static FRESH: std::sync::Once = std::sync::Once::new();
-    FRESH.call_once(|| {
-        assert!(
-            Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
-                .args(["build", "-q", "-p", "agora-fake-agent"])
-                .status()
-                .expect("cargo")
-                .success()
-        );
-    });
-    fake
+    fake_agent_bin::path_buf()
 }
 
 /// The arguments the probe agent of process `pid` was started with (`--probe-directory` writes them whole once it runs).

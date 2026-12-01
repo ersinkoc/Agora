@@ -1,5 +1,7 @@
 //! ADR-0052: real node and fake processes, with user-owned folders and no accounts or real coding agents.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 #[path = "private_home/mod.rs"]
 mod private_home;
 use agora_node::{
@@ -34,31 +36,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 fn fake() -> String {
-    let p = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-    static BUILD: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-    BUILD.get_or_init(|| {
-        // Even when present: a binary left from an older checkout may lack newer flags.
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-        let mut command = Command::new(cargo);
-        command
-            .args(["build", "-q", "-p", "agora-fake-agent", "--target-dir"])
-            .arg(p.parent().unwrap().parent().unwrap());
-        if p.parent().unwrap().ends_with("release") {
-            command.arg("--release");
-        }
-        assert!(
-            command.status().unwrap().success(),
-            "building fake fixture failed"
-        );
-    });
-    assert!(p.exists(), "fake fixture is absent after build");
-    p.to_string_lossy().into_owned()
+    fake_agent_bin::path()
 }
 struct Env {
     root: PathBuf,

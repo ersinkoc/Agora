@@ -3,6 +3,8 @@
 //! not there yet when the node starts.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -416,20 +418,7 @@ fn the_terminal_console_answers_an_approval_with_its_own_key_through_the_hub() {
     git(&repo, &["commit", "-q", "-m", "init"]);
     let manifests = dir.join("manifests");
     std::fs::create_dir_all(&manifests).unwrap();
-    let mut fake = std::path::PathBuf::from(env!("CARGO_BIN_EXE_agora"));
-    fake.pop();
-    fake.push(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-    // Built once per test binary, even when present: a binary left from an older checkout may lack newer flags.
-    static FRESH: std::sync::Once = std::sync::Once::new();
-    FRESH.call_once(|| {
-        assert!(std::process::Command::new(
-            std::env::var("CARGO").unwrap_or_else(|_| "cargo".into())
-        )
-        .args(["build", "-q", "-p", "agora-fake-agent"])
-        .status()
-        .unwrap()
-        .success());
-    });
+    let fake = fake_agent_bin::path_buf();
     std::fs::write(
         manifests.join("ad.toml"),
         format!("kind = \"adapted\"\ndisplay_name = \"A\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"--adapter\"]\n", fake.to_string_lossy()),
@@ -645,20 +634,7 @@ fn the_terminal_console_follows_a_chat_agents_conversation_sends_a_request_and_s
     git(&repo, &["commit", "-q", "-m", "init"]);
     let manifests = dir.join("manifests");
     std::fs::create_dir_all(&manifests).unwrap();
-    let mut fake = std::path::PathBuf::from(env!("CARGO_BIN_EXE_agora"));
-    fake.pop();
-    fake.push(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-    // Built once per test binary, even when present: a binary left from an older checkout may lack newer flags.
-    static FRESH: std::sync::Once = std::sync::Once::new();
-    FRESH.call_once(|| {
-        assert!(std::process::Command::new(
-            std::env::var("CARGO").unwrap_or_else(|_| "cargo".into())
-        )
-        .args(["build", "-q", "-p", "agora-fake-agent"])
-        .status()
-        .unwrap()
-        .success());
-    });
+    let fake = fake_agent_bin::path_buf();
     std::fs::write(
         manifests.join("ad.toml"),
         format!("kind = \"adapted\"\ndisplay_name = \"A\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"--adapter\"]\n", fake.to_string_lossy()),
@@ -2932,16 +2908,7 @@ fn durable_handoff_over_uplink(reattach: bool) {
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
         return;
     }
-    let mut fake = PathBuf::from(env!("CARGO_BIN_EXE_agora"));
-    fake.pop();
-    fake.push(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-    assert!(
-        std::process::Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
-            .args(["build", "-q", "-p", "agora-fake-agent"])
-            .status()
-            .unwrap()
-            .success()
-    );
+    let fake = fake_agent_bin::path_buf();
     let suffix = if reattach { "-held" } else { "" };
     let hub = hubside("durable-giver");
     let addr = hub.listen("127.0.0.1:0");
@@ -5159,19 +5126,7 @@ fn a_registry_kind_that_fetches_starts_only_when_a_device_signed_its_start() {
     std::fs::write(repo.join("a.txt"), "x").unwrap();
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-q", "-m", "init"]);
-    let mut fake = std::path::PathBuf::from(env!("CARGO_BIN_EXE_agora"));
-    fake.pop();
-    fake.push(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-    static FRESH: std::sync::Once = std::sync::Once::new();
-    FRESH.call_once(|| {
-        assert!(std::process::Command::new(
-            std::env::var("CARGO").unwrap_or_else(|_| "cargo".into())
-        )
-        .args(["build", "-q", "-p", "agora-fake-agent"])
-        .status()
-        .unwrap()
-        .success());
-    });
+    let fake = fake_agent_bin::path_buf();
     // A stub named `npx`: whatever package it is asked for, it runs the fake ACP agent.
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -5570,19 +5525,7 @@ fn an_agent_starts_a_helper_on_another_machine_with_the_persons_decision_there()
     use serde_json::{json, Value};
     const MARKER: &str = "2fcd3bda-c874-4c7a-b5fe-8fe3327a74d1";
     use agora_protocol::v1::{self, command_ok::Result as Ok_, command_request::Command as Cmd};
-    let mut fake = std::path::PathBuf::from(env!("CARGO_BIN_EXE_agora"));
-    fake.pop();
-    fake.push(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-    static FRESH: std::sync::Once = std::sync::Once::new();
-    FRESH.call_once(|| {
-        assert!(std::process::Command::new(
-            std::env::var("CARGO").unwrap_or_else(|_| "cargo".into())
-        )
-        .args(["build", "-q", "-p", "agora-fake-agent"])
-        .status()
-        .unwrap()
-        .success());
-    });
+    let fake = fake_agent_bin::path_buf();
     let hub = hubside("alpha");
     let addr = hub.listen("127.0.0.1:0");
     let (device, _) = agora_tui::device::Device::generate().unwrap();
@@ -6013,19 +5956,7 @@ fn a_held_agents_shared_server_comes_back_after_its_node_restarts() {
             )
             .unwrap();
     }
-    let mut fake = std::path::PathBuf::from(env!("CARGO_BIN_EXE_agora"));
-    fake.pop();
-    fake.push(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-    static FRESH: std::sync::Once = std::sync::Once::new();
-    FRESH.call_once(|| {
-        assert!(std::process::Command::new(
-            std::env::var("CARGO").unwrap_or_else(|_| "cargo".into())
-        )
-        .args(["build", "-q", "-p", "agora-fake-agent"])
-        .status()
-        .unwrap()
-        .success());
-    });
+    let fake = fake_agent_bin::path_buf();
     // The server says the environment it got (so the test sees the secret arrive), then waits.
     let item = v1::ShareItem {
         name: "db".into(),
@@ -6389,19 +6320,7 @@ fn a_machine_uses_only_the_shared_items_a_device_it_trusts_signed() {
     let manifests = dir.join("manifests");
     std::fs::create_dir_all(&manifests).unwrap();
     // ADR-0122 step 3b: a kind that takes a second MCP file (`shared_flag`), whose process says what it was started with.
-    let mut fake = std::path::PathBuf::from(env!("CARGO_BIN_EXE_agora"));
-    fake.pop();
-    fake.push(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-    static FRESH: std::sync::Once = std::sync::Once::new();
-    FRESH.call_once(|| {
-        assert!(std::process::Command::new(
-            std::env::var("CARGO").unwrap_or_else(|_| "cargo".into())
-        )
-        .args(["build", "-q", "-p", "agora-fake-agent"])
-        .status()
-        .unwrap()
-        .success());
-    });
+    let fake = fake_agent_bin::path_buf();
     let launch = serde_json::to_string(&vec![
         fake.to_string_lossy().into_owned(),
         "--probe-directory".into(),
@@ -6591,19 +6510,7 @@ fn a_task_the_owner_gives_through_the_hub_comes_back_to_them_as_their_notice_whe
     use agora_protocol::v1::{self, command_request::Command as Cmd};
     use prost::Message;
     use serde_json::{json, Value};
-    let mut fake = std::path::PathBuf::from(env!("CARGO_BIN_EXE_agora"));
-    fake.pop();
-    fake.push(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-    static FRESH: std::sync::Once = std::sync::Once::new();
-    FRESH.call_once(|| {
-        assert!(std::process::Command::new(
-            std::env::var("CARGO").unwrap_or_else(|_| "cargo".into())
-        )
-        .args(["build", "-q", "-p", "agora-fake-agent"])
-        .status()
-        .unwrap()
-        .success());
-    });
+    let fake = fake_agent_bin::path_buf();
     let hub = hubside("laptop");
     let addr = hub.listen("127.0.0.1:0");
     let dir = tmp("dispatcher-notice");

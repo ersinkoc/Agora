@@ -5,6 +5,8 @@
 //! reports where it runs and becomes the fake adapter; the test swaps the folder, then ends the adapter process it started (its pid is
 //! in its report), waits for the crash to be seen, and drives the restart with a time past its back-off.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 #[path = "private_home/mod.rs"]
 mod private_home;
 use agora_adapters::Manifest;
@@ -18,23 +20,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 fn fake() -> String {
-    let p = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-    if !p.exists() {
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-        assert!(Command::new(cargo)
-            .args(["build", "-q", "-p", "agora-fake-agent", "--target-dir"])
-            .arg(p.parent().unwrap().parent().unwrap())
-            .status()
-            .unwrap()
-            .success());
-    }
-    p.to_string_lossy().into_owned()
+    fake_agent_bin::path()
 }
 
 struct Case {

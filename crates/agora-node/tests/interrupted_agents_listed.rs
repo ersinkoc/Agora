@@ -3,6 +3,8 @@
 //! is listed from the supervisor. Agents are `agora-fake-agent` (never a real agent); the node is dropped (its agents end with it, as
 //! when a machine stops) or crashed (killed without stopping its agents, which outlive it) and started again on the same data folder.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 use agora_node::{
     control::Client,
     daemon::{Node, NodeConfig},
@@ -11,35 +13,11 @@ use agora_node::{
 use agora_protocol::v1::{self, command_ok::Result as Ok_, command_request::Command as Cmd};
 use std::{
     path::PathBuf,
-    process::Command,
     time::{Duration, Instant},
 };
 
 fn fake() -> String {
-    let p = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join(format!("agora-fake-agent{}", std::env::consts::EXE_SUFFIX));
-    static BUILD: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-    BUILD.get_or_init(|| {
-        // Even when present: a binary left from an older checkout may lack newer behaviour.
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-        let mut command = Command::new(cargo);
-        command
-            .args(["build", "-q", "-p", "agora-fake-agent", "--target-dir"])
-            .arg(p.parent().unwrap().parent().unwrap());
-        if p.parent().unwrap().ends_with("release") {
-            command.arg("--release");
-        }
-        assert!(
-            command.status().unwrap().success(),
-            "building the fake failed"
-        );
-    });
-    p.to_string_lossy().into_owned()
+    fake_agent_bin::path()
 }
 
 fn supported() -> bool {
