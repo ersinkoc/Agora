@@ -195,3 +195,6 @@ with agent-113):
 - **The terminal client** draws a project heading's name in its project's default colour (the same vectors; it keeps no choice).
 - **A known limit.** The four colours are also the agent avatars' (an agent named "claude · teal"), and a machine and a project
   can share one; each mark says which it is by its shape (a line, a folder, an avatar), never by the colour alone.
+
+2026-12-01 (the maintainer's "evet hepsine evet" of 2026-12-01, to agent-113's recommendation list): a frame colour chosen on one device is synced to the person's other devices as a third UserSettings key,
+later (schema and a short ADR when it is built).

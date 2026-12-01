@@ -1,7 +1,6 @@
 # "Restart to apply" for a raised confinement: the plan (t-577)
 
-Status: step 1 built (2026-12-01, t-577); steps 2 and 3 need schema fields, so they wait for the maintainer's OK (AGENTS.md: schema
-changes need it).
+Status: step 1 built (2026-12-01, t-577); steps 2 and 3 approved 2026-12-01 (the maintainer's "evet hepsine evet" of 2026-12-01, to agent-113's recommendation list), their schema fields included. Not built yet.
 
 ## What happens today
 

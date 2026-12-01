@@ -1,6 +1,7 @@
 # 0145. A first message for a terminal agent waits for its ready screen
-Status: Proposed
+Status: Accepted
 Date: 2026-12-01
+Accepted: 2026-12-01 (the maintainer's "evet hepsine evet" of 2026-12-01, to agent-113's recommendation list): points 1 and 2, no schema.
 
 ## Context
 
@@ -47,8 +48,7 @@ message the node gave up on.
 
 ## Decision
 
-Not decided. The maintainer chooses between: point 1 and 2 now (no schema; recommended), point 3 instead (schema), or neither (the
-person types the first message into a terminal agent, as today).
+Points 1 and 2, with no schema (accepted 2026-12-01). Point 3 (a first message on the signed AgentLaunch) is not taken.
 
 ## Consequences
 

@@ -1,7 +1,7 @@
 # ACP sign-in in the window (ADR-0092 decision 4, build step 2): plan
 
-Status: plan for a decision (t-591, 2026-12-01). Showing sign-in in the window needs new protocol messages, so nothing is built until the
-maintainer chooses (AGENTS.md: schema changes need the maintainer's explicit OK). Real agents stay a human check (M7.7).
+Status: decided 2026-12-01 (the maintainer's "evet hepsine evet" of 2026-12-01, to agent-113's recommendation list): option A, the owner only at first; its schema step is approved. Not built yet beyond the
+slice below. Real agents stay a human check (M7.7).
 
 ## What ACP says (agentclientprotocol.com, read 2026-12-01)
 - `initialize` answers `authMethods` (default `[]`). A method is `{id, name, description?}` with `type` absent or `"agent"` (**agent

@@ -65,9 +65,9 @@ launch without hub, removal with a live or interrupted run, substituted account 
 launch, and unauthorized enumeration. On each supported kind, a person verifies its documented
 login and configuration isolation on a real release before enablement.
 
-## Amendment A: where account folders live, so a confined agent can be given its own (Proposed, 2026-12-01, t-574)
+## Amendment A: where account folders live, so a confined agent can be given its own (Accepted 2026-12-01, t-574)
 
-Status: **Proposed**, for the maintainer's decision. Nothing below is built.
+Status: **Accepted** 2026-12-01 (the maintainer's "evet hepsine evet" of 2026-12-01, to agent-113's recommendation list). The answers: point 3 (an account remembers the strictest confinement it ran under) yes; `agora node account trust` resets it; the move happens at start, never under a running or interrupted run. Not built yet.
 
 **The problem.** Decision 2 says a confined agent gets only the access it needs to its selected account folder. The node-local step put
 the folders at `<data>/accounts/<id>/home`, inside the node's data folder, so a confined agent with a chosen account is refused
@@ -110,7 +110,7 @@ and removes.
 **What it changes in the decisions.** Decision 2 is built as written (a confined agent gets its own account folder). Point 3 is new:
 an account can be held to a confinement level. Point 4 is a one-time move of node-local files. No protocol change.
 
-**Questions for the maintainer.**
+**Questions for the maintainer** (answered 2026-12-01: 1 yes, 2 `trust`, 3 at start).
 1. Is point 3 wanted, or is the account folder considered the owner's own (so a confined run may write anything a later run trusts)?
 2. Is `trust` the right owner command for resetting it, or should a reset need a new account (the folder is the risk, not the label)?
 3. Move at start (as proposed), or only when the owner runs `agora node account move`?

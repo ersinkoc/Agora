@@ -67,3 +67,6 @@ Origin: the maintainer, 2026-11-20: "look at the ACP registry repo, we need to s
 ## Consequences
 New dependency: none (JSON parse already exists). Schema: none (manifests and package entries are data). Docs: `docs/specs/agent-manifest.md`,
 the threat model row "converted registry entry". Tests: conversion fixtures for npx, uvx, binary, a bad token, a missing hash.
+
+2026-12-01, step 2 decided (the maintainer's "evet hepsine evet" of 2026-12-01, to agent-113's recommendation list): option A of docs/design/acp-authenticate.md, new messages behind a capability with terminal
+auth run by the node, the owner only at first (members later). Its schema step is approved with it.

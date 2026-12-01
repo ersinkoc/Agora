@@ -1,6 +1,7 @@
 # 0142. Installing an agent from the window: the protocol (ADR-0087 rung 4)
-Status: Proposed
+Status: Accepted
 Date: 2026-11-30
+Accepted: 2026-12-01 (the maintainer's "evet hepsine evet" of 2026-12-01, to agent-113's recommendation list), with its proposed answers; its schema step is approved with it.
 
 ## Context
 
