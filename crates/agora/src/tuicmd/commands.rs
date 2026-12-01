@@ -171,8 +171,7 @@ pub(super) fn command(
                         return say.text(key!("tui-review-failed"), &[("code", Arg::Str(code))])
                     }
                 };
-                let lines =
-                    agora_tui::review::lines_with_secret(&diff.diff, &diff.secret_files, &text);
+                let lines = agora_tui::review::lines_of(&diff, &text);
                 let colors = ask.c.colors;
                 let mut top = 0usize;
                 let mut view = ViewWait::new(say, ask);

@@ -2,6 +2,7 @@
 //! line, scrolled by the caller. Pure: the diff text in, a frame out.
 
 use agora_i18n::{key, Arg};
+use agora_protocol::v1;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -23,6 +24,9 @@ pub enum Kind {
     Context,
     /// A changed secret file's content is not shown (ADR-0080): this row says so, with its counts.
     Hidden,
+    /// ADR-0071: a changed file the machine names that the diff text does not reach (it was cut at 512 KiB, or the file is a new one
+    /// past the 50 the text shows): its name and how it changed, no lines.
+    Unread,
 }
 
 /// The diff's lines with their kind, as plain text (an agent's file can hold control characters: they never reach the screen).
@@ -100,13 +104,65 @@ pub fn lines_with_secret(
 }
 
 /// One file of a diff as the Changes panel lists it (M8.9): its path (plain, as the diff's `b/` side names it), the lines added and
-/// removed, and whether its content is a secret's (ADR-0080: counted, never shown).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// removed, whether its content is a secret's (ADR-0080: counted, never shown), and whether the diff text does not reach it
+/// (ADR-0071: named by the machine, no counts).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FileChange {
     pub path: String,
     pub added: u32,
     pub removed: u32,
     pub hidden: bool,
+    pub unread: bool,
+}
+
+/// A name as git prints it in a diff: plain, or C-quoted (`"caf\303\251"`) when it holds unusual bytes.
+pub fn unquote(s: &str) -> String {
+    let Some(body) = s.strip_prefix('"').and_then(|b| b.strip_suffix('"')) else {
+        return s.to_string();
+    };
+    let mut bytes = Vec::with_capacity(body.len());
+    let mut it = body.bytes().peekable();
+    while let Some(b) = it.next() {
+        if b != b'\\' {
+            bytes.push(b);
+            continue;
+        }
+        match it.next() {
+            Some(d @ b'0'..=b'7') => {
+                let mut v = u32::from(d - b'0');
+                for _ in 0..2 {
+                    match it.peek() {
+                        Some(&n @ b'0'..=b'7') => {
+                            v = v * 8 + u32::from(n - b'0');
+                            it.next();
+                        }
+                        _ => break,
+                    }
+                }
+                bytes.push(u8::try_from(v & 0xff).unwrap_or(b'?'));
+            }
+            Some(b'a') => bytes.push(7),
+            Some(b'b') => bytes.push(8),
+            Some(b't') => bytes.push(b'\t'),
+            Some(b'n') => bytes.push(b'\n'),
+            Some(b'v') => bytes.push(11),
+            Some(b'f') => bytes.push(12),
+            Some(b'r') => bytes.push(b'\r'),
+            Some(other) => bytes.push(other),
+            None => bytes.push(b'\\'),
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+// The new name of a `diff --git a/X b/Y` header (the rest after `diff --git `), quoted or not.
+fn header_name(rest: &str) -> String {
+    if rest.ends_with('"') {
+        if let Some(at) = rest.rfind(" \"b/") {
+            return unquote(&format!("\"{}", &rest[at + 4..]));
+        }
+    }
+    rest.rsplit_once(" b/").map_or(rest, |(_, b)| b).to_string()
 }
 
 /// The files a diff touches, in its order, with their counts; a secret file takes the node's counts (it has no hunk).
@@ -116,13 +172,14 @@ pub fn summary(diff: &str, secret: &[agora_protocol::v1::SecretFileChange]) -> V
     for l in diff.lines() {
         if let Some(rest) = l.strip_prefix("diff --git ") {
             in_hunk = false;
-            let path = rest.rsplit_once(" b/").map_or(rest, |(_, b)| b).to_string();
+            let path = header_name(rest);
             let hit = secret.iter().find(|c| c.path == path);
             out.push(FileChange {
                 path: plain(&path).replace('\n', " "),
                 added: hit.map_or(0, |c| c.added),
                 removed: hit.map_or(0, |c| c.removed),
                 hidden: hit.is_some(),
+                unread: false,
             });
         } else if l.starts_with("@@") {
             in_hunk = true;
@@ -139,11 +196,71 @@ pub fn summary(diff: &str, secret: &[agora_protocol::v1::SecretFileChange]) -> V
     out
 }
 
-/// How many files the diff touches.
+// ADR-0071: the changed files the machine names (`GitDiffResult.paths`) that the text does not reach, in the machine's order, with
+// how each changed.
+fn unread(d: &v1::GitDiffResult, read: &[FileChange]) -> Vec<(String, v1::ChangedPathStatus)> {
+    let mut seen: std::collections::HashSet<String> = read.iter().map(|f| f.path.clone()).collect();
+    d.paths
+        .iter()
+        .filter_map(|p| {
+            let path = plain(&String::from_utf8_lossy(&p.path)).replace('\n', " ");
+            (!path.is_empty() && seen.insert(path.clone())).then(|| (path, p.status()))
+        })
+        .collect()
+}
+
+/// The files of a `git.diff` answer as the Changes panel lists them: those in the text with their counts, then each file the machine
+/// names that the text does not reach (ADR-0071), marked unread.
+pub fn summary_of(d: &v1::GitDiffResult) -> Vec<FileChange> {
+    let mut out = summary(&d.diff, &d.secret_files);
+    let rest = unread(d, &out);
+    out.extend(rest.into_iter().map(|(path, _)| FileChange {
+        path,
+        unread: true,
+        ..FileChange::default()
+    }));
+    out
+}
+
+/// The review's lines of a `git.diff` answer: the diff's (a secret file's content said hidden), then, when the machine names files
+/// the text does not reach (ADR-0071), a heading that says how many and one row for each with how it changed.
+pub fn lines_of(d: &v1::GitDiffResult, t: Text<'_>) -> Vec<(Kind, String)> {
+    let mut out = lines_with_secret(&d.diff, &d.secret_files, t);
+    let read = summary(&d.diff, &d.secret_files);
+    let rest = unread(d, &read);
+    if rest.is_empty() {
+        return out;
+    }
+    let count = |n: usize| Arg::Num(i64::try_from(n).unwrap_or(i64::MAX));
+    out.push((
+        Kind::Hunk,
+        t(
+            key!("tui-review-unread"),
+            &[
+                ("count", count(rest.len())),
+                ("total", count(read.len() + rest.len())),
+            ],
+        ),
+    ));
+    for (path, status) in rest {
+        let how = match status {
+            v1::ChangedPathStatus::Added | v1::ChangedPathStatus::Copied => {
+                key!("tui-review-status-added")
+            }
+            v1::ChangedPathStatus::Deleted => key!("tui-review-status-deleted"),
+            v1::ChangedPathStatus::Renamed => key!("tui-review-status-renamed"),
+            _ => key!("tui-review-status-modified"),
+        };
+        out.push((Kind::Unread, format!("  {path}  ({})", t(how, &[]))));
+    }
+    out
+}
+
+/// How many files the diff touches (those the text does not reach included).
 pub fn files(lines: &[(Kind, String)]) -> usize {
     lines
         .iter()
-        .filter(|(k, l)| *k == Kind::File && l.starts_with("diff "))
+        .filter(|(k, l)| (*k == Kind::File && l.starts_with("diff ")) || *k == Kind::Unread)
         .count()
 }
 
@@ -162,7 +279,7 @@ fn style(kind: Kind, colors: ColorMode) -> Style {
         Kind::Added => Style::default().fg(Color::Green),
         Kind::Removed => Style::default().fg(Color::Red),
         Kind::Context => Style::default(),
-        Kind::Hidden => Style::default().add_modifier(Modifier::ITALIC),
+        Kind::Hidden | Kind::Unread => Style::default().add_modifier(Modifier::ITALIC),
     }
 }
 
@@ -271,19 +388,22 @@ mod tests {
                     path: "src/a.rs".into(),
                     added: 2,
                     removed: 1,
-                    hidden: false
+                    hidden: false,
+                    unread: false
                 },
                 FileChange {
                     path: ".env".into(),
                     added: 4,
                     removed: 1,
-                    hidden: true
+                    hidden: true,
+                    unread: false
                 },
                 FileChange {
                     path: "x[2J.txt".into(),
                     added: 1,
                     removed: 0,
-                    hidden: false
+                    hidden: false,
+                    unread: false
                 },
             ]
         );
@@ -342,6 +462,72 @@ mod tests {
         // Negative control: with no secret file the lines are exactly the plain reading.
         assert_eq!(lines_with_secret(diff, &[], &text), lines(diff));
         assert_eq!(l.iter().filter(|(k, _)| *k == Kind::Hidden).count(), 1);
+    }
+
+    /// ADR-0071: the files the machine names that the cut text does not reach are listed (panel and review), counted, never twice.
+    #[test]
+    fn files_the_text_does_not_reach_are_listed_by_name() {
+        let text = |id: &str, a: &[(&str, Arg)]| {
+            format!(
+                "{id}{}",
+                a.iter()
+                    .map(|(k, v)| match v {
+                        Arg::Num(n) => format!(" {k}={n}"),
+                        _ => String::new(),
+                    })
+                    .collect::<String>()
+            )
+        };
+        let path = |p: &str, status: v1::ChangedPathStatus| v1::ChangedPath {
+            path: p.as_bytes().to_vec(),
+            status: status as i32,
+            ..Default::default()
+        };
+        // A name git C-quotes in the text (a tab, a non-ASCII byte) is the same file as its bytes.
+        let d = v1::GitDiffResult {
+            diff: "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-x\n+y\ndiff --git \"a/t\\tb\\303\\251\" \"b/t\\tb\\303\\251\"\n".into(),
+            paths: vec![
+                path("a.txt", v1::ChangedPathStatus::Modified),
+                path("t\tbé", v1::ChangedPathStatus::Modified),
+                path("big.bin", v1::ChangedPathStatus::Added),
+                path("gone.txt", v1::ChangedPathStatus::Deleted),
+            ],
+            diff_truncated: true,
+            ..Default::default()
+        };
+        let panel = summary_of(&d);
+        let quoted = plain("t\tbé");
+        assert_eq!(
+            panel
+                .iter()
+                .map(|f| (f.path.as_str(), f.unread))
+                .collect::<Vec<_>>(),
+            [
+                ("a.txt", false),
+                (quoted.as_str(), false),
+                ("big.bin", true),
+                ("gone.txt", true)
+            ]
+        );
+        assert!(panel[1].path.contains('é'), "{}", panel[1].path);
+        let l = lines_of(&d, &text);
+        assert!(
+            l.contains(&(Kind::Hunk, "tui-review-unread count=2 total=4".into())),
+            "{l:?}"
+        );
+        assert!(l.contains(&(Kind::Unread, "  big.bin  (tui-review-status-added)".into())));
+        assert!(l.contains(&(
+            Kind::Unread,
+            "  gone.txt  (tui-review-status-deleted)".into()
+        )));
+        assert_eq!(files(&l), 4);
+        // Negative control: an older node (no names) reads as before.
+        let old = v1::GitDiffResult {
+            diff: d.diff.clone(),
+            ..Default::default()
+        };
+        assert_eq!(lines_of(&old, &text), lines(&old.diff));
+        assert!(summary_of(&old).iter().all(|f| !f.unread));
     }
 
     #[test]

@@ -1085,7 +1085,7 @@ fn refresh_changes(session: &mut Session, c: &mut Console) -> (bool, bool) {
     };
     let got = match agora_tui::client::place_of(s, &agent) {
         Some((node, target)) => match session.diff(&node, &target) {
-            Ok(d) => Changes::Files(agora_tui::review::summary(&d.diff, &d.secret_files)),
+            Ok(d) => Changes::Files(agora_tui::review::summary_of(&d)),
             Err(code) => Changes::Failed(code),
         },
         None => Changes::Nowhere,
@@ -1129,7 +1129,7 @@ fn refresh_listings(session: &mut Session, c: &mut Console) -> bool {
                 let paths: Vec<String> = session
                     .diff(&node, &place)
                     .map(|d| {
-                        agora_tui::review::summary(&d.diff, &d.secret_files)
+                        agora_tui::review::summary_of(&d)
                             .into_iter()
                             .map(|f| f.path)
                             .collect()

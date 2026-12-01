@@ -275,6 +275,11 @@ tui-files-secret = Gizli tutuluyor: bir sır içeriyor olabilir
 tui-review-files = { $count } dosya değişti
 tui-review-none = Henüz bir şey değişmedi.
 tui-review-hidden = Değişti, içerik gizli (+{ $added } -{ $removed }). Gizli tutuluyor: bir sır içeriyor olabilir
+tui-review-unread = { $total } değişen dosyadan { $count } tanesinin burada satırı yok: tek seferde okunamayacak kadar çok değişiklik vardı.
+tui-review-status-added = eklendi
+tui-review-status-modified = değişti
+tui-review-status-deleted = silindi
+tui-review-status-renamed = yeniden adlandırıldı
 tui-review-keys = ↑↓ kaydır · Boşluk / b bir sayfa · g / G baş / son · q ya da Esc geri
 tui-review-nowhere = Bu ajanın değişikliklerini gösterecek bir klasörü ya da worktree'si yok.
 tui-review-failed = Değişiklikleri okunamadı ({ $code }).
@@ -772,6 +777,7 @@ tui-notice-unseen = Bu pencerenin henüz görmediği bir görev
 # M8.9: the Changes panel in the terminal client.
 tui-changes-asking = Makinesine nelerin değiştiği soruluyor…
 tui-changes-hidden = içerik gizli: bir sır içeriyor olabilir
+tui-changes-unread = okunmadı: tek seferde okunamayacak kadar çok değişiklik
 tui-changes-whole = Ajan listesinde r, değişikliklerin tamamını gösterir.
 # M8.9: a shared board's owner settings in the terminal client (ADR-0130, ADR-0131).
 tui-settings-title = Pano ayarları: { $project }

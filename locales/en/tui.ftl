@@ -297,6 +297,14 @@ tui-review-files = { $count ->
     }
 tui-review-none = Nothing changed yet.
 tui-review-hidden = Changed, content hidden (+{ $added } -{ $removed }). Kept private: it may hold a secret
+tui-review-unread = { $count ->
+        [one] One of the { $total } changed files has
+       *[other] { $count } of the { $total } changed files have
+    } no lines here: there were too many changes to read at once.
+tui-review-status-added = added
+tui-review-status-modified = changed
+tui-review-status-deleted = deleted
+tui-review-status-renamed = renamed
 tui-review-keys = ↑↓ scroll · Space / b a page · g / G top / end · q or Esc back
 tui-review-nowhere = This agent has no folder or worktree to show changes for.
 tui-review-failed = Could not read its changes ({ $code }).
@@ -830,6 +838,7 @@ tui-notice-unseen = A task this window has not seen yet
 # M8.9: the Changes panel in the terminal client.
 tui-changes-asking = Asking its machine what changed…
 tui-changes-hidden = content hidden: it may hold a secret
+tui-changes-unread = not read: too many changes to read at once
 tui-changes-whole = r in the agent list shows the whole diff.
 # M8.9: a shared board's owner settings in the terminal client (ADR-0130, ADR-0131).
 tui-settings-title = Board settings: { $project }

@@ -1066,8 +1066,14 @@ fn changes(
         st.strong,
     )];
     for f in files {
-        let counts = format!("+{} -{}", f.added, f.removed);
-        let note = if f.hidden {
+        let counts = if f.unread {
+            String::new()
+        } else {
+            format!("+{} -{}", f.added, f.removed)
+        };
+        let note = if f.unread {
+            t(key!("tui-changes-unread"), &[])
+        } else if f.hidden {
             format!("  {}", t(key!("tui-changes-hidden"), &[]))
         } else {
             String::new()
@@ -1736,23 +1742,31 @@ mod tests {
                 path: "src/a.rs".into(),
                 added: 2,
                 removed: 1,
-                hidden: false,
+                ..Default::default()
             },
             crate::review::FileChange {
                 path: ".env".into(),
                 added: 4,
                 removed: 1,
                 hidden: true,
+                ..Default::default()
+            },
+            crate::review::FileChange {
+                path: "big.bin".into(),
+                unread: true,
+                ..Default::default()
             },
         ];
         let lines: Vec<String> = changes(&files, 80, &text, &st)
             .iter()
             .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
             .collect();
-        assert_eq!(lines[0], "tui-review-files(count=2)");
+        assert_eq!(lines[0], "tui-review-files(count=3)");
         assert_eq!(lines[1], "  src/a.rs  +2 -1");
         assert_eq!(lines[2], "  .env  +4 -1  tui-changes-hidden()");
-        assert_eq!(lines[3], "tui-changes-whole()");
+        // ADR-0071: a file the diff text does not reach says so in place of counts.
+        assert_eq!(lines[3], "  big.bin  tui-changes-unread()");
+        assert_eq!(lines[4], "tui-changes-whole()");
     }
 
     #[test]

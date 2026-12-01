@@ -152,9 +152,9 @@ signed manifest from 0.3.50 on; `agora hub ssh install`'s remote step does not y
   - a release note that says plainly the agents end: at a quiet moment before updating, `agora down --agents` stops them and the old
     holder. After `agora` starts the new holder, they resume from their sessions where the kind can resume. It is not lossless;
   - a `doctor` check that names a running holder older than v3.
-- **The terminal client's diff view still reads only the text** (ADR-0071, t-625). The node now names every changed file
-  (`GitDiffResult.paths`, `diff_truncated`), and the web review screen lists those the cut text leaves out. `agora tui`'s diff view
-  (crates/agora-tui, `client.rs` `git_diff`) should do the same: list the unread names with their status and read one on its own.
+- **The terminal client cannot read one unread file on its own** (ADR-0071). `agora tui` now lists the files the cut diff text does not
+  reach (the Changes panel says "not read", the review lists them with how they changed), but its review is one scrolled diff with
+  no file picked, so it cannot ask `git.diff` for one of them as the web's "Read only this file" does. Needs a file choice in `r`.
 
 ## Windows (**win**)
 
