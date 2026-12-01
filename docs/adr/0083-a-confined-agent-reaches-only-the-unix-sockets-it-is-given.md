@@ -94,3 +94,35 @@ where one entry that is not a plain name empties the list; `sandbox.sockets` as 
 an adapter agent's environment is an allow-list that never held these names, and `pass_env` does not change that (a choice this PR made). Step 2 in `agora-platform` (`Sandbox::confine_sockets`, `socket_confinement()`): Linux Landlock scoping of abstract sockets from ABI 6 (tested here, ABI 8). The kernel headers and the `landlock` ABIs available when this was built have no right for pathname sockets, so on Linux those are not restricted and `agora doctor` says so (`sockets-abstract`); nothing pretends otherwise. Open question 3 as proposed: `worktree` still starts on such a kernel. The allow-list is the agent's mesh socket,
 its worktree, its private temp folder (macOS), the name resolver and the owner's `sandbox.sockets` (entries under the node's own folders, also through a link, are
 ignored). **macOS step 2 is on.** Its first version nested a second `subpath` inside `remote unix-socket`, so `sandbox-exec` refused the whole profile (exit 65, `unexpected sbpl-filter argument`) and the agent never started; CI showed that as a confined `git commit` with no output within 15 s, and it was first taken for a stalled rule. Fixed in step 2's follow-up (one filter form per `remote unix-socket`), the `UNIX_SOCKET_DENY_VERIFIED` switch is gone, and a macOS-only test runs every profile shape through `sandbox-exec`. Measured on a real Mac (macOS 27.2.1) by the macOS developer on 2026-11-17: the agent's own socket connects, another one is refused (negative control: it connects without the rule), the name resolver works, a confined `git commit` with the copied identity works, and `agora-node`'s suite passes. **Still unmeasured with real agents:** the other system sockets (DNS in every tool, git over https, cargo, npm, Claude Code, Codex under `worktree`, the agent's mesh bridge reconnect, the ADR-0082 control socket); the allow-list holds only `/private/var/run/mDNSResponder` and the owner adds more with `sandbox.sockets`. `agora doctor` reports the rule as in place and says what is unmeasured.
+
+## Amendment A: the Windows rule (Proposed, 2026-12-01)
+
+Status: **Proposed** (white/agent-73, M2.3). It answers the item "Windows named pipes and AF_UNIX under ADR-0050" in "Not decided here".
+
+**What was measured** ([review of 2026-12-01](../reviews/2026-12-01-windows-socket-rule.md), WHITE, Windows 11):
+- A confined agent (ADR-0050: restricted token, Low integrity) is refused these, while the same probes connect when not confined:
+  - the user's own named pipe;
+  - Docker Desktop's `\\.\pipe\docker_engine`;
+  - an AF_UNIX socket outside its folders.
+- It reaches an AF_UNIX socket in its own worktree.
+
+The reason is the token itself. A connection asks for write access. A restricted token gets it only where:
+- the object's ACL names one of its restricting SIDs for writing (the agent's own SID, Everyone, Users, the logon SID);
+- and the object is labelled Low.
+
+Only the folders the node grants the agent are labelled Low.
+
+**Proposed decision:**
+1. **Windows reports the rule as in place.** `socket_confinement()` answers `Full` on Windows while the Windows confinement is on, and
+   `None` while it is off (ADR-0050, off by default). No new mechanism: the token already enforces it. `agora doctor` says it in
+   Windows words (a new message: the confinement refuses pipes and sockets the agent was not given; measured on 2026-12-01). The
+   remaining gaps it names are the ones the review lists: a Low-labelled endpoint that grants Everyone or Users, and TCP to localhost.
+2. **The owner's `sandbox.sockets` on Windows.** An AF_UNIX socket file the owner lists is granted to the agent like a write path:
+   the agent's entry and the Low label, recorded in the confinement ledger and taken back when the agent ends. A named pipe cannot be
+   listed: granting it would change another program's ACL. `agora doctor` names an entry it ignores for that reason.
+3. **A Windows test** (`agora-node`, the confinement switched on for its process, like `confined_account_folder.rs`). A confined agent:
+   - reaches its own mesh pipe and a socket in its worktree;
+   - is refused the test's own user pipe (the platform's `local_listen`) and an AF_UNIX socket outside its folders;
+   - each case has a negative control that connects without confinement.
+
+**Not proposed:** a rule for TCP to localhost (`worktree-offline` is the answer there, and it is not built on Windows).
