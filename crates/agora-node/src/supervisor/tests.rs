@@ -1904,6 +1904,29 @@ mod adapter_option_tests {
         }
     }
 
+    /// t-591 (ADR-0092 decision 4): an ACP agent nobody signed in is refused at its start as `agent.sign_in_required`, passed on with
+    /// only that code's parameters (methods, how, command), as text and bounded; anything else the adapter added is dropped.
+    #[test]
+    fn a_start_refused_for_sign_in_is_passed_on_with_its_methods() {
+        let e = adapter_error(HostError::Rpc {
+            code: -32000,
+            data: Some(serde_json::json!({"code": "agent.sign_in_required", "params": {
+                "methods": "Fake account, API key", "how": "terminal", "command": format!("fake --login{}", "x".repeat(900)), "extra": "no"}})),
+        })
+        .to_protocol();
+        assert_eq!(e.code, ErrorCode::AgentSignInRequired);
+        let s = |k: &str| match e.params.get(k) {
+            Some(agora_protocol::ParamValue::Str(s)) => s.clone(),
+            other => panic!("{k}: {other:?}"),
+        };
+        assert_eq!(
+            (s("methods").as_str(), s("how").as_str()),
+            ("Fake account, API key", "terminal")
+        );
+        assert!(s("command").starts_with("fake --login") && s("command").len() <= REASON_PARAM_MAX);
+        assert_eq!(e.params.len(), 3);
+    }
+
     /// #1150: a cancel or a switch that fails without a stable reason is a failed call of that name, never a failed start (whose
     /// label the start steps keep); the caller's answer is unchanged. A known reason is passed on as for a start.
     #[test]

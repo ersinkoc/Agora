@@ -135,6 +135,32 @@ fn acp_child_refuses_session() {
     let _ = agora_fake_agent::acp::run(std::io::stdin().lock(), &mut std::io::stdout().lock());
 }
 
+/// The fake agent nobody signed in: it lists sign-in methods and answers `session/new` with `auth_required` (ADR-0092 decision 4).
+#[test]
+fn acp_child_needs_sign_in() {
+    if std::env::var_os("AGORA_TEST_ACP").is_none()
+        || !std::env::args().any(|a| a == "acp_child_needs_sign_in")
+    {
+        return;
+    }
+    println!();
+    std::env::set_var("AGORA_FAKE_ACP_SIGN_IN", "agent");
+    let _ = agora_fake_agent::acp::run(std::io::stdin().lock(), &mut std::io::stdout().lock());
+}
+
+/// The same, with a terminal sign-in method among them.
+#[test]
+fn acp_child_needs_terminal_sign_in() {
+    if std::env::var_os("AGORA_TEST_ACP").is_none()
+        || !std::env::args().any(|a| a == "acp_child_needs_terminal_sign_in")
+    {
+        return;
+    }
+    println!();
+    std::env::set_var("AGORA_FAKE_ACP_SIGN_IN", "terminal");
+    let _ = agora_fake_agent::acp::run(std::io::stdin().lock(), &mut std::io::stdout().lock());
+}
+
 /// The fake agent that says it takes no stdio MCP servers (`mcpCapabilities.stdio: false`).
 #[test]
 fn acp_child_no_stdio_mcp() {
@@ -856,6 +882,42 @@ fn an_agent_that_refuses_the_session_says_so_with_a_code() {
     assert!(
         detail.contains("ServiceUnavailableError") && !detail.contains("someone"),
         "{detail}"
+    );
+}
+
+/// t-591 (ADR-0092 decision 4, the slice that needs no new message): an agent nobody signed in answers `session/new` with
+/// `auth_required` (`-32000`); the start is refused as `agent.sign_in_required` with the methods it offers, not as a failed start.
+#[test]
+fn an_agent_that_needs_signing_in_says_so_with_its_methods() {
+    let mut n = Node::start_with("acp_child_needs_sign_in");
+    n.call("initialize", json!({}));
+    let r = n.call(
+        "session/start",
+        json!({"projectRoot": ".", "worktree": "."}),
+    );
+    assert_eq!(
+        r["error"]["data"],
+        json!({"code": "agent.sign_in_required", "params": {"methods": "Fake account, API key", "how": "agent", "command": ""}}),
+        "{r:#}"
+    );
+    // A terminal method says what to run: the agent's own command with the method's arguments.
+    let mut n = Node::start_with("acp_child_needs_terminal_sign_in");
+    n.call("initialize", json!({}));
+    let r = n.call(
+        "session/start",
+        json!({"projectRoot": ".", "worktree": "."}),
+    );
+    let params = &r["error"]["data"]["params"];
+    assert_eq!(
+        r["error"]["data"]["code"], "agent.sign_in_required",
+        "{r:#}"
+    );
+    assert_eq!(params["methods"], "Fake account, API key, Terminal login");
+    assert_eq!(params["how"], "terminal");
+    let command = params["command"].as_str().unwrap();
+    assert!(
+        command.contains("acp_child_needs_terminal_sign_in") && command.ends_with(" --login"),
+        "{command}"
     );
 }
 

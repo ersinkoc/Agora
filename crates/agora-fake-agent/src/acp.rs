@@ -42,7 +42,9 @@
 //! with `--start-bypass` it has it and it is the mode in use from the start (P2-16). `session/set_mode` and `session/set_model` take an id from
 //! those lists and refuse anything else (and `fake/model-2` with `AGORA_FAKE_ACP_REFUSE_MODEL=1`); with
 //! `AGORA_FAKE_ACP_REFUSE_SESSION=1` `session/new` itself is refused; with `AGORA_FAKE_ACP_NO_STDIO_MCP=1` `initialize` says
-//! `mcpCapabilities.stdio: false`; with `AGORA_FAKE_ACP_NO_CURRENT=1` the agent does not say which mode and model it runs with. [`fail_at_start`] is an agent
+//! `mcpCapabilities.stdio: false`; with `AGORA_FAKE_ACP_NO_CURRENT=1` the agent does not say which mode and model it runs with; with
+//! `AGORA_FAKE_ACP_SIGN_IN=agent` (or `terminal`) `initialize` lists sign-in methods (`authMethods`, a terminal one too with `terminal`)
+//! and `session/new` answers `auth_required` (`-32000`), as an agent nobody signed in on this machine does (ADR-0092 decision 4). [`fail_at_start`] is an agent
 //! that dies before `initialize` (`agora-fake-agent --acp --fail-at-start`).
 
 /// What an agent killed by a broken plugin writes before it exits: an error, a path in the home folder and a token that must not
@@ -268,10 +270,26 @@ pub fn run<R: BufRead, W: Write>(input: R, out: &mut W) -> io::Result<()> {
                 if std::env::var_os("AGORA_FAKE_ACP_NO_STDIO_MCP").is_some() {
                     caps["mcpCapabilities"] = json!({"stdio": false});
                 }
+                let mut methods = Vec::new();
+                if let Some(how) = std::env::var_os("AGORA_FAKE_ACP_SIGN_IN") {
+                    methods.push(json!({"id": "fake-account", "name": "Fake account", "description": "Opens a browser"}));
+                    methods.push(json!({"id": "api-key", "name": "API key"}));
+                    if how == "terminal" {
+                        methods.push(json!({"id": "login", "name": "Terminal login", "type": "terminal", "args": ["--login"], "env": {"FAKE_LOGIN": "1"}}));
+                    }
+                }
                 reply(
                     out,
-                    json!({"protocolVersion": 1, "agentCapabilities": caps}),
+                    json!({"protocolVersion": 1, "agentCapabilities": caps, "authMethods": methods}),
                 )?;
+            }
+            "session/new" if std::env::var_os("AGORA_FAKE_ACP_SIGN_IN").is_some() => {
+                if let Some(id) = &id {
+                    send(
+                        out,
+                        &json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": "Authentication required"}}),
+                    )?;
+                }
             }
             "session/new" if std::env::var_os("AGORA_FAKE_ACP_REFUSE_SESSION").is_some() => {
                 if let Some(id) = &id {

@@ -54,11 +54,13 @@ cannot swap it), but: several cards for one choice, approvals expire and are cou
 agent is not asking to do something, it cannot start), the terminal method's process is started from an approval path that was made for
 tool calls, and the window cannot word it as sign-in without guessing from `action`.
 
-## A slice that needs no decision
-Map `auth_required` at `session/new` to its own refusal code, `agent.sign_in_required`, with the method names in its parameters (and the
-terminal methods' arguments), so the window says "This agent needs signing in on <machine>: run `<program> <args>` there" instead of a
-failed start. That is an error code and its words (`docs/specs/error-codes.md`, `locales/`), not a message shape. It can be built now,
-with the fake agent answering `-32000` until a marker file exists.
+## A slice that needs no decision (built, t-591)
+`auth_required` at `session/new`, from an agent that listed sign-in methods, is its own refusal code, `agent.sign_in_required` (`methods`,
+`how`, `command`), so the window says the agent needs signing in on that machine and, for a terminal method, which command signs it in,
+instead of a failed start. It is an error code and its words (`docs/specs/error-codes.md`, `locales/`), not a message shape. The bridge does
+not advertise `clientCapabilities.auth.terminal`, so an agent that follows the spec lists only agent methods and the words then point to
+the agent's own sign-in; one that lists a terminal method anyway gets its command named. Tested with the fake ACP agent
+(`AGORA_FAKE_ACP_SIGN_IN=agent|terminal`).
 
 ## Questions for the maintainer
 1. Option A (new messages, recommended) or B (approvals)?

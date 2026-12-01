@@ -39,6 +39,10 @@ agent-sandbox_unavailable = Bu makine ajanları kısıtlayacak şekilde ayarlı 
        *[other] {""}
     }
 agent-not_authenticated = { $kind }, { $node_id } makinesinde giriş yapmamış.
+agent-sign_in_required = Bu ajanın başlayabilmesi için bu makinede oturum açılması gerekiyor ({ $methods }). { $how ->
+        [terminal] Oturum açmak için bu makinede bir terminalde { $command } komutunu çalıştırın, sonra ajanı yeniden başlatın.
+       *[other] Bu makinede ajanın kendi girişiyle, belgelerinin söylediği gibi oturum açın, sonra ajanı yeniden başlatın.
+    }
 agent-account_unavailable = { $kind }, bu makinede onun için seçilen hesapla başlatılmadı{ $reason ->
         [no_isolation] : bu tür bir hesabın ayarlarını ayrı tutamıyor, bu yüzden onun için hesap seçilemez.
         [missing] : o hesabın klasörü yok. agora node account use ile başka bir hesap seçin ya da hiçbirini.

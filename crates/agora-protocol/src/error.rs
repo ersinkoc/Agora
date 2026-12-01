@@ -33,6 +33,8 @@ pub enum ErrorCode {
     AgentNotAuthenticated,
     /// ADR-0134: the account the owner chose on the node for this kind cannot be used for this launch.
     AgentAccountUnavailable,
+    /// ADR-0092 decision 4 (t-591): the agent answered its new session with ACP `auth_required`: nobody signed it in on this machine.
+    AgentSignInRequired,
     AgentBlocked,
     AgentModeUnsupported,
     /// ADR-0059: a launch option the node's policy does not allow, or that cannot be used this way.
@@ -193,6 +195,7 @@ impl ErrorCode {
         ErrorCode::AgentSandboxUnavailable,
         ErrorCode::AgentNotAuthenticated,
         ErrorCode::AgentAccountUnavailable,
+        ErrorCode::AgentSignInRequired,
         ErrorCode::AgentBlocked,
         ErrorCode::AgentModeUnsupported,
         ErrorCode::AgentOptionForbidden,
@@ -318,6 +321,7 @@ impl ErrorCode {
             ErrorCode::AgentPublisherRevoked => "agent.publisher_revoked",
             ErrorCode::AgentSandboxUnavailable => "agent.sandbox_unavailable",
             ErrorCode::AgentAccountUnavailable => "agent.account_unavailable",
+            ErrorCode::AgentSignInRequired => "agent.sign_in_required",
             ErrorCode::AgentNotAuthenticated => "agent.not_authenticated",
             ErrorCode::AgentBlocked => "agent.blocked",
             ErrorCode::AgentModeUnsupported => "agent.mode_unsupported",
@@ -458,6 +462,7 @@ impl ErrorCode {
             ErrorCode::AgentSandboxUnavailable => &["kind", "level", "reason"],
             ErrorCode::AgentNotAuthenticated => &["kind", "node_id"],
             ErrorCode::AgentAccountUnavailable => &["kind", "reason"],
+            ErrorCode::AgentSignInRequired => &["methods", "how", "command"],
             ErrorCode::AgentBlocked => &["agent_id"],
             ErrorCode::AgentModeUnsupported => &["kind", "mode"],
             ErrorCode::AgentOptionForbidden => &["kind", "option", "policy"],

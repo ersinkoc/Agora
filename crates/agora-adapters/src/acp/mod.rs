@@ -364,6 +364,56 @@ fn short(v: &Value) -> String {
 /// The longest model id kept from the agent.
 const MODEL_MAX: usize = 200;
 
+/// ACP's `auth_required`: the agent cannot start a session until someone signs it in (ADR-0092 decision 4).
+const AUTH_REQUIRED: i64 = -32000;
+/// At most this many of the agent's sign-in methods are kept, each name at most [`SIGN_IN_NAME_MAX`] bytes.
+const SIGN_IN_MAX: usize = 8;
+const SIGN_IN_NAME_MAX: usize = 60;
+/// A terminal method's arguments: at most this many, each at most [`SIGN_IN_ARG_MAX`] bytes; the command said at most
+/// [`SIGN_IN_COMMAND_MAX`].
+const SIGN_IN_ARGS_MAX: usize = 8;
+const SIGN_IN_ARG_MAX: usize = 100;
+const SIGN_IN_COMMAND_MAX: usize = 300;
+
+/// One sign-in method an agent offers (ACP `authMethods`): its name, and a terminal method's arguments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SignIn {
+    name: String,
+    terminal: Option<Vec<String>>,
+}
+
+/// One line of text from the agent: control characters become spaces, and it is cut at `max` bytes.
+fn plain_line(s: &str, max: usize) -> String {
+    let s: String = s
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    clip(s.trim(), max)
+}
+
+/// The sign-in methods of an `initialize` answer's `authMethods` (ADR-0092 decision 4): each with a name, at most [`SIGN_IN_MAX`].
+fn sign_in_methods(list: Option<&Value>) -> Vec<SignIn> {
+    list.and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|m| {
+            let name = plain_line(m.get("name").and_then(Value::as_str)?, SIGN_IN_NAME_MAX);
+            let terminal = (m.get("type").and_then(Value::as_str) == Some("terminal")).then(|| {
+                m.get("args")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .take(SIGN_IN_ARGS_MAX)
+                    .map(|a| plain_line(a, SIGN_IN_ARG_MAX))
+                    .collect()
+            });
+            (!name.is_empty()).then_some(SignIn { name, terminal })
+        })
+        .take(SIGN_IN_MAX)
+        .collect()
+}
+
 fn clip(s: &str, max: usize) -> String {
     let mut end = s.len().min(max);
     while !s.is_char_boundary(end) {
@@ -537,6 +587,11 @@ struct Bridge<W: Write> {
     /// The agent takes stdio MCP servers in `session/new` and `session/load`. ACP requires every agent to, so this is true unless
     /// the agent's `initialize` says `mcpCapabilities.stdio: false`.
     mcp_stdio: bool,
+    /// ADR-0092 decision 4 (t-591): the sign-in methods the agent's `initialize` listed (`authMethods`), said to the node when the agent
+    /// answers its new session with `auth_required` ([`Self::sign_in_required`]).
+    sign_in: Vec<SignIn>,
+    /// The agent's command line as the bridge started it: with a terminal sign-in method's arguments, the command that signs it in.
+    command_line: String,
     /// Something reached the node during the current turn (text, a tool call, a plan, a diff, an approval).
     said: bool,
     session_state: HashMap<String, SessionState>,
@@ -921,6 +976,35 @@ impl<W: Write> Bridge<W> {
         self.refused_because(node_id, stage, rpc_code, (&detail, &places))
     }
 
+    /// ADR-0092 decision 4 (t-591): the agent answered its new session with `auth_required`. The node is told
+    /// `agent.sign_in_required`: the methods the agent offers (`methods`), `how` (`terminal` when one of them is a terminal method,
+    /// else `agent`) and, for a terminal method, the `command` that signs it in on this machine (the agent's own command line with that
+    /// method's arguments). A notice says the same. Nothing is signed in from here: that is the person's, on the machine.
+    fn sign_in_required(&mut self, node_id: &Value) -> io::Result<()> {
+        let methods = self
+            .sign_in
+            .iter()
+            .map(|m| m.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let terminal = self.sign_in.iter().find_map(|m| m.terminal.as_ref());
+        let command = terminal.map_or_else(String::new, |args| {
+            let line = std::iter::once(self.command_line.as_str())
+                .chain(args.iter().map(String::as_str))
+                .collect::<Vec<_>>()
+                .join(" ");
+            clip(&line, SIGN_IN_COMMAND_MAX)
+        });
+        let params = json!({"methods": methods, "how": if terminal.is_some() { "terminal" } else { "agent" }, "command": command});
+        self.notice("agent.sign_in_required", &params)?;
+        if node_id.is_null() {
+            return Ok(());
+        }
+        let data = json!({"code": "agent.sign_in_required", "params": params});
+        self.send_node(&json!({"jsonrpc": "2.0", "id": node_id,
+            "error": {"code": -32000, "message": "the agent needs signing in on this machine", "data": data}}))
+    }
+
     /// [`Self::refused`] with the notice's `rpc_code` and `detail` (and where the detail was cut) given: `0` and a stable reason when
     /// the agent's answer was not an error but cannot be used (a session id longer than `SESSION_ID_MAX`, `session_id_too_long`).
     fn refused_because(
@@ -1242,6 +1326,8 @@ where
         initialized: false,
         can_load: false,
         mcp_stdio: true,
+        sign_in: Vec::new(),
+        command_line: agent.join(" "),
         said: false,
         session_state: HashMap::new(),
         modes: Vec::new(),

@@ -40,6 +40,10 @@ agent-sandbox_unavailable = This machine is set to confine agents ({ $level }), 
        *[other] {""}
     }
 agent-not_authenticated = { $kind } is not signed in on machine { $node_id }.
+agent-sign_in_required = This agent needs signing in on this machine before it can start ({ $methods }). { $how ->
+        [terminal] Run { $command } in a terminal on this machine to sign it in, then start it again.
+       *[other] Sign in with the agent's own login on this machine, as its documentation says, then start it again.
+    }
 agent-account_unavailable = { $kind } was not started with the account chosen for it on this machine{ $reason ->
         [no_isolation] : this kind cannot keep an account's settings apart, so accounts cannot be chosen for it.
         [missing] : that account's folder is gone. Choose another account or none with agora node account use.

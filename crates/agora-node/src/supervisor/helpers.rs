@@ -524,6 +524,8 @@ pub(super) fn adapter_reason(e: HostError) -> Result<SupervisorError, HostError>
             agora_protocol::ErrorCode::AdapterAgentExited,
             agora_protocol::ErrorCode::AdapterAgentRefused,
             agora_protocol::ErrorCode::AdapterOptionRefused,
+            // ADR-0092 decision 4 (t-591): an ACP agent nobody signed in on this machine; the bridge says how it signs in.
+            agora_protocol::ErrorCode::AgentSignInRequired,
         ],
     )
 }
@@ -539,6 +541,7 @@ pub(super) fn reason_among(
             let code = match c {
                 agora_protocol::ErrorCode::AdapterAgentExited => "adapter.agent_exited",
                 agora_protocol::ErrorCode::AdapterAgentRefused => "adapter.agent_refused",
+                agora_protocol::ErrorCode::AgentSignInRequired => "agent.sign_in_required",
                 _ => "adapter.option_refused",
             };
             let params = c

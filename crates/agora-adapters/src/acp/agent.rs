@@ -473,6 +473,7 @@ impl<W: Write> Bridge<W> {
                                 .pointer("/result/agentCapabilities/mcpCapabilities/stdio")
                                 .and_then(Value::as_bool)
                                 .unwrap_or(true);
+                            self.sign_in = sign_in_methods(msg.pointer("/result/authMethods"));
                             if !node_id.is_null() {
                                 self.reply(
                                     &node_id,
@@ -555,6 +556,13 @@ impl<W: Write> Bridge<W> {
                                 }
                                 self.options()?;
                                 self.state("IDLE")?;
+                            }
+                            // ADR-0092 decision 4 (t-591): nobody signed the agent in on this machine; say how it signs in.
+                            _ if msg.pointer("/error/code").and_then(Value::as_i64)
+                                == Some(AUTH_REQUIRED)
+                                && !self.sign_in.is_empty() =>
+                            {
+                                self.sign_in_required(&node_id)?;
                             }
                             _ => {
                                 self.refused(&node_id, "session", msg)?;
