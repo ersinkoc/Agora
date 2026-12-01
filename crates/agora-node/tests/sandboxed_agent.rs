@@ -419,3 +419,116 @@ fn a_node_folder_outside_every_grant_still_starts_a_confined_agent_that_cannot_r
     let _ = std::fs::remove_dir_all(dir);
     let _ = std::fs::remove_dir_all(home);
 }
+
+/// Waits up to `secs` for `path`, ticking the supervisor.
+fn wait_for(sup: &mut Supervisor, path: &Path, secs: u64) -> bool {
+    let end = Instant::now() + Duration::from_secs(secs);
+    while !path.exists() && Instant::now() < end {
+        sup.tick(Instant::now());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    path.exists()
+}
+
+/// T8 (macOS and Windows): the shared Git folder is read-only to a confined agent apart from what a commit needs (`objects/`, `refs/`,
+/// `logs/refs/`, `packed-refs`), so it commits in its worktree but cannot plant a hook or a config line that the person's own git in the
+/// main checkout would run. Re-verified on a real Mac in t-598 (docs/reviews/2026-12-01-macos-confinement-reverified.md).
+#[test]
+fn a_confined_agent_commits_but_cannot_plant_a_hook_or_config_in_the_shared_git_folder() {
+    if !agora_platform::sandbox_supported()
+        || !agora_platform::GIT_CONFIG_READ_ONLY
+        || !agora_platform::SHELL_SCRIPTS_RUN
+    {
+        eprintln!(
+            "skipped: the shared Git folder is writable to confined agents here, or no confinement"
+        );
+        return;
+    }
+    let policy = SandboxPolicy {
+        level: Level::Worktree,
+        ..Default::default()
+    };
+    // The worktree's `.git` file names its admin folder; `commondir` there leads to the shared folder.
+    let script = r#"admin=$(sed -n 's/^gitdir: //p' .git); common="$admin/$(cat "$admin/commondir")";
+        echo agent > b.txt; git add b.txt && git -c user.name=a -c user.email=a@example.com commit -qm from-agent && echo ok > committed;
+        echo planted > "$common/hooks/post-commit" 2>/dev/null && echo yes > hook-written;
+        echo '[core]' >> "$common/config" 2>/dev/null && echo yes > config-written;
+        echo done > finished; sleep 30"#;
+    let (mut sup, req, dir) = setup_with("shared-git", script, policy);
+    sup.start(&req, Instant::now()).unwrap();
+    let wt = dir.join("worktrees/a");
+    assert!(
+        wait_for(&mut sup, &wt.join("finished"), 20),
+        "the agent did not finish"
+    );
+    assert!(
+        wt.join("committed").exists(),
+        "the confined agent could not commit"
+    );
+    assert!(
+        !wt.join("hook-written").exists(),
+        "the agent planted a hook in the shared Git folder"
+    );
+    assert!(
+        !wt.join("config-written").exists(),
+        "the agent wrote the shared Git config"
+    );
+    let repo = dir.join("repo/.git");
+    assert!(!repo.join("hooks/post-commit").exists());
+    assert!(!std::fs::read_to_string(repo.join("config"))
+        .unwrap()
+        .contains("[core]\n[core]"));
+    drop(sup);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A confined agent's private temp folder (macOS, Windows) is its own: another confined agent of the same node can neither list nor
+/// write it. Re-verified on a real Mac in t-598.
+#[test]
+fn a_confined_agent_cannot_reach_another_agents_temp_folder() {
+    if !agora_platform::sandbox_supported()
+        || !agora_platform::PRIVATE_TEMP
+        || !agora_platform::SHELL_SCRIPTS_RUN
+    {
+        eprintln!("skipped: no confinement, or no private temp folders");
+        return;
+    }
+    let policy = SandboxPolicy {
+        level: Level::Worktree,
+        ..Default::default()
+    };
+    // Each agent says its temp folder, then waits for the path the test hands it in its own worktree and tries that folder.
+    let script = r#"echo "$TMPDIR" > tmpdir; while [ ! -f target ]; do sleep 0.1; done; t=$(cat target);
+        ls "$t" > /dev/null 2>&1 && echo yes > listed; echo x > "$t/from-other" 2>/dev/null && echo yes > wrote;
+        echo done > finished; sleep 30"#;
+    let (mut sup, req, dir) = setup_with("other-temp", script, policy);
+    sup.start(&req, Instant::now()).unwrap();
+    let mut b = req.clone();
+    b.name = "b".into();
+    sup.start(&b, Instant::now()).unwrap();
+    let (a_wt, b_wt) = (dir.join("worktrees/a"), dir.join("worktrees/b"));
+    assert!(
+        wait_for(&mut sup, &b_wt.join("tmpdir"), 10),
+        "agent b did not say its temp folder"
+    );
+    let b_temp = std::fs::read_to_string(b_wt.join("tmpdir")).unwrap();
+    let b_temp = b_temp.trim();
+    assert!(b_temp.contains("agora-agent-"), "{b_temp}");
+    std::fs::write(Path::new(b_temp).join("b-file"), "b").unwrap();
+    std::fs::write(a_wt.join("target"), b_temp).unwrap();
+    assert!(
+        wait_for(&mut sup, &a_wt.join("finished"), 10),
+        "agent a did not finish"
+    );
+    assert!(
+        !a_wt.join("listed").exists(),
+        "agent a listed agent b's temp folder"
+    );
+    assert!(
+        !a_wt.join("wrote").exists(),
+        "agent a wrote in agent b's temp folder"
+    );
+    assert!(!Path::new(b_temp).join("from-other").exists());
+    drop(sup);
+    let _ = std::fs::remove_dir_all(dir);
+}

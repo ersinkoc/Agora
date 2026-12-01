@@ -1480,6 +1480,7 @@ mod sandbox_tests {
              nc -U -w 1 {d}/m/own </dev/null 2>/dev/null && echo own-open || echo own-closed; \
              nc -U -w 1 {d}/m/other </dev/null 2>/dev/null && echo other-open || echo other-closed; \
              nc -U -w 1 {d}/w/tmux </dev/null 2>/dev/null && echo tmux-open || echo tmux-closed; \
+             nc -U -w 1 /private/var/run/mDNSResponder </dev/null 2>/dev/null && echo resolver-open || echo resolver-closed; \
              nc -l 127.0.0.1 {free} 2>/dev/null & l=$!; sleep 1; \
              kill -0 $l 2>/dev/null && {{ kill $l; echo listen-open; }} || echo listen-refused;"
         );
@@ -1499,6 +1500,9 @@ mod sandbox_tests {
             "own-open",
             "other-closed",
             "tmux-closed",
+            // The system's name resolver is not on an offline agent's list either: a lookup it sent would leave the machine (a name
+            // can carry data), so offline means no names but `localhost` and `/etc/hosts` (t-598, measured on a real Mac).
+            "resolver-closed",
             "listen-refused",
         ] {
             assert!(text.contains(want), "{want}: {text}");

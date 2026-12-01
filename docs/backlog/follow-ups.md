@@ -102,6 +102,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Fleet answer** (F182x, suspected, narrowed): two clones differing only in case on one older node get commands in the latest
   clone's spelling. (An offline machine's last `agents_running` beside no listed agents is the spec, now said in mesh-tools.md; a
   `Repo.GIT` remote folds on the case-insensitive hosts, ADR-0115, and stays exact elsewhere by design.)
+- **A confined agent's private temp folder outlives it** (macOS and Windows, t-598, 2026-12-01): `agent_temp` (`TMPDIR`,
+  `agora-agent-<worktree>-<hash>` in the user's temp folder) is left after the agent ends and after its worktree is removed. Only the
+  user can read it and the system clears old files there, but removing it with the worktree would keep the temp folder tidy.
 - **Title rules** (#1204): the stale title after a denied or escaped approval and after Esc mid-turn is not captured (**human**: real
   captures).
 - **WrongStack agents have no mesh** (external, WrongStack 1.7.22, 2026-11-27): `wstack --mcp-config <file>` starts Agora's
