@@ -37,9 +37,7 @@ pub struct LeaseTable {
 }
 
 fn normalize(path: &str) -> Result<String, LeaseError> {
-    // G007 (t-575): a lease names paths (a folder covers what is below it); a glob would be taken literally and block nothing, so it is
-    // refused. `[` is not: real file names hold it (`pages/[id].tsx`).
-    if path.contains(['\0', '*', '?']) {
+    if path.contains('\0') {
         return Err(LeaseError::InvalidPath);
     }
     let unified = path.replace('\\', "/");
@@ -92,6 +90,12 @@ impl LeaseTable {
     ) -> Result<Lease, LeaseError> {
         if ttl_ms == 0 {
             return Err(LeaseError::ZeroTtl);
+        }
+        // G007 (t-575): a lease names paths (a folder covers what is below it); a glob would be taken literally and block nothing, so
+        // taking one is refused. `[` is not: real file names hold it (`pages/[id].tsx`). Only here: a path written or checked may hold
+        // `*` or `?` (file name characters on Unix), and a lease must still block it (G012, t-582).
+        if path.contains(['*', '?']) {
+            return Err(LeaseError::InvalidPath);
         }
         let path = normalize(path)?;
         self.expire(now_ms);
@@ -227,6 +231,24 @@ mod tests {
         assert!(t.acquire("src/a.rs", &ag("b"), 0, 1000).is_ok());
         assert!(t.acquire("pages/[id].tsx", &ag("a"), 0, 1000).is_ok());
         assert!(t.acquire("pages/[id].tsx", &ag("b"), 0, 1000).is_err());
+    }
+
+    /// G012 (t-582, a regression of G007): a lease is taken on paths without glob characters, but a path written or checked may hold
+    /// them (`*` and `?` are file name characters on Unix): a folder another agent holds still blocks `src/a?.rs` and `src/b*.rs`.
+    /// After G007 the check's normalisation refused them too, so such a write found no lease and went through.
+    #[test]
+    fn a_held_folder_blocks_a_file_whose_name_has_a_glob_character() {
+        let mut t = LeaseTable::new();
+        assert!(t.acquire("src", &ag("a"), 0, 1000).is_ok());
+        for p in ["src/a?.rs", "src/b*.rs", "src/[x].rs"] {
+            assert!(t.blocking_lease(p, &ag("b"), 0).is_some(), "{p}");
+            assert_eq!(t.blocked_for(p, &ag("b"), 0), Some(&ag("a")), "{p}");
+        }
+        // Taking such a path as a lease is still refused.
+        assert_eq!(
+            t.acquire("src/a?.rs", &ag("b"), 0, 1000),
+            Err(LeaseError::InvalidPath)
+        );
     }
 
     #[test]

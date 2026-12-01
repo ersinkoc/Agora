@@ -1099,6 +1099,17 @@ mod tests {
         );
         assert_eq!(e.to_protocol().code, ErrorCode::LeaseHeld);
         assert_eq!(f.read("src/a.rs").unwrap(), b"fn a2() {}");
+        // G012 (t-582): a name with a glob character (a file name character on Unix) is under the folder's lease too; the lease is
+        // checked before the disk is touched, so this holds where such a name cannot be written.
+        for name in ["src/a?.rs", "src/b*.rs"] {
+            assert!(
+                matches!(
+                    f.write(name, b"sneak", &b, &leases, 2_000),
+                    Err(FilesError::LeaseHeld { .. })
+                ),
+                "{name}"
+            );
+        }
         // After expiry the other agent may write.
         f.write("src/a.rs", b"b wins", &b, &leases, 61_000).unwrap();
         assert_eq!(f.read("src/a.rs").unwrap(), b"b wins");
