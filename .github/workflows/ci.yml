@@ -163,6 +163,9 @@ jobs:
       - name: Two browsers of the same person see the same themes and theme choice through the hub (ADR-0113 step 4)
         run: node scripts/e2e-theme-sync.mjs
         timeout-minutes: 5
+      - name: A chat agent the node stopped restarting says it ended with an error in its own header (RM-13, RM-65)
+        run: node scripts/e2e-failed-header.mjs
+        timeout-minutes: 6
 
   schema-breaking:
     # A published message never changes (ADR-0006): compare schema/ with the target branch.

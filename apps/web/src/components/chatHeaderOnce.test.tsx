@@ -34,6 +34,22 @@ describe('a chat agent in the full-size view', () => {
     expect(html.match(/215 tokens used/g)).toHaveLength(1);
   });
 
+  // RM-13 / RM-65: an agent whose program failed says so in its own header, as Home and its tab do, never "Finished".
+  it('says a failed agent ended with an error, with its exit code, and a clean end Finished', () => {
+    for (const terminal of [false, undefined]) {
+      const failed = header(view(agent({ terminal, closed: true, state: 'finished', exitCode: 3 })));
+      expect(failed).toContain('class="state state--failed"');
+      expect(failed).toContain('Ended with an error (exit code 3)');
+      expect(failed).not.toContain('Finished');
+      const crashed = header(view(agent({ terminal, closed: true, state: 'finished', exitCode: -11 })));
+      expect(crashed).toContain('class="state state--failed"');
+      expect(crashed).toContain('Ended with an error<');
+      const clean = header(view(agent({ terminal, closed: true, state: 'finished', exitCode: 0 })));
+      expect(clean).toContain('class="state state--finished"');
+      expect(clean).not.toContain('Ended with an error');
+    }
+  });
+
   it('makes full-size agent and location labels visible', () => {
     const html = header(view(agent({ name: 'clau\u3164de\u202e', machine: 'lap\u034ftop', project: 'lo\u2066gin', branch: 'fi\ue000x' })));
     expect(html).toContain('clau\\u{3164}de\\u{202e}');

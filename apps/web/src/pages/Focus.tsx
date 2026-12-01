@@ -21,7 +21,7 @@ import { demoSource, type TerminalSource } from '../terminal/source';
 import { Suspense, lazy, useMemo } from 'react';
 import { visible } from '../net/hidden';
 import { t } from '../i18n';
-import { type AgentTileModel } from '../model';
+import { endedWithError, shownExitCode, type AgentTileModel } from '../model';
 
 // The terminal emulator is the heaviest part of the client; load it only when a Focus view needs it.
 const TerminalView = lazy(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
@@ -59,6 +59,8 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
     );
   }
   const why = agent.reportedBy === 'agent' ? t('focus-why-agent') : t('focus-why-screen');
+  const failed = endedWithError(agent);
+  const code = shownExitCode(agent);
   // Full size: the terminal takes the whole window under one slim bar, like a maximized editor tab.
   return (
     <div className="ide" style={{ gridTemplateRows: 'auto minmax(0, 1fr)' }}>
@@ -66,7 +68,9 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
         <button type="button" className="ide-row w-auto flex-none text-[0.8125rem] text-muted hover:text-ink" onClick={onBack}><Icon name="chevron" className="size-3.5 rotate-180 rtl:rotate-0" />{t('focus-back')}</button>
         <h1 className="m-0 truncate text-[0.8125rem] font-semibold tracking-normal">{visible(agent.name)}</h1>
         {/* A live chat agent's state and tokens are said once, in its session bar (`PromptBox`); a terminal or a closed agent keeps them here. */}
-        {!(agent.terminal === false && !agent.closed) && <span title={`${t('focus-why')} ${why}`}><StateBadge state={agent.state} /></span>}
+        {/* An agent whose program failed says so here, with its exit code, as Home and its tab do (RM-13, RM-65): never "Finished". */}
+        {!(agent.terminal === false && !agent.closed) && <span title={`${t('focus-why')} ${why}`}><StateBadge state={agent.state} failed={failed}
+          word={failed && code !== undefined ? t('closed-failed', { code }) : undefined} /></span>}
         <RunsInsideChip agent={agent} />
         <NoAskBadge agent={agent} />
         <AsksLessChip agent={agent} />
