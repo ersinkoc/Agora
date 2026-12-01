@@ -1009,17 +1009,24 @@ fn render_chat_foot(
     let input = usize::from(foot == Foot::Input);
     let room = rows.saturating_sub(1 + input + hint.len()).max(1);
     let skip = lines.len().saturating_sub(room);
-    let mut out: Vec<String> = lines.into_iter().skip(skip).collect();
-    for h in hint {
-        out.push(format!("{dim}{h}{reset}"));
+    let mut conversation: Vec<String> = lines.into_iter().skip(skip).collect();
+    let mut hint: Vec<String> = hint
+        .into_iter()
+        .map(|h| format!("{dim}{h}{reset}"))
+        .collect();
+    let typed_line = (foot == Foot::Input)
+        .then(|| format!("{} {}", t(key!("tui-chat-input"), &[]), plain(typed)));
+    // t-584: never more lines than `rows` (a short, narrow pane): the hint's last lines go first, then the oldest of the conversation;
+    // the line being typed, where the cursor is, always stays.
+    let fixed = usize::from(typed_line.is_some());
+    while conversation.len() + hint.len() + fixed > rows && !hint.is_empty() {
+        hint.pop();
     }
-    if foot == Foot::Input {
-        out.push(format!(
-            "{} {}",
-            t(key!("tui-chat-input"), &[]),
-            plain(typed)
-        ));
-    }
+    let over = (conversation.len() + hint.len() + fixed).saturating_sub(rows);
+    conversation.drain(..over.min(conversation.len()));
+    let mut out = conversation;
+    out.extend(hint);
+    out.extend(typed_line);
     out
 }
 
@@ -1414,6 +1421,36 @@ mod tests {
             Some("tui-chat-watching[]")
         );
         assert!(viewer.iter().any(|l| l.contains("done")));
+    }
+
+    /// t-584 (C5): in a short, narrow pane the conversation is never more lines than `rows`: the hint goes first, then the oldest of
+    /// the conversation, and the line being typed (and so the cursor) always stays. Before, a hint that wrapped took room the
+    /// conversation's one guaranteed line did not give back, and the typed line fell off the bottom.
+    #[test]
+    fn a_short_pane_keeps_the_typed_line_and_drops_the_hint_first() {
+        let entries: Vec<ChatEntry> = (0..5)
+            .map(|i| ChatEntry {
+                role: ChatRole::Agent as i32,
+                kind: ChatKind::Text as i32,
+                text: format!("line {i}"),
+                ..Default::default()
+            })
+            .collect();
+        for rows in 1..=6 {
+            let out = render_chat(&entries, "a", "typed", (10, rows), false, &t, false);
+            assert!(out.len() <= rows, "{rows} rows: {out:#?}");
+            assert_eq!(
+                out.last().map(String::as_str),
+                Some("tui-chat-input[] typed"),
+                "{rows} rows: {out:#?}"
+            );
+        }
+        // With room, the hint is there as before.
+        let roomy = render_chat(&entries, "a", "typed", (10, 12), false, &t, false);
+        assert!(
+            roomy.iter().any(|l| l.contains("tui-chat")) && roomy.len() <= 12,
+            "{roomy:#?}"
+        );
     }
 
     #[test]
