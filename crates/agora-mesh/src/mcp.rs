@@ -993,6 +993,10 @@ impl McpConnection {
                     return bad();
                 };
                 let detail = detail.unwrap_or("");
+                // t-568: an agent's own creations are counted (a hub's restore of a joining node's tasks is not).
+                if let Err(e) = mesh.may_create_task(me, now) {
+                    return reply(id, error_result(&e, &limits));
+                }
                 let task = if name == SUBTASK_TOOL {
                     let Some(parent) = str_arg(&args, "parent_task_id") else {
                         return bad();
@@ -1001,6 +1005,9 @@ impl McpConnection {
                 } else {
                     mesh.task_create(me, title, detail, &deps)
                 };
+                if task.is_ok() {
+                    mesh.count_task_created(me, now);
+                }
                 done(task.map(|t| json!({"task_id": t.as_str()})))
             }
             "task_claim" => {
@@ -1915,6 +1922,155 @@ mod tests {
         assert_eq!(secs_ms(&json!({"ttl_s": -1}), "ttl_s"), Err(()));
         assert_eq!(secs_ms(&json!({"ttl_s": 1e300}), "ttl_s"), Err(()));
         println!("FIX VERIFIED");
+    }
+
+    /// t-568: one agent's leases are bounded: at most 64 paths in one call and 256 paths held at once (a path it holds already is
+    /// renewed, not counted again); past either the call is refused with nothing granted and no event, and other agents are not
+    /// affected. Each path granted is one `LeaseGranted` event to the hub, so one call can no longer make tens of thousands.
+    #[test]
+    fn an_agents_lease_paths_are_bounded_per_call_and_held() {
+        let (mut m, mut a, mut b) = setup();
+        let paths = |from: usize, n: usize| -> Vec<String> {
+            (from..from + n).map(|i| format!("src/f{i}.rs")).collect()
+        };
+        let lease = |c: &mut McpConnection, m: &mut Mesh, now: u64, p: Vec<String>| {
+            payload(call(
+                c,
+                m,
+                now,
+                "lease_acquire",
+                json!({"paths": p, "ttl_s": 600}),
+            ))
+        };
+        let (r, refused) = lease(&mut a, &mut m, 0, paths(0, 65));
+        assert!(refused);
+        assert_eq!(r["error"]["code"], "mesh.too_many_refs");
+        assert_eq!(r["error"]["params"]["limit"], 64);
+        assert!(m.take_events().is_empty());
+        assert!(m.live_leases("p", 0).is_empty());
+
+        for k in 0..4 {
+            assert!(!lease(&mut a, &mut m, 0, paths(k * 64, 64)).1);
+        }
+        assert_eq!(m.live_leases("p", 0).len(), 256);
+        let _ = m.take_events();
+        let (r, refused) = lease(&mut a, &mut m, 0, vec!["src/new.rs".into()]);
+        assert!(refused);
+        assert_eq!(r["error"]["code"], "mesh.too_many_refs");
+        assert_eq!(r["error"]["params"]["limit"], 256);
+        assert!(m.take_events().is_empty());
+        // Paths it holds are renewed, also mixed with one it holds after giving others up.
+        assert!(!lease(&mut a, &mut m, 0, paths(0, 64)).1);
+        // Another agent has its own count.
+        assert!(!lease(&mut b, &mut m, 0, vec!["src/new.rs".into()]).1);
+        // Once its leases end, the agent may lease again.
+        assert!(!lease(&mut a, &mut m, 700_000, vec!["src/later.rs".into()]).1);
+    }
+
+    /// t-568: a task names at most 32 dependencies, each once (repeats of one task count once and are kept once).
+    #[test]
+    fn a_tasks_dependencies_are_bounded_and_kept_once() {
+        let (mut m, mut a, _) = setup();
+        let mut ids = Vec::new();
+        for i in 0..33 {
+            // Three seconds apart, inside the task rate.
+            let (t, _) = payload(call(
+                &mut a,
+                &mut m,
+                i * 3_000,
+                "task_create",
+                json!({"title": format!("dep {i}"), "depends_on": []}),
+            ));
+            ids.push(t["task_id"].as_str().unwrap().to_string());
+        }
+        let (r, refused) = payload(call(
+            &mut a,
+            &mut m,
+            120_000,
+            "task_create",
+            json!({"title": "too many", "depends_on": ids}),
+        ));
+        assert!(refused);
+        assert_eq!(r["error"]["code"], "mesh.too_many_refs");
+        assert_eq!(r["error"]["params"]["limit"], 32);
+        let repeated: Vec<&str> = std::iter::repeat_n(ids[0].as_str(), 1000).collect();
+        let (t, refused) = payload(call(
+            &mut a,
+            &mut m,
+            120_000,
+            "task_create",
+            json!({"title": "one dep", "depends_on": repeated}),
+        ));
+        assert!(!refused, "{t}");
+        let (list, _) = payload(call(
+            &mut a,
+            &mut m,
+            120_000,
+            "task_list",
+            json!({"task_id": t["task_id"]}),
+        ));
+        assert_eq!(list[0]["depends_on"], json!([ids[0]]));
+    }
+
+    /// t-568: an agent creates at most 30 tasks a minute (messages have their own count; a refused creation made nothing and is
+    /// not counted); the next is `mesh.rate_limited` and creates nothing, and a minute later it may create again.
+    #[test]
+    fn an_agents_new_tasks_are_rate_limited() {
+        let (mut m, mut a, _) = setup();
+        let big = "x".repeat(Limits::default().max_body_bytes + 1);
+        for _ in 0..5 {
+            let (r, refused) = payload(call(
+                &mut a,
+                &mut m,
+                1_000,
+                "task_create",
+                json!({"title": big, "depends_on": []}),
+            ));
+            assert!(refused);
+            assert_eq!(r["error"]["code"], "mesh.body_too_large");
+        }
+        for i in 0..30 {
+            let (_, refused) = payload(call(
+                &mut a,
+                &mut m,
+                1_000,
+                "task_create",
+                json!({"title": format!("t {i}"), "depends_on": []}),
+            ));
+            assert!(!refused, "task {i}");
+        }
+        let (r, refused) = payload(call(
+            &mut a,
+            &mut m,
+            1_000,
+            "task_create",
+            json!({"title": "one more", "depends_on": []}),
+        ));
+        assert!(refused);
+        assert_eq!(r["error"]["code"], "mesh.rate_limited");
+        let (all, _) = payload(call(&mut a, &mut m, 1_000, "task_list", json!({})));
+        assert_eq!(all.as_array().unwrap().len(), 30);
+        // Messages are counted apart.
+        assert!(
+            !payload(call(
+                &mut a,
+                &mut m,
+                1_000,
+                "send_message",
+                json!({"to": "b", "body": "hi"})
+            ))
+            .1
+        );
+        assert!(
+            !payload(call(
+                &mut a,
+                &mut m,
+                61_000,
+                "task_create",
+                json!({"title": "later", "depends_on": []})
+            ))
+            .1
+        );
     }
 
     #[test]

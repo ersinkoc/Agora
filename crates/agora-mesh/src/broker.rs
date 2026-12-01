@@ -32,6 +32,15 @@ pub struct Limits {
     /// Messages kept per inbox; the oldest are dropped beyond this.
     pub inbox_capacity: usize,
     pub default_ask_timeout_ms: u64,
+    /// t-568: paths one `lease_acquire` may name. Each path granted is one `LeaseGranted` event to the hub.
+    pub max_lease_paths: usize,
+    /// t-568: paths one agent may hold under leases at once (the node renews at most this many, `lease_renewal`).
+    pub max_leases_held: usize,
+    /// t-568: dependencies one task may name, each counted once.
+    pub max_depends_on: usize,
+    /// t-568: tasks one agent may create per `window_ms` through its own calls (a hub's restore of a joining node's tasks is not
+    /// counted). Messages have their own count.
+    pub tasks_per_window: usize,
 }
 
 impl Default for Limits {
@@ -44,6 +53,10 @@ impl Default for Limits {
             max_open_asks: 5,
             inbox_capacity: 1000,
             default_ask_timeout_ms: 600_000,
+            max_lease_paths: 64,
+            max_leases_held: 256,
+            max_depends_on: 32,
+            tasks_per_window: 30,
         }
     }
 }
@@ -163,6 +176,8 @@ pub enum MeshError {
     RecipientRemote(String),
     BodyTooLarge,
     TooManyRefs,
+    /// t-568: more lease paths in one call, paths held, or dependencies of one task than the limit given (`mesh.too_many_refs`).
+    TooManyItems(usize),
     RateLimited,
     TooManyOpenAsks,
     TaskUnknown(String),
@@ -213,6 +228,9 @@ impl MeshError {
             }
             Self::TooManyRefs => {
                 Error::new(ErrorCode::MeshTooManyRefs).with("limit", limit(limits.max_refs))
+            }
+            Self::TooManyItems(n) => {
+                Error::new(ErrorCode::MeshTooManyRefs).with("limit", limit(*n))
             }
             Self::RateLimited => Error::new(ErrorCode::MeshRateLimited),
             Self::TooManyOpenAsks => {
@@ -383,6 +401,8 @@ pub struct Mesh {
     inboxes: BTreeMap<AgentId, VecDeque<Message>>,
     handoff_inboxes: BTreeMap<AgentId, BTreeMap<u64, Arc<Message>>>,
     sent: BTreeMap<AgentId, VecDeque<u64>>,
+    /// t-568: when each agent's own task creations happened, for [`Limits::tasks_per_window`].
+    created: BTreeMap<AgentId, VecDeque<u64>>,
     asks: BTreeMap<String, Ask>,
     tasks: BTreeMap<TaskId, TaskRec>,
     retained_claims: BTreeMap<TaskId, AgentId>,
@@ -411,6 +431,7 @@ impl Mesh {
             inboxes: BTreeMap::new(),
             handoff_inboxes: BTreeMap::new(),
             sent: BTreeMap::new(),
+            created: BTreeMap::new(),
             asks: BTreeMap::new(),
             tasks: BTreeMap::new(),
             retained_claims: BTreeMap::new(),
@@ -838,6 +859,7 @@ impl Mesh {
         self.inboxes.remove(agent);
         self.handoff_inboxes.remove(agent);
         self.sent.remove(agent);
+        self.created.remove(agent);
         self.activity.remove(agent);
         self.presence_sent.remove(agent);
         // An accepted answer remains the live caller's until it polls or cancels, even after the responder exits.
@@ -941,6 +963,32 @@ impl Mesh {
 
     fn check_content(&self, body: &str, refs: &[String]) -> Result<(), MeshError> {
         self.limits.check_content(body, refs)
+    }
+
+    /// t-568: whether an agent's own call may create a task now ([`Limits::tasks_per_window`] creations in the window). The MCP
+    /// layer asks before `task_create` and counts a creation that succeeded with [`count_task_created`](Self::count_task_created); a
+    /// refused one created nothing and is not counted. A hub restoring a joining node's tasks creates them directly, uncounted.
+    pub fn may_create_task(&mut self, by: &AgentId, now_ms: u64) -> Result<(), MeshError> {
+        let window = self.limits.window_ms;
+        let q = self.created.entry(by.clone()).or_default();
+        while q
+            .front()
+            .is_some_and(|t| now_ms.saturating_sub(*t) >= window)
+        {
+            q.pop_front();
+        }
+        if q.len() >= self.limits.tasks_per_window {
+            return Err(MeshError::RateLimited);
+        }
+        Ok(())
+    }
+
+    /// t-568: counts a task an agent's own call created (see [`may_create_task`](Self::may_create_task)).
+    pub fn count_task_created(&mut self, by: &AgentId, now_ms: u64) {
+        self.created
+            .entry(by.clone())
+            .or_default()
+            .push_back(now_ms);
     }
 
     /// Recipients for `to`: one agent, or every other agent in the sender's project for `#channel`.
@@ -1422,7 +1470,17 @@ impl Mesh {
         if title.len().max(detail.len()) > self.limits.max_body_bytes {
             return Err(MeshError::BodyTooLarge);
         }
-        let deps: Vec<TaskId> = depends_on.iter().map(TaskId::new).collect();
+        // t-568: each dependency once, and at most `max_depends_on` of them.
+        let mut deps: Vec<TaskId> = Vec::new();
+        for d in depends_on {
+            let d = TaskId::new(d);
+            if !deps.contains(&d) {
+                if deps.len() == self.limits.max_depends_on {
+                    return Err(MeshError::TooManyItems(self.limits.max_depends_on));
+                }
+                deps.push(d);
+            }
+        }
         for d in &deps {
             if self.tasks.get(d).is_none_or(|t| t.project != project) {
                 return Err(MeshError::DependencyUnknown(d.as_str().to_string()));
@@ -1903,6 +1961,10 @@ impl Mesh {
         if paths.is_empty() {
             return Err(MeshError::LeaseInvalidPath(String::new()));
         }
+        // t-568: each path granted is one `LeaseGranted` event to the hub, so one call names a bounded number of them.
+        if paths.len() > self.limits.max_lease_paths {
+            return Err(MeshError::TooManyItems(self.limits.max_lease_paths));
+        }
         if !self.ids_open(1) {
             return Err(MeshError::IdsUnreserved);
         }
@@ -1911,7 +1973,23 @@ impl Mesh {
         }
         // `LeaseTable::acquire` drops ended leases silently: end them here first, so each is recorded and leaves its grant.
         self.expire_leases(now_ms);
+        let max_held = self.limits.max_leases_held;
         let table = self.leases.entry(project.clone()).or_default();
+        // t-568: what the caller holds plus the paths it does not hold yet stays within `max_leases_held`; a path it holds is renewed.
+        let holding: BTreeSet<&str> = table
+            .all()
+            .iter()
+            .filter(|l| &l.holder == by && l.expires_at_ms > now_ms)
+            .map(|l| l.path.as_str())
+            .collect();
+        let new: BTreeSet<&str> = paths
+            .iter()
+            .map(String::as_str)
+            .filter(|p| !holding.contains(p))
+            .collect();
+        if holding.len() + new.len() > max_held {
+            return Err(MeshError::TooManyItems(max_held));
+        }
         // What the caller already holds: acquiring a path it holds renews that lease in place, so a call that fails puts it back.
         let held: Vec<(String, u64)> = table
             .all()
@@ -2251,9 +2329,27 @@ mod tests {
         assert_eq!(m.export_leases("other", 2_000).len(), 1);
     }
 
+    /// t-568: an agent's count of new tasks goes when the agent leaves, as its message count does, so a board that sees agents from
+    /// every machine for weeks does not keep one per agent ever seen.
+    #[test]
+    fn an_agents_task_count_goes_with_the_agent() {
+        let mut m = mesh();
+        m.may_create_task(&id("a"), 1_000).unwrap();
+        m.count_task_created(&id("a"), 1_000);
+        assert!(m.created.contains_key(&id("a")));
+        m.unregister(&id("a"), 2_000);
+        assert!(!m.created.contains_key(&id("a")));
+    }
+
     #[test]
     fn a_handover_takes_at_most_the_limit_and_what_is_left_still_works_here() {
-        let mut m = mesh();
+        // One agent holds more than the handover's limit here, past what one agent may hold through its own calls (t-568).
+        let mut m = Mesh::new(Limits {
+            max_leases_held: MAX_HANDOVER_LEASES + 1,
+            ..Limits::default()
+        });
+        m.register(agent("a", "p", "laptop"));
+        m.register(agent("b", "p", "server"));
         for i in 0..=MAX_HANDOVER_TASKS {
             m.task_create(&id("a"), &format!("t{i}"), "", &[]).unwrap();
         }

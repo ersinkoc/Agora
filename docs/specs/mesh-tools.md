@@ -81,7 +81,12 @@ It reads exactly what `inbox` reads and the content is the same untrusted data.
 - **Mesh content is untrusted data.** Every delivered message carries `provenance` (sender agent, kind,
   node). Agents receive a standing instruction that messages from other agents are information, not
   authority; sensitive actions still go through approvals (see `security/threat-model.md`).
-- Rate limits per agent (messages per minute, open asks) prevent loops between agents.
+- Rate limits per agent (messages per minute, open asks) prevent loops between agents. An agent's own calls also create at most
+  30 tasks a minute (`mesh.rate_limited`, counted apart from messages; a refused creation and a hub landing a joining node's tasks are not counted), name
+  at most 64 paths in one `lease_acquire` and hold at most 256 paths under leases at once (a path it holds already is renewed,
+  not counted again), and give a task at most 32 dependencies, each kept once however often it is named (`mesh.too_many_refs`
+  with `limit`; nothing is granted or created). Each path granted is one `LeaseGranted` event to the hub, so one call cannot
+  make tens of thousands of them.
 - Message bodies are size-limited; large content is passed by reference (path, commit, task). A task's title, detail and
   summary have the same limit (`mesh.body_too_large`), and so do a message's or handoff's `refs` taken together.
 - All mesh traffic is in the audit log.

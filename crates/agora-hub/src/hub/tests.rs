@@ -2140,8 +2140,10 @@ mod hub_tests {
             .unwrap();
         drop(connection);
 
-        for _ in 1..49 {
-            board_result(create(&hub, "giver", &root, "sibling"));
+        // Both agents, so neither passes the 30 creations a minute an agent's own calls may make (t-568).
+        for i in 1..49 {
+            let by = if i % 2 == 0 { "giver" } else { "receiver" };
+            board_result(create(&hub, by, &root, "sibling"));
         }
         let before_finish = hub.view().1;
         let (a, b) = std::thread::scope(|scope| {

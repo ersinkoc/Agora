@@ -795,6 +795,35 @@ mod board_tests {
         );
     }
 
+    /// t-568: an agent's own task creations are rate-limited, but a node's tasks handed over in a join all land at once (the node
+    /// already let them go), past that rate.
+    #[test]
+    fn a_join_lands_more_tasks_than_an_agent_may_create_in_a_minute() {
+        use agora_protocol::v1::{BoardJoinResult, BoardJoinTask};
+        let b = Boards::new();
+        let v = view(&["alpha", "beta"]);
+        b.membership(&view(&["alpha"]), 0);
+        b.membership(&v, 1_000);
+        let per_minute = agora_mesh::broker::Limits::default().tasks_per_window;
+        let work = BoardJoinResult {
+            leases: Vec::new(),
+            tasks: (0..per_minute + 10)
+                .map(|i| BoardJoinTask {
+                    task_id: format!("t-{i}"),
+                    title: format!("task {i}"),
+                    detail: String::new(),
+                    owner_agent_id: String::new(),
+                    creator_agent_id: "gone".into(),
+                })
+                .collect(),
+        };
+        let _ = b.joined(&v, "alpha", "p", &work, 2_000);
+        let list: Value =
+            serde_json::from_str(&text(&run(&b, &v, "beta", "task_list", json!({}), 2_100)))
+                .unwrap();
+        assert_eq!(list.as_array().unwrap().len(), per_minute + 10);
+    }
+
     #[test]
     fn joins_one_after_another_do_not_hold_grants_longer_than_one_wait() {
         let b = Boards::new();
