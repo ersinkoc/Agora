@@ -509,6 +509,7 @@ impl Scope {
             C::AgentSetConfig(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             C::AgentCancelTurn(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             C::ChatSubscribe(c) => self.granted(self.agents.get(&q(&c.agent_id))),
+            C::ChatHistory(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             C::TerminalInput(c) => self.granted(self.terminals.get(&q(&c.terminal_id))),
             C::TerminalResize(c) => self.granted(self.terminals.get(&q(&c.terminal_id))),
             C::TerminalSubscribe(c) => self.granted(self.terminals.get(&q(&c.terminal_id))),

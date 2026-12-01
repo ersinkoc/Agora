@@ -94,6 +94,7 @@ impl<'a> Target<'a> {
             C::AgentSetConfig(c) => Agent(&c.agent_id),
             C::AgentCancelTurn(c) => Agent(&c.agent_id),
             C::ChatSubscribe(c) => Agent(&c.agent_id),
+            C::ChatHistory(c) => Agent(&c.agent_id),
             C::TerminalInput(c) => Terminal(&c.terminal_id),
             C::TerminalResize(c) => Terminal(&c.terminal_id),
             C::TerminalSubscribe(c) => Terminal(&c.terminal_id),

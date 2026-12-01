@@ -43,6 +43,8 @@ pub const CAPABILITIES: &[&str] = &[
     "workspaces.v1",
     // t-606: a start an ACP agent's sign-in stopped is kept, and the owner's signed `AgentSignIn` signs it in.
     crate::sign_ins::CAPABILITY,
+    // ADR-0089 decision 4 (M3.3): older pages of a conversation from the node's transcripts (`ChatHistory`).
+    crate::transcript::HISTORY_CAPABILITY,
     // ADR-0145 point 1: a prompt in a terminal agent's startup window waits for its ready screen (`agent.blocked` `reason`).
     "prompt.startup",
     // ADR-0058

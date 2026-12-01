@@ -508,6 +508,17 @@ export function connectLive(o: LiveOptions): Live {
       },
     }),
     chat: (node, agentId) => ({
+      // ADR-0089 decision 4 (M3.3): a node without `chat.history.v1` answers `protocol.capability_missing`; then there is no older page.
+      async older(beforeId) {
+        try {
+          const ok = await request(STREAM_COMMANDS, node, { chatHistory: { agentId, beforeEntryId: beforeId, limit: 100 } });
+          const page = ok.chatHistory;
+          return { lines: (page?.entries ?? []).map(chatLine).reverse(), more: !!page?.more };
+        } catch (e) {
+          if (e instanceof CommandError && e.code === 'protocol.capability_missing') return { lines: [], more: false };
+          throw e;
+        }
+      },
       connect(onLines) {
         const stream = nextStream++;
         chats.set(stream, { node, agentId, onLines });

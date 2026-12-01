@@ -626,6 +626,14 @@ entries or 256 KiB of each chat agent's conversation in memory (one entry at mos
 role USER; adapter items map to TEXT, TOOL_CALL as JSON, PLAN as lines, DIFF with its path, and NOTICE with `code` and `params` and
 no text, ADR-0058). Entry ids increase per agent; a client ignores an id it already holds. The text is untrusted.
 
+Older pages (ADR-0089 decision 4, M3.3): `chat.history { agent_id, before_entry_id, limit }` (`ChatHistory`, CommandRequest 166) is an
+ordinary command, sent only to a node that offers `chat.history.v1` (the hub refuses it with `protocol.capability_missing` otherwise,
+routes it like `chat.subscribe`'s scope and keeps nothing). The node answers `ChatHistoryResult { entries, more }` (CommandOk 73) from
+the agent's transcript file: the entries older than `before_entry_id` (0: from the newest), newest first, at most `limit` (0 or more
+than 200: 200) and 256 KiB of their JSON together (the newest one always sent), each redacted as the stream is; `more` says older ones
+remain. An agent the node does not know is `agent.not_found`; one with no file gives an empty page. A window asks for the page before
+the oldest entry it holds when the reader asks ("Load earlier messages").
+
 What the stream carries is redacted (ADR-0089 Amendment A, #1147): the node replaces the values of the secrets it holds (8 bytes or
 more: its secret store and the environment variables its policy passes to agents) by `<redacted>` in every entry and every version
 it sends and in the snapshot, by the same rule and code as the file below. A field is redacted before it is first sent; never an

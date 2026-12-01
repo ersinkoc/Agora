@@ -182,6 +182,8 @@ message CommandRequest {
     ReleaseList release_list = 163;
     ReleaseFetch release_fetch = 164;
     NodeUpdate node_update = 165;
+    // ADR-0089 decision 4 (M3.3): an older page of an agent's conversation, sent only to a node with the capability `chat.history.v1`.
+    ChatHistory chat_history = 166;
   }
 }
 
@@ -278,6 +280,8 @@ message CommandOk {
     // ADR-0019 Amendment A (t-601).
     ReleaseListResult release_list = 71;
     ReleaseFetchResult release_fetch = 72;
+    // ADR-0089 decision 4 (M3.3).
+    ChatHistoryResult chat_history = 73;
   }
 }
 
@@ -798,6 +802,20 @@ message GitStatusResult {
 
 message ChatSubscribe {
   string agent_id = 1;
+}
+
+// ADR-0089 decision 4: the entries of an agent's conversation older than `before_entry_id` (0: from the newest), newest first, at most
+// `limit` of them (0 or more than 200: 200) and 256 KiB together. Read from the node's transcript; the hub keeps nothing.
+message ChatHistory {
+  string agent_id = 1;
+  uint64 before_entry_id = 2;
+  uint32 limit = 3;
+}
+
+// Newest first. `more`: older entries remain. The text was redacted as the live conversation is (ADR-0089 decision 7).
+message ChatHistoryResult {
+  repeated ChatEntry entries = 1;
+  bool more = 2;
 }
 
 enum ChatRole {

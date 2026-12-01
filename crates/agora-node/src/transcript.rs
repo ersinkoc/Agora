@@ -137,6 +137,12 @@ use crate::credentials::SecretStore;
 
 /// The folder of transcripts in the node's data folder.
 pub const TRANSCRIPTS_DIR: &str = "transcripts";
+/// ADR-0089 decision 4 (M3.3): the node answers `ChatHistory` from these files.
+pub const HISTORY_CAPABILITY: &str = "chat.history.v1";
+/// At most this many entries in one `ChatHistory` answer.
+pub const HISTORY_MAX_ENTRIES: usize = 200;
+/// At most this much of the entries' JSON in one answer; the newest entry is always sent, whatever its size.
+pub const HISTORY_MAX_BYTES: usize = 256 * 1024;
 /// The format the first line names, and its version.
 pub const FORMAT: &str = "chat-transcript";
 pub const VERSION: u64 = 1;
@@ -1438,6 +1444,45 @@ impl Store {
             .unwrap_or_default()
     }
 
+    /// ADR-0089 decision 4: one page of an agent's conversation from its file, the entries older than `before` (0: from the newest),
+    /// newest first, at most `limit` (0 or more than [`HISTORY_MAX_ENTRIES`]: that many) and [`HISTORY_MAX_BYTES`] of JSON together,
+    /// each redacted with the node's current secret values as the live conversation is; and whether older ones remain. A missing or
+    /// unreadable file gives an empty page.
+    pub fn page(&self, agent: &str, before: u64, limit: u32) -> (Vec<ChatEntry>, bool) {
+        let Some(text) = self
+            .path(agent)
+            .and_then(|p| std::fs::read_to_string(p).ok())
+        else {
+            return (Vec::new(), false);
+        };
+        let limit = match usize::try_from(limit).unwrap_or(HISTORY_MAX_ENTRIES) {
+            0 => HISTORY_MAX_ENTRIES,
+            n => n.min(HISTORY_MAX_ENTRIES),
+        };
+        let sec = self.current();
+        let older: Vec<_> = fold(&text)
+            .entries
+            .into_iter()
+            .filter(|(e, _)| before == 0 || e.entry_id < before)
+            .collect();
+        let mut page = Vec::new();
+        let mut bytes = 0;
+        for (e, side) in older.iter().rev() {
+            if page.len() == limit {
+                break;
+            }
+            let shown = redact_entry(e, side.clone(), &sec);
+            let size = entry_json(&shown).to_string().len();
+            if !page.is_empty() && bytes + size > HISTORY_MAX_BYTES {
+                break;
+            }
+            bytes += size;
+            page.push(shown);
+        }
+        let more = page.len() < older.len();
+        (page, more)
+    }
+
     /// ADR-0089 decision 5: a fresh start of the agent ("Start again") that went through: its file is moved aside as the earlier
     /// session's (`<id>.earlier.jsonl`, replacing an older one), so the new session begins a file of its own. Only after the start
     /// succeeded: a refused one leaves the conversation where a later Resume finds it. The new file starts with `high`, the earlier
@@ -1974,6 +2019,45 @@ mod tests {
         let ids: Vec<u64> = seed.entries.iter().map(|(e, _)| e.entry_id).collect();
         assert_eq!(ids, [1, 3]);
         assert_eq!(seed.high, 3);
+    }
+
+    /// ADR-0089 decision 4 (M3.3): pages of the file, newest first, older than the id given, bounded by count and by bytes; the
+    /// newest entry of a page is always sent; `more` says whether older ones remain.
+    #[test]
+    fn the_history_is_read_in_pages_newest_first() {
+        let dir = temp("page");
+        let store = Store::new(&dir, Limits::default(), None);
+        let entries: Vec<_> = (1..=10).map(|i| text(i, &format!("line {i}"))).collect();
+        store.write(&batch("a", 10, entries)).unwrap();
+        let ids = |p: &(Vec<ChatEntry>, bool)| p.0.iter().map(|e| e.entry_id).collect::<Vec<_>>();
+        let first = store.page("a", 0, 3);
+        assert_eq!((ids(&first), first.1), (vec![10, 9, 8], true));
+        let rest = store.page("a", 8, 0);
+        assert_eq!((ids(&rest), rest.1), (vec![7, 6, 5, 4, 3, 2, 1], false));
+        let none = store.page("a", 1, 5);
+        assert_eq!((ids(&none), none.1), (vec![], false));
+        // No file (an agent that never spoke, or a name that is not one): an empty page.
+        assert_eq!(store.page("b", 0, 5), (Vec::new(), false));
+        assert_eq!(store.page("../a", 0, 5), (Vec::new(), false));
+        // The bytes bound: three entries of 100 KiB give two to a page (256 KiB), and one of 300 KiB is still sent alone.
+        let big = "x".repeat(100 * 1024);
+        store
+            .write(&batch(
+                "c",
+                4,
+                vec![
+                    text(1, &big),
+                    text(2, &big),
+                    text(3, &big),
+                    text(4, &"y".repeat(300 * 1024)),
+                ],
+            ))
+            .unwrap();
+        let p = store.page("c", 0, 0);
+        assert_eq!((ids(&p), p.1), (vec![4], true));
+        let p = store.page("c", 4, 0);
+        assert_eq!((ids(&p), p.1), (vec![3, 2], true));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

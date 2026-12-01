@@ -943,6 +943,8 @@ impl Router {
             ) => Some("agents.install"),
             // t-606: a sign-in goes only to a node that keeps pending sign-ins.
             Some(command_request::Command::AgentSignIn(_)) => Some("agent.sign_in.v1"),
+            // ADR-0089 decision 4 (M3.3): an older page of a conversation goes only to a node that reads its transcripts for it.
+            Some(command_request::Command::ChatHistory(_)) => Some("chat.history.v1"),
             // ADR-0019 Amendment A: an update goes only to a node that applies updates from the hub (under a supervisor that restarts
             // into one).
             Some(command_request::Command::NodeUpdate(_)) => {
@@ -1405,6 +1407,29 @@ mod tests {
 
     /// ADR-0019 Amendment A (t-645): a window's update goes only to a node that applies updates from the hub, and never to a version
     /// newer than this hub's own; the node checks everything else itself.
+    /// ADR-0089 decision 4 (M3.3): an older page of a conversation goes only to a node that reads its transcripts for it.
+    #[test]
+    fn a_history_page_goes_only_to_a_node_that_offers_it() {
+        let r = Router::new();
+        let (_old, mut old_rx) = r.register("old");
+        let (_new, mut new_rx) =
+            r.register_with_capabilities("new", vec!["chat.history.v1".into()]);
+        let page = |node: &str| {
+            let mut request = req(node);
+            request.command = Some(command_request::Command::ChatHistory(v1::ChatHistory {
+                agent_id: "agent-1".into(),
+                before_entry_id: 9,
+                limit: 50,
+            }));
+            request
+        };
+        let refused = r.send("old", page("old")).err().unwrap();
+        assert_eq!(refused.code, ErrorCode::ProtocolCapabilityMissing);
+        assert!(old_rx.try_recv().is_err());
+        assert!(r.send("new", page("new")).is_ok());
+        assert!(matches!(new_rx.try_recv(), Ok(ToNode::Command { .. })));
+    }
+
     #[test]
     fn an_update_goes_only_to_a_node_that_offers_it_and_never_past_the_hub() {
         let r = Router::new();

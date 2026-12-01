@@ -1042,6 +1042,15 @@ impl ChatBoard {
             .unwrap_or_default()
     }
 
+    /// ADR-0089 decision 4 (M3.3): an older page of `agent`'s conversation from its transcript file (`Store::page`): newest first,
+    /// redacted as the live conversation is, and whether older entries remain. A board that keeps memory only has no pages.
+    pub fn history(&self, agent: &AgentId, before: u64, limit: u32) -> (Vec<ChatEntry>, bool) {
+        self.store.as_ref().map_or_else(
+            || (Vec::new(), false),
+            |s| s.page(agent.as_str(), before, limit),
+        )
+    }
+
     /// The transcript so far and a channel with every entry from now on, taken together so none is missed or repeated. A version of
     /// an entry that changed in place arrives as a new `ChatEntry` with the same `entry_id`.
     pub fn follow(&self, agent: &AgentId) -> (Vec<ChatEntry>, ChatSubscription) {

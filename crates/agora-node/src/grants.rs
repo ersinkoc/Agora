@@ -199,6 +199,7 @@ fn subject(c: &Cmd) -> Subject {
             s.agent = agent_of_terminal(&t.terminal_id).map(|a| a.as_str().to_string());
         }
         Cmd::ChatSubscribe(c) => s.agent = Some(c.agent_id.clone()),
+        Cmd::ChatHistory(c) => s.agent = Some(c.agent_id.clone()),
         // Commands about a worktree or a new terminal name no agent: only a `node` grant covers them.
         _ => {}
     }

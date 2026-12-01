@@ -321,6 +321,37 @@ pub(super) fn handle_request(
         return true;
     }
 
+    // ADR-0089 decision 4 (M3.3): an older page reads the agent's whole transcript file (up to its cap), so it is answered off this
+    // reader: the commands behind it on the connection, a person's keystrokes among them, never wait for a file read (ADR-0022, input
+    // outranks output; agent-165's review). A read changes nothing, so it is not kept for an idempotency key.
+    if let Cmd::ChatHistory(_) = cmd {
+        let (page_ctx, page_writer, page_cmd, request_id) = (
+            Arc::clone(ctx),
+            Arc::clone(writer),
+            cmd.clone(),
+            req.request_id.clone(),
+        );
+        let spawned = std::thread::Builder::new()
+            .name("agora-control-history".into())
+            .spawn(move || {
+                let resp = response(&request_id, execute(&page_ctx, &page_cmd));
+                let _ = send(
+                    &page_writer,
+                    STREAM_COMMANDS,
+                    KIND_RESPONSE,
+                    resp.encode_to_vec(),
+                );
+            });
+        if spawned.is_err() {
+            let resp = response(
+                &req.request_id,
+                Err(Error::new(ErrorCode::Internal).with("incident_id", "chat.history.thread")),
+            );
+            let _ = send(writer, STREAM_COMMANDS, KIND_RESPONSE, resp.encode_to_vec());
+        }
+        return true;
+    }
+
     let resp = response(&req.request_id, execute(ctx, cmd));
     if !req.idempotency_key.is_empty() {
         ctx.remember(&req.idempotency_key, &resp);

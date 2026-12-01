@@ -43,6 +43,8 @@ const HUB_CAPABILITIES: &[&str] = &[
     agora_node::agent_installs::CAPABILITY,
     // t-606: the hub relays the owner's sign-ins to a node that keeps pending sign-ins (owner only, `dispatch`).
     agora_node::sign_ins::CAPABILITY,
+    // ADR-0089 decision 4 (M3.3): older pages of a conversation, read from the node's transcripts (`ChatHistory`).
+    agora_node::transcript::HISTORY_CAPABILITY,
     "board.join",
     agora_protocol::handshake::TASK_HANDOFF_V1,
     agora_protocol::handshake::GITHUB_TRACKING_V1,

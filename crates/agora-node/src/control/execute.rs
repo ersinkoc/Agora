@@ -29,6 +29,19 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
             })),
         }),
         Cmd::TaskDispatch(d) => task_dispatch(ctx, d),
+        // ADR-0089 decision 4 (M3.3): an older page of an agent's conversation, from its transcript, as `chat.subscribe` shows it.
+        Cmd::ChatHistory(h) => {
+            let agent = AgentId::new(h.agent_id.clone());
+            if !ctx.sup().list().iter().any(|v| v.id == agent) {
+                return Err(
+                    Error::new(ErrorCode::AgentNotFound).with("agent_id", h.agent_id.as_str())
+                );
+            }
+            let (entries, more) = ctx.chat.history(&agent, h.before_entry_id, h.limit);
+            Ok(v1::CommandOk {
+                result: Some(Ok_::ChatHistory(v1::ChatHistoryResult { entries, more })),
+            })
+        }
         // ADR-0142: the list and a plan are read-only; an install arrives here only after its signature was verified where the hub's
         // command entered (`grants::agent_install_action`), or from the local socket, which is the owner.
         Cmd::AgentPackageList(_) | Cmd::AgentInstallPlan(_) | Cmd::AgentInstall(_) => {

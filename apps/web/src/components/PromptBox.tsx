@@ -59,6 +59,9 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
   const [held, setHeld] = useState<{ lines: ChatLine[]; trimmed: number }>({ lines: [], trimmed: 0 });
   const lines = held.lines;
   const [shown, setShown] = useState(PAGE);
+  // ADR-0089 decision 4 (M3.3): pages older than what the node's live snapshot held, from its transcript, while the source can ask. Ids
+  // start at 1 and run on across restarts, so a conversation whose oldest entry held is the first has nothing older to offer (agent-160).
+  const [past, setPast] = useState<'more' | 'loading' | 'none' | 'failed'>('more');
   const [follow, setFollow] = useState<Follow>(start);
   // The "/" menu: where the caret is, which command is highlighted, and whether Escape closed it for what is typed now.
   const [caret, setCaret] = useState(0);
@@ -196,7 +199,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
 
   useEffect(() => {
     if (!source) return;
-    setHeld({ lines: [], trimmed: 0 }); setShown(PAGE); setFollow(start); seen.current = 0;
+    setHeld({ lines: [], trimmed: 0 }); setShown(PAGE); setFollow(start); seen.current = 0; setPast(source.older ? 'more' : 'none');
     const sub = source.connect((incoming, replace) => setHeld((h) => {
       const t = trimLines(replace ? [...incoming] : mergeLines(h.lines, incoming));
       if (t.lines === h.lines) return h; // nothing new: nothing redraws
@@ -271,6 +274,19 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
   }, [pin, leave]);
   const toLatest = () => { pin(); followingNow.current = true; setFollow(jumped()); };
   const earlier = () => { before.current = log.current?.scrollHeight; leave(); setShown((n) => n + PAGE); };
+  // The page before the oldest entry held, put in place above it; the reader's line stays where it was (`before`).
+  const loadOlder = () => {
+    const oldest = lines[0]?.id;
+    if (!source?.older || oldest === undefined || past === 'loading') return;
+    setPast('loading');
+    source.older(oldest).then(({ lines: older, more }) => {
+      before.current = log.current?.scrollHeight;
+      leave();
+      setHeld((h) => ({ lines: mergeLines(h.lines, older), trimmed: h.trimmed }));
+      setShown((n) => n + older.length);
+      setPast(more && older.length > 0 ? 'more' : 'none');
+    }, () => setPast('failed'));
+  };
   const reveal = (path: string): boolean => {
     const target = [...(log.current?.querySelectorAll<HTMLElement>('[data-diff-path]') ?? [])].reverse().find((d) => d.dataset.diffPath === path);
     if (!target) return false;
@@ -387,6 +403,11 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
             {lines.length === 0 && <p className="muted m-0">{t(source ? (send ? 'chat-empty' : 'chat-empty-watching') : (send ? 'prompt-intro' : 'prompt-intro-watching'))}</p>}
             {held.trimmed > 0 && <p role="note" className="muted m-0 self-center text-xs" data-trimmed>{t('chat-trimmed', { count: held.trimmed })}</p>}
             {view.hidden > 0 && <button type="button" className="button justify-self-center self-center px-3 py-1 text-xs" onClick={earlier}>{t('chat-earlier-items', { count: view.hidden })}</button>}
+            {view.hidden === 0 && held.trimmed === 0 && (lines[0]?.id ?? 0) > 1 && source?.older && past !== 'none' && (
+              <button type="button" className="button justify-self-center self-center px-3 py-1 text-xs" onClick={loadOlder} disabled={past === 'loading'} aria-busy={past === 'loading'} data-older>
+                {t(past === 'loading' ? 'chat-older-loading' : past === 'failed' ? 'chat-older-failed' : 'chat-older')}
+              </button>
+            )}
             {rows.map(({ row, paired }) => {
               if (row.kind !== 'turn' || !paired) return row.kind === 'turn' ? null : <Item key={row.id} item={row} notice={notice} queued={row.kind === 'user' ? (queue.notSent.has(row.line.id) ? 'not-sent' : row.line.queued ? 'waiting' : undefined) : undefined} />;
               // An edit and the diff it made are one row; every other item is drawn as it is. A group with a failed call, or right before a

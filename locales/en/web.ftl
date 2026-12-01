@@ -1987,6 +1987,9 @@ chat-jump-new = { $count ->
    *[other] Jump to latest, { $count } new
 }
 chat-earlier-items = Show earlier ({ $count })
+chat-older = Load earlier messages
+chat-older-loading = Loading earlier messages…
+chat-older-failed = Could not load earlier messages. Try again
 chat-you = You
 chat-agent = Agent
 chat-copy-reply = Copy reply

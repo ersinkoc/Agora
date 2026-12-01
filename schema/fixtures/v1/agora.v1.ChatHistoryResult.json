@@ -1,0 +1,41 @@
+{
+  "entries": [
+    {
+      "entryId": "1",
+      "atMs": "1",
+      "role": "CHAT_ROLE_AGENT",
+      "kind": "CHAT_KIND_TEXT",
+      "text": "x",
+      "path": "x",
+      "code": "x",
+      "params": {
+        "x": "x"
+      },
+      "callId": "x",
+      "toolKind": "TOOL_KIND_READ",
+      "status": "TOOL_STATUS_PENDING",
+      "paths": [
+        {
+          "path": "x",
+          "line": 1
+        }
+      ],
+      "output": "x",
+      "outputTruncated": true,
+      "startedMs": "1",
+      "endedMs": "1",
+      "planSteps": [
+        {
+          "text": "x",
+          "status": "TOOL_STATUS_PENDING",
+          "priority": "PLAN_PRIORITY_HIGH"
+        }
+      ],
+      "queued": true,
+      "approvalId": "x",
+      "permissionOutcome": "PERMISSION_OUTCOME_PENDING",
+      "permissionAlways": true
+    }
+  ],
+  "more": true
+}

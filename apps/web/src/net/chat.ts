@@ -20,7 +20,12 @@ export interface ChatLine {
   // newest entry of the agent's held then. It went after that entry, whatever the times say (they tie within a millisecond).
   sentAfter?: number;
 }
-export interface ChatSource { connect(onLines: (lines: ChatLine[], replace: boolean) => void): { close(): void } }
+export interface ChatSource {
+  connect(onLines: (lines: ChatLine[], replace: boolean) => void): { close(): void };
+  /** ADR-0089 decision 4 (M3.3): the entries older than `beforeId` from the node's transcript, oldest first, and whether older ones
+   *  remain. Absent where nothing older can be asked for (a demo, a gallery). */
+  older?(beforeId: number): Promise<{ lines: ChatLine[]; more: boolean }>;
+}
 
 const KINDS: readonly ChatLine['kind'][] = ['text', 'text', 'tool', 'plan', 'diff', 'notice', 'thought', 'permission'];
 // `ToolKind` (1..10, ACP's names), `ToolStatus` (1..4), `PlanPriority` and `PermissionOutcome`: 0 and anything a newer node adds read as "not said".

@@ -508,6 +508,7 @@ pub fn viewer_may(command: &agora_protocol::v1::command_request::Command) -> boo
             | C::GrantList(_)
             | C::TerminalSubscribe(_)
             | C::ChatSubscribe(_)
+            | C::ChatHistory(_)
     )
 }
 

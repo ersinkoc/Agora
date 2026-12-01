@@ -1,0 +1,103 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { setLanguage } from '../i18n';
+import type { AgentTileModel } from '../model';
+import type { ChatLine, ChatSource } from '../net/chat';
+import { PromptBox } from './PromptBox';
+
+// ADR-0089 decision 4 (M3.3): the conversation reads older pages from the node's transcript when the reader asks, above what the live
+// snapshot held, until the node says nothing older remains.
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let host: HTMLElement;
+let root: Root;
+beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+afterEach(() => { act(() => root.unmount()); host.remove(); });
+
+const agent: AgentTileModel = { id: 'n1/a-1', machineId: 'n1', name: 'one', accent: '#fff', machine: 'm', workspace: '/w', state: 'idle', preview: '', terminal: false };
+const line = (id: number): ChatLine => ({ id, atMs: id, role: 'agent', kind: 'text', text: `entry ${id}`, path: '' });
+const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
+const older = () => host.querySelector<HTMLButtonElement>('button[data-older]');
+
+describe('older pages of a conversation', () => {
+  it('loads the page before the oldest entry held, then the next, and stops when the node says nothing remains', async () => {
+    const asked: number[] = [];
+    const source: ChatSource = {
+      connect(on) { on([line(21), line(22)], true); return { close() {} }; },
+      older(beforeId) {
+        asked.push(beforeId);
+        return Promise.resolve(beforeId === 21
+          ? { lines: [line(19), line(20)], more: true }
+          : { lines: [line(18)], more: false });
+      },
+    };
+    act(() => root.render(<PromptBox agent={agent} source={source} send={async () => true} />));
+    await flush();
+    expect(older()?.textContent).toBe('Load earlier messages');
+    expect(host.textContent).not.toContain('entry 20');
+    await act(async () => { older()?.click(); });
+    await flush();
+    expect(asked).toEqual([21]);
+    const text = host.textContent ?? '';
+    expect(text.indexOf('entry 19')).toBeGreaterThan(-1);
+    expect(text.indexOf('entry 19')).toBeLessThan(text.indexOf('entry 21'));
+    await act(async () => { older()?.click(); });
+    await flush();
+    expect(asked).toEqual([21, 19]);
+    expect(host.textContent).toContain('entry 18');
+    // Nothing older remains: no button.
+    expect(older()).toBeNull();
+  });
+
+  it('a conversation that starts at its first entry offers nothing older (t-650, agent-160)', async () => {
+    let asked = 0;
+    const source: ChatSource = {
+      connect(on) { on([line(1), line(2), line(3)], true); return { close() {} }; },
+      older: () => { asked++; return Promise.resolve({ lines: [], more: false }); },
+    };
+    act(() => root.render(<PromptBox agent={agent} source={source} send={async () => true} />));
+    await flush();
+    expect(older()).toBeNull();
+    expect(asked).toBe(0);
+  });
+
+  it('an empty older page hides the button (a fresh start whose ids run on from an earlier session)', async () => {
+    const source: ChatSource = {
+      connect(on) { on([line(40)], true); return { close() {} }; },
+      older: () => Promise.resolve({ lines: [], more: false }),
+    };
+    act(() => root.render(<PromptBox agent={agent} source={source} send={async () => true} />));
+    await flush();
+    await act(async () => { older()?.click(); });
+    await flush();
+    expect(older()).toBeNull();
+  });
+
+  it('negative control: a source that cannot ask for older pages shows no button', async () => {
+    const source: ChatSource = { connect(on) { on([line(7)], true); return { close() {} }; } };
+    act(() => root.render(<PromptBox agent={agent} source={source} send={async () => true} />));
+    await flush();
+    expect(older()).toBeNull();
+  });
+
+  it('says when a page could not be read, and tries again', async () => {
+    let fail = true;
+    const source: ChatSource = {
+      connect(on) { on([line(5)], true); return { close() {} }; },
+      older: () => (fail ? Promise.reject(new Error('node.offline')) : Promise.resolve({ lines: [line(4)], more: false })),
+    };
+    act(() => root.render(<PromptBox agent={agent} source={source} send={async () => true} />));
+    await flush();
+    await act(async () => { older()?.click(); });
+    await flush();
+    expect(older()?.textContent).toBe('Could not load earlier messages. Try again');
+    fail = false;
+    await act(async () => { older()?.click(); });
+    await flush();
+    expect(host.textContent).toContain('entry 4');
+    expect(older()).toBeNull();
+  });
+});

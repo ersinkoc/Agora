@@ -208,6 +208,37 @@ fn errors_travel_as_codes_with_params() {
     );
 }
 
+/// ADR-0089 decision 4 (M3.3): a page of an agent's older conversation is answered over the socket, off the connection's reader
+/// (agent-165's review): a known agent with no transcript gives an empty page, an unknown one `agent.not_found`, and a command sent
+/// right after it on the same connection is answered too.
+#[test]
+fn an_older_page_is_answered_over_the_socket() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    let e = env("history");
+    let n = node(&e, NodeLimits::default());
+    let mut c = Client::connect(n.socket().unwrap()).unwrap();
+    let agent = started(ok(c.call(start_cmd("shell")))).agent_id;
+    let page = ok(c.call(Cmd::ChatHistory(v1::ChatHistory {
+        agent_id: agent,
+        before_entry_id: 0,
+        limit: 10,
+    })));
+    let Some(v1::command_ok::Result::ChatHistory(p)) = page.result else {
+        panic!("not a page: {page:?}");
+    };
+    assert!(p.entries.is_empty() && !p.more);
+    assert_eq!(
+        err_code(c.call(Cmd::ChatHistory(v1::ChatHistory {
+            agent_id: "agent-404".into(),
+            ..Default::default()
+        }))),
+        "agent.not_found"
+    );
+    ok(c.call(Cmd::ProjectList(v1::ProjectList::default())));
+}
+
 #[test]
 fn resource_limits_are_reported_over_the_wire() {
     if !sh_on_path() {
