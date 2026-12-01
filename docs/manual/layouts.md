@@ -92,6 +92,10 @@ The layout groups buildings into compact blocks as machines are added.
 A building's roofline and materials help tell it apart from the others. Zoom into a floor to see
 its oak flooring, fitted furniture and individual desks. The agent figures have different
 silhouettes by tool family. Their status markers and names show who is working or needs you.
+Terminal, chat and Shell agents have different monitors and equipment at their desks. The scene
+shows schematic screens and live status indicators. Open the agent to read its output.
+See `docs/ux/screens/office-workstations-dark.png` and `docs/ux/screens/office-workstations-light.png`
+for both themes.
 Select an agent to see its figure up close. On a floor, figures move their arms and legs as they
 walk, reach toward the keyboard while working, and raise a hand when they reach the task board.
 Soft shadows follow the figures across the office floor and garden terrace. On the terrace,

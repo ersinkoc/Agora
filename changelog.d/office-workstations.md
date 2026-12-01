@@ -1,0 +1,1 @@
+- Terminal, chat and Shell agents have distinct monitors and desk equipment in the 3D Office, with live status indicators on their screens.

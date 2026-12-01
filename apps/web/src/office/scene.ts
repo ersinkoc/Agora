@@ -210,7 +210,7 @@ export class OfficeScene {
     const geometryKey = JSON.stringify([selection?.machine, selection?.floor, visible.map((building) => [
       building.id, building.online, floorsOf(building).map((floor) => [floor.id, floor.hasBoard,
         // Not the state: a change of state repaints the desk and the mark in place (below), it does not rebuild the campus.
-        desksOf(floor).map((a) => [a.id, a.kind, a.assigned, a.parentId]),
+        desksOf(floor).map((a) => [a.id, a.kind, selection?.floor ? a.terminal : undefined, a.assigned, a.parentId]),
         taskColumns.map((status) => Math.min(4, floor.tasks.filter((task) => task.status === status).length)),
       ]),
     ])]);
@@ -374,7 +374,7 @@ export class OfficeScene {
           const at = origin.clone().add(new Vector3(x, 0, z));
           const paintDesk = desk(b, p, at, agent, building.online, showFloor);
           if (showFloor) this.addTarget({ machine: building.id, floor: floor.id, agent: agent.id },
-            at, new Vector3(1.76, 1.57, 1.67), 0.79, -0.37);
+            at, new Vector3(1.76, 1.60, 1.67), 0.80, -0.37);
           const figure = avatar(b, p, agent, deskIndex, building.online, showFloor);
           figure.human.position.copy(at);
           this.model.add(figure.human);

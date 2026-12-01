@@ -1,4 +1,4 @@
-import { Color, Group, InstancedMesh, Vector3 } from 'three';
+import { Color, Group, InstancedMesh, Matrix4, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { Blocks, desk, type officePalette } from './scenery';
 import { avatar } from './avatar';
@@ -20,22 +20,55 @@ const colorAt = (mesh: InstancedMesh, i: number) => { const c = new Color(); mes
 const batches = (g: Group) => g.children.filter((c): c is InstancedMesh => c instanceof InstancedMesh);
 
 describe('a change of state is painted in place', () => {
-  it('repaints the desk tint and its two state lines, and nothing else', () => {
+  it.each([
+    { kind: 'codex', terminal: true, detail: false },
+    { kind: 'codex', terminal: true, detail: true },
+    { kind: 'wrongstack-acp', terminal: false, detail: true },
+    { kind: 'shell', terminal: true, detail: true },
+  ])('repaints only the tint and screen indicators for $kind (detail $detail)', ({ kind, terminal, detail }) => {
     const b = new Blocks();
     const g = new Group();
-    const paint = desk(b, palette, new Vector3(), agent('working'), true, false);
+    const paint = desk(b, palette, new Vector3(), { ...agent('working'), kind, terminal }, true, detail);
     b.flush(g);
     const all = batches(g);
     const before = all.map((m) => Array.from({ length: m.count }, (_, i) => colorAt(m, i)));
     paint('needs-you');
     const after = all.map((m) => Array.from({ length: m.count }, (_, i) => colorAt(m, i)));
     const changed = after.flatMap((cols, m) => cols.filter((c, i) => c !== before[m]![i]));
-    // The tint (mixed with the slab) and the two glowing lines; the other parts keep their colours.
+    // The tint (mixed with the slab) and the two screen indicators; the other parts keep their colours.
     expect(changed).toHaveLength(3);
     expect(changed.filter((c) => c === 'ff8800')).toHaveLength(2);
     // Negative control: painting the same state again changes nothing more.
     paint('needs-you');
     expect(all.map((m) => Array.from({ length: m.count }, (_, i) => colorAt(m, i)))).toEqual(after);
+  });
+
+  it('uses a tall chat display, a wide terminal and a smaller Shell monitor', () => {
+    const dimensions = (kind: string, terminal: boolean | undefined, detail: boolean) => {
+      const b = new Blocks();
+      const group = new Group();
+      desk(b, palette, new Vector3(), { ...agent('working'), kind, terminal }, true, detail);
+      b.flush(group);
+      const matrix = new Matrix4();
+      for (const batch of batches(group)) {
+        for (let i = 0; i < batch.count; i++) {
+          batch.getMatrixAt(i, matrix);
+          if (Math.abs(matrix.elements[14]! + 1.051) < 0.001) {
+            const size = new Vector3().setFromMatrixScale(matrix);
+            b.dispose();
+            return size;
+          }
+        }
+      }
+      throw new Error('workstation monitor is missing');
+    };
+    const terminal = dimensions('codex', undefined, true);
+    const chat = dimensions('codex', false, true);
+    const shell = dimensions('shell', true, true);
+    expect(chat.y).toBeGreaterThan(chat.x);
+    expect(terminal.x).toBeGreaterThan(shell.x);
+    expect(shell.x).toBeGreaterThan(chat.x);
+    expect(dimensions('codex', false, false)).toEqual(dimensions('shell', true, false));
   });
 
   it('switches the mark between the plain block and "needs you", in the state colour', () => {

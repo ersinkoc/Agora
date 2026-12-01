@@ -6,6 +6,7 @@ export interface OfficeAgent {
   id: string;
   name: string;
   kind?: string;
+  terminal?: boolean;
   parentId?: string;
   state: UiState;
   assigned?: boolean;
@@ -88,7 +89,7 @@ export function officePlan(
     const id = agent.projectId ? `project:${agent.projectId}` : `workspace:${agent.workspace}`;
     const board = agent.projectId ? boardsByProject.get(agent.projectId) : undefined;
     addFloor(building, id, agent.project || board?.project || agent.workspace, agent.projectId).agents.push({
-      id: agent.id, name: agent.name, kind: agent.kind, parentId: agent.parentId,
+      id: agent.id, name: agent.name, kind: agent.kind, terminal: agent.terminal, parentId: agent.parentId,
       state: pending.has(agent.id) ? 'needs-you' : agent.state,
     });
   }

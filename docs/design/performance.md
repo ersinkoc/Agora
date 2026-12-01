@@ -492,6 +492,11 @@ the scenery's soft shadow texture. The mesh uploads only when a projection chang
 six-agent Chromium floor test, the callback p95 was 1.10 ms on the baseline and 1.10–1.40 ms
 across two runs with the change. No callback exceeded 8 ms.
 
+Separate workstation designs (t-675) use the existing instanced prop batches. Each desk still
+updates only its mat and two screen indicators when state changes. In the six-agent Chromium
+floor test the callback p95 was 1.60 ms on the baseline and 1.30 ms with the new desks. No
+callback exceeded 8 ms.
+
 ### Commands through the hub while another machine floods output (architecture review R5)
 
 `crates/agora-hub/tests/flood_latency.rs` (release, `--ignored`; a real hub on loopback, Linux, 4 runtime threads): a window sends an

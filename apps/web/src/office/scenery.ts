@@ -5,6 +5,7 @@ import {
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { UiState } from '../model';
 import { taskColumns, type OfficeAgent, type OfficeFloor } from './model';
+import { workstation } from './workstation';
 import { BASE_FLOOR_Y, DESK_MAT_TOP, FLOOR_D, FLOOR_W } from './floorPlan';
 export { FLOOR_D, FLOOR_W } from './floorPlan';
 
@@ -404,20 +405,12 @@ export function desk(b: Blocks, p: Palette, at: Vector3, agent: OfficeAgent, onl
   const status = online ? p.states[agent.state] : p.states.idle;
   b.shade(x + 0.13, y + 0.086, z - 0.06, 2.92, 3.59, p.shadow);
   const tint = b.addSlot(x, y + DESK_MAT_TOP - 0.026 / 2, z + 0.07, 1.72, 0.026, 1.43, status.clone().lerp(p.slab, 0.88));
-  const lines: Slot[] = [];
   b.add(x, y + 0.69, z - 0.72, 1.77, 0.14, 0.96, p.wood);
   b.add(x, y + 0.767, z - 0.72, 1.71, 0.03, 0.90, p.wood.clone().lerp(p.porcelain, 0.19));
   b.add(x + 0.61, y + 0.367, z - 0.71, 0.42, 0.67, 0.70, p.lane);
   b.add(x + 0.61, y + 0.50, z - 0.333, 0.35, 0.04, 0.045, p.muted);
   b.add(x - 0.70, y + 0.34, z - 0.72, 0.09, 0.68, 0.73, p.line);
-  b.add(x - 0.12, y + 0.81, z - 0.93, 0.36, 0.08, 0.27, p.line);
-  b.add(x - 0.12, y + 0.943, z - 0.99, 0.09, 0.243, 0.10, p.muted);
-  b.add(x - 0.12, y + 1.18, z - 1.045, 0.86, 0.54, 0.11, p.muted);
-  b.add(x - 0.12, y + 1.196, z - 0.978, 0.78, 0.446, 0.029, p.back);
-  for (let i = 0; i < 4; i++) {
-    if (i % 2 === 0) lines.push(b.addSlot(x - 0.28 + i * 0.051, y + 1.332 - i * 0.083, z - 0.956, 0.31 + (i % 3) * 0.061, 0.022, 0.015, status, online));
-    else b.add(x - 0.28 + i * 0.051, y + 1.332 - i * 0.083, z - 0.956, 0.31 + (i % 3) * 0.061, 0.022, 0.015, p.muted, online);
-  }
+  const lines = workstation(b, p, at, agent, status, online, detail);
   b.add(x - 0.12, y + 0.805, z - 0.50, 0.58, 0.047, 0.199, p.line);
   b.add(x + 0.33, y + 0.815, z - 0.49, 0.12, 0.058, 0.16, p.porcelain);
   b.roundProp(x + 0.64, y + 0.895, z - 0.63, 0.14, 0.19, 0.14, p.porcelain);
@@ -432,12 +425,6 @@ export function desk(b: Blocks, p: Palette, at: Vector3, agent: OfficeAgent, onl
       b.add(x - 0.34 + i * 0.072, y + 0.834, z - 0.53, 0.046, 0.016, 0.045, p.muted);
       b.add(x - 0.34 + i * 0.072, y + 0.834, z - 0.467, 0.046, 0.016, 0.045, p.muted);
     }
-    b.add(x - 0.67, y + 0.842, z - 0.91, 0.19, 0.08, 0.26, p.houses[1]!);
-    b.add(x - 0.68, y + 0.897, z - 0.90, 0.17, 0.037, 0.23, p.porcelain);
-    b.add(x + 0.52, y + 0.79, z - 0.96, 0.27, 0.04, 0.23, p.back);
-    b.add(x + 0.52, y + 0.965, z - 0.96, 0.045, 0.32, 0.045, p.muted);
-    b.add(x + 0.52, y + 1.14, z - 0.85, 0.25, 0.065, 0.26, p.stone);
-    b.add(x + 0.52, y + 1.101, z - 0.84, 0.20, 0.018, 0.18, p.porcelain, online);
   }
   return (state) => {
     if (!online) return;

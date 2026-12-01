@@ -98,7 +98,10 @@ export function avatar(b: Blocks, p: Palette, agent: OfficeAgent, index: number,
   // paints it, with no rebuild.
   const marker = new Group();
   const alert = b.figure([[0, 1.76, 0, 0.085, 0.23, 0.085, status], [0, 1.56, 0, 0.084, 0.075, 0.084, status]], online);
-  const plain = b.figure([[0, 1.53, 0, 0.21, 0.11, 0.21, status]], online);
+  // A small light off to one side keeps the monitor visible at desk scale.
+  const plain = detail
+    ? b.figure([[0.26, 1.52, 0, 0.10, 0.10, 0.10, status]], online, 'sphere')
+    : b.figure([[0, 1.53, 0, 0.21, 0.11, 0.21, status]], online);
   marker.add(alert, plain);
   const paint = (state: OfficeAgent['state']) => {
     const needs = state === 'needs-you' && online;
