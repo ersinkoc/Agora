@@ -525,14 +525,14 @@ impl EventQueue {
 
     /// The next event, waiting up to `timeout` for one.
     fn next(&self, timeout: Duration) -> Option<AdapterEvent> {
-        let end = std::time::Instant::now() + timeout;
+        let start = std::time::Instant::now();
         let mut q = self.lock();
         loop {
             if let Some(event) = Self::pop(&mut q) {
                 self.changed.notify_all();
                 return Some(event);
             }
-            let left = end.saturating_duration_since(std::time::Instant::now());
+            let left = timeout.saturating_sub(start.elapsed());
             if left.is_zero() {
                 return None;
             }

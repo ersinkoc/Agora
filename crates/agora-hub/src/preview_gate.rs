@@ -211,15 +211,20 @@ pub struct Rewritten {
 /// A `Host` header's name without its port, when it holds nothing but a host name or an address.
 pub fn host_name_of(host: &str) -> Option<String> {
     let host = host.trim();
-    let name = match host.rfind(']') {
-        Some(end) => &host[..=end],
-        None => host.rsplit_once(':').map_or(host, |(n, _)| n),
-    };
+    if let Some(rest) = host.strip_prefix('[') {
+        let (addr, after) = rest.split_once(']')?;
+        addr.parse::<std::net::Ipv6Addr>().ok()?;
+        if !after.is_empty() && !after.starts_with(':') {
+            return None;
+        }
+        return Some(format!("[{addr}]"));
+    }
+    let name = host.rsplit_once(':').map_or(host, |(n, _)| n);
     let ok = !name.is_empty()
         && name.len() <= 253
         && name
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'[' | b']' | b':'));
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'));
     ok.then(|| name.to_string())
 }
 
@@ -255,11 +260,25 @@ fn origin_port(origin: &str) -> Option<u16> {
     if rest.contains('/') {
         return None;
     }
-    let after = rest.rfind(']').map_or(rest, |end| &rest[end + 1..]);
-    match after.rsplit_once(':') {
-        Some((_, p)) => p.parse().ok(),
-        None => Some(443),
+    let p = if let Some(inner) = rest.strip_prefix('[') {
+        let (addr, after) = inner.split_once(']')?;
+        addr.parse::<std::net::Ipv6Addr>().ok()?;
+        if after.is_empty() {
+            return Some(443);
+        }
+        after.strip_prefix(':')?
+    } else if let Some((name, p)) = rest.split_once(':') {
+        if name.contains(':') {
+            return None;
+        }
+        p
+    } else {
+        return Some(443);
+    };
+    if p.is_empty() || p.len() > 5 || !p.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
     }
+    p.parse::<u16>().ok().filter(|&port| port != 0)
 }
 
 fn has_token(list: &str, token: &str) -> bool {
@@ -1023,5 +1042,15 @@ Set-Cookie: late=1; Expires=Sun, 06 Nov 2094 08:49:37 GMT\r\nSet-Cookie: =namele
         assert_eq!(r.host_name.as_deref(), Some("hub.example"));
         let r = rewrite_request(b"GET / HTTP/1.1\r\nHost: a b\r\n\r\n", &p()).unwrap();
         assert_eq!(r.host_name, None);
+    }
+
+    #[test]
+    fn f498_host_name_and_origin_port_reject_malformed_ipv6_and_plus() {
+        assert_eq!(host_name_of("[::1"), None);
+        assert_eq!(host_name_of("foo[bar]"), None);
+        assert_eq!(host_name_of("[::1]:7443"), Some("[::1]".into()));
+        assert_eq!(origin_port("https://hub.example:+443"), None);
+        assert_eq!(origin_port("https://::1"), None);
+        assert_eq!(origin_port("https://[::1]:7443"), Some(7443));
     }
 }

@@ -736,7 +736,7 @@ pub(super) fn preview_visible(hub: &Hub, event: &v1::Event, owner: bool, user: &
                 return false;
             };
             conn.query_row(
-                "SELECT 1 FROM user_devices WHERE device_id = ?1 AND user_id = ?2",
+                "SELECT 1 FROM user_devices WHERE device_id = ?1 AND user_id = ?2 AND revoked_ms = 0",
                 [creator, user],
                 |_| Ok(()),
             )

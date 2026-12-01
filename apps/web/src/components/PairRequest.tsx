@@ -58,13 +58,16 @@ function PairRequestInner({ request, onAnswer, inline, wide, offline, now: clock
     return () => clearTimeout(timer);
   }, [state.step]);
   const mounted = useRef(true);
+  const busyRef = useRef(false);
   // Set on every mount (StrictMode mounts, cleans up and mounts again in development), cleared when it goes.
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; busyRef.current = false; }; }, []);
   const send = async (approve: boolean) => {
     // Only a send the steps allow goes out (a yes only from the question once it is armed).
-    if (pairCardReducer(state, { type: 'send', approve }) === state) return;
+    if (busyRef.current || pairCardReducer(state, { type: 'send', approve }) === state) return;
+    busyRef.current = true;
     act({ type: 'send', approve });
     const r = await onAnswer(approve, approve && !!request.nameTaken && state.replace).catch((): PairAnswer => 'failed');
+    busyRef.current = false;
     if (mounted.current) act({ type: 'answered', answer: r });
   };
   return <PairCardView request={request} state={state} inline={inline} wide={wide} offline={offline} now={clock ?? ticked}

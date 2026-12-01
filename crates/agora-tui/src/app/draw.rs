@@ -424,7 +424,10 @@ impl App {
         } else {
             format!(
                 "{}  ",
-                clip_to(s.notice, usize::from(a.footer.width) * 2 / 3)
+                clip_to(
+                    &crate::render::plain(s.notice).replace('\n', " "),
+                    usize::from(a.footer.width) * 2 / 3,
+                )
             )
         };
         let (keys, mouse) = footer_fit(

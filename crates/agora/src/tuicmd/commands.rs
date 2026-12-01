@@ -1080,12 +1080,12 @@ pub(super) fn confirm_give(
     area: &dyn Fn() -> Area,
     source: &mut dyn ConfirmSource,
 ) -> bool {
-    let end = Instant::now() + wait;
+    let start = Instant::now();
     let mut at = area();
     let mut fit = source.lines(at);
     let mut fresh = true;
     loop {
-        let left = end.saturating_duration_since(Instant::now());
+        let left = wait.saturating_sub(start.elapsed());
         if left.is_zero() {
             return false;
         }

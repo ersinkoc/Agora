@@ -1023,7 +1023,7 @@ impl Manifest {
                 .chain(u.select.iter().map(|s| &s.path))
                 .all(|p| !p.is_empty());
             let glob_ok = u.glob.starts_with("{home}/")
-                && !u.glob.split('/').any(|c| c == "..")
+                && !u.glob.split(['/', '\\']).any(|c| c == "..")
                 && !u.glob.contains('\0');
             if !paths_ok || !glob_ok || u.format.as_deref().is_some_and(|f| f != "jsonl") {
                 return Err(invalid("usage.file"));
@@ -1109,7 +1109,7 @@ impl Manifest {
                     && sp.id_args.iter().all(|a| !a.contains('\0')));
             let file_ok = sp.file.as_ref().is_none_or(|f| {
                 f.glob.starts_with("{home}/")
-                    && !f.glob.split('/').any(|c| c == "..")
+                    && !f.glob.split(['/', '\\']).any(|c| c == "..")
                     && !f.glob.contains('\0')
                     && !f.id.is_empty()
                     && !f.cwd.is_empty()
@@ -3207,5 +3207,13 @@ mod hooks_tests {
         assert!(Manifest::parse(bad_skills).is_err());
         let bad_mcp = "[agent]\nid = \"t\"\nname = \"T\"\ncommand = \"t\"\n[mcp]\nmethod = \"config_file\"\npath = \".mcp.json\"\nshared_flag = [\"--mcp\", \"{shared_config_file}\\u0000bad\"]\n";
         assert!(Manifest::parse(bad_mcp).is_err());
+    }
+
+    #[test]
+    fn f482_manifest_rejects_backslash_parent_in_globs() {
+        let bad_usage = "[agent]\nid = \"t\"\nname = \"T\"\ncommand = \"t\"\n[usage.file]\nglob = \"{home}/..\\\\..\\\\*.jsonl\"\ncwd = \"c\"\nmodel = \"m\"\ninput = \"i\"\noutput = \"o\"\n";
+        assert!(Manifest::parse(bad_usage).is_err());
+        let bad_session = "[agent]\nid = \"t\"\nname = \"T\"\ncommand = \"t\"\n[session.file]\nglob = \"{home}/..\\\\..\\\\*.jsonl\"\nid = \"i\"\ncwd = \"c\"\n";
+        assert!(Manifest::parse(bad_session).is_err());
     }
 }

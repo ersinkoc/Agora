@@ -57,7 +57,13 @@ impl PortPolicy {
         };
         for entry in value.split(',').map(unquoted).filter(|e| !e.is_empty()) {
             let entry = entry.as_str();
-            let port = |s: &str| s.trim().parse::<u16>().ok().filter(|p| *p != 0);
+            let port = |s: &str| {
+                let s = s.trim();
+                (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+                    .then(|| s.parse::<u16>().ok())
+                    .flatten()
+                    .filter(|p| *p != 0)
+            };
             match key {
                 "preview.privileged_ports" => match port(entry) {
                     Some(p) if u32::from(p) < FIRST_UNPRIVILEGED_PORT => {
@@ -1384,5 +1390,7 @@ mod tests {
             url_host_port("wss://localhost:443/"),
             Some(("localhost".into(), 443))
         );
+        let mut p = PortPolicy::default();
+        assert!(!p.take("preview.privileged_ports", "+80"));
     }
 }

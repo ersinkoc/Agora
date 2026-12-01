@@ -962,8 +962,13 @@ pub fn frame(v: &View<'_>, t: Text<'_>) -> String {
             out.push_str(&fit(&format!(" {line}"), usize::from(right)));
         } else {
             match v.screen {
-                Some(term) if r - 1 + screen_start < term.size().rows => {
-                    out.push_str(&screen_row(term, r - 1 + screen_start, right, v.color));
+                Some(term) if (r - 1).saturating_add(screen_start) < term.size().rows => {
+                    out.push_str(&screen_row(
+                        term,
+                        (r - 1).saturating_add(screen_start),
+                        right,
+                        v.color,
+                    ));
                 }
                 Some(_) => out.push_str(&" ".repeat(usize::from(right))),
                 None if r == 2 && agent.is_some() => {

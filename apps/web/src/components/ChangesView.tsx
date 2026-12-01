@@ -94,7 +94,7 @@ export function ChangesView({ load, read, changed }: {
     setWhole(new Set());
     setTexts(new Map());
     setSingle(new Map());
-    return () => { live = false; };
+    return () => { live = false; rounds.next(); };
   }, [load, round, rounds]);
 
   const setLayout = (l: Layout) => { setLayoutState(l); saveLayout(l); };

@@ -459,7 +459,9 @@ pub fn safe_link(uri: &str) -> Option<&str> {
         return None;
     }
     let port_ok = |port: &str| {
-        !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok()
+        !port.is_empty()
+            && port.bytes().all(|b| b.is_ascii_digit())
+            && port.parse::<u16>().is_ok_and(|p| p != 0)
     };
     if let Some(host) = authority.strip_prefix('[') {
         let close = host.find(']')?;
@@ -1133,6 +1135,16 @@ mod tests {
                 .chars()
                 .count()
                 <= MAX_TITLE + 4
+        );
+    }
+
+    #[test]
+    fn f476_safe_link_rejects_port_zero() {
+        assert_eq!(safe_link("https://example.com:0"), None);
+        assert_eq!(safe_link("https://[::1]:0/path"), None);
+        assert_eq!(
+            safe_link("https://example.com:443/path"),
+            Some("https://example.com:443/path")
         );
     }
 }

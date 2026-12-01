@@ -213,7 +213,7 @@ function useAgentsInstalled(starter: StartForTask | undefined, projectId: string
   const nodes = on && starter ? [...new Set(starter.projects.filter((p) => p.projectId === projectId && offersGive(p.node) && starter.machines.some((m) => m.id === p.node && m.online)).map((p) => p.node))].slice(0, 8) : [];
   const key = nodes.join('\n');
   useEffect(() => {
-    if (!starter || nodes.length === 0) return;
+    if (!starter || nodes.length === 0) { setState('unknown'); return; }
     let live = true;
     void Promise.allSettled(nodes.map((n) => starter.loadKinds(n))).then((all) => {
       if (!live) return;
@@ -234,12 +234,14 @@ export function GiveDialog({ task, give, onClose }: { task: GiveTask; give: Give
   // agent that started it is not indented under nothing.
   const [pick, setPick] = useState<string | undefined>();
   const taskGen = useRef(0);
+  const sendBusy = useRef(false);
   useEffect(() => {
     taskGen.current++;
+    sendBusy.current = false;
     setStep({ at: 'pick' });
     setPick(undefined);
   }, [task.projectId, task.taskId]);
-  useEffect(() => () => { taskGen.current++; }, []);
+  useEffect(() => () => { taskGen.current++; sendBusy.current = false; }, []);
   const picks = modelPicks(all.map((c) => c.agent));
   const candidates = pick ? all.filter((c) => matchesModelPick(c.agent, pick)).map((c) => ({ ...c, depth: 0 })) : all;
   const offerPick = !!pick || picks.providers.length > 1 || picks.models.length > 1;
@@ -250,12 +252,14 @@ export function GiveDialog({ task, give, onClose }: { task: GiveTask; give: Give
   const armed = useRef(false);
   const current = (id: string) => latest.current.agents.find((a) => a.id === id);
   const send = async (agentId: string, fresh?: boolean) => {
+    if (sendBusy.current) return;
     const agent = current(agentId);
     // Checked again at the moment of sending: it may have stopped, been closed or interrupted, or moved to another project meanwhile.
     if (!agent || !canTake(agent, task.projectId, latest.current.online)) {
       setStep({ at: 'result', agent: agent ?? ({ id: agentId, name: '', machine: '' } as AgentTileModel), result: { ok: false, key: cannotTakeKey(agent, latest.current.online) } });
       return;
     }
+    sendBusy.current = true;
     const gen = taskGen.current;
     setStep({ at: 'confirm', agentId, busy: true, fresh });
     try {
@@ -265,6 +269,8 @@ export function GiveDialog({ task, give, onClose }: { task: GiveTask; give: Give
     } catch {
       if (taskGen.current !== gen) return;
       setStep({ at: 'result', agent, result: { ok: false, key: 'give-failed' }, fresh });
+    } finally {
+      if (taskGen.current === gen) sendBusy.current = false;
     }
   };
   // The ordinary start: what it refused stays in its own window (with the trust command and the rest), and is shown again in the picker

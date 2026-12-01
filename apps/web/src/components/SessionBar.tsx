@@ -41,17 +41,19 @@ export function SessionBar({ agentKey, session, choose, setConfig, disabled, sta
   const [refused, setRefused] = useState<ReadonlySet<string>>(() => new Set());
   const seen = useRef(new Set<string>());
   const agentGen = useRef(0);
+  const busyRef = useRef(false);
   const [failed, setFailed] = useState<string | false>(false); // the locale key of what to say when a change did not go through
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     agentGen.current++;
+    busyRef.current = false;
     setWaits([]);
     setRefused(new Set());
     seen.current.clear();
     setFailed(false);
     setBusy(false);
   }, [agentKey]);
-  useEffect(() => () => { agentGen.current++; }, []);
+  useEffect(() => () => { agentGen.current++; busyRef.current = false; }, []);
   // How long it has run, when this window saw it start; moves once a second-ish (every 15 s is enough for minutes).
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => { if (!startedMs || disabled) return; const id = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(id); }, [startedMs, disabled]);
@@ -103,7 +105,8 @@ export function SessionBar({ agentKey, session, choose, setConfig, disabled, sta
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [waits, approvals, session, disabled]);
   const apply = async (kind: OptionKind, id: string) => {
-    if (!choose) return;
+    if (!choose || busyRef.current) return;
+    busyRef.current = true;
     const gen = agentGen.current;
     setWaits((w) => w.filter((x) => x.control !== kind));
     setBusy(true);
@@ -114,7 +117,7 @@ export function SessionBar({ agentKey, session, choose, setConfig, disabled, sta
     } catch {
       if (agentGen.current === gen) setFailed('session-change-failed');
     } finally {
-      if (agentGen.current === gen) setBusy(false);
+      if (agentGen.current === gen) { busyRef.current = false; setBusy(false); }
     }
   };
   const pick = (kind: OptionKind, id: string) => {
@@ -145,7 +148,8 @@ export function SessionBar({ agentKey, session, choose, setConfig, disabled, sta
   // way and waits for the owner's approval card (Amendment A).
   const groups = useMemo(() => configGroups(session), [session]);
   const applyConfig = async (o: ConfigOptionModel, value: string) => {
-    if (!setConfig || value === o.current) return;
+    if (!setConfig || busyRef.current || value === o.current) return;
+    busyRef.current = true;
     const gen = agentGen.current;
     setFailed(false);
     setWaits((w) => w.filter((x) => x.control !== o.id));
@@ -157,7 +161,7 @@ export function SessionBar({ agentKey, session, choose, setConfig, disabled, sta
     } catch {
       if (agentGen.current === gen) setFailed('session-change-failed');
     } finally {
-      if (agentGen.current === gen) setBusy(false);
+      if (agentGen.current === gen) { busyRef.current = false; setBusy(false); }
     }
   };
   const choiceName = (o: ConfigOptionModel, c: { id: string; name: string; skipsPermissions: boolean }): string => {

@@ -93,12 +93,12 @@ fn line(w: &Listed, now_ms: u64) -> String {
     };
     format!(
         "{}\t{}\t{reason}\t{}\t{}\t{}\t{}",
-        w.path.display(),
+        shown(&w.path.display().to_string()),
         w.state.code(),
         size_token(w.size_bytes, w.size_truncated),
         w.free_since_ms
             .map_or_else(|| "-".to_string(), |f| age_token(now_ms.saturating_sub(f))),
-        w.branch,
+        shown(&w.branch),
         needed_token(&w.needed)
     )
 }

@@ -326,7 +326,11 @@ pub(crate) fn forbidden_executable(exe: &str) -> bool {
         return true;
     }
     // Whatever extension a platform runs it by is the same program: `node.exe`, `bash.exe`, `powershell.exe -c` are a shell too.
-    let mut e = exe.to_ascii_lowercase();
+    let mut e = exe
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(exe)
+        .to_ascii_lowercase();
     while let Some(bare) = [".exe", ".cmd", ".bat", ".ps1", ".com"]
         .iter()
         .find_map(|x| e.strip_suffix(x))

@@ -475,7 +475,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
               if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setSlashOff(true); return; }
             }
             // Enter sends, Shift+Enter starts a new line; a key that only confirms an input method's candidate is not a send (Safari too).
-            if (e.key === 'Enter' && !e.shiftKey) e.preventDefault();
+            if (e.key === 'Enter' && !e.shiftKey && !composing) e.preventDefault();
             if (sendsOnEnter({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode }, Date.now() - composedAt.current)) void go();
           }} />}
         <div className="flex items-end gap-3">

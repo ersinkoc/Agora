@@ -44,6 +44,9 @@ export function WorkspaceCleanup({ machine, actions, onClose, initial, only }: {
   useEffect(() => {
     if (initial) return;
     const mine = ++asked.current;
+    setList(undefined);
+    setFailure(undefined);
+    setDone(undefined);
     actions.list(machine.id).then((all) => {
       if (!mounted.current || mine !== asked.current) return;
       const l = only === undefined ? all : agentWorkspace(all, only);

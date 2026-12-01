@@ -558,12 +558,12 @@ pub fn status(
     let Ok(mut child) = cmd.spawn() else {
         return Status::Unknown;
     };
-    let end = std::time::Instant::now() + limit;
+    let start = std::time::Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(s)) if s.success() => return Status::Ready,
             Ok(Some(_)) => return Status::NeedsLogin,
-            Ok(None) if std::time::Instant::now() < end => {
+            Ok(None) if start.elapsed() < limit => {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
             _ => {
@@ -909,6 +909,21 @@ mod tests {
             Status::Unknown
         );
         assert_eq!(status(&[], "FAKE_HOME", &d, &scrub, t), Status::Unavailable);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn f481_status_duration_max_no_panic() {
+        let d = std::env::temp_dir().join(format!("agora-f481-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let _ = status(
+            &["/bin/true".into()],
+            "FAKE_HOME",
+            &d,
+            &[],
+            std::time::Duration::MAX,
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -175,6 +175,7 @@ export function usePersonalNotices(command: Command | undefined, view: View | un
       (got) => { if (gen.current === mine) setRows(got); },
       (e) => { if (gen.current === mine && isRefusal(e)) silenced.current = true; },
     );
+    return () => { gen.current++; };
   }, [asks, command, hint]);
   return asks ? rows : [];
 }

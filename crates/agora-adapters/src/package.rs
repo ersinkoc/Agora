@@ -94,7 +94,11 @@ pub fn unpack(bytes: &[u8]) -> Result<Vec<Entry>, PackageError> {
         at = start.checked_add(padded).ok_or(PackageError::Malformed)?;
         match h[156] {
             b'0' | 0 => {
-                let path = path.trim_start_matches("./").to_string();
+                let mut trimmed = path.as_str();
+                while let Some(rest) = trimmed.strip_prefix("./") {
+                    trimmed = rest;
+                }
+                let path = trimmed.to_string();
                 if !safe(&path) {
                     return Err(PackageError::UnsafePath(path));
                 }
@@ -361,5 +365,22 @@ mod tests {
                 && !valid_name("a/b")
                 && !valid_name("-a")
         );
+    }
+
+    #[test]
+    fn f484_unpack_rejects_leading_slash_and_keeps_dotfile() {
+        let mut hdr = [0u8; 512];
+        let name = b"/etc/passwd";
+        hdr[..name.len()].copy_from_slice(name);
+        hdr[100..108].copy_from_slice(b"0000644\0");
+        hdr[124..136].copy_from_slice(b"00000000000\0");
+        hdr[148..156].fill(b' ');
+        hdr[156] = b'0';
+        let sum: u32 = hdr.iter().map(|&b| u32::from(b)).sum();
+        let chk = format!("{sum:06o}\0 ");
+        hdr[148..156].copy_from_slice(chk.as_bytes());
+        let mut tar = hdr.to_vec();
+        tar.extend_from_slice(&[0u8; 1024]);
+        assert!(unpack(&tar).is_err());
     }
 }

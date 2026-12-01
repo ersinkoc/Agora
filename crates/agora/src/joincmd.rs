@@ -87,7 +87,12 @@ pub(crate) fn pick(
     if !terminal {
         return Pick::NeedsTerminal;
     }
-    match ask(count).and_then(|t| t.trim().parse::<usize>().ok()) {
+    match ask(count).and_then(|t| {
+        let s = t.trim();
+        (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| s.parse::<usize>().ok())
+            .flatten()
+    }) {
         Some(i) if (1..=count).contains(&i) => Pick::One(i - 1),
         _ => Pick::None,
     }

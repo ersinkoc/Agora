@@ -322,7 +322,10 @@ fn preview_validity(store: Arc<SqliteStore>) -> crate::preview_net::Validity {
         let Ok(conn) = store.lock() else {
             return false;
         };
-        let session_alive = conn
+        let Ok(tx) = conn.unchecked_transaction() else {
+            return false;
+        };
+        let session_alive = tx
             .query_row(
                 "SELECT 1 FROM sessions WHERE token_hash = ?1 AND expires_ms > ?2",
                 rusqlite::params![
@@ -332,7 +335,7 @@ fn preview_validity(store: Arc<SqliteStore>) -> crate::preview_net::Validity {
                 |_| Ok(()),
             )
             .is_ok();
-        let device_theirs = conn
+        let device_theirs = tx
             .query_row(
                 "SELECT 1 FROM user_devices WHERE device_id = ?1 AND user_id = ?2 AND revoked_ms = 0",
                 [creator, user],

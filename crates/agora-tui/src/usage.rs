@@ -174,7 +174,9 @@ impl Usage {
                 tokens,
                 context_pct: (a.context_window > 0).then(|| {
                     u32::try_from(
-                        (a.context_tokens.saturating_mul(100) + a.context_window / 2)
+                        a.context_tokens
+                            .saturating_mul(100)
+                            .saturating_add(a.context_window / 2)
                             / a.context_window,
                     )
                     .unwrap_or(100)
@@ -417,5 +419,18 @@ mod tests {
         assert_eq!(short(999), "999");
         assert_eq!(short(1_250), "1.2k");
         assert_eq!(short(3_400_000), "3.4M");
+    }
+
+    #[test]
+    fn f474_usage_of_saturates_context_pct() {
+        let mut s = agora_protocol::v1::Snapshot::default();
+        s.agents.push(agora_protocol::v1::AgentSnapshot {
+            agent_id: "a1".into(),
+            context_tokens: u64::MAX,
+            context_window: 100,
+            ..Default::default()
+        });
+        let u = Usage::of(&s, &[], &[], 0);
+        assert_eq!(u.by_project[0].agents[0].context_pct, Some(100));
     }
 }

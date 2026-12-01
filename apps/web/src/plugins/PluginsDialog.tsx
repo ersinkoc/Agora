@@ -50,7 +50,8 @@ export function PluginsDialog({ onClose }: { onClose: () => void }) {
   const hubTwin = (id: string) => [...replaced, ...plugins].find((p) => !p.dev && p.plugin.manifest.id === id)?.plugin.manifest.name;
   const [screen, setScreen] = useState<Screen>({ at: 'list' });
   const screenGen = useRef(0);
-  useEffect(() => () => { screenGen.current++; }, []);
+  const saving = useRef(false);
+  useEffect(() => () => { screenGen.current++; saving.current = false; }, []);
   const goScreen = (next: Screen) => { screenGen.current++; setScreen(next); };
   const file = useRef<HTMLInputElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -59,7 +60,14 @@ export function PluginsDialog({ onClose }: { onClose: () => void }) {
   const choose = async (f: File | undefined, handle?: WatchedFile) => {
     if (!f) return;
     const gen = screenGen.current;
-    const r = await pluginStore.check(f);
+    let r: Awaited<ReturnType<typeof pluginStore.check>>;
+    try {
+      r = await pluginStore.check(f);
+    } catch {
+      if (file.current) file.current.value = '';
+      if (screenGen.current === gen) goScreen({ at: 'list', error: packageErrorText('format') });
+      return;
+    }
     if (file.current) file.current.value = '';
     if (screenGen.current !== gen) return;
     if (!r.ok) { goScreen({ at: 'list', error: packageErrorText(r.code, r.detail) }); return; }
@@ -77,7 +85,6 @@ export function PluginsDialog({ onClose }: { onClose: () => void }) {
     if (picked === 'failed') file.current?.click();
     else if (picked) await choose(picked.file, picked.handle);
   };
-  const saving = useRef(false);
   const save = async (s: Extract<Screen, { at: 'grant' }>) => {
     if (saving.current) return;
     if (s.text === undefined) {
@@ -87,6 +94,8 @@ export function PluginsDialog({ onClose }: { onClose: () => void }) {
         const kept = await pluginStore.regrant(s.plugin.manifest.id, s.allow);
         if (screenGen.current !== gen) return;
         goScreen(kept ? { at: 'list' } : { at: 'list', error: t('plugin-grant-failed') });
+      } catch {
+        if (screenGen.current === gen) goScreen({ at: 'list', error: t('plugin-grant-failed') });
       } finally {
         saving.current = false;
       }

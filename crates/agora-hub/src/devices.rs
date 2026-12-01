@@ -179,16 +179,19 @@ impl<'a> Devices<'a> {
         }
         let mut conn = self.store.lock().map_err(store_error)?;
         let tx = crate::store::write_tx(&mut conn).map_err(|e| store_error(e.into()))?;
-        let existing: Option<(String, Vec<u8>)> = tx
+        let existing: Option<(String, Vec<u8>, i64)> = tx
             .query_row(
-                "SELECT user_id, public_key FROM user_devices WHERE device_id = ?1",
+                "SELECT user_id, public_key, revoked_ms FROM user_devices WHERE device_id = ?1",
                 [&r.device_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()
             .map_err(|e| store_error(e.into()))?;
         match existing {
-            Some((owner, key)) if owner != user || key != r.public_key => {
+            Some((_, _, revoked_ms)) if revoked_ms != 0 => {
+                Err(Error::new(ErrorCode::DeviceUnknown).with("device_id", r.device_id.as_str()))
+            }
+            Some((owner, key, _)) if owner != user || key != r.public_key => {
                 Err(Error::new(ErrorCode::DeviceKeyMismatch)
                     .with("device_id", r.device_id.as_str()))
             }
@@ -228,7 +231,10 @@ impl<'a> Devices<'a> {
 
     fn rows(&self, user: Option<&str>) -> Result<Vec<DeviceInfo>, Error> {
         let conn = self.store.lock().map_err(store_error)?;
-        Self::rows_in(&conn, user)
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(|e| store_error(e.into()))?;
+        Self::rows_in(&tx, user)
     }
 
     fn rows_in(conn: &rusqlite::Connection, user: Option<&str>) -> Result<Vec<DeviceInfo>, Error> {

@@ -36,7 +36,7 @@ export function useHighlightedFile(path: string | undefined, lines: string[] | u
         const split = out === undefined ? undefined : splitHighlighted(out);
         // Only if it lines up: the same number of lines as the text (otherwise plain is the safe answer).
         if (live && split && split.length === lines.length) setHtml(split);
-      });
+      }).catch(() => {});
     }, 0);
     return () => { live = false; clearTimeout(timer); };
   }, [path, lines]);
@@ -64,7 +64,7 @@ export function useHighlightedLines(path: string | undefined, texts: string[]): 
         else setHtml(out);
       };
       slice();
-    });
+    }).catch(() => {});
     return () => { live = false; if (timer) clearTimeout(timer); };
   }, [path, key]); // eslint-disable-line react-hooks/exhaustive-deps
   return html;
@@ -76,10 +76,11 @@ export function useHighlightedLines(path: string | undefined, texts: string[]): 
 export function useHighlightedCode(lang: string, text: string): string | undefined {
   const [html, setHtml] = useState<string | undefined>();
   useEffect(() => {
+    setHtml(undefined);
     const language = languageOfTag(lang);
-    if (!language || text.length > MAX_HIGHLIGHT_CHARS) { setHtml(undefined); return; }
+    if (!language || text.length > MAX_HIGHLIGHT_CHARS) return;
     let live = true;
-    const timer = setTimeout(() => { void loaded().then((hl) => { if (live && hl) setHtml(hl.highlight(text, language)); }); }, 120);
+    const timer = setTimeout(() => { void loaded().then((hl) => { if (live && hl) setHtml(hl.highlight(text, language)); }).catch(() => {}); }, 120);
     return () => { live = false; clearTimeout(timer); };
   }, [lang, text]);
   return html;

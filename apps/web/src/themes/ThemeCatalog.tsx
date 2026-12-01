@@ -52,7 +52,7 @@ function CatalogSection({ ask }: { ask: CatalogAsk }) {
     setShown(undefined);
     setBusy(new Set());
     setProblems(undefined);
-    void loadCatalog(ask).then((l) => { if (!stop) setList(l); });
+    void loadCatalog(ask).then((l) => { if (!stop) setList(l); }, () => { if (!stop) setList(undefined); });
     return () => { stop = true; };
   }, [ask]);
   if (!list?.on) return null;

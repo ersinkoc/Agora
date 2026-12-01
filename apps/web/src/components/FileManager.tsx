@@ -238,7 +238,8 @@ export function FileManager({ files, rootName, onTerminal, terminalWhy }: {
   const toggle = (path: string) => setExpanded((o) => { const n = new Set(o); if (n.has(path)) n.delete(path); else n.add(path); return n; });
 
   const copyPath = async () => {
-    try { await navigator.clipboard.writeText(focusPath ?? (dir || '.')); say('fm-copied'); } catch { say('fm-copy-failed'); }
+    const gen = generation.current;
+    try { await navigator.clipboard.writeText(focusPath ?? (dir || '.')); if (generation.current === gen) say('fm-copied'); } catch { if (generation.current === gen) say('fm-copy-failed'); }
   };
   const download = async (item: FileItem) => {
     const gen = generation.current;

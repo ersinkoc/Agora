@@ -115,7 +115,7 @@ fn renewal(link_dir: &Path, now: i64) -> Option<Check> {
         // near.
         Some(s) if s.code == "hub_old" => Some(made(
             "cert-renew-hub-old",
-            if ends - now < agora_hub::ca::EXPIRY_WARN_DAYS * 86_400 {
+            if ends.saturating_sub(now) < agora_hub::ca::EXPIRY_WARN_DAYS * 86_400 {
                 Status::Warn
             } else {
                 Status::Ok

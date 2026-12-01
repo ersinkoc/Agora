@@ -566,7 +566,9 @@ where
             let Some(rf) = relay_frames.try_recv() else {
                 break;
             };
-            room -= rf.payload.len() as i64;
+            if paced {
+                room = room.saturating_sub(i64::try_from(rf.payload.len()).unwrap_or(i64::MAX));
+            }
             conn.send(&frame(rf.stream, rf.kind, rf.payload)).await?;
         }
         for s in relays.take_closed() {
@@ -618,7 +620,9 @@ where
         let received = tokio::select! {
             r = tokio::time::timeout(PUSH, conn.recv()) => r,
             Some(rf) = relay_frames.recv(), if !paced || room > 0 => {
-                room -= rf.payload.len() as i64;
+                if paced {
+                    room = room.saturating_sub(i64::try_from(rf.payload.len()).unwrap_or(i64::MAX));
+                }
                 conn.send(&frame(rf.stream, rf.kind, rf.payload)).await?;
                 continue;
             }

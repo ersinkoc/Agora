@@ -239,7 +239,8 @@ impl<'a> Plugins<'a> {
         offset: u64,
     ) -> Result<PluginFetchResult, Error> {
         let conn = self.store.lock().map_err(|_| internal())?;
-        let total: Option<i64> = conn
+        let tx = conn.unchecked_transaction().map_err(|_| internal())?;
+        let total: Option<i64> = tx
             .query_row(
                 "SELECT length(package) FROM plugins WHERE id = ?1 AND sha256 = ?2",
                 params![plugin_id, sha256],
@@ -253,7 +254,7 @@ impl<'a> Plugins<'a> {
         }
         let len = (total - offset).min(PIECE as u64);
         // SQLite's substr counts a blob's bytes from 1; it loads the whole blob (at most 2 MiB) to cut the piece.
-        let data: Vec<u8> = conn
+        let data: Vec<u8> = tx
             .query_row(
                 "SELECT substr(package, ?3, ?4) FROM plugins WHERE id = ?1 AND sha256 = ?2",
                 params![plugin_id, sha256, to_i64(offset + 1), to_i64(len)],

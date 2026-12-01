@@ -38,32 +38,33 @@ export function SignedInSettings({ load, end, now: fixedNow }: {
   const [ending, setEnding] = useState<string>();
   const [endFailed, setEndFailed] = useState<string>();
   // An answer for an earlier load, or after the card is gone, changes nothing; one Sign out at a time.
-  const gen = useRef(0);
+  const loadGen = useRef(0);
+  const endGen = useRef(0);
   const busy = useRef(false);
   const refresh = useCallback(() => {
-    const mine = ++gen.current;
+    const mine = ++loadGen.current;
     void load().then(
-      (r) => { if (gen.current === mine) { setFailed(!r); if (r) setSessions(r.sessions); } },
-      () => { if (gen.current === mine) setFailed(true); },
+      (r) => { if (loadGen.current === mine) { setFailed(!r); if (r) setSessions(r.sessions); } },
+      () => { if (loadGen.current === mine) setFailed(true); },
     );
   }, [load]);
   useEffect(() => { refresh(); }, [refresh]);
-  useEffect(() => () => { gen.current++; busy.current = false; }, []);
+  useEffect(() => () => { loadGen.current++; endGen.current++; busy.current = false; }, []);
   const signOut = (s: SessionInfo) => {
     if (busy.current) return;
     busy.current = true;
     setEnding(s.id);
     setEndFailed(undefined);
-    const mine = gen.current;
+    const mine = endGen.current;
     void end(s.id).then(
       (r) => {
-        if (gen.current !== mine) return;
+        if (endGen.current !== mine) return;
         busy.current = false;
         setEnding(undefined);
         if (r === 'failed') setEndFailed(s.id);
         refresh();
       },
-      () => { if (gen.current === mine) { busy.current = false; setEnding(undefined); setEndFailed(s.id); } },
+      () => { if (endGen.current === mine) { busy.current = false; setEnding(undefined); setEndFailed(s.id); } },
     );
   };
   const now = fixedNow ?? Date.now();

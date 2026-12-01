@@ -179,7 +179,8 @@ impl<'a> Shares<'a> {
     /// The live items (not the removals), by name, each with what machines refused of it; the signed word only `with_content`.
     pub fn list(&self, with_content: bool) -> Result<Vec<ShareItemInfo>, Error> {
         let conn = self.store.lock().map_err(internal)?;
-        let mut stmt = conn
+        let tx = conn.unchecked_transaction().map_err(internal)?;
+        let mut stmt = tx
             .prepare("SELECT signed FROM shared_items WHERE kind != 0 ORDER BY name")
             .map_err(internal)?;
         let words: Vec<Vec<u8>> = stmt
@@ -190,7 +191,7 @@ impl<'a> Shares<'a> {
         let mut out = Vec::with_capacity(words.len());
         for bytes in words {
             let w = ShareItemSigned::decode(bytes.as_slice()).map_err(internal)?;
-            let mut refusals = conn
+            let mut refusals = tx
                 .prepare_cached(
                     "SELECT node_id, item_hash, code, reason FROM shared_item_refusals WHERE name = ?1 ORDER BY node_id",
                 )

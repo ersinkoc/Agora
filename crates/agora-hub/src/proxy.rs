@@ -144,7 +144,7 @@ fn authority_host(authority: &str) -> Option<String> {
         }
     };
     let host = host.strip_suffix('.').unwrap_or(host);
-    if host.is_empty() {
+    if host.is_empty() || host.ends_with('.') {
         return None;
     }
     Some(host.to_ascii_lowercase())
@@ -1124,5 +1124,11 @@ mod tests {
         ));
         *GATE.lock().unwrap() = None;
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn f499_authority_host_rejects_double_trailing_dot() {
+        assert_eq!(authority_host("example.com."), Some("example.com".into()));
+        assert_eq!(authority_host("example.com.."), None);
     }
 }

@@ -84,8 +84,16 @@ export function ProjectGitHub({ projectId, onInvestigated, showDrafts }: { proje
   const [adding, setAdding] = useState(false);
   const [investigationFailed, setInvestigationFailed] = useState(false);
   const [draftSelection, setDraftSelection] = useState<{ scope: string; target: DraftTarget }>();
+  // F461: another project's page never shows under this one; a dropped link keeps the last page (agora-86's review).
+  const shownFor = useRef(projectId);
   useEffect(() => {
     const token = ++generation.current;
+    if (shownFor.current !== projectId) {
+      shownFor.current = projectId;
+      setResult(undefined);
+      setFailed(false);
+      setInvestigationFailed(false);
+    }
     if (!command || !live) return;
     let next: ReturnType<typeof setTimeout> | undefined;
     const read = async () => {

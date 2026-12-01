@@ -160,7 +160,12 @@ impl DirAssets {
     }
 
     fn read(&self, rel: &Path) -> Option<Asset> {
-        let body = std::fs::read(self.root.join(rel)).ok()?;
+        let root = std::fs::canonicalize(&self.root).ok()?;
+        let path = std::fs::canonicalize(self.root.join(rel)).ok()?;
+        if !path.starts_with(&root) {
+            return None;
+        }
+        let body = std::fs::read(path).ok()?;
         Some(Asset {
             content_type: content_type(rel),
             body,

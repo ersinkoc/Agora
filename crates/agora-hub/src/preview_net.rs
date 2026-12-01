@@ -95,6 +95,16 @@ pub struct PreviewNet {
     epoch: watch::Sender<u64>,
 }
 
+impl Drop for PreviewNet {
+    fn drop(&mut self) {
+        if let Ok(mut g) = self.inner.lock() {
+            for (_, task) in g.listeners.drain() {
+                task.abort();
+            }
+        }
+    }
+}
+
 fn now_ms() -> u64 {
     crate::server::now_ms()
 }
@@ -135,12 +145,21 @@ impl PreviewNet {
         };
         let (first, last) = pool.unwrap_or(default_pool);
         let mut g = self.lock();
+        let active: Vec<u16> = g.listeners.keys().copied().collect();
+        let any_active = !active.is_empty();
+        for port in active {
+            Self::drop_port_locked(&mut g, port);
+        }
         g.config = Some(Config {
             ip: listen.ip(),
             hub_port: listen.port(),
             slot,
         });
         g.pool = Some(PortPool::new(first, last));
+        drop(g);
+        if any_active {
+            self.revoked();
+        }
     }
 
     /// A node's `PreviewChanged`: an open forward is remembered; one that ended is forgotten and, if the hub carries it, its port, its
@@ -387,17 +406,27 @@ impl PreviewNet {
 /// The port a `Host` header names (443 when it names none, as a browser sends it for `https`).
 fn host_port(host: &str) -> Option<u16> {
     let host = host.trim();
-    // `[::1]:7443`, `name:7443`, `name`.
-    let after = match host.rfind(']') {
-        Some(end) => &host[end + 1..],
-        None => host,
+    // `[::1]:7443`, `[::1]`, `name:7443`, `name`.
+    let port_part = if let Some(rest) = host.strip_prefix('[') {
+        let (addr, after) = rest.split_once(']')?;
+        addr.parse::<std::net::Ipv6Addr>().ok()?;
+        if after.is_empty() {
+            return Some(443);
+        }
+        after.strip_prefix(':')?
+    } else if let Some((name, p)) = host.split_once(':') {
+        if name.contains(':') {
+            return None;
+        }
+        p
+    } else {
+        return Some(443);
     };
-    match after.rsplit_once(':') {
-        Some((_, p)) if host.starts_with('[') || !p.is_empty() => p.parse().ok(),
-        _ if host.starts_with('[') && after.is_empty() => Some(443),
-        None => Some(443),
-        _ => None,
+    if port_part.is_empty() || port_part.len() > 5 || !port_part.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
     }
+    port_part.parse::<u16>().ok().filter(|&p| p != 0)
 }
 
 async fn accept(net: Arc<PreviewNet>, port: u16, listener: tokio::net::TcpListener, slot: TlsSlot) {
@@ -1233,5 +1262,15 @@ mod tests {
             None,
         );
         assert_eq!(net.frame_src("127.0.0.1:65535"), Some(String::new()));
+    }
+
+    #[test]
+    fn f496_host_port_rejects_plus_and_unbracketed_ipv6() {
+        assert_eq!(host_port("hub.example:+7443"), None);
+        assert_eq!(host_port("::1"), None);
+        assert_eq!(host_port("[::1]:0"), None);
+        assert_eq!(host_port("[::1]:7443"), Some(7443));
+        assert_eq!(host_port("[::1]"), Some(443));
+        assert_eq!(host_port("hub.example:7443"), Some(7443));
     }
 }

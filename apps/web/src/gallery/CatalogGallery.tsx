@@ -203,7 +203,11 @@ function Screenshot({ id, index, className }: { id: string; index: number; class
   const [shot, setShot] = useState<{ src: string; alt: string } | null | undefined>();
   useEffect(() => {
     let stop = false;
-    void pluginStore.screenshot(id, index).then((s) => { if (!stop) setShot(s ?? null); });
+    setShot(undefined);
+    void pluginStore.screenshot(id, index).then(
+      (s) => { if (!stop) setShot(s ?? null); },
+      () => { if (!stop) setShot(null); },
+    );
     return () => { stop = true; };
   }, [id, index]);
   if (!shot) return <div className={`grid place-items-center bg-surface-2 text-caption text-muted ${className}`} aria-hidden>{shot === null ? '' : t('catalog-gallery-preview-loading')}</div>;

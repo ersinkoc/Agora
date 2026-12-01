@@ -137,6 +137,7 @@ export function ProjectGitHubDrafts({ scope, command, canPrepare, canReadStatus,
   useEffect(() => {
     const token = ++generation.current;
     setBusy(false);
+    setError(undefined);
     setDrafts(undefined);
     setPrepared(undefined);
     setDelivery(undefined);

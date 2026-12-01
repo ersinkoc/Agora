@@ -52,7 +52,11 @@ fn parse(args: &[String]) -> Option<Ask> {
         match a.as_str() {
             "--window" => {
                 let mut parts = it.next()?.splitn(3, ':');
-                let minutes = parts.next()?.parse().ok()?;
+                let raw = parts.next()?;
+                let minutes = (!raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit()))
+                    .then(|| raw.parse::<u64>().ok())
+                    .flatten()
+                    .filter(|&m| m > 0)?;
                 let (percent, resets) = (parts.next()?, parts.next()?);
                 if !path_ok(percent) || !path_ok(resets) {
                     return None;
@@ -308,5 +312,12 @@ mod tests {
         // A reporter the chained command would start finds this and does nothing (no report twice, no loop).
         assert_eq!(std::fs::read_to_string(dir.join("nested")).unwrap(), "1");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn f477_statusline_parse_rejects_plus_and_zero() {
+        assert!(parse(&["--window".into(), "+300:a:b".into()]).is_none());
+        assert!(parse(&["--window".into(), "0:a:b".into()]).is_none());
+        assert!(parse(&["--window".into(), "300:a:b".into()]).is_some());
     }
 }

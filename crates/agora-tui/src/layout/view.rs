@@ -354,7 +354,7 @@ pub fn pane_title(p: &Pane, tiles: &Tiles<'_>) -> String {
         }
         (Draws::Empty, _) => t(key!("tui-layout-panel-empty"), &[]),
         (Draws::Elsewhere(name), _) => t(name, &[]),
-        (Draws::Unknown, _) => p.panel.clone(),
+        (Draws::Unknown, _) => crate::render::plain(&p.panel).replace('\n', " "),
     }
 }
 

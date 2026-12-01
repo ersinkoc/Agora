@@ -14,11 +14,9 @@ pub(super) fn read_key(rx: &mpsc::Receiver<u8>, wait: Duration) -> Option<u8> {
 /// [`read_key`] for a typed line: an arrow (or any other `ESC [` sequence) is skipped, never read as the letter or key it stands for
 /// in a list.
 pub(super) fn read_text_key(rx: &mpsc::Receiver<u8>, wait: Duration) -> Option<u8> {
-    let end = Instant::now() + wait;
+    let start = Instant::now();
     loop {
-        let k = rx
-            .recv_timeout(end.saturating_duration_since(Instant::now()))
-            .ok()?;
+        let k = rx.recv_timeout(wait.saturating_sub(start.elapsed())).ok()?;
         if k != 0x1b {
             return Some(k);
         }
@@ -97,9 +95,9 @@ pub(super) fn escape_key(rx: &mpsc::Receiver<u8>) -> Option<u8> {
 /// A key within `wait` (`Some(Some(k))`), or the window resized meanwhile (`Some(None)`: draw again for the new size), or nothing:
 /// no key in time, or the terminal is gone (`None`). For the screens a question draws itself (the folder picker, the reader).
 pub(super) fn key_or_resize(rx: &mpsc::Receiver<u8>, wait: Duration) -> Option<Option<u8>> {
-    let end = Instant::now() + wait;
+    let start = Instant::now();
     let area = window_area();
-    while Instant::now() < end {
+    while start.elapsed() < wait {
         match read_key_or_gone(rx, Duration::from_millis(50)) {
             Ok(Some(k)) => return Some(Some(k)),
             Err(()) => return None,

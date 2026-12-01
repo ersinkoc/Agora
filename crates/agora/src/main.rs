@@ -397,6 +397,12 @@ pub(crate) struct Opts {
     positional: Vec<String>,
 }
 
+fn parse_uint<T: std::str::FromStr>(s: &str) -> Option<T> {
+    (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| s.parse().ok())
+        .flatten()
+}
+
 fn parse(args: &[String]) -> Option<Opts> {
     let mut o = Opts::default();
     let mut it = args.iter();
@@ -417,9 +423,9 @@ fn parse(args: &[String]) -> Option<Opts> {
                 o.projects.push(v.into());
                 o.project = Some(v.clone());
             }
-            "--max-agents" => o.max_agents = Some(it.next()?.parse().ok()?),
+            "--max-agents" => o.max_agents = Some(parse_uint(it.next()?)?),
             "--hub-dir" => o.hub_dir = Some(it.next()?.into()),
-            "--keep" => o.keep = Some(it.next()?.parse().ok()?),
+            "--keep" => o.keep = Some(parse_uint(it.next()?)?),
             "--web" => o.web = Some(it.next()?.into()),
             "--listen" => o.listen = Some(it.next()?.clone()),
             "--name" => o.names.push(it.next()?.clone()),
@@ -427,7 +433,7 @@ fn parse(args: &[String]) -> Option<Opts> {
             "--ca" => o.ca = Some(it.next()?.into()),
             "--code" => o.code = Some(it.next()?.clone()),
             "--id" => o.id = Some(it.next()?.clone()),
-            "--port" => o.port = Some(it.next()?.parse().ok()?),
+            "--port" => o.port = Some(parse_uint(it.next()?)?),
             "--url" => o.url = Some(it.next()?.clone()),
             "--ntfy" => o.ntfy = Some(it.next()?.clone()),
             "--webhook" => o.webhook = Some(it.next()?.clone()),
@@ -436,7 +442,7 @@ fn parse(args: &[String]) -> Option<Opts> {
             "--metrics" => o.metrics = true,
             "--preview-ports" => {
                 let (a, b) = it.next()?.split_once('-')?;
-                let (a, b): (u16, u16) = (a.parse().ok()?, b.parse().ok()?);
+                let (a, b): (u16, u16) = (parse_uint(a)?, parse_uint(b)?);
                 if a == 0 || b < a || b - a >= 256 {
                     return None;
                 }
@@ -446,7 +452,7 @@ fn parse(args: &[String]) -> Option<Opts> {
             "--trust-header" => o.trust_header = Some(it.next()?.clone()),
             "--host" => o.hosts.push(it.next()?.clone()),
             "--proxy-addr" => o.proxy_addrs.push(it.next()?.clone()),
-            "--expires" => o.expires = Some(it.next()?.parse().ok()?),
+            "--expires" => o.expires = Some(parse_uint(it.next()?)?),
             "--old" => o.old = true,
             "--agents" => o.agents = true,
             "--refuse-return" => o.refuse_return = true,
@@ -457,8 +463,8 @@ fn parse(args: &[String]) -> Option<Opts> {
             "--version" => o.version = Some(it.next()?.clone()),
             "--check" => o.check = true,
             "--registry" => o.registry = Some(it.next()?.clone()),
-            "--minutes" => o.minutes = Some(it.next()?.parse().ok()?),
-            "--since" => o.since = Some(it.next()?.parse().ok()?),
+            "--minutes" => o.minutes = Some(parse_uint(it.next()?)?),
+            "--since" => o.since = Some(parse_uint(it.next()?)?),
             "--who" => o.who = Some(it.next()?.clone()),
             "--role" => o.role = Some(it.next()?.clone()),
             "--root-key" => o.root_key = Some(it.next()?.into()),
@@ -477,7 +483,7 @@ fn parse(args: &[String]) -> Option<Opts> {
             "--save" => o.save = true,
             "--wait" => o.wait = true,
             "--force" => o.force = true,
-            "--timeout" => o.timeout = Some(it.next()?.parse().ok()?),
+            "--timeout" => o.timeout = Some(parse_uint(it.next()?)?),
             "--until" => o.until = Some(it.next()?.clone()),
             "--agent" => o.agent = Some(it.next()?.clone()),
             "--json" => o.json = true,
@@ -2012,6 +2018,19 @@ mod agent_list_tests {
         assert_eq!(
             agent_list_lines(&list),
             ["agent-1\tclaude-code\tworking\tinterrupted\tresume"]
+        );
+    }
+
+    #[test]
+    fn f502_parse_uint_rejects_plus() {
+        let s = |v: &str| v.to_string();
+        assert!(parse(&[s("--port"), s("+8443")]).is_none());
+        assert!(parse(&[s("--max-agents"), s("+5")]).is_none());
+        assert!(parse(&[s("--preview-ports"), s("+1000-1005")]).is_none());
+        assert!(parse(&[s("--timeout"), s("+10")]).is_none());
+        assert_eq!(
+            parse(&[s("--port"), s("8443")]).and_then(|o| o.port),
+            Some(8443)
         );
     }
 }

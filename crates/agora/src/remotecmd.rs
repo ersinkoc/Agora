@@ -173,7 +173,11 @@ fn read_serve(dir: &Path) -> Option<ServeRecord> {
             .map(str::to_string)
     };
     Some(ServeRecord {
-        port: value("port")?.parse().ok().filter(|p| *p != 0)?,
+        port: value("port")
+            .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))?
+            .parse()
+            .ok()
+            .filter(|p| *p != 0)?,
         target: value("target")?,
         name: checked_name(&value("name")?)?,
     })

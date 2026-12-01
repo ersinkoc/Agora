@@ -37,7 +37,13 @@ fn parse(args: &[String]) -> Option<Ask> {
                 it.next()?;
             }
             "--session-from" => ask.session_from = Some(it.next()?.clone()),
-            "--seq" => ask.seq = Some(it.next()?.parse().ok()?),
+            "--seq" => {
+                let raw = it.next()?;
+                let seq = (!raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit()))
+                    .then(|| raw.parse::<u64>().ok())
+                    .flatten()?;
+                ask.seq = Some(seq);
+            }
             _ => return None,
         }
     }
@@ -218,5 +224,11 @@ mod tests {
         // No socket at all: nothing, at once.
         assert!(send(&dir.join("none.sock"), &text, Instant::now() + BUDGET).is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn f477_report_parse_rejects_plus_in_seq() {
+        assert!(parse(&["--state".into(), "idle".into(), "--seq".into(), "+1".into()]).is_none());
+        assert!(parse(&["--state".into(), "idle".into(), "--seq".into(), "1".into()]).is_some());
     }
 }

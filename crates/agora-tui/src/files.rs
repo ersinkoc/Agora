@@ -116,10 +116,7 @@ pub fn read_failure(code: &str, t: Text<'_>) -> String {
     if code == "files.secret" {
         t(key!("tui-files-secret"), &[])
     } else {
-        t(
-            key!("tui-files-failed"),
-            &[("code", Arg::Str(code.to_string()))],
-        )
+        t(key!("tui-files-failed"), &[("code", Arg::Str(plain(code)))])
     }
 }
 
@@ -147,7 +144,7 @@ pub fn draw_listing(
         room,
     );
     let head = Line::from(vec![
-        Span::styled(title.to_string(), strong),
+        Span::styled(plain(title), strong),
         Span::styled(format!("  /{}", plain(path)), dim),
     ]);
     let body: Vec<Line<'_>> = if entries.is_empty() {
@@ -215,7 +212,7 @@ pub fn draw_file(
     let dim = Style::default().add_modifier(Modifier::DIM);
     let room = usize::from(f.area().height.saturating_sub(2)).max(1);
     let head = Line::from(vec![
-        Span::styled(title.to_string(), strong),
+        Span::styled(plain(title), strong),
         Span::styled(format!("  /{}", plain(path)), dim),
     ]);
     let (body, at) = match content {

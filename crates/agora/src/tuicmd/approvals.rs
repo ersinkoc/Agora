@@ -496,9 +496,9 @@ pub(super) fn read_answer(
     lines: &[String],
     wait: Duration,
 ) -> Option<u8> {
-    let end = Instant::now() + wait;
+    let start = Instant::now();
     loop {
-        let left = end.saturating_duration_since(Instant::now());
+        let left = wait.saturating_sub(start.elapsed());
         if left.is_zero() {
             return None;
         }

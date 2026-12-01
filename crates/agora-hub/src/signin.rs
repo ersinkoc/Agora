@@ -350,9 +350,10 @@ impl<'a> SignIn<'a> {
         now_ms: u64,
     ) -> Result<Option<Vec<SessionRow>>, SignInError> {
         let conn = self.store.lock()?;
+        let tx = conn.unchecked_transaction()?;
         let mine = token_hash(token);
         let now = to_i64(now_ms);
-        let owner: Option<Option<String>> = conn
+        let owner: Option<Option<String>> = tx
             .query_row(
                 "SELECT user_id FROM sessions WHERE token_hash = ?1 AND expires_ms > ?2",
                 params![mine, now],
@@ -362,7 +363,7 @@ impl<'a> SignIn<'a> {
         let Some(owner) = owner else {
             return Ok(None);
         };
-        let mut stmt = conn.prepare(
+        let mut stmt = tx.prepare(
             "SELECT token_hash, created_ms, expires_ms, origin FROM sessions
              WHERE user_id IS ?1 AND expires_ms > ?2 ORDER BY created_ms DESC, token_hash",
         )?;

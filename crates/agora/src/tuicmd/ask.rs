@@ -198,9 +198,9 @@ impl Over<'_> {
         pick: fn(&[AppEvent], Area, &[String]) -> Option<u8>,
     ) -> Option<u8> {
         // `lines` is on the screen already, drawn at `self.drawn`.
-        let end = Instant::now() + wait;
+        let start = Instant::now();
         loop {
-            let left = end.saturating_duration_since(Instant::now());
+            let left = wait.saturating_sub(start.elapsed());
             if left.is_zero() {
                 return None;
             }

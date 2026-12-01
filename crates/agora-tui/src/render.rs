@@ -363,7 +363,7 @@ pub fn render(
         out.push(format!("{dim}{}{reset}", t(key!("tui-hint-open"), &[])));
     }
     if !notice.is_empty() {
-        out.push(notice.to_string());
+        out.push(visible(notice));
     }
     out.push(format!("{dim}{}{reset}", t(key!("tui-quit-hint"), &[])));
     out

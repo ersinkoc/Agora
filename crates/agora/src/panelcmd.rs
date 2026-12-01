@@ -69,7 +69,10 @@ fn hub_host_port(url: &str) -> Option<String> {
             && p.parse::<u16>().is_ok_and(|n| n != 0)
     };
     if let Some(v6) = host.strip_prefix('[') {
-        let (_, tail) = v6.split_once(']')?;
+        let (addr, tail) = v6.split_once(']')?;
+        if addr.parse::<std::net::Ipv6Addr>().is_err() {
+            return None;
+        }
         return if tail.is_empty() {
             Some(format!("{host}:443"))
         } else if tail.strip_prefix(':').is_some_and(valid_port) {
@@ -518,5 +521,7 @@ mod tests {
         assert_eq!(hub_host_port("wss://[::1]:/"), None);
         assert_eq!(hub_host_port("wss://example.com:99999/"), None);
         assert_eq!(hub_host_port("WSS://[::1]/"), Some("[::1]:443".into()));
+        assert_eq!(hub_host_port("wss://[]/"), None);
+        assert_eq!(hub_host_port("wss://[not-an-ip]:7443/"), None);
     }
 }

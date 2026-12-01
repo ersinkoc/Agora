@@ -153,6 +153,8 @@ export function App() {
     const { code, rest } = readCode(window.location.hash);
     if (code === undefined) return;
     window.history.replaceState(null, '', window.location.pathname + window.location.search + rest);
+    // No stop flag (agora-86's review of F492): the code is read once and removed from the address, so under StrictMode's second mount
+    // nothing would sign in; App never unmounts, and a sign-in or a code set after an unmount is harmless.
     void signInFromLink(code, async () => (await refreshInfo()) ?? NO_PASSWORD, (c) => { void trySignIn(c); }, setLinkCode);
   }, [trySignIn, refreshInfo]);
   const [live, setLive] = useState<View | undefined>();
@@ -556,7 +558,7 @@ export function App() {
     setPublicNames([]);
     if (!token) return;
     let on = true;
-    const ask = () => { void listSessions(token).then((r) => { if (on && r) setPublicNames((was) => (was.join('\n') === r.publicNames.join('\n') ? was : r.publicNames)); }); };
+    const ask = () => { void listSessions(token).then((r) => { if (on && r) setPublicNames((was) => (was.join('\n') === r.publicNames.join('\n') ? was : r.publicNames)); }, () => {}); };
     ask();
     const timer = window.setInterval(ask, 60_000);
     return () => { on = false; window.clearInterval(timer); };
@@ -801,10 +803,16 @@ export function App() {
   const catalogTab = hash === '#/catalog' ? 'themes' as const : hash === '#/catalog/plugins' ? 'plugins' as const : undefined;
   const showsHome = current === undefined && hash !== '#/gallery' && !catalogTab && !settingsDemo && !isSettingsHash(hash) && !isMachinesHash(hash) && !(hash === '#/audit' && hub) && !(hash === '#/theme' && phone) && !phoneDetails;
   // "Allow a new machine to join": back to Home, where the window for new machines is; its own button asks, this only brings it into view.
+  const pairingFocusTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => { if (pairingFocusTimer.current !== undefined) window.clearTimeout(pairingFocusTimer.current); }, []);
   const showPairing = useCallback(() => {
     go('#/');
     if (!phone) requestPanel('fleet');
-    window.setTimeout(() => document.querySelector<HTMLElement>('.pair-window button:not(:disabled)')?.focus(), 50);
+    if (pairingFocusTimer.current !== undefined) window.clearTimeout(pairingFocusTimer.current);
+    pairingFocusTimer.current = window.setTimeout(() => {
+      pairingFocusTimer.current = undefined;
+      document.querySelector<HTMLElement>('.pair-window button:not(:disabled)')?.focus();
+    }, 50);
   }, [go, phone]);
   // Back to the window (the panes live there); from the window itself (the demo included) nothing moves.
   const toWindow = useCallback(() => { if (!['', '#/', '#/demo'].includes(hash)) go('#/'); }, [hash, go]);
