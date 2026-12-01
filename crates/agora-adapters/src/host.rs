@@ -277,6 +277,8 @@ pub enum HostError {
     /// here. Callers count the request as given, never as failed (no prompt taken back, no queued one dropped, no decision recorded as
     /// not delivered).
     Detached,
+    /// t-575: the adapter said more than [`START_BYTES`] before its session's start was answered; the node stops reading it.
+    StartTooLarge,
     /// The adapter answered with a JSON-RPC error; `data` is its `{code, params}` if it sent one.
     Rpc {
         code: i64,
@@ -297,6 +299,11 @@ impl std::fmt::Display for HostError {
             ),
             Self::Exited => write!(f, "the adapter exited"),
             Self::Detached => write!(f, "the node let the adapter go before it answered"),
+            Self::StartTooLarge => write!(
+                f,
+                "the adapter said more than {} MiB before its session started",
+                START_BYTES >> 20
+            ),
             Self::Rpc { code, .. } => match self.reason() {
                 Some((reason, _)) => write!(f, "the adapter returned error {code} ({reason})"),
                 None => write!(f, "the adapter returned error {code}"),
@@ -430,6 +437,10 @@ pub const DETACH_WAIT: Duration = Duration::from_secs(2);
 /// One event always fits an empty queue, so a single 4 MiB line still passes.
 pub const EVENT_QUEUE: usize = 64;
 pub const EVENT_QUEUE_BYTES: usize = 8 * 1024 * 1024;
+/// t-575: the most bytes of lines an adapter's events may hold before its session's start is answered (see `Queued::starting`): a
+/// resume's replay of a long conversation fits well within; past it the start fails ([`HostError::StartTooLarge`]) and the node
+/// stops the adapter, instead of holding everything a hostile one writes until the start's timeout.
+pub const START_BYTES: usize = 64 * 1024 * 1024;
 
 /// What the reader of an adapter's output hands the supervisor (t-570): at most [`EVENT_QUEUE`] events and [`EVENT_QUEUE_BYTES`]. Past
 /// either the reader waits, so it reads no more of the adapter's output: the pipe fills and the adapter blocks on its own writes, as
@@ -450,8 +461,11 @@ struct Queued {
     unbounded: bool,
     /// The session has not been started yet: the answer to `session/start` comes through this reader after whatever the adapter says
     /// first (a resume's whole replay, ADR-0104 B1), and the supervisor waits for that answer, so nothing waits for room until it is
-    /// in ([`EventQueue::started`]). As before t-570 for that span; bounded from then on.
+    /// in ([`EventQueue::started`]); within [`START_BYTES`] (t-575). Bounded by the queue's limits from then on.
     starting: bool,
+    /// t-575: the start window's bytes ran past [`START_BYTES`]: the reader stopped, and the start fails with
+    /// [`HostError::StartTooLarge`].
+    start_overflow: bool,
 }
 
 impl EventQueue {
@@ -462,6 +476,10 @@ impl EventQueue {
     /// Queues an event read from a line of `size` bytes, waiting for room; `false` once nobody will take it.
     fn push(&self, event: AdapterEvent, size: usize) -> bool {
         let mut q = self.lock();
+        if q.starting && q.bytes.saturating_add(size) > START_BYTES {
+            q.start_overflow = true;
+            return false;
+        }
         while !q.gone
             && !q.unbounded
             && !q.starting
@@ -531,6 +549,11 @@ impl EventQueue {
         let q = Self::default();
         q.lock().starting = true;
         q
+    }
+
+    /// t-575: whether the reader stopped because the start window ran past [`START_BYTES`].
+    fn start_overflowed(&self) -> bool {
+        self.lock().start_overflow
     }
 
     /// The answer to `session/start` is in: the bound holds from now.
@@ -1858,6 +1881,11 @@ fn read_loop<R: Read>(
                     false
                 }
             });
+        } else if events.start_overflowed() {
+            // t-575: the start waits for its answer; it is told why there will be none.
+            for (_, w) in p.map.drain() {
+                let _ = w.answer.send(Err(HostError::StartTooLarge));
+            }
         } else {
             p.map.clear();
         }
@@ -2404,8 +2432,15 @@ mod tests {
                 continue;
             };
             if method == "session/start" {
-                for i in 0..500 {
-                    let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"method\":\"chat/append\",\"params\":{{\"sessionId\":\"s1\",\"text\":{{\"text\":\"replay {i}\"}}}}}}");
+                // `big`: 70 items of about 1 MiB, past the start window's cap; otherwise 500 small ones (a resume's replay).
+                let big = std::env::var("AGORA_TEST_FLOOD_START_CHILD").is_ok_and(|v| v == "big");
+                let (count, pad) = if big {
+                    (70, "x".repeat(1 << 20))
+                } else {
+                    (500, String::new())
+                };
+                for i in 0..count {
+                    let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"method\":\"chat/append\",\"params\":{{\"sessionId\":\"s1\",\"text\":{{\"text\":\"replay {i}{pad}\"}}}}}}");
                 }
             }
             let _ = writeln!(
@@ -2458,6 +2493,41 @@ mod tests {
         assert!(
             !adapter.events.lock().starting,
             "bounded once the session has started"
+        );
+    }
+
+    /// t-575: what an adapter says before its session's start is answered is bounded too, at `START_BYTES` (64 MiB) of lines: past it
+    /// the start fails at once (the node then stops the adapter) instead of the node holding all of it. 70 items of 1 MiB before the
+    /// answer: before, all 70 MiB were held and the start succeeded.
+    #[test]
+    fn a_flood_past_the_start_cap_fails_the_start() {
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "host::tests::flood_before_session_start_child",
+                "--nocapture",
+            ])
+            .env("AGORA_TEST_FLOOD_START_CHILD", "big")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let adapter = Adapter::attach_child(child, |stdout, pending, ignored, read, tx| {
+            std::thread::Builder::new()
+                .spawn(move || read_loop(stdout, &pending, &ignored, &read, &tx))
+        })
+        .unwrap();
+        let started = std::time::Instant::now();
+        let session = adapter.start_session("/p", "/w", None, Duration::from_secs(30));
+        assert!(
+            matches!(session, Err(HostError::StartTooLarge)),
+            "{session:?}"
+        );
+        assert!(adapter.events.lock().bytes <= START_BYTES);
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "took {:?}",
+            started.elapsed()
         );
     }
 

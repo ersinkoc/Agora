@@ -161,6 +161,7 @@ came from (one always fits), until its supervisor takes them; past that it reads
 taken, so the pipe fills and an adapter that writes faster than the node handles blocks on its own writes, and nothing is dropped
 (t-570; `agora_adapters::host::EVENT_QUEUE`). Until `session/start` is answered nothing waits for room, since that answer comes
 through the same reader after whatever the adapter says first (a resume's replay of the conversation) and the node waits for it;
+what it says then is held up to 64 MiB of lines, and past that the start fails and the node stops the adapter (t-575);
 when the node lets a held adapter go, what is still read is taken without that wait too.
 JSON uses the proto3 mapping (lowerCamelCase, enum names or numbers, 64-bit integers
 as strings or numbers on input). `agora-fake-agent --adapter` is the reference fake adapter used in tests.

@@ -8,10 +8,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **An adapter's start window is not bounded** (t-570, 2026-12-01): the node bounds an adapter's queued events (64, 8 MiB; host.rs
-  `EventQueue`) only once `session/start` is answered, since that answer comes after a resume's replay. Until then, or its 60 s
-  timeout, an adapter's events are not bounded (as before t-570). A byte cap for that window (e.g. 64 MiB, then end the start with an
-  error) would close it.
 - **Input behind other panes' output** (ADR-0022 "input beats output", `scripts/perf-panes.mjs` with `PERF_SPLIT`, design/performance.md
   "One key's way, timed at each point"): with a release build and five panes of one window flooding at 58 MB/s, a key's echo in a sixth
   pane is p50 24–31 ms, p95 60–83 ms in headless Chromium (t-567; the 42–59 ms of t-562 was mostly the debug build). Left: wire spikes of
