@@ -102,6 +102,7 @@ mod app_tests {
                     dialog: None,
                     note: None,
                     tiles: &[],
+                    frame: None,
                     colors,
                     t: &text,
                 },
@@ -660,6 +661,7 @@ mod app_tests {
                     dialog: None,
                     note: None,
                     tiles: &[],
+                    frame: None,
                     colors: ColorMode::Mono,
                     t: &text,
                 },
@@ -706,6 +708,7 @@ mod app_tests {
                         dialog: None,
                         note: None,
                         tiles: &[],
+                        frame: None,
                         colors,
                         t: &text,
                     },
@@ -874,6 +877,7 @@ mod app_tests {
                     dialog: None,
                     note: None,
                     tiles: &[],
+                    frame: None,
                     colors: ColorMode::Full,
                     t: &text,
                 },
@@ -929,6 +933,7 @@ mod app_tests {
                     dialog: Some(&question),
                     note: None,
                     tiles: &[],
+                    frame: None,
                     colors: ColorMode::Full,
                     t: &text,
                 },
@@ -1401,6 +1406,7 @@ mod app_tests {
                         dialog: None,
                         note: None,
                         tiles: &[],
+                        frame: None,
                         colors: ColorMode::Mono,
                         t: &text,
                     },
@@ -1717,6 +1723,7 @@ mod app_tests {
                     dialog: None,
                     note: None,
                     tiles: &[],
+                    frame: None,
                     colors: ColorMode::Full,
                     t: &text,
                 },
@@ -2660,6 +2667,68 @@ mod theme_tests {
         frame_in_front(look, colors, dialog, 0)
     }
 
+    /// ADR-0113 amendment: with a frame colour, the tab in front is followed by a block in that colour, where a space was (so the
+    /// tabs keep their columns); without one, or on a terminal without colours, the space stays.
+    #[test]
+    fn the_tab_in_front_carries_its_machines_frame_colour() {
+        let rows = rows();
+        let app = App {
+            tabs: vec!["mac/agent-1".into(), "mac/agent-2".into()],
+            active: 0,
+            selected: 0,
+            ..App::default()
+        };
+        let tabs_row = |frame, colors| {
+            let mut tui =
+                Tui::new(ratatui::backend::TestBackend::new(AREA.width, AREA.height)).unwrap();
+            let details = vec![String::new()];
+            let text = |_: &str, _: &[(&str, agora_i18n::Arg)]| String::new();
+            tui.draw(|f| {
+                app.draw(
+                    f,
+                    &Screen {
+                        rows: &rows,
+                        terminal: None,
+                        details: &details,
+                        notice: "",
+                        panels: None,
+                        no_screen: None,
+                        conversation: None,
+                        dialog: None,
+                        note: None,
+                        tiles: &[],
+                        frame,
+                        colors,
+                        t: &text,
+                    },
+                );
+            })
+            .unwrap();
+            let buf = tui.backend().buffer().clone();
+            let y = app.areas(AREA).tabs.y;
+            (0..AREA.width)
+                .map(|x| (buf[(x, y)].symbol().to_string(), buf[(x, y)].fg))
+                .collect::<Vec<_>>()
+        };
+        let teal = crate::machine_colour::MachineColour::Teal;
+        let with = tabs_row(Some(teal), ColorMode::Full);
+        let blocks: Vec<_> = with.iter().filter(|(c, _)| c == "\u{258c}").collect();
+        assert_eq!(blocks.len(), 1, "{with:?}");
+        assert_eq!(blocks[0].1, teal.color(ColorMode::Full).unwrap());
+        let without = tabs_row(None, ColorMode::Full);
+        assert!(!without.iter().any(|(c, _)| c == "\u{258c}"));
+        // The block takes the space's place: everything after it is where it was.
+        let symbols = |r: &[(String, Color)]| {
+            r.iter()
+                .map(|(c, _)| c.replace('\u{258c}', " "))
+                .collect::<String>()
+        };
+        assert_eq!(symbols(&with), symbols(&without));
+        assert!(!tabs_row(Some(teal), ColorMode::Mono)
+            .iter()
+            .any(|(c, _)| c == "\u{258c}"));
+    }
+
     /// [`frame`] with tab `active` in front (1: the tab of the agent that needs the user).
     fn frame_in_front(
         look: Option<Shell>,
@@ -2692,6 +2761,7 @@ mod theme_tests {
                     dialog,
                     note: None,
                     tiles: &[],
+                    frame: None,
                     colors,
                     t: &text,
                 },
@@ -2877,6 +2947,7 @@ mod theme_tests {
                         dialog: None,
                         note: None,
                         tiles: &[],
+                        frame: None,
                         colors,
                         t: &text,
                     },
@@ -3053,6 +3124,7 @@ mod theme_tests {
                             dialog: None,
                             note: None,
                             tiles: &[],
+                            frame: None,
                             colors,
                             t: &text,
                         },
@@ -3519,6 +3591,7 @@ mod layout_tests {
                     dialog: None,
                     note: None,
                     tiles: &tiles,
+                    frame: None,
                     colors: ColorMode::Mono,
                     t: &text,
                 },
@@ -3612,6 +3685,7 @@ mod layout_tests {
             dialog: None,
             note: None,
             tiles: &[],
+            frame: None,
             panels: None,
             colors: ColorMode::default(),
             t,

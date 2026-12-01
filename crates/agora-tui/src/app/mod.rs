@@ -244,6 +244,9 @@ pub struct Screen<'a> {
     pub note: Option<&'a [String]>,
     /// ADR-0068: the screens of the other agents on screen in a tiled layout, by agent id (the one in focus is [`Screen::terminal`]).
     pub tiles: &'a [(&'a str, &'a dyn Terminal)],
+    /// ADR-0113 amendment: the frame colour of the machine the active agent runs on, when the client knows two machines or more; the
+    /// rule under the tabs is drawn in it.
+    pub frame: Option<crate::machine_colour::MachineColour>,
     pub colors: ColorMode,
     pub t: Text<'a>,
 }

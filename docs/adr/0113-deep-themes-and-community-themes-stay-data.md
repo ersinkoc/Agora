@@ -171,4 +171,7 @@ project), so a person does not type into the wrong machine. Built as follows (t-
 - **Where it shows.** With two machines or more, an agent's pane bar carries a 2 px line of its machine's colour along its lower edge
   (the focus and "needs you" ring keeps the upper edge), and each machine card has a **Frame colour** row of swatches. With one
   machine nothing is shown.
-- **Build status.** The web window is built (docs/ux/main-window.md). The terminal client follows with the same vectors.
+- **Build status.** The web window is built (docs/ux/main-window.md). The terminal client shows each machine's default colour
+  (`crates/agora-tui/src/machine_colour.rs`, the same vectors): with two machines or more, the tab in front is followed by a block
+  in its machine's colour (in place of the space, so the tabs keep their columns), and under a theme with pane borders the rule
+  under the tabs takes that colour. It keeps no choice of its own yet: a colour chosen in a browser stays in that browser.

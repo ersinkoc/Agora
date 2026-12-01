@@ -259,8 +259,11 @@ frame with grants and safe mode (#1218, #1236, #1238), and its evidence audit (#
   Rosé Pine Dawn and Solarized were left out: with their own colours (and Agora's in the slots they have none for) they cannot pass
   the readability rules without a warning ([why, per variant](../ux/themes.md#starter-themes))
 - [ ] **M5.3 A colour per machine or project** (ADR-0113 amendment, decided 2026-11-30): a frame colour that keeps a person from typing into the
-  wrong machine; the web window built (t-326: per device, pane bar and machine card), the terminal client and a synced choice (a schema
-  decision) left; per project later
+  wrong machine
+  - [x] per machine, in the web window and the terminal client (t-326: chosen per device in the browser, the pane bar and the
+    machine card; the tab in front in the terminal client)
+  - [ ] a choice synced across a person's devices (a third UserSettings key: a schema decision)
+  - [ ] per project
 - [ ] **M5.4 Plugins can act** (ADR-0114 Amendment B accepted for P1 and P2, starting with the user-gesture proof.
   P3 to P5 each need a further **decision**)
   - [ ] the gesture proof (build step 1, B3), the desktop webviews left: `scripts/e2e-plugin-gesture.mjs`, in CI under Chromium and

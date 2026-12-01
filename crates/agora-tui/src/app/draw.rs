@@ -56,9 +56,17 @@ impl App {
             buf.set_style(a.inspector_box, inspector.fill);
             buf.set_style(a.footer, footer.fill);
         }
-        for (rule, width) in [(a.tab_rule, a.tabs.width), (a.footer_rule, whole.width)] {
+        // ADR-0113 amendment: the rule under the tabs in the active agent's machine colour, with two machines or more.
+        let tab_line = match s.frame.and_then(|c| c.color(s.colors)) {
+            Some(c) => line.fg(c),
+            None => line,
+        };
+        for (rule, width, style) in [
+            (a.tab_rule, a.tabs.width, tab_line),
+            (a.footer_rule, whole.width, line),
+        ] {
             if let Some(r) = rule {
-                Span::styled(chrome.rule().repeat(usize::from(width)), line).render(r, buf);
+                Span::styled(chrome.rule().repeat(usize::from(width)), style).render(r, buf);
             }
         }
 
@@ -209,7 +217,16 @@ impl App {
                         },
                     )),
                 }
-                spans.push(Span::raw(" "));
+                // ADR-0113 amendment: right after the tab in front, its machine's colour as a block in place of the space (so the tabs keep
+                // their places for the mouse), with two machines or more.
+                match s
+                    .frame
+                    .and_then(|c| c.color(s.colors))
+                    .filter(|_| i == self.active)
+                {
+                    Some(c) => spans.push(Span::styled("\u{258c}", Style::default().fg(c))),
+                    None => spans.push(Span::raw(" ")),
+                }
             }
             // At the bar's right end: how many agents not in front need the user, so a wait is never missed inside a tab. It has priority
             // over the program's title: it is drawn in a place of its own, and the title takes what is left.

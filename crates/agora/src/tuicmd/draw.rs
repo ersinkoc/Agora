@@ -200,6 +200,11 @@ pub(super) fn draw_console(
     if note.is_some() {
         c.note.drawn = true;
     }
+    // ADR-0113 amendment: the active agent's machine colour, when the client knows two machines or more.
+    let frame = c
+        .snapshot
+        .as_ref()
+        .and_then(|s| agora_tui::machine_colour::frame_of(s, c.app.active_agent()?));
     let (app, colors) = (&c.app, c.colors);
     let drawn = c.window.draw(|f| {
         app.draw(
@@ -215,6 +220,7 @@ pub(super) fn draw_console(
                 dialog,
                 note: note.as_deref(),
                 tiles: &tile_screens,
+                frame,
                 colors,
                 t: &text,
             },

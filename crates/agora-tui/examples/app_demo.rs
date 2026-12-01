@@ -114,6 +114,7 @@ fn run(
                         dialog: None,
                         note: None,
                         tiles: &[],
+                        frame: None,
                         colors,
                         t: &text,
                     },

@@ -16,6 +16,7 @@ pub mod input;
 pub mod keys;
 pub mod launch;
 pub mod layout;
+pub mod machine_colour;
 pub mod pair;
 pub mod pane;
 pub mod panels;
