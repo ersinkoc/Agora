@@ -143,6 +143,7 @@ dependencies = [
  "agora-vt",
  "base64 0.22.1",
  "getrandom",
+ "httparse",
  "prost",
  "rcgen",
  "ring",

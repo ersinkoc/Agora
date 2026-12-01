@@ -667,6 +667,7 @@ pub struct Node {
     resume_wait: Option<JoinHandle<()>>,
     git_watch: Option<JoinHandle<()>>,
     github_watch: Option<JoinHandle<()>>,
+    github_webhook: Option<JoinHandle<()>>,
     /// ADR-0064: the workspace clean-up.
     workspace_clean: Option<JoinHandle<()>>,
     pub supervisor: Arc<Mutex<Supervisor>>,

@@ -32,6 +32,8 @@ x509-parser = { version = "0.18", features = ["verify"] }
 serde_json = "1"
 # ADR-0141: a node-local GitHub App client with bounded HTTP requests; no HTTP runtime on the supervision thread.
 ureq = { version = "3.5", default-features = false, features = ["rustls-no-provider"] }
+# ADR-0144: parse bounded webhook request headers behind a local HTTPS proxy. Already in the lockfile.
+httparse = "1"
 # Use the system root store, as the hub does for outbound HTTPS.
 rustls-native-certs = "0.8"
 # ADR-0141: typed GitHub JSON and the node-local binding file; already used elsewhere in the workspace.

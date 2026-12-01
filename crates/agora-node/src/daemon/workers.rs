@@ -282,6 +282,7 @@ impl Node {
             self.resume_wait.take(),
             self.git_watch.take(),
             self.github_watch.take(),
+            self.github_webhook.take(),
             self.workspace_clean.take(),
             self.devices_watch.take(),
             self.preview_watch.take(),

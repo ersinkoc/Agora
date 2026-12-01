@@ -166,6 +166,25 @@ unbinding and are readable by a database operator or from a backup. Titles are p
 the hub and node limit manual checks per person and binding. The node keeps its provider backoff,
 and the hub audits each admitted request and the first repeated rate-limit refusal.
 
+## GitHub webhook intake (ADR-0144)
+
+The node listens on IPv4 loopback only after the operator enables a binding and configures a port
+and Host. The deployment's HTTPS proxy on the tracking machine supplies the external endpoint.
+The receiver bounds header and body sizes and time spent reading a request. It rejects ambiguous
+framing and checks the configured Host. The App-specific secret is separate from the App key and
+loaded from an owner-only file on the node. Constant-time HMAC-SHA-256 verification covers the
+original request bytes before JSON decoding. The verified body's numeric repository and installation
+must match exactly one enabled binding for that App. The receipt contains a typed fact and digest.
+The raw body, secret and credential never enter the node link or the receipt.
+
+The node saves each accepted receipt before acknowledging the webhook. A private inbox suppresses
+repeats by delivery ID or verified body digest. The digest also covers replay with a different
+delivery header, which GitHub leaves outside the body MAC. Pending records survive a restart and
+are retained when the node event log cannot accept them. When the inbox is full, new receipts are
+refused so a capacity failure cannot silently drop acknowledged work. Successfully forwarded
+records eventually leave the deduplication window. The poll remains authoritative for current lists.
+Neither intake nor its receipts grant authority to write to GitHub or control an agent.
+
 ## Implementation status: approvals (T1, T4)
 `agora-node::approvals` enforces on the node: signature verified against keys the node already trusts, signed message bound to
 node id, approval id and verdict (no replay on another node or request, no flipping deny to allow), 128-bit random single-use

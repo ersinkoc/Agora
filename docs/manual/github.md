@@ -85,3 +85,23 @@ repository_id = 12345678
 app_id = 234567
 installation_id = 345678
 ```
+
+## Receive GitHub App webhooks
+
+On the machine that tracks the repository, put `webhook_port = 9737` and
+`webhook_host = "hooks.example.com"` at the top of `github.toml`. Set `webhook = true` in each
+binding that should accept deliveries. Store a random secret of at least 32 printable ASCII
+characters in the node's data directory as `github-webhook-APP_ID.secret`. Give the file
+owner-only access. The secret is separate from the GitHub App private key.
+
+Point the App's webhook URL at `https://hooks.example.com/github/webhook/APP_ID` and use the same
+secret in GitHub App settings. Subscribe to pull request, issue and push events. Terminate HTTPS
+on the tracking machine's reverse proxy, forward this path to `127.0.0.1:9737`, and pass the
+configured Host, GitHub headers and original request bytes with a Content-Length. The node accepts
+a body up to 1 MiB. Keep the loopback port private. Restart the node after changing opt-in settings
+or rotating the secret.
+
+The node acknowledges a verified delivery once its receipt is saved. Its private inbox retains
+up to 2,048 receipts and keeps forwarded receipts for 30 days to recognize retries. If delivery
+fails, GitHub's delivery log can be used to send it again. The periodic GitHub check maintains the
+current lists even when a delivery is missed.

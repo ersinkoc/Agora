@@ -1,6 +1,7 @@
 //! ADR-0141: repository-scoped GitHub App reads on the configured machine.
 
 pub(crate) mod actions;
+mod webhook;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -46,6 +47,10 @@ query ProjectWork($id: ID!, $issueAfter: String, $pullAfter: String, $issues: Bo
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
+    #[serde(default)]
+    webhook_port: Option<u16>,
+    #[serde(default)]
+    webhook_host: Option<String>,
     bindings: Vec<Binding>,
 }
 
@@ -58,17 +63,23 @@ struct Binding {
     installation_id: u64,
     #[serde(default)]
     allow_actions: bool,
+    #[serde(default)]
+    webhook: bool,
 }
 
 impl Config {
     fn load(data: &Path) -> Vec<Binding> {
+        Self::read(data).map_or_else(Vec::new, |config| config.bindings)
+    }
+
+    fn read(data: &Path) -> Option<Self> {
         let file = data.join("github.toml");
         let bytes = match agora_platform::read_small_regular_file_no_follow(&file, MAX_CONFIG) {
             Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
             Err(_) => {
                 crate::log_line!("github.config_unreadable");
-                return Vec::new();
+                return None;
             }
         };
         let config = std::str::from_utf8(&bytes)
@@ -76,9 +87,9 @@ impl Config {
             .and_then(|text| toml::from_str::<Self>(text).ok());
         let Some(config) = config.filter(|c| c.valid()) else {
             crate::log_line!("github.config_invalid");
-            return Vec::new();
+            return None;
         };
-        config.bindings
+        Some(config)
     }
 
     fn valid(&self) -> bool {
@@ -600,9 +611,31 @@ impl Refreshes {
         true
     }
 
+    pub(crate) fn on_delivery(&mut self, project: String) {
+        self.pending.insert(project);
+    }
+
     pub(crate) fn take(&mut self) -> BTreeSet<String> {
         std::mem::take(&mut self.pending)
     }
+}
+
+pub(crate) fn start_webhooks(
+    data: &Path,
+    events: Arc<EventSink>,
+    stop: Arc<AtomicBool>,
+) -> std::io::Result<Option<std::thread::JoinHandle<()>>> {
+    let Some(config) = Config::read(data) else {
+        return Ok(None);
+    };
+    let Some(port) = config.webhook_port else {
+        return Ok(None);
+    };
+    let host = config
+        .webhook_host
+        .filter(|host| webhook::valid_host(host))
+        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+    webhook::start(data, port, host, config.bindings, events, stop)
 }
 
 pub(crate) fn start(
@@ -719,6 +752,7 @@ mod tests {
             app_id: 17,
             installation_id: 25,
             allow_actions: false,
+            webhook: false,
         }
     }
 

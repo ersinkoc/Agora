@@ -872,6 +872,28 @@ impl EventSink {
         github.insert(key, report);
     }
 
+    pub(crate) fn github_delivery(&self, delivery: v1::GitHubDeliveryObserved) -> io::Result<()> {
+        let mut log = self.log.lock().unwrap_or_else(|e| e.into_inner());
+        let event = v1::Event {
+            producer_id: self.producer.clone(),
+            seq: log.next_seq(),
+            at_ms: now_ms(),
+            body: Some(Body::GithubDeliveryObserved(delivery)),
+        };
+        log.append(&event.encode_to_vec())?;
+        log.sync()
+    }
+
+    pub(crate) fn github_delivery_refresh(&self, project: String) {
+        self.github_pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .on_delivery(project);
+        if let Some(worker) = self.github_thread.get() {
+            worker.unpark();
+        }
+    }
+
     pub(crate) fn github_poller(&self, thread: std::thread::Thread) {
         let _ = self.github_thread.set(thread);
     }

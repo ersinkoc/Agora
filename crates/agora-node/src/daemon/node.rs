@@ -1279,6 +1279,12 @@ impl Node {
                     crate::log_line!("github.worker_unavailable");
                     None
                 });
+        let github_webhook =
+            crate::github::start_webhooks(&cfg.data_dir, Arc::clone(&events), Arc::clone(&stop))
+                .unwrap_or_else(|_| {
+                    crate::log_line!("github.webhook_start_failed");
+                    None
+                });
         let events_set_aside = events.set_aside().cloned();
         Ok(Self {
             server: Some(server),
@@ -1287,6 +1293,7 @@ impl Node {
             resume_wait,
             git_watch: Some(git_watch),
             github_watch,
+            github_webhook,
             workspace_clean: Some(workspace_clean),
             supervisor,
             events,
