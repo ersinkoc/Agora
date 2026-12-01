@@ -30,8 +30,15 @@ if (!/fn plugin_frame_csp\(host: &str\) -> String/.test(rs) || !/\.replacen\(\s*
   throw new Error('web.rs: the frame page\'s origin rule is not the one this helper reproduces');
 }
 
-/** `frame_origins` of web.rs: `https://H[:P] http://H[:P]` from a Host header, or null when it does not parse strictly. */
-export function frameOrigins(host) {
+// The window's page names its own WebSocket origin in `connect-src` when the Host parses strictly and is not a loopback name (`app_csp`
+// in web.rs, t-583 W002): checked here so this helper changes with it.
+if (!/fn app_csp\(host: &str, frames: &str\) -> String/.test(rs) || !/format!\("connect-src 'self' wss:\/\/\{a\} ws:\/\/\{a\}"\)/.test(rs)
+  || !/crate::proxy::loopback_name/.test(rs)) {
+  throw new Error('web.rs: the window page\'s connect-src rule is not the one this helper reproduces');
+}
+
+/** `host_authority` of web.rs: `H[:P]` from a Host header, or null when it does not parse strictly. */
+function hostAuthority(host) {
   const h = String(host ?? '').trim();
   const end = h.lastIndexOf(']');
   const name = end >= 0 ? h.slice(0, end + 1) : (h.includes(':') ? h.slice(0, h.lastIndexOf(':')) : h);
@@ -46,8 +53,30 @@ export function frameOrigins(host) {
     if (p < 1 || p > 65535) return null;
     port = `:${p}`;
   }
-  return `https://${name}${port} http://${name}${port}`;
+  return `${name}${port}`;
 }
+
+/** `frame_origins` of web.rs: `https://H[:P] http://H[:P]` from a Host header, or null when it does not parse strictly. */
+export function frameOrigins(host) {
+  const a = hostAuthority(host);
+  return a === null ? null : `https://${a} http://${a}`;
+}
+
+/** `loopback_name` of proxy.rs. */
+const loopbackName = (name) => name === 'localhost' || name === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(name)
+  || /^(0{0,4}:){2,7}0{0,3}1$/.test(name) || /^::ffff:127\./i.test(name);
+
+/** `app_csp` of web.rs for the window's page (no previews framed): `connect-src 'self' wss://A ws://A` for a Host that parses and is not a
+ * loopback name, else the plain policy. */
+export function appCsp(host) {
+  const a = hostAuthority(host);
+  const name = a === null ? '' : a.replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+  if (a === null || loopbackName(name)) return APP_CSP;
+  return APP_CSP.replace("connect-src 'self' ws: wss:", `connect-src 'self' wss://${a} ws://${a}`);
+}
+
+/** Whether `path` is answered with the window's page: index.html, or a route without a file extension. */
+const isPage = (path) => { const p = path.split('?')[0]; if (p.startsWith('/api/') || p.startsWith('/probe')) return false; return p.endsWith('.html') && p.split('/').pop() !== PLUGIN_FRAME_PATH.slice(1) || !/\.[A-Za-z0-9]+$/.test(p); };
 
 /** The headers of a 200 answer for `path` (without its query); `framePage` is false when the hub has no such file (a 404). `host` is
  * the request's Host header: the frame page's policy then names its origin, as the hub's does (without it, the plain policy). */
@@ -61,7 +90,8 @@ export function hubHeaders(path, framePage = true, host = undefined) {
     'x-content-type-options': 'nosniff',
     'x-frame-options': frame ? 'SAMEORIGIN' : 'DENY',
     'referrer-policy': 'no-referrer',
-    'content-security-policy': frame ? frameCsp : APP_CSP,
+    // The window's page (index.html, or a route the hub answers with it) names its own WebSocket origin; every other file is plain.
+    'content-security-policy': frame ? frameCsp : (isPage(path) ? appCsp(host) : APP_CSP),
     'cache-control': 'no-cache',
   };
 }

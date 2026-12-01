@@ -806,8 +806,7 @@ where
             let host = header("host").unwrap_or_default();
             match (page, sessions.and_then(|api| api.preview_frame_src(&host))) {
                 (Page::App, Some(src)) if a.content_type.starts_with("text/html") => {
-                    let csp =
-                        format!("{APP_CSP_HEAD} frame-src 'self' {src}; frame-ancestors 'none'");
+                    let csp = app_csp(&host, &format!("'self' {src}"));
                     respond_with(
                         &mut stream,
                         200,
@@ -832,6 +831,19 @@ where
                     )
                     .await?
                 }
+                // The window's page connects only to its own WebSocket origin when the Host says it (`app_csp`, W002).
+                (Page::App, None) if a.content_type.starts_with("text/html") => {
+                    respond_with(
+                        &mut stream,
+                        200,
+                        a.content_type,
+                        &a.body,
+                        head_only,
+                        "DENY",
+                        &app_csp(&host, "'self'"),
+                    )
+                    .await?
+                }
                 _ => respond_as(&mut stream, 200, a.content_type, &a.body, head_only, page).await?,
             }
         }
@@ -848,6 +860,11 @@ where
 /// `preview_gate::host_name_of` (letters, digits and `.-[]:`, at most 253 bytes; a `:` only inside an IPv6 literal's brackets) and a
 /// port of 1 to 65535 in plain digits pass, so nothing from `Host` reaches the header unchecked (no `;`, space, quote or `*`).
 fn frame_origins(host: &str) -> Option<String> {
+    host_authority(host).map(|a| format!("https://{a} http://{a}"))
+}
+
+/// `H[:P]` from a request's `Host`, checked as [`frame_origins`] says (the strict name and a port of 1 to 65535), or `None`.
+fn host_authority(host: &str) -> Option<String> {
     let host = host.trim();
     let name = crate::preview_gate::host_name_of(host)?;
     let bracketed = name.len() > 2 && name.starts_with('[') && name.ends_with(']');
@@ -878,7 +895,30 @@ fn frame_origins(host: &str) -> Option<String> {
             }
         }
     };
-    Some(format!("https://{name}{port} http://{name}{port}"))
+    Some(format!("{name}{port}"))
+}
+
+/// t-583 W002: the window page's policy for a request with `host`: [`APP_CSP`] whose `connect-src` names the page's own WebSocket
+/// origins, `'self' wss://A ws://A` ([`host_authority`]), instead of any `ws:` and `wss:` host, and whose `frame-src` is `frames`. The
+/// hub cannot tell the scheme, so both are named (mixed-content rules keep `ws:` from an https page). A Host that does not parse, or that
+/// is a loopback name, keeps `ws: wss:`: behind a proxy that kept the target's Host (`localhost:7443`, nginx's default) the browser's
+/// address is another one, and the desktop app's tunnel and a browser on the hub's own machine are loopback anyway.
+fn app_csp(host: &str, frames: &str) -> String {
+    let connect = host_authority(host)
+        .filter(|a| {
+            let name = a
+                .rsplit_once(':')
+                .filter(|(_, p)| p.bytes().all(|b| b.is_ascii_digit()))
+                .map_or(a.as_str(), |(n, _)| n);
+            !crate::proxy::loopback_name(name.trim_start_matches('[').trim_end_matches(']'))
+        })
+        .map_or_else(
+            || "connect-src 'self' ws: wss:".to_string(),
+            |a| format!("connect-src 'self' wss://{a} ws://{a}"),
+        );
+    APP_CSP
+        .replacen("connect-src 'self' ws: wss:", &connect, 1)
+        .replacen("frame-src 'self';", &format!("frame-src {frames};"), 1)
 }
 
 /// The frame page's policy for a request with `host`: [`PLUGIN_FRAME_CSP`] with the page's own origin ([`frame_origins`]) beside `'self'`
@@ -907,9 +947,6 @@ pub const PLUGIN_FRAME_PATH: &str = "/plugin-frame.html";
 /// refuses to be framed (`X-Frame-Options: DENY`, `frame-ancestors 'none'`).
 const APP_CSP: &str = "default-src 'self'; connect-src 'self' ws: wss:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; \
                        frame-src 'self'; frame-ancestors 'none'";
-/// [`APP_CSP`] up to its frame sources, for the window's page that frames previews.
-const APP_CSP_HEAD: &str =
-    "default-src 'self'; connect-src 'self' ws: wss:; style-src 'self' 'unsafe-inline'; img-src 'self' data:;";
 
 /// The plugin frame page's own policy: opaque even when opened on its own (`sandbox allow-scripts`), the window's loader and the
 /// blobs it makes inside the frame, no connection to anywhere (WebSocket included; WebRTC too where the engine enforces `webrtc`,
@@ -1143,6 +1180,20 @@ mod tests {
         get_from(path, "h", assets).await
     }
 
+    /// The window's headers an answer to Host `h` carries: its HTML page names its own WebSocket origin (W002), every other file has
+    /// [`APP_HEADERS`].
+    fn app_headers_for_h(out: &str) -> String {
+        if out.contains("Content-Type: text/html") {
+            APP_HEADERS.replacen(
+                "connect-src 'self' ws: wss:",
+                "connect-src 'self' wss://h ws://h",
+                1,
+            )
+        } else {
+            APP_HEADERS.to_string()
+        }
+    }
+
     async fn get_from(path: &str, host: &str, assets: &dyn Assets) -> String {
         let (mut c, s) = tokio::io::duplex(1 << 16);
         let req = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\n\r\n");
@@ -1196,7 +1247,7 @@ mod tests {
             "/missing.js",
         ] {
             let out = get(path, &a).await;
-            assert!(out.contains(APP_HEADERS), "{path}: {out}");
+            assert!(out.contains(&app_headers_for_h(&out)), "{path}: {out}");
             assert!(!out.contains("SAMEORIGIN"), "{path}");
         }
         // Without a frame page among the files, the path is a 404 with the window's headers.
@@ -1274,6 +1325,95 @@ mod tests {
         assert!(csp.starts_with("sandbox allow-scripts; ") && !csp.contains("allow-same-origin"));
     }
 
+    /// t-583 W002: the window's page may open WebSockets to its own origin only: `connect-src 'self' wss://A ws://A` with `A` the
+    /// request's Host when it parses strictly (as for the frame page) and is not a loopback name. A loopback Host (a proxy that kept
+    /// the target's Host, the desktop app's tunnel) or one that does not parse keeps the plain policy, never a looser one, and nothing of
+    /// a hostile Host reaches the header. Only the HTML page changes; every other file keeps the plain policy.
+    #[tokio::test]
+    async fn the_window_page_connects_only_to_its_own_websocket_origin() {
+        static FILES: &[(&str, &[u8])] = &[("index.html", b"shell"), ("assets/app.js", b"js")];
+        let a = EmbeddedAssets(FILES);
+        let csp_of = |out: &str| {
+            out.lines()
+                .find_map(|l| l.strip_prefix("Content-Security-Policy: "))
+                .unwrap_or_default()
+                .to_string()
+        };
+        for (host, origin) in [
+            (
+                "hub.example:7443",
+                "wss://hub.example:7443 ws://hub.example:7443",
+            ),
+            ("hub.example", "wss://hub.example ws://hub.example"),
+            (
+                "100.64.1.2:7443",
+                "wss://100.64.1.2:7443 ws://100.64.1.2:7443",
+            ),
+            (
+                "[2001:db8::1]:7443",
+                "wss://[2001:db8::1]:7443 ws://[2001:db8::1]:7443",
+            ),
+        ] {
+            for path in ["/", "/index.html", "/route"] {
+                let csp = csp_of(&get_from(path, host, &a).await);
+                assert_eq!(
+                    csp,
+                    APP_CSP.replacen(
+                        "connect-src 'self' ws: wss:",
+                        &format!("connect-src 'self' {origin}"),
+                        1
+                    ),
+                    "{host} {path}"
+                );
+                assert!(!csp.contains("ws: wss:"), "{host} {path}: {csp}");
+            }
+            // Not the page: the plain policy.
+            assert_eq!(
+                csp_of(&get_from("/assets/app.js", host, &a).await),
+                APP_CSP,
+                "{host}"
+            );
+        }
+        let long = "a".repeat(254);
+        for plain in [
+            "localhost:7443",
+            "localhost",
+            "127.0.0.1:61234",
+            "127.1.2.3",
+            "[::1]:7443",
+            "",
+            "x; connect-src *",
+            "x connect-src",
+            "x'",
+            "*",
+            "x:*",
+            "x:0",
+            "x:65536",
+            "a:b:443",
+            "[x::1]:80",
+            "x/y",
+            "x,y",
+            long.as_str(),
+        ] {
+            assert_eq!(
+                csp_of(&get_from("/", plain, &a).await),
+                APP_CSP,
+                "{plain:?}"
+            );
+        }
+        // The page that frames previews (ADR-0088 Amendment A) changes its frame-src as before, and its connect-src the same way.
+        let framed = app_csp("hub.example:7443", "'self' https://hub.example:41000");
+        assert!(
+            framed.contains("connect-src 'self' wss://hub.example:7443 ws://hub.example:7443;"),
+            "{framed}"
+        );
+        assert!(
+            framed.contains("frame-src 'self' https://hub.example:41000; frame-ancestors 'none'"),
+            "{framed}"
+        );
+        assert_eq!(app_csp("localhost:7443", "'self'"), APP_CSP);
+    }
+
     #[tokio::test]
     async fn a_plain_get_is_answered_and_an_upgrade_is_handed_on() {
         struct One;
@@ -1297,7 +1437,7 @@ mod tests {
         let mut out = String::new();
         c.read_to_string(&mut out).await.unwrap();
         assert!(out.starts_with("HTTP/1.1 200 OK"), "{out}");
-        assert!(out.contains(APP_HEADERS), "{out}");
+        assert!(out.contains(&app_headers_for_h(&out)), "{out}");
         assert!(out.ends_with("hello"));
         assert!(task.await.unwrap().unwrap());
 

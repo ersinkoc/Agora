@@ -158,7 +158,7 @@ fn valid_port(p: &str) -> bool {
 }
 
 /// The names of the machine itself.
-fn loopback_name(host: &str) -> bool {
+pub(crate) fn loopback_name(host: &str) -> bool {
     host == "localhost"
         || host == "127.0.0.1"
         || host == "::1"

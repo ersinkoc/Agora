@@ -165,6 +165,9 @@ jobs:
       - name: A web server on the node previews in the window through the hub's own port (ADR-0088)
         run: node scripts/e2e-preview.mjs
         timeout-minutes: 5
+      - name: Under a name the hub is reached by, the window connects only to its own WebSocket origin (t-583 W002)
+        run: node scripts/e2e-connect-src.mjs
+        timeout-minutes: 5
       - name: Two browsers of the same person see the same themes and theme choice through the hub (ADR-0113 step 4)
         run: node scripts/e2e-theme-sync.mjs
         timeout-minutes: 5
