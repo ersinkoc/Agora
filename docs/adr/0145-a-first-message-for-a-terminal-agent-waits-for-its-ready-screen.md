@@ -6,8 +6,8 @@ Accepted: 2026-12-01 (the maintainer's "evet hepsine evet" of 2026-12-01, to age
 Built: point 1, the node (t-602; `Supervisor::startup_gate`, `spawn::deliver_at_startup`, `crates/agora-node/tests/startup_prompt.rs`). The
 startup window opens at each start of the agent's process (a start, a restart, a resume; not a take-up of one the holder kept) and
 closes when a prompt is entered by the rule or after 120 s. A node that does this offers the capability `prompt.startup`; a client
-gates on that capability, not on `NodeOnline.binary` (agent-113's call under the maintainer's standing yes of 2026-12-01). Point 2,
-the clients, is not built yet.
+gates on that capability, not on `NodeOnline.binary` (agent-113's call under the maintainer's standing yes of 2026-12-01). Point 2:
+the window is built (the 2026-12-01 note at the end); the terminal client follows (t-612).
 
 ## Context
 
