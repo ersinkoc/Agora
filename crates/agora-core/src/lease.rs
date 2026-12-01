@@ -37,7 +37,9 @@ pub struct LeaseTable {
 }
 
 fn normalize(path: &str) -> Result<String, LeaseError> {
-    if path.contains('\0') {
+    // G007 (t-575): a lease names paths (a folder covers what is below it); a glob would be taken literally and block nothing, so it is
+    // refused. `[` is not: real file names hold it (`pages/[id].tsx`).
+    if path.contains(['\0', '*', '?']) {
         return Err(LeaseError::InvalidPath);
     }
     let unified = path.replace('\\', "/");
@@ -208,6 +210,23 @@ mod tests {
         assert!(!t.release("a.rs", &ag("b")));
         assert!(t.release("a.rs", &ag("a")));
         assert_eq!(t.blocked_for("a.rs", &ag("b"), 1), None);
+    }
+
+    /// G007 (t-575): a lease names paths, a folder covering what is below it; a glob is refused, since it would be taken literally and
+    /// block nothing (`src/*.rs` held while another agent leased `src/a.rs`). `[` stays, as real file names use it (`pages/[id].tsx`).
+    #[test]
+    fn a_glob_is_refused_and_a_bracket_name_is_a_path() {
+        let mut t = LeaseTable::new();
+        for glob in ["src/*.rs", "src/a?.rs", "*", "**/x"] {
+            assert_eq!(
+                t.acquire(glob, &ag("a"), 0, 1000),
+                Err(LeaseError::InvalidPath),
+                "{glob}"
+            );
+        }
+        assert!(t.acquire("src/a.rs", &ag("b"), 0, 1000).is_ok());
+        assert!(t.acquire("pages/[id].tsx", &ag("a"), 0, 1000).is_ok());
+        assert!(t.acquire("pages/[id].tsx", &ag("b"), 0, 1000).is_err());
     }
 
     #[test]

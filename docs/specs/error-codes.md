@@ -87,7 +87,7 @@ or a local response timeout has a localized retry message.
 | `task.blocked` | `task_id`, `depends_on` | A dependency of the task is not done |
 | `task.not_owner` | `task_id` | Only the claiming agent may do this to the task |
 | `lease.not_found` | `lease_id` | No such lease held by the caller |
-| `lease.invalid_path` | `path` | Empty path or one containing `..` |
+| `lease.invalid_path` | `path` | Empty path, one containing `..`, an absolute one, or one with a glob character (`*`, `?`; a lease names paths, a folder covering what is below it) |
 | `files.not_found` | `path` | |
 | `files.too_large` | `path`, `limit` | |
 | `files.outside_root` | `path` | Path escapes the worktree (`..`, absolute, or a symlink leading out), or a symlink never resolves (its target is missing, it points to itself, or a ring of links) |

@@ -29,7 +29,7 @@ the board, and **Workspaces** shows the project folders and locked files across 
 | `task_claim` | `task_id` | `ok`; a task must be open and its dependencies done |
 | `task_complete` | `task_id`, `summary`, `refs` | `ok` |
 | `task_take_next` | none | `outcome` (`claimed`, `existing`, `empty`), `request_seq`, and the `task` claimed for you or already yours |
-| `lease_acquire` | `paths` (relative to the project root; a folder covers what is below it), `ttl_s`, `reason` | `lease_id`, `expires_at`, or `lease.held` |
+| `lease_acquire` | `paths` (relative to the project root; a folder covers what is below it; a glob, `*` or `?`, is refused), `ttl_s`, `reason` | `lease_id`, `expires_at`, or `lease.held` |
 | `lease_release` | `lease_id` | `ok` |
 | `handoff` | `to`, `task_id`, `summary`, `refs` | `handoff_id`; a task you name moves to them |
 | `agent_start` | `kind`, `prompt`, `folder`, `worktree`, `node`, `settings`, `options` | `agent_id`, after the person decided |
