@@ -96,6 +96,11 @@ signed manifest from 0.3.50 on; `agora hub ssh install`'s remote step does not y
   `PermissionRequest` says blocked too). On Windows no hooks file is written, for any agent, confined or not, until a check of how the
   tool runs a hook command there (its quoting is POSIX today, `agora_platform::HOOK_COMMANDS_POSIX`); Linux and macOS give a confined
   agent its hooks file read only (decision 8). Codex waits on its own check.
+- **A state report is trusted on its token alone** (ADR-0118, T80; agent-113, from mac/agent-40's macOS check, 2026-12-01):
+  `Supervisor::report_hook` checks the token and nothing about the process that connected. Where a neighbour can reach an agent's socket
+  and read its environment (unconfined, or a profile that leaves the socket open), it can report as that agent. Checking the peer's
+  credentials (`getpeereid`/`LOCAL_PEERPID`, `SO_PEERCRED`: a process in that agent's own tree) would make the socket boundary hold
+  there too.
 - **Agent names beyond the person's windows (decision).** ADR-0140 keeps a name given from the agent list the same on the person's
   devices (the `agent_names` settings value, opaque to the hub). Showing it in the terminal client and to other agents would need the
   hub to keep names as data it reads, which ADR-0140 left out.

@@ -270,7 +270,10 @@ The maintainer resolved these questions on 2026-11-27.
    the command line parser, prints nothing, exits 0 within 2 s, reads at most 64 KiB of input only with `--session-from`). Error code
    `agent.report_refused`, threat-model row T80. Tests: `crates/agora-node/tests/self_report.rs`, `report_reply`'s unit test,
    `crates/agora/src/reportcmd.rs`, the policy line in `daemon.rs`. Reviewed by agora-ac (f3811dfd); a report line over 4 KiB is refused without being parsed. Not checked yet: which confinement profiles keep a confined agent
-   out of a neighbour's environment (decision 2's note).
+   out of a neighbour's environment (decision 2's note). macOS (checked 2026-12-01 on 27.2.1,
+   [the note](../reviews/2026-12-01-macos-neighbour-report-token.md)): a confined agent cannot reach another agent's socket (`<home>/m`
+   is closed); its environment can still be read through `KERN_PROCARGS2` at times, so the socket, not the environment, is the boundary
+   there.
 3. Step 3: done (2026-11-28). `agora-fake-agent` script frames take `report = "<state>"`, which runs `$AGORA_FAKE_REPORTER agent report
    --state <state> --event fake` as a hook would. `crates/agora/tests/self_report.rs`: through a real node and the real command, a
    kind with `[hooks]` whose screen matches no rule goes blocked, working, idle as it reports; the same script under a kind without
