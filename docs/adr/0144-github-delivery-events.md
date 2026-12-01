@@ -1,6 +1,8 @@
 # 0144. Observe GitHub deliveries and confirm published commits
-Status: Proposed
+Status: Accepted
 Date: 2026-12-01
+Accepted: 2026-12-01 (the maintainer's own words: "ADR-0144 kabul", with its schema step, first relayed by agent-165). The build is on
+the board.
 
 ## Context
 
@@ -9,7 +11,7 @@ node poll observes. Polls do not establish which actor made a change or when it 
 A machine's Git history can show a commit under its current HEAD. That observation does
 not prove that GitHub received it.
 
-## Proposal
+## Decision
 
 1. An operator may enable GitHub App webhook delivery for a repository already bound
    under ADR-0141. Route the HTTPS endpoint to the binding's node. Keep the webhook

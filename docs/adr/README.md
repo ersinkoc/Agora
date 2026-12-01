@@ -159,5 +159,5 @@ Date: YYYY-MM-DD
 | 0141 | Track GitHub work and approve actions from a project | Accepted |
 | 0142 | Installing an agent from the window: the protocol (ADR-0087 rung 4) | Accepted |
 | 0143 | GitHub actions need a signed project decision | Accepted |
-| 0144 | Observe GitHub deliveries and confirm published commits | Proposed |
+| 0144 | Observe GitHub deliveries and confirm published commits | Accepted |
 | 0145 | A first message for a terminal agent waits for its ready screen | Accepted |
