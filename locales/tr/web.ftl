@@ -468,6 +468,7 @@ changes-truncated-count = Bu değişiklikler 512 KiB'tan büyük, bu yüzden yal
 files-truncated = Değişiklikler 512 KiB'tan büyük, bu yüzden kesimden sonraki dosyalarda değişiklik işareti olmayabilir.
 files-truncated-count = Değişiklikler 512 KiB'tan büyük, bu yüzden kesimden sonraki dosyalarda değişiklik işareti yok. Makine { $total } değişen dosya sayıyor; { $count } tanesi işaretli.
 changes-partial = Bu dosya yarıda kesik: değişiklikler tek seferde okunamayacak kadar büyüktü.
+code-hidden-characters = Bu dosyada gizli ya da yön değiştiren karakterler var. Kod çalıştığı gibi okunsun diye kaçış kodları olarak gösteriliyorlar.
 changes-eol = { $count } değişen satır yalnızca satır sonunda (LF veya CRLF) farklı; metin aynı.
 changes-load-file = Yalnızca bu dosyayı oku
 changes-load-file-failed = Bu dosya tek başına da okunamayacak kadar büyük.

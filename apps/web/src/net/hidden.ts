@@ -21,6 +21,18 @@ export function replaceHidden(text: string, replacement = ' '): string {
   return text.replace(HIDDEN, replacement);
 }
 
+/** Repository text as a code view draws it (t-583 W001): every line through [`visible`], so a direction-changing or invisible
+ *  character shows as its escape and the code reads the way it runs; `hidden` says whether any line held one (the view says so). */
+export function codeLines(lines: readonly string[]): { shown: string[]; hidden: boolean } {
+  let hidden = false;
+  const shown = lines.map((l) => {
+    if (!HAS_HIDDEN.test(l)) return l;
+    hidden = true;
+    return visible(l);
+  });
+  return { shown, hidden };
+}
+
 export function visible(text: string): string {
   return text.replace(HIDDEN, (c) => `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`);
 }

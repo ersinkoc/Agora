@@ -500,6 +500,7 @@ files-truncated-count = The changes are larger than 512 KiB, so files after the 
        *[other] { $count } are
     } marked.
 changes-partial = This file is cut off: the changes were too large to read at once.
+code-hidden-characters = This file contains hidden or direction-changing characters. They are shown as escape codes, so the code reads the way it runs.
 changes-eol = { $count ->
     [one] One changed line differs only in its line ending (LF or CRLF); its text is the same.
    *[other] { $count } changed lines differ only in their line endings (LF or CRLF); their text is the same.

@@ -200,6 +200,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- **`scripts/e2e-changes.mjs` no longer reaches the review screen** (t-583, 2026-12-01, not in CI): the agent's "files changed" chip no
+  longer opens it, so the script waits 15 s for the Changed files list and fails on `main` as it is. The review now opens from the
+  Changes panel's workspace row; the script should go that way.
+
 - `scripts/e2e-plugin-gesture.mjs --engine webkit` on macOS (Playwright WebKit, mac/agent-40, 2026-12-01, on the frame-origin
   policy of 8083277c): 1 of 3 runs had timing misses, which the script before 8083277c shows too; the sandbox checks passed 45/45.
 

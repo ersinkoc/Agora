@@ -8,7 +8,7 @@ import { useHighlightedFile } from '../highlight/useHighlight';
 import { StatusBadge } from './ChangesView';
 import { Icon } from './Icon';
 import { Resizer } from './Resizer';
-import { visible } from '../net/hidden';
+import { codeLines, visible } from '../net/hidden';
 
 // An agent's workspace as an editor shows it (docs/ux/main-window.md, Files): a folder tree that opens lazily, with the files and
 // folders that hold changes marked; open files as tabs; the file with line numbers, where it changed in the gutter, and a search.
@@ -246,8 +246,10 @@ export function FilesView({ files, load, changed, compact = false }: {
     const c = active !== undefined ? changes.find((x) => x.path === active) : undefined;
     return c && !c.binary ? changeMarks(c) : new Map<number, ChangeMark>();
   }, [changes, active]);
-  const matches = useMemo(() => (lines && finding ? findMatches(lines, needle) : []), [lines, needle, finding]);
-  const html = useHighlightedFile(active, lines);
+  // W001 (t-583): what is drawn, searched and highlighted is the text with its hidden characters shown; a copy is the file as it is.
+  const code = useMemo(() => (lines ? codeLines(lines) : undefined), [lines]);
+  const matches = useMemo(() => (code && finding ? findMatches(code.shown, needle) : []), [code, needle, finding]);
+  const html = useHighlightedFile(active, code?.shown);
   const current = matches.length > 0 ? matches[Math.min(hit, matches.length - 1)] : undefined;
 
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -396,7 +398,7 @@ export function FilesView({ files, load, changed, compact = false }: {
                 : content === 'binary' ? <p className="muted p-4">{t('files-binary')}</p>
                 : content === 'secret' ? <p role="note" className="flex items-center gap-2 p-4 text-muted"><Icon name="lock" className="size-4" />{t('files-secret')}</p>
                 : content === 'failed' ? <p role="alert" className="p-4">{activeStatus === 'deleted' ? t('files-deleted') : t('files-too-large')}</p>
-                : <CodeView key={active} label={visible(active ?? '')} lines={content.lines} html={html} marks={marks} matches={finding ? matches : []} current={current} />}
+                : <CodeView key={active} label={visible(active ?? '')} lines={code?.shown ?? content.lines} hidden={code?.hidden} html={html} marks={marks} matches={finding ? matches : []} current={current} />}
             </div>
             {active !== undefined && changeOf(active) && marks.size === 0 && activeStatus === 'renamed' && (
               <p className="m-0 flex-none border-t border-line px-3 py-1 text-xs text-muted">{t('changes-renamed-from', { name: visible(changeOf(active)?.oldPath ?? '') })}</p>
@@ -455,7 +457,7 @@ export function keepLetters(e: KeyboardEvent<HTMLElement>): void {
 const MARK_CLASS: Record<ChangeMark, string> = { add: 'bg-finished', mod: 'bg-working', del: 'bg-danger' };
 
 // A file's lines with numbers and change marks, drawn a screenful at a time. Lines do not wrap; the view scrolls sideways.
-export function CodeView({ label, lines, html, marks, matches, current }: { label: string; lines: string[]; html?: string[]; marks: Map<number, ChangeMark>; matches: Match[]; current?: Match }) {
+export function CodeView({ label, lines, html, marks, matches, current, hidden }: { label: string; lines: string[]; html?: string[]; marks: Map<number, ChangeMark>; matches: Match[]; current?: Match; hidden?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const [top, setTop] = useState(0);
   const [height, setHeight] = useState(600);
@@ -503,10 +505,13 @@ export function CodeView({ label, lines, html, marks, matches, current }: { labe
     );
   }
   return (
-    <div ref={box} role="region" aria-label={label} tabIndex={0} className="h-full overflow-auto font-mono text-xs leading-5 outline-none [tab-size:4]" dir="ltr"
-      onScroll={(e) => setTop(e.currentTarget.scrollTop)}>
-      <div style={{ height: lines.length * LINE, minWidth: `calc(${widest}ch + ${digits}ch + 4rem)`, position: 'relative' }}>
-        <div style={{ transform: `translateY(${first * LINE}px)` }}>{rows}</div>
+    <div className="flex h-full min-h-0 flex-col">
+      {hidden && <p role="note" className="m-0 flex-none border-b border-line bg-tint-accent px-3 py-1.5 text-xs">{t('code-hidden-characters')}</p>}
+      <div ref={box} role="region" aria-label={label} tabIndex={0} className="min-h-0 flex-1 overflow-auto font-mono text-xs leading-5 outline-none [tab-size:4]" dir="ltr"
+        onScroll={(e) => setTop(e.currentTarget.scrollTop)}>
+        <div style={{ height: lines.length * LINE, minWidth: `calc(${widest}ch + ${digits}ch + 4rem)`, position: 'relative' }}>
+          <div style={{ transform: `translateY(${first * LINE}px)` }}>{rows}</div>
+        </div>
       </div>
     </div>
   );

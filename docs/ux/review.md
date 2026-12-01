@@ -41,6 +41,10 @@ The review screen opens from an agent's "files changed" chip, from Changes in De
   one line high each (1.25 rem, so they follow the text size) and unwrapped (scroll sideways; Wrap is off there), so neither
   "Show all" nor side by side holds the page.
 - Lines that changed only from LF to CRLF (or back) look the same on both sides; a note says how many there are.
+- Hidden and direction-changing characters (bidi controls, zero-width and other invisible characters: the one list of
+  `crates/agora-core/src/hidden-characters.txt`) are drawn as escapes (`\u{202e}`) before highlighting, in the diff, its hunk
+  headings and the file view alike, and a note says the file holds some, so a change cannot read differently from what it does
+  ("Trojan Source", t-583 W001). A copy is the file as it is.
 
 Syntax colours (highlight.js, loaded on demand; about 25 languages by file name) colour each diff line on its own (in
 batches, so no task blocks the page for long; up to 512 KiB of lines), and lines of the file as it is now from a pass over

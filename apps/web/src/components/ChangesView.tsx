@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { t } from '../i18n';
-import { visible as visibleText } from '../net/hidden';
+import { codeLines, hasHidden, visible as visibleText } from '../net/hidden';
 import { decodeText } from '../net/files';
 import { markRanges } from '../net/highlight';
 import { useHighlightedFile, useHighlightedLines } from '../highlight/useHighlight';
@@ -350,9 +350,13 @@ export function FileBody({ file, layout, wrap, text, opened, canExpand, onOpenGa
   const eolOnly = useMemo(() => lineEndingOnly(file.lines, pairs), [file, pairs]);
   // Syntax colours: each line of the diff on its own, and, once the file as it is now has been read (for unchanged lines), every
   // line of its new side from that whole-file pass, which knows about comments and strings that span lines.
-  const lineTexts = useMemo(() => file.lines.map((l) => (l.kind === 'hunk' ? '' : l.text)), [file]);
+  // W001 (t-583): every line is highlighted and drawn with its hidden and direction-changing characters as escapes (`Code`), so a
+  // change reads the way it runs; the file then says it holds some.
+  const lineTexts = useMemo(() => file.lines.map((l) => (l.kind === 'hunk' ? '' : visibleText(l.text))), [file]);
+  const hidden = useMemo(() => file.lines.some((l) => hasHidden(l.text)), [file]);
   const lineHtml = useHighlightedLines(file.path, lineTexts);
-  const fileHtml = useHighlightedFile(file.path, Array.isArray(text) ? text : undefined);
+  const shownText = useMemo(() => (Array.isArray(text) ? codeLines(text).shown : undefined), [text]);
+  const fileHtml = useHighlightedFile(file.path, shownText);
   const index = useMemo(() => new Map(file.lines.map((l, i) => [l, i])), [file]);
   const htmlOf = (l: DiffLine): string | undefined =>
     fileHtml && l.newNo !== undefined && l.kind !== 'del' ? fileHtml[l.newNo - 1] : lineHtml[index.get(l) ?? -1];
@@ -372,6 +376,7 @@ export function FileBody({ file, layout, wrap, text, opened, canExpand, onOpenGa
       {single === 'failed' && <span role="alert" className="text-danger">{t('changes-load-file-failed')}</span>}
     </div>);
   }
+  if (hidden) notices.push(<p key="hidden" role="note" className="m-0 border-b border-line bg-tint-accent px-3 py-1.5 text-xs">{t('code-hidden-characters')}</p>);
   if (eolOnly > 0) notices.push(<p key="eol" role="note" className="m-0 border-b border-line px-3 py-1.5 text-xs text-muted">{t('changes-eol', { count: eolOnly })}</p>);
   if (text === 'stale') notices.push(<p key="stale" role="status" className="m-0 border-b border-line bg-tint-accent px-3 py-1.5 text-xs">{t('changes-stale')}</p>);
   if (text === 'failed') notices.push(<p key="failed" role="alert" className="m-0 flex items-center gap-2 border-b border-line px-3 py-1.5 text-xs">{t('changes-gap-failed')}<button type="button" className="button" onClick={onRetryText}>{t('changes-retry')}</button></p>);
@@ -506,19 +511,22 @@ function WindowedRows({ segments, split, oneSided, width, pairs, htmlOf, canExpa
 
 function Code({ line, pairs, htmlOf }: { line: DiffLine; pairs: Map<DiffLine, DiffLine>; htmlOf: HtmlOf }) {
   const other = pairs.get(line);
-  const span = (line.kind === 'add' || line.kind === 'del') && other && line.text.length < SPAN_LIMIT && other.text.length < SPAN_LIMIT
-    ? worthMarking(line.text, changedSpan(line.text, other.text)) : undefined;
+  // The text as drawn and highlighted (hidden characters as escapes, W001), so the changed span's offsets fit the highlighter's HTML.
+  const shown = visibleText(line.text);
+  const otherShown = other ? visibleText(other.text) : undefined;
+  const span = (line.kind === 'add' || line.kind === 'del') && otherShown !== undefined && shown.length < SPAN_LIMIT && otherShown.length < SPAN_LIMIT
+    ? worthMarking(shown, changedSpan(shown, otherShown)) : undefined;
   const marked = !!span && span[1] > span[0] && (line.kind === 'add' || line.kind === 'del');
   const markCls = line.kind === 'add' || line.kind === 'del' ? MARK_BG[line.kind] : '';
   const html = htmlOf(line);
-  const text = line.text || ' ';
+  const text = shown || ' ';
   return (
     <>
       {html !== undefined
         // The highlighter's escaped text in its own tags, with the changed part marked by text offset.
         ? <span dangerouslySetInnerHTML={{ __html: (marked && span ? markRanges(html, [{ start: span[0], end: span[1], cls: markCls }]) : html) || ' ' }} />
         : marked && span
-          ? <>{line.text.slice(0, span[0])}<mark className={markCls}>{line.text.slice(span[0], span[1])}</mark>{line.text.slice(span[1])}</>
+          ? <>{shown.slice(0, span[0])}<mark className={markCls}>{shown.slice(span[0], span[1])}</mark>{shown.slice(span[1])}</>
           : text}
       {line.noEol && <span className="ms-2 select-none font-sans text-xs text-muted" title={t('changes-no-eol')}>⏎̸</span>}
     </>
@@ -538,7 +546,7 @@ const gutter = 'select-none px-2 text-end text-muted';
 const codeCell = 'pe-4 whitespace-pre [[data-wrap=true]_&]:whitespace-pre-wrap [[data-wrap=true]_&]:[overflow-wrap:anywhere]';
 
 function UnifiedRow({ line, pairs, width, htmlOf }: { line: DiffLine; pairs: Map<DiffLine, DiffLine>; width: string; htmlOf: HtmlOf }) {
-  if (line.kind === 'hunk') return <div className={`${ROW_BG.hunk} px-3 py-0.5`}>{line.text}</div>;
+  if (line.kind === 'hunk') return <div className={`${ROW_BG.hunk} px-3 py-0.5`}>{visibleText(line.text)}</div>;
   return (
     <div className={`grid ${ROW_BG[line.kind]}`} style={{ gridTemplateColumns: `${width} ${width} 1.5rem minmax(0,1fr)` }}>
       <span className={`${gutter} ${ROW_BAR[line.kind]}`}>{line.oldNo ?? ''}</span>
@@ -550,7 +558,7 @@ function UnifiedRow({ line, pairs, width, htmlOf }: { line: DiffLine; pairs: Map
 }
 
 function SplitRowView({ row, pairs, width, htmlOf }: { row: ReturnType<typeof splitRows>[number]; pairs: Map<DiffLine, DiffLine>; width: string; htmlOf: HtmlOf }) {
-  if (row.hunk) return <div className={`${ROW_BG.hunk} px-3 py-0.5`}>{row.hunk.text}</div>;
+  if (row.hunk) return <div className={`${ROW_BG.hunk} px-3 py-0.5`}>{visibleText(row.hunk.text)}</div>;
   const side = (l: DiffLine | undefined, no: number | undefined) => (
     <>
       <span className={`${gutter} ${l ? `${ROW_BG[l.kind]} ${ROW_BAR[l.kind]}` : 'bg-surface-1'}`}>{no ?? ''}</span>

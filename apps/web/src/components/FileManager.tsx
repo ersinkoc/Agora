@@ -8,7 +8,7 @@ import { useHighlightedFile } from '../highlight/useHighlight';
 import { Skeleton } from './EmptyState';
 import { CodeView, keepLetters } from './FilesView';
 import { Icon, type IconName } from './Icon';
-import { visible } from '../net/hidden';
+import { codeLines, visible } from '../net/hidden';
 
 // The file manager (docs/ux/main-window.md, "File manager"): an agent's folder as a list you can sort and filter, with a folder tree, a
 // breadcrumb and a preview. Read-only: what changes files (rename, move, delete, upload) needs your approval on the machine and a policy
@@ -178,7 +178,9 @@ export function FileManager({ files, rootName, onTerminal, terminalWhy }: {
       (rows.find((r) => r.dataset.path === was) ?? rows.find((r) => r.tabIndex === 0))?.focus();
     });
   };
-  const html = useHighlightedFile(preview?.path, typeof content === 'object' ? content.lines : undefined);
+  // W001 (t-583): hidden and direction-changing characters are drawn as escapes, and the view says the file holds some.
+  const code = useMemo(() => (typeof content === 'object' ? codeLines(content.lines) : undefined), [content]);
+  const html = useHighlightedFile(preview?.path, code?.shown);
 
   // "/" goes to the filter, from the list and the tree alike (the one-letter keys are otherwise this view's, so the window's `n` stays out).
   const slash = (e: KeyboardEvent<HTMLElement>): boolean => {
@@ -348,7 +350,7 @@ export function FileManager({ files, rootName, onTerminal, terminalWhy }: {
                 : content === 'binary' ? <p className="muted p-4">{t('fm-binary')}</p>
                 : content === 'secret' ? <p role="note" className="flex items-center gap-2 p-4 text-muted"><Icon name="lock" className="size-4" />{t('files-secret')}</p>
                 : content === 'failed' ? <p role="alert" className="p-4">{t('files-too-large')}</p>
-                : <CodeView key={preview.path} label={visible(preview.path)} lines={content.lines} html={html} marks={EMPTY_MARKS} matches={[]} />}
+                : <CodeView key={preview.path} label={visible(preview.path)} lines={code?.shown ?? content.lines} hidden={code?.hidden} html={html} marks={EMPTY_MARKS} matches={[]} />}
             </div>
           </section>
         )}
