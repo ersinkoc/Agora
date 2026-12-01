@@ -78,7 +78,8 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   lists, the fleet's and the board picker's filter)
 - [ ] **M8.7 Detection that never misses**: verify Shell detection for supported kinds on each OS (ADR-0094; done 2026-11-30 on Linux,
   macOS and Windows: `docs/reviews/2026-11-30-shell-detection-*.md`), then follow the
-  accepted build and verification order in ADR-0117 and ADR-0118 (M6.2).
+  accepted build and verification order in ADR-0117 and ADR-0118 (M6.2). 2026-12-01: WrongStack's provider list and first-run setup
+  menu read as blocked, and opencode run by hand in a Shell shows its state from the opencode-acp screen rules (t-572).
 - [x] **M8.8 The map**. [ADR-0129](../adr/0129-a-live-map-of-the-fleet.md) chose a fixed radial layout with no new dependency.
   The web panel shows this window, the hub, machines, agents and helpers, and animates messages, task assignments and delivered
   handoffs. The desktop app uses the same window. The terminal client names the panel as part of the accepted scope.
@@ -181,7 +182,8 @@ checkpoint and retention decision.
 - [x] **M2.7 The node updates in place** (ADR-0075): closed 2026-11-30 without the exec handoff: the terminal holder (ADR-0079) keeps
   agents through an update on every system, so one mechanism stays
 - [ ] **M2.8 Plan limits for more tools** (ADR-0091): Claude Code's windows through the status line reporter (step 4, accepted 2026-11-30)
-- [ ] **M2.9 ACP registry** (ADR-0092): the next steps after the conversion (the reviewed list in a release, "Add an agent" reads it)
+- [ ] **M2.9 ACP registry** (ADR-0092): the next steps after the conversion (the reviewed list in a release, "Add an agent" reads it).
+  Done 2026-12-01 (t-591): `scripts/update-acp-registry.sh` and the reviewed update to the registry of 2026-11-30 (40 agents).
 - [x] **M2.10 Preview a local web server** (ADR-0088): node forwarder, hub relay (Amendment A, Accepted 2026-11-27), the Preview
   panel, suggestions; end to end in a real browser by `scripts/e2e-preview.mjs` (2026-12-01). Left in follow-ups: a measurement on a
   real remote node before it is turned on in a release
@@ -269,8 +271,8 @@ frame with grants and safe mode (#1218, #1236, #1238), and its evidence audit (#
     its Project heading's menu; the project heading's name in the terminal client)
 - [ ] **M5.4 Plugins can act** (ADR-0114 Amendment B accepted for P1 and P2, starting with the user-gesture proof.
   P3 to P5 each need a further **decision**)
-  - [ ] the gesture proof (build step 1, B3), the desktop webviews left: `scripts/e2e-plugin-gesture.mjs`, in CI under Chromium and
-    WebKit. Under the hub's frame policy,
+  - [x] the gesture proof (build step 1, B3), in all three desktop webviews too (the actions script there is in follow-ups):
+    `scripts/e2e-plugin-gesture.mjs`, in CI under Chromium and WebKit. Under the hub's frame policy,
     a click or a key inside the opaque frame gives the window activation, and a message the frame sends from a timer finds none. A click
     elsewhere also gives the window activation while the frame is inert, so the window checks that the frame is in use and focused too.
     Activation lasted about 5 s in both engines (2026-11-28, Playwright's builds). WKWebView on macOS, in the desktop app itself:
@@ -332,7 +334,9 @@ Items already in M2 and M3 are not repeated here.
   overrides (`agora hub prices set|unset|show`), manifest `model_map`, `agora panel` and `agora web` opening the browser, an exclusive
   bind of the panel port. Left: the desktop app's stored port, ADR-0033's declared-provider lookup (plain `agora` opens the panel on a node-only machine:
   done 2026-11-30)
-- [ ] **M7.7 ACP authenticate** (ADR-0092 steps 2 and 3, **human** to verify): the states in the window; the registry update job
+- [ ] **M7.7 ACP authenticate** (ADR-0092 steps 2 and 3, **human** to verify): the states in the window; the registry update job.
+  Done 2026-12-01 (t-591): the update job as a reviewed script (step 3) and `agent.sign_in_required` with the methods (step 2's slice);
+  choosing a method in the window waits on a **decision** ([the plan](../design/acp-authenticate.md)); real agents stay **human**
 - [ ] **M7.8 Live update** (ADR-0019, ADR-0075; G4): the hub hands out signed node binaries after approval; stable and preview channels
   (M2.7 is the handoff)
 - [ ] **M7.9 Install channels** (G7, **decision**): a signature-checking install script, a Homebrew tap, a preview channel

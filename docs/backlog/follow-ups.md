@@ -51,12 +51,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   copies already did (ADR-0103's both-ends rule, applied to the hub's keys the way leases were). The maintainer may still narrow it:
   `HandoffCreated.summary` is shared-board task text, and a member otherwise sees no board (`TaskChanged` stays hidden).
 
-- **ADR-0118: a confined agent's hooks file on Windows.** Linux and macOS give a confined agent its hooks file read only (decision 8).
-  Windows: no hooks file until decision 9's check of how the tool runs a command hook.
-- **ADR-0118 step 4/5: Codex's hooks, and Claude Code's on Windows.** Claude Code's shipped manifest has `[hooks]` since 2026-11-30
+- **ADR-0118 step 4/5: Codex's hooks, and hooks on Windows.** Claude Code's shipped manifest has `[hooks]` since 2026-11-30
   (checked on 2.1.332 on macOS, [the note](../reviews/2026-11-30-claude-code-hooks-macos.md), with decision 9's amendment:
-  `PermissionRequest` says blocked too). On Windows no hooks file is written until a check of how Claude Code runs a hook command
-  there (its quoting is POSIX today, `agora_platform::HOOK_COMMANDS_POSIX`). Codex waits on its own check.
+  `PermissionRequest` says blocked too). On Windows no hooks file is written, for any agent, confined or not, until a check of how the
+  tool runs a hook command there (its quoting is POSIX today, `agora_platform::HOOK_COMMANDS_POSIX`); Linux and macOS give a confined
+  agent its hooks file read only (decision 8). Codex waits on its own check.
 - **Agent names beyond the person's windows (decision).** ADR-0140 keeps a name given from the agent list the same on the person's
   devices (the `agent_names` settings value, opaque to the hub). Showing it in the terminal client and to other agents would need the
   hub to keep names as data it reads, which ADR-0140 left out.
@@ -64,7 +63,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   on members seeing the shared board at all (a scoped view holds no board today: its own decision); agents' reads through the board
   and the dispatcher half (decisions 2 and 3) need their exact messages approved first; a channel offered from older Team chat than the
   window's last 50 messages.
-- **Machine figures, the rest** (ADR-0136): ADR-0064's clean-up buttons in the window.
 - **Shared items of a take-up without a ledger entry, residual** (narrowed 2026-12-01, t-576): a run taken up from the holder gets
   back what its start was given from the session ledger (`node.rs` `restore_given`), so the by-name prune of `prune_unknown` is reached
   only when its ledger entry is gone (an entry from a node before ADR-0122 step 3b, or a ledger lost or past its limits). Servers that
