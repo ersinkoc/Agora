@@ -68,8 +68,13 @@ The maintainer's rule: one line of history, no review queue.
   Never edit the shared main checkout while someone else's work is in progress there.
 - **No open issues.** The plan is `docs/backlog/roadmap.md`; leftovers, suspected bugs and flaky tests go in
   `docs/backlog/follow-ups.md`, and an item is removed in the commit that fixes it.
-- **The Windows and macOS sessions** work the same way. Before pushing a change outside their own `<os>.rs` platform code they post a
-  one-line note in comms so two pushes do not collide.
+- **One machine produces (from 2026-12-01).** All feature and fix work is written on blackview, by the sessions there, one change at a
+  time. The Windows and macOS machines (and any other machine) take no work of their own: they run only when blackview asks for
+  something that needs their system: platform code in their `<os>.rs`, a check or test only that system can run, or a measurement there.
+  They do that one thing on the named commit, push it straight to `main` after their local checks (no review branch unless the change is
+  risky), report the resulting hash, and go idle. Before pushing outside their own `<os>.rs` they post a one-line note in comms.
+- **No review branches for ordinary work.** A change is pushed to `main` once its local checks pass. Only a risky change (below) waits for
+  a review, and on blackview the reviewer reads the commit in the author's clone, so nothing is pushed to a `review/*` branch for it.
 - **Architecture changes need an ADR first.** If your change alters an invariant, a protocol message, crate boundaries, or a dependency
   policy, write `docs/adr/NNNN-title.md` with status `Proposed`, commit it, and stop for the maintainer's decision before building on it.
   Schema changes need the maintainer's explicit OK.
@@ -77,7 +82,7 @@ The maintainer's rule: one line of history, no review queue.
 - **Changelog by fragment.** A user-visible change adds one file `changelog.d/<slug>.md` holding its CHANGELOG bullet
   (`changelog.d/README.md`). Never edit `CHANGELOG.md` outside a release commit, which folds the fragments in with
   `scripts/fold-changelog.sh`.
-- **Risky changes** (auth, approvals, mesh, networking, hot paths) still get an independent review before they are pushed.
+- **Risky changes** (auth, approvals, mesh, networking, hot paths, schema) still get an independent review before they are pushed.
 
 ## Repository layout (planned)
 
