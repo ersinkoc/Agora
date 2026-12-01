@@ -336,6 +336,17 @@ have a screen password to verify. Password settings and passkey registration val
 for the owner on loopback use a reserved slot. A request that requires a busy slot gets HTTP 503 with an empty body before it
 counts as an authentication attempt.
 
+Where you're signed in (ADR-0067 rung 5, additive JSON, no protocol message): `GET /api/sessions` with a bearer →
+`{"sessions":[{"id","createdMs","expiresMs","origin","current"}], "publicNames"?: [..]}`, the live sessions of the same person as the
+bearer only (the same `user_id`; the owner's sessions name none), newest first; 401 without a live session. `id` is 32 hex characters:
+128 bits of SHA-256 over `agora-session-handle-v1\0` and the token's hash, so it is neither the token nor the key previews name a
+session by. `origin` is how and from where the session signed in (`<code|passkey> <address> <browser>/<system>`, at most 256 bytes;
+`""` for a session made before hub store schema 25; the migration takes the write lock before it looks, so two processes opening the database at once add the column once). `publicNames` is there only while a public proxy name is on (rung 4,
+`agora remote proxy`) and only in this answer to a session, never before sign-in. `DELETE /api/sessions/<id>` ends one of the bearer's
+own sessions (200 `{}`); an id that names none of theirs, another person's included, is 404, a malformed one too; the ended session's
+WebSocket closes at its next check (10 s) and its previews at once; audit action `session_end` with the ended session's short id. Both answers, and
+`GET /api/audit`'s, carry `Cache-Control: private, no-store` (every other answer `no-cache`).
+
 Passkeys (`agora-hub::passkey`, WebAuthn, ES256 only, no attestation): a signed-in session adds one with
 `POST /api/passkey/register-begin` (`{}` → `{"challenge","rpId"}`, `Authorization: Bearer <session>`) and `register-finish`
 (`{"id","publicKey"(SPKI),"clientDataJSON"}`, all base64url). Without a session: `login-begin` (→ `{"challenge","rpId","ids"}`) and

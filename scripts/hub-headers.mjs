@@ -17,7 +17,9 @@ function constant(name) {
 export const APP_CSP = constant('APP_CSP');
 export const PLUGIN_FRAME_CSP = constant('PLUGIN_FRAME_CSP');
 export const PLUGIN_FRAME_PATH = constant('PLUGIN_FRAME_PATH');
-if (!/X-Frame-Options: \{frame_options\}/.test(rs) || !/Page::PluginFrame => \("SAMEORIGIN", PLUGIN_FRAME_CSP\)/.test(rs) || !/Page::App => \("DENY", APP_CSP\)/.test(rs)) {
+// The app's pages and the frame page are `no-cache`; `private, no-store` is only for answers of the API (`Page::Private`), never a file.
+if (!/X-Frame-Options: \{frame_options\}/.test(rs) || !/Page::PluginFrame => \("SAMEORIGIN", PLUGIN_FRAME_CSP\)/.test(rs) || !/Page::App(?: \| Page::Private)? => \("DENY", APP_CSP\)/.test(rs)
+  || !/Cache-Control: \{cache\}/.test(rs) || !/Page::App \| Page::PluginFrame => "no-cache"/.test(rs)) {
   throw new Error('web.rs: the per-path headers are not the ones this helper reproduces');
 }
 

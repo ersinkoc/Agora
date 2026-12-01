@@ -56,6 +56,40 @@ fn token_hash(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
 }
 
+/// The most of a sign-in's origin a session keeps (its browser's name is the caller's to write).
+const MAX_ORIGIN: usize = 256;
+
+fn capped(origin: &str) -> &str {
+    let mut end = origin.len().min(MAX_ORIGIN);
+    while !origin.is_char_boundary(end) {
+        end -= 1;
+    }
+    &origin[..end]
+}
+
+/// How the list of where a person is signed in names a session (ADR-0067 rung 5): 128 bits of a hash of the token's hash under its
+/// own domain, so the handle is neither the token nor the key previews name a session by, and cannot be turned into either.
+pub fn session_handle(token_hash: &[u8]) -> String {
+    let mut h = Sha256::new();
+    h.update(b"agora-session-handle-v1\0");
+    h.update(token_hash);
+    h.finalize()[..16]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// One of a person's sessions, as their list of where they are signed in shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionRow {
+    pub handle: String,
+    pub created_ms: u64,
+    pub expires_ms: u64,
+    pub origin: String,
+    /// The session the list was asked from.
+    pub current: bool,
+}
+
 fn new_token() -> Result<String, SignInError> {
     let mut raw = [0u8; 16];
     getrandom::getrandom(&mut raw).map_err(|e| SignInError::Store(e.to_string()))?;
@@ -150,12 +184,13 @@ impl<'a> SignIn<'a> {
             [to_i64(now_ms)],
         )?;
         tx.execute(
-            "INSERT INTO sessions (token_hash, created_ms, expires_ms, user_id) VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO sessions (token_hash, created_ms, expires_ms, user_id, origin) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
                 token_hash(&token),
                 to_i64(now_ms),
                 to_i64(now_ms.saturating_add(SESSION_TTL_MS)),
-                user
+                user,
+                capped(origin)
             ],
         )?;
         tx.commit()?;
@@ -200,12 +235,13 @@ impl<'a> SignIn<'a> {
             [to_i64(now_ms)],
         )?;
         tx.execute(
-            "INSERT INTO sessions (token_hash, created_ms, expires_ms, user_id) VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO sessions (token_hash, created_ms, expires_ms, user_id, origin) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
                 token_hash(&token),
                 to_i64(now_ms),
                 to_i64(now_ms.saturating_add(SESSION_TTL_MS)),
-                user
+                user,
+                capped(origin)
             ],
         )?;
         tx.commit()?;
@@ -304,6 +340,86 @@ impl<'a> SignIn<'a> {
             "DELETE FROM sessions WHERE token_hash != ?1",
             [token_hash(keep)],
         )?)
+    }
+
+    /// The live sessions of the person who holds `token` (theirs only: the same `user_id`, the owner's being none), newest first.
+    /// `None` when `token` is not a live session.
+    pub fn own_sessions(
+        &self,
+        token: &str,
+        now_ms: u64,
+    ) -> Result<Option<Vec<SessionRow>>, SignInError> {
+        let conn = self.store.lock()?;
+        let mine = token_hash(token);
+        let now = to_i64(now_ms);
+        let owner: Option<Option<String>> = conn
+            .query_row(
+                "SELECT user_id FROM sessions WHERE token_hash = ?1 AND expires_ms > ?2",
+                params![mine, now],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(owner) = owner else {
+            return Ok(None);
+        };
+        let mut stmt = conn.prepare(
+            "SELECT token_hash, created_ms, expires_ms, origin FROM sessions
+             WHERE user_id IS ?1 AND expires_ms > ?2 ORDER BY created_ms DESC, token_hash",
+        )?;
+        let rows = stmt
+            .query_map(params![owner, now], |r| {
+                let hash: Vec<u8> = r.get(0)?;
+                Ok(SessionRow {
+                    handle: session_handle(&hash),
+                    created_ms: u64::try_from(r.get::<_, i64>(1)?).unwrap_or(0),
+                    expires_ms: u64::try_from(r.get::<_, i64>(2)?).unwrap_or(0),
+                    origin: r.get(3)?,
+                    current: hash == mine,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Some(rows))
+    }
+
+    /// Ends the session `handle` names if it belongs to the same person as `token` (live), in one transaction. Returns the ended
+    /// session's token hash; `None` for a handle that names none of theirs (another person's looks the same as none).
+    pub fn end_own(
+        &self,
+        token: &str,
+        handle: &str,
+        now_ms: u64,
+    ) -> Result<Option<Vec<u8>>, SignInError> {
+        let mut conn = self.store.lock()?;
+        let tx = crate::store::write_tx(&mut conn)?;
+        let now = to_i64(now_ms);
+        let owner: Option<Option<String>> = tx
+            .query_row(
+                "SELECT user_id FROM sessions WHERE token_hash = ?1 AND expires_ms > ?2",
+                params![token_hash(token), now],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(owner) = owner else {
+            return Ok(None);
+        };
+        let target = {
+            let mut stmt = tx.prepare(
+                "SELECT token_hash FROM sessions WHERE user_id IS ?1 AND expires_ms > ?2",
+            )?;
+            let hashes = stmt
+                .query_map(params![owner, now], |r| r.get::<_, Vec<u8>>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            hashes.into_iter().find(|h| session_handle(h) == handle)
+        };
+        let Some(target) = target else {
+            return Ok(None);
+        };
+        tx.execute(
+            "DELETE FROM sessions WHERE token_hash = ?1 AND user_id IS ?2",
+            params![target, owner],
+        )?;
+        tx.commit()?;
+        Ok(Some(target))
     }
 
     /// Ends this one session (sign out, or "Lock" in the window).
@@ -511,6 +627,65 @@ impl crate::web::SessionApi for HubSessions {
         body: &'a serde_json::Value,
     ) -> crate::web::SessionReply<'a, (u16, String)> {
         Box::pin(self.account_op(op, bearer, client, body))
+    }
+
+    fn sessions(&self, bearer: Option<&str>) -> (u16, String) {
+        let Some(token) = bearer else {
+            return (401, String::new());
+        };
+        let now = crate::server::now_ms();
+        let signin = self.signin();
+        if signin.access(token, now).is_none() {
+            return (401, String::new());
+        }
+        match signin.own_sessions(token, now) {
+            Ok(Some(rows)) => (
+                200,
+                serde_json::json!({
+                    "sessions": rows.iter().map(|r| serde_json::json!({
+                        "id": r.handle,
+                        "createdMs": r.created_ms,
+                        "expiresMs": r.expires_ms,
+                        "origin": r.origin,
+                        "current": r.current,
+                    })).collect::<Vec<_>>(),
+                })
+                .to_string(),
+            ),
+            Ok(None) => (401, String::new()),
+            Err(_) => (500, String::new()),
+        }
+    }
+
+    fn end_session(&self, bearer: Option<&str>, id: &str) -> (u16, String) {
+        let Some(token) = bearer else {
+            return (401, String::new());
+        };
+        let now = crate::server::now_ms();
+        let signin = self.signin();
+        let Some(access) = signin.access(token, now) else {
+            return (401, String::new());
+        };
+        if id.len() != 32 || !id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            return (404, String::new());
+        }
+        match signin.end_own(token, id, now) {
+            Ok(Some(ended)) => {
+                // Its live connections end at their next check; its previews' at once (their tokens name the session).
+                self.hub.previews().recheck();
+                let _ = crate::audit::Audit::new(self.hub.store()).record_in(
+                    &access.session,
+                    now,
+                    &access.user,
+                    "session_end",
+                    &crate::audit::session_id(&ended),
+                    "ok",
+                );
+                (200, "{}".to_string())
+            }
+            Ok(None) => (404, String::new()),
+            Err(_) => (500, String::new()),
+        }
     }
 
     fn preview_frame_src(&self, host: &str) -> Option<String> {
@@ -1685,6 +1860,119 @@ mod tests {
                 .list(0, None, 50)
                 .unwrap();
             assert!(rows.iter().any(|r| r.action == "sign_out"));
+        }
+
+        fn listed(api: &HubSessions, tok: &str) -> Vec<serde_json::Value> {
+            let (status, body) = api.sessions(Some(tok));
+            assert_eq!(status, 200, "{body}");
+            serde_json::from_str::<serde_json::Value>(&body).unwrap()["sessions"]
+                .as_array()
+                .unwrap()
+                .clone()
+        }
+
+        fn ids(rows: &[serde_json::Value]) -> Vec<String> {
+            rows.iter()
+                .map(|r| r["id"].as_str().unwrap().to_string())
+                .collect()
+        }
+
+        #[tokio::test]
+        async fn each_person_lists_and_ends_only_their_own_sessions() {
+            use crate::users::{Role, Users};
+            let (hub, api) = hub();
+            let now = crate::server::now_ms();
+            let owner_home = token(sign_in(&api, &code(&hub), None, &home()).await).unwrap();
+            let owner_away = token(sign_in(&api, &code(&hub), None, &away(7)).await).unwrap();
+            let users = Users::new(hub.store());
+            let eda = users.add("Eda", Role::Member, 1).unwrap();
+            let ali = users.add("Ali", Role::Viewer, 1).unwrap();
+            let person = |id: &str| si(hub.store()).create_code_for(Some(id), now).unwrap();
+            let eda_1 = token(sign_in(&api, &person(&eda.id), None, &away(8)).await).unwrap();
+            let eda_2 = token(sign_in(&api, &person(&eda.id), None, &away(9)).await).unwrap();
+            let ali_1 = token(sign_in(&api, &person(&ali.id), None, &away(10)).await).unwrap();
+            // An expired session of the owner's is not listed.
+            hub.store()
+                .lock()
+                .unwrap()
+                .execute(
+                    "INSERT INTO sessions (token_hash, created_ms, expires_ms, origin) VALUES (x'aa', 1, 2, 'old')",
+                    [],
+                )
+                .unwrap();
+
+            let owner = listed(&api, &owner_home);
+            assert_eq!(owner.len(), 2, "{owner:?}");
+            assert_eq!(owner.iter().filter(|r| r["current"] == true).count(), 1);
+            let away_row = owner.iter().find(|r| r["current"] == false).unwrap();
+            assert!(
+                away_row["origin"].as_str().unwrap().contains("203.0.113.7"),
+                "{away_row}"
+            );
+            assert!(
+                away_row["origin"]
+                    .as_str()
+                    .unwrap()
+                    .contains("firefox/android"),
+                "{away_row}"
+            );
+            let eda_rows = listed(&api, &eda_1);
+            let ali_rows = listed(&api, &ali_1);
+            assert_eq!(eda_rows.len(), 2);
+            assert_eq!(ali_rows.len(), 1);
+            assert!(ids(&eda_rows)
+                .iter()
+                .all(|id| !ids(&owner).contains(id) && !ids(&ali_rows).contains(id)));
+
+            // Another person's session, an unknown id and a malformed one all look like none.
+            for id in ids(&owner).iter().chain(ids(&ali_rows).iter()) {
+                assert_eq!(api.end_session(Some(&eda_1), id).0, 404);
+            }
+            assert_eq!(api.end_session(Some(&eda_1), &"0".repeat(32)).0, 404);
+            assert_eq!(api.end_session(Some(&eda_1), "zz").0, 404);
+            assert!(api.signin().check(&owner_away, crate::server::now_ms()));
+            assert!(api.signin().check(&ali_1, crate::server::now_ms()));
+            assert_eq!(api.end_session(None, &ids(&eda_rows)[0]).0, 401);
+            assert_eq!(api.sessions(None).0, 401);
+            assert_eq!(api.sessions(Some("not-a-token")).0, 401);
+
+            // Her other session ends; hers that asked goes on, and the trail says who ended which.
+            let other = eda_rows.iter().find(|r| r["current"] == false).unwrap()["id"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert_eq!(api.end_session(Some(&eda_1), &other).0, 200);
+            assert!(!api.signin().check(&eda_2, crate::server::now_ms()));
+            assert!(api.signin().check(&eda_1, crate::server::now_ms()));
+            assert_eq!(api.end_session(Some(&eda_1), &other).0, 404);
+            assert_eq!(listed(&api, &eda_1).len(), 1);
+            let rows = crate::audit::Audit::new(hub.store())
+                .list(0, None, 50)
+                .unwrap();
+            assert!(
+                rows.iter()
+                    .any(|r| r.action == "session_end" && r.who == eda.id),
+                "{rows:?}"
+            );
+
+            // The owner ends the session on the other machine.
+            let away_id = away_row["id"].as_str().unwrap();
+            assert_eq!(api.end_session(Some(&owner_home), away_id).0, 200);
+            assert!(!api.signin().check(&owner_away, crate::server::now_ms()));
+            assert!(api.signin().check(&owner_home, crate::server::now_ms()));
+        }
+
+        #[test]
+        fn a_sessions_origin_is_kept_cut_on_a_character_boundary() {
+            let long = format!("code 203.0.113.1 {}", "é".repeat(400));
+            let kept = capped(&long);
+            assert!(
+                kept.len() <= MAX_ORIGIN && kept.len() > MAX_ORIGIN - 2,
+                "{}",
+                kept.len()
+            );
+            assert!(kept.starts_with("code 203.0.113.1 é"));
+            assert_eq!(capped("passkey 127.0.0.1"), "passkey 127.0.0.1");
         }
 
         async fn register(

@@ -2694,3 +2694,25 @@ board-group-agent = Ajan
 ready-more-kinds = Diğer ajanlar ({ $count })
 give-helper-first-message = Yardımcı başladı. Hazır olur olmaz ilk mesajını alır; sonra görevi ona verebilirsiniz.
 give-helper-needs-you = Yardımcı önce size ihtiyaç duyuyor; örneğin oturum açmak ya da makinesindeki bir soruyu yanıtlamak için. Hazır olduğunda ilk mesajı ve sonraki adım gelir.
+
+## Where you're signed in (ADR-0067 rung 5): this person's own sessions at the hub
+sessions-title = Oturum açtığınız yerler
+sessions-desc = Bu hub'a sizin adınıza oturum açmış her tarayıcı. Birinin oturumunu kapatmak, pencerelerini birkaç saniye içinde kapatır; ajanlar çalışmaya devam eder.
+sessions-count = { $count ->
+        [one] { $count } oturum
+       *[other] { $count } oturum
+    }
+sessions-this-window = Bu pencere
+sessions-sign-out = Oturumu kapat
+sessions-sign-out-named = { $name } oturumunu kapat
+sessions-sign-out-failed = Oturum kapatılamadı. Birazdan yeniden deneyin.
+sessions-load-failed = Liste yüklenemedi. Birazdan yeniden deneyin.
+sessions-signed-in = oturum açıldı: { $when }
+sessions-way-passkey = geçiş anahtarıyla
+sessions-browser-on = { $system } üzerinde { $browser }
+sessions-unknown-browser = Bir tarayıcı
+sessions-other-browser = Başka bir tarayıcı
+sessions-only-here = Yalnızca burada oturum açtınız.
+public-reachable = İnternetten erişilebilir: { $names }
+public-reachable-hint = Bu adresi bulan herkes ekran parolasıyla karşılaşır. Hub'ın makinesinde agora remote off ile kapatın.
+audit-action-session-end = Bir oturumu kapattı

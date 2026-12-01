@@ -1,4 +1,5 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { PublicNames, PublicReach } from '../components/SignedIn';
+import { Suspense, lazy, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { ActionResult } from '../net/refusal';
 import { SkipApproval } from '../components/SkipApproval';
 import { approvalName } from '../net/approvalText';
@@ -72,7 +73,7 @@ function PhoneShell({ top, bottom, dock, children, label }: { top: ReactNode; bo
   return (
     <div className="phone" style={height ? { height, top: offset } : undefined}>
       <header className="phone__top">{top}</header>
-      <main className="phone__main" aria-label={label}>{children}</main>
+      <main className="phone__main" aria-label={label}><PublicReach variant="row" />{children}</main>
       {(dock || bottom) && <div className="phone__foot">
         {dock}
         {bottom && <nav className="phone__bottom" aria-label={t('phone-nav')}>{bottom}</nav>}
@@ -297,6 +298,8 @@ export function PhoneHome({ agents, machines, approvals, onResolve, untrusted, n
   watching?: boolean;
 }) {
   const cleared = useSyncExternalStore(subscribeDismissed, dismissedIds, dismissedIds);
+  // The public-address row above the cards moves them too (the ask guard below).
+  const publicNames = useContext(PublicNames);
   const fleet = useMemo(() => agents.filter((a) => !(a.closed && cleared.has(a.id))), [agents, cleared]);
   const needs = needsYou(approvals, fleet);
   // The same five answers as the desktop's Home, as chips above the list; a press shows only those agents below.
@@ -316,7 +319,7 @@ export function PhoneHome({ agents, machines, approvals, onResolve, untrusted, n
   // Everything above the cards that can move them: the notice, the link row, the counts' filter, requests to join, the trust callout, and
   // the agents that wait among the cards.
   const guard = useAskGuard(asks, stale, [notice ?? '', link, filter ?? '', disks.map((d) => `${d.machine}\u0000${d.mount}\u0000${d.level}`), pairing?.cards.length ?? 0, pairing?.recent.length ?? 0, !!pairing?.window?.open, empty, distrusted,
-    needs.map((n) => (n.kind === 'agent' ? n.agent.id : n.approval.id))]);
+    needs.map((n) => (n.kind === 'agent' ? n.agent.id : n.approval.id)), publicNames.join('\n')]);
   return (
     <PhoneShell label={t('home-title')}
       dock={dock && !empty && <NeedsDock dock={dock} count={count} machines={machines} stale={stale} onResolve={onResolve} onOpen={onOpen} />}

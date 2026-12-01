@@ -2,6 +2,7 @@
 // and previews. Themes are drawn from their own files (fetched from the hub a few at a time, checked by the window's rules) and install
 // in one step for the person; plugins show the screenshots the hub kept and the command the hub's owner runs (nothing installs a plugin
 // from here). Every text from a catalog is shown as text. Popularity is the number the catalog publishes; Agora counts nothing.
+import { PublicReach } from '../components/SignedIn';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import { Button, SegmentedControl } from '../components/kit';
@@ -46,6 +47,7 @@ export function CatalogGallery({ tab, onTab, onBack }: { tab: GalleryTab; onTab:
         <h1 id="gallery-title" className="m-0 text-title font-semibold">{t('catalog-gallery-title')}</h1>
         <SegmentedControl<GalleryTab> label={t('catalog-gallery-show')} value={tab} onChange={(k) => { onTab(k); setSort(undefined); }}
           items={[{ value: 'themes', label: t('catalog-gallery-themes', { count: themeEntries.length }) }, { value: 'plugins', label: t('catalog-gallery-plugins', { count: pluginEntries.length }) }]} />
+        <PublicReach variant="bar" />
         <span className="flex-1" />
         <input type="search" className="min-w-0 flex-1 basis-full sm:basis-auto sm:max-w-64" value={query} onChange={(e) => setQuery(e.target.value)}
           placeholder={t(tab === 'themes' ? 'catalog-gallery-search-themes' : 'catalog-gallery-search-plugins')} aria-label={t(tab === 'themes' ? 'catalog-gallery-search-themes' : 'catalog-gallery-search-plugins')} />

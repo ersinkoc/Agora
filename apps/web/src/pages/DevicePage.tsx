@@ -36,7 +36,7 @@ export interface MyDevice { id: string; name: string; fingerprint: string; lastU
 // password is set, so adding a passkey needs it (ADR-0067).
 // Every section is a settings card (an icon, a title, one line and its state, then setting rows); a side index on a wide screen, a row
 // of links above the content on a narrow one. Removing another device asks first, in a dialog whose safe answer comes first.
-export function DevicePage({ device, onBack, onTheme, section, onAddPasskey, passkeyNeedsPassword = false, security, fingerprint, machines, trustedOn, others, asked, onAsk, onRemove, loadKinds, shared, now: fixedNow, base = '#/device' }: {
+export function DevicePage({ device, onBack, onTheme, section, onAddPasskey, passkeyNeedsPassword = false, security, sessions, fingerprint, machines, trustedOn, others, asked, onAsk, onRemove, loadKinds, shared, now: fixedNow, base = '#/device' }: {
   device: Device | undefined;
   onBack: () => void;
   // Opens the theme editor in the window (ADR-0068).
@@ -46,6 +46,8 @@ export function DevicePage({ device, onBack, onTheme, section, onAddPasskey, pas
   onAddPasskey?: (password?: string) => Promise<PasskeyResult>;
   passkeyNeedsPassword?: boolean;
   security?: ReactNode;
+  // Where you're signed in (ADR-0067 rung 5), for a window signed in to a hub.
+  sessions?: ReactNode;
   fingerprint?: string;
   // Every machine, and the ids of the ones that trust this browser.
   machines?: readonly MachineModel[];
@@ -93,6 +95,7 @@ export function DevicePage({ device, onBack, onTheme, section, onAddPasskey, pas
       { id: 'app-notifications', label: 'app-notify-title', icon: 'bell', show: inApp },
       { id: 'passkeys', label: 'settings-passkeys', icon: 'key', show: !!onAddPasskey },
       { id: 'lock', label: 'password-title', icon: 'lock', show: !!security },
+      { id: 'sessions', label: 'sessions-title', icon: 'globe', show: !!sessions },
       { id: 'devices', label: 'device-others', icon: 'globe', show: !!others && others.length > 0, count: others?.filter((d) => !d.removed).length },
     ] },
     { group: 'settings-group-machines', items: [
@@ -242,6 +245,7 @@ export function DevicePage({ device, onBack, onTheme, section, onAddPasskey, pas
               </SettingsCard>
             )}
             {security && <div {...anchor('lock')}>{security}</div>}
+            {sessions}
             {others && others.length > 0 && (
               <SettingsCard id="devices" icon="globe" title={t('device-others')} description={t('device-others-desc')}>
                 <ul className="set-list">

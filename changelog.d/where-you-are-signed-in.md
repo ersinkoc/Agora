@@ -1,0 +1,1 @@
+- Settings shows where you're signed in, with the browser, address and time of each session, and signs out any of them; while the hub is reachable from the internet through a proxy, every window says so on every screen (ADR-0067).

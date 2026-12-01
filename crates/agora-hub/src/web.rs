@@ -42,6 +42,18 @@ pub trait SessionApi: Send + Sync {
         404
     }
 
+    /// `GET /api/sessions` (ADR-0067 rung 5): where the holder of `bearer` is signed in, their own sessions only. Hubs without
+    /// sessions answer 404.
+    fn sessions(&self, _bearer: Option<&str>) -> (u16, String) {
+        (404, String::new())
+    }
+
+    /// `DELETE /api/sessions/<id>` (ADR-0067 rung 5): ends one of the holder's own sessions. 404 for an id that names none of
+    /// theirs.
+    fn end_session(&self, _bearer: Option<&str>, _id: &str) -> (u16, String) {
+        (404, String::new())
+    }
+
     /// `POST /api/password` (`op` = `password`: set or change the screen password). Returns the status and the JSON body.
     fn account<'a>(
         &'a self,
@@ -578,6 +590,40 @@ where
         peer
     };
     let client = Client::new(peer, &header("user-agent").unwrap_or_default());
+    // ADR-0067 rung 5: the person's own list of where they are signed in, and ending one of them. A bearer, never a cookie.
+    let session_id = path.strip_prefix("/api/sessions/");
+    if (path == "/api/sessions" && method == "GET") || (session_id.is_some() && method == "DELETE")
+    {
+        let (status, out) = match (sessions, session_id) {
+            (None, _) => (404, String::new()),
+            (Some(api), None) => {
+                let (status, out) = api.sessions(bearer().as_deref());
+                // Rung 4: while a public name is turned on, the signed-in window says so (only to a session, never before sign-in).
+                let public = match api.proxy() {
+                    Some(p) if status == 200 => p.current().await.ok().flatten(),
+                    _ => None,
+                };
+                match (public, serde_json::from_str::<serde_json::Value>(&out)) {
+                    (Some(trust), Ok(mut v)) => {
+                        v["publicNames"] = serde_json::json!(trust.hosts());
+                        (status, v.to_string())
+                    }
+                    _ => (status, out),
+                }
+            }
+            (Some(api), Some(id)) => api.end_session(bearer().as_deref(), id),
+        };
+        respond_as(
+            &mut stream,
+            status,
+            "application/json",
+            out.as_bytes(),
+            false,
+            Page::Private,
+        )
+        .await?;
+        return Ok(First::Answered);
+    }
     if path == "/api/session" && (method == "GET" || method == "DELETE") {
         let (status, out) = match (sessions, method) {
             (None, _) => (404, String::new()),
@@ -730,12 +776,13 @@ where
         let (status, out) = sessions.map_or((404, String::new()), |api| {
             api.audit(bearer.as_deref(), query)
         });
-        respond(
+        respond_as(
             &mut stream,
             status,
             "application/json",
             out.as_bytes(),
             false,
+            Page::Private,
         )
         .await?;
         return Ok(First::Answered);
@@ -801,6 +848,8 @@ const PLUGIN_FRAME_CSP: &str = "sandbox allow-scripts; default-src 'none'; scrip
 enum Page {
     App,
     PluginFrame,
+    /// An answer that names the person's sessions or the audit trail: as `App`, and never stored by a browser or a proxy cache.
+    Private,
 }
 
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
@@ -865,13 +914,17 @@ async fn respond_as<S: AsyncWrite + Unpin>(
     // The app talks only to its own origin; nothing is sniffed or loaded from elsewhere, and nothing is framed but the plugin frame
     // page, by this hub's own window (ADR-0114 Amendment A).
     let (frame_options, csp) = match page {
-        Page::App => ("DENY", APP_CSP),
+        Page::App | Page::Private => ("DENY", APP_CSP),
         Page::PluginFrame => ("SAMEORIGIN", PLUGIN_FRAME_CSP),
+    };
+    let cache = match page {
+        Page::Private => "private, no-store",
+        Page::App | Page::PluginFrame => "no-cache",
     };
     let head = format!(
         "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\
          X-Content-Type-Options: nosniff\r\nX-Frame-Options: {frame_options}\r\nReferrer-Policy: no-referrer\r\n\
-         Content-Security-Policy: {csp}\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n",
+         Content-Security-Policy: {csp}\r\nCache-Control: {cache}\r\nConnection: close\r\n\r\n",
         body.len()
     );
     stream.write_all(head.as_bytes()).await?;
@@ -1569,6 +1622,56 @@ mod tests {
             )
             .await;
             assert!(required(&out), "{value:?}: {out}");
+        }
+    }
+
+    /// ADR-0067 rungs 4 and 5: a signed-in window learns its sessions and, while a public name is on, that name; nothing before
+    /// sign-in.
+    #[tokio::test]
+    async fn the_sessions_answer_names_the_public_address_only_to_a_session() {
+        for on in [true, false] {
+            let (hub, api) = proxied(on);
+            let now = crate::server::now_ms();
+            let signin =
+                crate::signin::SignIn::new(hub.store(), Arc::new(crate::enroll::Lockout::new()));
+            let tok = signin
+                .redeem(&signin.create_code(now).unwrap(), now)
+                .unwrap();
+            let get = |bearer: Option<&str>| {
+                let auth =
+                    bearer.map_or(String::new(), |t| format!("Authorization: Bearer {t}\r\n"));
+                format!("GET /api/sessions HTTP/1.1\r\nHost: {PUBLIC}\r\nCF-Connecting-IP: 203.0.113.5\r\n{auth}\r\n")
+            };
+            let (out, _) = ask(&api, "127.0.0.1", get(Some(&tok))).await;
+            assert!(out.starts_with("HTTP/1.1 200"), "{out}");
+            assert!(
+                out.contains("Cache-Control: private, no-store\r\n"),
+                "{out}"
+            );
+            assert!(out.contains(r#""current":true"#), "{out}");
+            assert_eq!(
+                out.contains(&format!(r#""publicNames":["{PUBLIC}"]"#)),
+                on,
+                "{out}"
+            );
+            let (out, _) = ask(&api, "127.0.0.1", get(None)).await;
+            assert!(
+                out.starts_with("HTTP/1.1 401") && !out.contains("publicNames"),
+                "{out}"
+            );
+            let (out, _) = ask(&api, "127.0.0.1", get(Some("not-a-token"))).await;
+            assert!(
+                out.starts_with("HTTP/1.1 401") && !out.contains("publicNames"),
+                "{out}"
+            );
+            // The audit trail is the person's too: never stored by a browser or a cache on the way.
+            let audit = format!("GET /api/audit HTTP/1.1\r\nHost: {PUBLIC}\r\nCF-Connecting-IP: 203.0.113.5\r\nAuthorization: Bearer {tok}\r\n\r\n");
+            let (out, _) = ask(&api, "127.0.0.1", audit).await;
+            assert!(out.starts_with("HTTP/1.1 200"), "{out}");
+            assert!(
+                out.contains("Cache-Control: private, no-store\r\n"),
+                "{out}"
+            );
         }
     }
 

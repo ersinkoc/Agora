@@ -4842,3 +4842,40 @@ async fn a_helper_start_is_carried_with_the_origin_and_chain_the_hub_vouches_for
         assert_eq!((r.request_id.as_str(), err_code(&r)), (id, code));
     }
 }
+
+#[tokio::test]
+async fn a_session_ended_from_the_persons_list_closes_its_live_connection() {
+    // ADR-0067 rung 5: ending a session from "Where you're signed in" ends the window that holds it, at its next check.
+    std::env::set_var("AGORA_RECHECK_MS", "100");
+    let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+    let signin = agora_hub::signin::SignIn::new(hub.store(), Arc::new(Lockout::new()));
+    let now = agora_hub::server::now_ms();
+    let here = signin
+        .redeem(&signin.create_code(now).unwrap(), now)
+        .unwrap();
+    let there = signin
+        .redeem(&signin.create_code(now).unwrap(), now)
+        .unwrap();
+    let st = Arc::new(ServerState {
+        hub: Arc::clone(&hub),
+        support: support(),
+        ca: None,
+        lockout: Arc::new(Lockout::new()),
+        auth: Box::new(agora_hub::signin::HubSessions::new(Arc::clone(&hub))),
+        assets: None,
+        sessions: None,
+    });
+    let addr = start(Arc::clone(&st)).await;
+    let mut kept = dial(addr, Some(&here)).await;
+    subscribe(&mut kept, v1::Subscribe::default().encode_to_vec()).await;
+    assert_eq!(recv(&mut kept).await.kind, kinds::SNAPSHOT);
+    let mut ended = dial(addr, Some(&there)).await;
+    subscribe(&mut ended, v1::Subscribe::default().encode_to_vec()).await;
+    assert_eq!(recv(&mut ended).await.kind, kinds::SNAPSHOT);
+
+    let rows = signin.own_sessions(&here, now).unwrap().unwrap();
+    let other = rows.iter().find(|r| !r.current).unwrap();
+    assert!(signin.end_own(&here, &other.handle, now).unwrap().is_some());
+    assert!(closed(&mut ended).await);
+    assert!(signin.check(&here, agora_hub::server::now_ms()));
+}

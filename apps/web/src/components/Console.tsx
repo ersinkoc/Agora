@@ -19,6 +19,7 @@ import { Explorer } from './Explorer';
 import type { PairingUi } from './Pairing';
 import { HeaderLinks } from './HeaderLinks';
 import { Icon } from './Icon';
+import { PublicReach } from './SignedIn';
 import { Inspector } from './Inspector';
 import { saveGroupBy, useGroupBy } from '../net/fleetPrefs';
 import { projectSpread } from '../net/fleet';
@@ -402,6 +403,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
         <span>{t('ide-status-agents', { count: fleet.filter((a) => !a.closed).length })}</span>
         {needs > 0 && <button type="button" className="text-needs-you hover:underline" onClick={() => { setRailTab('needs'); setShowDetails(true); }}>{t('ide-status-needs', { count: needs })}</button>}
         {forgetError && <span role="alert" className="truncate text-danger">{t('closed-forget-failed', { reason: t(forgetReasonKey(forgetError)) })}</span>}
+        <PublicReach variant="bar" />
         <span className="flex-1" />
       </footer>
 

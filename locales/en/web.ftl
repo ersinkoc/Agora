@@ -2830,3 +2830,25 @@ board-group-agent = Agent
 ready-more-kinds = More agents ({ $count })
 give-helper-first-message = Helper has started. It gets its first message as soon as it is ready; then you can give it the task.
 give-helper-needs-you = Helper needs you first, for example to sign in or to answer a question on its machine. Its first message and the next step follow once it is ready.
+
+## Where you're signed in (ADR-0067 rung 5): this person's own sessions at the hub
+sessions-title = Where you're signed in
+sessions-desc = Every browser signed in to this hub as you. Signing one out closes its windows within a few seconds; agents keep running.
+sessions-count = { $count ->
+        [one] { $count } session
+       *[other] { $count } sessions
+    }
+sessions-this-window = This window
+sessions-sign-out = Sign out
+sessions-sign-out-named = Sign out { $name }
+sessions-sign-out-failed = It was not signed out. Try again in a moment.
+sessions-load-failed = The list could not be loaded. Try again in a moment.
+sessions-signed-in = signed in { $when }
+sessions-way-passkey = with a passkey
+sessions-browser-on = { $browser } on { $system }
+sessions-unknown-browser = A browser
+sessions-other-browser = Another browser
+sessions-only-here = You're signed in only here.
+public-reachable = Reachable from the internet at { $names }
+public-reachable-hint = Anyone who finds this address meets the screen password. Turn it off on the hub's machine with agora remote off.
+audit-action-session-end = Signed out a session

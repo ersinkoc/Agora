@@ -84,7 +84,7 @@ pub trait EventStore {
     fn set_setting(&self, key: &str, value: &[u8]) -> Result<(), StoreError>;
 }
 
-const SCHEMA_VERSION: i64 = 24;
+const SCHEMA_VERSION: i64 = 25;
 
 /// A transaction that reads and then writes, begun with the write lock (`BEGIN IMMEDIATE`). Other processes write to the hub's
 /// database too (the front door and the terminal client make sign-in codes, `agora hub enroll` makes codes): a deferred transaction
@@ -612,6 +612,39 @@ impl SqliteStore {
                  PRAGMA user_version = 24;
                  COMMIT;"
             ))?;
+        }
+        if version < 25 {
+            // ADR-0067 rung 5: how and from where each session was signed in (`<way> <address> <browser>`, as its audit row says),
+            // for the person's own list of where they are signed in. `''` for a session made before. The write lock first, and the
+            // version and the column read under it: another process opening the same database at the same moment (the hub and
+            // `agora hub login`) waits here and then finds it done, instead of adding the column a second time (review of t-543).
+            // Only where the table is (every hub's is; a test database made by hand may have none).
+            conn.execute_batch("BEGIN IMMEDIATE;")?;
+            let step = || -> rusqlite::Result<()> {
+                let now: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+                if now >= 25 {
+                    return Ok(());
+                }
+                let (table, has): (i64, i64) = conn.query_row(
+                    "SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'sessions'),
+                            (SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name = 'origin')",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?;
+                if table == 1 && has == 0 {
+                    conn.execute_batch(
+                        "ALTER TABLE sessions ADD COLUMN origin TEXT NOT NULL DEFAULT '';",
+                    )?;
+                }
+                conn.pragma_update(None, "user_version", 25)
+            };
+            match step() {
+                Ok(()) => conn.execute_batch("COMMIT;")?,
+                Err(e) => {
+                    let _ = conn.execute_batch("ROLLBACK;");
+                    return Err(e.into());
+                }
+            }
         }
         Ok(Self {
             conn: Mutex::new(conn),
@@ -1607,6 +1640,40 @@ mod tests {
         assert_eq!((node.as_str(), seen), ("n1", None));
         drop(conn);
         drop(s);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Review of t-543: two processes open a schema 24 database at once (the hub and `agora hub login`). The one that comes second
+    /// waits for the first's migration and finds it done; it does not add the sessions' `origin` column a second time.
+    #[test]
+    fn a_second_opener_waits_for_the_sessions_origin_migration_and_finds_it_done() {
+        let d = tmpdir("v25-race");
+        let path = d.join("hub.db");
+        drop(SqliteStore::open(&path).unwrap());
+        {
+            let c = rusqlite::Connection::open(&path).unwrap();
+            c.execute_batch("ALTER TABLE sessions DROP COLUMN origin; PRAGMA user_version = 24;")
+                .unwrap();
+        }
+        // The first opener, mid-migration: the column added, not yet committed.
+        let first = rusqlite::Connection::open(&path).unwrap();
+        first
+            .execute_batch(
+                "BEGIN IMMEDIATE; ALTER TABLE sessions ADD COLUMN origin TEXT NOT NULL DEFAULT ''; PRAGMA user_version = 25;",
+            )
+            .unwrap();
+        let second = {
+            let path = path.clone();
+            std::thread::spawn(move || SqliteStore::open(&path).map(|_| ()))
+        };
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        first.execute_batch("COMMIT;").unwrap();
+        second.join().unwrap().unwrap();
+        let version: i64 = first
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 25);
+        drop(first);
         let _ = std::fs::remove_dir_all(&d);
     }
 

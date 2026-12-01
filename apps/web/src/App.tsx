@@ -31,10 +31,11 @@ import type { StartChoice } from './components/StartApproval';
 import { forgetSkipAnswer, forgetSkipCapable, isSkipCapable, recordSkipAnswer, signSkip, SKIP_ACTION } from './net/skipApproval';
 import type { HelperGrant } from './components/HelperGrants';
 import { addPasskey, passkeysSupported, signInWithPasskey } from './net/passkey';
-import { endSession, forgetToken, hubConnection, readCode, setPassword, signIn, signInFromLink, NO_PASSWORD } from './net/session';
+import { endOwnSession, endSession, forgetToken, hubConnection, listSessions, readCode, setPassword, signIn, signInFromLink, NO_PASSWORD } from './net/session';
 import { useSignInInfo } from './net/useSignInInfo';
 import { idleMinutes, setIdleMinutes, watchIdle, type IdleMinutes } from './net/idle';
 import { ScreenPasswordSettings } from './components/Locks';
+import { PublicNames, SignedInSettings } from './components/SignedIn';
 import { Console } from './components/Console';
 import type { ChatSource } from './net/chat';
 import { commitsOf, type CommitItem } from './net/history';
@@ -478,6 +479,22 @@ export function App() {
     setLive(undefined);
     setHub(undefined);
   }, [hub]);
+  // ADR-0067 rung 5: where this person is signed in, and ending one of those sessions. Stable per session, so the list loads once
+  // when Settings opens and not at every live update.
+  const token = hub?.token;
+  const loadSessions = useCallback(() => (token ? listSessions(token) : Promise.resolve(undefined)), [token]);
+  const endOwn = useCallback((id: string) => (token ? endOwnSession(token, id) : Promise.resolve('failed' as const)), [token]);
+  // Rung 4: while the hub is reachable at a public name the window says so, asked at sign-in and every minute after.
+  const [publicNames, setPublicNames] = useState<readonly string[]>([]);
+  useEffect(() => {
+    setPublicNames([]);
+    if (!token) return;
+    let on = true;
+    const ask = () => { void listSessions(token).then((r) => { if (on && r) setPublicNames((was) => (was.join('\n') === r.publicNames.join('\n') ? was : r.publicNames)); }); };
+    ask();
+    const timer = window.setInterval(ask, 60_000);
+    return () => { on = false; window.clearInterval(timer); };
+  }, [token]);
   // The idle lock does what Lock does: the session ends at the hub, so reloading the tab opens nothing; signing in again takes a code
   // (and the screen password from another machine) or a passkey.
   useEffect(() => {
@@ -825,6 +842,7 @@ export function App() {
     <BoardNoticesContext.Provider value={boardNotices}>
     <BoardPickupContext.Provider value={boardPickup}>
     <ProjectGitHubContext.Provider value={api ? { command: api.command, live: link === 'live' } : undefined}>
+    <PublicNames.Provider value={publicNames}>
     <ChannelNotices.Provider value={noticeRowList}>
     <GiveContext.Provider value={giveApi}>
       {/* The Start window is drawn by Home only: My machines goes to the window first, as the palette does, so it opens at once. */}
@@ -833,7 +851,8 @@ export function App() {
           fingerprint={device ? prints.get(device.id) : undefined} machines={live ? machines(live) : undefined} trustedOn={trustedOn} others={hub ? others : undefined}
           loadKinds={hub && api && live ? loadKinds : undefined} shared={sharedSource ? { source: sharedSource, projects: sharedProjects, canSign: true } : undefined} asked={asked} onAsk={hub && api ? askApproval : undefined} onRemove={hub && api && changes ? removeDevice : undefined}
           security={hub ? <ScreenPasswordSettings passwordSet={info.passwordSet} idle={idle} onIdle={(m) => { setIdleMinutes(m); setIdle(m); }}
-            onSet={async (password, current) => { const r = await setPassword(hub.token, password, current); void refreshInfo(); return r; }} /> : undefined} /> : hash === '#/theme' && phone ? <PhoneTheme onBack={() => go('#/')} />
+            onSet={async (password, current) => { const r = await setPassword(hub.token, password, current); void refreshInfo(); return r; }} /> : undefined}
+          sessions={hub ? <SignedInSettings load={loadSessions} end={endOwn} /> : undefined} /> : hash === '#/theme' && phone ? <PhoneTheme onBack={() => go('#/')} />
         : phoneDetails ? <PhoneDetails tab={phoneDetails} agents={agents} boards={boardList} messages={live ? recentMessages(live) : []} onOpen={open} onBack={() => go('#/')} />
         : current !== undefined && phone
         ? <PhoneAgent agent={selectedAgent} agents={agents} approvals={approvalsNow} loadDiff={hub && api ? loadDiff : !hub ? demoLoadDiff : undefined} filesOf={hub && api ? filesOf : !hub ? demoFilesOf : undefined} machines={live ? machines(live) : hub ? [] : demoMachines} onResolve={answerRequest} untrusted={untrustedOn} notice={notice ? t(notice) : undefined}
@@ -868,6 +887,7 @@ export function App() {
         onLater={() => setLater((l) => new Set(l).add(waiting[0]?.deviceId ?? ''))} />}
     </GiveContext.Provider>
     </ChannelNotices.Provider>
+    </PublicNames.Provider>
     </ProjectGitHubContext.Provider>
     </BoardPickupContext.Provider>
     </BoardNoticesContext.Provider>

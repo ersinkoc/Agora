@@ -3,6 +3,7 @@ import { ApprovalBanners } from '../components/ApprovalBanner';
 import { requestShown, useAnswerGuard, type AnswerResult } from '../components/useAnswerGuard';
 import { AgentAddress } from '../components/AgentAddress';
 import { ThemePicker } from '../components/ThemePicker';
+import { PublicReach } from '../components/SignedIn';
 import { PromptBox } from '../components/PromptBox';
 import type { PromptSend } from '../components/chatActions';
 import type { ActionResult } from '../net/refusal';
@@ -72,6 +73,7 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
         <span className="hidden min-w-0 items-center gap-1.5 truncate text-xs text-muted md:flex"><Icon name="machine" className="size-3.5" />{visible(agent.machine)}<Icon name="chevron" className="size-3 rtl:rotate-180" /><Icon name="folder" className="size-3.5" />{visible(agent.project || agent.workspace)}{agent.branch && <><Icon name="branch" className="ms-1 size-3.5" /><span className="font-mono">{visible(agent.branch)}</span></>}</span>
         <span className="flex-1" />
         {agent.tokens && agent.terminal !== false ? <span className="ide-chip">{t('agent-tokens', { count: agent.tokens })}</span> : null}
+        <PublicReach variant="bar" />
         <CloseAgentMenu agent={agent} />
         <ThemePicker />
       </header>

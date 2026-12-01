@@ -140,3 +140,40 @@ export async function signInFromLink(code: string, info: () => Promise<SignInInf
   if ((await info()).passwordRequired) keep(code);
   else submit(code);
 }
+
+// ADR-0067 rung 5: one of the person's own sessions, as `GET /api/sessions` lists it. `origin` is `<way> <address> <browser>` from the
+// sign-in (empty for a session older than the list); `current` is the session of this window.
+export interface SessionInfo { id: string; createdMs: number; expiresMs: number; origin: string; current: boolean }
+// The person's sessions, and the public names the hub is reachable at while a public proxy is on (rung 4).
+export interface SignedIn { sessions: SessionInfo[]; publicNames: string[] }
+
+const isSession = (v: unknown): v is SessionInfo => {
+  const s = v as Partial<SessionInfo> | null;
+  return !!s && typeof s.id === 'string' && /^[0-9a-f]{32}$/.test(s.id) && typeof s.createdMs === 'number' && typeof s.expiresMs === 'number'
+    && typeof s.origin === 'string' && typeof s.current === 'boolean';
+};
+
+// Where the holder of `token` is signed in; undefined when the hub cannot say (unreachable, refused, or an answer of another shape).
+export async function listSessions(token: string, fetcher: typeof fetch = fetch): Promise<SignedIn | undefined> {
+  try {
+    const r = await fetcher('/api/sessions', { headers: { accept: 'application/json', authorization: `Bearer ${token}` } });
+    if (!r.ok) return undefined;
+    const body = await r.json() as { sessions?: unknown; publicNames?: unknown };
+    if (!Array.isArray(body.sessions) || !body.sessions.every(isSession)) return undefined;
+    const names = Array.isArray(body.publicNames) ? body.publicNames.filter((n): n is string => typeof n === 'string') : [];
+    return { sessions: body.sessions, publicNames: names };
+  } catch {
+    return undefined;
+  }
+}
+
+// Ends one of the person's own sessions. 'gone': it had already ended (or is not theirs, which the hub does not tell apart).
+export async function endOwnSession(token: string, id: string, fetcher: typeof fetch = fetch): Promise<'ok' | 'gone' | 'failed'> {
+  if (!/^[0-9a-f]{32}$/.test(id)) return 'gone';
+  try {
+    const r = await fetcher(`/api/sessions/${id}`, { method: 'DELETE', headers: { authorization: `Bearer ${token}` } });
+    return r.ok ? 'ok' : r.status === 404 ? 'gone' : 'failed';
+  } catch {
+    return 'failed';
+  }
+}

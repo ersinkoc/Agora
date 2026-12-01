@@ -1,3 +1,4 @@
+import { PublicReach } from '../components/SignedIn';
 import { ThemePicker } from '../components/ThemePicker';
 import { HeaderLinks } from '../components/HeaderLinks';
 import { Icon } from '../components/Icon';
@@ -13,6 +14,7 @@ export function PageFrame({ title, onBack, children, wide, plainTitle }: { title
         <button type="button" className="ide-row w-auto flex-none text-[0.8125rem] text-muted hover:text-ink" onClick={onBack}><Icon name="chevron" className="size-3.5 rotate-180 rtl:rotate-0" />{t('focus-back')}</button>
         {plainTitle ? <span className="m-0 min-w-0 flex-1 truncate text-[0.8125rem] font-semibold tracking-normal">{title}</span>
           : <h1 className="m-0 min-w-0 flex-1 truncate text-[0.8125rem] font-semibold tracking-normal">{title}</h1>}
+        <PublicReach variant="bar" />
         <ThemePicker />
         <HeaderLinks />
       </header>

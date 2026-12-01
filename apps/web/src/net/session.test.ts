@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { endSession, readCode, readSignInInfo, readToken, setPassword, signIn, signInFromLink, signInInfo } from './session';
+import { endOwnSession, endSession, listSessions, readCode, readSignInInfo, readToken, setPassword, signIn, signInFromLink, signInInfo } from './session';
 
 function store() {
   const m = new Map<string, string>();
@@ -105,5 +105,37 @@ describe('screen password', () => {
     expect(await setPassword('t', 'new password', 'old one', reply(200, { revoked: 2 }))).toEqual({ ok: true });
     expect(JSON.parse(calls[0]!.init!.body as string)).toEqual({ password: 'new password', current: 'old one' });
     expect(await setPassword('t', 'short', undefined, reply(400, { code: 'password.too_short' }))).toEqual({ ok: false, reason: 'too-short' });
+  });
+});
+
+describe('where you are signed in (ADR-0067 rung 5)', () => {
+  const id = 'a'.repeat(32);
+  const row = { id, createdMs: 1, expiresMs: 2, origin: 'code 203.0.113.7 firefox/android', current: true };
+  const answer = (status: number, body?: unknown) => (async () => new Response(body === undefined ? '' : JSON.stringify(body), { status })) as unknown as typeof fetch;
+
+  it('lists the sessions with the bearer and keeps the public names', async () => {
+    let seen: RequestInit | undefined;
+    const f = (async (_u: string, init?: RequestInit) => { seen = init; return new Response(JSON.stringify({ sessions: [row], publicNames: ['agora.example.com', 7] })); }) as unknown as typeof fetch;
+    expect(await listSessions('tok', f)).toEqual({ sessions: [row], publicNames: ['agora.example.com'] });
+    expect((seen?.headers as Record<string, string>).authorization).toBe('Bearer tok');
+    expect(await listSessions('tok', answer(200, { sessions: [row] }))).toEqual({ sessions: [row], publicNames: [] });
+  });
+
+  it('says nothing for a refusal, a failure or an answer of another shape', async () => {
+    expect(await listSessions('tok', answer(401))).toBeUndefined();
+    expect(await listSessions('tok', answer(200, { sessions: [{ ...row, id: 'short' }] }))).toBeUndefined();
+    expect(await listSessions('tok', answer(200, { sessions: 'no' }))).toBeUndefined();
+    expect(await listSessions('tok', (async () => { throw new Error('down'); }) as unknown as typeof fetch)).toBeUndefined();
+  });
+
+  it('ends one by its id, telling an ended one from a failure', async () => {
+    let url = '';
+    const f = (async (u: string, init?: RequestInit) => { url = `${init?.method} ${u}`; return new Response('{}'); }) as unknown as typeof fetch;
+    expect(await endOwnSession('tok', id, f)).toBe('ok');
+    expect(url).toBe(`DELETE /api/sessions/${id}`);
+    expect(await endOwnSession('tok', id, answer(404))).toBe('gone');
+    expect(await endOwnSession('tok', id, answer(500))).toBe('failed');
+    // A malformed id never reaches the hub.
+    expect(await endOwnSession('tok', '../session', f)).toBe('gone');
   });
 });

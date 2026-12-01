@@ -154,6 +154,9 @@ jobs:
       - name: A plugin installed on the hub is offered, shown with the grant the hub keeps, and gone once removed (ADR-0114)
         run: node scripts/e2e-plugin-hub.mjs
         timeout-minutes: 5
+      - name: Where you're signed in, Sign out, and the public address in every window (ADR-0067 rungs 4 and 5)
+        run: node scripts/e2e-sessions.mjs
+        timeout-minutes: 5
       - name: A web server on the node previews in the window through the hub's own port (ADR-0088)
         run: node scripts/e2e-preview.mjs
         timeout-minutes: 5
