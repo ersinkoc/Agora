@@ -2480,13 +2480,17 @@ pub fn try_wait_group(
 }
 
 /// Ends a child started with [`own_process_group`] and, on Unix, every process left in its group (a helper program's own
-/// background children), so none of them keeps a pipe of this process open. Also reaps the child.
+/// background children), so none of them keeps a pipe of this process open. Also reaps the child. A child already collected (a plain
+/// `try_wait` reaped it) gets no group signal: its number may belong to another process by then (t-582); to end what an ended child
+/// left in its group, wait with [`try_wait_group`], which signals before it collects.
 pub fn kill_process_tree(child: &mut std::process::Child) {
     #[cfg(unix)]
     if let Ok(pid) = i32::try_from(child.id()) {
-        // SAFETY: a signal to the process group that `own_process_group` made for this child, whose id is `pid`; a group that is
-        // already gone answers an error that is ignored.
-        unsafe { libc::killpg(pid, libc::SIGKILL) };
+        if !unixhold::collected(pid) {
+            // SAFETY: a signal to the process group that `own_process_group` made for this child, whose id is `pid` and which is not
+            // collected yet (checked just above), so the number is still its own; a group already gone answers an error that is ignored.
+            unsafe { libc::killpg(pid, libc::SIGKILL) };
+        }
     }
     let _ = child.kill();
     let _ = child.wait();
@@ -4094,6 +4098,42 @@ mod process_group_tests {
         super::kill_process_tree(&mut child);
         assert!(dead(&pid), "the process the child started is ended with it");
         assert!(child.try_wait().unwrap().is_some(), "the child is reaped");
+    }
+
+    /// t-582: once the child was collected (a plain `try_wait` reaped it), its pid may have been given to another process, so
+    /// `kill_process_tree` sends no group signal for it: a process that leads a group with that number may be someone else's (the
+    /// pid-reuse race itself cannot be made to happen here without root; this is its observable half). A caller that wants what the
+    /// child left in its group ended uses `try_wait_group`, which signals before collecting. Before, the leftover here was killed
+    /// through the collected child's old number.
+    #[test]
+    fn a_collected_childs_old_group_number_is_not_signalled() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 60 & echo $!; exit 0"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped());
+        super::own_process_group(&mut cmd);
+        let mut child = cmd.spawn().unwrap();
+        let mut out = child.stdout.take().unwrap();
+        let mut pid = String::new();
+        let mut b = [0u8; 1];
+        while out.read(&mut b).unwrap() == 1 && b[0] != b'\n' {
+            pid.push(b[0] as char);
+        }
+        // Collected by a plain `try_wait`, as `tailscale.rs` did.
+        let end = Instant::now() + Duration::from_secs(5);
+        while child.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < end, "the child did not end");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!dead_now(&pid), "the leftover runs");
+        super::kill_process_tree(&mut child);
+        std::thread::sleep(Duration::from_millis(300));
+        let left_alone = !dead_now(&pid);
+        let _ = Command::new("kill").args(["-9", &pid]).status();
+        assert!(
+            left_alone,
+            "the collected child's old group number was signalled"
+        );
     }
 
     fn dead_now(pid: &str) -> bool {

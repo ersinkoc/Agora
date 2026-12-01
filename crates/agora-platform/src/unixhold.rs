@@ -1481,6 +1481,35 @@ pub(crate) fn ended_unreaped(pid: libc::pid_t) -> io::Result<bool> {
     }
 }
 
+/// t-582: whether the child `pid` of this process was already collected (`waitid` answers `ECHILD`), so its number may belong to
+/// another process by now and must not be signalled. A child that runs, or has ended and is not collected yet, is not.
+pub(crate) fn collected(pid: libc::pid_t) -> bool {
+    let Ok(id) = libc::id_t::try_from(pid) else {
+        return true;
+    };
+    loop {
+        // SAFETY: an all-zero siginfo_t is a valid out-buffer.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: a valid out-pointer; WNOWAIT collects nothing.
+        let r = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                id,
+                &mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            )
+        };
+        if r == 0 {
+            return false;
+        }
+        match io::Error::last_os_error().raw_os_error() {
+            Some(libc::EINTR) => continue,
+            Some(libc::ECHILD) => return true,
+            _ => return false,
+        }
+    }
+}
+
 /// `SIGKILL` to every process still in the session `sid`: the session the holder made for a pipe agent (`setsid`), whose leader has
 /// ended but is not collected yet. What the agent moved into process groups of their own (job control, `setpgid`) is not in its group but is
 /// still in its session, and would otherwise run on unnamed and hold the agent's output open. The session's number is the uncollected

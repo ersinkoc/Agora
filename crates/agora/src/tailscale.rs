@@ -278,7 +278,9 @@ fn run_program(
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
         }
-        match child.try_wait() {
+        // t-582: what it left in its group is ended before it is collected, while its number is still its own (a plain `try_wait`
+        // collected it first, and the `kill_process_tree` below then signalled a number another process may have by then).
+        match agora_platform::try_wait_group(&mut child) {
             Ok(Some(s)) => break Some(s),
             Ok(None) => {}
             Err(_) => break None,
@@ -288,7 +290,7 @@ fn run_program(
             return Err(Problem::Timeout);
         }
     };
-    // Ended: what it wrote is already in the pipe. Take it (a moment at most), then end whatever it left behind.
+    // Ended (and what it left in its group with it): what it wrote is already in the pipe. Take it (a moment at most).
     let grace = Instant::now();
     while grace.elapsed() < Duration::from_millis(200) {
         match rx.recv_timeout(Duration::from_millis(20)) {
