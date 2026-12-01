@@ -106,6 +106,18 @@ With one machine nothing is shown.
 ![An agent's pane bar in its machine's colour](screens/machine-frame-colour-pane-dark.png)
 ![An agent's pane bar in its machine's colour, light](screens/machine-frame-colour-pane-light.png)
 
+**Project colour** (ADR-0113 amendment, t-571): with two projects or more, each project has a colour too, from the same four, on its
+**folder icon** wherever the project is named: the Agents list's folder rows, its Project headings and an agent's header. The line on
+the pane bar stays the machine's, so each mark means one thing. A project is one colour on every machine and in every worktree. Its
+colour is changed in one place, the palette menu on its heading when the list is grouped by **Project**, and kept in this browser;
+a folder outside any project has none. A known limit: the agent avatars use the same four colours, and a machine and a project can
+share one; the shape (line, folder, avatar) says which is which.
+
+![The Agents list with each folder in its project's colour](screens/project-colour-tree-dark.png)
+![The Agents list with each folder in its project's colour, light](screens/project-colour-tree-light.png)
+![A Project heading's colour menu](screens/project-colour-menu-dark.png)
+![A Project heading's colour menu, light](screens/project-colour-menu-light.png)
+
 **Old machines** (ADR-0073): a machine not seen for more than a day is listed apart, folded, under **n old machines**, and is not
 offered for new agents. An offline machine has **Forget…**, and the old ones have **Clean up…**: one dialog lists them, ticked,
 with when each was last seen and how many agents were running then, and one box also refuses them if they connect again (a new join

@@ -1,0 +1,113 @@
+{
+ "about": "ADR-0113 amendment (t-571): a project's own colour, as a machine's: FNV-1a (32 bit) over its id's UTF-8 bytes, modulo the palette [teal, violet, sky, mint] (`cases`). Among the projects a window knows (`fleets`): the colours chosen on the device first, then the others in code point order (UTF-8 byte order; a project id may hold any character), each its hash colour, or the next one in the palette that no project before it has; with every colour taken, its hash colour. Checked by the web window (apps/web/src/net/projectColour.test.ts) and the terminal client.",
+ "palette": [
+  "teal",
+  "violet",
+  "sky",
+  "mint"
+ ],
+ "cases": [
+  {
+   "project": "github.com/ersinkoc/agora#3f9c2a1d7b5e4c6a8f0b2d4e6a8c0e2f4a6b8d0c",
+   "fnv1a": 3573350034,
+   "colour": "sky"
+  },
+  {
+   "project": "github.com/ersinkoc/agora-docs#0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e",
+   "fnv1a": 4037162844,
+   "colour": "teal"
+  },
+  {
+   "project": "id:billing",
+   "fnv1a": 2343931553,
+   "colour": "violet"
+  },
+  {
+   "project": "id:website",
+   "fnv1a": 572618131,
+   "colour": "mint"
+  },
+  {
+   "project": "id:scratch",
+   "fnv1a": 3273087684,
+   "colour": "teal"
+  },
+  {
+   "project": "gitlab.com/ekip/ödeme#9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b",
+   "fnv1a": 3541048785,
+   "colour": "violet"
+  },
+  {
+   "project": "id:",
+   "fnv1a": 1800600896,
+   "colour": "teal"
+  },
+  {
+   "project": "id:😀3",
+   "fnv1a": 2790606820,
+   "colour": "teal"
+  }
+ ],
+ "fleets": [
+  {
+   "name": "three projects",
+   "projects": [
+    "github.com/ersinkoc/agora#3f9c2a1d7b5e4c6a8f0b2d4e6a8c0e2f4a6b8d0c",
+    "github.com/ersinkoc/agora-docs#0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e",
+    "id:billing"
+   ],
+   "chosen": {},
+   "colours": {
+    "github.com/ersinkoc/agora#3f9c2a1d7b5e4c6a8f0b2d4e6a8c0e2f4a6b8d0c": "sky",
+    "github.com/ersinkoc/agora-docs#0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e": "teal",
+    "id:billing": "violet"
+   }
+  },
+  {
+   "name": "five projects, more than the palette",
+   "projects": [
+    "github.com/ersinkoc/agora#3f9c2a1d7b5e4c6a8f0b2d4e6a8c0e2f4a6b8d0c",
+    "github.com/ersinkoc/agora-docs#0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e",
+    "id:billing",
+    "id:website",
+    "id:scratch"
+   ],
+   "chosen": {},
+   "colours": {
+    "github.com/ersinkoc/agora#3f9c2a1d7b5e4c6a8f0b2d4e6a8c0e2f4a6b8d0c": "sky",
+    "github.com/ersinkoc/agora-docs#0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e": "teal",
+    "id:billing": "violet",
+    "id:scratch": "mint",
+    "id:website": "mint"
+   }
+  },
+  {
+   "name": "a chosen colour is kept and skipped by the others",
+   "projects": [
+    "github.com/ersinkoc/agora#3f9c2a1d7b5e4c6a8f0b2d4e6a8c0e2f4a6b8d0c",
+    "github.com/ersinkoc/agora-docs#0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e",
+    "id:billing"
+   ],
+   "chosen": {
+    "github.com/ersinkoc/agora-docs#0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e": "sky"
+   },
+   "colours": {
+    "github.com/ersinkoc/agora-docs#0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e": "sky",
+    "github.com/ersinkoc/agora#3f9c2a1d7b5e4c6a8f0b2d4e6a8c0e2f4a6b8d0c": "mint",
+    "id:billing": "violet"
+   }
+  },
+  {
+   "name": "code point order, not UTF-16 order: U+E000 sorts before U+1F600",
+   "projects": [
+    "id:😀3",
+    "id:"
+   ],
+   "chosen": {},
+   "colours": {
+    "id:": "teal",
+    "id:😀3": "violet"
+   }
+  }
+ ]
+}

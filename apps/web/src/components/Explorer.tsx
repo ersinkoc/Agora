@@ -13,7 +13,8 @@ import { FinishedMark } from './FinishedMark';
 import { AgentAvatar, Button, StatusMark } from './kit';
 import { GroupByControl, groupTitle } from './GroupByControl';
 import { ExplorerRows } from './ExplorerRows';
-import { ProjectChip, ProjectHint } from './ProjectMark';
+import { ProjectChip, ProjectColourMenu, ProjectFolder, ProjectHint } from './ProjectMark';
+import { useProjectColourOf } from '../net/projectColour';
 import { modelWords } from './ModelChip';
 import { MAX_AGENT_NAME, setAgentName } from '../net/agentNames';
 import { groupFleet, sharedAcross, sortByUrgency, type GroupBy, type ProjectSpread } from '../net/fleet';
@@ -53,6 +54,8 @@ export function Explorer({ by, onBy, spread, fleet, machines, open, current, pro
   const windowed = fleet.length >= LARGE_FLEET && typeof IntersectionObserver === 'function' && typeof ResizeObserver === 'function';
   const rowWindow = { viewport, current, windowed };
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
+  // t-571: a project's colour, the same function for the folder rows, the Project headings and an agent's header.
+  const projectColour = useProjectColourOf(fleet);
   // Naming an agent (net/agentNames.ts): the row being named, kept here by id so a fleet update or a windowed row does not lose it.
   const [naming, setNaming] = useState<string | undefined>();
   const namingDone = useRef(false);
@@ -201,13 +204,19 @@ export function Explorer({ by, onBy, spread, fleet, machines, open, current, pro
         const key = `~${by}:${g.key}`;
         const sp = by === 'project' ? spread.get(g.key) : undefined;
         const title = groupTitle(g, by);
+        const colour = by === 'project' ? projectColour(g.key) : undefined;
         return <section key={key} data-group={g.key} className="mb-0.5">
-          <button type="button" className="ide-row font-medium" aria-expanded={!folded.has(key)} onClick={() => fold(key)}>
-            <Icon name="chevron" className={`size-3.5 text-muted transition-transform duration-150 ${folded.has(key) ? 'rtl:rotate-180' : 'rotate-90'}`} />
-            <span className="min-w-0 flex-1 truncate">{title}</span>
-            {sharedAcross(sp) && <ProjectChip spread={sp} compact />}
-            <span className="text-xs font-normal text-muted">{g.agents.length}</span>
-          </button>
+          <div className="group flex items-center">
+            <button type="button" className="ide-row flex-1 font-medium" aria-expanded={!folded.has(key)} onClick={() => fold(key)}>
+              <Icon name="chevron" className={`size-3.5 text-muted transition-transform duration-150 ${folded.has(key) ? 'rtl:rotate-180' : 'rotate-90'}`} />
+              {by === 'project' && <ProjectFolder colour={colour} />}
+              <span className="min-w-0 flex-1 truncate">{title}</span>
+              {sharedAcross(sp) && <ProjectChip spread={sp} compact />}
+              <span className="text-xs font-normal text-muted">{g.agents.length}</span>
+            </button>
+            {colour && <ProjectColourMenu projectId={g.key} name={title} colour={colour}
+              className="ide-iconbtn size-6 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100 [@media(hover:none)]:opacity-100" />}
+          </div>
           {!folded.has(key) && <div className="ms-3 border-s border-line ps-1">
             {sp && <div className="px-2 pb-0.5"><ProjectHint spread={sp} /></div>}
             <ExplorerRows {...rowWindow} items={g.agents.filter((a) => !a.closed)} idOf={agentId} renderRow={a => agentRow(a, 0, true)} />
@@ -239,7 +248,7 @@ export function Explorer({ by, onBy, spread, fleet, machines, open, current, pro
             {onStart && m?.online && <button type="button" className="ide-iconbtn size-6 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100" onClick={() => onStart(machine)} aria-label={t('ide-add-here', { machine: visible(name) })} title={t('ide-add-here', { machine: visible(name) })}><Icon name="plus" className="size-3.5" /></button>}
           </div>
           {!closed && [...folders.entries()].map(([folder, list]) => <div key={folder} className="ms-3 border-s border-line ps-1">
-            <div className="flex items-center gap-1.5 px-2 pt-1.5 pb-0.5 text-xs text-muted"><Icon name="folder" className="size-3.5" /><span className="truncate">{visible(list[0]?.project || folder)}</span>{(() => { const sp = list[0]?.projectId ? spread.get(list[0].projectId) : undefined; return sharedAcross(sp) ? <ProjectChip spread={sp} compact /> : null; })()}</div>
+            <div className="flex items-center gap-1.5 px-2 pt-1.5 pb-0.5 text-xs text-muted"><ProjectFolder colour={projectColour(list[0]?.projectId)} /><span className="truncate">{visible(list[0]?.project || folder)}</span>{(() => { const sp = list[0]?.projectId ? spread.get(list[0].projectId) : undefined; return sharedAcross(sp) ? <ProjectChip spread={sp} compact /> : null; })()}</div>
             <ExplorerRows {...rowWindow} items={helperTree(list)} idOf={row => row.agent.id}
               renderRow={({ agent: a, depth }) => agentRow(a, depth, false)} />
           </div>)}

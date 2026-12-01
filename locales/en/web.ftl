@@ -1807,6 +1807,8 @@ workspaces-failed-offline = The machine is not reachable now.
 pane-machine-colour = This agent runs on { $machine }
 machine-frame-colour = Frame colour of { $name }
 machine-frame-colour-label = Frame colour
+# t-571: the menu on a Project heading that changes the project's colour on this device.
+project-colour = Colour of { $name }
 workspaces-not-made = This machine did not make this agent's folder, so there is no workspace to remove here.
 closed-remove-workspace = Remove workspace…
 forget-machine-explain = It and its finished agents leave every window. Its history and usage stay. If it connects again, it comes back.

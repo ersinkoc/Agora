@@ -851,6 +851,8 @@
   .machine-colour { @apply flex flex-wrap items-center gap-1.5; }
   .machine-colour__swatch { @apply size-4 rounded-full border border-line; }
   .machine-colour__swatch[aria-checked='true'] { box-shadow: 0 0 0 2px var(--surface-1), 0 0 0 3.5px var(--text); }
+  /* t-571: a project's colour menu leads each choice with its swatch (the menu's own check marks the chosen one). */
+  .project-colour__swatch { @apply inline-block size-3 flex-none rounded-full border border-line; }
   .forget-row--check { @apply cursor-pointer items-start; }
   .forget-row input { @apply flex-none; margin-block-start: 0.2rem; }
   /* A request to join or sign in (ADR-0065): the "needs you" tint, an icon chip, who asks, then the number and its two presses. Wide (on

@@ -1738,6 +1738,8 @@ workspaces-failed-offline = Makineye şu an ulaşılamıyor.
 pane-machine-colour = Bu ajan { $machine } üzerinde çalışıyor
 machine-frame-colour = { $name } için çerçeve rengi
 machine-frame-colour-label = Çerçeve rengi
+# t-571: Proje başlığındaki, projenin bu cihazdaki rengini değiştiren menü.
+project-colour = { $name } rengi
 workspaces-not-made = Bu ajanın klasörünü bu makine oluşturmadı, bu yüzden burada kaldırılacak bir çalışma alanı yok.
 closed-remove-workspace = Çalışma alanını kaldır…
 forget-machine-explain = Makine ve biten ajanları her pencereden kalkar. Geçmişi ve kullanımı kalır. Yeniden bağlanırsa geri gelir.

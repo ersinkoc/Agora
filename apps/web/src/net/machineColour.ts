@@ -30,14 +30,22 @@ export function defaultMachineColour(machineId: string): MachineColour {
  * when a machine before it has that one, the next free one in the palette (so four machines are four colours); with every colour taken,
  * its own. The same machines give the same colours in every window and in the terminal client (shared vectors).
  */
-export function assignMachineColours(machineIds: readonly string[], colours: MachineColours = chosen): Map<string, MachineColour> {
+export function assignMachineColours(machineIds: readonly string[], colours: MachineColours = chosen()): Map<string, MachineColour> {
+  return assignColours(machineIds, colours.machines);
+}
+
+/**
+ * The collision-free pick behind machine and project colours: the chosen ones first, then the others in code point order (the order of
+ * their UTF-8 bytes, as the terminal client sorts them), each its hash colour or the next free one.
+ */
+export function assignColours(ids: readonly string[], choices: Readonly<Record<string, MachineColour>>): Map<string, MachineColour> {
   const out = new Map<string, MachineColour>();
   const taken = new Set<MachineColour>();
-  for (const id of machineIds) {
-    const c = colours.machines[id];
-    if (c) { out.set(id, c); taken.add(c); }
+  const has = (id: string) => Object.prototype.hasOwnProperty.call(choices, id);
+  for (const id of ids) {
+    if (has(id)) { const c = choices[id] as MachineColour; out.set(id, c); taken.add(c); }
   }
-  for (const id of [...new Set(machineIds)].filter((m) => !colours.machines[m]).sort()) {
+  for (const id of [...new Set(ids)].filter((m) => !has(m)).sort(byCodePoint)) {
     const own = MACHINE_COLOURS.indexOf(defaultMachineColour(id));
     let pick = MACHINE_COLOURS[own] as MachineColour;
     for (let step = 0; step < MACHINE_COLOURS.length; step++) {
@@ -48,6 +56,17 @@ export function assignMachineColours(machineIds: readonly string[], colours: Mac
     taken.add(pick);
   }
   return out;
+}
+
+/** Code point order, which is UTF-8 byte order (a plain sort compares UTF-16 units and puts U+10000 and above before U+E000). */
+export function byCodePoint(a: string, b: string): number {
+  const x = [...a];
+  const y = [...b];
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    const d = (x[i] as string).codePointAt(0) as number - ((y[i] as string).codePointAt(0) as number);
+    if (d !== 0) return d;
+  }
+  return x.length - y.length;
 }
 
 /**
@@ -64,45 +83,64 @@ export function knownMachineIds(machines: readonly { id: string }[], agents: rea
 /** The colours chosen on this device: `{ v: 1, machines: { <machine id>: <colour> } }`. */
 export interface MachineColours { v: 1; machines: Record<string, MachineColour> }
 export const MACHINE_COLOURS_KEY = 'agora.machineColours.v1';
-const MAX_CHOSEN = 256;
 
 /** Reads a stored value; anything it does not know (an unknown colour, a wrong shape, too many) is left out. */
 export function parseMachineColours(text: string | null | undefined): MachineColours {
-  const out: MachineColours = { v: 1, machines: {} };
+  return { v: 1, machines: parseChoices(text, 'machines', 256) };
+}
+
+/** The `field` map of a stored `{ v: 1, <field>: { <id>: <colour> } }`, with only known colours, ids up to `maxId` long, 256 at most. */
+export function parseChoices(text: string | null | undefined, field: string, maxId: number): Record<string, MachineColour> {
+  const out: Record<string, MachineColour> = Object.create(null) as Record<string, MachineColour>;
   if (!text) return out;
   try {
-    const v = JSON.parse(text) as { v?: unknown; machines?: unknown };
-    if (v.v !== 1 || typeof v.machines !== 'object' || v.machines === null) return out;
-    for (const [id, c] of Object.entries(v.machines as Record<string, unknown>).slice(0, MAX_CHOSEN)) {
-      if (id.length > 0 && id.length <= 256 && (MACHINE_COLOURS as readonly string[]).includes(c as string)) out.machines[id] = c as MachineColour;
+    const v = JSON.parse(text) as Record<string, unknown>;
+    const map = v[field];
+    if (v.v !== 1 || typeof map !== 'object' || map === null || Array.isArray(map)) return out;
+    for (const [id, c] of Object.entries(map as Record<string, unknown>).slice(0, MAX_CHOSEN)) {
+      if (id.length > 0 && id.length <= maxId && (MACHINE_COLOURS as readonly string[]).includes(c as string)) out[id] = c as MachineColour;
     }
   } catch { /* none chosen */ }
   return out;
 }
-
-const storage = (): Storage | undefined => { try { return typeof window !== 'undefined' ? window.localStorage : undefined; } catch { return undefined; } };
-let chosen: MachineColours = parseMachineColours((() => { try { return storage()?.getItem(MACHINE_COLOURS_KEY); } catch { return null; } })());
-const listeners = new Set<() => void>();
+const MAX_CHOSEN = 256;
 
 /**
- * Chooses a machine's colour on this device. Every choice is kept, its own colour too: the colour a machine shows is the assigned one
- * (assignMachineColours), which differs from its own when another machine has that, so forgetting the choice would undo the click.
+ * Colours chosen on this device, kept in the browser's own storage under `key` (like the layout), shared by its tabs. Every choice is
+ * kept, an id's own colour too: what shows is the assigned colour, which differs from the own one when another id has that, so forgetting
+ * the choice would undo the click.
  */
-export function chooseMachineColour(machineId: string, colour: MachineColour): void {
-  chosen = { v: 1, machines: { ...chosen.machines, [machineId]: colour } };
-  try { storage()?.setItem(MACHINE_COLOURS_KEY, JSON.stringify(chosen)); } catch { /* holds for this visit */ }
-  for (const l of listeners) l();
+export function choiceStore<T>(key: string, parse: (text: string | null | undefined) => T) {
+  const storage = (): Storage | undefined => { try { return typeof window !== 'undefined' ? window.localStorage : undefined; } catch { return undefined; } };
+  let value: T = parse((() => { try { return storage()?.getItem(key); } catch { return null; } })());
+  const listeners = new Set<() => void>();
+  const subscribe = (l: () => void) => {
+    listeners.add(l);
+    // Another tab of this window chose one.
+    const onStorage = (e: StorageEvent) => { if (e.key === key) { value = parse(e.newValue); l(); } };
+    if (typeof window !== 'undefined') window.addEventListener('storage', onStorage);
+    return () => { listeners.delete(l); if (typeof window !== 'undefined') window.removeEventListener('storage', onStorage); };
+  };
+  return {
+    get: (): T => value,
+    set(next: T): void {
+      value = next;
+      try { storage()?.setItem(key, JSON.stringify(next)); } catch { /* holds for this visit */ }
+      for (const l of listeners) l();
+    },
+    use: (): T => useSyncExternalStore(subscribe, () => value, () => value),
+  };
 }
 
-const subscribe = (l: () => void) => {
-  listeners.add(l);
-  // Another tab of this window chose one.
-  const onStorage = (e: StorageEvent) => { if (e.key === MACHINE_COLOURS_KEY) { chosen = parseMachineColours(e.newValue); l(); } };
-  if (typeof window !== 'undefined') window.addEventListener('storage', onStorage);
-  return () => { listeners.delete(l); if (typeof window !== 'undefined') window.removeEventListener('storage', onStorage); };
-};
+const machineStore = choiceStore(MACHINE_COLOURS_KEY, parseMachineColours);
+const chosen = (): MachineColours => machineStore.get();
+
+/** Chooses a machine's colour on this device (every choice is kept; see choiceStore). */
+export function chooseMachineColour(machineId: string, colour: MachineColour): void {
+  machineStore.set({ v: 1, machines: { ...machineStore.get().machines, [machineId]: colour } });
+}
 
 /** The colours chosen on this device, kept current. */
 export function useMachineColours(): MachineColours {
-  return useSyncExternalStore(subscribe, () => chosen, () => chosen);
+  return machineStore.use();
 }

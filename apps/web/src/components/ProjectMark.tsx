@@ -2,6 +2,9 @@ import { t } from '../i18n';
 import type { ProjectSpread } from '../net/fleet';
 import { visible } from '../net/view';
 import { Icon } from './Icon';
+import { Menu, type MenuItem } from '../layout/Menu';
+import { MACHINE_COLOURS, machineColourVar, type MachineColour } from '../net/machineColour';
+import { chooseProjectColour } from '../net/projectColour';
 
 // The same project open on several machines, said once and the same way everywhere (cards, the agent list, group headers): a chip with the
 // machine count, the machines' names on hover. Only drawn for a project the hub identified on more than one machine (net/fleet.ts,
@@ -21,4 +24,20 @@ export function ProjectChip({ spread, compact }: { spread: ProjectSpread; compac
 export function ProjectHint({ spread }: { spread: ProjectSpread }) {
   if (spread.changing < 2) return null;
   return <p role="note" className="m-0 flex items-center gap-1.5 text-xs text-muted"><Icon name="warn" className="size-3.5" />{t('fleet-project-changing', { count: spread.changing })}</p>;
+}
+
+// ADR-0113 amendment (t-571): a project's colour is on its folder icon, wherever the project is named (the Agents list's folder rows and
+// Project headings, an agent's header). The frame line stays the machine's, so one mark never means two things. No colour, a plain icon.
+export function ProjectFolder({ colour, className = 'size-3.5' }: { colour?: MachineColour; className?: string }) {
+  if (!colour) return <Icon name="folder" className={className} />;
+  return <span className="inline-flex flex-none" data-project-colour={colour} style={{ color: machineColourVar(colour) }}><Icon name="folder" className={className} /></span>;
+}
+
+// A project's colour is changed in one place only (ADR-0024): this menu on its heading when the list is grouped by project.
+export function ProjectColourMenu({ projectId, name, colour, className }: { projectId: string; name: string; colour: MachineColour; className?: string }) {
+  const items: MenuItem[] = MACHINE_COLOURS.map((c) => ({
+    label: t(`theme-agent-colour-${c}`), checked: c === colour, run: () => chooseProjectColour(projectId, c),
+    lead: <span aria-hidden className="project-colour__swatch" data-colour={c} style={{ background: machineColourVar(c) }} />,
+  }));
+  return <Menu label={t('project-colour', { name: visible(name) })} items={items} className={className}><Icon name="palette" className="size-3.5" /></Menu>;
 }

@@ -17,6 +17,8 @@ import { ClosedSummary } from '../components/ClosedSummary';
 import { FleetConsole } from '../components/FleetConsole';
 import { HelperGrants } from '../components/HelperGrants';
 import { Icon } from '../components/Icon';
+import { ProjectFolder } from '../components/ProjectMark';
+import { useProjectColourOf } from '../net/projectColour';
 import { Details, type DetailsTab } from '../components/Inspector';
 import { LiveSummary } from '../components/LiveSummary';
 import { NoAskBadge } from '../components/NoAskBadge';
@@ -58,6 +60,11 @@ const details = (tab: DetailsTab): PanelRender => ({ state, sources, actions }) 
 
 // One agent as a pane draws it: where it runs and its tools, a request waiting for you, then its terminal, chat or summary (the `agent`
 // panel, and `terminal` or `conversation` once the agent has ended). Moved here from the console unchanged (ADR-0068 rung 3).
+// The header's folder in its project's colour (t-571), from the same function as the Agents list's.
+function CrumbFolder({ fleet, projectId }: { fleet: readonly AgentTileModel[]; projectId?: string }) {
+  return <ProjectFolder colour={useProjectColourOf(fleet)(projectId)} />;
+}
+
 function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
   const { fleet, approvals, now, forgetError, resumeError, resuming } = ctx.state;
   const { loadDiff, loadHistory, filesOf, chatOf, helperGrants } = ctx.sources;
@@ -81,7 +88,7 @@ function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
       <div className="flex min-h-9 flex-none flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-surface-1 px-3 py-1">
         <div className="flex min-w-0 flex-1 basis-56 items-center gap-1.5 text-xs text-muted" title={`${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}`}>
           <span className="flex min-w-0 items-center gap-1.5" data-crumb="machine"><Icon name="machine" className="size-3.5 flex-none" /><span className="truncate">{visible(a.machine)}</span>
-          <Icon name="chevron" className="size-3 flex-none rtl:rotate-180" /></span><Icon name="folder" className="size-3.5 flex-none" /><span className="min-w-[4ch] truncate">{visible(a.project || a.workspace)}</span>
+          <Icon name="chevron" className="size-3 flex-none rtl:rotate-180" /></span><CrumbFolder fleet={fleet} projectId={a.projectId} /><span className="min-w-[4ch] truncate">{visible(a.project || a.workspace)}</span>
           {a.branch && <span className="flex min-w-0 items-center gap-1.5" data-crumb="branch"><Icon name="branch" className="ms-1 size-3.5 flex-none" /><span className="truncate font-mono">{visible(a.branch)}</span></span>}
           {a.shared && <span role="img" className="ms-1 inline-flex flex-none text-muted" title={t('workspace-shared')} aria-label={t('workspace-shared')} data-shared-mark><Icon name="shared" className="size-3.5" /></span>}
           <RunsInsideChip agent={a} />

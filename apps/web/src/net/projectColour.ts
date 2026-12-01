@@ -1,0 +1,59 @@
+// ADR-0113 amendment (t-571): a colour per project, decided like the machines' (machineColour.ts): the same palette and hash, collision
+// free over the projects a window knows, chosen per device. A project's id is the same on every machine (its Git remote and root
+// commit, or its portable id), so every checkout and worktree of one project share the colour.
+import { useMemo } from 'react';
+import { assignColours, choiceStore, parseChoices, type MachineColour } from './machineColour';
+
+/** The colours chosen on this device: `{ v: 1, projects: { <project id>: <colour> } }`. */
+export interface ProjectColours { v: 1; projects: Record<string, MachineColour> }
+export const PROJECT_COLOURS_KEY = 'agora.projectColours.v1';
+
+/** Reads a stored value; anything it does not know is left out. A project id (a remote, a path and a commit) can be long. */
+export function parseProjectColours(text: string | null | undefined): ProjectColours {
+  return { v: 1, projects: parseChoices(text, 'projects', 1024) };
+}
+
+const store = choiceStore(PROJECT_COLOURS_KEY, parseProjectColours);
+
+/**
+ * The colours of the projects a window knows: the chosen ones first, then the others in code point order, each its hash colour or the
+ * next free one (shared vectors: schema/fixtures/project-colour/vectors.json).
+ */
+export function assignProjectColours(projectIds: readonly string[], colours: ProjectColours = store.get()): Map<string, MachineColour> {
+  return assignColours(projectIds, colours.projects);
+}
+
+/**
+ * The projects a window colours: those its agents work in (the hub's project id, the same on every machine), once each. Agents without
+ * one (a folder outside any project) take no colour. The terminal client takes the same set from its snapshot's agents.
+ */
+export function knownProjectIds(agents: readonly { projectId?: string }[]): string[] {
+  const ids = new Set<string>();
+  for (const a of agents) if (a.projectId) ids.add(a.projectId);
+  return [...ids];
+}
+
+/**
+ * A project's colour in this window, or none: with fewer than two projects a colour would tell nothing apart, so none is shown. The
+ * Agents list, its Project headings and an agent's header all ask this one function, so they always agree.
+ */
+export function useProjectColourOf(agents: readonly { projectId?: string }[]): (projectId: string | undefined) => MachineColour | undefined {
+  const chosen = useProjectColours();
+  const ids = knownProjectIds(agents);
+  const key = ids.join('\u0000');
+  return useMemo(() => {
+    if (ids.length < 2) return () => undefined;
+    const colours = assignProjectColours(ids, chosen);
+    return (projectId: string | undefined) => (projectId ? colours.get(projectId) : undefined);
+  }, [key, chosen]);
+}
+
+/** Chooses a project's colour on this device (every choice is kept, like a machine's). */
+export function chooseProjectColour(projectId: string, colour: MachineColour): void {
+  store.set({ v: 1, projects: { ...store.get().projects, [projectId]: colour } });
+}
+
+/** The project colours chosen on this device, kept current. */
+export function useProjectColours(): ProjectColours {
+  return store.use();
+}
