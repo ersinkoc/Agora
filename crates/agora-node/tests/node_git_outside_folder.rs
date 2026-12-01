@@ -1,0 +1,113 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! G019 (M1.5 audit): the node's own git in a folder whose `.git` an agent may write (a selected folder that is a plain repository, or a
+//! `.git` it made there) never shows a file from outside that folder. Neither `core.worktree` in that repository's config nor a
+//! `commondir` in its Git folder moves what the node's diff reads to another place of the person's.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let o = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@example.com")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@example.com")
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "git {args:?}: {o:?}");
+    String::from_utf8_lossy(&o.stdout).trim().to_string()
+}
+
+/// A repository `name` below `base` with one commit of `file`.
+fn repo(base: &Path, name: &str, file: &str, text: &str) -> PathBuf {
+    let r = base.join(name);
+    std::fs::create_dir_all(&r).unwrap();
+    git(&r, &["init", "-q", "-b", "main"]);
+    std::fs::create_dir_all(r.join(file).parent().unwrap()).unwrap();
+    std::fs::write(r.join(file), text).unwrap();
+    git(&r, &["add", "."]);
+    git(&r, &["commit", "-q", "-m", "init"]);
+    r
+}
+
+fn base(name: &str) -> PathBuf {
+    let b = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("node-git-outside-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&b);
+    std::fs::create_dir_all(&b).unwrap();
+    b
+}
+
+#[test]
+fn core_worktree_in_the_agents_repository_does_not_show_files_from_elsewhere() {
+    let b = base("worktree");
+    let outside = b.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("notes.txt"), "TOPSECRET\n").unwrap();
+    let r = repo(&b, "repo", "a.txt", "x\n");
+    // The agent, inside its own folder: a blob of its own staged under the outside file's name (it never reads that file).
+    std::fs::write(r.join("mine.txt"), "x\n").unwrap();
+    let blob = git(&r, &["hash-object", "-w", "mine.txt"]);
+    std::fs::remove_file(r.join("mine.txt")).unwrap();
+    git(
+        &r,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("100644,{blob},notes.txt"),
+        ],
+    );
+    // The control: the agent's own change shows, and nothing from outside.
+    std::fs::write(r.join("a.txt"), "MINE\n").unwrap();
+    let before = agora_node::git::diff(&r, None).unwrap();
+    assert!(
+        before.contains("+MINE") && !before.contains("TOPSECRET"),
+        "{before}"
+    );
+    git(&r, &["config", "core.worktree", outside.to_str().unwrap()]);
+    let after = agora_node::git::diff(&r, None);
+    let _ = std::fs::remove_dir_all(&b);
+    assert!(
+        !after.as_ref().is_ok_and(|d| d.contains("TOPSECRET")),
+        "the node's diff showed a file outside the folder: {after:?}"
+    );
+}
+
+#[test]
+fn a_commondir_in_the_agents_git_folder_does_not_show_another_repository() {
+    let b = base("commondir");
+    let private = repo(&b, "private", "plan.txt", "PRIVATEPLAN\n");
+    let r = repo(&b, "repo", "a.txt", "x\n");
+    std::fs::write(r.join("a.txt"), "MINE\n").unwrap();
+    let before = agora_node::git::diff(&r, None).unwrap();
+    assert!(
+        before.contains("+MINE") && !before.contains("PRIVATEPLAN"),
+        "{before}"
+    );
+    // The agent, inside its own folder only.
+    std::fs::write(
+        r.join(".git/commondir"),
+        format!("{}\n", private.join(".git").display()),
+    )
+    .unwrap();
+    let after = agora_node::git::diff(&r, None);
+    let _ = std::fs::remove_dir_all(&b);
+    assert!(
+        !after.as_ref().is_ok_and(|d| d.contains("PRIVATEPLAN")),
+        "the node's diff showed another repository: {after:?}"
+    );
+}
+
+#[test]
+fn a_folder_inside_a_repository_still_shows_its_own_changes() {
+    let b = base("inside");
+    let r = repo(&b, "repo", "web/a.txt", "x\n");
+    std::fs::write(r.join("web/a.txt"), "MINE\n").unwrap();
+    let d = agora_node::git::diff(&r.join("web"), None).unwrap();
+    let _ = std::fs::remove_dir_all(&b);
+    assert!(d.contains("+MINE") && d.contains("a/a.txt"), "{d}");
+}

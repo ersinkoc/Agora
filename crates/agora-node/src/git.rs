@@ -327,38 +327,77 @@ fn made_dirs(dir: &Path) -> Option<Made> {
 
 /// Where the node's git for one folder looks for its repository.
 enum Pin {
-    /// Not a linked worktree's root: git finds the repository as it always does.
+    /// No `.git` in the folder itself: git finds the repository as it always does.
     Unpinned,
-    /// A `.git` that is a link: nothing runs.
+    /// A `.git` that is a link, or a Git folder with a `commondir` nothing verified: nothing runs.
     Refused,
     /// `(GIT_DIR, GIT_COMMON_DIR, GIT_WORK_TREE)`.
     Dirs(PathBuf, PathBuf, PathBuf),
+    /// `(GIT_DIR, GIT_WORK_TREE)` of a repository that is not a linked worktree (G019): its work tree is the folder that holds its `.git`,
+    /// never one its config's `core.worktree` names.
+    Plain(PathBuf, PathBuf),
 }
 
-/// In a worktree this node made (or a folder below it) the folders recorded when it was made ([`MADE`]). In any other linked worktree
-/// the ones [`crate::sandbox::git_dirs`] verifies, and a `.git` that is a link is refused. Any other `.git` file (a submodule's, a
-/// separate git dir) is followed as git does.
+/// In a worktree this node made (or a folder below it) the folders recorded when it was made ([`MADE`]). Otherwise, when `dir` holds a
+/// `.git` of its own, that repository, pinned (G019): an agent can write it when it is the agent's own (a selected folder that is a plain
+/// repository, or a `.git` it made in a selected folder), and `core.worktree` in its config would move the work tree, or a `commondir`
+/// in its Git folder the objects and refs, to another place of the person's, whose files the node's diff would then show. A linked
+/// worktree is pinned to the folders [`crate::sandbox::git_dirs`] verifies; any other `.git` file (a submodule's, a separate git dir) to
+/// the folder it names, with `dir` as its work tree; a `.git` folder to itself, with `dir` as its work tree; a `.git` that is a link, or
+/// a Git folder with a `commondir` that was not verified, is refused. A folder with no `.git` of its own is left to git: what git finds
+/// above it lies outside the folder, where the agent cannot write.
 fn pin(dir: &Path) -> Pin {
     if let Some(m) = made_dirs(dir) {
         return Pin::Dirs(m.admin, m.common, m.work);
     }
-    let Ok(meta) = std::fs::symlink_metadata(dir.join(".git")) else {
+    let dotgit = dir.join(".git");
+    let Ok(meta) = std::fs::symlink_metadata(&dotgit) else {
         return Pin::Unpinned;
     };
     if meta.is_symlink() {
         return Pin::Refused;
     }
-    if !meta.is_file() {
-        return Pin::Unpinned;
-    }
     // Plain spellings, as for any path a process is given (no verbatim `\\?\` prefix on Windows).
     let plain = agora_platform::canonicalize_plain;
-    match crate::sandbox::git_dirs(dir)
-        .map(|(admin, common)| (plain(&admin), plain(&common), plain(dir)))
-    {
-        Some((Ok(admin), Ok(common), Ok(work))) => Pin::Dirs(admin, common, work),
-        _ => Pin::Unpinned,
+    let Ok(work) = plain(dir) else {
+        return Pin::Refused;
+    };
+    if meta.is_file() {
+        if let Some((Ok(admin), Ok(common))) =
+            crate::sandbox::git_dirs(dir).map(|(admin, common)| (plain(&admin), plain(&common)))
+        {
+            return Pin::Dirs(admin, common, work);
+        }
+        return match gitfile_target(&dotgit) {
+            Some(git_dir) if no_commondir(&git_dir) => Pin::Plain(git_dir, work),
+            _ => Pin::Refused,
+        };
     }
+    if meta.is_dir() && no_commondir(&dotgit) {
+        Pin::Plain(work.join(".git"), work)
+    } else {
+        Pin::Refused
+    }
+}
+
+/// The Git folder a `.git` file names (`gitdir: <path>`, a relative path taken from the file's folder), plain; read once with
+/// [`read_link_file`]. `None` for anything git would not read as one.
+fn gitfile_target(dotgit: &Path) -> Option<PathBuf> {
+    let text = String::from_utf8(read_link_file(dotgit).ok()?).ok()?;
+    let named = PathBuf::from(text.trim().strip_prefix("gitdir:")?.trim());
+    let named = if named.is_absolute() {
+        named
+    } else {
+        dotgit.parent()?.join(named)
+    };
+    agora_platform::canonicalize_plain(&named).ok()
+}
+
+/// Whether `git_dir` has no `commondir` (which would take its objects, refs and config from another folder); anything but "not there"
+/// counts as one.
+fn no_commondir(git_dir: &Path) -> bool {
+    std::fs::symlink_metadata(git_dir.join("commondir"))
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
 }
 
 /// Whether the admin folder's `commondir` (a plain file, as git writes it) still names `common`. git's ref store reads it even when
@@ -461,6 +500,9 @@ fn plain_hardened(dir: &Path) -> Command {
             c.env("GIT_DIR", admin)
                 .env("GIT_COMMON_DIR", common)
                 .env("GIT_WORK_TREE", work);
+        }
+        Pin::Plain(git_dir, work) => {
+            c.env("GIT_DIR", git_dir).env("GIT_WORK_TREE", work);
         }
     }
     c
@@ -843,6 +885,8 @@ pub fn ignored_paths(worktree: &Path) -> Result<Vec<String>, GitError> {
                 "-z",
                 "--ignored=matching",
                 "--untracked-files=all",
+                // Defence in depth (G019): never a git inside a submodule, with its own config (keeps_work refuses one first).
+                SUBMODULE_COMMITS_ONLY,
             ],
         )?;
         Ok(out
