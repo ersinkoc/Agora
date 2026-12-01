@@ -1,0 +1,14 @@
+{
+  "deliveries": [
+    {
+      "draftId": "x",
+      "delivery": {
+        "actionId": "AQID",
+        "state": "GIT_HUB_DELIVERY_STATE_UNKNOWN",
+        "providerId": "x"
+      },
+      "number": 1,
+      "operation": "GIT_HUB_ACTION_OPERATION_PULL_APPROVE"
+    }
+  ]
+}

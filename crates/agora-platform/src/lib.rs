@@ -779,6 +779,36 @@ pub fn close_to_others(path: &std::path::Path) -> io::Result<()> {
 /// existing file: `0600` on Unix; on Windows a protected ACL for the user and SYSTEM, so a folder that lets other users in
 /// (a data volume's default ACL) does not reach the file.
 pub fn write_private(path: &std::path::Path, contents: &[u8]) -> io::Result<()> {
+    write_private_with(path, contents, |temporary, path| {
+        std::fs::rename(temporary, path)?;
+        sync_parent_dir(path);
+        Ok(())
+    })
+}
+
+/// Atomically replaces a private file and reports failure to make the name durable.
+/// Use before an external effect that must never outlive its local intent record.
+pub fn write_private_durable(path: &std::path::Path, contents: &[u8]) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        write_private_with(path, contents, unix::rename_replace_durable)
+    }
+    #[cfg(windows)]
+    {
+        write_private_with(path, contents, windows::rename_replace_durable)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (path, contents);
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+}
+
+fn write_private_with(
+    path: &std::path::Path,
+    contents: &[u8],
+    publish: impl FnOnce(&std::path::Path, &std::path::Path) -> io::Result<()>,
+) -> io::Result<()> {
     #[cfg(any(unix, windows))]
     {
         use std::io::Write;
@@ -803,9 +833,7 @@ pub fn write_private(path: &std::path::Path, contents: &[u8]) -> io::Result<()> 
             f.sync_all()?;
             // Windows cannot rename a file that is still open.
             drop(f);
-            std::fs::rename(&tmp, path)?;
-            sync_parent_dir(path);
-            Ok(())
+            publish(&tmp, path)
         })();
         if result.is_err() {
             let _ = std::fs::remove_file(&tmp);
@@ -814,7 +842,10 @@ pub fn write_private(path: &std::path::Path, contents: &[u8]) -> io::Result<()> 
     }
     #[cfg(not(any(unix, windows)))]
     {
-        std::fs::write(path, contents)
+        {
+            let _ = publish;
+            std::fs::write(path, contents)
+        }
     }
 }
 

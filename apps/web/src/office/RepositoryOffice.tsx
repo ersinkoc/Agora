@@ -74,6 +74,7 @@ function RepositoryProject({ project, fleet, live, loadHistory, board, onReport,
   const source = useContext(ProjectGitHubContext);
   const command = source?.command;
   const connected = source?.live;
+  const device = source?.device;
   const generation = useRef(0);
   useLayoutEffect(() => {
     generation.current++;
@@ -82,6 +83,7 @@ function RepositoryProject({ project, fleet, live, loadHistory, board, onReport,
   // Observe the existing tracker read so the building does not poll the hub a second time.
   const tracker = useMemo((): typeof source => command ? {
     live: !!connected,
+    device,
     command: async (node, body) => {
       const current = generation.current;
       const reading = body.projectGithubGet?.projectId === project.id && !body.projectGithubGet.refresh;
@@ -102,7 +104,7 @@ function RepositoryProject({ project, fleet, live, loadHistory, board, onReport,
         throw error;
       }
     },
-  } : undefined, [command, connected, project.id, report]);
+  } : undefined, [command, connected, device, project.id, report]);
   useEffect(() => { if (!connected) report(); }, [connected, report]);
 
   const receive = () => {

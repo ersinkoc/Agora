@@ -929,6 +929,10 @@ impl Router {
             Some(command_request::Command::GithubActionPrepare(_)) => {
                 Some(agora_protocol::handshake::GITHUB_ACTION_PREPARE_V1)
             }
+            Some(
+                command_request::Command::GithubActionExecute(_)
+                | command_request::Command::GithubActionStatuses(_),
+            ) => Some(agora_protocol::handshake::GITHUB_ACTIONS_V1),
             // ADR-0108: only the hub passes a forget on, and only to a node that removes what it keeps of the agent.
             Some(command_request::Command::AgentForget(_)) => Some("agent.forget.local"),
             // ADR-0142 item 1: installing an agent goes only to a node that offers it (it holds a signed list and its policy allows it).
@@ -1249,6 +1253,8 @@ pub fn forwardable(req: &v1::CommandRequest) -> Result<&str, Error> {
             | command_request::Command::ProjectGithubDrafts(_)
             | command_request::Command::ProjectGithubActionPrepare(_)
             | command_request::Command::GithubActionPrepare(_)
+            | command_request::Command::GithubActionExecute(_)
+            | command_request::Command::GithubActionStatuses(_)
             // ADR-0061: answered or carried by the hub itself, never forwarded as a client's command.
             | command_request::Command::DeviceRegister(_)
             | command_request::Command::DeviceList(_)

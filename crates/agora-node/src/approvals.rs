@@ -1588,6 +1588,22 @@ impl NodeApprovals {
             .is_some()
     }
 
+    pub(crate) fn verify_project_device(
+        &self,
+        device: &str,
+        project: &str,
+        message: &[u8],
+        signature: &[u8],
+    ) -> bool {
+        self.verify_device(device, message, signature)
+            && self
+                .limits
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .is_none_or(|limits| limits.allows_project(device, project))
+    }
+
     /// Like [`Self::verify_device`] (a use: an endorsed device's trust is renewed), with the trust generation the signature was
     /// verified under and the device's term, so a verdict that lasts (a grant) can be checked again when trust changes (audit F270).
     pub fn verify_device_term(

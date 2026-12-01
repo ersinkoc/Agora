@@ -1,6 +1,8 @@
 //! ADR-0143: read a current revision and persist the exact action for a future signed decision.
 
 use super::*;
+
+mod delivery;
 use agora_protocol::v1::{
     GitHubActionDraftInput, GitHubActionOperation, GitHubActionPrepare, GitHubPreparedAction,
 };
@@ -13,14 +15,16 @@ const QUERY: &str = r#"query PrepareAction($id: ID!, $number: Int!) {
     id nameWithOwner
     issueOrPullRequest(number: $number) {
       __typename
-      ... on Issue { number state updatedAt }
-      ... on PullRequest { number state headRefOid }
+      ... on Issue { id number state updatedAt }
+      ... on PullRequest { id number state headRefOid }
     }
   } }
 }"#;
 const KEEP_MS: u64 = 5 * 60 * 1000;
 const MAX_RECORDS: usize = 32;
 const MAX_FILE: u64 = 512 * 1024;
+const PREPARED_FILE: &str = "github-actions-prepared.bin";
+static PREPARED_STORAGE: Mutex<()> = Mutex::new(());
 
 pub(crate) struct Preparer {
     data: PathBuf,
@@ -101,6 +105,7 @@ impl Preparer {
                 repository,
                 app_id: binding.app_id,
                 provider_revision,
+                can_execute: binding.allow_actions,
                 ..Default::default()
             },
             crate::daemon::now_ms(),
@@ -156,6 +161,7 @@ fn binding_revision(binding: &Binding) -> Vec<u8> {
     ] {
         sha.update(&id.to_be_bytes());
     }
+    sha.update(&[u8::from(binding.allow_actions)]);
     sha.finish().as_ref().to_vec()
 }
 
@@ -164,6 +170,15 @@ fn revision(
     auth: &Installation,
     input: &GitHubActionDraftInput,
 ) -> Result<(String, String), PollError> {
+    let (repository, revision, _) = item_revision(api, auth, input)?;
+    Ok((repository, revision))
+}
+
+fn item_revision(
+    api: &impl GetGitHub,
+    auth: &Installation,
+    input: &GitHubActionDraftInput,
+) -> Result<(String, String, String), PollError> {
     use GitHubActionOperation as Op;
     let response = api.request(
         "/graphql",
@@ -219,7 +234,11 @@ fn revision(
         }
         _ => return Err(PollError::Unavailable),
     };
-    Ok((repository.to_owned(), revision))
+    let id = item["id"]
+        .as_str()
+        .filter(|s| !s.is_empty() && s.len() <= 128 && s.is_ascii())
+        .ok_or(PollError::Unavailable)?;
+    Ok((repository.to_owned(), revision, id.to_owned()))
 }
 
 fn store_prepared(
@@ -227,22 +246,12 @@ fn store_prepared(
     mut action: GitHubPreparedAction,
     now: u64,
 ) -> Result<GitHubPreparedAction, Error> {
-    let path = data.join("github-actions-prepared.bin");
+    let path = data.join(PREPARED_FILE);
+    let _locked = PREPARED_STORAGE
+        .lock()
+        .map_err(|_| internal("github.action_store"))?;
     let error = || internal("github.action_store");
-    let bytes = match agora_platform::read_small_regular_file_no_follow(&path, MAX_FILE) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        Err(_) => return Err(error()),
-    };
-    let mut input = bytes.as_slice();
-    let mut kept = Vec::new();
-    while !input.is_empty() {
-        let record =
-            GitHubPreparedAction::decode_length_delimited(&mut input).map_err(|_| error())?;
-        if record.expires_at_ms > now {
-            kept.push(record);
-        }
-    }
+    let kept = read_prepared(&path, now)?;
     for record in &kept {
         action.action_id.clone_from(&record.action_id);
         action.expires_at_ms = record.expires_at_ms;
@@ -259,14 +268,63 @@ fn store_prepared(
     SystemRandom::new().fill(&mut id).map_err(|_| error())?;
     action.action_id = id.to_vec();
     action.expires_at_ms = now.saturating_add(KEEP_MS);
+    write_prepared(&path, kept.iter().chain(std::iter::once(&action)))?;
+    Ok(action)
+}
+
+fn write_prepared<'a>(
+    path: &Path,
+    records: impl IntoIterator<Item = &'a GitHubPreparedAction>,
+) -> Result<(), Error> {
+    let error = || internal("github.action_store");
     let mut encoded = Vec::new();
-    for record in kept.iter().chain(std::iter::once(&action)) {
+    for record in records {
         record
             .encode_length_delimited(&mut encoded)
             .map_err(|_| error())?;
     }
-    agora_platform::write_private(&path, &encoded).map_err(|_| error())?;
-    Ok(action)
+    agora_platform::write_private(path, &encoded).map_err(|_| error())
+}
+
+pub(super) fn has_preparations(data: &Path) -> bool {
+    data.join(PREPARED_FILE).symlink_metadata().is_ok()
+}
+
+pub(super) fn prune_expired(data: &Path, now: u64) -> Result<(), Error> {
+    let _locked = PREPARED_STORAGE
+        .lock()
+        .map_err(|_| internal("github.action_store"))?;
+    let path = data.join(PREPARED_FILE);
+    let mut records = read_prepared_records(&path)?;
+    let count = records.len();
+    records.retain(|record| record.expires_at_ms > now);
+    if records.len() != count {
+        write_prepared(&path, &records)?;
+    }
+    Ok(())
+}
+
+fn read_prepared(path: &Path, now: u64) -> Result<Vec<GitHubPreparedAction>, Error> {
+    let mut records = read_prepared_records(path)?;
+    records.retain(|record| record.expires_at_ms > now);
+    Ok(records)
+}
+
+fn read_prepared_records(path: &Path) -> Result<Vec<GitHubPreparedAction>, Error> {
+    let error = || internal("github.action_store");
+    let bytes = match agora_platform::read_small_regular_file_no_follow(path, MAX_FILE) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(_) => return Err(error()),
+    };
+    let mut input = bytes.as_slice();
+    let mut kept = Vec::new();
+    while !input.is_empty() {
+        let record =
+            GitHubPreparedAction::decode_length_delimited(&mut input).map_err(|_| error())?;
+        kept.push(record);
+    }
+    Ok(kept)
 }
 
 fn invalid(field: &str) -> Error {
@@ -336,7 +394,7 @@ mod tests {
                 || {},
             )
         };
-        let closed = json!({"__typename":"Issue","number":9,"state":"CLOSED","updatedAt":"2026-12-01T00:01:00Z"});
+        let closed = json!({"__typename":"Issue","id":"issue-9","number":9,"state":"CLOSED","updatedAt":"2026-12-01T00:01:00Z"});
         let reopen = input(Op::IssueReopen, Kind::Issue);
         assert_eq!(
             revision(&fake("bound-repo", closed.clone()), &auth, &reopen).unwrap(),
@@ -353,7 +411,7 @@ mod tests {
         let sha = "0123456789abcdef0123456789abcdef01234567";
         let pull = fake(
             "bound-repo",
-            json!({"__typename":"PullRequest","number":9,"state":"OPEN","headRefOid":sha}),
+            json!({"__typename":"PullRequest","id":"pr-9","number":9,"state":"OPEN","headRefOid":sha}),
         );
         assert_eq!(
             revision(&pull, &auth, &input(Op::PullApprove, Kind::PullRequest))
@@ -426,7 +484,7 @@ mod tests {
         };
         let api = Fake(
             json!({"data":{"node":{"id":"bound-repo","nameWithOwner":"owner/repo",
-                "issueOrPullRequest":{"__typename":"Issue","number":9,"state":"CLOSED","updatedAt":"2026-12-01T00:01:00Z"}}}}),
+                "issueOrPullRequest":{"__typename":"Issue","id":"issue-9","number":9,"state":"CLOSED","updatedAt":"2026-12-01T00:01:00Z"}}}}),
             || write_binding(18),
         );
         assert_eq!(
@@ -480,6 +538,8 @@ mod tests {
             expired
         );
         assert!(wire.is_empty());
+        prune_expired(&data, expired.expires_at_ms).unwrap();
+        assert!(std::fs::read(data.join(PREPARED_FILE)).unwrap().is_empty());
         std::fs::remove_dir_all(&data).unwrap();
     }
 }

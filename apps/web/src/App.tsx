@@ -885,7 +885,7 @@ export function App() {
     <ShowAcceptedTasks.Provider value={role === 'owner'}>
     <BoardNoticesContext.Provider value={boardNotices}>
     <BoardPickupContext.Provider value={boardPickup}>
-    <ProjectGitHubContext.Provider value={api ? { command: api.command, live: link === 'live' } : undefined}>
+    <ProjectGitHubContext.Provider value={api ? { command: api.command, live: link === 'live', device } : undefined}>
     <PublicNames.Provider value={publicNames}>
     <ChannelNotices.Provider value={noticeRowList}>
     <GiveContext.Provider value={giveApi}>

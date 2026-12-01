@@ -111,6 +111,26 @@ where
         }
         return Ok(());
     }
+    if let Some(command_request::Command::GithubActionExecute(request)) = &req.command {
+        match super::github_prepare::execute(hub, who, &req, request, inflight.len()) {
+            Ok(pending) => inflight.push(pending),
+            Err(error) => {
+                conn.send(&frame(STREAM_COMMANDS, 1, refuse(error).encode_to_vec()))
+                    .await?
+            }
+        }
+        return Ok(());
+    }
+    if let Some(command_request::Command::GithubActionStatuses(request)) = &req.command {
+        match super::github_prepare::statuses(hub, who, &req, request, inflight.len()) {
+            Ok(pending) => inflight.push(pending),
+            Err(error) => {
+                conn.send(&frame(STREAM_COMMANDS, 1, refuse(error).encode_to_vec()))
+                    .await?
+            }
+        }
+        return Ok(());
+    }
     if let Some(resp) = github_project_command(hub, who, &req).await {
         conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
             .await?;

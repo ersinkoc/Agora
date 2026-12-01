@@ -45,6 +45,27 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                 }),
             })
         }
+        Cmd::GithubActionStatuses(request) => {
+            let statuses = ctx
+                .github_actions
+                .as_ref()
+                .ok_or_else(|| capability_missing(agora_protocol::handshake::GITHUB_ACTIONS_V1))?
+                .statuses(request)?;
+            Ok(v1::CommandOk {
+                result: Some(Ok_::GithubActionStatuses(statuses)),
+            })
+        }
+        Cmd::GithubActionExecute(request) => {
+            let missing = || capability_missing(agora_protocol::handshake::GITHUB_ACTIONS_V1);
+            let receipt = ctx.github_actions.as_ref().ok_or_else(missing)?.execute(
+                &ctx.node_id,
+                request,
+                ctx.approvals.as_deref().ok_or_else(missing)?,
+            )?;
+            Ok(v1::CommandOk {
+                result: Some(Ok_::GithubActionDelivery(receipt)),
+            })
+        }
         Cmd::GithubActionPrepare(request) => {
             let prepared = ctx
                 .github_actions

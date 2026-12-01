@@ -2,11 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { agora } from '../gen/agora.js';
 import { getLanguage, t } from '../i18n';
 import { visible } from '../net/hidden';
-import type { CommandBody } from '../net/live';
+import { CommandError, type CommandBody } from '../net/live';
 import { num } from '../net/view';
+import { signGitHubAction } from '../net/githubAction';
+import type { Device } from '../net/approval';
 
 const Kind = agora.v1.GitHubItemKind;
 const Op = agora.v1.GitHubActionOperation;
+const Delivery = agora.v1.GitHubDeliveryState;
 const OPERATIONS = {
   [Op.GIT_HUB_ACTION_OPERATION_PULL_APPROVE]: 'github-action-approve',
   [Op.GIT_HUB_ACTION_OPERATION_PULL_REQUEST_CHANGES]: 'github-action-request-changes',
@@ -66,7 +69,9 @@ function Editor({ target, busy, ready, onCancel, onSave }: {
   </form>;
 }
 
-function ActionPreview({ action, onClose }: { action: PreparedAction; onClose: () => void }) {
+function ActionPreview({ action, onClose, onApprove, busy }: {
+  action: PreparedAction; onClose: () => void; onApprove?: () => void; busy: boolean;
+}) {
   const close = useRef<HTMLButtonElement>(null);
   useEffect(() => { close.current?.focus(); }, [action]);
   const input = action.input;
@@ -95,13 +100,17 @@ function ActionPreview({ action, onClose }: { action: PreparedAction; onClose: (
     {expires > 0 && expires < 8.64e15 && <p className="m-0 text-xs text-muted">{t('github-action-preview-expires', {
       time: new Intl.DateTimeFormat(getLanguage(), { timeStyle: 'medium' }).format(expires),
     })}</p>}
+    {onApprove && <button className="kit-btn kit-btn--sm justify-self-start" type="button" disabled={busy}
+      onClick={onApprove}>{t('github-action-sign-and-send')}</button>}
   </section>;
 }
 
-export function ProjectGitHubDrafts({ scope, command, canPrepare, target, onCloseEditor }: {
+export function ProjectGitHubDrafts({ scope, command, canPrepare, canReadStatus, device, target, onCloseEditor }: {
   scope: DraftScope;
   command: (node: string, body: CommandBody) => Promise<agora.v1.CommandOk.$Properties>;
   canPrepare: boolean;
+  canReadStatus: boolean;
+  device?: Device;
   target?: DraftTarget;
   onCloseEditor: (target: DraftTarget) => void;
 }) {
@@ -109,6 +118,9 @@ export function ProjectGitHubDrafts({ scope, command, canPrepare, target, onClos
   const [drafts, setDrafts] = useState<readonly agora.v1.GitHubActionDraft.$Properties[]>();
   const [error, setError] = useState<'load' | 'save' | 'dismiss' | 'prepare'>();
   const [prepared, setPrepared] = useState<PreparedAction>();
+  const [delivery, setDelivery] = useState<'completed' | 'unknown' | 'refused'>();
+  const [history, setHistory] = useState<readonly agora.v1.GitHubDraftDelivery.$Properties[]>([]);
+  const [refreshHistory, setRefreshHistory] = useState(0);
   const previewTrigger = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
@@ -119,12 +131,28 @@ export function ProjectGitHubDrafts({ scope, command, canPrepare, target, onClos
     setBusy(false);
     setDrafts(undefined);
     setPrepared(undefined);
+    setDelivery(undefined);
     void command('', { projectGithubDrafts: { projectId, repositoryId, bindingNodeId } }).then(result => {
       if (!result.projectGithubDrafts) throw new Error();
       if (token === generation.current) setDrafts(result.projectGithubDrafts.drafts ?? []);
     }).catch(() => { if (token === generation.current) setError('load'); });
     return () => { generation.current++; writing.current = false; };
   }, [command, projectId, repositoryId, bindingNodeId, reload]);
+
+  useEffect(() => {
+    if (!canReadStatus) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const read = async () => {
+      try {
+        const result = await command('', { githubActionStatuses: { projectId, repositoryId, bindingNodeId } });
+        if (active && result.githubActionStatuses) setHistory(result.githubActionStatuses.deliveries ?? []);
+      } catch { /* The next check can recover after a connection loss. */ }
+      if (active) timer = setTimeout(() => void read(), 15_000);
+    };
+    void read();
+    return () => { active = false; clearTimeout(timer); };
+  }, [command, projectId, repositoryId, bindingNodeId, canReadStatus, refreshHistory]);
 
   const close = (shown: DraftTarget) => {
     onCloseEditor(shown);
@@ -155,6 +183,7 @@ export function ProjectGitHubDrafts({ scope, command, canPrepare, target, onClos
     setBusy(true);
     setError(undefined);
     setPrepared(undefined);
+    setDelivery(undefined);
     try {
       const result = await command('', { projectGithubActionPrepare: { projectId, repositoryId, bindingNodeId, draftId } });
       const action = result.githubPreparedAction;
@@ -167,6 +196,36 @@ export function ProjectGitHubDrafts({ scope, command, canPrepare, target, onClos
     finally { if (token === generation.current) { writing.current = false; setBusy(false); } }
   };
 
+  const approve = async (action: PreparedAction) => {
+    if (writing.current || !device || !action.canExecute || !canPrepare) return;
+    writing.current = true;
+    const token = generation.current;
+    let sent = false;
+    setBusy(true);
+    setDelivery(undefined);
+    try {
+      const decision = await signGitHubAction(device, action);
+      if (token !== generation.current) return;
+      sent = true;
+      const result = await command('', { githubActionExecute: { projectId, repositoryId, bindingNodeId, decision } });
+      if (token === generation.current) {
+        setDelivery(result.githubActionDelivery?.state === agora.v1.GitHubDeliveryState.GIT_HUB_DELIVERY_STATE_COMPLETED ? 'completed' : 'unknown');
+        setPrepared(undefined);
+      }
+    } catch (error) {
+      if (token === generation.current) {
+        const unsure = sent && (!(error instanceof CommandError) || ['node.offline', 'node.timeout', 'auth.forbidden'].includes(error.code)
+          || ['delivery', 'binding', 'unknown_previous_attempt'].includes(error.params.field ?? ''));
+        setDelivery(unsure ? 'unknown' : 'refused');
+        setPrepared(undefined);
+      }
+    } finally { if (token === generation.current) {
+      writing.current = false;
+      setBusy(false);
+      if (sent) setRefreshHistory(value => value + 1);
+    } }
+  };
+
   return <>
     {target && <Editor key={`${target.pull}/${target.number}`} target={target} busy={busy} ready={!!drafts}
       onCancel={() => close(target)} onSave={input => void change({ create: input }, target)} />}
@@ -175,7 +234,9 @@ export function ProjectGitHubDrafts({ scope, command, canPrepare, target, onClos
       {error === 'load' && <button className="kit-btn kit-btn--ghost kit-btn--sm" type="button"
         onClick={() => { setError(undefined); setReload(reload + 1); }}>{t('changes-retry')}</button>}
     </div>}
-    {prepared && canPrepare && <ActionPreview action={prepared} onClose={() => {
+    {delivery && <p className="m-0 text-sm" role="status">{t(`github-action-delivery-${delivery}`)}</p>}
+    {prepared && canPrepare && <ActionPreview action={prepared} busy={busy}
+      onApprove={prepared.canExecute && device ? () => void approve(prepared) : undefined} onClose={() => {
       setPrepared(undefined);
       previewTrigger.current?.focus();
     }} />}
@@ -189,7 +250,7 @@ export function ProjectGitHubDrafts({ scope, command, canPrepare, target, onClos
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-medium">#{input.number} · {t(label)}</span>
               <div className="flex flex-wrap gap-1">
-                {canPrepare && <button className="kit-btn kit-btn--ghost kit-btn--sm" type="button" disabled={busy}
+                {canPrepare && !history.some(record => record.draftId === draftId) && <button className="kit-btn kit-btn--ghost kit-btn--sm" type="button" disabled={busy}
                   aria-label={t('github-action-prepare-number', { id: input.number })}
                   onClick={event => void prepare(draftId, event.currentTarget)}>{t('github-action-prepare')}</button>}
                 <button className="kit-btn kit-btn--ghost kit-btn--sm" type="button" disabled={busy}
@@ -197,6 +258,20 @@ export function ProjectGitHubDrafts({ scope, command, canPrepare, target, onClos
               </div>
             </div>
             {input.text && <p dir="auto" className="m-0 whitespace-pre-wrap break-words text-sm text-muted">{visible(input.text)}</p>}
+          </li>;
+        })}
+      </ul>
+    </section>}
+    {history.length > 0 && <section className="kit-card min-w-0 gap-2">
+      <h3 className="m-0 text-sm font-semibold normal-case tracking-normal">{t('github-action-history')}</h3>
+      <ul className="m-0 grid list-none gap-2 p-0">
+        {history.slice(-24).reverse().map(record => {
+          const label = record.operation && OPERATIONS[record.operation as keyof typeof OPERATIONS];
+          if (!label || !record.number || !record.draftId) return null;
+          const state = record.delivery?.state === Delivery.GIT_HUB_DELIVERY_STATE_COMPLETED ? 'completed' : 'unknown';
+          return <li key={record.draftId} className="grid min-w-0 gap-1 border-t border-line pt-2 text-sm">
+            <span className="font-medium">#{record.number} · {t(label)}</span>
+            <span className="text-muted">{t(`github-action-delivery-${state}`)}</span>
           </li>;
         })}
       </ul>

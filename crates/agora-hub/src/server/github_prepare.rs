@@ -53,10 +53,19 @@ pub(super) fn command(
     }
 }
 
-pub(super) struct Pending {
-    scope: v1::ProjectGitHubDrafts,
-    draft_id: String,
-    input: v1::GitHubActionDraftInput,
+pub(super) enum Pending {
+    Preview {
+        scope: v1::ProjectGitHubDrafts,
+        draft_id: String,
+        input: v1::GitHubActionDraftInput,
+    },
+    Delivery {
+        scope: v1::ProjectGitHubDrafts,
+        action_id: Vec<u8>,
+    },
+    Status {
+        scope: v1::ProjectGitHubDrafts,
+    },
 }
 
 impl Pending {
@@ -69,6 +78,33 @@ impl Pending {
         if !who.is_some_and(owner) {
             return Err(forbidden());
         }
+        let (scope, draft_id, input) = match self {
+            Self::Preview {
+                scope,
+                draft_id,
+                input,
+            } => (scope, draft_id, input),
+            Self::Delivery { scope, action_id } => {
+                hub.github_drafts(scope)?;
+                return match &reply.result {
+                    Some(command_response::Result::Err(_)) => Ok(()),
+                    Some(command_response::Result::Ok(v1::CommandOk {
+                        result: Some(command_ok::Result::GithubActionDelivery(delivery)),
+                    })) if &delivery.action_id == action_id => Ok(()),
+                    _ => Err(invalid("delivery")),
+                };
+            }
+            Self::Status { scope } => {
+                hub.github_drafts(scope)?;
+                return match &reply.result {
+                    Some(command_response::Result::Err(_)) => Ok(()),
+                    Some(command_response::Result::Ok(v1::CommandOk {
+                        result: Some(command_ok::Result::GithubActionStatuses(_)),
+                    })) => Ok(()),
+                    _ => Err(invalid("delivery")),
+                };
+            }
+        };
         let prepared = match &reply.result {
             Some(command_response::Result::Ok(v1::CommandOk {
                 result: Some(command_ok::Result::GithubPreparedAction(prepared)),
@@ -77,12 +113,12 @@ impl Pending {
             _ => return Err(invalid("result")),
         };
         // The owner may have discarded the draft or removed its binding while GitHub was answering.
-        if draft(hub, &self.scope, &self.draft_id)? != self.input
-            || prepared.input.as_ref() != Some(&self.input)
-            || prepared.project_id != self.scope.project_id
-            || prepared.node_id != self.scope.binding_node_id
-            || prepared.repository_id != self.scope.repository_id
-            || prepared.draft_id != self.draft_id
+        if draft(hub, scope, draft_id)? != *input
+            || prepared.input.as_ref() != Some(input)
+            || prepared.project_id != scope.project_id
+            || prepared.node_id != scope.binding_node_id
+            || prepared.repository_id != scope.repository_id
+            || prepared.draft_id != *draft_id
             || prepared.action_id.len() != 16
             || prepared.binding_revision.len() != 32
             || prepared.app_id == 0
@@ -137,7 +173,7 @@ fn prepare(
         confined: None,
         dispatch_ref: None,
         starter: None,
-        github_prepare: Some(Box::new(Pending {
+        github_prepare: Some(Box::new(Pending::Preview {
             scope,
             draft_id: request.draft_id.clone(),
             input,
@@ -168,4 +204,131 @@ fn forbidden() -> Error {
 
 fn invalid(field: &str) -> Error {
     Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field)
+}
+
+pub(super) fn execute(
+    hub: &Hub,
+    who: &Access,
+    envelope: &v1::CommandRequest,
+    request: &v1::GitHubActionExecute,
+    inflight_count: usize,
+) -> Result<commands::Inflight, Error> {
+    let action = "github.action_execute";
+    let result = (|| {
+        if !owner(who) {
+            return Err(Error::new(ErrorCode::AuthForbidden).with("action", action));
+        }
+        if !envelope.target_node.is_empty() || request.project_id.len() > 512 {
+            return Err(invalid("binding"));
+        }
+        if inflight_count >= MAX_INFLIGHT
+            || hub.github_tasks.admit(&who.user, std::time::Instant::now()) != Admit::Yes
+        {
+            return Err(Error::new(ErrorCode::RateLimited).with("limit", 10_i64));
+        }
+        let decision = request
+            .decision
+            .as_ref()
+            .filter(|d| d.action_id.len() == 16 && d.nonce.len() == 16 && d.signature.len() == 64)
+            .ok_or_else(|| invalid("decision"))?;
+        let scope = v1::ProjectGitHubDrafts {
+            project_id: agora_core::fold_project_id(&request.project_id).into_owned(),
+            binding_node_id: request.binding_node_id.clone(),
+            repository_id: request.repository_id,
+            change: None,
+        };
+        hub.github_drafts(&scope)?;
+        let command = v1::CommandRequest {
+            command: Some(command_request::Command::GithubActionExecute(
+                v1::GitHubActionExecute {
+                    project_id: scope.project_id.clone(),
+                    binding_node_id: String::new(),
+                    repository_id: scope.repository_id,
+                    decision: Some(decision.clone()),
+                },
+            )),
+            ..Default::default()
+        };
+        let reply = hub.router().send(&scope.binding_node_id, command)?;
+        Ok(commands::Inflight {
+            client_request_id: envelope.request_id.clone(),
+            node: scope.binding_node_id.clone(),
+            relay: None,
+            reply,
+            answered: None,
+            deadline: tokio::time::Instant::now() + Duration::from_secs(38),
+            audit: crate::audit::Audit::new(hub.store())
+                .record_in(
+                    &who.session,
+                    now_ms(),
+                    &who.user,
+                    action,
+                    &scope.binding_node_id,
+                    "sent",
+                )
+                .ok(),
+            fresh_command: true,
+            confined: None,
+            dispatch_ref: None,
+            starter: None,
+            github_prepare: Some(Box::new(Pending::Delivery {
+                scope,
+                action_id: decision.action_id.clone(),
+            })),
+        })
+    })();
+    if let Err(error) = &result {
+        settings::audit(hub, who, action, "", error.code.as_str());
+    }
+    result
+}
+
+pub(super) fn statuses(
+    hub: &Hub,
+    who: &Access,
+    envelope: &v1::CommandRequest,
+    request: &v1::GitHubActionStatuses,
+    inflight_count: usize,
+) -> Result<commands::Inflight, Error> {
+    if !owner(who) {
+        return Err(forbidden());
+    }
+    if !envelope.target_node.is_empty() || request.project_id.len() > 512 {
+        return Err(invalid("binding"));
+    }
+    if inflight_count >= MAX_INFLIGHT {
+        return Err(Error::new(ErrorCode::RateLimited).with("limit", MAX_INFLIGHT as i64));
+    }
+    let scope = v1::ProjectGitHubDrafts {
+        project_id: agora_core::fold_project_id(&request.project_id).into_owned(),
+        binding_node_id: request.binding_node_id.clone(),
+        repository_id: request.repository_id,
+        change: None,
+    };
+    hub.github_drafts(&scope)?;
+    let command = v1::CommandRequest {
+        command: Some(command_request::Command::GithubActionStatuses(
+            v1::GitHubActionStatuses {
+                project_id: scope.project_id.clone(),
+                binding_node_id: String::new(),
+                repository_id: scope.repository_id,
+            },
+        )),
+        ..Default::default()
+    };
+    let reply = hub.router().send(&scope.binding_node_id, command)?;
+    Ok(commands::Inflight {
+        client_request_id: envelope.request_id.clone(),
+        node: scope.binding_node_id.clone(),
+        relay: None,
+        reply,
+        answered: None,
+        deadline: tokio::time::Instant::now() + COMMAND_DEADLINE,
+        audit: None,
+        fresh_command: true,
+        confined: None,
+        dispatch_ref: None,
+        starter: None,
+        github_prepare: Some(Box::new(Pending::Status { scope })),
+    })
 }

@@ -31,6 +31,7 @@ use crate::uplink::{Replay, Uplink, UplinkError};
 pub const CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::GITHUB_TRACKING_V1,
     agora_protocol::handshake::GITHUB_ACTION_PREPARE_V1,
+    agora_protocol::handshake::GITHUB_ACTIONS_V1,
     "terminal.raw",
     // ADR-0088: forwards and their relayed connections (`PreviewConnect`, frames 20..22).
     "preview.v1",
@@ -2114,22 +2115,29 @@ fn run_local_on(
                 .with("rule", "commands.routed"),
         );
     };
-    // A kept connection may have gone stale since the last key; one fresh attempt follows its failure. Not for an install (ADR-0142) or a sign-in (t-606):
-    // its nonce is spent already, and a second attempt would find the first one running.
-    let once = matches!(
+    // A kept connection may have gone stale since the last key; one fresh attempt follows its failure. Not for a signed delivery: a
+    // GitHub action can have reached the provider even when this connection loses its answer, and an install's or a sign-in's nonce is
+    // spent already (ADR-0142, t-606), so a second attempt would find the first one running.
+    let signed_delivery = matches!(
         req.command,
-        Some(command_request::Command::AgentInstall(_) | command_request::Command::AgentSignIn(_))
+        Some(
+            command_request::Command::GithubActionExecute(_)
+                | command_request::Command::AgentInstall(_)
+                | command_request::Command::AgentSignIn(_)
+        )
     );
-    for attempt in 0..2 {
-        if once && attempt > 0 {
-            break;
-        }
+    let (attempts, deadline) = match req.command {
+        Some(command_request::Command::GithubActionExecute(_)) => (1, Duration::from_secs(35)),
+        _ if signed_delivery => (1, ROUTED_DEADLINE),
+        _ => (2, ROUTED_DEADLINE),
+    };
+    for attempt in 0..attempts {
         let client = match kept.take() {
             Some(c) if attempt == 0 => Ok(c),
             _ => crate::control::Client::connect(socket),
         };
         if let Ok(mut c) = client {
-            if let Ok(resp) = c.request(&req, ROUTED_DEADLINE) {
+            if let Ok(resp) = c.request(&req, deadline) {
                 *kept = Some(c);
                 return resp;
             }

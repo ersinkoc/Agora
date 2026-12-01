@@ -1274,6 +1274,7 @@ mod github_access_tests {
             app_id: 3,
             provider_revision: "OPEN@2026-12-01T00:00:00Z".into(),
             expires_at_ms: 4,
+            can_execute: false,
         };
         let wrap = |action| v1::CommandResponse {
             result: Some(command_response::Result::Ok(v1::CommandOk {
@@ -1312,6 +1313,60 @@ mod github_access_tests {
                 .code,
             ErrorCode::ProtocolInvalidMessage
         );
+    }
+
+    #[tokio::test]
+    async fn github_execute_is_owner_only_and_cannot_override_the_bound_machine() {
+        use crate::router::ToNode;
+        use crate::users::{Access, Role};
+        let hub = hub_with_test_github_binding();
+        let (_registration, mut routed) = hub.router().register_with_capabilities(
+            "n",
+            vec![agora_protocol::handshake::GITHUB_ACTIONS_V1.into()],
+        );
+        let mut request = v1::GitHubActionExecute {
+            project_id: "github.com/owner/repo#root".into(),
+            repository_id: 14,
+            binding_node_id: "n".into(),
+            decision: Some(v1::GitHubActionDecision {
+                action_id: vec![1; 16],
+                nonce: vec![2; 16],
+                signature: vec![3; 64],
+                ..Default::default()
+            }),
+        };
+        let envelope = v1::CommandRequest::default();
+        let owner = Access {
+            user: "owner".into(),
+            role: Role::Owner,
+            projects: None,
+            session: String::new(),
+        };
+        let scoped = Access {
+            projects: Some(["n/github.com/owner/repo#root".into()].into()),
+            ..owner.clone()
+        };
+        assert!(
+            matches!(github_prepare::execute(&hub, &scoped, &envelope, &request, 0), Err(e) if e.code == ErrorCode::AuthForbidden)
+        );
+        request.binding_node_id = "other".into();
+        assert!(github_prepare::execute(&hub, &owner, &envelope, &request, 0).is_err());
+        assert!(routed.try_recv().is_err());
+        request.binding_node_id = "n".into();
+        let _pending = github_prepare::execute(&hub, &owner, &envelope, &request, 0).unwrap();
+        let Some(ToNode::Command {
+            request: forwarded, ..
+        }) = routed.recv().await
+        else {
+            panic!("expected a routed decision")
+        };
+        let Some(command_request::Command::GithubActionExecute(forwarded)) = forwarded.command
+        else {
+            panic!("expected a GitHub decision")
+        };
+        assert!(forwarded.binding_node_id.is_empty());
+        assert_eq!(forwarded.repository_id, 14);
+        assert_eq!(forwarded.decision, request.decision);
     }
 
     #[tokio::test]

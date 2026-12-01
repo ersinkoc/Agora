@@ -2674,6 +2674,11 @@ github-action-app = GitHub App kimliği
 github-action-revision = GitHub sürümü
 github-action-mentions = Yorum gönderildiğinde etiketlenen kişilere bildirim gidebilir.
 github-action-preview-expires = Bu önizleme { $time } saatine kadar geçerli.
+github-action-sign-and-send = Onayla ve GitHub’a gönder
+github-action-delivery-completed = GitHub işlemi doğruladı.
+github-action-delivery-unknown = Gönderim doğrulanamadı. Öğeyi GitHub’da kontrol edin.
+github-action-delivery-refused = İşlem reddedildi. Tekrar denemek için öğenin güncel durumunu inceleyin.
+github-action-history = Son işlemler
 
 ## ADR-0096: Yardımcı, işlere hazır bir ajan (kodda "ready agent") ve panonun kendi işleri
 ready-helper = Yardımcı

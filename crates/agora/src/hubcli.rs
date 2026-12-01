@@ -47,6 +47,7 @@ const HUB_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::TASK_HANDOFF_V1,
     agora_protocol::handshake::GITHUB_TRACKING_V1,
     agora_protocol::handshake::GITHUB_ACTION_PREPARE_V1,
+    agora_protocol::handshake::GITHUB_ACTIONS_V1,
     agora_protocol::handshake::TASK_ACCEPTANCE_NOTICE_V1,
     // ADR-0130 Amendment B: writes a reference into a person's dispatch to a node that carries it into its claim, so the person hears when
     // the task is accepted.

@@ -2819,6 +2819,11 @@ github-action-app = GitHub App ID
 github-action-revision = GitHub revision
 github-action-mentions = Mentions may notify people when the comment is sent.
 github-action-preview-expires = This preview is valid until { $time }.
+github-action-sign-and-send = Approve and send to GitHub
+github-action-delivery-completed = GitHub confirmed the action.
+github-action-delivery-unknown = Delivery is unconfirmed. Check the item on GitHub.
+github-action-delivery-refused = The action was refused. Review the current item to try again.
+github-action-history = Recent actions
 
 ## ADR-0096: Helper, an agent ready for chores (a "ready agent" in code), and the board's own chores
 ready-helper = Helper

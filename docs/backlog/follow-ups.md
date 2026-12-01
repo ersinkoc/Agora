@@ -8,9 +8,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **GitHub prepared preview expiry** (ADR-0143, review F3, `crates/agora-node/src/github/actions.rs`): previews expire after five
-  minutes. The node only compacts its private prepared-action file when it prepares another preview, so expired draft text stays on
-  disk until then. Prune expired records during ledger maintenance, including when a node receives no more prepare requests.
+- **GitHub unconfirmed delivery reconciliation** (ADR-0143): the machine journals unconfirmed sends and prevents another mutation
+  on the same item. Use provider evidence to reconcile a receipt when possible. Keep an unconfirmed outcome when the available
+  evidence is ambiguous.
+- **GitHub proposal entry points** (ADR-0143): connect a typed suggestion to the existing agent investigation report, and let the
+  owner start a reopen draft from a closed issue. The current action editor starts from open tracked items.
 - **GitHub installation-token reuse during preparation** (ADR-0143, review F4): every preview mints a fresh repository-scoped read
   installation token. Reuse an unexpired read token for the same current binding and invalidate it when that binding changes.
 - **A long first message may end as `typed` with Claude Code** (ADR-0145, t-602, 2026-12-01): Claude Code folds a long paste into a

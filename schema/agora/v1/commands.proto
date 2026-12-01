@@ -162,6 +162,8 @@ message CommandRequest {
     ProjectGitHubDrafts project_github_drafts = 154; // ADR-0143, hub only.
     ProjectGitHubActionPrepare project_github_action_prepare = 155; // ADR-0143, hub only.
     GitHubActionPrepare github_action_prepare = 156; // ADR-0143, from hub to bound node.
+    GitHubActionExecute github_action_execute = 157; // ADR-0143, hub resolves the bound machine.
+    GitHubActionStatuses github_action_statuses = 158; // ADR-0143, hub resolves the bound machine.
     // ADR-0064 decision 3 (the clean-up buttons, approved 2026-11-30): sent only to a node with the capability `workspaces.v1` (a hub
     // refuses them for any other node). Both are signed by the person's device (docs/specs/protocol.md, "Workspace clean-up").
     WorkspacesList workspaces_list = 141;
@@ -256,6 +258,8 @@ message CommandOk {
     ProjectGitHubInvestigation project_github_investigation = 62; // ADR-0141.
     ProjectGitHubDraftQueue project_github_drafts = 63; // ADR-0143.
     GitHubPreparedAction github_prepared_action = 64; // ADR-0143.
+    GitHubActionDelivery github_action_delivery = 65; // ADR-0143.
+    GitHubActionStatusList github_action_statuses = 66; // ADR-0143.
     // ADR-0064 decision 3.
     WorkspacesListResult workspaces_list = 51;
     WorkspacesCleanResult workspaces_clean = 52;

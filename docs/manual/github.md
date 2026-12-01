@@ -23,6 +23,16 @@ The preview shows the machine, GitHub App, exact comment and current PR commit o
 update time. The machine keeps the preparation for five minutes. Reviewing a draft also uses the
 shared request limit.
 
+To enable **Approve and send to GitHub**, set `allow_actions = true` on the binding and allow the
+GitHub App to write the corresponding **Issues** or **Pull requests** permission. The browser
+signs the action with its trusted device key. The machine checks the exact decision, current
+binding and current item revision before sending it. The **Recent actions** list reads receipts
+from the machine, including unconfirmed attempts. An unconfirmed attempt blocks another action
+for that item. Check GitHub manually when delivery is unconfirmed. The node prunes expired
+prepared text periodically.
+The machine keeps up to 1,024 delivery attempts. Further sends are refused when the journal is
+full. The journal preserves the evidence used to prevent repeated sends.
+
 ## Connect a repository
 
 1. Choose one machine that has a folder for the project. In **Projects → Workspaces** copy the

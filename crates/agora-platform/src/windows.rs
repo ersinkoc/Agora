@@ -1879,6 +1879,17 @@ pub(crate) fn catch_session_end() -> io::Result<()> {
 /// [`crate::rename_no_replace`] on Windows: `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` (nor `MOVEFILE_COPY_ALLOWED`), which
 /// fails when anything has the new name.
 pub(crate) fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+    move_file(from, to, 0)
+}
+
+pub(crate) fn rename_replace_durable(from: &Path, to: &Path) -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+    };
+    move_file(from, to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
+}
+
+fn move_file(from: &Path, to: &Path, flags: u32) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
     let w = |p: &Path| -> Vec<u16> {
@@ -1889,7 +1900,7 @@ pub(crate) fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     };
     let (from, to) = (w(from), w(to));
     // SAFETY: two NUL-terminated wide paths that outlive the call.
-    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } != 0 {
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), flags) } != 0 {
         return Ok(());
     }
     Err(os_error(unsafe { GetLastError() }))

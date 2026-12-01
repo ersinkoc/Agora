@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { agora } from '../gen/agora.js';
 import { getLanguage, t } from '../i18n';
+import type { Device } from '../net/approval';
 import { CommandError, type CommandBody } from '../net/live';
 import { num } from '../net/view';
 import { plain } from './boardColumns';
@@ -10,6 +11,7 @@ import { ProjectGitHubDrafts, type DraftTarget } from './ProjectGitHubDrafts';
 export const ProjectGitHubContext = createContext<{
   command: (node: string, body: CommandBody) => Promise<agora.v1.CommandOk.$Properties>;
   live: boolean;
+  device?: Device;
 } | undefined>(undefined);
 
 const State = agora.v1.GitHubPollState;
@@ -162,6 +164,8 @@ export function ProjectGitHub({ projectId, onInvestigated, showDrafts }: { proje
     {investigationFailed && <p className="m-0 text-xs text-danger" role="alert">{t('github-investigate-failed')}</p>}
     {drafts && command && <ProjectGitHubDrafts key={draftScope} scope={drafts} command={command}
       canPrepare={!!result.canPrepareAction}
+      canReadStatus={!!result.canReadActionStatus}
+      device={source?.device}
       target={draftSelection?.scope === draftScope ? draftSelection?.target : undefined}
       onCloseEditor={target => setDraftSelection(current => current?.target === target ? undefined : current)} />}
     {repository && checkedAt > 0 && <div className="grid gap-3 lg:grid-cols-2">

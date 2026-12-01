@@ -14,6 +14,19 @@ use crate::{ExitStatus, Pty, PtyConfig};
 
 pub(crate) const NULL_DEVICE: &str = "/dev/null";
 
+pub(crate) fn rename_replace_durable(
+    from: &std::path::Path,
+    to: &std::path::Path,
+) -> io::Result<()> {
+    let parent = to
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let dir = File::open(parent)?;
+    std::fs::rename(from, to)?;
+    dir.sync_all()
+}
+
 const CHUNK: usize = 16 * 1024;
 /// Bounded queue between the reader thread and the consumer: backpressure reaches the process.
 const QUEUE: usize = 64;

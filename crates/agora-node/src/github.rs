@@ -56,6 +56,8 @@ struct Binding {
     repository_id: u64,
     app_id: u64,
     installation_id: u64,
+    #[serde(default)]
+    allow_actions: bool,
 }
 
 impl Config {
@@ -287,6 +289,22 @@ struct Installation {
 }
 
 fn install(api: &impl GetGitHub, binding: &Binding, jwt: &str) -> Result<Installation, PollError> {
+    install_scoped(
+        api,
+        binding,
+        jwt,
+        json!({
+            "pull_requests":"read", "issues":"read", "checks":"read", "statuses":"read"
+        }),
+    )
+}
+
+fn install_scoped(
+    api: &impl GetGitHub,
+    binding: &Binding,
+    jwt: &str,
+    permissions: Value,
+) -> Result<Installation, PollError> {
     let token = api
         .request(
             &format!(
@@ -294,11 +312,7 @@ fn install(api: &impl GetGitHub, binding: &Binding, jwt: &str) -> Result<Install
                 binding.installation_id
             ),
             jwt,
-            Some(
-                json!({"repository_ids": [binding.repository_id], "permissions": {
-                    "pull_requests": "read", "issues": "read", "checks": "read", "statuses": "read"
-                }}),
-            ),
+            Some(json!({"repository_ids": [binding.repository_id], "permissions": permissions})),
         )?
         .into_json()?;
     let token = token["token"]
@@ -597,7 +611,7 @@ pub(crate) fn start(
     stop: Arc<AtomicBool>,
 ) -> std::io::Result<Option<std::thread::JoinHandle<()>>> {
     let bindings = Config::load(&data);
-    if bindings.is_empty() {
+    if bindings.is_empty() && !actions::has_preparations(&data) {
         return Ok(None);
     }
     let mut watches: Vec<_> = bindings
@@ -612,6 +626,7 @@ pub(crate) fn start(
         .name("agora-github".into())
         .spawn(move || {
             let api = Http::new(Arc::clone(&stop));
+            let mut next_cleanup = Instant::now();
             while !stop.load(Ordering::Acquire) {
                 let pending = sink.github_pending();
                 for watch in &mut watches {
@@ -620,6 +635,12 @@ pub(crate) fn start(
                     }
                 }
                 let now = Instant::now();
+                if now >= next_cleanup {
+                    if actions::prune_expired(&data, crate::daemon::now_ms()).is_err() {
+                        crate::log_line!("github.action_cleanup_failed");
+                    }
+                    next_cleanup = now + Duration::from_secs(60);
+                }
                 for watch in watches.iter_mut().filter(|watch| watch.next <= now) {
                     if stop.load(Ordering::Acquire) {
                         return;
@@ -634,7 +655,8 @@ pub(crate) fn start(
                     .iter()
                     .map(|w| w.next.saturating_duration_since(Instant::now()))
                     .min()
-                    .unwrap_or(INTERVAL);
+                    .unwrap_or(INTERVAL)
+                    .min(next_cleanup.saturating_duration_since(Instant::now()));
                 std::thread::park_timeout(sleep);
             }
         })?;
@@ -696,6 +718,7 @@ mod tests {
             repository_id: 14,
             app_id: 17,
             installation_id: 25,
+            allow_actions: false,
         }
     }
 

@@ -2027,3 +2027,12 @@ uses the scoped read token to resolve the current repository and item. It record
 GitHub App id and binding revision with a PR head SHA or the issue state and update time. The
 node keeps at most 32 unexpired records with random 128-bit ids in private storage, for five
 minutes. Preparation carries no signature or authority to write to GitHub.
+
+`github.actions.v1` negotiates `GitHubActionExecute` and `GitHubActionStatuses`. The hub looks up
+the bound machine and strips the binding node field before forwarding either owner-only command.
+The machine reconstructs the ADR-0143 ES256 bytes from its private prepared record, checks expiry,
+device and project allowance, requires the current local `allow_actions` setting, and resolves a
+fresh provider revision with the scoped installation credential. The machine does not retry the
+provider mutation. It writes the nonce and an unknown outcome atomically before sending, then
+stores the provider receipt if confirmed. Prior attempts for a draft return its recorded result.
+An unresolved attempt prevents another mutation on the same item. Status reads do not call GitHub.
