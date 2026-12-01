@@ -10,8 +10,10 @@ Shipped: `antigravity-acp` (`agy acp`, unverified against the real program yet),
 
 ## The ACP registry (`registry/`, ADR-0092)
 `registry/` holds the agents of the official ACP registry (`github.com/agentclientprotocol/registry`), converted by
-`cargo run -p agora-adapters --example registry_convert -- <registry clone> manifests/agents/registry <commit> <date>` and reviewed
-in a pull request. Nothing in it is written by hand and nodes never read the registry. Per agent: `<id>.toml` (an L2 manifest of
+`scripts/update-acp-registry.sh` (which clones the registry, runs
+`cargo run -p agora-adapters --example registry_convert -- <registry clone> manifests/agents/registry <commit> <date>` and prints the review:
+new and removed agents, version bumps, changed hashes and icons, a `WARNING` and exit code 3 for a hash changed without a new version) and
+reviewed by a person before it is committed. Nothing in it is written by hand and nodes never read the registry. Per agent: `<id>.toml` (an L2 manifest of
 kind `registry-<id>`, `[structured] acp`, no launch options), `<id>.package.json` (the unsigned ADR-0087 draft a reviewer turns into
 signed-list entries, `docs/specs/agent-packages.md`) and `icons/<id>.svg` (only when the icon passed `check_icon`: a plain one-colour
 drawing of at most 16 KiB). `catalog.json` is what the window's "Add an agent" list shows, `SKIPPED` names each entry left out with

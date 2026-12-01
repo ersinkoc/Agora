@@ -2,6 +2,10 @@
 Status: Accepted
 Date: 2026-11-20
 Accepted: 2026-11-20 (the maintainer's explicit message in the merger chat: "ADR-0092 ve ADR-0093'ü kabul ediyorum"). The open questions' proposed answers stand.
+2026-12-01 (t-591): decision 6 and build step 3 are done the way the project now works (main only, CI by hand): instead of a scheduled job
+that opens a pull request, `scripts/update-acp-registry.sh` fetches the registry, runs the conversion and prints the review (new and removed
+agents, version bumps, changed hashes and icons); a hash changed without a new version is a `WARNING` and the script exits 3. A person
+reviews the update and commits it with the usual checks.
 
 Builds on ADR-0004 (agents are data), ADR-0044 (the signed registry), ADR-0059 (skipping permissions), ADR-0069 (a missing kind says why),
 ADR-0087 (install agents from the window) and ADR-0090 (a complete structured conversation). Touches the threat model.

@@ -4,12 +4,13 @@
 //! Writes `<id>.toml` and `<id>.package.json` for each converted entry, `icons/<id>.svg` for an icon that passes `check_icon`,
 //! `catalog.json` (what the window's list shows), `SKIPPED` (each entry left out, with its reason code) and `SOURCE` (the commit and
 //! date). The files it wrote last time are removed first, so an agent the registry dropped goes too. It prints `skipped`, `partial`
-//! and `icon` lines for the review.
+//! and `icon` lines, then the review of the update against what was there before (ADR-0092 step 3, `registry_convert::changes`):
+//! new and removed agents, version bumps, changed hashes (a `WARNING` line for a hash changed without a new version) and icons.
 
-use std::{fs, path::Path, process::ExitCode};
+use std::{collections::BTreeMap, fs, path::Path, process::ExitCode};
 
 use agora_adapters::registry_convert::{
-    catalog_entry, check_icon, convert, quarantine_list, Reason, GENERATED,
+    catalog_entry, changes, check_icon, convert, quarantine_list, Reason, GENERATED,
 };
 
 fn main() -> ExitCode {
@@ -59,8 +60,47 @@ fn clear(out: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The package files in `out`, by agent id.
+fn packages(out: &Path) -> BTreeMap<String, serde_json::Value> {
+    let mut m = BTreeMap::new();
+    for e in fs::read_dir(out)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+    {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Some(id) = name.strip_suffix(".package.json") else {
+            continue;
+        };
+        if let Some(v) = fs::read_to_string(e.path())
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+        {
+            m.insert(id.to_string(), v);
+        }
+    }
+    m
+}
+
+/// The vetted icons in `out`, by agent id.
+fn icons(out: &Path) -> BTreeMap<String, Vec<u8>> {
+    let mut m = BTreeMap::new();
+    for e in fs::read_dir(out.join("icons"))
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+    {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if let (Some(id), Ok(b)) = (name.strip_suffix(".svg"), fs::read(e.path())) {
+            m.insert(id.to_string(), b);
+        }
+    }
+    m
+}
+
 fn run(src: &Path, out: &Path, commit: &str, date: &str) -> std::io::Result<()> {
     fs::create_dir_all(out.join("icons"))?;
+    let (before, icons_before) = (packages(out), icons(out));
     clear(out)?;
     // Required: without it the entries the registry itself holds back would be converted (#1133 review F8).
     let text = fs::read_to_string(src.join("quarantine.json")).map_err(|e| {
@@ -145,5 +185,29 @@ fn run(src: &Path, out: &Path, commit: &str, date: &str) -> std::io::Result<()> 
             skipped.len()
         ),
     )?;
+    // The review (ADR-0092 step 3): what this update changes in what Agora ships.
+    let after = packages(out);
+    let review = changes(&before, &after);
+    let icons_after = icons(out);
+    println!(
+        "review {} change(s) from the previous conversion",
+        review.len()
+    );
+    for c in &review {
+        println!("{}", c.line());
+    }
+    for (id, svg) in &icons_after {
+        match icons_before.get(id) {
+            None => println!("icon     {id} new"),
+            Some(old) if old != svg => println!("icon     {id} changed"),
+            _ => {}
+        }
+    }
+    for id in icons_before
+        .keys()
+        .filter(|id| !icons_after.contains_key(*id))
+    {
+        println!("icon     {id} removed");
+    }
     Ok(())
 }

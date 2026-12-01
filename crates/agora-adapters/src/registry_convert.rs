@@ -857,3 +857,152 @@ pub fn check_icon(bytes: &[u8]) -> Result<String, Reason> {
     }
     Ok(svg)
 }
+
+/// One difference between two conversions' package files, for the review of an update (ADR-0092 step 3, `scripts/update-acp-registry.sh`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Change {
+    /// A new agent.
+    Added { id: String, version: String },
+    /// An agent the registry dropped (or that is now skipped).
+    Removed { id: String, version: String },
+    /// A new version of an agent.
+    Version {
+        id: String,
+        from: String,
+        to: String,
+    },
+    /// A download's hash changed (a binary per platform: `binary-download/<platform>`; an npm package: `npx/<package>`). With
+    /// `same_version` the version did not change: the same release now names other bytes, which a person must explain before it ships.
+    Hash {
+        id: String,
+        version: String,
+        what: String,
+        from: String,
+        to: String,
+        same_version: bool,
+    },
+    /// The installers changed otherwise (a URL, a platform, a command, an argument) under the same version.
+    Installers { id: String, version: String },
+}
+
+impl Change {
+    /// One line of the review; a hash changed under an unchanged version says so loudly.
+    pub fn line(&self) -> String {
+        match self {
+            Change::Added { id, version } => format!("new      {id} {version}"),
+            Change::Removed { id, version } => format!("removed  {id} {version}"),
+            Change::Version { id, from, to } => format!("version  {id} {from} -> {to}"),
+            Change::Hash {
+                id,
+                version,
+                what,
+                from,
+                to,
+                same_version: true,
+            } => {
+                format!("WARNING  {id} {version}: the hash of {what} changed without a new version ({from} -> {to})")
+            }
+            Change::Hash {
+                id,
+                version,
+                what,
+                from,
+                to,
+                same_version: false,
+            } => {
+                format!("hash     {id} {version} {what} {from} -> {to}")
+            }
+            Change::Installers { id, version } => {
+                format!("changed  {id} {version}: its installers changed (not a hash: a URL, a platform, a command)")
+            }
+        }
+    }
+}
+
+/// The version and the download hashes of a package file (see [`Change::Hash`]).
+fn hashes_of(package: &Value) -> (String, BTreeMap<String, String>) {
+    let version = package["source"]["version"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    let mut out = BTreeMap::new();
+    for inst in package["installers"].as_array().into_iter().flatten() {
+        let kind = inst["kind"].as_str().unwrap_or_default();
+        if let Some(platforms) = inst["platforms"].as_object() {
+            for (platform, p) in platforms {
+                if let Some(h) = p["sha256"].as_str() {
+                    out.insert(format!("{kind}/{platform}"), h.to_string());
+                }
+            }
+        }
+        if let Some(h) = inst["integrity"].as_str() {
+            let what = inst["package"].as_str().unwrap_or_default();
+            out.insert(format!("{kind}/{what}"), h.to_string());
+        }
+    }
+    (version, out)
+}
+
+/// What changed from the package files `old` to `new` (each by agent id), in id order, except that a hash changed under an
+/// unchanged version comes first: it needs an explanation before anything ships.
+pub fn changes(old: &BTreeMap<String, Value>, new: &BTreeMap<String, Value>) -> Vec<Change> {
+    let mut out = Vec::new();
+    for (id, n) in new {
+        let (nv, nh) = hashes_of(n);
+        let Some(o) = old.get(id) else {
+            out.push(Change::Added {
+                id: id.clone(),
+                version: nv,
+            });
+            continue;
+        };
+        let (ov, oh) = hashes_of(o);
+        let same_version = ov == nv;
+        if !same_version {
+            out.push(Change::Version {
+                id: id.clone(),
+                from: ov,
+                to: nv.clone(),
+            });
+        }
+        let mut hash_changed = false;
+        for (what, to) in &nh {
+            if let Some(from) = oh.get(what).filter(|f| *f != to) {
+                hash_changed = true;
+                out.push(Change::Hash {
+                    id: id.clone(),
+                    version: nv.clone(),
+                    what: what.clone(),
+                    from: from.clone(),
+                    to: to.clone(),
+                    same_version,
+                });
+            }
+        }
+        if same_version && !hash_changed && o["installers"] != n["installers"] {
+            out.push(Change::Installers {
+                id: id.clone(),
+                version: nv,
+            });
+        }
+    }
+    for (id, o) in old {
+        if !new.contains_key(id) {
+            out.push(Change::Removed {
+                id: id.clone(),
+                version: hashes_of(o).0,
+            });
+        }
+    }
+    // Stable: the order above stays within each group.
+    out.sort_by_key(|c| {
+        !matches!(
+            c,
+            Change::Hash {
+                same_version: true,
+                ..
+            }
+        )
+    });
+    out
+}

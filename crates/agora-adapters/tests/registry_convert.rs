@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use agora_adapters::registry_convert::{
-    catalog_entry, check_icon, convert, quarantine_list, Reason, MAX_ICON_BYTES,
+    catalog_entry, changes, check_icon, convert, quarantine_list, Change, Reason, MAX_ICON_BYTES,
 };
 use agora_adapters::Manifest;
 
@@ -264,4 +264,56 @@ fn convert_binary_rejects_empty_executable_name() {
             "cmd={cmd}"
         );
     }
+}
+
+/// ADR-0092 step 3: the review of an update lists new and removed agents, version bumps and changed hashes, and puts a hash changed
+/// under an unchanged version first, as a warning.
+#[test]
+fn an_update_is_reviewed_as_new_removed_bumped_and_rehashed_agents() {
+    use serde_json::json;
+    use std::collections::BTreeMap;
+    let binary = |version: &str, linux: &str, url: &str| {
+        json!({"source": {"version": version}, "installers": [{"kind": "binary-download", "platforms": {
+            "linux-x86_64": {"sha256": linux, "url": url}, "darwin-aarch64": {"sha256": "d".repeat(64), "url": url}}}]})
+    };
+    let npx = |version: &str, integrity: &str| json!({"source": {"version": version}, "installers": [{"kind": "npx", "package": "@x/y", "version": version, "integrity": integrity}]});
+    let (a, b) = ("a".repeat(64), "b".repeat(64));
+    let old: BTreeMap<String, serde_json::Value> = [
+        ("bumped", binary("1.0.0", &a, "https://x.test/1")),
+        ("rehashed", binary("2.0.0", &a, "https://x.test/2")),
+        ("moved", binary("3.0.0", &a, "https://x.test/3")),
+        ("same", npx("4.0.0", "sha512-q")),
+        ("npm", npx("5.0.0", "sha512-q")),
+        ("gone", npx("6.0.0", "sha512-q")),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect();
+    let new: BTreeMap<String, serde_json::Value> = [
+        ("bumped", binary("1.1.0", &b, "https://x.test/1.1")),
+        ("rehashed", binary("2.0.0", &b, "https://x.test/2")),
+        ("moved", binary("3.0.0", &a, "https://mirror.test/3")),
+        ("same", npx("4.0.0", "sha512-q")),
+        ("npm", npx("5.0.0", "sha512-r")),
+        ("fresh", npx("7.0.0", "sha512-q")),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect();
+    let lines: Vec<String> = changes(&old, &new).iter().map(Change::line).collect();
+    assert_eq!(
+        lines,
+        [
+            "WARNING  npm 5.0.0: the hash of npx/@x/y changed without a new version (sha512-q -> sha512-r)".to_string(),
+            format!("WARNING  rehashed 2.0.0: the hash of binary-download/linux-x86_64 changed without a new version ({a} -> {b})"),
+            "version  bumped 1.0.0 -> 1.1.0".to_string(),
+            format!("hash     bumped 1.1.0 binary-download/linux-x86_64 {a} -> {b}"),
+            "new      fresh 7.0.0".to_string(),
+            "changed  moved 3.0.0: its installers changed (not a hash: a URL, a platform, a command)".to_string(),
+            "removed  gone 6.0.0".to_string(),
+        ],
+        "{lines:#?}"
+    );
+    // Nothing changed: nothing to review.
+    assert!(changes(&old, &old).is_empty());
 }
