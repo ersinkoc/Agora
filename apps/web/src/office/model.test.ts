@@ -20,14 +20,14 @@ describe('Office projection', () => {
     const machines = [machine('a', 'same-name'), machine('b', 'same-name'), machine('c', 'quiet', false)];
     const approval: ApprovalModel = { id: 'b/ok', node: 'b', agentId: 'b/1', agentName: 'agent', action: 'write_file', localId: 'ok', detail: '', expiresAtMs: 0 };
     const plan = officePlan(machines, [
-      agent('a/1'), agent('b/1'), agent('b/old', { closed: true }),
+      agent('a/1', { kind: 'codex' }), agent('b/1', { kind: 'wrongstack-acp' }), agent('b/old', { closed: true }),
       agent('unqualified', { machineId: undefined }),
     ], [board()], [approval]);
 
-    expect(plan.map((m) => [m.id, m.online, m.floors[0]?.projectId, m.floors[0]?.agents.map((a) => [a.id, a.state])])).toEqual([
+    expect(plan.map((m) => [m.id, m.online, m.floors[0]?.projectId, m.floors[0]?.agents.map((a) => [a.id, a.state, a.kind])])).toEqual([
       ['c', false, 'p', []],
-      ['a', true, 'p', [['a/1', 'working']]],
-      ['b', true, 'p', [['b/1', 'needs-you']]],
+      ['a', true, 'p', [['a/1', 'working', 'codex']]],
+      ['b', true, 'p', [['b/1', 'needs-you', 'wrongstack-acp']]],
     ]);
   });
 

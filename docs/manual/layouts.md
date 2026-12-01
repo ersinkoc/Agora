@@ -86,10 +86,13 @@ to the board. The approval marker comes from the same state as **Needs you**. Th
 are scenery. Offline machines stay in the directory. In dense scenes, use the directory to visit
 buildings, floors and desks beyond the ones displayed at first.
 
-The campus has cutaway buildings around a sorting pavilion and gardens. A building's roofline and
-materials help tell it apart from the others. Zoom into a floor to see its desk and room details.
+The campus has cutaway buildings around a sorting pavilion, gardens and a reflecting pool.
+A building's roofline and materials help tell it apart from the others. Zoom into a floor to see
+its oak flooring, fitted furniture and individual desks. The agent figures have different
+silhouettes by tool family. Their status markers and names show who is working or needs you.
 
-Idle agents with no active claim walk in their machine's garden. An assignment, delivered
+Idle agents with no active claim walk in their machine's garden. On the floor overview, their
+names stay at their desks. Select an agent to see them in the garden. An assignment, delivered
 handoff, or change to a working state brings them back to their floor. Agents waiting
 for your OK stay where you can find them. The **Idle** filter locates agents eligible for a
 break in the directory. The gardens use the same reported state for terminal and

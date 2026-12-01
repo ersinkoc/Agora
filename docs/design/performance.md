@@ -472,6 +472,9 @@ whose cost grows with the canvas: a 0.28 MP canvas over the window gave 81 long 
 stays under 3 ms. On real GPUs (white's RTX 5080, mac's Apple GPU) the frame interval holds at 16.8 ms; a whole-window run there is the
 number to keep.
 
+The campus refresh (t-651) keeps scenery instanced and uses beveled figures only at floor scale.
+The oak texture is a 56 KiB asset fetched when the 3D view opens and shared by its floor batches.
+
 ### Commands through the hub while another machine floods output (architecture review R5)
 
 `crates/agora-hub/tests/flood_latency.rs` (release, `--ignored`; a real hub on loopback, Linux, 4 runtime threads): a window sends an

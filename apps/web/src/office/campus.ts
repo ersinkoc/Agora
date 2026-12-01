@@ -29,12 +29,28 @@ export function plaza(b: Blocks, p: Palette, lots: readonly Vector3[], width: nu
   b.add(0, -0.79, centerZ, width - 0.65, 0.36, depth - 0.65, p.line);
   b.add(0, -0.54, centerZ, width, 0.27, depth, trim);
   b.add(0, -0.30, centerZ, width - 0.27, 0.23, depth - 0.27, p.stone);
-  const stride = 2.1;
+  const joint = p.stone.clone().lerp(p.line, 0.41);
+  const stride = close ? 2.1 : 2.8;
   for (let x = stride / 2; x < width / 2 - 0.18; x += stride) {
-    for (const side of [-1, 1]) b.add(side * x, -0.181, centerZ, 0.037, 0.019, depth - 0.49, p.line);
+    for (const side of [-1, 1]) b.add(side * x, -0.181, centerZ, 0.029, 0.019, depth - 0.49, joint);
   }
   for (let z = stride / 2; z < depth / 2 - 0.18; z += stride) {
-    for (const side of [-1, 1]) b.add(0, -0.181, centerZ + side * z, width - 0.49, 0.019, 0.037, p.line);
+    for (const side of [-1, 1]) b.add(0, -0.181, centerZ + side * z, width - 0.49, 0.019, 0.029, joint);
+  }
+  if (!close) {
+    const paving = p.slab.clone().lerp(p.wood, 0.22);
+    const rear = centerZ - depth / 2 + 2.4;
+    for (const side of [-1, 1]) {
+      const edgeX = side * (width / 2 - 0.72);
+      b.add(edgeX, -0.158, centerZ, 0.13, 0.065, depth - 1.07, trim);
+      b.add(0, -0.158, centerZ + side * (depth / 2 - 0.55), width - 1.28, 0.065, 0.14, trim);
+      b.add(side * width * 0.22, -0.171, rear, width * 0.34, 0.057, 2.15, paving);
+      for (const offset of [-0.29, 0, 0.29]) {
+        const x = side * width * 0.22 + offset * width * 0.34;
+        plants(b, p, x, -0.14, rear - 0.38, 1.25);
+      }
+      bench(b, p, side * width * 0.22, -0.14, rear + 0.4);
+    }
   }
   for (const lot of lots) {
     const { x, z } = lot;
@@ -42,6 +58,7 @@ export function plaza(b: Blocks, p: Palette, lots: readonly Vector3[], width: nu
     b.add(x, -0.004, z, 14.89, 0.025, 13.21, p.stone.clone().lerp(p.lane, 0.62));
     b.shade(x + 0.54, 0.014, z + 0.46, 16.3, 14, p.shadow);
     b.add(x, 0.016, z + 5.84, 11.84, 0.023, 1.42, p.slab);
+    for (const edge of [-0.63, 0.63]) b.add(x, 0.038, z + 5.84 + edge, 11.75, 0.038, 0.12, trim);
     for (let i = -4; i <= 4; i++) b.add(x + i * 0.8, 0.035, z + 6.43, 0.47, 0.022, 0.095, p.porcelain);
     for (const side of [-1, 1]) {
       plants(b, p, x + side * 6.76, 0.032, z + 5.85, 1.45);
@@ -78,9 +95,34 @@ function garden(b: Blocks, p: Palette, x: number, z: number) {
   bench(b, p, x, 0.17, z + 0.86);
 }
 
+function reflectingGarden(b: Blocks, p: Palette, x: number, z: number) {
+  const edge = p.porcelain.clone().lerp(p.stone, 0.64);
+  const deep = p.water.clone().lerp(p.back, 0.25);
+  b.add(x, -0.056, z, 6.3, 0.254, 4.65, p.line);
+  b.add(x, 0.105, z, 6.08, 0.09, 4.43, p.stone);
+  b.roundProp(x, 0.218, z - 0.26, 4.13, 0.166, 2.75, edge);
+  b.roundProp(x, 0.299, z - 0.26, 3.91, 0.021, 2.53, deep);
+  b.roundProp(x - 0.13, 0.312, z - 0.24, 3.58, 0.013, 2.25, p.water);
+  for (const [dx, dz, w] of [[-0.8, -0.73, 1.56], [0.51, 0.01, 1.40], [-0.4, 0.47, 0.95]] as const) {
+    b.roundProp(x + dx, 0.322, z + dz, w, 0.011, 0.029, p.litGlass);
+  }
+  for (const side of [-1, 1]) {
+    plants(b, p, x + side * 2.29, 0.15, z - 1.21, 1.06);
+    lantern(b, p, x + side * 2.38, 0.15, z + 1.40, 0.98);
+  }
+  bench(b, p, x, 0.15, z + 1.59);
+}
+
 export function courtyard(b: Blocks, p: Palette, hub: Vector3, post: Vector3) {
   const { x, z } = hub;
-  for (const side of [-1, 1]) garden(b, p, x + side * 10.1, z - 0.92);
+  garden(b, p, x - 10.1, z - 0.92);
+  reflectingGarden(b, p, x + 10.1, z - 0.92);
+  const paving = p.wood.clone().lerp(p.stone, 0.64);
+  for (const side of [-1, 1]) {
+    const path = x + side * 6.28;
+    b.add(path, -0.145, z + 0.87, 3.38, 0.086, 1.19, paving);
+    for (let i = 0; i < 4; i++) b.add(path - 1.16 + i * 0.76, -0.097, z + 0.87, 0.039, 0.026, 1.08, p.line);
+  }
   b.add(x, -0.048, z + 0.19, 9.2, 0.25, 5.8, p.line);
   b.add(x, 0.095, z + 0.19, 8.86, 0.11, 5.46, p.stone);
   for (const side of [-1, 1]) {
@@ -88,7 +130,17 @@ export function courtyard(b: Blocks, p: Palette, hub: Vector3, post: Vector3) {
     lantern(b, p, x + side * 3.8, 0.15, z + 1.31, 1.20);
     bench(b, p, x + side * 2.29, 0.15, z + 1.77);
   }
-  // The faceted roof and window bays make the central sorting pavilion legible across the campus.
+  // The overhang and its slender columns give the sorting pavilion a visible entrance.
+  const canopy = p.houses[1]!.clone().lerp(p.wood, 0.31);
+  b.add(x, 1.58, z + 1.0, 4.23, 0.15, 1.6, canopy);
+  for (let slat = -5; slat <= 5; slat++) {
+    b.add(x + slat * 0.345, 1.67, z + 1.20, 0.088, 0.092, 1.14, p.stone);
+  }
+  for (const side of [-1, 1]) {
+    b.roundProp(x + side * 1.94, 0.84, z + 1.64, 0.105, 1.40, 0.105, p.muted);
+    b.add(x + side * 1.28, 1.493, z + 1.51, 0.58, 0.025, 0.043, p.porcelain, true);
+  }
+  b.shade(x + 0.44, 0.159, z + 0.44, 6.12, 4.63, p.shadow);
   b.roundProp(x, 0.245, z - 0.18, 4.35, 0.21, 3.1, p.stone);
   b.roundProp(x, 0.95, z - 0.18, 3.16, 1.37, 2.21, p.houses[1]!);
   for (const side of [-1, 1]) {
@@ -138,11 +190,18 @@ export function buildingCore(b: Blocks, p: Palette, base: Vector3, levels: numbe
     b.add(x + 5.14, y - 0.24, (floorRear + rear) / 2 + 0.49, 1.19, 0.28, floorRear - rear + 0.93, shell);
   }
   if (!close) {
+    // At campus distance the rear screen defines the building silhouette and leaves the desks exposed.
+    const fins = p.stone.clone().lerp(facade, 0.62);
+    for (let bay = 0; bay < 7; bay++) {
+      const tall = top + 1.32 + (profile === 2 ? bay * 0.11 : 0);
+      b.add(x - 4.9 + bay * 0.91, tall / 2, rear - 0.38, profile === 1 ? 0.32 : 0.12, tall, 0.34, fins);
+    }
     b.add(x - 1.71, top + 2.48, rear + 0.23, 8.12, 0.32, 1.76, shell);
     b.add(x - 1.71, top + 2.68, rear + 0.23, 8.43, 0.15, 1.98, p.stone);
     if (profile === 0) {
       // A planted roof terrace steps up behind the cutaway.
       b.add(x - 2.34, top + 2.87, rear + 0.33, 5.10, 0.26, 1.43, p.stone);
+      b.add(x - 2.34, top + 3.01, rear + 0.34, 4.94, 0.04, 1.19, p.foliage.clone().lerp(facade, 0.43));
       for (const bx of [-4.29, -3.32, -2.33, -1.32, -0.36]) plants(b, p, x + bx, top + 2.98, rear + 0.32, 0.61);
     } else if (profile === 1) {
       // A compact utility roof uses staggered ventilators.
@@ -211,7 +270,7 @@ export function officeGarden(b: Blocks, p: Palette, lot: Vector3, facade: Color,
 
 /** Separate deck outside the machine lots. Its dock connects to the central postal track. */
 export function repositoryBuilding(b: Blocks, p: Palette, x: number, z: number) {
-  const glass = p.accent.clone().lerp(p.panel, 0.29);
+  const glass = p.litGlass.clone().lerp(p.panel, 0.23);
   const canopy = p.houses[1]!.clone().lerp(p.back, 0.35);
   b.add(x, 0.015, z, 8.82, 0.17, 5.85, p.line);
   b.add(x, 0.125, z, 8.52, 0.075, 5.56, p.stone);
@@ -226,8 +285,11 @@ export function repositoryBuilding(b: Blocks, p: Palette, x: number, z: number) 
   for (const level of [0.96, 1.92, 2.86]) {
     b.add(x, level + 0.33, z + 1.695, 5.47, 0.09, 0.1, p.stone);
     for (const bay of [-1, 0, 1]) {
-      b.add(x + bay * 1.72, level, z + 1.674, 1.47, 0.51, 0.07, glass, true);
-      b.add(x + bay * 1.72 + 0.35, level - 0.12, z + 1.72, 0.22, 0.05, 0.028, p.porcelain, true);
+      const center = x + bay * 1.72;
+      b.add(center, level, z + 1.674, 1.47, 0.62, 0.07, glass);
+      b.add(center, level - 0.13, z + 1.721, 1.36, 0.23, 0.024, canopy.clone().lerp(glass, 0.51));
+      b.add(center + 0.33, level + 0.06, z + 1.721, 0.13, 0.38, 0.027, p.litGlass);
+      b.add(center - 0.30, level + 0.21, z + 1.722, 0.60, 0.044, 0.025, p.porcelain, true);
     }
     for (const side of [-1, 1]) b.add(x + side * 2.99, level, z, 0.07, 0.51, 2.74, glass, true);
   }
@@ -240,4 +302,7 @@ export function repositoryBuilding(b: Blocks, p: Palette, x: number, z: number) 
   }
   b.add(x, 0.29, z - 2.48, 3.43, 0.28, 1.05, p.lane);
   b.add(x, 0.243, z + 2.46, 2.3, 0.093, 1.11, p.lane);
+  b.add(x, 0.289, z + 2.86, 2.1, 0.07, 0.24, p.stone);
+  b.add(x, 0.367, z + 2.60, 1.97, 0.087, 0.37, p.stone);
+  b.add(x, 0.466, z + 2.29, 1.86, 0.115, 0.44, p.stone);
 }

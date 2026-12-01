@@ -1,6 +1,7 @@
 import { Color, Group, InstancedMesh, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { Blocks, avatar, desk, type officePalette } from './scenery';
+import { Blocks, desk, type officePalette } from './scenery';
+import { avatar } from './avatar';
 import type { OfficeAgent } from './model';
 
 // t-635 (white's measurement): a change of an agent's state rebuilt the whole campus, 10–13 ms of drawing at p95 and up to 105 ms.
@@ -8,7 +9,7 @@ import type { OfficeAgent } from './model';
 
 const tone = (hex: string) => new Color(hex);
 const palette = {
-  slab: tone('#202020'), shadow: tone('#000000'), wood: tone('#806040'), porcelain: tone('#eeeeee'), lane: tone('#303040'),
+  stone: tone('#404040'), litGlass: tone('#ddeeff'), slab: tone('#202020'), shadow: tone('#000000'), wood: tone('#806040'), porcelain: tone('#eeeeee'), lane: tone('#303040'),
   muted: tone('#777777'), line: tone('#444444'), back: tone('#101010'), ink: tone('#ffffff'), houses: [tone('#123456')],
   suit: [tone('#3366cc')],
   states: { working: tone('#0000ff'), 'needs-you': tone('#ff8800'), idle: tone('#888888'), finished: tone('#00aa00'), unknown: tone('#555555') },

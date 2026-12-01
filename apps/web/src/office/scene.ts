@@ -1,5 +1,5 @@
 import {
-  Box3, CurvePath, DirectionalLight, Group, HemisphereLight, LineCurve3, Mesh, MeshBasicMaterial, PerspectiveCamera, QuadraticBezierCurve3, Raycaster, Scene, TubeGeometry, Vector2, Vector3, WebGLRenderer, type Curve,
+  Box3, CurvePath, DirectionalLight, Group, HemisphereLight, LineCurve3, Mesh, MeshBasicMaterial, PerspectiveCamera, QuadraticBezierCurve3, Raycaster, RepeatWrapping, Scene, SRGBColorSpace, TextureLoader, TubeGeometry, Vector2, Vector3, WebGLRenderer, type Curve,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { OfficeActivity, OfficeAgent, OfficeBuilding, OfficeFloor, OfficeSelection } from './model';
@@ -10,7 +10,9 @@ import { WalkControls, type WalkInput } from './walk';
 import { BASE_FLOOR_Y, FLOOR_D, FLOOR_W, deskPosition, floorObstacles } from './floorPlan';
 import { gardenPosition, gardenRoutes, moveInGarden, placeInGarden, placeOnBoardWalk, projectTrip, type GardenPosition, type GardenRoutes } from './garden';
 import { RECALL_LIMIT, RecallTrail, type RecallCue } from './recall';
-import { Blocks, LEVEL_H, avatar, capsule, desk, officeFloor, officePalette, paper, pet, roomInterior, tube } from './scenery';
+import { Blocks, LEVEL_H, capsule, desk, officeFloor, officePalette, paper, pet, roomInterior, tube } from './scenery';
+import { avatar } from './avatar';
+import oakUrl from './assets/oak.webp';
 
 export const CAMPUS_LIMIT = 12;
 export const FLOOR_LIMIT = 4;
@@ -61,7 +63,8 @@ export class OfficeScene {
   private controls: OrbitControls;
   private model = new Group();
   private walkRoom = new Group();
-  private blocks = new Blocks();
+  private oak;
+  private blocks: Blocks;
   private palette: ReturnType<typeof officePalette>;
   private themeKey = '';
   private geometryKey = '';
@@ -131,6 +134,14 @@ export class OfficeScene {
   ) {
     this.palette = officePalette(host);
     this.renderer = new WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' });
+    this.oak = new TextureLoader().load(oakUrl, () => {
+      if (this.renderer.domElement.isConnected) this.invalidate();
+    });
+    this.oak.colorSpace = SRGBColorSpace;
+    this.oak.wrapS = this.oak.wrapT = RepeatWrapping;
+    this.oak.repeat.set(2, 2);
+    this.oak.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+    this.blocks = new Blocks(this.oak);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     const canvas = this.renderer.domElement;
     canvas.className = 'office-canvas';
@@ -190,7 +201,7 @@ export class OfficeScene {
     const geometryKey = JSON.stringify([selection?.machine, selection?.floor, visible.map((building) => [
       building.id, building.online, floorsOf(building).map((floor) => [floor.id, floor.hasBoard,
         // Not the state: a change of state repaints the desk and the mark in place (below), it does not rebuild the campus.
-        desksOf(floor).map((a) => [a.id, a.assigned, a.parentId]),
+        desksOf(floor).map((a) => [a.id, a.kind, a.assigned, a.parentId]),
         taskColumns.map((status) => Math.min(4, floor.tasks.filter((task) => task.status === status).length)),
       ]),
     ])]);
@@ -243,12 +254,16 @@ export class OfficeScene {
     const priorFigures = new Map(this.figures);
     // Flight models own resources from the previous geometry. Preserve routes across live state changes.
     const activeFlights = this.flights;
-    this.ambient.intensity = p.daylight ? 1.16 : 1.52;
-    this.sun.intensity = p.daylight ? 1.45 : 2.65;
-    this.fill.color.copy(p.accent);
-    this.fill.intensity = p.daylight ? 0.20 : 0.89;
+    const light = p.daylight ? p.porcelain : p.ink;
+    this.ambient.color.copy(light).lerp(p.litGlass, 0.29);
+    this.ambient.groundColor.copy(light).lerp(p.stone, 0.37);
+    this.ambient.intensity = p.daylight ? 1.13 : 1.29;
+    this.sun.color.copy(light).lerp(p.wood, 0.10);
+    this.sun.intensity = p.daylight ? 1.42 : 1.91;
+    this.fill.color.copy(p.litGlass);
+    this.fill.intensity = p.daylight ? 0.40 : 0.96;
     this.blocks.dispose();
-    this.blocks = new Blocks();
+    this.blocks = new Blocks(this.oak);
     this.model.clear();
     this.walkRoom.clear();
     this.targets.length = 0;
@@ -344,7 +359,7 @@ export class OfficeScene {
           const paintDesk = desk(b, p, at, agent, building.online, showFloor);
           if (showFloor) this.addTarget({ machine: building.id, floor: floor.id, agent: agent.id },
             at, new Vector3(1.76, 1.57, 1.67), 0.79, -0.37);
-          const figure = avatar(b, p, agent, deskIndex, building.online);
+          const figure = avatar(b, p, agent, deskIndex, building.online, showFloor);
           figure.human.position.copy(at);
           this.model.add(figure.human);
           const labelHeight = 2.75 - (deskIndex % 3) * 0.26;
@@ -527,8 +542,8 @@ export class OfficeScene {
       if (target.walker) {
         if (target.walker.trip.commute <= 0) continue;
         const { x, y, z } = target.walker.human.position;
-        target.bounds.min.set(x - 0.38, y, z - 0.35);
-        target.bounds.max.set(x + 0.38, y + 1.48, z + 0.35);
+        target.bounds.min.set(x - 0.45, y, z - 0.35);
+        target.bounds.max.set(x + 0.45, y + 1.48, z + 0.35);
       }
       if (!this.ray.ray.intersectBox(target.bounds, this.point)) continue;
       const distance = this.ray.ray.origin.distanceToSquared(this.point);
@@ -821,7 +836,11 @@ export class OfficeScene {
       }
     }
     marker.position.y = live && agent.state === 'needs-you' ? Math.sin(time * 3) * 0.13 : 0;
-    this.agentLabels.get(id)?.set(human.position.x, human.position.y + figure.labelHeight, human.position.z + 0.2);
+    // Keep an idle agent's desk identifiable at floor scale. A visit to that agent or a traced
+    // delivery follows the figure, as do the labels of agents returning to work.
+    const deskLabel = resting && this.selection?.floor && !this.selection.agent && !this.route;
+    const labelAt = deskLabel ? home : human.position;
+    this.agentLabels.get(id)?.set(labelAt.x, labelAt.y + figure.labelHeight, labelAt.z + 0.2);
     if (follow) {
       this.before.subVectors(human.position, this.previousActorPosition);
       this.camera.position.add(this.before);
@@ -890,6 +909,7 @@ export class OfficeScene {
     this.clearRoute();
     this.blocks.dispose();
     this.recallTrail.dispose();
+    this.oak.dispose();
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onUnavailable);
     this.renderer.domElement.removeEventListener('pointerdown', this.beginPick);
     this.renderer.domElement.removeEventListener('pointermove', this.movePick);

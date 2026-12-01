@@ -1,7 +1,8 @@
 import {
   BoxGeometry, BufferGeometry, Color, CylinderGeometry, DataTexture, DoubleSide, Float32BufferAttribute,
-  Group, InstancedMesh, LinearFilter, Matrix4, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, Quaternion, Vector3,
+  Group, InstancedMesh, LinearFilter, Matrix4, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, Quaternion, SphereGeometry, Vector3, type Texture,
 } from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { UiState } from '../model';
 import { taskColumns, type OfficeAgent, type OfficeFloor } from './model';
 import { BASE_FLOOR_Y, FLOOR_D, FLOOR_W } from './floorPlan';
@@ -31,6 +32,7 @@ export function officePalette(element: HTMLElement) {
     foliage: mint.clone().lerp(daylight ? teal : panel, daylight ? 0.34 : 0.15),
     wood: muted.clone().lerp(color('agent-rose'), 0.22).lerp(slab, 0.45),
     water: slab.clone().lerp(teal, daylight ? 0.55 : 0.42),
+    litGlass: sky.clone().lerp(daylight ? panel : accent, daylight ? 0.62 : 0.46),
     porcelain: panel.clone().lerp(ink, daylight ? 0 : 0.52),
     houses: [teal, violet, sky].map((hue) => slab.clone().lerp(hue, daylight ? 0.55 : 0.23)),
     lane: slab.clone().lerp(accent, 0.15),
@@ -70,6 +72,8 @@ export interface Slot { batch?: InstancedMesh; index?: number }
 export class Blocks {
   private geometry = new BoxGeometry();
   private cylinder = new CylinderGeometry(0.5, 0.5, 1, 8).rotateX(Math.PI / 2);
+  private bevel = new RoundedBoxGeometry(1, 1, 1, 1, 0.16);
+  private sphere = new SphereGeometry(0.5, 10, 7);
   private wing = paperWing();
   private paper = new MeshBasicMaterial({ side: DoubleSide });
   private round = new CylinderGeometry(0.5, 0.5, 1, 10);
@@ -80,15 +84,30 @@ export class Blocks {
   private glass = new MeshBasicMaterial({ transparent: true, opacity: 0.17, depthWrite: false });
   private solid = new MeshStandardMaterial({ roughness: 0.85 });
   private light = new MeshBasicMaterial();
+  private timber: MeshStandardMaterial;
   private matrix = new Matrix4();
   private opaque: { transform: Matrix4; color: Color }[] = [];
   private glow: typeof this.opaque = [];
   private pipes: typeof this.opaque = [];
   private rounds: typeof this.opaque = [];
   private shadows: typeof this.opaque = [];
+  private foliage: typeof this.opaque = [];
+  private decks: typeof this.opaque = [];
   private batches: InstancedMesh[] = [];
   // Parts whose colour follows an agent's state: where each landed once flushed, so it is painted again in place (no rebuild).
   private slots: { list: { transform: Matrix4; color: Color }[]; index: number; slot: Slot }[] = [];
+
+  constructor(oak?: Texture) {
+    this.timber = new MeshStandardMaterial({ map: oak ?? null, roughness: 0.76 });
+  }
+
+  deck(x: number, y: number, z: number, w: number, d: number, color: Color) {
+    this.decks.push({ transform: new Matrix4().makeScale(w, 1, d).setPosition(x, y, z), color });
+  }
+
+  crown(x: number, y: number, z: number, w: number, h: number, d: number, color: Color) {
+    this.foliage.push({ transform: new Matrix4().makeScale(w, h, d).setPosition(x, y, z), color });
+  }
 
   add(x: number, y: number, z: number, w: number, h: number, d: number, color: Color, glow = false) {
     const transform = new Matrix4().makeScale(w, h, d).setPosition(x, y, z);
@@ -124,6 +143,7 @@ export class Blocks {
     for (const [parts, material, geometry] of [
       [this.opaque, this.solid, this.geometry], [this.glow, this.light, this.geometry], [this.rounds, this.solid, this.round],
       [this.shadows, this.shadowMaterial, this.shadowGeometry], [this.pipes, this.glass, this.conduit],
+      [this.foliage, this.solid, this.sphere], [this.decks, this.timber, this.shadowGeometry],
     ] as const) {
       if (!parts.length) continue;
       const batch = new InstancedMesh(geometry, material, parts.length);
@@ -144,8 +164,9 @@ export class Blocks {
   }
 
   // Moving models get their own small instance batch and share the scene's geometry and materials.
-  figure(parts: readonly (readonly [number, number, number, number, number, number, Color])[], glow = false, rounded = false) {
-    const instance = new InstancedMesh(rounded ? this.cylinder : this.geometry, glow ? this.light : this.solid, parts.length);
+  figure(parts: readonly (readonly [number, number, number, number, number, number, Color])[], glow = false, shape: 'box' | 'cylinder' | 'bevel' | 'sphere' = 'box') {
+    const geometry = { box: this.geometry, cylinder: this.cylinder, bevel: this.bevel, sphere: this.sphere }[shape];
+    const instance = new InstancedMesh(geometry, glow ? this.light : this.solid, parts.length);
     parts.forEach(([x, y, z, w, h, d, color], i) => {
       instance.setMatrixAt(i, this.matrix.makeScale(w, h, d).setPosition(x, y, z));
       instance.setColorAt(i, color);
@@ -168,6 +189,9 @@ export class Blocks {
     this.batches.length = 0;
     this.geometry.dispose();
     this.cylinder.dispose();
+    this.bevel.dispose();
+    this.sphere.dispose();
+    this.timber.dispose();
     this.wing.dispose();
     this.paper.dispose();
     this.round.dispose();
@@ -190,11 +214,13 @@ export function plants(b: Blocks, p: Palette, x: number, y: number, z: number, s
   b.roundProp(x, y + 0.28 * scale, z, 0.7 * scale, 0.09 * scale, 0.7 * scale, p.muted);
   b.roundProp(x, y + 0.325 * scale, z, 0.59 * scale, 0.03 * scale, 0.59 * scale, p.line);
   b.add(x, y + 0.58 * scale, z, 0.115 * scale, 0.65 * scale, 0.12 * scale, p.wood);
-  const crowns = [[0, 1.27, 0, 0.54], [-0.22, 1.03, 0.03, 0.53], [0.19, 1.15, 0.16, 0.51], [0.24, 0.94, -0.12, 0.43]] as const;
+  const crowns = [[0, 1.33, 0, 0.64], [-0.24, 1.10, 0.03, 0.58], [0.19, 1.19, 0.17, 0.63],
+    [0.24, 1.07, -0.19, 0.54], [-0.04, 1.13, -0.22, 0.57], [-0.06, 1.53, -0.07, 0.43]] as const;
+  const shaded = leaf.clone().lerp(p.panel, 0.26);
+  const tipped = leaf.clone().lerp(p.porcelain, 0.20);
   crowns.forEach(([dx, dy, dz, w], i) => {
-    b.roundProp(x + dx * scale, y + dy * scale, z + dz * scale,
-      w * scale, (0.32 + (i % 2) * 0.13) * scale, w * scale,
-      leaf.clone().lerp(i % 2 ? p.panel : p.porcelain, i % 2 ? 0.30 : 0.14));
+    b.crown(x + dx * scale, y + dy * scale, z + dz * scale, w * scale, w * scale * 0.84, w * scale,
+      i > 2 ? tipped : shaded);
   });
 }
 
@@ -222,21 +248,17 @@ export function officeFloor(b: Blocks, p: Palette, origin: Vector3, floor: Offic
   block(0, 2.113, -4.734, 11.78, 0.042, 0.028, p.porcelain, online);
   for (let bay = -5; bay <= 5; bay++) {
     const bx = bay * 1.07;
-    block(bx, 1.43, -4.852, 0.91, 1.19, 0.052, facade.clone().lerp(p.lane, 0.54));
+    block(bx, 1.43, -4.852, 0.91, 1.19, 0.052, facade.clone().lerp(online ? p.litGlass : p.lane, 0.56));
     block(bx, 1.05, -4.814, 0.86, 0.075, 0.042, strip, online);
     block(bx + 0.477, 1.42, -4.786, 0.073, 1.47, 0.112, facade);
-    if (selected) block(bx, 1.65, -4.817, 0.84, 0.026, 0.028, p.stone);
-  }
-
-  const timber = p.wood.clone().lerp(p.stone, 0.59);
-  const boards = [timber, timber.clone().lerp(p.slab, 0.22), timber.clone().lerp(p.wood, 0.16)];
-  for (let plank = 0; plank < 17; plank++) {
-    block(0, 0.052, (plank - 8) * 0.567, 12.02, 0.035, 0.543, boards[plank % boards.length]!);
-    if (!selected) continue;
-    for (const joint of [-3.24, 0.03, 3.27]) {
-      block(joint + (plank % 3 - 1) * 0.51, 0.070, (plank - 8) * 0.567, 0.027, 0.008, 0.54, timber.clone().lerp(p.line, 0.64));
+    if (selected) {
+      block(bx, 1.69, -4.817, 0.84, 0.021, 0.028, p.stone);
+      block(bx - 0.28, 1.46, -4.817, 0.07, 0.83, 0.018, p.litGlass);
     }
   }
+
+  const timber = p.wood.clone().lerp(p.porcelain, p.daylight ? 0.12 : 0.24);
+  b.deck(x, y + 0.069, z, 12.02, 9.68, timber);
   block(1.0, 0.075, 0.07, 0.90, 0.021, 8.29, facade.clone().lerp(p.slab, 0.72));
   for (const edge of [0.58, 1.43]) block(edge, 0.091, 0.07, 0.026, 0.011, 8.18, p.porcelain.clone().lerp(p.stone, 0.66));
   block(3.96, 0.085, 0.46, 3.75, 0.038, 3.53, facade);
@@ -323,6 +345,14 @@ export function officeFloor(b: Blocks, p: Palette, origin: Vector3, floor: Offic
     for (const dx of [-5.37, -4.31, -3.94]) b.roundProp(x + dx, y + 1.10, z - 4.1, 0.17, 0.19, 0.17, p.porcelain);
     block(-3.67, 1.577, -4.647, 2.31, 0.115, 0.47, p.wood);
     for (let i = 0; i < 6; i++) block(-4.51 + i * 0.27, 1.78, -4.62, 0.16, 0.29, 0.19, p.houses[i % p.houses.length]!);
+    // Keep accessories on their furniture so they stay clear of walk paths.
+    for (const dx of [3.15, 3.80, 4.93, 5.57]) {
+      block(dx, 0.852, 3.544, 0.19, 0.29, 0.11, p.wood);
+      block(dx, 0.78, 3.544, 0.16, 0.022, 0.114, p.porcelain);
+    }
+    block(3.43, 0.819, 0.79, 0.53, 0.026, 0.33, p.porcelain);
+    block(3.35, 0.84, 0.81, 0.21, 0.017, 0.027, p.lane);
+    b.roundProp(x + 4.77, y + 0.865, z + 0.85, 0.13, 0.122, 0.13, p.porcelain);
     // A small habitat on the table gives the iguana a place to perch.
     block(4.44, 0.826, 0.15, 1.04, 0.05, 0.76, p.foliage.clone().lerp(p.stone, 0.47));
     block(4.65, 0.887, 0.27, 0.30, 0.09, 0.29, p.stone);
@@ -333,11 +363,14 @@ export function officeFloor(b: Blocks, p: Palette, origin: Vector3, floor: Offic
 
 /** The cutaway closes overhead only when the visitor is inside it. */
 export function roomInterior(b: Blocks, p: Palette) {
-  const ceiling = p.stone.clone().lerp(p.panel, 0.21);
+  const ceiling = p.stone.clone().lerp(p.porcelain, p.daylight ? 0.54 : 0.30);
   const frame = p.stone.clone().lerp(p.lane, 0.31);
   const y = BASE_FLOOR_Y;
   b.add(0, y + 2.92, 0, FLOOR_W, 0.25, FLOOR_D, ceiling);
   b.add(0, y + 2.54, -4.92, FLOOR_W - 0.08, 0.70, 0.16, frame);
+  for (const z of [-3.88, -2.02, -0.16, 1.70, 3.56]) {
+    b.add(0, y + 2.787, z, FLOOR_W - 0.21, 0.022, 0.035, frame);
+  }
   for (const x of [-4.56, 0.90, 4.12]) {
     b.add(x, y + 2.77, -0.02, 0.33, 0.14, 8.92, frame);
     for (const z of [-3.23, -0.99, 1.24, 3.47]) {
@@ -392,6 +425,10 @@ export function desk(b: Blocks, p: Palette, at: Vector3, agent: OfficeAgent, onl
     }
     b.add(x - 0.67, y + 0.842, z - 0.91, 0.19, 0.08, 0.26, p.houses[1]!);
     b.add(x - 0.68, y + 0.897, z - 0.90, 0.17, 0.037, 0.23, p.porcelain);
+    b.add(x + 0.52, y + 0.79, z - 0.96, 0.27, 0.04, 0.23, p.back);
+    b.add(x + 0.52, y + 0.965, z - 0.96, 0.045, 0.32, 0.045, p.muted);
+    b.add(x + 0.52, y + 1.14, z - 0.85, 0.25, 0.065, 0.26, p.stone);
+    b.add(x + 0.52, y + 1.101, z - 0.84, 0.20, 0.018, 0.18, p.porcelain, online);
   }
   return (state) => {
     if (!online) return;
@@ -399,47 +436,6 @@ export function desk(b: Blocks, p: Palette, at: Vector3, agent: OfficeAgent, onl
     b.paint(tint, now.clone().lerp(p.slab, 0.88));
     for (const line of lines) b.paint(line, now);
   };
-}
-
-export function avatar(b: Blocks, p: Palette, agent: OfficeAgent, index: number, online: boolean) {
-  const human = new Group();
-  const status = online ? p.states[agent.state] : p.states.idle;
-  const suit = online ? p.suit[index % p.suit.length]! : p.muted;
-  human.add(b.figure([
-    [0, 0.67, 0, 0.5, 0.47, 0.31, suit],
-    [0, 1.02, -0.035, 0.41, 0.39, 0.37, p.ink.clone().lerp(p.muted, 0.45)],
-    [0, 1.24, -0.015, 0.46, 0.15, 0.42, suit],
-    [-0.31, 0.63, -0.06, 0.14, 0.36, 0.14, suit],
-    [0.31, 0.63, -0.06, 0.14, 0.36, 0.14, suit],
-    [-0.13, 0.3, 0.03, 0.18, 0.36, 0.19, p.line],
-    [0.13, 0.3, 0.03, 0.18, 0.36, 0.19, p.line],
-    [-0.13, 0.14, -0.047, 0.21, 0.11, 0.26, p.muted],
-    [0.13, 0.14, -0.047, 0.21, 0.11, 0.26, p.muted],
-    [0, 1.02, -0.226, 0.32, 0.12, 0.027, p.back],
-    [-0.078, 1.038, -0.246, 0.059, 0.043, 0.028, p.porcelain],
-    [0.078, 1.038, -0.246, 0.059, 0.043, 0.028, p.porcelain],
-    [0, 0.665, 0.166, 0.22, 0.23, 0.046, suit.clone().lerp(p.ink, 0.22)],
-  ]));
-  // Both marks are made, one shown: "needs you" (an exclamation) or the plain state block. A change of state shows the other and
-  // paints it, with no rebuild.
-  const marker = new Group();
-  const alert = b.figure([[0, 1.76, 0, 0.085, 0.23, 0.085, status], [0, 1.56, 0, 0.084, 0.075, 0.084, status]], online);
-  const plain = b.figure([[0, 1.53, 0, 0.21, 0.11, 0.21, status]], online);
-  marker.add(alert, plain);
-  const paint = (state: OfficeAgent['state']) => {
-    const needs = state === 'needs-you' && online;
-    alert.visible = needs;
-    plain.visible = !needs;
-    if (!online) return;
-    const now = p.states[state];
-    for (const [mesh, count] of [[alert, 2], [plain, 1]] as const) {
-      for (let i = 0; i < count; i++) mesh.setColorAt(i, now);
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    }
-  };
-  paint(agent.state);
-  human.add(marker);
-  return { human, marker, paint };
 }
 
 export function pet(b: Blocks, p: Palette, type: 'cat' | 'iguana') {
@@ -509,7 +505,7 @@ export function capsule(b: Blocks, p: Palette) {
     [0, 0, 0, 0.47, 0.47, 0.67, p.lane],
     [0, 0, -0.36, 0.54, 0.54, 0.19, edge],
     [0, 0, 0.36, 0.54, 0.54, 0.19, edge],
-  ], true, true));
+  ], true, 'cylinder'));
   shell.add(b.figure([
     [0, 0.218, 0, 0.33, 0.044, 0.41, p.ink],
     [0, 0.247, 0.045, 0.23, 0.021, 0.035, p.accent],
