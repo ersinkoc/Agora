@@ -702,7 +702,10 @@ pub(super) async fn send_shown<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    if matches!(d.event.body, Some(v1::event::Body::GithubStateReported(_))) {
+    if matches!(
+        d.event.body,
+        Some(v1::event::Body::GithubStateReported(_) | v1::event::Body::GithubDeliveryObserved(_))
+    ) {
         return Ok(());
     }
     if !preview_visible(hub, &d.event, owner, user) {

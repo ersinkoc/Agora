@@ -424,6 +424,7 @@ impl Scope {
             // ADR-0130: the owner's notices for now (a member's read with its access checked per page is a later step).
             | Body::ProjectNoticesChanged(_)
             | Body::GithubStateReported(_)
+            | Body::GithubDeliveryObserved(_)
             // ADR-0131: the board's pickup facts name a node, an agent and a run; the owner's, as the rest of the board.
             | Body::TaskPickupEligible(_)
             | Body::TaskPickedUp(_) => false,

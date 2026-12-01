@@ -2095,3 +2095,19 @@ The node checks the exact stored item using its read token. It records `Observed
 block if it finds the requested state. The evidence records the state rather than attribution.
 A reopen draft may name a closed issue that is outside the open-item feed. Preparation checks
 the bound repository, exact issue number and current closed state before offering approval.
+
+
+### GitHub delivery facts (ADR-0144)
+
+`Event.github_delivery_observed` (115) carries a node's receipt for a verified delivery. It names
+the project, numeric repository and installation, provider delivery ID, and 32-byte SHA-256 digest
+of the verified body. The producer identifies the node. The receipt stays in the hub's internal log.
+The bound project's authorized read returns bounded `recent_deliveries` (10) in `ProjectGitHubResult`.
+This field contains typed facts with receipt time and sender login. The provider delivery ID and
+body digest stay in the internal receipt. The raw body and webhook secret stay on the node.
+
+Item observations cover opened, edited, reopened and closed issues and PRs. PR facts also cover
+merges, synchronization, ready-for-review and conversion to draft. A push fact records the exact
+full ref and nonzero object ID after a provider-confirmed push. Local Git observations and ref
+deletions supply no published object. A fact is historical evidence for that repository and ref.
+The tracking poll continues to own the current PR and issue lists.

@@ -97,6 +97,7 @@ message Event {
     AgentSignInEnded agent_sign_in_ended = 113;
     // ADR-0019 Amendment A (t-601): how a node's update goes, recorded by the node.
     NodeUpdateProgress node_update_progress = 114;
+    GitHubDeliveryObserved github_delivery_observed = 115; // ADR-0144, hub projection only.
     // ADR-0095, capability `task.dispatch`: a person gave a task to an agent (the audit record of `TaskDispatch`).
     TaskDispatched task_dispatched = 68;
     // ADR-0057: the node refused an agent's `agent_start` before any approval was asked (limits, folder, kind).

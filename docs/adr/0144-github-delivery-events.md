@@ -36,7 +36,9 @@ not prove that GitHub received it.
    rules for branch publication. GitHub deliveries and local hooks carry no authority
    to publish, start an agent, or send an approval.
 
-This would require an explicit schema decision. Test invalid signatures, wrong
+The appended observation event and project result field are defined in the
+[protocol specification](../specs/protocol.md#github-delivery-facts-adr-0144).
+Test invalid signatures, wrong
 bindings, duplicate and reordered deliveries, aborted pushes, and reconnect and
 reconciliation after a missed delivery.
 

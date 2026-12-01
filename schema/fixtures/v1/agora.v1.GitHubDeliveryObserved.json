@@ -1,0 +1,16 @@
+{
+  "projectId": "x",
+  "repositoryId": "1",
+  "installationId": "1",
+  "deliveryId": "x",
+  "bodySha256": "AQID",
+  "fact": {
+    "receivedAtMs": "1",
+    "actorLogin": "x",
+    "item": {
+      "kind": "GIT_HUB_ITEM_KIND_PULL_REQUEST",
+      "number": 1,
+      "action": "GIT_HUB_ITEM_DELIVERY_ACTION_OPENED"
+    }
+  }
+}

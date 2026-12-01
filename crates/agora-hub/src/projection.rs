@@ -632,6 +632,7 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         | Body::PreviewSuggested(_)
         | Body::PreviewChanged(_)
         | Body::GithubStateReported(_)
+        | Body::GithubDeliveryObserved(_)
         // ADR-0142: an install on the producer's own machine; it names no other node.
         | Body::AgentInstallFinished(_)
         // t-606: a pending sign-in of the producer's own machine; it names no other node.
@@ -1505,6 +1506,7 @@ impl View {
                 self.remember_github(producer, report);
             }
             Body::GithubStateReported(_) => {}
+            Body::GithubDeliveryObserved(_) => {} // ADR-0144 schema step. No receiver yet.
             Body::TaskParentLinked(e) if producer == RESERVED_HUB_ID => {
                 if let Some(child) = self.tasks.get_mut(&format!("{}/{}", e.project_id, e.task_id)) {
                     child.parent_task_id = Some(e.parent_task_id.clone());
