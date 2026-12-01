@@ -3,7 +3,7 @@
 //!
 //! - **Short.** A unix socket path must be shorter than SUN_LEN (108 bytes on Linux, 104 on macOS), and the node puts its agents'
 //!   mesh sockets beside the control socket (`<folder>/m/agent-N.sock`). Under a deep checkout a folder below the target folder
-//!   does not fit.
+//!   does not fit. On Windows the path is hashed into a named pipe, so this length check does not apply.
 //! - **Out of a confined agent's reach.** The control token sits beside the socket (`<socket>.token`, ADR-0082), and a node refuses
 //!   to start a confined agent whose profile reaches it (`control_token_reachable`). On Linux an agent may write all of `/tmp`, so
 //!   the system temp folder is no place for it when `TMPDIR` is unset or below `/tmp`.
@@ -15,7 +15,7 @@ use agora_node::sandbox::{Level, SandboxPolicy};
 use std::path::{Path, PathBuf};
 
 /// The longest folder used: `<folder>/m/agent-NNNN.sock` adds 20 bytes and stays below macOS's 104.
-const MAX: usize = 80;
+const MAX_UNIX: usize = 80;
 
 /// A folder for sockets; one made here is removed on drop.
 pub struct SocketDir {
@@ -38,7 +38,7 @@ impl SocketDir {
                     .map(|h| (h.join(format!(".tmp-test-{name}")), true)),
             );
         for (path, own) in candidates {
-            if path.as_os_str().len() > MAX {
+            if !cfg!(windows) && path.as_os_str().len() > MAX_UNIX {
                 tried.push(path);
                 continue;
             }

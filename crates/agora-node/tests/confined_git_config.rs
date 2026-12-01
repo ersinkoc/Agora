@@ -288,6 +288,22 @@ fn git(dir: &Path, args: &[&str]) {
         .success());
 }
 
+/// Read what Git sees in the generated file, including the decoded paths of the companion files.
+fn git_config_entries(file: &Path) -> Vec<String> {
+    let out = Command::new("git")
+        .args(["config", "--file"])
+        .arg(file)
+        .args(["--no-includes", "--list"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
 fn repo(name: &str) -> (PathBuf, PathBuf) {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("gitcfg-{}-{name}", std::process::id()));
@@ -395,17 +411,16 @@ fn a_value_with_a_newline_in_the_real_configuration_adds_nothing_to_the_file() {
     .unwrap();
     let (dir, _) = repo("inject");
     let file = gitconfig::write_for(&dir).unwrap();
-    let text = std::fs::read_to_string(&file).unwrap();
     std::fs::write(&evil, original).unwrap();
     // G015: the node's own [core] lines (its copies of the person's excludes and attributes files) follow what was copied.
     let [ignore, attributes] = gitconfig::companions(&file);
     assert_eq!(
-        text,
-        format!(
-            "[user]\n\temail = \"e@example.com\"\n[core]\n\texcludesFile = \"{}\"\n\tattributesFile = \"{}\"\n",
-            ignore.display(),
-            attributes.display()
-        )
+        git_config_entries(&file),
+        [
+            "user.email=e@example.com".to_owned(),
+            format!("core.excludesfile={}", ignore.display()),
+            format!("core.attributesfile={}", attributes.display()),
+        ]
     );
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -541,14 +556,14 @@ fn the_copies_of_the_persons_git_files_live_and_go_with_the_launch_file() {
     let [ignore, attributes] = gitconfig::companions(&file);
     assert_eq!(std::fs::read_to_string(&ignore).unwrap(), "*.a\n");
     assert_eq!(std::fs::read_to_string(&attributes).unwrap(), "");
-    let text = std::fs::read_to_string(&file).unwrap();
+    let entries = git_config_entries(&file);
     assert!(
-        text.contains(&format!("excludesFile = \"{}\"", ignore.display())),
-        "{text}"
+        entries.contains(&format!("core.excludesfile={}", ignore.display())),
+        "{entries:?}"
     );
     assert!(
-        text.contains(&format!("attributesFile = \"{}\"", attributes.display())),
-        "{text}"
+        entries.contains(&format!("core.attributesfile={}", attributes.display())),
+        "{entries:?}"
     );
     drop(gitconfig::LaunchFile::new(file.clone()));
     assert!(!file.exists() && !ignore.exists() && !attributes.exists());
