@@ -28,6 +28,7 @@ the board, and **Workspaces** shows the project folders and locked files across 
 | `task_create` | `title`, `detail`, `depends_on` | `task_id` |
 | `task_claim` | `task_id` | `ok`; a task must be open and its dependencies done |
 | `task_complete` | `task_id`, `summary`, `refs` | `ok` |
+| `task_report_github` | `task_id`, `summary`, `refs` (optional), `operation` (`pull_approve`, `pull_request_changes`, `pull_comment`, `issue_comment`, `issue_close`, `issue_reopen`), `text` (optional: the exact proposed review or comment) | `ok` once the report and its action draft are on the shared board; it completes a claimed GitHub investigation |
 | `task_take_next` | none | `outcome` (`claimed`, `existing`, `empty`), `request_seq`, and the `task` claimed for you or already yours |
 | `lease_acquire` | `paths` (relative to the project root; a folder covers what is below it; a glob, `*` or `?`, is refused), `ttl_s`, `reason` | `lease_id`, `expires_at`, or `lease.held` |
 | `lease_release` | `lease_id` | `ok` |
