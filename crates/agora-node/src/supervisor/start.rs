@@ -382,8 +382,15 @@ impl Supervisor {
                 .enforceable();
             // F1012: an adapter is started, and given its folder, by path; the folder must be where it was held before and after.
             let launched = self
-                .adapter_sandbox(&project.to_string(), &req.kind, &worktree, &spec.command[0])
-                .and_then(|(profile, file)| {
+                .launch_account(&id, &project.to_string(), &req.kind)
+                .and_then(|account| {
+                    let (profile, file) = self.adapter_sandbox(
+                        &project.to_string(),
+                        &req.kind,
+                        &worktree,
+                        &spec.command[0],
+                        account.as_ref(),
+                    )?;
                     let runner = self.runner_folder(&req.kind, &id)?;
                     launch_adapter(
                         &id,
@@ -394,7 +401,7 @@ impl Supervisor {
                         None,
                         profile,
                         mesh.as_ref(),
-                        self.credential_vars(&id, &req.kind, &project.to_string())?,
+                        self.credential_vars(&req.kind, account.as_ref()),
                         folder,
                         file,
                         runner.as_deref(),
@@ -788,8 +795,15 @@ impl Supervisor {
         let mesh = self.adapter_mesh(&id, &req.kind, &project, &worktree);
         let enforceable = self.sandbox.for_agent(&project, &req.kind).enforceable();
         let result = self
-            .adapter_sandbox(&project, &req.kind, &worktree, &spec.command[0])
-            .and_then(|(profile, file)| {
+            .launch_account(&id, &project, &req.kind)
+            .and_then(|account| {
+                let (profile, file) = self.adapter_sandbox(
+                    &project,
+                    &req.kind,
+                    &worktree,
+                    &spec.command[0],
+                    account.as_ref(),
+                )?;
                 let runner = self.runner_folder(&req.kind, &id)?;
                 launch_adapter(
                     &id,
@@ -800,7 +814,7 @@ impl Supervisor {
                     None,
                     profile,
                     mesh.as_ref(),
-                    self.credential_vars(&id, &req.kind, &project)?,
+                    self.credential_vars(&req.kind, account.as_ref()),
                     None,
                     file,
                     runner.as_deref(),

@@ -469,6 +469,28 @@ pub struct NodeConfig {
     pub resume_all: bool,
 }
 
+/// The node's home, when it has one of its own: the folder holding its data beside its worktrees or its control socket, as `agora node`
+/// lays it out (also with `--worktrees` elsewhere). Only a folder that is the node's own: never the user's home or a folder above it
+/// (`--data ~/x --socket ~/y` would close all of `~` and drop every owner write entry), never a root, never one holding a project the
+/// node serves. ADR-0134 Amendment A keeps agent accounts' folders there (`<home>/accounts`).
+pub fn node_home(cfg: &NodeConfig) -> Option<PathBuf> {
+    let abs = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    let (data, worktrees, socket) = (
+        abs(&cfg.data_dir),
+        abs(&cfg.worktree_root),
+        abs(&cfg.socket),
+    );
+    let user_home = crate::usage_files::home_dir().map(|h| abs(&h));
+    data.parent()
+        .filter(|h| {
+            (Some(*h) == worktrees.parent() || Some(*h) == socket.parent())
+                && h.parent().is_some()
+                && !user_home.as_ref().is_some_and(|u| u.starts_with(h))
+                && !cfg.projects.iter().any(|p| abs(p).starts_with(h))
+        })
+        .map(Path::to_path_buf)
+}
+
 /// What no confined agent may read, write or connect to, whatever its profile opens (#475, and the security reviews of #477).
 /// When the node has a home of its own (data beside its worktrees or beside its control socket, as `agora node` lays it out, also
 /// with `--worktrees` elsewhere) that is the **whole home**: data (trusted devices, policy, ledger), identity, hub, logs, locks,
@@ -478,22 +500,12 @@ pub struct NodeConfig {
 /// Relative paths are made absolute first (a relative home would otherwise resolve to nothing and close nothing).
 pub fn node_private_paths(cfg: &NodeConfig) -> Vec<PathBuf> {
     let abs = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
-    let (data, worktrees, socket, manifests) = (
+    let (data, socket, manifests) = (
         abs(&cfg.data_dir),
-        abs(&cfg.worktree_root),
         abs(&cfg.socket),
         abs(&cfg.manifests_dir),
     );
-    // Only a folder that is the node's own: never the user's home or a folder above it (`--data ~/x --socket ~/y` would close all
-    // of `~` and drop every owner write entry), never a root, never one holding a project the node serves.
-    let user_home = crate::usage_files::home_dir().map(|h| abs(&h));
-    let home = data.parent().filter(|h| {
-        (Some(*h) == worktrees.parent() || Some(*h) == socket.parent())
-            && h.parent().is_some()
-            && !user_home.as_ref().is_some_and(|u| u.starts_with(h))
-            && !cfg.projects.iter().any(|p| abs(p).starts_with(h))
-    });
-    if let Some(h) = home {
+    if let Some(h) = node_home(cfg).as_deref() {
         let mut out = vec![h.to_path_buf()];
         for p in [
             Some(socket.clone()),

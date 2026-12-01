@@ -1,4 +1,4 @@
-//! `agora node account add|list|remove|use|status|login` (ADR-0134, the node-local step): agent accounts the owner makes on this
+//! `agora node account add|list|remove|use|status|login|trust` (ADR-0134, the node-local step): agent accounts the owner makes on this
 //! machine, each with a configuration folder of its own, and the one each agent kind launches with. The command talks to files in the
 //! node's private folder and runs the kind's own `status` and `login` programs here, on this machine; nothing goes to the hub. The
 //! output names accounts by id, kind and label only, never a folder path; the node's own record of each action is
@@ -286,6 +286,17 @@ pub fn account(say: &Say, o: &Opts) -> ExitCode {
                 }
             }
         }
+        // ADR-0134 Amendment A, point 3: the owner says the account's folder is theirs to trust again after a confined run wrote it.
+        ["trust", id] => match store.trust(id) {
+            Ok(a) => {
+                say.out(
+                    key!("cli-account-trusted"),
+                    &[("id", a.id.into()), ("kind", a.kind.into())],
+                );
+                ExitCode::SUCCESS
+            }
+            Err(e) => failed(say, &e),
+        },
         _ => {
             say.err(key!("cli-bad-arguments"), &[]);
             say.err(key!("cli-usage"), &[]);

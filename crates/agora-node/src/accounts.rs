@@ -1,13 +1,16 @@
 //! ADR-0134, the node-local step: agent accounts the owner makes on this machine, each with a configuration folder of its own.
 //!
-//! An account is an opaque id, the agent kind it is for and a label the owner chose. Its folder (`<data>/accounts/<id>/home`) is what
-//! the kind's `[accounts] config_dir_env` points the agent at, so its login and settings stay there and nowhere else. The owner picks
+//! An account is an opaque id, the agent kind it is for and a label the owner chose. Its folder is what the kind's `[accounts]
+//! config_dir_env` points the agent at, so its login and settings stay there and nowhere else. ADR-0134 Amendment A: the folder is
+//! `<agora home>/accounts/<id>/home`, beside the data folder, so a confined agent can be granted its own and nothing of the node's
+//! data; a node without a home of its own keeps `<data>/accounts/<id>/home`, which no confined agent is given. Folders made at the old
+//! place are moved at node start ([`AccountStore::migrate`]), never while a run uses them. The owner picks
 //! the account a kind launches with on the node itself (`agora node account use`); with none picked, a launch keeps the agent's
 //! ordinary configuration, as before. A picked account is used or the launch is refused, never replaced by another account or by the
 //! ordinary configuration ([`crate::supervisor::SupervisorError::AccountUnavailable`]).
 //!
-//! Everything lives in files only the owner can read: `<data>/accounts/index` (one line per account, `account <id> <kind> <label>`, and
-//! one per choice, `use <kind> <id>`) and the folders. Nothing here reaches the hub: no id, label, path, login or provider identifier.
+//! Everything lives in files only the owner can read: `<data>/accounts/index` (one line per account, `account <id> <kind> <label>`,
+//! one per choice, `use <kind> <id>`, and one per account held to a confinement, `strict <id> <level>`) and the folders. Nothing here reaches the hub: no id, label, path, login or provider identifier.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -40,6 +43,10 @@ pub enum AccountError {
     Io(io::ErrorKind),
 }
 
+/// The most a confined run of an account may have given it: a launch confined less strictly than this is refused (ADR-0134
+/// Amendment A, point 3), since that run would obey settings, hooks or plugins a stricter one wrote into the folder.
+pub type Strictest = crate::sandbox::Level;
+
 impl From<io::Error> for AccountError {
     fn from(e: io::Error) -> Self {
         Self::Io(e.kind())
@@ -49,7 +56,10 @@ impl From<io::Error> for AccountError {
 /// The accounts of one node's data folder.
 #[derive(Debug, Clone)]
 pub struct AccountStore {
+    /// `<data>/accounts`: the index, the record of actions, the move journal, and the folders made before Amendment A.
     dir: PathBuf,
+    /// `<agora home>/accounts`: where the folders live, when the node has a home of its own.
+    homes: Option<PathBuf>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -57,7 +67,19 @@ struct Index {
     accounts: Vec<Account>,
     /// (kind, id)
     chosen: Vec<(String, String)>,
+    /// (id, level name): the strictest confinement each account ran under.
+    strict: Vec<(String, String)>,
 }
+
+/// The confined levels a `strict` line may name.
+fn strict_ok(level: &str) -> bool {
+    matches!(level, "worktree" | "worktree-offline")
+}
+
+/// The name of the file that says a move is under way (`<data>/accounts/moving`, the account's id).
+const MOVING: &str = "moving";
+/// The name of the mark that says the folders live beside the data folder (`<data>/accounts/beside`, empty).
+const BESIDE: &str = "beside";
 
 fn kind_ok(kind: &str) -> bool {
     !kind.is_empty()
@@ -104,12 +126,17 @@ impl Index {
                 (Some("use"), Some(kind), Some(id), None) if kind_ok(kind) && id_ok(id) => {
                     ix.chosen.push((kind.into(), id.into()));
                 }
+                (Some("strict"), Some(id), Some(level), None) if id_ok(id) && strict_ok(level) => {
+                    ix.strict.retain(|(i, _)| i != id);
+                    ix.strict.push((id.into(), level.into()));
+                }
                 // A line not understood is dropped, never guessed at; a choice naming no account is no choice.
                 _ => {}
             }
         }
         let ids: Vec<String> = ix.accounts.iter().map(|a| a.id.clone()).collect();
         ix.chosen.retain(|(_, id)| ids.contains(id));
+        ix.strict.retain(|(id, _)| ids.contains(id));
         ix
     }
 
@@ -121,16 +148,51 @@ impl Index {
         for (kind, id) in &self.chosen {
             out.push_str(&format!("use {kind} {id}\n"));
         }
+        for (id, level) in &self.strict {
+            out.push_str(&format!("strict {id} {level}\n"));
+        }
         out
     }
 }
 
 impl AccountStore {
-    /// The accounts kept under `data` (the node's data folder).
+    /// The accounts kept under `data` (the node's data folder), as the node that owns it lays them out: their folders beside `data`
+    /// (`<data>/../accounts`) once that node has said it has a home of its own ([`Self::in_node`] leaves the mark `beside`), else in
+    /// `data` too. What `agora node account` uses, so it finds the folders where the node put them, never guessing at a parent.
     pub fn in_data(data: &Path) -> Self {
-        Self {
-            dir: data.join("accounts"),
+        let dir = data.join("accounts");
+        let beside = std::fs::symlink_metadata(dir.join(BESIDE)).is_ok_and(|m| m.is_file());
+        let homes = beside
+            .then(|| data.parent().map(|p| p.join("accounts")))
+            .flatten();
+        Self { dir, homes }
+    }
+
+    /// The accounts of a node whose data is `data` and whose home is `home` (`daemon::node_home`, `None`: none of its own). With a
+    /// home, the folders go to `<home>/accounts` and the mark `beside` says so for [`Self::in_data`]; the mark stays once written,
+    /// since folders already moved stay where they are.
+    pub fn in_node(data: &Path, home: Option<&Path>) -> Self {
+        let dir = data.join("accounts");
+        if let Some(h) = home.filter(|h| Some(*h) == data.parent()) {
+            if agora_platform::ensure_private_dir(&dir).is_ok() {
+                let _ = agora_platform::write_private(&dir.join(BESIDE), b"");
+            }
+            return Self {
+                dir,
+                homes: Some(h.join("accounts")),
+            };
         }
+        Self::in_data(data)
+    }
+
+    /// The account's own folder before Amendment A (`<data>/accounts/<id>`).
+    fn old_dir(&self, id: &str) -> PathBuf {
+        self.dir.join(id)
+    }
+
+    /// The account's own folder beside the data folder, when the node has a home.
+    fn new_dir(&self, id: &str) -> Option<PathBuf> {
+        self.homes.as_ref().map(|h| h.join(id))
     }
 
     fn index_path(&self) -> PathBuf {
@@ -173,9 +235,23 @@ impl AccountStore {
         }
     }
 
-    /// The configuration folder of account `id` (it may not exist: [`Self::ready_root`] checks).
+    /// The configuration folder of account `id` (it may not exist: [`Self::ready_root`] checks): beside the data folder, unless the
+    /// account still has its folder at the old place (not moved yet, because a run used it).
     pub fn root(&self, id: &str) -> PathBuf {
-        self.dir.join(id).join("home")
+        match self.new_dir(id) {
+            Some(new) if new.exists() || !self.old_dir(id).exists() => new.join("home"),
+            _ => self.old_dir(id).join("home"),
+        }
+    }
+
+    /// The folder a confined launch of `id` may be granted: only one beside the data folder (never one inside it, where a write grant
+    /// would reach what the node keeps for others), and only a real folder.
+    pub fn grantable_root(&self, id: &str) -> Option<PathBuf> {
+        self.new_dir(id)?;
+        if self.old_dir(id).exists() {
+            return None;
+        }
+        self.ready_root(id)
     }
 
     /// Every account, in the order they were made.
@@ -199,8 +275,15 @@ impl AccountStore {
             raw.iter().map(|b| format!("{b:02x}")).collect::<String>()
         );
         agora_platform::ensure_private_dir(&self.dir)?;
-        agora_platform::ensure_private_dir(&self.dir.join(&id))?;
-        agora_platform::ensure_private_dir(&self.root(&id))?;
+        let own = match &self.homes {
+            Some(h) => {
+                agora_platform::ensure_private_dir(h)?;
+                h.join(&id)
+            }
+            None => self.dir.join(&id),
+        };
+        agora_platform::ensure_private_dir(&own)?;
+        agora_platform::ensure_private_dir(&own.join("home"))?;
         let account = Account {
             id,
             kind: kind.into(),
@@ -260,16 +343,169 @@ impl AccountStore {
             return Err(AccountError::InUse);
         }
         let account = ix.accounts.remove(at);
+        ix.strict.retain(|(i, _)| i != id);
         self.write(&ix)?;
         self.audit("remove", &account.id, &account.kind, "done");
-        // The id is checked (`id_ok` on every listed one), so this is exactly the account's own folder.
-        match std::fs::remove_dir_all(self.dir.join(&account.id)) {
-            Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
+        // The id is checked (`id_ok` on every listed one), so these are exactly the account's own folders (old and new place).
+        for dir in std::iter::once(self.old_dir(&account.id)).chain(self.new_dir(&account.id)) {
+            match std::fs::remove_dir_all(dir) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
         }
         Ok(account)
     }
+
+    /// ADR-0134 Amendment A, point 3: the strictest confinement account `id` ran under (`None`: none yet, or reset by `trust`).
+    pub fn strictest(&self, id: &str) -> Result<Option<Strictest>, AccountError> {
+        Ok(self
+            .read()?
+            .strict
+            .iter()
+            .find(|(i, _)| i == id)
+            .map(|(_, l)| crate::sandbox::Level::parse(l)))
+    }
+
+    /// Records that account `id` is launched confined at `level`, keeping the strictest so far. An unconfined launch records nothing.
+    pub fn hold_to(&self, id: &str, level: crate::sandbox::Level) -> Result<(), AccountError> {
+        if level == crate::sandbox::Level::Off {
+            return Ok(());
+        }
+        let mut ix = self.read()?;
+        let now = match ix.strict.iter().find(|(i, _)| i == id) {
+            Some((_, l)) => crate::sandbox::Level::parse(l).strictest(level),
+            None => level,
+        };
+        if ix.strict.iter().any(|(i, l)| i == id && l == now.name()) {
+            return Ok(());
+        }
+        ix.strict.retain(|(i, _)| i != id);
+        ix.strict.push((id.into(), now.name().into()));
+        self.write(&ix)
+    }
+
+    /// `agora node account trust`: forgets the confinement account `id` is held to, so a launch confined less strictly (or not at all)
+    /// may use it again. The owner says the folder's files are theirs to trust.
+    pub fn trust(&self, id: &str) -> Result<Account, AccountError> {
+        let mut ix = self.read()?;
+        let Some(account) = ix.accounts.iter().find(|a| a.id == id).cloned() else {
+            return Err(AccountError::NotFound);
+        };
+        ix.strict.retain(|(i, _)| i != id);
+        self.write(&ix)?;
+        self.audit("trust", id, &account.kind, "done");
+        Ok(account)
+    }
+
+    /// ADR-0134 Amendment A, point 4: moves every account whose folder is still at the old place (`<data>/accounts/<id>`) to the new
+    /// one, except those `in_use` says a running or interrupted run started with (they move at a later start). One rename; across file
+    /// systems a copy and then a removal, with the move written down first (`moving`), so a crash midway finishes it at the next call.
+    /// Returns what happened to each account it looked at (`moved`, `in_use`, `failed`, `conflict`). Nothing without a home.
+    pub fn migrate(&self, in_use: &dyn Fn(&Account) -> bool) -> Vec<(String, &'static str)> {
+        let mut out = Vec::new();
+        let Some(homes) = &self.homes else {
+            return out;
+        };
+        let Ok(ix) = self.read() else {
+            return out;
+        };
+        // A move a crash cut short: the old folder is still whole (it is removed last), so start that one again.
+        if let Ok(text) = std::fs::read_to_string(self.dir.join(MOVING)) {
+            let id = text.trim();
+            if id_ok(id) && self.old_dir(id).exists() {
+                if let Some(new) = self.new_dir(id) {
+                    let _ = std::fs::remove_dir_all(&new);
+                }
+            }
+            let _ = std::fs::remove_file(self.dir.join(MOVING));
+        }
+        for account in &ix.accounts {
+            let (old, Some(new)) = (self.old_dir(&account.id), self.new_dir(&account.id)) else {
+                continue;
+            };
+            let Ok(meta) = std::fs::symlink_metadata(&old) else {
+                continue;
+            };
+            let outcome = if !meta.is_dir() || meta.file_type().is_symlink() {
+                "failed"
+            } else if in_use(account) {
+                "in_use"
+            } else if new.exists() {
+                "conflict"
+            } else {
+                match self.move_one(&account.id, &old, &new, homes) {
+                    Ok(()) => "moved",
+                    Err(_) => "failed",
+                }
+            };
+            self.audit("account_move", &account.id, &account.kind, outcome);
+            out.push((account.id.clone(), outcome));
+        }
+        out
+    }
+
+    /// [`Self::migrate`] for one account (before a confined launch that needs it moved): nothing is recorded for the others.
+    pub fn migrate_only(
+        &self,
+        id: &str,
+        in_use: &dyn Fn(&Account) -> bool,
+    ) -> Vec<(String, &'static str)> {
+        let only = |a: &Account| a.id != id || in_use(a);
+        // Accounts other than `id` count as in use here, so they are left where they are; their outcome is not reported.
+        self.migrate(&only)
+            .into_iter()
+            .filter(|(i, _)| i == id)
+            .collect()
+    }
+
+    fn move_one(&self, id: &str, old: &Path, new: &Path, homes: &Path) -> io::Result<()> {
+        agora_platform::ensure_private_dir(homes)?;
+        agora_platform::write_private(&self.dir.join(MOVING), id.as_bytes())?;
+        let moved = match std::fs::rename(old, new) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
+                copy_tree(old, new).and_then(|()| std::fs::remove_dir_all(old))
+            }
+            Err(e) => Err(e),
+        };
+        if moved.is_err() {
+            // Nothing half-made stays at the new place: the old folder is still the account's.
+            if old.exists() {
+                let _ = std::fs::remove_dir_all(new);
+            }
+        }
+        let _ = std::fs::remove_file(self.dir.join(MOVING));
+        moved
+    }
+}
+
+/// Amendment A, point 4: whether a run the node's session ledger keeps (running with the holder, or interrupted) may use `account`:
+/// one that started with it, or one of the same kind whose account the ledger does not know (written by an older node).
+pub fn ledger_uses(entries: &[crate::ledger::Entry], account: &Account) -> bool {
+    entries.iter().any(|e| match e.account.as_deref() {
+        Some(a) => a == account.id,
+        None => e.kind == account.kind,
+    })
+}
+
+/// Copies the folder `from` to `to` (which must not exist): folders owner-only, files with their permissions, links as links (never
+/// followed, so nothing outside the account is copied in).
+fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
+    agora_platform::ensure_private_dir(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let (src, dst) = (entry.path(), to.join(entry.file_name()));
+        if kind.is_symlink() {
+            agora_platform::copy_link(&src, &dst)?;
+        } else if kind.is_dir() {
+            copy_tree(&src, &dst)?;
+        } else if kind.is_file() {
+            std::fs::copy(&src, &dst)?;
+        }
+    }
+    Ok(())
 }
 
 /// What a kind's `status` command says about an account ([`status`]).
@@ -463,6 +699,183 @@ mod tests {
             assert!(s.ready_root(&a.id).is_none(), "a link");
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A node home `h` with its data folder `h/data`.
+    fn node(name: &str) -> (PathBuf, PathBuf) {
+        let h = tmp(name);
+        let data = h.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        (h, data)
+    }
+
+    /// ADR-0134 Amendment A, point 1: with a home of its own the node keeps the folders beside the data (the index stays inside), and
+    /// `agora node account` finds them there by the node's mark, never by guessing a parent.
+    #[test]
+    fn a_node_with_a_home_keeps_account_folders_beside_its_data() {
+        let (h, data) = node("beside");
+        let s = AccountStore::in_node(&data, Some(&h));
+        let a = s.add("k", "A").unwrap();
+        let root = s.ready_root(&a.id).unwrap();
+        assert_eq!(root, h.join("accounts").join(&a.id).join("home"));
+        assert_eq!(s.grantable_root(&a.id), Some(root.clone()));
+        assert!(
+            data.join("accounts/index").is_file() && !data.join("accounts").join(&a.id).exists()
+        );
+        // The CLI's view of the same data folder.
+        assert_eq!(
+            AccountStore::in_data(&data).ready_root(&a.id),
+            Some(root.clone())
+        );
+        // A node without a home keeps them inside the data, and grants none.
+        let (_, other) = node("inside");
+        let t = AccountStore::in_node(&other, None);
+        let b = t.add("k", "B").unwrap();
+        assert_eq!(
+            t.ready_root(&b.id).unwrap(),
+            other.join("accounts").join(&b.id).join("home")
+        );
+        assert_eq!(t.grantable_root(&b.id), None);
+        // A home that is not the data folder's parent is not taken.
+        let (_, third) = node("elsewhere");
+        let u = AccountStore::in_node(&third, Some(&h));
+        let c = u.add("k", "C").unwrap();
+        assert_eq!(u.grantable_root(&c.id), None);
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    /// Point 4: folders made inside the data move beside it, except one a run may use (it keeps its old place, and is not granted),
+    /// which moves at a later call. Each move is in the record.
+    #[test]
+    fn folders_move_beside_the_data_unless_a_run_uses_them() {
+        let (h, data) = node("move");
+        let old = AccountStore::in_data(&data);
+        let (a, b) = (old.add("k", "A").unwrap(), old.add("k", "B").unwrap());
+        std::fs::write(old.root(&a.id).join("settings.json"), "{}").unwrap();
+        let s = AccountStore::in_node(&data, Some(&h));
+        // Before the move the old folders are still the accounts' own.
+        assert_eq!(
+            s.root(&a.id),
+            data.join("accounts").join(&a.id).join("home")
+        );
+        let busy = b.id.clone();
+        let out = s.migrate(&|acc| acc.id == busy);
+        assert_eq!(out, vec![(a.id.clone(), "moved"), (b.id.clone(), "in_use")]);
+        assert_eq!(
+            std::fs::read_to_string(s.root(&a.id).join("settings.json")).unwrap(),
+            "{}"
+        );
+        assert!(s.grantable_root(&a.id).is_some() && !data.join("accounts").join(&a.id).exists());
+        assert_eq!(
+            s.root(&b.id),
+            data.join("accounts").join(&b.id).join("home")
+        );
+        assert_eq!(s.grantable_root(&b.id), None);
+        assert_eq!(
+            s.migrate_only(&b.id, &|_| false),
+            vec![(b.id.clone(), "moved")]
+        );
+        assert!(s.grantable_root(&b.id).is_some());
+        let log = std::fs::read_to_string(data.join("accounts/audit.log")).unwrap();
+        assert!(log.contains(&format!("account_move {} kind=k moved", a.id)));
+        assert!(log.contains(&format!("account_move {} kind=k in_use", b.id)));
+        // Removing an account takes its folder wherever it is.
+        s.remove(&a.id).unwrap();
+        assert!(!h.join("accounts").join(&a.id).exists());
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    /// Point 4: a move a crash cut short (its journal written, a part copied, the old folder whole) is done again from the start.
+    #[test]
+    fn a_move_cut_short_is_finished_at_the_next_start() {
+        let (h, data) = node("crash");
+        let old = AccountStore::in_data(&data);
+        let a = old.add("k", "A").unwrap();
+        std::fs::write(old.root(&a.id).join("login"), "token-file").unwrap();
+        // The state a crash in the middle of a copy leaves.
+        std::fs::write(data.join("accounts").join(MOVING), &a.id).unwrap();
+        std::fs::create_dir_all(h.join("accounts").join(&a.id).join("home")).unwrap();
+        std::fs::write(h.join("accounts").join(&a.id).join("home/half"), "x").unwrap();
+        let s = AccountStore::in_node(&data, Some(&h));
+        assert_eq!(s.migrate(&|_| false), vec![(a.id.clone(), "moved")]);
+        let root = s.grantable_root(&a.id).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join("login")).unwrap(),
+            "token-file"
+        );
+        assert!(!root.join("half").exists(), "the half-made copy was left");
+        assert!(!data.join("accounts").join(MOVING).exists());
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    /// Point 3: an account remembers the strictest confinement it ran under, an unconfined launch records nothing, `trust` forgets it,
+    /// and the line goes with the account.
+    #[test]
+    fn an_account_is_held_to_the_strictest_confinement_until_trusted() {
+        use crate::sandbox::Level;
+        let (h, data) = node("strict");
+        let s = AccountStore::in_node(&data, Some(&h));
+        let a = s.add("k", "A").unwrap();
+        assert_eq!(s.strictest(&a.id).unwrap(), None);
+        s.hold_to(&a.id, Level::Off).unwrap();
+        assert_eq!(s.strictest(&a.id).unwrap(), None);
+        s.hold_to(&a.id, Level::Worktree).unwrap();
+        s.hold_to(&a.id, Level::WorktreeOffline).unwrap();
+        s.hold_to(&a.id, Level::Worktree).unwrap();
+        assert_eq!(s.strictest(&a.id).unwrap(), Some(Level::WorktreeOffline));
+        // Read back by another store over the same files (the CLI).
+        assert_eq!(
+            AccountStore::in_data(&data).strictest(&a.id).unwrap(),
+            Some(Level::WorktreeOffline)
+        );
+        assert_eq!(s.trust(&a.id).unwrap(), a);
+        assert_eq!(s.strictest(&a.id).unwrap(), None);
+        assert_eq!(
+            s.trust("acct-ffffffffffffffff"),
+            Err(AccountError::NotFound)
+        );
+        s.hold_to(&a.id, Level::Worktree).unwrap();
+        s.remove(&a.id).unwrap();
+        assert!(!std::fs::read_to_string(data.join("accounts/index"))
+            .unwrap()
+            .contains("strict"));
+        // A hand-made line naming no account, or a level that is not a confinement, is dropped.
+        std::fs::write(
+            data.join("accounts/index"),
+            "account acct-0011223344556677 k A\nstrict acct-0011223344556677 off\nstrict acct-ffffffffffffffff worktree\n",
+        )
+        .unwrap();
+        assert_eq!(s.strictest("acct-0011223344556677").unwrap(), None);
+        let log = std::fs::read_to_string(data.join("accounts/audit.log")).unwrap();
+        assert!(log.contains(&format!("trust {} kind=k done", a.id)));
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    /// Point 4: a run the ledger keeps uses its own account, none, or (written by an older node) any account of its kind.
+    #[test]
+    fn the_ledger_says_which_accounts_a_run_may_use() {
+        let acct = Account {
+            id: "acct-0011223344556677".into(),
+            kind: "k".into(),
+            label: "A".into(),
+        };
+        let entry = |kind: &str, account: Option<&str>| crate::ledger::Entry {
+            kind: kind.into(),
+            account: account.map(String::from),
+            ..Default::default()
+        };
+        assert!(ledger_uses(
+            &[entry("k", Some("acct-0011223344556677"))],
+            &acct
+        ));
+        assert!(!ledger_uses(&[entry("k", Some(""))], &acct));
+        assert!(!ledger_uses(
+            &[entry("k", Some("acct-ffffffffffffffff"))],
+            &acct
+        ));
+        assert!(ledger_uses(&[entry("k", None)], &acct));
+        assert!(!ledger_uses(&[entry("other", None)], &acct));
+        assert!(!ledger_uses(&[], &acct));
     }
 
     #[test]

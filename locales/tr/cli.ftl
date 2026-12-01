@@ -54,7 +54,7 @@ cli-usage =
       agora node trust --from-hub [--yes --fingerprint PARMAK_İZİ]... [--include-others] [--replace] [--data DİZİN]
       agora node untrust CİHAZ_ID [--data DİZİN]
       agora node secret set AD | list | remove AD [--data DİZİN]
-      agora node account add KIND LABEL | list | use KIND ID|default | status ID | login ID | remove ID [--data DIR] [--manifests DIR]
+      agora node account add KIND LABEL | list | use KIND ID|default | status ID | login ID | trust ID | remove ID [--data DIR] [--manifests DIR]
       agora history purge [--data DİZİN]
       agora workspaces [--data DİZİN] [--worktrees DİZİN] [--socket YOL]
       agora workspaces clean [--older-than 7d] [--dry-run] [--data DİZİN] [--worktrees DİZİN] [--socket YOL]
@@ -742,6 +742,7 @@ cli-account-line = { $id }  { $kind }  { $label }{ $chosen ->
 cli-account-added = { $kind } için { $id } hesabı, bu makinede kendi klasörüyle oluşturuldu. agora node account login { $id } ile giriş yapın, sonra agora node account use { $kind } { $id } ile seçin.
 cli-account-chosen = Bu makinedeki { $kind } ajanları artık { $id } hesabıyla başlar. Çalışmakta olan ajanlar başladıkları gibi kalır.
 cli-account-default = Bu makinedeki { $kind } ajanları artık yine olağan ayarlarıyla başlar. Çalışmakta olan ajanlar başladıkları gibi kalır.
+cli-account-trusted = { $id } hesabı ({ $kind }) artık öncekinden gevşek kısıtlanmış ya da hiç kısıtlanmamış bir ajanla yeniden kullanılabilir. Kısıtlı bir ajan klasörüne, böyle bir ajanın uyacağı ayarlar, kancalar ya da eklentiler yazmış olabilir: bunu yalnızca onlara güveniyorsanız yapın.
 cli-account-removed = { $id } hesabı ve klasörü silindi. Sağlayıcıdaki oturumu geri alınmadı: bunu sağlayıcıda yapın.
 cli-account-status = { $id } hesabı: { $status ->
         [ready] giriş yapılmış.

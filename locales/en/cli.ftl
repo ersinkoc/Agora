@@ -54,7 +54,7 @@ cli-usage =
       agora node trust --from-hub [--yes --fingerprint FP]... [--include-others] [--replace] [--data DIR]
       agora node untrust DEVICE_ID [--data DIR]
       agora node secret set NAME | list | remove NAME [--data DIR]
-      agora node account add KIND LABEL | list | use KIND ID|default | status ID | login ID | remove ID [--data DIR] [--manifests DIR]
+      agora node account add KIND LABEL | list | use KIND ID|default | status ID | login ID | trust ID | remove ID [--data DIR] [--manifests DIR]
       agora history purge [--data DIR]
       agora workspaces [--data DIR] [--worktrees DIR] [--socket PATH]
       agora workspaces clean [--older-than 7d] [--dry-run] [--data DIR] [--worktrees DIR] [--socket PATH]
@@ -759,6 +759,7 @@ cli-account-line = { $id }  { $kind }  { $label }{ $chosen ->
 cli-account-added = Made account { $id } for { $kind }, with a folder of its own on this machine. Sign it in with agora node account login { $id }, then choose it with agora node account use { $kind } { $id }.
 cli-account-chosen = { $kind } agents on this machine now start with account { $id }. Agents already running keep what they started with.
 cli-account-default = { $kind } agents on this machine now start with their ordinary settings again. Agents already running keep what they started with.
+cli-account-trusted = Account { $id } ({ $kind }) may be used again by an agent confined less strictly than before, or not at all. A confined agent may have written settings, hooks or plugins into its folder that such an agent will obey: do this only if you trust them.
 cli-account-removed = Removed account { $id } and its folder. A sign-in it held with the provider is not revoked: do that with the provider.
 cli-account-status = Account { $id }: { $status ->
         [ready] signed in.

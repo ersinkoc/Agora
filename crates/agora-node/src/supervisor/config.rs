@@ -766,14 +766,25 @@ impl Supervisor {
         self.accounts = Some(accounts);
     }
 
+    /// ADR-0134 Amendment A: the data folder of the session ledger an account's move consults ([`Self::account_in_use`]).
+    pub fn set_account_ledger(&mut self, data: std::path::PathBuf) {
+        self.account_ledger = Some(data);
+    }
+
     /// ADR-0134: the configuration variable and folder an agent of `kind` in `project` launches with, when the owner chose an account
     /// for the kind; `None` when none was chosen (its ordinary configuration, as before). A chosen account is used or the launch is
-    /// refused, never replaced.
+    /// refused, never replaced. Also the check every start path makes first ([`Self::refuse_unconfinable`]); only
+    /// [`Self::launch_account`] records anything.
+    ///
+    /// Amendment A: a confined launch gets the account's folder beside the node's data (the caller adds it to the profile with
+    /// [`grant_account`]); one still at the old place is moved first when no run uses it, else refused (`confined`). An account a
+    /// confined run wrote is held to that confinement: a launch confined less strictly is refused (`confinement`) until the owner
+    /// runs `agora node account trust`.
     pub(super) fn account_launch(
         &self,
         project: &str,
         kind: &str,
-    ) -> Result<Option<(String, std::path::PathBuf, String)>, SupervisorError> {
+    ) -> Result<Option<AccountLaunch>, SupervisorError> {
         let Some(store) = &self.accounts else {
             return Ok(None);
         };
@@ -789,14 +800,83 @@ impl Supervisor {
         else {
             return Err(refused("no_isolation"));
         };
-        // A confined agent is not given the account's folder yet (it is inside the node's own data): refused, not started without it.
-        if self.sandbox.for_agent(project, kind).level != crate::sandbox::Level::Off {
+        let level = self.sandbox.for_agent(project, kind).level;
+        if let Some(held) = store
+            .strictest(&account.id)
+            .map_err(|_| refused("unreadable"))?
+        {
+            if level.strictest(held) != level {
+                store.audit("account_grant", &account.id, kind, "refused");
+                return Err(refused("confinement"));
+            }
+        }
+        if level == crate::sandbox::Level::Off {
+            let root = store
+                .ready_root(&account.id)
+                .ok_or_else(|| refused("missing"))?;
+            return Ok(Some((env, root, account.id)));
+        }
+        // Where the platform cannot grant the folder yet (Windows, whose ACE goes through the confinement ledger), or the node has no
+        // home of its own, a confined launch with an account stays refused.
+        if !agora_platform::ACCOUNT_FOLDER_GRANT {
             return Err(refused("confined"));
         }
-        let root = store
-            .ready_root(&account.id)
-            .ok_or_else(|| refused("missing"))?;
+        if store.grantable_root(&account.id).is_none() {
+            let in_use = |a: &crate::accounts::Account| self.account_in_use(a);
+            store.migrate_only(&account.id, &in_use);
+        }
+        let root = store.grantable_root(&account.id).ok_or_else(|| {
+            refused(if store.ready_root(&account.id).is_some() {
+                "confined"
+            } else {
+                "missing"
+            })
+        })?;
         Ok(Some((env, root, account.id)))
+    }
+
+    /// Amendment A, point 4: whether a running agent of this node or a run the session ledger keeps (held or interrupted) may use
+    /// `account`: one that started with it, or one whose account the ledger does not know (an older node's), of the same kind.
+    pub(crate) fn account_in_use(&self, account: &crate::accounts::Account) -> bool {
+        let live = self
+            .launched_accounts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .any(|a| a == &account.id);
+        live || self.account_ledger.as_deref().is_some_and(|data| {
+            crate::accounts::ledger_uses(
+                &crate::ledger::read_entries(data).unwrap_or_default(),
+                account,
+            )
+        })
+    }
+
+    /// ADR-0134: the account decision of one launch, made once, noted for the session ledger with the launch's confinement level.
+    pub(super) fn launch_account(
+        &self,
+        id: &AgentId,
+        project: &str,
+        kind: &str,
+    ) -> Result<Option<AccountLaunch>, SupervisorError> {
+        let account = self.account_launch(project, kind)?;
+        let level = self.sandbox.level_for(project, kind);
+        // Amendment A, point 3: the hold is recorded before the agent runs, so a crash right after cannot leave the folder written by a
+        // confined run and not held to it.
+        if let (Some((_, _, account_id)), Some(store)) = (&account, &self.accounts) {
+            if level != crate::sandbox::Level::Off {
+                if store.hold_to(account_id, level).is_err() {
+                    return Err(SupervisorError::AccountUnavailable(
+                        kind.to_string(),
+                        "unreadable",
+                    ));
+                }
+                store.audit("account_grant", account_id, kind, "done");
+            }
+        }
+        self.note_account(id, account.as_ref().map(|a| a.2.as_str()));
+        self.note_level(id, level);
+        Ok(account)
     }
 
     /// t-574 (ADR-0134 decision 5): the account the agent's current launch uses (`None`: its ordinary configuration), kept for the
@@ -847,26 +927,21 @@ impl Supervisor {
     }
 
     /// ADR-0084: the variables an adapter of `kind` is given (an adapter starts from a clean environment, so nothing is scrubbed).
+    /// ADR-0134: with the launch's account ([`Self::launch_account`]) that account's variable is all it gets (a decision that refused
+    /// the start never reaches here: leaving the variable out would quietly give it its ordinary configuration).
     pub(super) fn credential_vars(
         &self,
-        id: &AgentId,
         kind: &str,
-        project: &str,
-    ) -> Result<Vec<(String, String)>, SupervisorError> {
-        // ADR-0134: an account chosen for the kind is all it gets; one that cannot be used refuses the start (an adapter starts from
-        // a clean environment, so leaving the variable out would quietly give it its ordinary configuration).
-        let account = self.account_launch(project, kind)?;
-        self.note_account(id, account.as_ref().map(|a| a.2.as_str()));
-        self.note_level(id, self.sandbox.level_for(project, kind));
+        account: Option<&AccountLaunch>,
+    ) -> Vec<(String, String)> {
         if let Some((env, root, _)) = account {
-            return Ok(vec![(env, root.display().to_string())]);
+            return vec![(env.clone(), root.display().to_string())];
         }
-        Ok(self
-            .credential_plan(kind)
+        self.credential_plan(kind)
             .set
             .into_iter()
             .map(|(n, v)| (n, v.expose().to_string()))
-            .collect())
+            .collect()
     }
 
     /// Installs the hook that gives each launching agent a mesh endpoint.
@@ -991,6 +1066,7 @@ impl Supervisor {
         kind: &str,
         worktree: &Path,
         program: &str,
+        account: Option<&AccountLaunch>,
     ) -> Result<
         (
             Option<agora_platform::Sandbox>,
@@ -1001,6 +1077,7 @@ impl Supervisor {
         let mut profile = self.sandbox_for(project, kind, worktree, program);
         let mut file = None;
         if let Some(p) = &mut profile {
+            grant_account(p, account);
             self.refuse_reachable(project, kind, p)?;
             p.git_config = self.sandbox.for_agent(project, kind).git_config(p);
             file = p.git_config.clone().map(crate::gitconfig::LaunchFile::new);
@@ -1142,4 +1219,20 @@ fn own_status_line(
         return None;
     }
     agora_adapters::inject::own_status_line(&std::fs::read_to_string(&path).ok()?)
+}
+
+/// ADR-0134: an account a launch uses: its configuration variable, its folder and its id.
+pub(super) type AccountLaunch = (String, std::path::PathBuf, String);
+
+/// ADR-0134 Amendment A, point 2: a confined launch with an account gets read and write on that account's folder and nothing else of
+/// the accounts: on Linux one more write path (checked as any grant); on macOS a write, reopened after the deny on the node's home (the
+/// last matching rule wins), as the agent's worktree is.
+pub(super) fn grant_account(
+    profile: &mut agora_platform::Sandbox,
+    account: Option<&AccountLaunch>,
+) {
+    if let Some((_, root, _)) = account {
+        profile.write.push(root.clone());
+        profile.reopen.push(root.clone());
+    }
 }

@@ -908,7 +908,8 @@ fn a_chosen_account_is_launched_in_its_own_folder_or_not_at_all() {
     let _ = std::fs::remove_dir_all(&e.dir);
 }
 
-/// ADR-0134: an account cannot be chosen into a kind that cannot keep it apart (no `config_dir_env`), nor into a confined launch yet.
+/// ADR-0134: an account cannot be chosen into a kind that cannot keep it apart (no `config_dir_env`), nor into a confined launch of a
+/// node without a home of its own (Amendment A keeps the folder inside its data folder there; `sandboxed_agent.rs` has the grant).
 #[test]
 fn an_account_needs_a_kind_that_isolates_it_and_an_unconfined_launch() {
     let e = env("accounts-refused");

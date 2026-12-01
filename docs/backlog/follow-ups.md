@@ -105,6 +105,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A confined agent's private temp folder outlives it** (macOS and Windows, t-598, 2026-12-01): `agent_temp` (`TMPDIR`,
   `agora-agent-<worktree>-<hash>` in the user's temp folder) is left after the agent ends and after its worktree is removed. Only the
   user can read it and the system clears old files there, but removing it with the worktree would keep the temp folder tidy.
+- **ADR-0134 Amendment A on Windows** (t-603, 2026-12-01): the account-folder grant is built for Linux and macOS and measured on both
+  (`a_confined_agent_gets_its_own_account_folder_and_nothing_else_of_the_accounts`). Windows: the folder's ACE through the confinement
+  ledger (added before start, removed when the agent ends, `recover_stale`), then set `ACCOUNT_FOLDER_GRANT` there.
 - **Title rules** (#1204): the stale title after a denied or escaped approval and after Esc mid-turn is not captured (**human**: real
   captures).
 - **WrongStack agents have no mesh** (external, WrongStack 1.7.22, 2026-11-27): `wstack --mcp-config <file>` starts Agora's

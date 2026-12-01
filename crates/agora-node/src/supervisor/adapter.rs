@@ -371,24 +371,34 @@ impl Supervisor {
             .and_then(|e| e.folder.as_deref())
             .map(|p| held_again(None, p))
             .transpose();
+        // ADR-0134: the account is decided once for this attempt; one that cannot be used fails it, which counts and backs off like a
+        // crash (never a start with the agent's ordinary configuration). Its folder (Amendment A) and its variable come from it.
+        let account = self
+            .adapters
+            .get(id)
+            .map(|e| self.launch_account(id, &e.agent.project.to_string(), &e.agent.kind))
+            .transpose()
+            .map(Option::flatten);
         // #933: the new launch's Git file is removed with the attempt when it fails (`launched` is dropped).
         let Some(profile) = self.adapters.get(id).and_then(|e| {
-            Some(self.adapter_sandbox(
-                &e.agent.project.to_string(),
-                &e.agent.kind,
-                &e.worktree,
-                e.spec.command.first()?,
-            ))
+            let program = e.spec.command.first()?;
+            Some(account.as_ref().map_err(Clone::clone).and_then(|a| {
+                self.adapter_sandbox(
+                    &e.agent.project.to_string(),
+                    &e.agent.kind,
+                    &e.worktree,
+                    program,
+                    a.as_ref(),
+                )
+            }))
         }) else {
             return;
         };
-        // ADR-0134: an account that cannot be used fails this attempt, which counts and backs off like a crash (never a start with
-        // the agent's ordinary configuration).
-        let creds = self
-            .adapters
-            .get(id)
-            .map(|e| self.credential_vars(id, &e.agent.kind, &e.agent.project.to_string()))
-            .unwrap_or_else(|| Ok(Vec::new()));
+        let creds = match (&account, self.adapters.get(id)) {
+            (Ok(a), Some(e)) => Ok(self.credential_vars(&e.agent.kind, a.as_ref())),
+            (Ok(_), None) => Ok(Vec::new()),
+            (Err(e), _) => Err(e.clone()),
+        };
         // #1150: a new folder for this start, as at the first (the one the process that ended used is removed off this thread).
         let runner = self
             .adapters

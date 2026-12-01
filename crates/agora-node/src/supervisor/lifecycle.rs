@@ -19,8 +19,7 @@ impl Supervisor {
             return Err(SupervisorError::PolicyUnreadable(kind.to_string()));
         }
         // ADR-0134: the account chosen for the kind, checked again at every launch (a restart after a crash included).
-        let account = self.account_launch(project, kind)?;
-        self.note_account(id, account.as_ref().map(|a| a.2.as_str()));
+        let account = self.launch_account(id, project, kind)?;
         let mut argv = argv.to_vec();
         // ADR-0087 item 3: a program `agora agent install` made is found first, then the user's PATH (the node's own, as before).
         if let Some(first) = argv.first_mut() {
@@ -37,8 +36,11 @@ impl Supervisor {
         cfg.limits = self.cfg.limits.process;
         // ADR-0047 decision 1: this agent's confinement, by its project and kind.
         let sb = self.sandbox.for_agent(project, kind);
-        self.note_level(id, sb.level);
         cfg.sandbox = program.and_then(|p| self.sandbox_for(project, kind, worktree, &p));
+        // ADR-0134 Amendment A: a confined agent with an account gets that account's folder (checked below as every grant is).
+        if let Some(profile) = &mut cfg.sandbox {
+            super::config::grant_account(profile, account.as_ref());
+        }
         cfg.identity = extras.identity.clone();
         cfg.env_remove = inherited_session_markers(std::env::vars_os().map(|(k, _)| k));
         // ADR-0118: a report token is this run's only; one the node itself inherited is never handed on.
@@ -957,6 +959,9 @@ impl Supervisor {
                 .as_deref()
                 .map(|p| held_again(checked, p))
                 .transpose()?;
+            // ADR-0134: the account, decided once for this resume: its folder (Amendment A) and its variable come from it.
+            let account =
+                self.launch_account(id, &entry.agent.project.to_string(), &entry.agent.kind)?;
             // #933: the launch's Git file goes with a resume that fails (dropped below), and stays with the adapter it starts.
             let (profile, git_config) = match entry.spec.command.first() {
                 Some(p) => self.adapter_sandbox(
@@ -964,6 +969,7 @@ impl Supervisor {
                     &entry.agent.kind,
                     &entry.worktree,
                     p,
+                    account.as_ref(),
                 )?,
                 None => (None, None),
             };
@@ -985,7 +991,7 @@ impl Supervisor {
                 entry.agent.session.as_deref(),
                 profile,
                 mesh.as_ref(),
-                self.credential_vars(id, &entry.agent.kind, &entry.agent.project.to_string())?,
+                self.credential_vars(&entry.agent.kind, account.as_ref()),
                 folder.as_ref(),
                 git_config,
                 runner.as_deref(),

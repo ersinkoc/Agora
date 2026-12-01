@@ -63,7 +63,8 @@ agent-sign_in_required = This agent needs signing in on this machine before it c
 agent-account_unavailable = { $kind } was not started with the account chosen for it on this machine{ $reason ->
         [no_isolation] : this kind cannot keep an account's settings apart, so accounts cannot be chosen for it.
         [missing] : that account's folder is gone. Choose another account or none with agora node account use.
-        [confined] : agents are confined here, and a confined agent cannot use an account yet.
+        [confined] : agents are confined here, and this machine cannot give a confined agent that account's folder yet (a run still uses it at its old place, or the system or this node's layout does not allow it).
+        [confinement] : a confined agent used that account before, so an agent confined less strictly may not use it until the owner runs agora node account trust.
         [unreadable] : the list of accounts on this machine cannot be read.
        *[other] .
     } Nothing else was used instead.

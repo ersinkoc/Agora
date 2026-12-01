@@ -1497,6 +1497,9 @@ pub struct Supervisor {
     /// ADR-0134: the accounts the owner made on this node and the one each kind launches with (`None`: no account store, as in
     /// most tests: every launch keeps the agent's ordinary configuration).
     accounts: Option<crate::accounts::AccountStore>,
+    /// ADR-0134 Amendment A: the data folder whose session ledger says which runs started with which account (an account they may
+    /// use is never moved under them).
+    account_ledger: Option<std::path::PathBuf>,
     /// t-574: the account each agent's current launch uses (`""`: none), as [`Self::note_account`] records it; read into [`AgentView`].
     launched_accounts: std::sync::Mutex<BTreeMap<AgentId, String>>,
     /// t-577: the confinement level each agent's current launch got, as [`Self::note_level`] records it; read into [`AgentView`].
@@ -1554,6 +1557,7 @@ impl Supervisor {
             sandbox: Default::default(),
             credentials: Default::default(),
             accounts: None,
+            account_ledger: None,
             launched_accounts: std::sync::Mutex::default(),
             launched_levels: std::sync::Mutex::default(),
             adapters: BTreeMap::new(),

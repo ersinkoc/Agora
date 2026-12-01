@@ -532,3 +532,115 @@ fn a_confined_agent_cannot_reach_another_agents_temp_folder() {
     drop(sup);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// ADR-0134 Amendment A (t-603): with the node's usual layout, a confined agent with account A reads and writes A's folder (beside
+/// the data folder) and nothing else of the accounts: not B's folder, not the index. That confined run holds the account to its
+/// confinement: an unconfined launch of it is refused (`confinement`) until the owner trusts it again.
+#[test]
+fn a_confined_agent_gets_its_own_account_folder_and_nothing_else_of_the_accounts() {
+    if !agora_platform::sandbox_supported()
+        || !agora_platform::ACCOUNT_FOLDER_GRANT
+        || !agora_platform::SHELL_SCRIPTS_RUN
+    {
+        eprintln!("skipped: no confinement, or account folders are not granted here yet");
+        return;
+    }
+    let home =
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("sbx-acct-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let data = home.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let store = agora_node::accounts::AccountStore::in_node(&data, Some(&home));
+    let (a, b) = (
+        store.add("acct", "A").unwrap(),
+        store.add("acct", "B").unwrap(),
+    );
+    let (a_root, b_root) = (
+        store.ready_root(&a.id).unwrap(),
+        store.ready_root(&b.id).unwrap(),
+    );
+    assert!(a_root.starts_with(home.join("accounts")) && !a_root.starts_with(&data));
+    std::fs::write(a_root.join("secret-a"), "own-login").unwrap();
+    std::fs::write(b_root.join("secret-b"), "other-login").unwrap();
+    store.choose("acct", Some(&a.id)).unwrap();
+    let script = format!(
+        r#"echo "$RM_ACCT" > root; cat "$RM_ACCT/secret-a" > read-own 2>/dev/null; echo w > "$RM_ACCT/written" && echo yes > wrote-own;
+        cat {} > read-other 2>/dev/null; cat {} > read-index 2>/dev/null; echo w > {} 2>/dev/null && echo yes > wrote-other;
+        echo done > finished; sleep 30"#,
+        b_root.join("secret-b").display(),
+        data.join("accounts/index").display(),
+        b_root.join("planted").display(),
+    );
+    let worktrees = home.join("worktrees");
+    let (mut sup, mut req, dir) = setup_with(
+        "account",
+        &script,
+        protected_policy(&data, &home, &worktrees),
+    );
+    sup.register(
+        Manifest::parse(&format!(
+            "kind = \"acct\"\ndisplay_name = \"Acct\"\nversion = \"1\"\nmin_engine = 4\n[process]\nlaunch = [\"/bin/sh\", \"-c\", {script:?}]\n\
+             [accounts]\nconfig_dir_env = \"RM_ACCT\"\n"
+        ))
+        .unwrap(),
+    );
+    sup.set_accounts(store.clone());
+    req.kind = "acct".into();
+    req.worktree_root = worktrees.clone();
+    sup.start(&req, Instant::now()).unwrap();
+    let wt = worktrees.join("a");
+    assert!(
+        wait_for(&mut sup, &wt.join("finished"), 20),
+        "the agent did not finish"
+    );
+    let read = |f: &str| std::fs::read_to_string(wt.join(f)).unwrap_or_default();
+    assert_eq!(read("root").trim(), a_root.display().to_string());
+    assert_eq!(
+        read("read-own"),
+        "own-login",
+        "the agent could not read its account"
+    );
+    assert!(
+        wt.join("wrote-own").exists() && a_root.join("written").exists(),
+        "the agent could not write its account"
+    );
+    assert!(
+        !read("read-other").contains("other-login"),
+        "the agent read another account"
+    );
+    assert!(
+        !read("read-index").contains("account"),
+        "the agent read the accounts' index"
+    );
+    assert!(!wt.join("wrote-other").exists() && !b_root.join("planted").exists());
+    assert_eq!(
+        store.strictest(&a.id).unwrap(),
+        Some(Level::Worktree),
+        "the confined run did not hold the account"
+    );
+    drop(sup);
+
+    // An unconfined launch of the account a confined run wrote: refused until the owner trusts it.
+    let (mut sup, mut req, dir2) = setup_with("account-open", "sleep 30", SandboxPolicy::default());
+    sup.register(
+        Manifest::parse(
+            "kind = \"acct\"\ndisplay_name = \"Acct\"\nversion = \"1\"\nmin_engine = 4\n[process]\nlaunch = [\"/bin/sh\", \"-c\", \"sleep 30\"]\n\
+             [accounts]\nconfig_dir_env = \"RM_ACCT\"\n",
+        )
+        .unwrap(),
+    );
+    sup.set_accounts(store.clone());
+    req.kind = "acct".into();
+    let err = sup.start(&req, Instant::now()).unwrap_err();
+    assert_eq!(
+        err,
+        SupervisorError::AccountUnavailable("acct".into(), "confinement")
+    );
+    store.trust(&a.id).unwrap();
+    let id = sup.start(&req, Instant::now()).unwrap();
+    sup.stop(&id).unwrap();
+    drop(sup);
+    let _ = std::fs::remove_dir_all(dir);
+    let _ = std::fs::remove_dir_all(dir2);
+    let _ = std::fs::remove_dir_all(home);
+}

@@ -152,8 +152,15 @@ impl Node {
         workspaces.set_settings(read_policy(&cfg.data_dir.join(POLICY_FILE)).workspaces);
         sup.set_workspaces(Arc::clone(&workspaces));
         // ADR-0084: the secrets this node holds, and which kind may receive which (the node's own policy; the hub cannot set it).
-        // ADR-0134: the accounts the owner made here (`agora node account`), read again at each launch.
-        sup.set_accounts(crate::accounts::AccountStore::in_data(&cfg.data_dir));
+        // ADR-0134: the accounts the owner made here (`agora node account`), read again at each launch. Amendment A: their folders
+        // live beside the data folder when the node has a home of its own, and those still inside it are moved now, except an
+        // account a run the ledger keeps (held or interrupted) may use: it moves at a later start.
+        let accounts =
+            crate::accounts::AccountStore::in_node(&cfg.data_dir, super::node_home(cfg).as_deref());
+        let kept = crate::ledger::read_entries(&cfg.data_dir).unwrap_or_default();
+        accounts.migrate(&|a| crate::accounts::ledger_uses(&kept, a));
+        sup.set_accounts(accounts);
+        sup.set_account_ledger(cfg.data_dir.clone());
         sup.set_credentials(crate::credentials::Credentials::new(
             crate::credentials::SecretStore::in_data(&cfg.data_dir),
             read_policy(&cfg.data_dir.join(POLICY_FILE)).credentials,

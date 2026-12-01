@@ -1945,6 +1945,11 @@ pub const HOLDER_PROOF_REQUIRED: bool = cfg!(windows);
 /// refused before it is read.
 pub const TERMINAL_REF_MAX: usize = 64;
 
+/// ADR-0134 Amendment A: a confined agent can be granted its own account folder (Linux: one more Landlock path; macOS: a write reopened
+/// after the deny on the node's home). Not yet on Windows, where the folder's ACE must go through the confinement ledger first; there a
+/// confined launch with an account stays refused.
+pub const ACCOUNT_FOLDER_GRANT: bool = cfg!(any(target_os = "linux", target_os = "macos"));
+
 /// True where a confined agent gets a temp folder of its own (`TMPDIR`, `TEMP`, `TMP` point at it): on macOS the per-user temp folder
 /// is private to the sandbox and on Windows the profile's is out of reach, so without one compilers and `mktemp` fail. On Linux the
 /// shared `/tmp` is writable to the agent instead. Callers use this instead of a `cfg`.
@@ -2904,6 +2909,21 @@ pub fn open_lock_private(path: &std::path::Path) -> io::Result<std::fs::File> {
             .read(true)
             .write(true)
             .open(path)
+    }
+}
+
+/// Makes `to` a symbolic link with the same target as the link `from` (the target is copied as written, never followed or resolved).
+/// Used when a folder is copied across file systems (ADR-0134 Amendment A, an account folder's move). `Unsupported` where links need a
+/// privilege the node does not ask for (Windows): the caller then keeps the folder where it was.
+pub fn copy_link(from: &std::path::Path, to: &std::path::Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(std::fs::read_link(from)?, to)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (from, to);
+        Err(io::Error::from(io::ErrorKind::Unsupported))
     }
 }
 

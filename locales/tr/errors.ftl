@@ -62,7 +62,8 @@ agent-sign_in_required = Bu ajanın başlayabilmesi için bu makinede oturum aç
 agent-account_unavailable = { $kind }, bu makinede onun için seçilen hesapla başlatılmadı{ $reason ->
         [no_isolation] : bu tür bir hesabın ayarlarını ayrı tutamıyor, bu yüzden onun için hesap seçilemez.
         [missing] : o hesabın klasörü yok. agora node account use ile başka bir hesap seçin ya da hiçbirini.
-        [confined] : ajanlar burada kısıtlı çalışıyor ve kısıtlı bir ajan henüz bir hesap kullanamıyor.
+        [confined] : ajanlar burada kısıtlı çalışıyor ve bu makine o hesabın klasörünü kısıtlı bir ajana henüz veremiyor (bir çalışma onu hâlâ eski yerinde kullanıyor ya da sistem veya bu düğümün düzeni buna izin vermiyor).
+        [confinement] : o hesabı daha önce kısıtlı bir ajan kullandı, bu yüzden sahip agora node account trust çalıştırana kadar daha gevşek kısıtlanmış bir ajan onu kullanamaz.
         [unreadable] : bu makinedeki hesap listesi okunamıyor.
        *[other] .
     } Onun yerine başka hiçbir şey kullanılmadı.
