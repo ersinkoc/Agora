@@ -16,7 +16,7 @@ use agora_protocol::v1::{
     command_request, command_response, CommandRequest, CommandResponse, EventAck, ResumeOk, Welcome,
 };
 use agora_protocol::ws::{self, Conn, TransportError};
-use agora_protocol::Frame;
+use agora_protocol::{Error, ErrorCode, Frame};
 use prost::Message;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
@@ -255,7 +255,15 @@ impl Drop for PostJob {
 #[derive(Default)]
 pub struct MeshOut {
     jobs: std::sync::Mutex<Option<tokio::sync::mpsc::UnboundedSender<PostJob>>>,
+    /// ADR-0019 Amendment A (t-601): the release streams this node fetches on the current connection: the hub's frames of each go to
+    /// its fetch (at most [`RELEASE_FRAMES`] waiting; a hub past the node's credit loses the stream).
+    releases: std::sync::Mutex<std::collections::HashMap<u32, std::sync::mpsc::SyncSender<Frame>>>,
+    /// This node's frames on those streams (its credit, its end), sent on the connection while nothing more urgent waits.
+    release_out: std::sync::Mutex<Option<tokio::sync::mpsc::UnboundedSender<Frame>>>,
 }
+
+/// The hub's frames of one release stream the node holds at most: four times its credit window in the largest chunks.
+pub const RELEASE_FRAMES: usize = 64;
 
 impl MeshOut {
     /// A job that cannot be queued is dropped, which fails it with `node.offline`.
@@ -270,14 +278,201 @@ impl MeshOut {
         Arc::new(Self::default())
     }
 
-    fn connect(&self) -> tokio::sync::mpsc::UnboundedReceiver<PostJob> {
+    fn connect(&self) -> MeshIn {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         *self.jobs.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
-        rx
+        let (out_tx, out_rx) = tokio::sync::mpsc::unbounded_channel();
+        *self.release_out.lock().unwrap_or_else(|e| e.into_inner()) = Some(out_tx);
+        MeshIn {
+            jobs: rx,
+            release_out: out_rx,
+        }
     }
 
+    /// The connection ended: no job is taken, and every release stream ends (its fetch sees the end).
     fn disconnect(&self) {
         *self.jobs.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.release_out.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.releases
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+
+    /// Holds release stream `stream` for a fetch: the hub's frames on it go to the receiver. An id this node already holds for a
+    /// release is refused (a hub naming it twice would mix two binaries).
+    fn take_release(&self, stream: u32) -> Result<std::sync::mpsc::Receiver<Frame>, Error> {
+        let mut held = self.releases.lock().unwrap_or_else(|e| e.into_inner());
+        if held.contains_key(&stream) {
+            return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "stream"));
+        }
+        let (tx, rx) = std::sync::mpsc::sync_channel(RELEASE_FRAMES);
+        held.insert(stream, tx);
+        Ok(rx)
+    }
+
+    /// Whether `stream` is a release stream this node fetches.
+    fn holds_release(&self, stream: u32) -> bool {
+        self.releases
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(&stream)
+    }
+
+    /// The hub's frame `f` of a release stream, to its fetch. A close ends the stream; a fetch that does not keep up with its own
+    /// credit (the hub sent past it) loses the stream, and the hub is told.
+    fn deliver_release(&self, f: Frame) {
+        let stream = f.stream_id;
+        let closes = f.kind == STREAM_CLOSE;
+        let mut g = self.releases.lock().unwrap_or_else(|e| e.into_inner());
+        let kept = g.get(&stream).is_some_and(|tx| tx.try_send(f).is_ok());
+        if closes || !kept {
+            g.remove(&stream);
+        }
+        drop(g);
+        if !kept && !closes {
+            self.send_release(frame(stream, STREAM_CLOSE, Vec::new()));
+        }
+    }
+
+    fn send_release(&self, f: Frame) -> bool {
+        self.release_out
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|tx| tx.send(f).is_ok())
+    }
+}
+
+/// What a connection takes from [`MeshOut`]: the jobs to send, and the frames of this node's release streams.
+struct MeshIn {
+    jobs: tokio::sync::mpsc::UnboundedReceiver<PostJob>,
+    release_out: tokio::sync::mpsc::UnboundedReceiver<Frame>,
+}
+
+/// ADR-0019 Amendment A (t-601): one release stream this node fetches on the current connection (see `crate::updates`): the hub's
+/// frames arrive on it, this node's go out through it. Dropping it closes the stream toward the hub unless it ended.
+pub struct MeshReleaseStream {
+    out: Arc<MeshOut>,
+    stream: u32,
+    rx: std::sync::mpsc::Receiver<Frame>,
+    ended: bool,
+}
+
+impl MeshReleaseStream {
+    /// The next frame from the hub, waiting at most `wait`.
+    pub fn recv(&mut self, wait: Duration) -> crate::updates::Received {
+        use crate::updates::Received;
+        match self.rx.recv_timeout(wait) {
+            Ok(f) if f.kind == STREAM_CLOSE => {
+                self.ended = true;
+                Received::Ended
+            }
+            Ok(f) => Received::Frame(f.kind, f.payload),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Received::TimedOut,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                self.ended = true;
+                Received::Ended
+            }
+        }
+    }
+
+    /// Sends one of this node's frames on the stream; `false` when the connection is gone.
+    pub fn send(&mut self, kind: u8, payload: Vec<u8>) -> bool {
+        self.out.send_release(frame(self.stream, kind, payload))
+    }
+}
+
+impl Drop for MeshReleaseStream {
+    fn drop(&mut self) {
+        self.out
+            .releases
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.stream);
+        if !self.ended {
+            let _ = self
+                .out
+                .send_release(frame(self.stream, STREAM_CLOSE, Vec::new()));
+        }
+    }
+}
+
+impl MeshOut {
+    /// One request of this node's own to the hub, waited for at most `wait` (off the connection's thread: `done` must not block).
+    fn ask(
+        &self,
+        command: command_request::Command,
+        wait: Duration,
+    ) -> Result<agora_protocol::v1::CommandOk, Error> {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        self.request(
+            command,
+            "",
+            Box::new(move |r| {
+                let _ = tx.try_send(r);
+            }),
+        );
+        match rx.recv_timeout(wait) {
+            Ok(Ok(ok)) => Ok(ok),
+            Ok(Err(code)) => Err(Error::new(ErrorCode::parse(&code))),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                Err(Error::new(ErrorCode::NodeTimeout))
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                Err(Error::new(ErrorCode::NodeOffline))
+            }
+        }
+    }
+}
+
+impl crate::updates::ReleaseSource for Arc<MeshOut> {
+    fn list(&self, channel: &str) -> Result<agora_protocol::v1::ReleaseListResult, Error> {
+        let ok = self.ask(
+            command_request::Command::ReleaseList(agora_protocol::v1::ReleaseList {
+                channel: channel.into(),
+            }),
+            crate::updates::ANSWER_WAIT,
+        )?;
+        match ok.result {
+            Some(agora_protocol::v1::command_ok::Result::ReleaseList(l)) => Ok(l),
+            _ => Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "result")),
+        }
+    }
+
+    fn fetch(
+        &self,
+        version: &str,
+        target: &str,
+    ) -> Result<
+        (
+            agora_protocol::v1::ReleaseFetchResult,
+            Box<dyn crate::updates::ReleaseStream>,
+        ),
+        Error,
+    > {
+        let ok = self.ask(
+            command_request::Command::ReleaseFetch(agora_protocol::v1::ReleaseFetch {
+                version: version.into(),
+                target: target.into(),
+            }),
+            crate::updates::ANSWER_WAIT,
+        )?;
+        let Some(agora_protocol::v1::command_ok::Result::ReleaseFetch(r)) = ok.result else {
+            return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "result"));
+        };
+        if r.stream < FIRST_DYNAMIC_STREAM {
+            return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "stream"));
+        }
+        // Taken now: the hub sends nothing on it before this node's first credit.
+        let rx = self.take_release(r.stream)?;
+        let stream = MeshReleaseStream {
+            out: Arc::clone(self),
+            stream: r.stream,
+            rx,
+            ended: false,
+        };
+        Ok((r, Box::new(stream)))
     }
 }
 
@@ -826,7 +1021,10 @@ where
         }
     });
     // Messages this node's agents send to agents on other nodes go out on this connection while it is up.
-    let mut jobs = mesh_out.map(MeshOut::connect);
+    let (mut jobs, mut release_out) = match mesh_out.map(MeshOut::connect) {
+        Some(m) => (Some(m.jobs), Some(m.release_out)),
+        None => (None, None),
+    };
     let _disconnect = Disconnect {
         out: mesh_out,
         mesh: mesh.as_deref(),
@@ -983,6 +1181,15 @@ where
                         previews.remove(&f.stream_id);
                     }
                 }
+                waited = Wake::now();
+                continue;
+            }
+            // ADR-0019 Amendment A: this node's credit and end on a release stream, behind answers and terminal frames.
+            Some(f) = async { match release_out.as_mut() { Some(r) => r.recv().await, None => std::future::pending().await } }, if relay_rx.is_empty() && answers.is_empty() => {
+                if waited.jumped(live.suspended_after) {
+                    return Err(LinkError::Suspended);
+                }
+                put(&mut conn, &f, limit).await?;
                 waited = Wake::now();
                 continue;
             }
@@ -1345,7 +1552,21 @@ where
                         alive.store(false, Ordering::Release);
                     });
                 }
+                // ADR-0019 Amendment A: a release binary this node fetches: the hub's data and its end, to the fetch (no relay uses
+                // these kinds; the stream's close is handled with the relays' below, so a relay on the same id is never robbed of it).
+                (stream, kinds::RELEASE_DATA | kinds::RELEASE_END)
+                    if stream >= FIRST_DYNAMIC_STREAM
+                        && mesh_out.is_some_and(|m| m.holds_release(stream)) =>
+                {
+                    if let Some(m) = mesh_out {
+                        m.deliver_release(f);
+                    }
+                }
                 (stream, STREAM_CLOSE) if stream >= FIRST_DYNAMIC_STREAM => {
+                    // ADR-0019 Amendment A: a release stream on this id ends too.
+                    if let Some(m) = mesh_out.filter(|m| m.holds_release(stream)) {
+                        m.deliver_release(frame(stream, STREAM_CLOSE, Vec::new()));
+                    }
                     // ADR-0088: nothing more of a preview connection goes to the hub on this stream; the node hears the close.
                     previews.remove(&stream);
                     if let Some(r) = relays.0.remove(&stream) {
@@ -2619,8 +2840,11 @@ mod tests {
     }
 
     /// What the fake hub does once the handshake is over.
-    #[derive(Clone, Copy)]
+    #[derive(Clone)]
     enum Hub {
+        /// ADR-0019 Amendment A: answers pings, `ReleaseList` with one release (its manifest, signature) and `ReleaseFetch` with
+        /// stream 1000, on which it sends the program as the node's credit allows, then its end and close.
+        Releases(Arc<(Vec<u8>, String, Vec<u8>)>),
         /// Answers every `PING` with a `PONG` and says nothing else: an idle but healthy hub.
         Answers,
         /// Keeps the connection open and never sends or reads anything again: a frozen hub, a sleeping laptop, a dead NAT entry.
@@ -2705,6 +2929,90 @@ mod tests {
                     Hub::Stalls => {
                         tokio::time::sleep(Duration::from_secs(60)).await;
                         drop(c);
+                    }
+                    Hub::Releases(r) => {
+                        let (manifest, sig, program) = (&r.0, &r.1, &r.2);
+                        let mut sent = 0usize;
+                        let answer = |id: String, ok: agora_protocol::v1::command_ok::Result| {
+                            frame(
+                                STREAM_COMMANDS,
+                                1,
+                                CommandResponse {
+                                    request_id: id,
+                                    result: Some(command_response::Result::Ok(
+                                        agora_protocol::v1::CommandOk { result: Some(ok) },
+                                    )),
+                                }
+                                .encode_to_vec(),
+                            )
+                        };
+                        while let Ok(Some(f)) = c.recv().await {
+                            match (f.stream_id, f.kind) {
+                                (STREAM_CONTROL, kinds::PING) => {
+                                    let _ = c
+                                        .send(&frame(STREAM_CONTROL, kinds::PONG, f.payload))
+                                        .await;
+                                }
+                                (STREAM_COMMANDS, 0) => {
+                                    let req = CommandRequest::decode(f.payload.as_slice()).unwrap();
+                                    let ok = match req.command {
+                                        Some(command_request::Command::ReleaseList(_)) => {
+                                            agora_protocol::v1::command_ok::Result::ReleaseList(
+                                                agora_protocol::v1::ReleaseListResult {
+                                                    releases: vec![
+                                                        agora_protocol::v1::ReleaseEntry {
+                                                            version: "0.3.50".into(),
+                                                            channel: "stable".into(),
+                                                            manifest: manifest.clone(),
+                                                            manifest_sig: sig.clone(),
+                                                            ..Default::default()
+                                                        },
+                                                    ],
+                                                    hub_version: "0.3.50".into(),
+                                                },
+                                            )
+                                        }
+                                        Some(command_request::Command::ReleaseFetch(_)) => {
+                                            agora_protocol::v1::command_ok::Result::ReleaseFetch(
+                                                agora_protocol::v1::ReleaseFetchResult {
+                                                    stream: 1000,
+                                                    size: program.len() as u64,
+                                                    sha256: crate::release::tests::sha_hex(program),
+                                                },
+                                            )
+                                        }
+                                        _ => continue,
+                                    };
+                                    let _ = c.send(&answer(req.request_id, ok)).await;
+                                }
+                                (1000, kinds::RELEASE_CREDIT) => {
+                                    let credit = agora_protocol::v1::PreviewCredit::decode(
+                                        f.payload.as_slice(),
+                                    )
+                                    .unwrap();
+                                    let until = (sent + credit.bytes as usize).min(program.len());
+                                    while sent < until {
+                                        let n = (until - sent).min(16 * 1024);
+                                        let _ = c
+                                            .send(&frame(
+                                                1000,
+                                                kinds::RELEASE_DATA,
+                                                program[sent..sent + n].to_vec(),
+                                            ))
+                                            .await;
+                                        sent += n;
+                                    }
+                                    if sent == program.len() {
+                                        let _ = c
+                                            .send(&frame(1000, kinds::RELEASE_END, Vec::new()))
+                                            .await;
+                                        let _ =
+                                            c.send(&frame(1000, STREAM_CLOSE, Vec::new())).await;
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
                     }
                 }
             });
@@ -2873,6 +3181,96 @@ mod tests {
         let (answer, after) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(answer, Err("node.timeout".to_string()));
         assert!(after >= POSTS.post_deadline, "{after:?}");
+    }
+
+    /// ADR-0019 Amendment A: a stream id held for one release is not taken for another; a hub that sends past the credit (more than
+    /// the fetch holds) loses the stream; a close ends it.
+    #[test]
+    fn a_release_stream_id_is_held_once_and_an_overflow_drops_it() {
+        let out = MeshOut::new();
+        let _rx = out.take_release(1000).unwrap();
+        assert_eq!(
+            out.take_release(1000).unwrap_err().code,
+            ErrorCode::ProtocolInvalidMessage
+        );
+        for _ in 0..RELEASE_FRAMES {
+            out.deliver_release(frame(1000, kinds::RELEASE_DATA, vec![1]));
+        }
+        assert!(out.holds_release(1000));
+        out.deliver_release(frame(1000, kinds::RELEASE_DATA, vec![1]));
+        assert!(
+            !out.holds_release(1000),
+            "one frame past what the fetch holds drops the stream"
+        );
+        let _rx = out.take_release(1001).unwrap();
+        out.deliver_release(frame(1001, STREAM_CLOSE, Vec::new()));
+        assert!(!out.holds_release(1001));
+    }
+
+    /// ADR-0019 Amendment A (t-601): over a real connection, the node lists the hub's releases, fetches the binary on the stream the
+    /// hub names under its own credit, and checks it; the frames reach the fetch through the link's release streams.
+    #[test]
+    fn a_release_binary_comes_over_the_link_under_the_nodes_credit() {
+        use crate::release::tests::{manifest, sha_hex, Key};
+        const LINK: Liveness = Liveness {
+            ping_every: Duration::from_millis(50),
+            deadline: Duration::from_millis(3000),
+            suspended_after: Duration::from_millis(2000),
+            post_deadline: POST_DEADLINE,
+        };
+        let key = Key::new();
+        let program: Vec<u8> = (0..600_000u32).map(|i| (i * 13 % 241) as u8).collect();
+        let text = manifest("0.3.50", "stable", &program);
+        let sig = key.sign(crate::release::MANIFEST_NAMESPACE, text.as_bytes());
+        let wanted = crate::updates::Wanted {
+            version: "0.3.50".into(),
+            channel: "stable".into(),
+            target: "x86_64-unknown-linux-gnu".into(),
+            manifest_sha256: sha_hex(text.as_bytes()),
+            binary_sha256: sha_hex(&program),
+        };
+        let hub = Hub::Releases(Arc::new((text.into_bytes(), sig, program.clone())));
+        let dir = std::env::temp_dir().join(format!("agora-link-release-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = MeshOut::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let fetcher = Arc::clone(&out);
+        let (public, staging) = (key.public(), dir.clone());
+        std::thread::spawn(move || {
+            let up = std::time::Instant::now() + Duration::from_secs(10);
+            while fetcher
+                .jobs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_none()
+                && std::time::Instant::now() < up
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let _ = tx.send(crate::updates::fetch_release(
+                &fetcher, &public, &wanted, &staging,
+            ));
+        });
+        let (r, _) = talk_posting(
+            "release",
+            hub,
+            Duration::from_millis(4000),
+            None,
+            LINK,
+            Some(Arc::clone(&out)),
+        );
+        assert!(r.is_ok(), "the link stays up: {r:?}");
+        let (file, t) = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), program);
+        assert_eq!(t.size, 600_000);
+        // The stream was let go once fetched, and every release stream ends with the connection.
+        assert!(out
+            .releases
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

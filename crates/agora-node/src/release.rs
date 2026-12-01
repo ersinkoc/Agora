@@ -208,19 +208,19 @@ pub fn check_program(path: &Path, t: &Target) -> Result<(), Error> {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use ring::rand::SystemRandom;
     use ring::signature::{Ed25519KeyPair, KeyPair};
 
-    struct Key(Ed25519KeyPair);
+    pub(crate) struct Key(Ed25519KeyPair);
 
     impl Key {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let pkcs8 = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
             Self(Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap())
         }
-        fn public(&self) -> PublicKey {
+        pub(crate) fn public(&self) -> PublicKey {
             let raw = self.0.public_key().as_ref();
             let mut blob = Vec::new();
             for part in [sshsig::KEY_TYPE.as_bytes(), raw] {
@@ -235,14 +235,14 @@ mod tests {
             .unwrap()
         }
         /// An SSHSIG of `message` under `namespace`, as `ssh-keygen -Y sign` makes it.
-        fn sign(&self, namespace: &str, message: &[u8]) -> String {
+        pub(crate) fn sign(&self, namespace: &str, message: &[u8]) -> String {
             let data = sshsig::signed_data(namespace, b"", b"sha512", &sshsig::sha512(message));
             let sig = self.0.sign(&data);
             sshsig::armour(&self.public().blob(), namespace, sig.as_ref())
         }
     }
 
-    fn sha_hex(b: &[u8]) -> String {
+    pub(crate) fn sha_hex(b: &[u8]) -> String {
         ring::digest::digest(&ring::digest::SHA256, b)
             .as_ref()
             .iter()
@@ -250,7 +250,7 @@ mod tests {
             .collect()
     }
 
-    fn manifest(version: &str, channel: &str, program: &[u8]) -> String {
+    pub(crate) fn manifest(version: &str, channel: &str, program: &[u8]) -> String {
         format!(
             "{{\"format\":1,\"version\":\"{version}\",\"channel\":\"{channel}\",\"published_ms\":5,\"targets\":[{{\"target\":\"aarch64-apple-darwin\",\"file\":\"agora-aarch64-apple-darwin\",\"size\":3,\"sha256\":\"{}\"}},{{\"target\":\"x86_64-unknown-linux-gnu\",\"file\":\"agora-x86_64-unknown-linux-gnu\",\"size\":{},\"sha256\":\"{}\"}}]}}\n",
             sha_hex(b"mac"),

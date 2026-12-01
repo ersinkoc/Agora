@@ -1,0 +1,472 @@
+//! ADR-0019 Amendment A (t-601): a node's update from its hub, the fetch and its checks. The hub's word is never trusted: the node
+//! takes the release the person signed (`NodeUpdate`: version, channel, target, the manifest's and the binary's SHA-256), asks the hub
+//! for its releases of that channel (`ReleaseList`), checks that the manifest the hub hands over is the one signed (its SHA-256) and
+//! that the release key this node pins signed it (`release::verify_manifest`), that it names this version, channel and target and the
+//! binary signed, then fetches that binary on a stream of its link under its own credit (`ReleaseFetch`, frame kinds 23 to 25) into a
+//! private staging folder, and checks the file's size and SHA-256 against its own copy of the entry before anything uses it. Applying
+//! it (the swap) is a later step.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use agora_protocol::frame::kinds::{RELEASE_CREDIT, RELEASE_DATA, RELEASE_END};
+use agora_protocol::sshsig::PublicKey;
+use agora_protocol::{v1, Error, ErrorCode};
+use prost::Message;
+
+use crate::release;
+
+/// The credit this node grants a release stream at a time; more as it writes half of it.
+pub const WINDOW: u32 = 256 * 1024;
+/// How long the node waits for the hub's next frame of a release stream.
+pub const FRAME_WAIT: Duration = Duration::from_secs(60);
+/// How long the node waits for the hub's answer to `ReleaseList` or `ReleaseFetch`.
+pub const ANSWER_WAIT: Duration = Duration::from_secs(30);
+
+/// What the hub gives an update: its releases and one binary's stream (the uplink's `MeshOut`; a fake hub in tests).
+pub trait ReleaseSource {
+    /// `ReleaseList` for `channel`.
+    fn list(&self, channel: &str) -> Result<v1::ReleaseListResult, Error>;
+    /// `ReleaseFetch`: the hub's answer and the stream it named, taken before any credit is granted.
+    fn fetch(
+        &self,
+        version: &str,
+        target: &str,
+    ) -> Result<(v1::ReleaseFetchResult, Box<dyn ReleaseStream>), Error>;
+}
+
+/// One release stream as the node sees it.
+pub trait ReleaseStream {
+    /// The hub's next frame, waiting at most `wait`.
+    fn recv(&mut self, wait: Duration) -> Received;
+    /// Sends one of the node's frames (its credit, its end); `false` when the link is gone.
+    fn send(&mut self, kind: u8, payload: Vec<u8>) -> bool;
+}
+
+impl ReleaseStream for crate::uplink_client::MeshReleaseStream {
+    fn recv(&mut self, wait: Duration) -> Received {
+        crate::uplink_client::MeshReleaseStream::recv(self, wait)
+    }
+    fn send(&mut self, kind: u8, payload: Vec<u8>) -> bool {
+        crate::uplink_client::MeshReleaseStream::send(self, kind, payload)
+    }
+}
+
+/// What a release stream gave.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Received {
+    /// One frame: its kind and payload.
+    Frame(u8, Vec<u8>),
+    /// The stream (or the link) ended.
+    Ended,
+    /// Nothing came in time.
+    TimedOut,
+}
+
+/// The release a person's signed decision names (`NodeUpdate`, checked by `Grants::node_update_action`).
+#[derive(Debug, Clone)]
+pub struct Wanted {
+    pub version: String,
+    pub channel: String,
+    pub target: String,
+    pub manifest_sha256: String,
+    pub binary_sha256: String,
+}
+
+impl From<&v1::NodeUpdate> for Wanted {
+    fn from(u: &v1::NodeUpdate) -> Self {
+        Self {
+            version: u.version.clone(),
+            channel: u.channel.clone(),
+            target: u.target.clone(),
+            manifest_sha256: u.manifest_sha256.clone(),
+            binary_sha256: u.binary_sha256.clone(),
+        }
+    }
+}
+
+fn sha256_hex(b: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA256, b)
+        .as_ref()
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect()
+}
+
+fn signature(what: &str) -> Error {
+    Error::new(ErrorCode::UpdateSignature).with("what", what)
+}
+
+/// The release `w` from `src`, checked as the module says, as a file in `staging` (a private folder of this update's own), with its
+/// entry. Nothing of the hub's is believed: the manifest must be the one signed and verify under `key`, the binary the one it names
+/// and the person signed, the stream within this node's credit and no longer than the entry. On any refusal the file is removed.
+pub fn fetch_release(
+    src: &dyn ReleaseSource,
+    key: &PublicKey,
+    w: &Wanted,
+    staging: &Path,
+) -> Result<(PathBuf, release::Target), Error> {
+    let listed = src.list(&w.channel)?;
+    let entry = listed
+        .releases
+        .iter()
+        .find(|e| e.version == w.version)
+        .ok_or_else(|| {
+            Error::new(ErrorCode::UpdateNotAvailable).with("version", w.version.as_str())
+        })?;
+    // The manifest the person's device saw and signed, byte for byte, then the release key's signature over it.
+    if entry.manifest.len() > release::MAX_MANIFEST_BYTES
+        || sha256_hex(&entry.manifest) != w.manifest_sha256
+    {
+        return Err(signature("manifest"));
+    }
+    let manifest = release::verify_manifest(&entry.manifest, &entry.manifest_sig, key)?;
+    let target = release::entry(&manifest, &w.version, &w.channel, &w.target)?.clone();
+    if target.sha256 != w.binary_sha256 {
+        return Err(signature("binary"));
+    }
+    if target.size > release::MAX_PROGRAM_BYTES {
+        return Err(Error::new(ErrorCode::UpdateTooLarge));
+    }
+    let (answer, mut stream) = src.fetch(&w.version, &w.target)?;
+    if answer.size != target.size || answer.sha256 != target.sha256 {
+        return Err(signature("binary"));
+    }
+    let file = staging.join(&target.file);
+    let received = receive(stream.as_mut(), &file, target.size)
+        .and_then(|()| release::check_program(&file, &target));
+    if let Err(e) = received {
+        let _ = std::fs::remove_file(&file);
+        return Err(e);
+    }
+    Ok((file, target))
+}
+
+/// Writes the stream's `size` bytes to `file` (created new), granting [`WINDOW`] of credit at a time and more as half of it is
+/// written. More than `size`, or data past the credit, is refused (`update.signature`, binary) and the stream ended; an end before
+/// `size` bytes is `update.not_available`, a silent hub `node.timeout`, a lost link `node.offline`.
+fn receive(stream: &mut dyn ReleaseStream, file: &Path, size: u64) -> Result<(), Error> {
+    let end = |stream: &mut dyn ReleaseStream, why: v1::PreviewCloseReason, got: u64| {
+        let e = v1::PreviewEnd {
+            reason: why as i32,
+            bytes_to_target: got,
+            bytes_from_target: 0,
+        };
+        let _ = stream.send(RELEASE_END, e.encode_to_vec());
+    };
+    let mut out = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(file)
+        .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "update.staging"))?;
+    let first = u32::try_from(size.min(u64::from(WINDOW)))
+        .unwrap_or(WINDOW)
+        .max(1);
+    if !stream.send(
+        RELEASE_CREDIT,
+        v1::PreviewCredit { bytes: first }.encode_to_vec(),
+    ) {
+        return Err(Error::new(ErrorCode::NodeOffline));
+    }
+    let mut credit = u64::from(first);
+    let mut got: u64 = 0;
+    let mut owed: u64 = 0;
+    loop {
+        match stream.recv(FRAME_WAIT) {
+            Received::Frame(RELEASE_DATA, data) => {
+                let n = data.len() as u64;
+                if n > credit || got + n > size {
+                    end(stream, v1::PreviewCloseReason::Protocol, got);
+                    return Err(signature("binary"));
+                }
+                out.write_all(&data).map_err(|_| {
+                    Error::new(ErrorCode::Internal).with("incident_id", "update.staging")
+                })?;
+                credit -= n;
+                got += n;
+                owed += n;
+                let left = size - got;
+                if owed >= u64::from(WINDOW / 2) && left > credit {
+                    let more = u32::try_from(owed.min(left - credit)).unwrap_or(WINDOW);
+                    if !stream.send(
+                        RELEASE_CREDIT,
+                        v1::PreviewCredit { bytes: more }.encode_to_vec(),
+                    ) {
+                        return Err(Error::new(ErrorCode::NodeOffline));
+                    }
+                    credit += u64::from(more);
+                    owed = 0;
+                }
+            }
+            Received::Frame(RELEASE_END, _) if got == size => break,
+            Received::Frame(RELEASE_END, _) => {
+                return Err(Error::new(ErrorCode::UpdateNotAvailable));
+            }
+            Received::Frame(_, _) => {}
+            Received::Ended if got == size => break,
+            Received::Ended => return Err(Error::new(ErrorCode::NodeOffline)),
+            Received::TimedOut => {
+                end(stream, v1::PreviewCloseReason::Expired, got);
+                return Err(Error::new(ErrorCode::NodeTimeout));
+            }
+        }
+    }
+    out.flush()
+        .and_then(|()| out.sync_all())
+        .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "update.staging"))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use crate::release::tests::{manifest, sha_hex, Key};
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    use std::rc::Rc;
+
+    const VERSION: &str = "0.3.50";
+    const TARGET: &str = "x86_64-unknown-linux-gnu";
+    const CHUNK: usize = 16 * 1024;
+
+    /// What the fake hub saw of the node.
+    #[derive(Default)]
+    struct Seen {
+        fetched: bool,
+        credits: Vec<u32>,
+        /// The most data the hub was ever allowed to send beyond what it sent.
+        most_outstanding: u64,
+    }
+
+    /// A hub as the node meets it: one release, its manifest signed by `signer`, the binary streamed as the node's credit allows
+    /// (`flip` changes one byte of it on the way; `greedy` sends without waiting for credit, past the entry too).
+    struct Hub {
+        manifest: Vec<u8>,
+        sig: String,
+        program: Vec<u8>,
+        flip: Option<usize>,
+        greedy: bool,
+        seen: Rc<RefCell<Seen>>,
+    }
+
+    impl Hub {
+        fn new(signer: &Key, program: &[u8]) -> Self {
+            let text = manifest(VERSION, "stable", program);
+            Self {
+                sig: signer.sign(release::MANIFEST_NAMESPACE, text.as_bytes()),
+                manifest: text.into_bytes(),
+                program: program.to_vec(),
+                flip: None,
+                greedy: false,
+                seen: Rc::default(),
+            }
+        }
+    }
+
+    struct Stream {
+        data: VecDeque<u8>,
+        credit: u64,
+        greedy: bool,
+        seen: Rc<RefCell<Seen>>,
+        ended: bool,
+    }
+
+    impl ReleaseStream for Stream {
+        fn recv(&mut self, _wait: Duration) -> Received {
+            if self.data.is_empty() {
+                if self.ended {
+                    return Received::Ended;
+                }
+                self.ended = true;
+                return Received::Frame(RELEASE_END, Vec::new());
+            }
+            if self.greedy {
+                let n = self.data.len().min(CHUNK);
+                return Received::Frame(RELEASE_DATA, self.data.drain(..n).collect());
+            }
+            if self.credit == 0 {
+                return Received::TimedOut;
+            }
+            let n = self.data.len().min(CHUNK).min(self.credit as usize);
+            self.credit -= n as u64;
+            Received::Frame(RELEASE_DATA, self.data.drain(..n).collect())
+        }
+        fn send(&mut self, kind: u8, payload: Vec<u8>) -> bool {
+            if kind == RELEASE_CREDIT {
+                let c = v1::PreviewCredit::decode(payload.as_slice()).unwrap();
+                self.credit += u64::from(c.bytes);
+                let mut s = self.seen.borrow_mut();
+                s.credits.push(c.bytes);
+                s.most_outstanding = s.most_outstanding.max(self.credit);
+            }
+            true
+        }
+    }
+
+    impl ReleaseSource for Hub {
+        fn list(&self, channel: &str) -> Result<v1::ReleaseListResult, Error> {
+            assert_eq!(channel, "stable");
+            Ok(v1::ReleaseListResult {
+                releases: vec![v1::ReleaseEntry {
+                    version: VERSION.into(),
+                    channel: "stable".into(),
+                    manifest: self.manifest.clone(),
+                    manifest_sig: self.sig.clone(),
+                    ..Default::default()
+                }],
+                hub_version: VERSION.into(),
+            })
+        }
+        fn fetch(
+            &self,
+            version: &str,
+            target: &str,
+        ) -> Result<(v1::ReleaseFetchResult, Box<dyn ReleaseStream>), Error> {
+            assert_eq!((version, target), (VERSION, TARGET));
+            self.seen.borrow_mut().fetched = true;
+            let mut data = self.program.clone();
+            if let Some(i) = self.flip {
+                data[i] ^= 1;
+            }
+            if self.greedy {
+                data.extend([9u8; 10]);
+            }
+            let answer = v1::ReleaseFetchResult {
+                stream: 7,
+                size: self.program.len() as u64,
+                sha256: sha_hex(&self.program),
+            };
+            Ok((
+                answer,
+                Box::new(Stream {
+                    data: data.into(),
+                    credit: 0,
+                    greedy: self.greedy,
+                    seen: Rc::clone(&self.seen),
+                    ended: false,
+                }),
+            ))
+        }
+    }
+
+    fn wanted(hub: &Hub) -> Wanted {
+        Wanted {
+            version: VERSION.into(),
+            channel: "stable".into(),
+            target: TARGET.into(),
+            manifest_sha256: sha_hex(&hub.manifest),
+            binary_sha256: sha_hex(&hub.program),
+        }
+    }
+
+    fn staging(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("agora-updates-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn program() -> Vec<u8> {
+        (0..700_000u32).map(|i| (i * 31 % 253) as u8).collect()
+    }
+
+    #[test]
+    fn the_signed_release_is_fetched_under_the_nodes_credit_and_checked() {
+        let key = Key::new();
+        let hub = Hub::new(&key, &program());
+        let dir = staging("good");
+        let (file, t) = fetch_release(&hub, &key.public(), &wanted(&hub), &dir).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), program());
+        assert_eq!((t.target.as_str(), t.size), (TARGET, 700_000));
+        let seen = hub.seen.borrow();
+        assert!(
+            seen.credits.len() > 2,
+            "credit is granted as the file is written: {:?}",
+            seen.credits
+        );
+        assert!(
+            seen.most_outstanding <= u64::from(WINDOW),
+            "never more than the window at once"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// agora-ac's required test: the hub hands over a manifest signed by another key: refused before anything is fetched.
+    #[test]
+    fn a_manifest_signed_by_another_key_is_refused_before_any_fetch() {
+        let pinned = Key::new();
+        let hub = Hub::new(&Key::new(), &program());
+        let dir = staging("other-key");
+        let e = fetch_release(&hub, &pinned.public(), &wanted(&hub), &dir).unwrap_err();
+        assert_eq!(e.code, ErrorCode::UpdateSignature);
+        assert!(!hub.seen.borrow().fetched);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// agora-ac's required test: the streamed bytes differ from the entry by one byte: refused, and nothing is left.
+    #[test]
+    fn a_binary_one_byte_off_is_refused_and_removed() {
+        let key = Key::new();
+        let mut hub = Hub::new(&key, &program());
+        hub.flip = Some(123_456);
+        let dir = staging("one-byte");
+        let e = fetch_release(&hub, &key.public(), &wanted(&hub), &dir).unwrap_err();
+        assert_eq!(e.code, ErrorCode::UpdateSignature);
+        assert!(
+            matches!(e.params.get("what"), Some(agora_protocol::ParamValue::Str(w)) if w == "binary")
+        );
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_the_person_did_not_sign_is_refused() {
+        let key = Key::new();
+        let hub = Hub::new(&key, &program());
+        let dir = staging("unsigned");
+        // A manifest other than the one signed (its hash), a binary other than the one signed: nothing is fetched.
+        for f in 0..2 {
+            let mut w = wanted(&hub);
+            match f {
+                0 => w.manifest_sha256 = "0".repeat(64),
+                _ => w.binary_sha256 = "0".repeat(64),
+            }
+            let e = fetch_release(&hub, &key.public(), &w, &dir).unwrap_err();
+            assert_eq!(e.code, ErrorCode::UpdateSignature, "case {f}");
+        }
+        assert!(!hub.seen.borrow().fetched);
+        // A version the hub does not keep; a target the manifest does not name.
+        let mut w = wanted(&hub);
+        w.version = "0.3.51".into();
+        assert_eq!(
+            fetch_release(&hub, &key.public(), &w, &dir)
+                .unwrap_err()
+                .code,
+            ErrorCode::UpdateNotAvailable
+        );
+        let mut w = wanted(&hub);
+        w.target = "riscv64gc-unknown-linux-gnu".into();
+        assert_eq!(
+            fetch_release(&hub, &key.public(), &w, &dir)
+                .unwrap_err()
+                .code,
+            ErrorCode::UpdateManifest
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A hub that sends past the node's credit (and past the entry) loses the stream: refused, nothing left.
+    #[test]
+    fn a_stream_past_the_nodes_credit_is_refused() {
+        let key = Key::new();
+        let mut hub = Hub::new(&key, &program());
+        hub.greedy = true;
+        let dir = staging("greedy");
+        let e = fetch_release(&hub, &key.public(), &wanted(&hub), &dir).unwrap_err();
+        assert_eq!(e.code, ErrorCode::UpdateSignature);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
