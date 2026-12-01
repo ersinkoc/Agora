@@ -1,6 +1,6 @@
 // The built-in panels (ADR-0068 rung 3): the registry's facts (panels.ts) with each panel's drawing. A drawing sees only the context
 // the window gives its pane and acts only through that context's actions; the window draws the pane bar around it.
-import { Fragment, Suspense, lazy, useState, type ReactNode } from 'react';
+import { Fragment, Suspense, lazy, useEffect, useState, type ReactNode } from 'react';
 import { visible } from '../net/hidden';
 import { t } from '../i18n';
 import { type AgentTileModel, endedWithError } from '../model';
@@ -20,6 +20,7 @@ import { FleetConsole } from '../components/FleetConsole';
 import { HelperGrants } from '../components/HelperGrants';
 import { Icon } from '../components/Icon';
 import { ProjectFolder } from '../components/ProjectMark';
+import { subscribeOfficeRequests, takeOfficeRequest } from './requests';
 import { useProjectColourOf } from '../net/projectColour';
 import { Details, type DetailsTab } from '../components/Inspector';
 import { LiveSummary } from '../components/LiveSummary';
@@ -164,8 +165,17 @@ function tool(panel: ToolPanel): PanelRender {
 }
 
 // The map can open an optional, separately loaded view of the same fleet.
+const MAP_VIEW_KEY = 'agora.map.view';
+const readMapView = () => { try { return localStorage.getItem(MAP_VIEW_KEY) === 'office'; } catch { return false; } };
+
 function Topology({ state, onOpen, loadHistory }: { state: PanelState; onOpen: PanelActions['openAgent']; loadHistory?: PanelSources['loadHistory'] }) {
-  const [office, setOffice] = useState(false);
+  // The view last chosen in this browser, or the office when the title bar's map button asked for it.
+  const [office, setOfficeState] = useState(() => takeOfficeRequest() || readMapView());
+  const setOffice = (on: boolean) => {
+    setOfficeState(on);
+    try { localStorage.setItem(MAP_VIEW_KEY, on ? 'office' : 'map'); } catch { /* a private window keeps it for this view only */ }
+  };
+  useEffect(() => subscribeOfficeRequests(() => { if (takeOfficeRequest()) setOfficeState(true); }), []);
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex shrink-0 gap-1 border-b border-line bg-surface-1 px-2 py-1" role="group" aria-label={t('map-panel')}>

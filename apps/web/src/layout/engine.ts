@@ -30,7 +30,7 @@ export type Action =
   | { type: 'preset'; preset: Preset; agents: readonly string[] }
   | { type: 'bind'; pane: string; bind?: Bind; panel?: string }
   | { type: 'open'; agent: string; background?: boolean }
-  | { type: 'show'; panel: string; bind?: Bind }
+  | { type: 'show'; panel: string; bind?: Bind; zoom?: boolean }
   | { type: 'prune'; alive: ReadonlySet<string> }
   | { type: 'replace'; layout: Layout };
 
@@ -290,6 +290,13 @@ function step(ws: Workspace, action: Action): Workspace {
       return set(keep && keep.panel !== 'empty' ? activateIn(added, keep.id) : added);
     }
     case 'show': {
+      // Shown, then filling the window (the title bar's map button): the pane's own restore brings the layout back.
+      if (action.zoom) {
+        const next = step(ws, { type: 'show', panel: action.panel, ...(action.bind ? { bind: action.bind } : {}) });
+        const shown = panesOf(next.layout.root).find((p) => p.id === next.focus && p.panel === action.panel)
+          ?? panesOf(next.layout.root).find((p) => p.panel === action.panel);
+        return shown ? step(next, { type: 'maximize', pane: shown.id }) : next;
+      }
       // A panel that is not about one agent (the theme editor): brought to the front where it is, else put beside the pane in
       // focus so what it changes stays in view (as a tab there when the limits leave no room for another pane).
       // A panel about one agent (Changes, Files, ...) is "shown" when a pane has that panel for that agent; without an agent, any pane of it.

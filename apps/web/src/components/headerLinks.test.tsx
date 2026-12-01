@@ -62,6 +62,43 @@ describe('Settings and Machines icons in the title bar', () => {
   });
 });
 
+describe('the map button in the title bar', () => {
+  const props = { agents: [], machines: [], approvals: [], messages: [], terminalFor: () => demoSource('x'), onOpen: () => {}, onResolve: () => {}, link: 'live' as const };
+
+  it('opens the map on its 3D Office from the window, named in English and in Turkish', async () => {
+    try { localStorage.clear(); } catch { /* none here */ }
+    await act(async () => { root.render(<Console {...props} />); });
+    const map = host.querySelector<HTMLButtonElement>('button[aria-label="Map and 3D Office"]');
+    expect(map?.getAttribute('title')).toBe('Map and 3D Office');
+    expect(map?.querySelector('svg')).not.toBeNull();
+    // Negative control: no map before the click.
+    expect(host.querySelector('button[aria-pressed="true"]')?.textContent).not.toBe('3D Office');
+    await act(async () => { map?.click(); });
+    const office = [...host.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')].find((x) => x.textContent === '3D Office');
+    expect(office?.getAttribute('aria-pressed')).toBe('true');
+    setLanguage('tr');
+    act(() => root.render(<HeaderLinks hash="" />));
+    expect(host.querySelector('button[aria-label="Harita ve 3D Ofis"]')).not.toBeNull();
+  });
+
+  it('is not offered on a phone, which has no panes for the map', () => {
+    const was = window.matchMedia;
+    window.matchMedia = ((q: string) => ({ matches: true, media: q, addEventListener: () => {}, removeEventListener: () => {} })) as unknown as typeof window.matchMedia;
+    try {
+      act(() => root.render(<HeaderLinks />));
+      expect(host.querySelector('button[aria-label="Map and 3D Office"]')).toBeNull();
+      expect(link('Settings')).not.toBeNull();
+    } finally { window.matchMedia = was; }
+  });
+
+  it('from another page goes back to the window first', () => {
+    window.location.hash = '#/machines';
+    act(() => root.render(<HeaderLinks />));
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Map and 3D Office"]')?.click());
+    expect(window.location.hash).toBe('#/');
+  });
+});
+
 describe('routes', () => {
   it('keep #/device and #/machines and add sections', () => {
     expect(isSettingsHash('#/device')).toBe(true);

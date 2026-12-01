@@ -55,7 +55,7 @@ A panel this client does not know is kept and shown as a placeholder; it never f
 
 ## 3D Office
 
-Open **Map → 3D Office** in the window. Machines are buildings, projects are floors, and each
+Select the map icon at the top right of the window's title bar, or open **Map → 3D Office** in a pane. Machines are buildings, projects are floors, and each
 running agent gets a desk. Choose a building, floor or agent from the scene or the directory.
 Drag to orbit, scroll or pinch to zoom, or right-drag to pan. With the scene focused, arrow keys
 also pan. Use **Full screen** to explore the campus at the size of your screen. Open an agent from its desk to use its normal controls and answer requests.

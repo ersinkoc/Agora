@@ -211,6 +211,22 @@ describe('operations', () => {
     expect(panesOf(ws.layout.root).filter((p) => p.panel === 'theme')).toHaveLength(1);
     expect(isValid(ws.layout)).toBe(true);
   });
+  it('shows a panel filling the window when asked (the title bar map button), and restore brings the layout back', () => {
+    const base = run(grid('2x1', ['a', 'b']), { type: 'focus', pane: panesOf(grid('2x1', ['a', 'b']).layout.root)[0]!.id });
+    const ws = reduce(base, { type: 'show', panel: 'map', zoom: true });
+    const map = panesOf(ws.layout.root).find((p) => p.panel === 'map')!;
+    expect(ws.zoom).toBe(map.id);
+    expect(ws.focus).toBe(map.id);
+    expect(visiblePanes(ws).map((p) => p.panel)).toEqual(['map']);
+    // Asked again with the map already there: the same pane fills the window, none is added.
+    const again = reduce(reduce(ws, { type: 'restore' }), { type: 'show', panel: 'map', zoom: true });
+    expect(again.zoom).toBe(map.id);
+    expect(panesOf(again.layout.root).filter((p) => p.panel === 'map')).toHaveLength(1);
+    expect(shape(reduce(again, { type: 'restore' }).layout.root)).toEqual(shape(ws.layout.root));
+    // Negative control: without zoom it opens beside, not filling the window.
+    expect(reduce(base, { type: 'show', panel: 'map' }).zoom).toBeUndefined();
+    expect(isValid(ws.layout)).toBe(true);
+  });
   it('showing a panel near the limits never breaks them', () => {
     const full = grid('3x2', Array.from({ length: MAX_PANES }, (_, i) => `a${i}`));
     const ws = reduce(full, { type: 'show', panel: 'theme' });

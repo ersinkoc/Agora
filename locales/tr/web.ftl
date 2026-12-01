@@ -2113,6 +2113,7 @@ quota-hint = { $kind }: { $what } limiti neredeyse doldu (%{ $percent }). Yine d
 # Başlık çubuğu simgeleri ve Ayarlar sayfası ("Bu cihaz" ve "Makinelerim" bölümleri).
 settings-link = Ayarlar
 machines-link = Makineler
+map-link = Harita ve 3D Ofis
 header-links = Ayarlar ve makineler
 settings-title = Ayarlar
 settings-sections = Ayar bölümleri

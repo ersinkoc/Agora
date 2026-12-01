@@ -142,7 +142,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   useEffect(() => { saveWorkspace(stored, undefined, 200); }, [stored]);
   // A panel asked for from outside the window (the command palette, This device), also one asked for just before it opened.
   useEffect(() => {
-    const take = () => { const panel = takePanelRequest(); if (panel) dispatch({ type: 'show', panel }); };
+    const take = () => { const r = takePanelRequest(); if (r) dispatch({ type: 'show', panel: r.panel, ...(r.zoom ? { zoom: true } : {}) }); };
     take();
     return subscribePanelRequests(take);
   }, [dispatch]);

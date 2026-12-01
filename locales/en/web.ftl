@@ -2242,6 +2242,7 @@ quota-hint = { $kind }: the { $what } limit is almost used ({ $percent } %). You
 # Title bar icons and the Settings page (sections of "This device" and "My machines").
 settings-link = Settings
 machines-link = Machines
+map-link = Map and 3D Office
 header-links = Settings and machines
 settings-title = Settings
 settings-sections = Settings sections

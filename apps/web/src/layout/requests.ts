@@ -1,13 +1,15 @@
 // Asking the window to show a panel from outside it (the command palette, This device): the request waits until the window is
 // there to take it, so it survives the navigation back to the window.
-let pending: string | undefined;
+// `zoom`: the pane then fills the window (the title bar's map button).
+export interface PanelRequest { panel: string; zoom?: boolean }
+let pending: PanelRequest | undefined;
 const listeners = new Set<() => void>();
 
-export function requestPanel(panel: string) {
-  pending = panel;
+export function requestPanel(panel: string, zoom = false) {
+  pending = { panel, ...(zoom ? { zoom } : {}) };
   listeners.forEach((l) => l());
 }
-export function takePanelRequest(): string | undefined {
+export function takePanelRequest(): PanelRequest | undefined {
   const p = pending;
   pending = undefined;
   return p;
@@ -44,3 +46,18 @@ export function takeToolRequests(): ToolRequest[] {
   return r;
 }
 export const subscribeToolRequests = (l: () => void) => { toolListeners.add(l); return () => { toolListeners.delete(l); }; };
+
+// The map panel's 3D Office asked for from outside the window (the title bar's map button): the map opens on the office, or turns to it
+// when it is already open.
+let officeWanted = false;
+const officeListeners = new Set<() => void>();
+export function requestOffice() {
+  officeWanted = true;
+  officeListeners.forEach((l) => l());
+}
+export function takeOfficeRequest(): boolean {
+  const w = officeWanted;
+  officeWanted = false;
+  return w;
+}
+export const subscribeOfficeRequests = (l: () => void) => { officeListeners.add(l); return () => { officeListeners.delete(l); }; };
