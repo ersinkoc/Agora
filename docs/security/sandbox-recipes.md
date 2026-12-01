@@ -196,7 +196,7 @@ what it names: do not add one.
 
 Confinement is **switched off** (`ENABLED = false`) until the maintainer turns it on. The design is ADR-0050 with Amendment B: a restricted token at
 Low integrity, Low labels on exactly the folders an agent may write, attributes-only entries on the folders above them, and a refusal before start
-when a folder the agent would be given lets `Users` or `Everyone` write. Measured on Windows 11 with a real node and probe agents
+when a folder the agent would be given lets `Users`, `Everyone` or your logon session write. Measured on Windows 11 with a real node and probe agents
 (`AGORA_WINDOWS_CONFINEMENT=1`):
 
 ```

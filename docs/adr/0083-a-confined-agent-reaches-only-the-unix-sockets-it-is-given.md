@@ -138,7 +138,7 @@ Only the folders the node grants the agent are labelled Low.
   agent started is reached from the agent's next start.
 - A socket is not a write path (found by an automated security review of the first version): each is opened once as itself (a link
   or junction at that name is opened, never followed), checked and changed through that handle only, and nothing is inherited. Its
-  entry is what a connection asks for (read and write, no `DELETE`), and its label inherits nothing. Its ledger lines are of their own
+  entry is only what a connection asks for (`FILE_WRITE_DATA` and `SYNCHRONIZE`, measured), and its label inherits nothing. Its ledger lines are of their own
   kind (`#socket`, `#socketlabel`), so the end of the agent and recovery reopen it the same way and leave alone a name that is no
   longer a socket. A name swapped for a junction after the check (in a folder an agent may write) therefore reaches nothing. Treated
   as a write path, it would have given the agent, through the path, write access and the Low label on the junction's whole target, and
@@ -146,9 +146,18 @@ Only the folders the node grants the agent are labelled Low.
   and one the user put there on purpose is left as it is.
 - The tests:
   - `crates/agora-node/tests/confined_sockets_windows.rs`: one confined agent and one not confined run the same probes through the
-    node's supervisor, its mesh hook serving each agent's own pipe. The listed socket carries the agent's entry (without `D`) and the
+    node's supervisor, its mesh hook serving each agent's own pipe. The listed socket carries the agent's entry (`WD`, `S` and nothing else) and the
     Low label while it runs, and neither after. Neither a listed regular file nor a listed socket every user may write gets either; the
     agent cannot reach that socket, the control can. Two confined agents share a listed socket until the last one ends.
   - `winconfine`: a junction, a folder, a plain file and a missing path are never opened as a socket; a swapped name is left alone by the
     take-back, its target untouched.
-  - Without the grant, or without the broad-writer check, or with `DELETE` in the entry, the tests fail.
+  - Without the grant, or without the broad-writer check, or with a wider entry, the tests fail.
+- Follow-ups of the reviews of 0048689b (the first push), same day:
+  - The entry was read and write (`FILE_GENERIC_READ | FILE_GENERIC_WRITE`). That let the confined agent strip the socket's reparse
+    tag (`fsutil reparsepoint delete`, measured), after which the take-back no longer found a socket and left the entry and the label
+    on what became a plain file. Now the entry is only what a connection needs (the agent's `fsutil` is refused, also measured), and
+    the take-back also cleans a plain file at that name, the same socket without its tag (a user's own process can still strip it).
+    It still leaves alone a folder, a link or a junction.
+  - The broad-writer check, for sockets and folders to write alike, also refuses a write entry for the logon SID of the node's
+    process (agent-113's review). That SID is in every confined agent's restricting list, so a folder or socket it may write would,
+    once labelled Low, be open to every confined agent of the logon session.

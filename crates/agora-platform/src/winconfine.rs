@@ -66,8 +66,26 @@ const ANCESTOR_MASK: u32 = FILE_READ_ATTRIBUTES | FILE_TRAVERSE | 0x0010_0000;
 /// `WRITE_OWNER`: needed to set a mandatory label. Granted for a while to the node's logon SID where the user lacks it (Amendment B, 2).
 const WRITE_OWNER: u32 = 0x0008_0000;
 /// The groups whose *write* grant on an allowed folder is refused before start (Amendment B, 4, decision (A)). Adding
-/// `Authenticated Users` (`S-1-5-11`) here is decision (B).
+/// `Authenticated Users` (`S-1-5-11`) here is decision (B). [`refused_writers`] adds the logon SID.
 const REFUSED_WRITERS: [&str; 2] = ["S-1-5-32-545", "S-1-1-0"];
+/// The SIDs whose write grant on an allowed folder or an owner-listed socket refuses it ([`REFUSED_WRITERS`]), and the logon SID of
+/// this process: the restricted token's restricting list holds it too, so a folder or socket it may write would, once labelled Low,
+/// be open to every confined agent of this logon session, not only the one it was given to. Not while the self-grant is on, which
+/// gives the logon SID `WRITE_OWNER` on labelled folders itself; nor where this process has no logon SID (its agents' tokens then
+/// have none either).
+fn refused_writers() -> io::Result<Vec<Sid>> {
+    let mut sids = REFUSED_WRITERS
+        .iter()
+        .map(|s| Sid::from_string(s))
+        .collect::<io::Result<Vec<_>>>()?;
+    if !self_grant_enabled() {
+        if let Ok(logon) = LogonSid::of_this_process().and_then(|l| l.text()) {
+            sids.push(Sid::from_string(&logon)?);
+        }
+    }
+    Ok(sids)
+}
+
 /// Access bits that let a group change or add files.
 const ANY_WRITE: u32 = 0x2 /* FILE_WRITE_DATA / ADD_FILE */
     | 0x4 /* FILE_APPEND_DATA / ADD_SUBDIRECTORY */
@@ -727,6 +745,13 @@ fn is_af_unix(file: &std::fs::File) -> bool {
         && info.ReparseTag == IO_REPARSE_TAG_AF_UNIX
 }
 
+/// Whether `meta` (of a file opened without following it) is a reparse point of any kind.
+fn is_reparse(meta: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+    meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
 /// `path` opened as itself, never followed (a link or junction there is opened, not its target), with `access`.
 fn open_unfollowed(path: &Path, access: u32) -> Option<std::fs::File> {
     use std::os::windows::fs::OpenOptionsExt;
@@ -740,9 +765,11 @@ fn open_unfollowed(path: &Path, access: u32) -> Option<std::fs::File> {
         .ok()
 }
 
-/// What an owner-listed socket file gets (ADR-0083 Amendment A): what a connection asks for, and no `DELETE`, so the agent cannot
-/// remove or replace the socket.
-const SOCKET_MASK: u32 = FILE_GENERIC_READ | FILE_GENERIC_WRITE;
+/// What an owner-listed socket file gets (ADR-0083 Amendment A): only what a connection asks for, `FILE_WRITE_DATA` and `SYNCHRONIZE`
+/// (measured on WHITE: the connection works with these two). No `DELETE`, so the agent cannot remove or replace the socket, and no
+/// `FILE_WRITE_ATTRIBUTES` or `FILE_WRITE_EA`: a user's own process strips the socket's reparse tag with `fsutil reparsepoint delete`,
+/// and the take-back must find the socket as it left it.
+const SOCKET_MASK: u32 = 0x2 /* FILE_WRITE_DATA */ | 0x0010_0000 /* SYNCHRONIZE */;
 /// `READ_CONTROL | WRITE_DAC | WRITE_OWNER` (the label needs `WRITE_OWNER`) and the attributes, to check and change a socket file's
 /// security through one handle.
 const SOCKET_HANDLE_ACCESS: u32 = 0x0002_0000 | 0x0004_0000 | WRITE_OWNER | FILE_READ_ATTRIBUTES;
@@ -758,11 +785,7 @@ fn open_socket(path: &Path) -> Option<std::fs::File> {
 /// `sid` has an entry of its own there. `None` when the DACL cannot be read.
 fn socket_dacl_facts(file: &std::fs::File, sid: PSID) -> Option<(bool, bool)> {
     use std::os::windows::io::AsRawHandle;
-    let refused: Vec<Sid> = REFUSED_WRITERS
-        .iter()
-        .map(|s| Sid::from_string(s))
-        .collect::<io::Result<_>>()
-        .ok()?;
+    let refused = refused_writers().ok()?;
     let (mut dacl, mut descriptor) = (null_mut::<ACL>(), null_mut());
     // SAFETY: a live handle; out pointers freed below.
     let err = unsafe {
@@ -969,10 +992,15 @@ fn set_socket_label(file: &std::fs::File, low: bool) -> io::Result<()> {
 }
 
 /// Takes back what one agent got on an owner-listed socket: its entry, and the label when `label` (no live agent uses it any more).
-/// Reopened as itself: a path that is no longer an AF_UNIX socket file (gone, or swapped for a link) is left alone. Whether all of it
-/// is gone.
+/// Reopened as itself, never followed. An AF_UNIX socket file is taken back, and so is a plain file: the same socket with its reparse
+/// tag stripped, which must not keep the agent's entry. Anything else at that name (gone, a folder, a link or a junction swapped in)
+/// is left alone, and nothing is walked as a tree. Whether all of it is gone.
 fn take_socket_back(path: &Path, sid: PSID, label: bool) -> bool {
-    let Some(file) = open_socket(path) else {
+    let Some(file) = open_unfollowed(path, SOCKET_HANDLE_ACCESS).filter(|f| {
+        is_af_unix(f)
+            || f.metadata()
+                .is_ok_and(|m| m.is_file() && !m.file_type().is_symlink() && !is_reparse(&m))
+    }) else {
         return true;
     };
     let mut done = true;
@@ -997,10 +1025,7 @@ fn broad_writer_below(
     root: &Path,
     check_links: bool,
 ) -> io::Result<Option<(PathBuf, SandboxRefusal)>> {
-    let refused: Vec<Sid> = REFUSED_WRITERS
-        .iter()
-        .map(|s| Sid::from_string(s))
-        .collect::<io::Result<_>>()?;
+    let refused = refused_writers()?;
     let need_owner = !self_grant_enabled();
     let mut stack = vec![(root.to_path_buf(), check_links)];
     while let Some((p, links)) = stack.pop() {
@@ -2313,6 +2338,28 @@ mod tests {
         assert_eq!(socket_has_explicit_label(&file), Some(false));
         drop(file);
 
+        // A socket stripped of its reparse tag after the grant (a user's own `fsutil reparsepoint delete` can) is the same file, now
+        // plain: the take-back still removes the entry and the label.
+        let stripped = root.join("stripped.sock");
+        let stripped_listening = Listening::at(&stripped);
+        let file = open_socket(&stripped).unwrap();
+        set_socket_label(&file, true).unwrap();
+        change_socket_acl(&file, sid.0, true).unwrap();
+        drop(file);
+        let out = std::process::Command::new("fsutil")
+            .args(["reparsepoint", "delete"])
+            .arg(&stripped)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(open_socket(&stripped).is_none(), "the tag is still there");
+        assert!(take_socket_back(&stripped, sid.0, true));
+        let file = open_unfollowed(&stripped, SOCKET_HANDLE_ACCESS).unwrap();
+        assert_eq!(socket_dacl_facts(&file, sid.0), Some((false, false)));
+        assert_eq!(socket_has_explicit_label(&file), Some(false));
+        drop(file);
+        drop(stripped_listening);
+
         // Granted again, then the name is swapped for a junction to a folder holding a Low-labelled file: the take-back reaches
         // neither the junction's target nor that file.
         let file = open_socket(&path).unwrap();
@@ -2542,6 +2589,51 @@ mod tests {
     }
 
     /// Review of #273, 4: a NULL DACL lets everyone do everything, so it is refused like a `Users`/`Everyone` write grant.
+    /// agent-113's review of ADR-0083 Amendment A: a write entry for this process's logon SID (in every confined agent's restricting
+    /// list) is a broad write grant, on a folder to write and on an owner-listed socket alike; a read entry for it is not.
+    #[test]
+    fn a_write_entry_for_the_logon_sid_is_a_broad_write_grant() {
+        let root = scratch("logon-writer");
+        let (open, read_only) = (root.join("work").join("open"), root.join("read").join("x"));
+        std::fs::create_dir_all(&open).unwrap();
+        std::fs::create_dir_all(&read_only).unwrap();
+        let logon = format!("*{}", LogonSid::of_this_process().unwrap().text().unwrap());
+        icacls(&[
+            open.to_str().unwrap(),
+            "/grant",
+            &format!("{logon}:(OI)(CI)(M)"),
+            "/Q",
+        ]);
+        icacls(&[
+            read_only.to_str().unwrap(),
+            "/grant",
+            &format!("{logon}:(OI)(CI)(RX)"),
+            "/Q",
+        ]);
+        let hit = broad_writer_below(&root.join("work"), false).unwrap();
+        let read_hit = broad_writer_below(&root.join("read"), false).unwrap();
+
+        let sock = root.join("s.sock");
+        let _listening = Listening::at(&sock);
+        let sid = Sid::from_string(&random_sid_string().unwrap()).unwrap();
+        let before = open_socket(&sock).map(|f| socket_dacl_facts(&f, sid.0));
+        icacls(&[
+            sock.to_str().unwrap(),
+            "/grant",
+            &format!("{logon}:(W)"),
+            "/Q",
+        ]);
+        let after = open_socket(&sock).map(|f| socket_dacl_facts(&f, sid.0));
+        let _ = std::process::Command::new("cmd")
+            .args(["/c", "rmdir", "/s", "/q"])
+            .arg(&root)
+            .output();
+        assert_eq!(hit, Some((open, SandboxRefusal::BroadWriteGrant)));
+        assert_eq!(read_hit, None);
+        assert_eq!(before, Some(Some((false, false))));
+        assert_eq!(after, Some(Some((true, false))));
+    }
+
     #[test]
     fn a_null_dacl_is_a_broad_write_grant() {
         let root = scratch("null-dacl");

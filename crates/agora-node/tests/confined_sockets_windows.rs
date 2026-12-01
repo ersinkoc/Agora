@@ -44,6 +44,16 @@ fn agent_entries(p: &Path) -> usize {
         .count()
 }
 
+/// Whether `p` is still an AF_UNIX socket file (its reparse tag, as `fsutil` reports it).
+fn is_socket(p: &Path) -> bool {
+    let out = Command::new("fsutil")
+        .args(["reparsepoint", "query"])
+        .arg(p)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).contains("0x80000023")
+}
+
 /// The rights `icacls` names on `p`'s own entry for an agent's SID (`R`, `W`, `D`, ...).
 fn agent_rights(p: &Path) -> Vec<String> {
     let out = Command::new("icacls").arg(p).output().unwrap();
@@ -297,11 +307,12 @@ fn probe(h: &Home, name: &str, user_pipe: &str) -> String {
     format!(
         "echo up> ready& (for /l %i in (1,1,120) do @if not exist go ping -n 2 127.0.0.1 > nul)& \
          (echo x> {own_pipe}) 2>nul && echo yes> own-pipe& (echo x> {user_pipe}) 2>nul && echo yes> user-pipe& \
-         {}{}{}{}echo done> finished& ping -n 30 127.0.0.1 > nul",
+         {}{}{}{}fsutil reparsepoint delete {} > strip 2>&1& echo done> finished& ping -n 30 127.0.0.1 > nul",
         ask(&wt_sock, "wt-sock"),
         ask(&h.base.join("outside").join("listed.sock"), "listed-sock"),
         ask(&h.base.join("outside").join("other.sock"), "other-sock"),
         ask(&h.base.join("outside").join("broad.sock"), "broad-sock"),
+        h.base.join("outside").join("listed.sock").display(),
     )
 }
 
@@ -363,10 +374,12 @@ fn a_confined_agent_reaches_only_its_own_pipe_and_the_sockets_it_was_given() {
     );
     assert!(labelled(&listed), "the listed socket was not labelled");
     // What a connection asks for and no `DELETE` (`D`), nor anything else that would let the agent remove or replace the socket.
-    let rights = agent_rights(&listed);
-    assert!(
-        rights.iter().any(|r| r == "W") && !rights.iter().any(|r| r == "D" || r == "F" || r == "M"),
-        "{rights:?}"
+    let mut rights = agent_rights(&listed);
+    rights.sort();
+    assert_eq!(
+        rights,
+        ["S", "WD"],
+        "the listed socket's entry is more than a connection needs"
     );
     assert_eq!(
         agent_entries(&plain),
@@ -408,6 +421,12 @@ fn a_confined_agent_reaches_only_its_own_pipe_and_the_sockets_it_was_given() {
         !read("broad-sock").contains("SOCK-BROAD"),
         "the listed socket every user may write was reached: {}",
         read("broad-sock")
+    );
+    // It tried to strip the listed socket's reparse tag (a user's own process can); with what it was given, it cannot.
+    assert!(
+        is_socket(&listed),
+        "the confined agent stripped the listed socket: {}",
+        read("strip")
     );
     // The agent ends: the listed socket's entry and label are taken back with the rest.
     sup.end_confined();
