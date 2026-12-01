@@ -43,7 +43,8 @@ gmktec (t-582).
 - **kill_process_tree** (process trees): a child collected by a plain `try_wait` still had its old group number signalled. Fix under
   review on review/gmktec-kill-tree (a static trace: the pid-reuse race needs root to reproduce).
 - **W1-W6** (Windows, static, for white/agent-73): see the area 7 and 8 rows and `docs/backlog/follow-ups.md`; W1 (a resize after the
-  pseudo-console was closed) is a use-after-free and was checked in the code.
+  pseudo-console was closed) is a use-after-free and was checked in the code; fixed on 2026-12-01 (`conpty.rs`: the handle behind a lock,
+  `None` once closed; `a_resize_after_the_console_closed_never_uses_it`).
 
 Follow-ups (in `docs/backlog/follow-ups.md`): the signed release manifest, case-insensitive lease paths, Windows reserved names in
 adapter packages.

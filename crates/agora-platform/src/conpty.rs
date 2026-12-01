@@ -243,8 +243,9 @@ fn environment(extra: &[(String, String)], remove: &[String], clear_env: bool) -
 
 struct Inner {
     input: Mutex<Handle>,
-    hpc: HPCON,
-    console_closed: AtomicBool,
+    /// The pseudo-console, `None` once closed: a resize after that must not reach the freed handle (W1, t-582 review). A resize holds
+    /// the lock for its call, so the console is never closed under it.
+    console: Mutex<Option<HPCON>>,
     process: Handle,
     job: Option<Handle>,
     pid: u32,
@@ -252,15 +253,24 @@ struct Inner {
     _confinement: Option<Confinement>,
 }
 
-// SAFETY: the pseudo-console handle is an opaque id; every use of it is a thread-safe system call.
+// SAFETY: the pseudo-console handle is an opaque id, used only under `console`'s lock; every use of it is a thread-safe system call.
 unsafe impl Send for Inner {}
 unsafe impl Sync for Inner {}
 
 impl Inner {
+    /// The console, taken out so that it is closed once and never used again.
+    fn take_console(&self) -> Option<HPCON> {
+        self.console
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+    }
+
     fn close_console(&self) {
-        if !self.console_closed.swap(true, Ordering::AcqRel) {
-            // SAFETY: closed once; older Windows waits here until the output is drained, which the reader thread does.
-            unsafe { ClosePseudoConsole(self.hpc) };
+        if let Some(hpc) = self.take_console() {
+            // SAFETY: taken out of `console` above, so this is its only close and nothing uses it after. Outside the lock: older
+            // Windows waits here until the output is drained, which the reader thread does, and a resize must not wait for that.
+            unsafe { ClosePseudoConsole(hpc) };
         }
     }
 
@@ -302,8 +312,16 @@ impl PtyControlOps for Inner {
             X: i16::try_from(cols).unwrap_or(i16::MAX),
             Y: i16::try_from(rows).unwrap_or(i16::MAX),
         };
-        // SAFETY: a live pseudo-console.
-        let hr = unsafe { ResizePseudoConsole(self.hpc, size) };
+        let console = self
+            .console
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(hpc) = *console else {
+            // The agent ended or was hung up: there is no terminal to resize.
+            return Err(io::Error::from(io::ErrorKind::BrokenPipe));
+        };
+        // SAFETY: a live pseudo-console: it is closed only after being taken out under this lock, which is held for the call.
+        let hr = unsafe { ResizePseudoConsole(hpc, size) };
         if hr == 0 {
             Ok(())
         } else {
@@ -336,9 +354,9 @@ impl PtyControlOps for Inner {
 
 impl Drop for Inner {
     fn drop(&mut self) {
-        if !self.console_closed.load(Ordering::Acquire) {
+        if let Some(hpc) = self.take_console() {
             // Closed elsewhere so a console that waits for its output to drain cannot block whoever dropped this.
-            let hpc = self.hpc as usize;
+            let hpc = hpc as usize;
             let _ = std::thread::Builder::new().spawn(move || {
                 // SAFETY: the console was not closed before; this is the only close.
                 unsafe { ClosePseudoConsole(hpc as HPCON) };
@@ -427,8 +445,7 @@ fn start_terminal(config: &PtyConfig, clear_env: bool) -> io::Result<(Arc<Inner>
     let job = make_job(config, process.0);
     let inner = Arc::new(Inner {
         input: Mutex::new(in_write),
-        hpc,
-        console_closed: AtomicBool::new(false),
+        console: Mutex::new(Some(hpc)),
         process,
         job,
         pid,
@@ -1529,6 +1546,25 @@ mod tests {
                 _ => assert!(Instant::now() < end, "the output never ended"),
             }
         }
+    }
+
+    /// W1 (t-582 review): a resize after the console was closed (the agent ended, or the holder hung it up) never reaches the closed
+    /// console, whose handle was freed: it says the terminal is gone. Before, it called `ResizePseudoConsole` on the freed handle.
+    #[test]
+    fn a_resize_after_the_console_closed_never_uses_it() {
+        let (inner, _out) =
+            start_terminal(&PtyConfig::new(vec!["cmd.exe".into()]), false).expect("start");
+        inner.resize(100, 30).expect("a live console resizes");
+        inner.close_console();
+        // Closing twice, from the exit watcher and a hang-up, closes it once.
+        inner.close_console();
+        for _ in 0..50 {
+            let e = inner
+                .resize(90, 20)
+                .expect_err("a closed console was resized");
+            assert_eq!(e.kind(), io::ErrorKind::BrokenPipe);
+        }
+        let _ = inner.kill();
     }
 
     #[test]

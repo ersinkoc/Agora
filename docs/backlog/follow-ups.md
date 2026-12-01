@@ -148,9 +148,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 ## Windows (**win**)
 
 - **ConPTY and Windows process review** (t-582, 2026-12-01, a static read; white/agent-73, see docs/reviews/2026-12-01-review-debt.md):
-  W1 (high, checked in the code): `conpty.rs` `Inner::resize` calls `ResizePseudoConsole` without checking `console_closed`, after
-  `close_console` (exit watcher, hangup/terminate) freed the handle: a use-after-free (fix: the handle behind a lock, `None` once closed).
-  W2 (medium): the process starts without `CREATE_SUSPENDED` and joins its job only after it runs, so a quick grandchild is outside the
+  (W1, a resize after the console was closed, is fixed.) W2 (medium): the process starts without `CREATE_SUSPENDED` and joins its job only after it runs, so a quick grandchild is outside the
   job; a failed `make_job` is silent. W3 (medium): a bare program name is found on the child's PATH but `CreateProcessW` searches the
   caller's (a holder keeps a stale PATH). W4 (low): `kill` skips `TerminateJobObject` once the root exited. W5 (low, winproc.rs):
   inheritable log/NUL handles without std's spawn lock. W6 (low, speculative, windows.rs): a pipe re-created without
