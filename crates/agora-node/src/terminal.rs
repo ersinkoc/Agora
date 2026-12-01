@@ -359,6 +359,14 @@ impl Repaint {
                     }
                     paint.text.push(cell.ch);
                 }
+                // Blanks at the end of a row in the plain style are not sent: the row's erase (`ESC[0m ESC[K`) clears them anyway. A
+                // window narrower than this terminal (a phone at 41 columns against 178) reflows a row padded to the full width into
+                // wrapped blank lines when it shrinks, which pushed the prompt into scrollback (t-638). Blanks with a style are kept.
+                if current == Style::default() {
+                    let floor = paint.styles.last().map_or(0, |(at, _)| *at);
+                    let kept = paint.text[floor..].trim_end_matches(' ').len();
+                    paint.text.truncate(floor + kept);
+                }
                 paint
             })
             .collect();
@@ -1018,6 +1026,33 @@ mod tests {
         ] {
             at(&source(size, prog.as_bytes()).1, set);
         }
+    }
+
+    /// t-638: a row's plain trailing blanks are not sent, so a narrower window that shrinks after the repaint keeps the prompt on screen;
+    /// blanks with a style (a coloured bar) are kept.
+    #[test]
+    fn a_repaint_leaves_out_plain_trailing_blanks_and_keeps_styled_ones() {
+        let size = Size {
+            cols: 178,
+            rows: 52,
+        };
+        let mut term = AlacrittyTerminal::new(size);
+        term.feed(b"$ \r\n\x1b[44m    \x1b[0m");
+        let r = String::from_utf8_lossy(&repaint_of(&mut term)).into_owned();
+        assert!(
+            r.contains("\x1b[1;1H$\x1b[0m\x1b[K"),
+            "no padding after the prompt: {r:?}"
+        );
+        assert!(r.contains("44m    "), "the styled blanks stay: {r:?}");
+        assert!(
+            !r.contains(&" ".repeat(20)),
+            "no row is padded to the width: {r:?}"
+        );
+        // The case of t-638: drawn at the terminal's width, then shrunk to a phone's, the prompt is still on the screen.
+        let mut window = AlacrittyTerminal::new(size);
+        window.feed(r.as_bytes());
+        window.resize(Size { cols: 41, rows: 37 });
+        assert!(window.line(0).starts_with('$'), "{:?}", window.line(0));
     }
 
     /// The order of ADR-0100 decision 1: screen, drawing state, drawing, modes, cursor, pen. On the alternate screen the drawing comes
