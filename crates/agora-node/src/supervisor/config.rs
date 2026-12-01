@@ -853,8 +853,8 @@ impl Supervisor {
                 .ok_or_else(|| refused("missing"))?;
             return Ok(Some((env, root, account.id)));
         }
-        // Where the platform cannot grant the folder yet (Windows, whose ACE goes through the confinement ledger), or the node has no
-        // home of its own, a confined launch with an account stays refused.
+        // Where the platform cannot grant the folder, or the node has no home of its own, a confined launch with an account stays
+        // refused.
         if !agora_platform::ACCOUNT_FOLDER_GRANT {
             return Err(refused("confined"));
         }
@@ -1263,7 +1263,8 @@ pub(super) type AccountLaunch = (String, std::path::PathBuf, String);
 
 /// ADR-0134 Amendment A, point 2: a confined launch with an account gets read and write on that account's folder and nothing else of
 /// the accounts: on Linux one more write path (checked as any grant); on macOS a write, reopened after the deny on the node's home (the
-/// last matching rule wins), as the agent's worktree is.
+/// last matching rule wins), as the agent's worktree is; on Windows an entry for the agent's SID, in the confinement ledger as every
+/// write grant is.
 pub(super) fn grant_account(
     profile: &mut agora_platform::Sandbox,
     account: Option<&AccountLaunch>,

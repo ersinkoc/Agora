@@ -1946,9 +1946,9 @@ pub const HOLDER_PROOF_REQUIRED: bool = cfg!(windows);
 pub const TERMINAL_REF_MAX: usize = 64;
 
 /// ADR-0134 Amendment A: a confined agent can be granted its own account folder (Linux: one more Landlock path; macOS: a write reopened
-/// after the deny on the node's home). Not yet on Windows, where the folder's ACE must go through the confinement ledger first; there a
-/// confined launch with an account stays refused.
-pub const ACCOUNT_FOLDER_GRANT: bool = cfg!(any(target_os = "linux", target_os = "macos"));
+/// after the deny on the node's home; Windows: an entry for the agent's SID, recorded in the confinement ledger before it is added and
+/// taken back when the agent ends, as for its worktree). `false` elsewhere: a confined launch with an account is refused there.
+pub const ACCOUNT_FOLDER_GRANT: bool = cfg!(any(target_os = "linux", target_os = "macos", windows));
 
 /// True where a confined agent gets a temp folder of its own (`TMPDIR`, `TEMP`, `TMP` point at it): on macOS the per-user temp folder
 /// is private to the sandbox and on Windows the profile's is out of reach, so without one compilers and `mktemp` fail. On Linux the

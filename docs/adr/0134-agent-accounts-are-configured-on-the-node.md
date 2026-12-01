@@ -67,7 +67,7 @@ login and configuration isolation on a real release before enablement.
 
 ## Amendment A: where account folders live, so a confined agent can be given its own (Accepted 2026-12-01, t-574)
 
-Status: **Accepted** 2026-12-01 (the maintainer's "evet hepsine evet" of 2026-12-01, to agent-113's recommendation list). The answers: point 3 (an account remembers the strictest confinement it ran under) yes; `agora node account trust` resets it; the move happens at start, never under a running or interrupted run. Built for Linux and macOS (t-603, `crates/agora-node/src/accounts.rs`; measured on both); the Windows grant (the ACE through the confinement ledger) is not built yet, so a confined launch with an account stays refused there (`confined`).
+Status: **Accepted** 2026-12-01 (the maintainer's "evet hepsine evet" of 2026-12-01, to agent-113's recommendation list). The answers: point 3 (an account remembers the strictest confinement it ran under) yes; `agora node account trust` resets it; the move happens at start, never under a running or interrupted run. Built for Linux and macOS (t-603, `crates/agora-node/src/accounts.rs`; measured on both) and for Windows (the ACE through the confinement ledger, taken back when the agent ends; measured on WHITE by `crates/agora-node/tests/confined_account_folder.rs`).
 
 **The problem.** Decision 2 says a confined agent gets only the access it needs to its selected account folder. The node-local step put
 the folders at `<data>/accounts/<id>/home`, inside the node's data folder, so a confined agent with a chosen account is refused
