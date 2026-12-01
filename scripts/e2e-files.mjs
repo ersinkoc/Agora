@@ -32,6 +32,10 @@ try {
   await start('Shell');
   const agentKey = decodeURIComponent(page.url().split('#/agent/')[1]);
   await page.goto(`${origin}/#/`);
+  // Home opens the Fleet panel in front of the agent's tab (ADR-0129): close it, so the agent's pane and its Files button are in view.
+  const fleetTab = page.locator('main [role=tab]').filter({ hasText: /^\s*Fleet\s*$/ });
+  await fleetTab.first().waitFor({ timeout: 5000 }).catch(() => {});
+  if (await fleetTab.count()) await fleetTab.first().locator('button').click();
   await page.getByRole('button', { name: 'Files', exact: true }).first().click();
   const tree = page.getByRole('tree', { name: 'Folders and files' });
   await tree.waitFor();
@@ -111,7 +115,8 @@ try {
 
   // In a pane: the agent's files next to it, from the pane's menu.
   await page.getByRole('button', { name: 'Layout', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Two side by side', exact: true }).click();
+  // The presets are picture tiles (menu item radios), as in e2e-layout.
+  await page.getByRole('menuitem', { name: 'Two side by side', exact: true }).or(page.getByRole('menuitemradio', { name: 'Two side by side', exact: true })).first().click();
   await page.waitForFunction(() => document.querySelectorAll('[data-pane]').length === 2);
   await page.getByRole('button', { name: /^Pane options/ }).last().click();
   await page.getByRole('menuitem', { name: 'Show…' }).click();
@@ -119,7 +124,8 @@ try {
   await shell.click();
   await page.getByRole('button', { name: /^Pane options/ }).last().click();
   await page.getByRole('menuitem', { name: 'Show…' }).click();
-  await page.getByRole('menuitemradio', { name: "This agent's files" }).click();
+  // Under "This agent" the menu now says "Files" (it was "This agent's files").
+  await page.getByRole('menuitemradio', { name: 'Files', exact: true }).click();
   const paneTree = page.getByRole('tree', { name: 'Folders and files' });
   await paneTree.waitFor();
   check(await paneTree.getByRole('treeitem', { name: /^src/ }).waitFor().then(() => true, () => false), `a pane shows ${agentKey}'s files beside its terminal`);

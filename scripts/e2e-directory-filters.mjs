@@ -10,6 +10,10 @@ try {
   page.setDefaultTimeout(10000);
   await start('Shell'); await start('Shell');
   await page.goto(`${origin}/#/`);
+  // Home also opens the Fleet panel as a tab (ADR-0129): close it, so the tabs counted below are the two agents'.
+  const fleetTab=page.locator('main [role=tab]').filter({ hasText: /^\s*Fleet\s*$/ });
+  await fleetTab.first().waitFor({ timeout: 5000 }).catch(()=>{});
+  if(await fleetTab.count()) await fleetTab.first().locator('button').click();
   const tabs=()=>document.querySelectorAll('main [role=tab]').length;
   await page.waitForFunction(n=>document.querySelectorAll('main [role=tab]').length===n,2);
   const filter=page.locator('aside select');

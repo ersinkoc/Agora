@@ -57,7 +57,8 @@ try {
   await preview.getByText('const a = 2').first().waitFor();
   check(true, 'a file previews with its text');
   for (const name of ['Rename', 'Move', 'Delete', 'Upload']) {
-    check(await page.getByRole('button', { name }).first().getAttribute('aria-disabled') === 'true', `${name} is shown switched off`);
+    // In the file manager's own toolbar: other buttons of the window (an agent's "Rename") also carry these words.
+    check(await page.getByRole('toolbar', { name: 'File actions' }).getByRole('button', { name, exact: true }).getAttribute('aria-disabled') === 'true', `${name} is shown switched off`);
   }
   await page.keyboard.press('Escape');
   check(await preview.count() === 0, 'Escape closes the preview');
@@ -82,7 +83,9 @@ try {
   await page.waitForFunction(() => !document.querySelector('[role=dialog]'), null, { timeout: 90000 });
   await page.locator('[data-pane] .xterm').first().waitFor({ timeout: 30000 });
   check(page.url().endsWith('#/'), 'the window stayed (no full-page terminal)');
-  check(await page.locator('[data-pane]').filter({ hasText: /Terminal/ }).count() >= 1, 'the new terminal is a pane');
+  // A terminal pane's header names its agent, not the word "Terminal": count the terminals in panes (the first shell's and this one).
+  await page.waitForFunction(() => document.querySelectorAll('[data-pane] .xterm').length >= 2, null, { timeout: 30000 }).catch(() => {});
+  check(await page.locator('[data-pane] .xterm').count() >= 2, 'the new terminal is a pane');
   if (shotDir) { mkdirSync(shotDir, { recursive: true }); await page.screenshot({ path: join(shotDir, 'panes-real.png') }); }
 
   // Remembered on this device.

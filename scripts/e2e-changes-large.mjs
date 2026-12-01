@@ -32,6 +32,10 @@ try {
 
   await start('Shell');
   await page.goto(`${origin}/#/`);
+  // Home opens the Fleet panel in front of the agent's tab (ADR-0129): close it, so the agent's pane and its change chip are in view.
+  const fleetTab = page.locator('main [role=tab]').filter({ hasText: /^\s*Fleet\s*$/ });
+  await fleetTab.first().waitFor({ timeout: 5000 }).catch(() => {});
+  if (await fleetTab.count()) await fleetTab.first().locator('button').click();
   const chip = page.getByRole('button', { name: /^8 files changed$/ }).first();
   await chip.waitFor({ timeout: 40_000 });
   check(true, 'the chip counts all 8 changed files');
@@ -41,7 +45,11 @@ try {
   const listed = await list.getByRole('option').count();
   const notice = page.getByRole('status').filter({ hasText: /larger than 512 KiB/ });
   const said = await notice.innerText();
-  check(listed < 8 && said.includes(`at least ${8 - listed}`), `the cut list (${listed} files) says at least ${8 - listed} are not listed: "${said}"`);
+  // Since t-625 (ADR-0071) the diff names every changed file: the list holds all 8, and those the cut text leaves out are marked "not
+  // read", as many as the notice counts.
+  const unread = await list.getByRole('option').filter({ hasText: 'not read' }).count();
+  check(listed === 8 && unread > 0 && said.includes(`${unread} of the 8 changed files have no lines here`),
+    `the cut list names all 8 files (${listed}), marks ${unread} "not read" and says so: "${said}"`);
 
   // Long tasks, from the click to when the screen settles.
   const longest = async (label, act) => {
@@ -83,13 +91,14 @@ try {
   // The window itself measures 0 ms; the click also removes the ROW_LIMIT rows drawn before it at once, which on a busy machine has
   // measured up to about 51 ms (one run in six). Before the window: about 1 500 ms. Hence twice the budget here, not the budget itself.
   check(all <= BUDGET * 2 && split <= BUDGET * 2, `Show all (${all} ms) and side by side (${split} ms) keep every task within ${BUDGET * 2} ms`);
-  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  // The review opens in the agent's pane now, beside its Files button; close it only where it is a window of its own.
+  const close = page.getByRole('button', { name: 'Close', exact: true });
+  if (await close.count()) await close.click();
 
-  // The file browser: its marks stop at the cut, and it says so.
+  // The file browser: a node that names every changed file (t-625, ADR-0071) gives all 8 their mark, so there is no cut to tell.
   await page.getByRole('button', { name: 'Files', exact: true }).first().click();
-  const filesNotice = page.getByRole('status').filter({ hasText: /no change mark/ });
-  await filesNotice.waitFor();
-  check((await filesNotice.innerText()).includes('8 changed files'), `the file browser says its marks stop at the cut: "${await filesNotice.innerText()}"`);
+  await page.getByText('8 changed', { exact: true }).first().waitFor();
+  check(await page.getByRole('status').filter({ hasText: /no change mark/ }).count() === 0, 'the file browser marks all 8 changed files and says nothing of a cut');
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join('; ')}` : ''}`);
 } catch (e) {
   failed = true;

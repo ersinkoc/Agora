@@ -3,7 +3,7 @@
 // (a reload reads the hub's snapshot, where the second agent's registration of the folder once left a count of 0: "All clean").
 // Uses only a throw-away project and two shells. See browser-harness.mjs for prerequisites. AGORA_SCREENSHOTS=<dir> saves both themes.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
 
@@ -52,7 +52,8 @@ try {
   check(await row.count() === 1, 'after a reload (the hub\'s snapshot): the folder is listed once with 3 changed files');
   check((await row.innerText()).includes('Shared folder'), 'the row says the changes belong to the shared folder, not to one agent');
   check(await panel.getByText('All clean').count() === 0, 'the panel does not say All clean');
-  check(await row.getAttribute('title') === `${proj} · laptop`, 'the row\'s tooltip gives the whole path and the machine');
+  // The machine names the folder by its real path: on macOS the temporary folder under /var is /private/var.
+  check(await row.getAttribute('title') === `${realpathSync(proj)} · laptop`, 'the row\'s tooltip gives the whole path and the machine');
   // The throw-away project's path is long: what leads to the folder gives way, the folder's name is shown whole inside the panel.
   const name = row.getByText('/proj', { exact: true });
   const nameBox = await name.boundingBox();

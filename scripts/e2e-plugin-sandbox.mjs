@@ -305,8 +305,12 @@ for (const [name, code, budget] of stopCases) {
   const own = engine === 'webkit' && loop ? Math.max(0, ...gaps.map(([a, b]) => b - Math.max(a, loop.end))) : gap;
   let back = true;
   if (name.startsWith('an unknown')) {
+    // Started again, the plugin runs again (its busy line comes once more) and sends the same message, so it is stopped again at
+    // once: the frame can be gone before a selector sees it, which is why the run is counted rather than the frame looked for.
+    const runs = w.busy.length;
     await w.page.getByRole('button', { name: 'Start it again' }).click().catch(() => {});
-    back = await w.page.waitForSelector('iframe[data-plugin-frame]', { timeout: 10000 }).then(() => true, () => false);
+    for (let i = 0; i < 100 && w.busy.length === runs; i++) await w.page.waitForTimeout(100);
+    back = w.busy.length > runs;
   }
   const sharing = own === gap ? '' : `, ${own.toFixed(0)} ms of it after the frame's own send loop ended`;
   check(stopped && frames === 0 && back && own < budget, `${name}: the frame is stopped${name.startsWith('an unknown') ? ' and can be started again' : ''}, the window pauses at most ${gap.toFixed(0)} ms${sharing} (budget ${budget}; the frame's send loop ran ${loop ? `${loop.ms} ms` : 'unseen'})`);
@@ -434,14 +438,22 @@ for (const [name, code, budget] of stopCases) {
   const framesLeft = await f1.page.locator('iframe[data-plugin-frame]').count();
   const stealing = f1.page.frames().find((f) => f !== f1.page.mainFrame());
   const stolenBefore = framesLeft ? await stealing?.evaluate(() => window.__keys).catch(() => '?') : 'none: stopped';
+  // Whether the stealer keeps the keyboard: sampled for a second, the window's focused element is its frame (or the page lost it).
+  let heldSamples = 0;
+  for (let i = 0; i < 20; i++) {
+    if (await f1.page.evaluate(() => document.activeElement?.tagName === 'IFRAME' || !document.hasFocus())) heldSamples += 1;
+    await f1.page.waitForTimeout(50);
+  }
+  const held = heldSamples > 10;
   await f1.page.keyboard.press('Control+Alt+Shift+KeyS');
   await f1.page.waitForURL(/\?safe/, { timeout: 10000 }).catch(() => {});
-  // Chromium lets an inert frame's own window.focus() take the keyboard, so there the stealer must be stopped. WebKit does not (CI's
-  // webkit job, 2026-11-28: the stealer kept running and the key reached the window), so there nothing has to be stopped; on both the
-  // key must reach the window.
+  // Where an inert frame's own window.focus() keeps the keyboard (Playwright's Chromium), the stealer must be stopped. Where it does
+  // not (WebKit, CI's webkit job 2026-11-28; Google Chrome 158 on macOS, 2026-12-01, where it takes it only now and then and the window
+  // takes it back), nothing has to be stopped. That is judged by where the focus stays over a second, not by the engine's name. Either
+  // way the key must reach the window.
   const stopped = stoppedText.includes('kept taking the keyboard') && framesLeft === 0;
-  check((stopped || engine !== 'chromium') && f1.page.url().includes('?safe'),
-    `a plugin taking the focus while not in use cannot keep it (stopped where the engine lets it take the keyboard), and the key then opens safe mode (stopped: ${JSON.stringify(stoppedText)}; frames left ${framesLeft}; keys in the frame before the key ${JSON.stringify(stolenBefore)}; at ${f1.page.url().replace(HUB, '')})`);
+  check((stopped || !held) && f1.page.url().includes('?safe'),
+    `a plugin taking the focus while not in use cannot keep it (stopped where the engine lets it take the keyboard), and the key then opens safe mode (stopped: ${JSON.stringify(stoppedText)}; frames left ${framesLeft}; frame held the keyboard in ${heldSamples} of 20 samples; keys in the frame before the key ${JSON.stringify(stolenBefore)}; at ${f1.page.url().replace(HUB, '')})`);
   await f1.ctx.close();
   const f2 = await open(qt);
   await f2.page.waitForSelector('iframe[data-plugin-frame]');
