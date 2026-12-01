@@ -1032,7 +1032,7 @@ pub(crate) fn command(
     m: &Machine,
     role: Role,
 ) -> std::io::Result<std::process::Command> {
-    let mut cmd = std::process::Command::new(std::env::current_exe()?);
+    let mut cmd = std::process::Command::new(agora_platform::own_program()?);
     cmd.env("AGORA_HOME", home).current_dir(home);
     match role {
         Role::Hub => {
@@ -1068,7 +1068,7 @@ fn supervisor_command(
 ) -> std::io::Result<std::process::Command> {
     let me = LockInfo::of(std::process::id())
         .ok_or_else(|| std::io::Error::other("own start time unknown"))?;
-    let mut cmd = std::process::Command::new(std::env::current_exe()?);
+    let mut cmd = std::process::Command::new(agora_platform::own_program()?);
     cmd.env("AGORA_HOME", home)
         .current_dir(home)
         .args(["supervise", role.name(), "--handoff"])

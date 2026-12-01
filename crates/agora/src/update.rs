@@ -397,7 +397,7 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
             ],
         );
     }
-    let Ok(exe) = std::env::current_exe() else {
+    let Ok(exe) = agora_platform::own_program() else {
         say.err(
             key!("cli-update-failed"),
             &[("reason", "could not find this program".into())],

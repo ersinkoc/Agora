@@ -123,7 +123,7 @@ pub(crate) fn setup_for_node(home: &Path) -> Option<agora_node::holder::HolderSe
     admit_by_lock(&Role::Node.lock(home), &me)?;
     Some(agora_node::holder::HolderSetup {
         home: home.to_path_buf(),
-        exe: std::env::current_exe().ok()?,
+        exe: agora_platform::own_program().ok()?,
     })
 }
 

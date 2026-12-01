@@ -251,7 +251,7 @@ fn currency_code(c: &str) -> Option<String> {
 /// ADR-0069: this node's executable, only when the folder it is in is not on its PATH (so a client can say to run `agora` from there);
 /// empty otherwise, or when it cannot be told.
 fn binary_off_path() -> String {
-    std::env::current_exe()
+    agora_platform::own_program()
         .ok()
         .and_then(|exe| {
             off_path(

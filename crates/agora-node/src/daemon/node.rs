@@ -228,7 +228,7 @@ impl Node {
                         );
                     })
                     .ok()?;
-                let command = std::env::current_exe()
+                let command = agora_platform::own_program()
                     .inspect_err(|e| {
                         crate::log_line!(
                             "mesh: {} gets no endpoint (this program's path is unknown): {e}",

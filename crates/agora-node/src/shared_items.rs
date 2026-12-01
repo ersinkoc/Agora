@@ -617,7 +617,7 @@ impl SharedItems {
             given: Mutex::new(BTreeMap::new()),
             launches: Mutex::new(BTreeMap::new()),
             secret: Mutex::new(None),
-            launcher: std::env::current_exe().unwrap_or_else(|_| PathBuf::from("agora")),
+            launcher: agora_platform::own_program().unwrap_or_else(|_| PathBuf::from("agora")),
             sandboxes: Mutex::new(crate::sandbox::Sandboxes::default()),
         };
         let kept: Vec<ShareItemSigned> = std::fs::read_dir(&me.dir)

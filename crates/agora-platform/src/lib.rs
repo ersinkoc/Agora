@@ -2538,6 +2538,22 @@ pub fn program_path(program: &str, child_path: Option<&std::ffi::OsStr>) -> Path
     }
 }
 
+/// This program's own path, as another process (a holder, an agent's hook or MCP bridge, a service file) should be given it. Linux
+/// names a program whose file was replaced while it runs (`agora update`, an install) `<path> (deleted)`: a path that no longer exists,
+/// which every agent then failed to run (`/bin/sh: ... agora (deleted): not found`). The path without that word, where the replacement
+/// now is, is given instead when a file is there; anything else as the system says it.
+pub fn own_program() -> io::Result<PathBuf> {
+    std::env::current_exe().map(undeleted)
+}
+
+/// `path` without the ` (deleted)` Linux adds to a replaced program's path, when a file is at the path without it.
+fn undeleted(path: PathBuf) -> PathBuf {
+    match path.to_str().and_then(|p| p.strip_suffix(" (deleted)")) {
+        Some(base) if std::path::Path::new(base).is_file() => PathBuf::from(base),
+        _ => path,
+    }
+}
+
 /// The file an agent's bare program name starts from, so a confinement can open its folder (follow-ups, "Windows confinement with real
 /// agents"). Windows: the `<name>.exe`, or else the `.com`, `.bat` or `.cmd`, that the start itself finds, in [`program_path`]'s order
 /// (`child_path` first). `None` for a name with a path or an extension, for one no folder has, and on every other system, where the
@@ -4676,5 +4692,30 @@ mod program_name_tests {
         assert!(!same_program_name("claude-x", "claude"));
         assert_eq!(same_program_name("CLAUDE", "claude"), cfg!(windows));
         assert_eq!(same_program_name("Codex", "codex"), cfg!(windows));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod own_program_tests {
+    use super::undeleted;
+    use std::path::PathBuf;
+
+    /// A program whose file was replaced while it ran is given by the path where the replacement is (Linux says `<path> (deleted)`);
+    /// a path without the word, or one whose plain path has no file, stays as it is.
+    #[test]
+    fn a_replaced_program_is_given_by_its_path_without_deleted() {
+        let dir = std::env::temp_dir().join(format!("agora-own-program-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join("agora");
+        std::fs::write(&program, b"new").unwrap();
+        let deleted = PathBuf::from(format!("{} (deleted)", program.display()));
+        assert_eq!(undeleted(deleted), program);
+        assert_eq!(undeleted(program.clone()), program);
+        let gone = PathBuf::from(format!("{} (deleted)", dir.join("gone").display()));
+        assert_eq!(undeleted(gone.clone()), gone);
+        assert!(super::own_program().unwrap().is_absolute());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

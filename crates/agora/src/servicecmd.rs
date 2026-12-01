@@ -49,7 +49,7 @@ fn roles(m: &Machine) -> Vec<Role> {
 fn spec(say: &Say, h: &Path, role: Role) -> std::io::Result<ServiceSpec> {
     // The service runs from no particular folder: a relative Agora folder would name another one there.
     let h = &std::path::absolute(h)?;
-    let program = std::env::current_exe()?;
+    let program = agora_platform::own_program()?;
     let args: Vec<OsString> = vec![
         "supervise".into(),
         role.name().into(),

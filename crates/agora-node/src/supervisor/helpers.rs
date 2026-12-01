@@ -60,7 +60,7 @@ pub(super) fn new_session_id() -> Result<String, getrandom::Error> {
 pub(super) fn bridge_program() -> PathBuf {
     std::env::var_os("AGORA_ACP_BRIDGE")
         .map(PathBuf::from)
-        .or_else(|| std::env::current_exe().ok())
+        .or_else(|| agora_platform::own_program().ok())
         .unwrap_or_else(|| PathBuf::from("agora"))
 }
 
