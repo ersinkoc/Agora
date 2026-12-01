@@ -93,10 +93,10 @@ mod tests {
         let text = |key: &str| v[key].as_str().unwrap();
         let num = |key: &str| v[key].as_u64().unwrap();
         let hex = |key| {
-            text(key)
-                .as_bytes()
-                .chunks_exact(2)
-                .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+            let t = text(key);
+            (0..t.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&t[i..i + 2], 16).unwrap())
                 .collect::<Vec<_>>()
         };
         let action = GitHubPreparedAction {
