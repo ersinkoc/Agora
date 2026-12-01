@@ -621,10 +621,11 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
             let mut sup = ctx.sup();
             if sup.terminal(&id).is_none() {
                 // A person's prompt ends the agent's `inbox_wait`, so its turn ends and the prompt is read (a mesh-typed prompt never
-                // comes this way: `task_dispatch` types it).
+                // comes this way: `task_dispatch` types it). Said to the mesh with the supervisor's lock let go, as before ADR-0145.
+                drop(sup);
                 person_input(ctx, &id);
                 // An adapter agent takes prompts through its adapter; the request is part of its conversation.
-                let (queued, queue_len) = submit_to_adapter(ctx, sup, &id, &a.text, |_| {})?;
+                let (queued, queue_len) = submit_to_adapter(ctx, ctx.sup(), &id, &a.text, |_| {})?;
                 return Ok(prompt_result(queued, queue_len));
             }
             // ADR-0145: in a terminal agent's startup window the prompt waits for its ready screen: typed and entered by the startup
@@ -643,15 +644,16 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                     .map_err(|r| r.error(&id));
                 }
             }
-            person_input(ctx, &id);
             let control = sup
                 .terminal(&id)
                 .and_then(|h| h.input_handle().ok())
                 .ok_or_else(|| {
                     Error::new(ErrorCode::AgentNotFound).with("agent_id", a.agent_id.as_str())
                 })?;
-            // The write happens after the supervisor lock is let go (seen with WrongStack: text and Enter must be two writes).
+            // The write happens after the supervisor lock is let go (seen with WrongStack: text and Enter must be two writes), and so
+            // does the word to the mesh that a person typed.
             drop(sup);
+            person_input(ctx, &id);
             crate::task_dispatch::type_prompt(&control, &a.text).map_err(|_| {
                 Error::new(ErrorCode::AgentNotFound).with("agent_id", a.agent_id.as_str())
             })?;

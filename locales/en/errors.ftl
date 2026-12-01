@@ -70,7 +70,7 @@ agent-account_unavailable = { $kind } was not started with the account chosen fo
     } Nothing else was used instead.
 agent-blocked = { $reason ->
         [not_ready] Agent { $agent_id } is still starting and its input box is not showing yet, so the message was not sent. Try again in a moment.
-        [typed] The message was typed into agent { $agent_id } but not sent, because something else came up on its screen. It is still in the agent's input box: finish it there.
+        [typed] The message was typed into agent { $agent_id } but could not be confirmed in its input box, so it was not sent. It is still there: finish it there.
        *[other] Agent { $agent_id } is waiting for input, so the message was not sent.
     }
 agent-mode_unsupported = { $kind } does not support { $mode } mode.

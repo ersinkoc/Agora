@@ -13,6 +13,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   disk until then. Prune expired records during ledger maintenance, including when a node receives no more prepare requests.
 - **GitHub installation-token reuse during preparation** (ADR-0143, review F4): every preview mints a fresh repository-scoped read
   installation token. Reuse an unexpired read token for the same current binding and invalidate it when that binding changes.
+- **A long first message may end as `typed` with Claude Code** (ADR-0145, t-602, 2026-12-01): Claude Code folds a long paste into a
+  "[Pasted text …]" placeholder, so the `[[typed]]` check may not see the typed text in its input box, and Helper's first message is then
+  left there unsent (`agent.blocked`, `reason = typed`). Measure against a real capture of a long first message (a human check, real
+  agent); if it folds, the rule should accept the placeholder or the preset's message stay under the fold length.
 - **Release metadata is not signed** (t-581 F2, 2026-12-01): a release signature binds the bytes only. The version check `agora update` and
   `hub ssh install` now make (T93) stops a rollback under a newer tag; a signed manifest naming version, target and SHA-256 would also
   stop a freeze and bind the target. For the maintainer with ADR-0019 Amendment A (t-404).
