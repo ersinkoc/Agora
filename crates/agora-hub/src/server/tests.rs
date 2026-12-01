@@ -218,6 +218,37 @@ mod snapshot_budget_tests {
         assert_eq!(result.agents[0].agent_id, "n1/sender");
     }
 
+    /// t-606: the pending sign-ins reach the owner's snapshot only, never a member's or a non-owner's.
+    #[test]
+    fn pending_sign_ins_are_in_the_owners_snapshot_only() {
+        let mut view = fixture("agora");
+        view.sign_ins.insert(
+            "n1/agent-7".into(),
+            v1::AgentSignInRequired {
+                agent_id: "agent-7".into(),
+                project_id: "p".into(),
+                ..Default::default()
+            },
+        );
+        let owner = snapshot_of(&view, SNAPSHOT_POS);
+        assert_eq!(owner.sign_ins.len(), 1);
+        assert_eq!(owner.sign_ins[0].node_id, "n1");
+        assert_eq!(
+            owner.sign_ins[0]
+                .required
+                .as_ref()
+                .map(|r| r.agent_id.as_str()),
+            Some("agent-7")
+        );
+        assert!(snapshot_for_client(&view, SNAPSHOT_POS, false)
+            .sign_ins
+            .is_empty());
+        let scope = Scope::from_view(["n1/p".into()].into(), &view);
+        assert!(snapshot_of(&scope.filter_view(&view), SNAPSHOT_POS)
+            .sign_ins
+            .is_empty());
+    }
+
     #[test]
     fn the_shortened_binary_path_frees_budget_for_a_non_owner() {
         let mut view = fixture("/opt/a-machine-specific-installation-directory/agora");

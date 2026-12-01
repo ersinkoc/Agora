@@ -41,6 +41,8 @@ const HUB_CAPABILITIES: &[&str] = &[
     // ADR-0142: installing an agent program from the node's own list (`AgentPackageList`, `AgentInstallPlan`, `AgentInstall`); a node
     // offers it only while it holds a list and its policy allows installs, so it is not in the node's fixed list.
     agora_node::agent_installs::CAPABILITY,
+    // t-606: the hub relays the owner's sign-ins to a node that keeps pending sign-ins (owner only, `dispatch`).
+    agora_node::sign_ins::CAPABILITY,
     "board.join",
     agora_protocol::handshake::TASK_HANDOFF_V1,
     agora_protocol::handshake::GITHUB_TRACKING_V1,

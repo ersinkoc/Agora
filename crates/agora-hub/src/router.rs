@@ -937,6 +937,8 @@ impl Router {
                 | command_request::Command::AgentInstallPlan(_)
                 | command_request::Command::AgentInstall(_),
             ) => Some("agents.install"),
+            // t-606: a sign-in goes only to a node that keeps pending sign-ins.
+            Some(command_request::Command::AgentSignIn(_)) => Some("agent.sign_in.v1"),
             // ADR-0064 decision 3: the window's clean-up goes only to a node that answers it.
             Some(
                 command_request::Command::WorkspacesList(_)
@@ -1350,6 +1352,27 @@ mod tests {
             assert!(r.send("new", request).is_ok());
             assert!(matches!(new_rx.try_recv(), Ok(ToNode::Command { .. })));
         }
+    }
+
+    #[test]
+    fn a_sign_in_goes_only_to_a_node_that_offers_it() {
+        let r = Router::new();
+        let (_old, mut old_rx) = r.register("old");
+        let (_new, mut new_rx) =
+            r.register_with_capabilities("new", vec!["agent.sign_in.v1".into()]);
+        let mut request = req("old");
+        request.command = Some(command_request::Command::AgentSignIn(
+            v1::AgentSignIn::default(),
+        ));
+        let refused = r.send("old", request).err().unwrap();
+        assert_eq!(refused.code, ErrorCode::ProtocolCapabilityMissing);
+        assert!(old_rx.try_recv().is_err());
+        let mut request = req("new");
+        request.command = Some(command_request::Command::AgentSignIn(
+            v1::AgentSignIn::default(),
+        ));
+        assert!(r.send("new", request).is_ok());
+        assert!(matches!(new_rx.try_recv(), Ok(ToNode::Command { .. })));
     }
 
     #[test]

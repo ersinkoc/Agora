@@ -581,6 +581,52 @@ impl Grants {
         Ok(a.device_id.clone())
     }
 
+    /// t-606: checks an `AgentSignIn` the hub routed here: a device this node trusts signed exactly it (`agora-agent-sign-in-v1`: this
+    /// node, the pending sign-in's id, the method, its hash, the nonce, the expiry), unexpired and at most 10 minutes ahead, with a nonce
+    /// never used before (kept until it expires, across a restart). Signing an agent in acts for the account on the whole machine, so a
+    /// device the owner limited to some projects is refused (`auth.forbidden`, `action: agent_sign_in`). A grant never stands in for
+    /// the signature. Whether the hash is that of the method this node announced is the pending sign-in's own check.
+    pub fn agent_sign_in(&self, c: &v1::AgentSignIn, now: u64) -> Result<(), Error> {
+        let bad =
+            || Error::new(ErrorCode::ApprovalSignatureInvalid).with("approval_id", "agent_sign_in");
+        let a = c.authorization.as_ref().ok_or_else(bad)?;
+        if a.device_id.is_empty()
+            || a.device_id.len() > 4096
+            || a.device_id.contains('\0')
+            || a.nonce.len() != 32
+            || !a.nonce.bytes().all(|b| b.is_ascii_hexdigit())
+            || c.method_hash.len() != 32
+            || c.agent_id.is_empty()
+            || c.agent_id.len() > 64
+            || c.method_id.is_empty()
+            || c.method_id.len() > 64
+            || a.expires_at_ms <= now
+            || a.expires_at_ms > now.saturating_add(10 * 60 * 1000)
+        {
+            return Err(bad());
+        }
+        let msg = agora_protocol::sign_in::signed_message(
+            &self.node_id,
+            &c.agent_id,
+            &c.method_id,
+            &c.method_hash,
+            &a.nonce,
+            a.expires_at_ms,
+        );
+        if !self
+            .approvals
+            .verify_device(&a.device_id, &msg, &a.signature)
+        {
+            return Err(bad());
+        }
+        // After the signature, as for the other signed actions: only a trusted device learns that it is limited.
+        if self.limits.is_limited(&a.device_id) {
+            return Err(Error::new(ErrorCode::AuthForbidden).with("action", "agent_sign_in"));
+        }
+        self.spend_nonce(&a.device_id, &a.nonce, a.expires_at_ms, now)
+            .map_err(|NonceSpent| bad())
+    }
+
     /// Records a signed action's nonce as used until `expires_at_ms`, in memory and (when the node has one) in the nonce file, so a
     /// restart does not forget it. `Err` when it was used already, the store is full, or the file cannot be read or written.
     fn spend_nonce(

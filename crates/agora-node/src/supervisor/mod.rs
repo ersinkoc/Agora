@@ -34,6 +34,8 @@ mod helpers;
 mod launch;
 mod lifecycle;
 mod report;
+mod sign_in;
+pub use sign_in::SignInRun;
 mod start;
 
 pub(crate) use helpers::log_call_failure;
@@ -622,6 +624,14 @@ pub enum SupervisorError {
         code: &'static str,
         params: Vec<(&'static str, String)>,
     },
+    /// t-606: the start was refused as `agent.sign_in_required` (`params` as for [`Self::Adapter`]) and the ACP bridge said how the
+    /// agent signs in (`auth/required`): `agent` is the id the start had. Nothing was started; the caller may keep the start as a
+    /// pending sign-in. Said to a client exactly as the refusal it is.
+    SignInRequired {
+        agent: AgentId,
+        params: Vec<(&'static str, String)>,
+        methods: Vec<agora_adapters::host::AuthMethod>,
+    },
     /// ADR-0058: the agent has no such switch (a terminal agent, or an adapter that did not declare it). The capability's name.
     OptionUnsupported(&'static str),
     /// ADR-0058: the agent did not offer this id; the field (`mode`, `model`).
@@ -744,6 +754,11 @@ impl SupervisorError {
             Self::Adapter { code, params } => params
                 .iter()
                 .fold(Error::new(ErrorCode::parse(code)), |e, (k, v)| {
+                    e.with(k, v.as_str())
+                }),
+            Self::SignInRequired { params, .. } => params
+                .iter()
+                .fold(Error::new(ErrorCode::AgentSignInRequired), |e, (k, v)| {
                     e.with(k, v.as_str())
                 }),
             Self::OptionUnsupported(c) => {
@@ -1502,6 +1517,9 @@ pub struct Supervisor {
     /// Terminal agents that ended and still owe one last usage read.
     ended_usage: Vec<AgentId>,
     next_id: u64,
+    /// t-606: the id the next start takes instead of a new one: a pending sign-in's, started again once it is signed in (its id was
+    /// given out when the start was first refused, and the ledger keeps it reserved). Taken by that start, whatever its outcome.
+    reuse_id: Option<AgentId>,
     hook: Option<LaunchHook>,
     shared_hook: Option<SharedHook>,
     abort_hook: Option<AbortHook>,
@@ -1567,6 +1585,7 @@ impl Supervisor {
             agents: BTreeMap::new(),
             ended_usage: Vec::new(),
             next_id: 1,
+            reuse_id: None,
             hook: None,
             abort_hook: None,
             run_hook: None,

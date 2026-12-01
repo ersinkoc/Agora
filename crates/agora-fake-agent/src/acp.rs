@@ -48,7 +48,8 @@
 //! signed in by `authenticate` with `fake-account` (`api-key` is refused, a terminal method too), or by its terminal method's run
 //! ([`login`]: `--acp --login`, with `FAKE_LOGIN=1`), which writes `signed-in` into `AGORA_FAKE_ACP_SIGN_IN_DIR`; a later process sees
 //! that file and starts its session. `AGORA_FAKE_ACP_LOGIN_ARGS` (a JSON list) replaces the terminal method's announced arguments and
-//! `AGORA_FAKE_ACP_LOGIN_FAIL=1` makes the login exit 1. [`fail_at_start`] is an agent
+//! `AGORA_FAKE_ACP_LOGIN_FAIL=1` makes the login exit 1. A node clears an agent's environment, so the sign-in and its folder can also be
+//! given as the flags `--sign-in=agent|terminal` and `--sign-in-dir=DIR`. [`fail_at_start`] is an agent
 //! that dies before `initialize` (`agora-fake-agent --acp --fail-at-start`).
 
 /// What an agent killed by a broken plugin writes before it exits: an error, a path in the home folder and a token that must not
@@ -240,9 +241,22 @@ fn update<W: Write>(out: &mut W, session: &str, u: Value) -> io::Result<()> {
     )
 }
 
+/// t-606: an option given as the variable `env` or, for a node that clears the environment, as the flag `--{flag}=VALUE`.
+fn option(env: &str, flag: &str) -> Option<String> {
+    std::env::var(env).ok().or_else(|| {
+        let prefix = format!("--{flag}=");
+        std::env::args().find_map(|a| a.strip_prefix(&prefix).map(str::to_string))
+    })
+}
+
+/// t-606: how this fake agent says it signs in (`agent`, `terminal`), when it needs signing in at all.
+fn sign_in() -> Option<String> {
+    option("AGORA_FAKE_ACP_SIGN_IN", "sign-in")
+}
+
 /// t-606: where a sign-in is remembered across this fake agent's processes.
 fn sign_in_marker() -> Option<std::path::PathBuf> {
-    std::env::var_os("AGORA_FAKE_ACP_SIGN_IN_DIR")
+    option("AGORA_FAKE_ACP_SIGN_IN_DIR", "sign-in-dir")
         .map(|d| std::path::PathBuf::from(d).join("signed-in"))
 }
 
@@ -304,7 +318,7 @@ pub fn run<R: BufRead, W: Write>(input: R, out: &mut W) -> io::Result<()> {
                     caps["mcpCapabilities"] = json!({"stdio": false});
                 }
                 let mut methods = Vec::new();
-                if let Some(how) = std::env::var_os("AGORA_FAKE_ACP_SIGN_IN") {
+                if let Some(how) = sign_in() {
                     methods.push(json!({"id": "fake-account", "name": "Fake account", "description": "Opens a browser"}));
                     methods.push(json!({"id": "api-key", "name": "API key"}));
                     if how == "terminal" {
@@ -337,7 +351,7 @@ pub fn run<R: BufRead, W: Write>(input: R, out: &mut W) -> io::Result<()> {
                 }
             }
             "session/new"
-                if std::env::var_os("AGORA_FAKE_ACP_SIGN_IN").is_some()
+                if sign_in().is_some()
                     && !signed_here
                     && !sign_in_marker().is_some_and(|p| p.exists()) =>
             {

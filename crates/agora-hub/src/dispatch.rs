@@ -106,6 +106,8 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             && (!matches!(c, C::ShareItemPublish(_) | C::ShareItemRemove(_) | C::ShareItemList(_)) || who.role == Role::Owner)
             && !matches!(c, C::ShareItemGet(_))
             // ADR-0142 item 9: installing a program on a machine is the owner's (a member's scope refuses it too; said here outright).
+            // t-606: signing an agent in acts for the account on the whole machine: the owner's, said outright.
+            && (!matches!(c, C::AgentSignIn(_)) || (who.role == Role::Owner && who.projects.is_none()))
             && (!matches!(c, C::AgentPackageList(_) | C::AgentInstallPlan(_) | C::AgentInstall(_))
                 || (who.role == Role::Owner && who.projects.is_none()))
             && (who.role != Role::Viewer || viewer_may(c))
@@ -428,6 +430,34 @@ mod tests {
                     ..who(role)
                 };
                 assert!(matches!(route(&scoped, None, c), Route::Forbidden { .. }));
+            }
+        }
+    }
+
+    /// t-606: a sign-in goes to a machine only from the owner, never from a member or viewer, whatever their scope says.
+    #[test]
+    fn signing_an_agent_in_is_the_owners_alone() {
+        let request = CommandRequest {
+            command: Some(C::AgentSignIn(v1::AgentSignIn::default())),
+            target_node: "n".into(),
+            ..Default::default()
+        };
+        let mut owner = who(Role::Owner);
+        owner.projects = None;
+        assert!(!matches!(
+            route(&owner, None, &request),
+            Route::Forbidden { .. }
+        ));
+        for role in [Role::Member, Role::Viewer] {
+            for projects in [None, Some(["n/p".to_string()].into())] {
+                let other = Access {
+                    projects,
+                    ..who(role)
+                };
+                assert!(
+                    matches!(route(&other, None, &request), Route::Forbidden { .. }),
+                    "{role:?}"
+                );
             }
         }
     }

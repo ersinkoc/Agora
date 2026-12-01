@@ -60,8 +60,21 @@ pub(super) fn snapshot_for_client(view: &View, pos: u64, owner: bool) -> v1::Sna
     let shown = view.shown();
     let view: &View = &shown;
     let mut snapshot = v1::Snapshot {
-        // t-606: the pending sign-ins are kept by the hub from the node's next step on; none yet.
-        sign_ins: Vec::new(),
+        // t-606: the pending sign-ins, the owner's only (signing an agent in acts for the machine's account).
+        sign_ins: if owner {
+            view.sign_ins
+                .iter()
+                .filter_map(|(key, required)| {
+                    Some(v1::SignInSnapshot {
+                        node_id: key.split_once('/')?.0.to_string(),
+                        required: Some(required.clone()),
+                        terminal_id: String::new(),
+                    })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        },
         recent_messages: Vec::new(),
         workspaces: view.workspaces.values().cloned().collect(),
         agent_workspaces: view

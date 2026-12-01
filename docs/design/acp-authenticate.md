@@ -69,6 +69,12 @@ the agent's own sign-in; one that lists a terminal method anyway gets its comman
 
 ## Build plan for option A (t-606)
 
+**Built (2026-12-01), step A, agent methods:** the bridge (`auth/required`, `auth/authenticate`, `clientCapabilities.auth.terminal`),
+the node's pending sign-ins (`crates/agora-node/src/sign_ins.rs`; the refused start's id reserved in the ledger), `AgentSignIn` checked
+in the grants and against the announced method, run off the supervisor's lock (`control/sign_in.rs`: the kind's bridge made as its
+start makes it, `authenticate`, then the start once again under the same id), the hub (owner only, the capability gate, the view and
+the owner's snapshot). Terminal methods are not announced until step B (their terminal, `signin-agent-N`). The window's card: next.
+
 The shapes marked (added) below: agent-113's call, 2026-12-01, under the maintainer's standing yes of 2026-12-01 (option A and its
 schema approved; these are additive refinements), with five conditions, part of this plan:
 1. Owner only: the hub relays `AgentSignIn` only when `who.role == Role::Owner` (checked explicitly, besides the scope), and neither

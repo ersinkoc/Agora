@@ -555,11 +555,15 @@ impl Node {
             )
             .with_policy_file(cfg.data_dir.join(POLICY_FILE)),
         ))
-        .with_stopping(Arc::clone(&stop));
+        .with_stopping(Arc::clone(&stop))
+        // t-606: an ACP agent nobody signed in waits for the owner's sign-in from the window.
+        .with_sign_ins(Arc::new(crate::sign_ins::SignIns::new(Some(Arc::clone(
+            &events,
+        )))));
         if let Some((token, file)) = control_token {
             ctx = ctx.with_control_token(token, file);
         }
-        let ctx = Arc::new(ctx);
+        let ctx = ctx.shared();
         // ADR-0060: `resume = auto` brings back, without anyone asking, the interrupted agents of the kinds and folders the owner listed
         // that can continue their own session. In id order, so a helper comes after its parent (a helper whose parent did not come
         // back stays offered). A refusal leaves the agent offered as before.

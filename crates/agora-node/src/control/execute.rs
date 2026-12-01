@@ -329,125 +329,23 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
         }
         Cmd::WorkspacesList(_) | Cmd::WorkspacesClean(_) => workspaces_command(ctx, cmd),
         Cmd::AgentLaunch(a) => {
-            // F1012: the folder is held from before it is checked, the start goes into the held folder, and a path that leads to
-            // another folder after the check (the folder, or one above it, moved or swapped for a link) is refused.
-            let held = agora_platform::HeldFolder::open(Path::new(&a.path));
-            let (info, project) = crate::directory::inspect(&a.path, &ctx.node_id, false)?;
-            // ADR-0115: a launch signed for the folder's id in an older spelling is the same project.
-            if info.path != a.path || !agora_core::same_project(&info.project_id, &a.project_id) {
-                return Err(invalid("directory.project_id"));
-            }
-            let folder = held
-                .ok()
-                .filter(agora_platform::HeldFolder::in_place)
-                .ok_or_else(|| invalid("directory.path"))?;
-            if a.separate_worktree && info.git_root.is_empty() {
-                return Err(invalid("directory.git_root"));
-            }
-            let mut bindings = ctx.directories.lock().unwrap_or_else(|e| e.into_inner());
-            if !bindings.previous(&info).is_empty() && !a.accept_identity_change {
-                return Err(invalid("directory.identity_changed"));
-            }
-            let n = ctx.names.fetch_add(1, Ordering::SeqCst);
-            let stamp = crate::grants::now_ms();
-            let req = StartRequest {
-                kind: a.kind.clone(),
-                checkout: PathBuf::from(&info.path),
-                worktree_root: ctx.worktree_root.clone(),
-                name: format!("{}-{stamp:x}{n}", a.kind),
-                base: None,
-            };
-            // Record only an explicitly confirmed identity. A failed process never owns or removes the existing directory.
-            bindings.confirm(&info)?;
-            drop(bindings);
-            let mut sup = ctx.sup();
-            let id = sup
-                .start_selected_with_options(
-                    &req,
-                    project,
-                    Path::new(&info.git_root),
-                    a.separate_worktree,
-                    &crate::launch_options::Requested {
-                        ids: a.launch_options.clone(),
-                        confirmed: a.confirmed_launch_options.clone(),
-                        // ADR-0066: a launch through the hub with settings was refused where the hub's commands enter (its
-                        // signature does not cover them yet); here they come from this machine's own socket.
-                        settings: a
-                            .settings
-                            .iter()
-                            .map(|st| (st.id.clone(), st.value.clone()))
-                            .collect(),
-                    },
-                    Instant::now(),
-                    Some(folder),
-                )
-                .map_err(sup_err)?;
-            let view = sup
-                .list()
-                .into_iter()
-                .find(|v| v.id == id)
-                .ok_or_else(|| invalid("agent.id"))?;
-            let has_terminal = sup.terminal(&id).is_some();
-            let session = sup.session_of(&id);
-            let launch = launch_of(&view);
-            let path = view.worktree.to_string_lossy().into_owned();
-            let workspace_id = format!("directory:{path}");
-            drop(sup);
-            // P2-16: under a policy that refuses skipping, the agent's first reports are judged by the tick before it is announced;
-            // waited for here, off the supervisor's lock (never in the tick), at most `FIRST_REPORT_WAIT`.
-            crate::supervisor::await_first_reports(&ctx.supervisor, &id).map_err(sup_err)?;
-            if let Some(ev) = &ctx.events {
-                let git_root = if a.separate_worktree {
-                    let root = req.worktree_root.join(&req.name);
-                    agora_platform::canonicalize_plain(&root)
-                        .unwrap_or(root)
-                        .to_string_lossy()
-                        .into_owned()
-                } else {
-                    info.git_root.clone()
-                };
-                ev.directory_agent_launched_with(
-                    &id,
-                    &v1::WorkspaceRegistered {
-                        workspace_id: workspace_id.clone(),
-                        node_id: ctx.node_id.clone(),
-                        project_id: info.project_id.clone(),
-                        path: path.clone(),
-                        git_root,
-                        branch: if a.separate_worktree {
-                            format!("agent/{}", req.name)
-                        } else {
-                            info.branch.clone()
-                        },
-                        managed_worktree: a.separate_worktree,
-                        // Counted by the Git watcher, woken below, which sends it as this workspace's status right after; a
-                        // `status` here (three git processes, seconds on Windows) only made the start answer later.
-                        files_changed: 0,
-                    },
-                    &a.kind,
-                    has_terminal,
-                    &launch,
-                    view.run_id,
-                );
-                // ADR-0060: a session id the node chose at launch, recorded right after the start.
-                if let Some(session) = &session {
-                    ev.session_reported(&id, session);
+            let mut needs = None;
+            match launch_in_folder(ctx, a, None, &mut needs) {
+                Ok(r) => Ok(v1::CommandOk {
+                    result: Some(Ok_::AgentLaunch(r)),
+                }),
+                Err(e) => {
+                    if let Some(n) = needs {
+                        super::sign_in::keep(ctx, a, n);
+                    }
+                    Err(e)
                 }
             }
-            ctx.wake_git();
-            Ok(v1::CommandOk {
-                result: Some(Ok_::AgentLaunch(v1::AgentLaunchResult {
-                    agent_id: id.as_str().into(),
-                    terminal_id: if has_terminal {
-                        terminal_id_of(&id)
-                    } else {
-                        String::new()
-                    },
-                    workspace_id,
-                    path,
-                })),
-            })
         }
+        // t-606: the owner signs a pending sign-in's agent in (its signature checked where the hub's command entered).
+        Cmd::AgentSignIn(s) => Ok(v1::CommandOk {
+            result: Some(Ok_::AgentSignInAccepted(super::sign_in::sign_in(ctx, s)?)),
+        }),
         Cmd::AgentResume(a) => {
             // A person pressed Resume: they are there and can say what they want, so no "carry on" message (ADR-0060 Amendment A).
             resume_agent(ctx, &a.agent_id, a.new_session, false).map(|r| v1::CommandOk {
@@ -1640,4 +1538,151 @@ fn workspaces_command(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
         }
         _ => Err(invalid("command")),
     }
+}
+
+/// t-606: a launch stopped by the agent's sign-in: the id the start had, its project, and how the agent signs in.
+pub(super) struct NeedsSignIn {
+    pub(super) agent: AgentId,
+    pub(super) project_id: String,
+    pub(super) methods: Vec<agora_adapters::host::AuthMethod>,
+}
+
+/// `AgentLaunch`: an agent started in a folder the person chose. `reuse` (t-606): the id to start it under, a pending sign-in's. A
+/// start refused because nobody signed the agent in says how it signs in in `needs`.
+pub(super) fn launch_in_folder(
+    ctx: &ControlContext,
+    a: &v1::AgentLaunch,
+    reuse: Option<&AgentId>,
+    needs: &mut Option<NeedsSignIn>,
+) -> Result<v1::AgentLaunchResult, Error> {
+    // F1012: the folder is held from before it is checked, the start goes into the held folder, and a path that leads to
+    // another folder after the check (the folder, or one above it, moved or swapped for a link) is refused.
+    let held = agora_platform::HeldFolder::open(Path::new(&a.path));
+    let (info, project) = crate::directory::inspect(&a.path, &ctx.node_id, false)?;
+    // ADR-0115: a launch signed for the folder's id in an older spelling is the same project.
+    if info.path != a.path || !agora_core::same_project(&info.project_id, &a.project_id) {
+        return Err(invalid("directory.project_id"));
+    }
+    let folder = held
+        .ok()
+        .filter(agora_platform::HeldFolder::in_place)
+        .ok_or_else(|| invalid("directory.path"))?;
+    if a.separate_worktree && info.git_root.is_empty() {
+        return Err(invalid("directory.git_root"));
+    }
+    let mut bindings = ctx.directories.lock().unwrap_or_else(|e| e.into_inner());
+    if !bindings.previous(&info).is_empty() && !a.accept_identity_change {
+        return Err(invalid("directory.identity_changed"));
+    }
+    let n = ctx.names.fetch_add(1, Ordering::SeqCst);
+    let stamp = crate::grants::now_ms();
+    let req = StartRequest {
+        kind: a.kind.clone(),
+        checkout: PathBuf::from(&info.path),
+        worktree_root: ctx.worktree_root.clone(),
+        name: format!("{}-{stamp:x}{n}", a.kind),
+        base: None,
+    };
+    // Record only an explicitly confirmed identity. A failed process never owns or removes the existing directory.
+    bindings.confirm(&info)?;
+    drop(bindings);
+    let mut sup = ctx.sup();
+    // t-606: a pending sign-in's start, signed in now, takes the id it had.
+    if let Some(id) = reuse {
+        sup.reuse_id_for_next_start(id.clone());
+    }
+    let started = sup.start_selected_with_options(
+        &req,
+        project,
+        Path::new(&info.git_root),
+        a.separate_worktree,
+        &crate::launch_options::Requested {
+            ids: a.launch_options.clone(),
+            confirmed: a.confirmed_launch_options.clone(),
+            // ADR-0066: a launch through the hub with settings was refused where the hub's commands enter (its
+            // signature does not cover them yet); here they come from this machine's own socket.
+            settings: a
+                .settings
+                .iter()
+                .map(|st| (st.id.clone(), st.value.clone()))
+                .collect(),
+        },
+        Instant::now(),
+        Some(folder),
+    );
+    sup.forget_reused_id();
+    let id = started.map_err(|e| {
+        // t-606: an ACP agent nobody signed in: the caller may keep this start for its sign-in.
+        if let SupervisorError::SignInRequired { agent, methods, .. } = &e {
+            *needs = Some(NeedsSignIn {
+                agent: agent.clone(),
+                project_id: info.project_id.clone(),
+                methods: methods.clone(),
+            });
+        }
+        sup_err(e)
+    })?;
+    let view = sup
+        .list()
+        .into_iter()
+        .find(|v| v.id == id)
+        .ok_or_else(|| invalid("agent.id"))?;
+    let has_terminal = sup.terminal(&id).is_some();
+    let session = sup.session_of(&id);
+    let launch = launch_of(&view);
+    let path = view.worktree.to_string_lossy().into_owned();
+    let workspace_id = format!("directory:{path}");
+    drop(sup);
+    // P2-16: under a policy that refuses skipping, the agent's first reports are judged by the tick before it is announced;
+    // waited for here, off the supervisor's lock (never in the tick), at most `FIRST_REPORT_WAIT`.
+    crate::supervisor::await_first_reports(&ctx.supervisor, &id).map_err(sup_err)?;
+    if let Some(ev) = &ctx.events {
+        let git_root = if a.separate_worktree {
+            let root = req.worktree_root.join(&req.name);
+            agora_platform::canonicalize_plain(&root)
+                .unwrap_or(root)
+                .to_string_lossy()
+                .into_owned()
+        } else {
+            info.git_root.clone()
+        };
+        ev.directory_agent_launched_with(
+            &id,
+            &v1::WorkspaceRegistered {
+                workspace_id: workspace_id.clone(),
+                node_id: ctx.node_id.clone(),
+                project_id: info.project_id.clone(),
+                path: path.clone(),
+                git_root,
+                branch: if a.separate_worktree {
+                    format!("agent/{}", req.name)
+                } else {
+                    info.branch.clone()
+                },
+                managed_worktree: a.separate_worktree,
+                // Counted by the Git watcher, woken below, which sends it as this workspace's status right after; a
+                // `status` here (three git processes, seconds on Windows) only made the start answer later.
+                files_changed: 0,
+            },
+            &a.kind,
+            has_terminal,
+            &launch,
+            view.run_id,
+        );
+        // ADR-0060: a session id the node chose at launch, recorded right after the start.
+        if let Some(session) = &session {
+            ev.session_reported(&id, session);
+        }
+    }
+    ctx.wake_git();
+    Ok(v1::AgentLaunchResult {
+        agent_id: id.as_str().into(),
+        terminal_id: if has_terminal {
+            terminal_id_of(&id)
+        } else {
+            String::new()
+        },
+        workspace_id,
+        path,
+    })
 }

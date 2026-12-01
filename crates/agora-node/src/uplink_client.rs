@@ -40,6 +40,8 @@ pub const CAPABILITIES: &[&str] = &[
     "directory.list",
     // ADR-0064 decision 3: the window lists and cleans the worktrees the node made (`WorkspacesList`, `WorkspacesClean`).
     "workspaces.v1",
+    // t-606: a start an ACP agent's sign-in stopped is kept, and the owner's signed `AgentSignIn` signs it in.
+    crate::sign_ins::CAPABILITY,
     // ADR-0145 point 1: a prompt in a terminal agent's startup window waits for its ready screen (`agent.blocked` `reason`).
     "prompt.startup",
     // ADR-0058
@@ -1998,6 +2000,14 @@ fn run_local_on(
                 .with("node_id", ""),
         );
     }
+    // t-606: nor signs an agent in for the hub.
+    if grants.is_none() && matches!(req.command, Some(command_request::Command::AgentSignIn(_))) {
+        return fail(
+            Error::new(ErrorCode::NodePolicyDenied)
+                .with("rule", "sign_in.authorization")
+                .with("node_id", ""),
+        );
+    }
     // ADR-0088: a node that cannot check a device's signature opens no preview for the hub.
     if grants.is_none() && matches!(req.command, Some(command_request::Command::PreviewOpen(_))) {
         return fail(
@@ -2051,6 +2061,12 @@ fn run_local_on(
                     return fail(e);
                 }
             }
+            // t-606: a sign-in only at the owner's signature over the method this node announced, never a grant.
+            Some(command_request::Command::AgentSignIn(c)) => {
+                if let Err(e) = g.agent_sign_in(c, now) {
+                    return fail(e);
+                }
+            }
             Some(command_request::Command::GrantCreate(c)) => {
                 return done(
                     g.create(c, now)
@@ -2098,9 +2114,12 @@ fn run_local_on(
                 .with("rule", "commands.routed"),
         );
     };
-    // A kept connection may have gone stale since the last key; one fresh attempt follows its failure. Not for an install (ADR-0142):
+    // A kept connection may have gone stale since the last key; one fresh attempt follows its failure. Not for an install (ADR-0142) or a sign-in (t-606):
     // its nonce is spent already, and a second attempt would find the first one running.
-    let once = matches!(req.command, Some(command_request::Command::AgentInstall(_)));
+    let once = matches!(
+        req.command,
+        Some(command_request::Command::AgentInstall(_) | command_request::Command::AgentSignIn(_))
+    );
     for attempt in 0..2 {
         if once && attempt > 0 {
             break;

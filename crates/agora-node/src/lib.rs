@@ -51,6 +51,7 @@ pub mod runner_folders;
 pub mod sandbox;
 pub mod session_files;
 pub mod shared_items;
+pub mod sign_ins;
 pub mod spawn;
 pub mod supervisor;
 pub mod task_dispatch;

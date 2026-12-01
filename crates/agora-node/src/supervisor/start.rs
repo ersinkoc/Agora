@@ -180,8 +180,7 @@ impl Supervisor {
         let created =
             self.make_worktree(&checkout.root, &worktree, &branch, req.base.as_deref())?;
 
-        let id = AgentId::new(format!("agent-{}", self.next_id));
-        self.next_id += 1;
+        let id = self.new_agent_id();
         let extras = match self.inject(
             &id,
             &req.kind,
@@ -362,8 +361,7 @@ impl Supervisor {
             spec
         });
         let argv = kind.manifest.process.launch.clone();
-        let id = AgentId::new(format!("agent-{}", self.next_id));
-        self.next_id += 1;
+        let id = self.new_agent_id();
         let worktree = req.checkout.clone();
         if let Some(spec) = driver {
             if spec.command.is_empty() {
@@ -793,8 +791,7 @@ impl Supervisor {
         }
         let created =
             self.make_worktree(&checkout.root, &worktree, &branch, req.base.as_deref())?;
-        let id = AgentId::new(format!("agent-{}", self.next_id));
-        self.next_id += 1;
+        let id = self.new_agent_id();
         let project = checkout.project.to_string();
         let mesh = self.adapter_mesh(&id, &req.kind, &project, &worktree);
         let enforceable = self.sandbox.for_agent(&project, &req.kind).enforceable();

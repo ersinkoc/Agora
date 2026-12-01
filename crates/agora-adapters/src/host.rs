@@ -258,6 +258,11 @@ pub enum AdapterEvent {
         session_id: String,
         commands: Vec<AdapterCommand>,
     },
+    /// t-606: `auth/required`, from the ACP bridge before it refuses a session as `agent.sign_in_required`: the methods the agent
+    /// listed, raw and bounded ([`AuthMethod`]). The node keeps them for a pending sign-in (variable values never leave it).
+    AuthRequired {
+        methods: Vec<AuthMethod>,
+    },
     /// The adapter's output ended: it exited or closed stdout. Always the last event.
     Exited,
 }
@@ -1158,8 +1163,83 @@ pub(crate) fn to_event(method: &str, p: &Value) -> Option<AdapterEvent> {
             level: s(p, "level"),
             message: s(p, "message"),
         },
+        "auth/required" => AdapterEvent::AuthRequired {
+            methods: auth_methods(p.get("methods")),
+        },
         _ => return None,
     })
+}
+
+/// t-606: one sign-in method of `auth/required`, as the bridge passed it (`AuthMethod` in adapter.proto). Bounded here: a method with a
+/// field over its bound is dropped whole, never cut, since the node may run it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthMethod {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub terminal: bool,
+    pub args: Vec<String>,
+    /// `(name, value)`; the values stay on the node.
+    pub env: Vec<(String, String)>,
+}
+
+/// The most methods taken from one `auth/required`, and each field's bound.
+pub const AUTH_METHODS_MAX: usize = 8;
+const AUTH_ID_MAX: usize = 64;
+const AUTH_NAME_MAX: usize = 60;
+const AUTH_DESCRIPTION_MAX: usize = 200;
+const AUTH_ARGS_MAX: usize = 8;
+const AUTH_ARG_MAX: usize = 100;
+const AUTH_ENV_MAX: usize = 8;
+const AUTH_ENV_NAME_MAX: usize = 64;
+const AUTH_ENV_VALUE_MAX: usize = 1024;
+
+fn auth_methods(list: Option<&Value>) -> Vec<AuthMethod> {
+    let within = |v: Option<&Value>, max: usize| -> Option<String> {
+        match v {
+            None | Some(Value::Null) => Some(String::new()),
+            Some(v) => v.as_str().filter(|t| t.len() <= max).map(str::to_string),
+        }
+    };
+    list.and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|m| {
+            let args = match m.get("args") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(v) => {
+                    let a = v.as_array()?;
+                    (a.len() <= AUTH_ARGS_MAX).then_some(())?;
+                    a.iter()
+                        .map(|x| within(Some(x), AUTH_ARG_MAX))
+                        .collect::<Option<Vec<_>>>()?
+                }
+            };
+            let env = match m.get("env") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(v) => {
+                    let o = v.as_object()?;
+                    (o.len() <= AUTH_ENV_MAX).then_some(())?;
+                    o.iter()
+                        .map(|(k, v)| {
+                            let v = v.as_str()?;
+                            (k.len() <= AUTH_ENV_NAME_MAX && v.len() <= AUTH_ENV_VALUE_MAX)
+                                .then(|| (k.clone(), v.to_string()))
+                        })
+                        .collect::<Option<Vec<_>>>()?
+                }
+            };
+            Some(AuthMethod {
+                id: within(m.get("id"), AUTH_ID_MAX).filter(|i| !i.is_empty())?,
+                name: within(m.get("name"), AUTH_NAME_MAX).filter(|n| !n.is_empty())?,
+                description: within(m.get("description"), AUTH_DESCRIPTION_MAX)?,
+                terminal: m.get("type").and_then(Value::as_str) == Some("terminal"),
+                args,
+                env,
+            })
+        })
+        .take(AUTH_METHODS_MAX)
+        .collect()
 }
 
 /// Whether an environment variable is passed on to an adapter: `PATH`, the user's home and standard folders, the language and
@@ -3110,6 +3190,56 @@ mod tests {
         assert_eq!(agent_state(Some(&json!(1))), AgentState::Working);
         assert_eq!(agent_state(Some(&json!("nope"))), AgentState::Unknown);
         assert_eq!(agent_state(None), AgentState::Unknown);
+    }
+
+    /// t-606: `auth/required` keeps each method exactly, or drops it whole when a field is over its bound (never cut: the node may
+    /// run it); a method with no id or name is dropped; at most eight.
+    #[test]
+    fn auth_required_keeps_methods_exactly_or_not_at_all() {
+        let long = "x".repeat(101);
+        let e = to_event(
+            "auth/required",
+            &json!({"methods": [
+                {"id": "a", "name": "Browser", "description": "d", "type": "agent"},
+                {"id": "t", "name": "Login", "type": "terminal", "args": ["--login", "two words"], "env": {"K": "v"}},
+                {"id": "long", "name": "Long", "type": "terminal", "args": [long]},
+                {"id": "", "name": "No id"},
+                {"id": "n", "name": "Bad env", "env": {"K": 1}},
+            ]}),
+        );
+        let Some(AdapterEvent::AuthRequired { methods }) = e else {
+            panic!("{e:?}")
+        };
+        assert_eq!(
+            methods,
+            vec![
+                AuthMethod {
+                    id: "a".into(),
+                    name: "Browser".into(),
+                    description: "d".into(),
+                    terminal: false,
+                    args: vec![],
+                    env: vec![],
+                },
+                AuthMethod {
+                    id: "t".into(),
+                    name: "Login".into(),
+                    description: String::new(),
+                    terminal: true,
+                    args: vec!["--login".into(), "two words".into()],
+                    env: vec![("K".into(), "v".into())],
+                },
+            ]
+        );
+        let many: Vec<Value> = (0..12)
+            .map(|i| json!({"id": format!("m{i}"), "name": "N"}))
+            .collect();
+        let Some(AdapterEvent::AuthRequired { methods }) =
+            to_event("auth/required", &json!({ "methods": many }))
+        else {
+            panic!()
+        };
+        assert_eq!(methods.len(), AUTH_METHODS_MAX);
     }
 
     #[test]

@@ -41,6 +41,7 @@ mod actions;
 mod client;
 mod execute;
 mod server;
+mod sign_in;
 
 pub(crate) use actions::preview_changed;
 use actions::*;
@@ -120,6 +121,11 @@ pub struct ControlContext {
     running: AtomicU64,
     /// ADR-0088: the preview forwards. Without [`Self::with_previews`] none of the node's own ports is known beyond the probe.
     pub previews: Arc<crate::preview::Previews>,
+    /// t-606: the pending sign-ins of ACP agents. `None`: a start that needs signing in is refused as before, and `AgentSignIn` is a
+    /// missing capability.
+    pub(crate) sign_ins: Option<Arc<crate::sign_ins::SignIns>>,
+    /// The context itself, once shared ([`Self::shared`]): a sign-in runs on a thread of its own and starts the agent again with it.
+    me: std::sync::OnceLock<std::sync::Weak<ControlContext>>,
 }
 
 /// Counts one command as running while it lives ([`ControlContext::admit`]).
@@ -192,7 +198,29 @@ impl ControlContext {
             installs: None,
             seen: Mutex::new(IdempotencyCache::default()),
             settled: Condvar::new(),
+            sign_ins: None,
+            me: std::sync::OnceLock::new(),
         }
+    }
+
+    /// t-606: keeps the starts of ACP agents nobody signed in as pending sign-ins ([`crate::sign_ins`]).
+    #[must_use]
+    pub fn with_sign_ins(mut self, sign_ins: Arc<crate::sign_ins::SignIns>) -> Self {
+        self.sign_ins = Some(sign_ins);
+        self
+    }
+
+    /// The context, shared: what the control server and the uplink take. A context shared any other way runs no sign-in
+    /// (`AgentSignIn` answers `internal`).
+    pub fn shared(self) -> Arc<Self> {
+        let me = Arc::new(self);
+        let _ = me.me.set(Arc::downgrade(&me));
+        me
+    }
+
+    /// This context as shared ([`Self::shared`]), for work that outlives the command that started it.
+    pub(crate) fn me(&self) -> Option<Arc<Self>> {
+        self.me.get().and_then(std::sync::Weak::upgrade)
     }
 
     /// ADR-0082: requires this token from every connection before any command but `ControlAuth` is answered. [`ControlServer::start`]

@@ -136,7 +136,13 @@ impl<W: Write> Bridge<W> {
                 let node_id = id.clone().unwrap_or(Value::Null);
                 if !listed {
                     if !node_id.is_null() {
-                        let data = json!({"code": "agent.sign_in.method_unknown", "params": {"agent_id": "", "method_id": clip(method, SIGN_IN_ID_MAX)}});
+                        // The id is said back only when it fits; a longer one is not cut into another id.
+                        let named = if method.len() <= SIGN_IN_ID_MAX {
+                            method
+                        } else {
+                            ""
+                        };
+                        let data = json!({"code": "agent.sign_in.method_unknown", "params": {"agent_id": "", "method_id": named}});
                         self.send_node(&json!({"jsonrpc": "2.0", "id": node_id,
                             "error": {"code": -32602, "message": "not an agent sign-in method", "data": data}}))?;
                     }

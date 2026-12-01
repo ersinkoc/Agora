@@ -86,7 +86,7 @@ pub(super) fn launch_adapter(
     checkout_root: &Path,
     worktree: &Path,
     resume: Option<&str>,
-    mut sandbox: Option<agora_platform::Sandbox>,
+    sandbox: Option<agora_platform::Sandbox>,
     mesh: Option<&agora_adapters::inject::Endpoint>,
     credentials: Vec<(String, String)>,
     folder: Option<&agora_platform::HeldFolder>,
@@ -94,71 +94,12 @@ pub(super) fn launch_adapter(
     runner: Option<&Path>,
     enforceable: bool,
 ) -> Result<Launched, SupervisorError> {
-    let (program, args) = spec
-        .command
-        .split_first()
-        .ok_or_else(|| SupervisorError::Spawn("empty adapter command".into()))?;
-    let mut args = args.to_vec();
-    // #1150: a registry kind's package runner starts in its own empty folder (`Supervisor::runner_folder`), never in the worktree;
-    // the bridge stays in the worktree and tells the agent its session's folder. Only the ACP bridge can do that: a registry kind
-    // whose runner is its own adapter command (the conversion never writes one) is not started.
-    if let Some(dir) = runner {
-        let dir_text = dir
-            .to_str()
-            .ok_or_else(|| SupervisorError::Spawn("package runner folder is not UTF-8".into()))?;
-        if Path::new(program) != bridge_program()
-            || args.first().map(String::as_str) != Some("acp-bridge")
-        {
-            return Err(SupervisorError::Spawn(
-                "a package runner of a registry kind runs only behind the ACP bridge".into(),
-            ));
-        }
-        args.splice(
-            1..1,
-            [
-                agora_adapters::acp::RUNNER_CWD_FLAG.to_string(),
-                dir_text.to_string(),
-            ],
-        );
-        // Confined: the folder is opened as the worktree is (on macOS it lies below the node's closed home, `reopen`). It is a write
-        // below the node's data folder, which `first_protected_reachable` refuses for anything but a folder like this one below the
-        // runner root, so the grant holds wherever the check runs.
-        if let Some(profile) = &mut sandbox {
-            profile.write.push(dir.to_path_buf());
-            profile.reopen.push(dir.to_path_buf());
-        }
-    }
-    let mut env: Vec<(String, String)> = spec
-        .env
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    // ADR-0084: the secrets listed for this kind (the adapter's environment is otherwise clean, so no other kind's reach it).
-    env.retain(|(k, _)| !credentials.iter().any(|(n, _)| n == k));
-    env.extend(credentials);
-    // The agent's mesh server runs below the adapter, inside its confinement: offline, it may reach its own mesh socket and no other.
-    if let Some(profile) = &mut sandbox {
-        own_socket(profile, mesh.map(|m| m.socket.as_path()));
-    }
-    // A confined adapter works in its own private temporary folder, as a confined terminal agent does.
-    if sandbox.is_some() && agora_platform::PRIVATE_TEMP {
-        let temp = crate::sandbox::agent_temp(worktree).display().to_string();
-        env.push(("TMPDIR".into(), temp.clone()));
-        env.push(("TEMP".into(), temp.clone()));
-        env.push(("TMP".into(), temp));
-    }
+    let config = adapter_config(spec, worktree, sandbox, mesh, credentials, runner)?;
     let moved = || folder.is_some_and(|f| !f.in_place());
     // Codex review of F1023: checked last before the start, with everything for it made.
     if moved() {
         return Err(SupervisorError::FolderMoved);
     }
-    let config = AdapterConfig {
-        program: program.into(),
-        args,
-        env,
-        cwd: Some(worktree.to_path_buf()),
-        sandbox,
-    };
     // ADR-0093: an adapter the node does not confine is run by the holder when this node has one (so it outlives the node), and by the
     // node itself when it cannot be: exactly as before.
     let (adapter, confinement) = match launch_held_adapter(agent, &config, holder) {
@@ -190,6 +131,27 @@ pub(super) fn launch_adapter(
             replayed,
         )),
         Err(e) => {
+            // t-606: an agent nobody signed in; what the bridge said of its sign-in methods (`auth/required`) came before the refusal.
+            let e = match e {
+                SupervisorError::Adapter {
+                    code: "agent.sign_in_required",
+                    params,
+                } => match adapter.poll().into_iter().find_map(|ev| match ev {
+                    AdapterEvent::AuthRequired { methods } => Some(methods),
+                    _ => None,
+                }) {
+                    Some(methods) => SupervisorError::SignInRequired {
+                        agent: agent.clone(),
+                        params,
+                        methods,
+                    },
+                    None => SupervisorError::Adapter {
+                        code: "agent.sign_in_required",
+                        params,
+                    },
+                },
+                e => e,
+            };
             discard_adapter(adapter, git_config);
             Err(e)
         }
@@ -320,7 +282,12 @@ pub(super) fn open_session(
     const INIT: Duration = Duration::from_secs(30);
     const SESSION: Duration = Duration::from_secs(60);
     let init = adapter
-        .initialize(&["chat", "chat.rich"], "en", INIT)
+        // t-606: the bridge says how an agent nobody signed in signs in (`auth/required`) to a node that keeps pending sign-ins.
+        .initialize(
+            &["chat", "chat.rich", crate::sign_ins::CAPABILITY],
+            "en",
+            INIT,
+        )
         .map_err(adapter_error)?;
     // The agent's own mesh server, described as for a terminal agent (`inject`): `agora mesh stdio --socket <its socket>`.
     let servers: Vec<McpServer> = mesh
@@ -511,4 +478,77 @@ pub(super) fn apply_state(
         });
     }
     changed
+}
+
+/// The adapter's process as the node starts it for an agent in `worktree` (`launch_adapter`), and for a sign-in of its kind (t-606):
+/// the driver's command (a registry kind's package runner in its own folder, `runner`, behind the ACP bridge only), the manifest's
+/// variables with the kind's secrets (`credentials`), its own mesh socket reachable when confined, and a private temporary folder.
+pub(super) fn adapter_config(
+    spec: &agora_adapters::manifest::AdapterSpec,
+    worktree: &Path,
+    mut sandbox: Option<agora_platform::Sandbox>,
+    mesh: Option<&agora_adapters::inject::Endpoint>,
+    credentials: Vec<(String, String)>,
+    runner: Option<&Path>,
+) -> Result<AdapterConfig, SupervisorError> {
+    let (program, args) = spec
+        .command
+        .split_first()
+        .ok_or_else(|| SupervisorError::Spawn("empty adapter command".into()))?;
+    let mut args = args.to_vec();
+    // #1150: a registry kind's package runner starts in its own empty folder (`Supervisor::runner_folder`), never in the worktree;
+    // the bridge stays in the worktree and tells the agent its session's folder. Only the ACP bridge can do that: a registry kind
+    // whose runner is its own adapter command (the conversion never writes one) is not started.
+    if let Some(dir) = runner {
+        let dir_text = dir
+            .to_str()
+            .ok_or_else(|| SupervisorError::Spawn("package runner folder is not UTF-8".into()))?;
+        if Path::new(program) != bridge_program()
+            || args.first().map(String::as_str) != Some("acp-bridge")
+        {
+            return Err(SupervisorError::Spawn(
+                "a package runner of a registry kind runs only behind the ACP bridge".into(),
+            ));
+        }
+        args.splice(
+            1..1,
+            [
+                agora_adapters::acp::RUNNER_CWD_FLAG.to_string(),
+                dir_text.to_string(),
+            ],
+        );
+        // Confined: the folder is opened as the worktree is (on macOS it lies below the node's closed home, `reopen`). It is a write
+        // below the node's data folder, which `first_protected_reachable` refuses for anything but a folder like this one below the
+        // runner root, so the grant holds wherever the check runs.
+        if let Some(profile) = &mut sandbox {
+            profile.write.push(dir.to_path_buf());
+            profile.reopen.push(dir.to_path_buf());
+        }
+    }
+    let mut env: Vec<(String, String)> = spec
+        .env
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    // ADR-0084: the secrets listed for this kind (the adapter's environment is otherwise clean, so no other kind's reach it).
+    env.retain(|(k, _)| !credentials.iter().any(|(n, _)| n == k));
+    env.extend(credentials);
+    // The agent's mesh server runs below the adapter, inside its confinement: offline, it may reach its own mesh socket and no other.
+    if let Some(profile) = &mut sandbox {
+        own_socket(profile, mesh.map(|m| m.socket.as_path()));
+    }
+    // A confined adapter works in its own private temporary folder, as a confined terminal agent does.
+    if sandbox.is_some() && agora_platform::PRIVATE_TEMP {
+        let temp = crate::sandbox::agent_temp(worktree).display().to_string();
+        env.push(("TMPDIR".into(), temp.clone()));
+        env.push(("TEMP".into(), temp.clone()));
+        env.push(("TMP".into(), temp));
+    }
+    Ok(AdapterConfig {
+        program: program.into(),
+        args,
+        env,
+        cwd: Some(worktree.to_path_buf()),
+        sandbox,
+    })
 }

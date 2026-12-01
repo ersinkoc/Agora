@@ -58,7 +58,12 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     "prompt.startup",
     // ADR-0142: the window offers "Install on this machine" only where the machine installs from its own signed list.
     "agents.install",
+    // t-606: the window offers Sign in only where the machine runs it.
+    "agent.sign_in.v1",
 ];
+
+/// t-606: the most pending sign-ins kept per node (as the node keeps them).
+pub const SIGN_INS_PER_NODE: usize = 16;
 
 /// t-577: a confinement word from a node, kept only when it is one Agora knows (the window maps each to its own words).
 fn confinement_word(w: &str) -> String {
@@ -293,6 +298,9 @@ pub struct View {
     pub checkouts: BTreeMap<String, (String, String, String)>,
     pub worktrees: BTreeMap<String, WorktreeView>,
     pub agents: BTreeMap<String, AgentView>,
+    /// t-606: the pending sign-ins, keyed `<node>/<agent>`: the node's announcement, as it said it (at most
+    /// [`SIGN_INS_PER_NODE`] per node). The owner's only ([`Self::sign_ins`] is read for an owner's snapshot alone).
+    pub(crate) sign_ins: BTreeMap<String, agora_protocol::v1::AgentSignInRequired>,
     pub terminals: BTreeMap<String, TerminalView>,
     /// Approvals still waiting for an answer.
     pub approvals: BTreeMap<String, ApprovalView>,
@@ -795,6 +803,7 @@ impl View {
         v.terminals.retain(|k, _| keep(k));
         v.approvals.retain(|k, _| keep(k));
         v.agents.retain(|k, _| keep(k));
+        v.sign_ins.retain(|k, _| keep(k));
         v.trusted_devices
             .retain(|id, _| !hidden.contains(id.as_str()));
         v.quota
@@ -945,6 +954,9 @@ impl View {
             // the session refused such events is read the same way.
             Body::NodeOnline(e) => {
                 self.node_starts.insert(producer.to_string(), pos);
+                // t-606: a node's pending sign-ins live in its process only; a start forgets them.
+                let prefix = format!("{producer}/");
+                self.sign_ins.retain(|k, _| !k.starts_with(&prefix));
                 if self.github.keys().any(|(node, _)| node == producer) {
                     Arc::make_mut(&mut self.github).retain(|(node, _), _| node != producer);
                 }
@@ -1500,7 +1512,25 @@ impl View {
             // ADR-0142: the outcome of an install; the view keeps nothing of it yet (t-397 step 2).
             Body::AgentInstallFinished(_) => {}
             // t-606: the view keeps the pending sign-ins from the hub step on; nothing yet.
-            Body::AgentSignInRequired(_) | Body::AgentSignInEnded(_) => {}
+            // t-606: a pending sign-in of the producer's machine, as it announced it; ended by its outcome or the node's next start.
+            Body::AgentSignInRequired(e) => {
+                let id = e.agent_id.as_str();
+                if !id.is_empty() && !id.contains('/') && id.len() <= 64 && e.methods.len() <= 8 {
+                    let key = q(id);
+                    let prefix = format!("{producer}/");
+                    let others = self
+                        .sign_ins
+                        .keys()
+                        .filter(|k| k.starts_with(&prefix) && **k != key)
+                        .count();
+                    if others < SIGN_INS_PER_NODE {
+                        self.sign_ins.insert(key, e.clone());
+                    }
+                }
+            }
+            Body::AgentSignInEnded(e) => {
+                self.sign_ins.remove(&q(&e.agent_id));
+            }
             // ADR-0131: the hub's word only.
             Body::TaskPickupEligible(e) if producer == RESERVED_HUB_ID => {
                 if let Some(task) = self.tasks.get_mut(&format!("{}/{}", e.project_id, e.task_id)) {
@@ -2281,6 +2311,56 @@ mod tests {
             (a.confinement.as_str(), a.confinement_on_restart.as_str()),
             ("", "")
         );
+    }
+
+    /// t-606: a pending sign-in is kept as its node announced it, ends with its outcome, goes with the node's next start, at most
+    /// sixteen per node, and a forgotten node's are not shown.
+    #[test]
+    fn pending_sign_ins_follow_their_node() {
+        use agora_protocol::v1::{AgentSignInEnded, AgentSignInRequired, NodeOnline};
+        let required = |id: &str| {
+            Body::AgentSignInRequired(AgentSignInRequired {
+                agent_id: id.into(),
+                kind: "k".into(),
+                project_id: "p".into(),
+                ..Default::default()
+            })
+        };
+        let mut v = View::default();
+        v.apply(&ev("n2", 0, Body::NodeOnline(NodeOnline::default())));
+        v.apply(&ev("n1", 1, required("agent-1")));
+        v.apply(&ev("n1", 2, required("agent-2")));
+        v.apply(&ev("n2", 1, required("agent-1")));
+        v.apply(&ev("n1", 3, required("n2/agent-9")));
+        assert_eq!(
+            v.sign_ins.keys().cloned().collect::<Vec<_>>(),
+            [
+                qualified("n1", "agent-1"),
+                qualified("n1", "agent-2"),
+                qualified("n2", "agent-1")
+            ]
+        );
+        v.apply(&ev(
+            "n1",
+            4,
+            Body::AgentSignInEnded(AgentSignInEnded {
+                agent_id: "agent-1".into(),
+                ..Default::default()
+            }),
+        ));
+        assert!(!v.sign_ins.contains_key(&qualified("n1", "agent-1")));
+        v.apply(&ev("n1", 5, Body::NodeOnline(NodeOnline::default())));
+        assert_eq!(
+            v.sign_ins.keys().cloned().collect::<Vec<_>>(),
+            [qualified("n2", "agent-1")]
+        );
+        for i in 0..20 {
+            v.apply(&ev("n1", 10 + i, required(&format!("agent-{i}"))));
+        }
+        let n1 = v.sign_ins.keys().filter(|k| k.starts_with("n1/")).count();
+        assert_eq!(n1, SIGN_INS_PER_NODE);
+        v.nodes.get_mut("n2").unwrap().forgotten = true;
+        assert!(!v.shown().sign_ins.keys().any(|k| k.starts_with("n2/")));
     }
 
     #[test]

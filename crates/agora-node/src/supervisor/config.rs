@@ -461,6 +461,26 @@ impl Supervisor {
         self.next_id = self.next_id.max(next);
     }
 
+    /// t-606: the next start takes `id` (a pending sign-in's, given out before) instead of a new one; [`Self::forget_reused_id`] after
+    /// the start, whatever happened.
+    pub fn reuse_id_for_next_start(&mut self, id: AgentId) {
+        self.reuse_id = Some(id);
+    }
+
+    pub fn forget_reused_id(&mut self) {
+        self.reuse_id = None;
+    }
+
+    /// A new agent's id: the one [`Self::reuse_id_for_next_start`] named, else the next of `agent-N`.
+    pub(super) fn new_agent_id(&mut self) -> AgentId {
+        if let Some(id) = self.reuse_id.take() {
+            return id;
+        }
+        let id = AgentId::new(format!("agent-{}", self.next_id));
+        self.next_id += 1;
+        id
+    }
+
     /// ADR-0059: the owner's `skip_permissions` policy (from the node's policy file; the default allows).
     pub fn set_skip_permissions(&mut self, policy: SkipPermissions) {
         self.skip_permissions = policy;

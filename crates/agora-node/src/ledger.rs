@@ -1305,6 +1305,16 @@ fn ledger_bytes(st: &State) -> io::Result<Vec<u8>> {
 /// Folds one event in; true when the change must be written now.
 fn apply(st: &mut State, body: &Body, now: u64) -> bool {
     match body {
+        // t-606: a pending sign-in holds the id its refused start had (`agent-N`); it is never given to another start, also after a
+        // restart, so a signature for that pending sign-in can never name another one.
+        Body::AgentSignInRequired(a) => match id_number(&a.agent_id) {
+            Some(n) if n >= st.next_id => {
+                st.next_id = n.saturating_add(1);
+                st.dirty = true;
+                true
+            }
+            _ => false,
+        },
         Body::WorkspaceRegistered(w) => {
             if st.workspaces.len() >= MAX_WORKSPACES && !st.workspaces.contains_key(&w.workspace_id)
             {
@@ -1676,6 +1686,27 @@ mod tests {
 
     /// ADR-0108: a forgotten agent is no longer offered for Resume, also after the node starts again, its kept session goes, and its
     /// id is never given again.
+    /// t-606: a pending sign-in's id (its refused start's) stays given across a restart, so a signature for it never names another
+    /// start's; a lower one changes nothing.
+    #[test]
+    fn a_pending_sign_ins_id_is_never_given_again() {
+        let dir = temp("sign-in");
+        let l = Ledger::open(&dir, 1).unwrap();
+        let pending = |id: &str| {
+            Body::AgentSignInRequired(v1::AgentSignInRequired {
+                agent_id: id.into(),
+                ..Default::default()
+            })
+        };
+        l.observe(&pending("agent-7"), 1);
+        assert_eq!(l.next_id(), 8);
+        l.observe(&pending("agent-3"), 1);
+        assert_eq!(l.next_id(), 8);
+        drop(l);
+        assert_eq!(Ledger::open(&dir, 2).unwrap().next_id(), 8);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_forgotten_agent_is_not_offered_again_and_its_id_stays_given() {
         let dir = temp("forget");
