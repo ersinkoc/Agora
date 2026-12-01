@@ -44,7 +44,7 @@ project. A confined agent gets a write grant to that folder, as to its worktree 
 home); nothing else of the data folder. To run confined, `npx` and `uvx` will usually also need their caches and your own configuration (`~/.npm`, `~/.npmrc`,
 `~/.cache/uv`, `~/.config/uv`) in `sandbox.read` or `sandbox.write`. See `threat-model.md`, T52.
 
-## Terminals and device files (Linux, G014)
+## Terminals and device files (G014)
 
 A confined agent may use its own terminal (also by name: `/dev/stdout`, `/dev/stderr`, `/dev/tty`) and the device files every program
 needs (`/dev/null`, `zero`, `full`, `random`, `urandom`, `ptmx` and `/dev/shm`), and no other terminal of yours: it cannot read what you
@@ -54,6 +54,11 @@ Linux and macOS alike, is `sandbox.write = /dev/pts` ("confined agents may open 
 every confined agent of the machine, to read and to write, and `agora doctor` names it. Keep it off unless an agent you trust must have it.
 Other ways to another terminal stay closed on Linux: its name (`/dev/pts/N`), `/proc/<pid>/fd/<n>` of the process that holds it (Landlock
 keeps a confined process out of processes outside its domain), and `/dev/ptmx`, which only makes a new pair of the agent's own.
+
+On macOS the device files are the same set (with `dtracehelper`, `/dev/std*` and `/dev/fd`; no `full` or `shm`), and the agent's own terminal
+stays open by its name (`/dev/ttysNNN`). Every other terminal device is closed by name, to reads and writes. Seatbelt cannot tell a terminal
+the agent made from another, so there `/dev/ptmx` alone does not make a usable pair: `script`, `tmux` and the like fail confined unless the
+owner writes the same `sandbox.write = /dev/pts` (macOS has no such folder; the line is the opt-in), which leaves every terminal open.
 
 ## Unix sockets, the ssh-agent and `git push` over ssh (ADR-0083)
 

@@ -525,7 +525,9 @@ pub(crate) fn start_child(
     let (program, args, git_config) = match &config.sandbox {
         Some(sb) => {
             let a: Vec<std::ffi::OsString> = args.iter().map(Into::into).collect();
-            crate::macos::wrap(sb, program.as_ref(), &a)?
+            // G014: the agent's own terminal by its name, and no other.
+            let own = crate::macos::terminal_name(slave.as_raw_fd());
+            crate::macos::wrap(sb, program.as_ref(), &a, own.as_deref())?
         }
         None => (
             program.into(),

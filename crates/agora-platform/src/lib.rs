@@ -2005,9 +2005,13 @@ pub const SANDBOX_DEVICE_WRITES: &[&str] = &["/dev"];
 /// in it), which lets a confined agent read and write every other terminal of the user. `false` where [`SANDBOX_DEVICE_WRITES`] grants
 /// `/dev` whole anyway.
 pub fn reaches_terminals(path: &std::path::Path) -> bool {
+    let pts = std::path::Path::new("/dev/pts");
     if cfg!(target_os = "linux") {
-        let pts = std::path::Path::new("/dev/pts");
         pts.starts_with(path) || path.starts_with(pts)
+    } else if cfg!(target_os = "macos") {
+        // macOS has no `/dev/pts`: the line is the owner's opt-in, the same words as on Linux, and the profile then leaves its
+        // terminals open (`macos.rs`, `TTY_DENY`). `/dev` alone is narrowed to its device files there, so it reaches none.
+        path.starts_with(pts)
     } else {
         false
     }
@@ -2192,7 +2196,7 @@ pub fn confine_command(
         // not (std cannot read them back), so callers confine first and set the streams after.
         let (program, args, git_config) = {
             let a: Vec<_> = cmd.get_args().map(ToOwned::to_owned).collect();
-            macos::wrap(sandbox, cmd.get_program(), &a)?
+            macos::wrap(sandbox, cmd.get_program(), &a, None)?
         };
         let mut wrapped = std::process::Command::new(program);
         wrapped.args(args);

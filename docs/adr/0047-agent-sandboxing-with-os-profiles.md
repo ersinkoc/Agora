@@ -65,4 +65,5 @@ new start would confine more, "restart to apply" with the reason; nothing restar
 longer grants all of `/dev`. A confined agent gets the device files every program needs (`agora_platform::SANDBOX_DEVICE_WRITES`) and its own
 terminal by a rule made from that terminal, so it can no longer read or write another terminal of its user (threat model T99). A program
 that makes a terminal of its own needs the owner's `sandbox.write = /dev/pts`, which `agora doctor` names because it reopens every terminal
-of the user (docs/security/sandbox-recipes.md, "Terminals and device files").
+of the user (docs/security/sandbox-recipes.md, "Terminals and device files"). macOS (the same day, G014 on macOS): the Seatbelt profile
+gives the device files instead of `/dev`, closes every terminal by name and reopens the agent's own; the same owner line reopens them all.

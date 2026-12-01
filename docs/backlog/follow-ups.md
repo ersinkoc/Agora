@@ -132,6 +132,9 @@ signed manifest from 0.3.50 on; `agora hub ssh install`'s remote step does not y
 - **A confined agent's private temp folder outlives it** (macOS and Windows, t-598, 2026-12-01): `agent_temp` (`TMPDIR`,
   `agora-agent-<worktree>-<hash>` in the user's temp folder) is left after the agent ends and after its worktree is removed. Only the
   user can read it and the system clears old files there, but removing it with the worktree would keep the temp folder tidy.
+- **Serial devices stay readable to a confined agent on macOS** (agora-86's review of G014 on macOS, 2026-12-01): the profile closes
+  every terminal device by name, but `/dev/tty.*` and `/dev/cu.*` (Bluetooth and USB serial ports) stay readable under `(allow default)`;
+  close them too, or list why not (out of G014's scope).
 - **Title rules** (#1204): the stale title after a denied or escaped approval and after Esc mid-turn is not captured (**human**: real
   captures).
 - **WrongStack agents have no mesh** (external, WrongStack 1.7.22, 2026-11-27): `wstack --mcp-config <file>` starts Agora's

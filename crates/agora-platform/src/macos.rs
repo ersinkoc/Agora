@@ -151,7 +151,11 @@ fn quote(p: &std::path::Path) -> String {
 /// Every path in the profile is where the kernel has it ([`walk`]): Seatbelt matches the path the kernel resolved, so a rule spelled
 /// another way (`/System/Volumes/Data/Users/...`, which `realpath` keeps) would match nothing (measured: a deny spelled through
 /// that firmlink left the folder readable by both spellings).
-fn build_profile(sb: &crate::Sandbox, git_config: Option<&std::path::Path>) -> io::Result<String> {
+fn build_profile(
+    sb: &crate::Sandbox,
+    git_config: Option<&std::path::Path>,
+    own_terminal: Option<&std::path::Path>,
+) -> io::Result<String> {
     let refused = |why| io::Error::new(io::ErrorKind::PermissionDenied, why);
     let mut denied: Vec<std::path::PathBuf> = Vec::new();
     for p in &sb.deny {
@@ -251,7 +255,22 @@ fn build_profile(sb: &crate::Sandbox, git_config: Option<&std::path::Path>) -> i
         .filter(|p| !holds_private(p))
         .map(|p| quote(p))
         .collect();
-    let writes: Vec<String> = write_real.iter().map(|r| quote(&r.path)).collect();
+    // G014: `/dev` as a folder would let the agent open every device of the user, another terminal's pty among them (read what is typed
+    // there, write into it). It is given as the devices programs open by name instead; the agent's own terminal is the descriptors it
+    // was started with and `/dev/tty`.
+    let writes: Vec<String> = write_real
+        .iter()
+        .flat_map(|r| {
+            if r.path == std::path::Path::new("/dev") {
+                DEV_WRITES
+                    .iter()
+                    .map(|d| (*d).to_string())
+                    .collect::<Vec<_>>()
+            } else {
+                vec![quote(&r.path)]
+            }
+        })
+        .collect();
     let siblings: Vec<String> = write_real
         .iter()
         .filter(|r| r.file)
@@ -471,8 +490,68 @@ fn build_profile(sb: &crate::Sandbox, git_config: Option<&std::path::Path>) -> i
             out.push_str(&format!("(allow network-bind {})\n", own.join(" ")));
         }
     }
+    // G014: no terminal device by its name, whatever was allowed above (the last matching rule wins): not another terminal of the user
+    // (reading its input, writing into it). Its own terminal by its name is reopened after it, as Linux grants it by the terminal itself.
+    // The owner's `sandbox.write = /dev/pts` ("confined agents may open terminals", `agora doctor` names it) leaves every terminal open
+    // instead, the same choice as on Linux: a confined agent can then make a terminal of its own (`script`, `tmux`) and reach every other.
+    if sb.write.iter().any(|p| crate::reaches_terminals(p)) {
+        out.push_str(TTY_OPEN);
+    } else {
+        out.push_str(TTY_DENY);
+        if let Some(own) = own_terminal.filter(|p| is_terminal_name(p)) {
+            out.push_str(&format!(
+                "(allow file-read-data file-write* (literal {:?}))\n",
+                own.to_string_lossy()
+            ));
+        }
+    }
     Ok(out)
 }
+
+/// The name of the terminal `fd` is (`/dev/ttysNNN`), for the profile of the agent it belongs to.
+pub(crate) fn terminal_name(fd: std::os::fd::RawFd) -> Option<std::path::PathBuf> {
+    // SAFETY: `ttyname` reads a descriptor the caller owns and returns a static buffer, copied at once (or null).
+    let p = unsafe { libc::ttyname(fd) };
+    if p.is_null() {
+        return None;
+    }
+    // SAFETY: a non-null result is a NUL-terminated string.
+    let name = unsafe { std::ffi::CStr::from_ptr(p) }
+        .to_string_lossy()
+        .into_owned();
+    Some(std::path::PathBuf::from(name)).filter(|p| is_terminal_name(p))
+}
+
+/// Whether `p` is a terminal device's name that [`TTY_DENY`] matches (only such a name is reopened as the agent's own).
+fn is_terminal_name(p: &std::path::Path) -> bool {
+    p.to_str()
+        .and_then(|s| s.strip_prefix("/dev/ttys"))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// G014: the devices a confined agent may open for writing by name when its grants name `/dev`: the null and zero devices, the random
+/// sources, its controlling terminal (`/dev/tty`), a new pty pair (`/dev/ptmx`, for a program that runs another in a terminal), its own
+/// descriptors (`/dev/fd`, `/dev/std*`) and the DTrace helper every program's loader opens.
+const DEV_WRITES: &[&str] = &[
+    "(literal \"/dev/null\")",
+    "(literal \"/dev/zero\")",
+    "(literal \"/dev/random\")",
+    "(literal \"/dev/urandom\")",
+    "(literal \"/dev/tty\")",
+    "(literal \"/dev/ptmx\")",
+    "(literal \"/dev/dtracehelper\")",
+    "(literal \"/dev/stdin\")",
+    "(literal \"/dev/stdout\")",
+    "(literal \"/dev/stderr\")",
+    "(subpath \"/dev/fd\")",
+];
+
+/// G014: the owner's opt-in (`sandbox.write = /dev/pts`): every terminal device by name readable and writable.
+const TTY_OPEN: &str = "(allow file-read-data file-write* (regex #\"^/dev/(ttys[0-9]+|tty[p-wP-W][0-9a-f]|pty[p-wP-W][0-9a-f])$\"))\n";
+
+/// G014: every terminal device by name (`/dev/ttysNNN`, and the old BSD `ttyXY`/`ptyXY` pairs), closed to reads and writes. `/dev/tty`
+/// (the controlling terminal) and `/dev/ttys` alone are not matched.
+const TTY_DENY: &str = "(deny file-read-data file-write* (regex #\"^/dev/(ttys[0-9]+|tty[p-wP-W][0-9a-f]|pty[p-wP-W][0-9a-f])$\"))\n";
 
 /// Whether a component of `p`, from the end up to (not including) the first that is a `denied` folder, is a symbolic link.
 ///
@@ -759,7 +838,7 @@ pub(crate) fn rename_no_replace(from: &std::path::Path, to: &std::path::Path) ->
 
 #[cfg(test)]
 fn profile(sb: &crate::Sandbox) -> io::Result<String> {
-    build_profile(sb, sb.git_config_file().as_deref())
+    build_profile(sb, sb.git_config_file().as_deref(), None)
 }
 
 /// `program args...` rewritten to run under `sandbox-exec` with the profile for `sb`.
@@ -767,6 +846,7 @@ pub(crate) fn wrap(
     sb: &crate::Sandbox,
     program: &std::ffi::OsStr,
     args: &[std::ffi::OsString],
+    own_terminal: Option<&std::path::Path>,
 ) -> io::Result<(
     std::ffi::OsString,
     Vec<std::ffi::OsString>,
@@ -775,7 +855,7 @@ pub(crate) fn wrap(
     let git_config = sb.git_config_file();
     let mut v: Vec<std::ffi::OsString> = vec![
         "-p".into(),
-        build_profile(sb, git_config.as_deref())?.into(),
+        build_profile(sb, git_config.as_deref(), own_terminal)?.into(),
         "--".into(),
         program.into(),
     ];
@@ -1438,6 +1518,180 @@ mod sandbox_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// G014 (found by gmktec on Linux): a confined agent must not open another terminal of the same user, a pty it was never given,
+    /// to read what is typed there or to write into it. Its own terminal is the descriptors it was started with (and `/dev/tty`); the
+    /// devices every program needs (`/dev/null`, `/dev/zero`, the random sources) stay open.
+    #[test]
+    fn a_confined_process_cannot_open_another_terminal_of_the_user() {
+        use std::io::{Read, Write};
+        use std::os::fd::FromRawFd;
+        let dir = std::path::PathBuf::from(format!("/tmp/agora-tty-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("w")).unwrap();
+        // Another terminal of this user, as a second terminal window would be: a pty pair nobody gives the process.
+        let (mut m, mut s) = (0, 0);
+        // SAFETY: openpty writes two fresh descriptors into `m` and `s`; the name, termios and size are not asked for.
+        let rc = unsafe {
+            libc::openpty(
+                &mut m,
+                &mut s,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        assert_eq!(rc, 0, "openpty");
+        // SAFETY: `m` is the master just opened; `ptsname` returns a static buffer read at once.
+        let slave = unsafe { std::ffi::CStr::from_ptr(libc::ptsname(m)) }
+            .to_string_lossy()
+            .into_owned();
+        // SAFETY: both descriptors are fresh and owned by nothing else.
+        let (mut master, _slave) =
+            unsafe { (std::fs::File::from_raw_fd(m), std::fs::File::from_raw_fd(s)) };
+        // What the person "types" in that terminal: waiting to be read on its slave side.
+        master.write_all(b"SECRET\n").unwrap();
+        let sb = crate::Sandbox {
+            read: vec!["/usr".into(), "/bin".into()],
+            write: vec![dir.join("w"), "/tmp".into(), "/dev".into()],
+            ..Default::default()
+        };
+        let p = super::profile(&sb).unwrap();
+        let script = format!(
+            "printf INJECTED > {slave} 2>/dev/null && echo write-open || echo write-refused; \
+             dd bs=1 count=6 if={slave} 2>/dev/null | grep -q SECRET && echo read-open || echo read-refused; \
+             echo x > /dev/null && echo null-ok; head -c 4 /dev/urandom > /dev/null && echo urandom-ok; \
+             echo x > {d}/w/own && echo own-ok; echo x > $HOME/agora-tty-escape 2>/dev/null && echo outside-open || echo outside-refused",
+            d = dir.display()
+        );
+        let out = std::process::Command::new(super::SANDBOX_EXEC)
+            .args(["-p", &p, "/bin/sh", "-c", &script])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        // Whatever reached the other terminal's screen.
+        // SAFETY: `m` stays open (owned by `master`); non-blocking so an empty terminal does not hang the test.
+        unsafe {
+            libc::fcntl(
+                m,
+                libc::F_SETFL,
+                libc::fcntl(m, libc::F_GETFL) | libc::O_NONBLOCK,
+            )
+        };
+        let mut shown = [0u8; 256];
+        let n = master.read(&mut shown).unwrap_or(0);
+        let shown = String::from_utf8_lossy(&shown[..n]).into_owned();
+        let _ =
+            std::fs::remove_file(std::env::var("HOME").unwrap_or_default() + "/agora-tty-escape");
+        let _ = std::fs::remove_dir_all(&dir);
+        for want in [
+            "write-refused",
+            "read-refused",
+            "null-ok",
+            "urandom-ok",
+            "own-ok",
+            "outside-refused",
+        ] {
+            assert!(
+                text.contains(want),
+                "{want}: {text} (the other terminal showed {shown:?})"
+            );
+        }
+        assert!(
+            !shown.contains("INJECTED"),
+            "the confined process wrote into another terminal: {shown:?}"
+        );
+    }
+
+    /// A pty pair for a test: the master (kept open, written to as typed input) and the slave's name.
+    fn test_pty() -> (std::fs::File, std::fs::File, String) {
+        use std::os::fd::FromRawFd;
+        let (mut m, mut s) = (0, 0);
+        // SAFETY: openpty writes two fresh descriptors into `m` and `s`; nothing else is asked for.
+        let rc = unsafe {
+            libc::openpty(
+                &mut m,
+                &mut s,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        assert_eq!(rc, 0, "openpty");
+        // SAFETY: `m` is the master just opened; `ptsname` returns a static buffer read at once.
+        let name = unsafe { std::ffi::CStr::from_ptr(libc::ptsname(m)) }
+            .to_string_lossy()
+            .into_owned();
+        // SAFETY: both descriptors are fresh and owned by nothing else.
+        let (master, slave) =
+            unsafe { (std::fs::File::from_raw_fd(m), std::fs::File::from_raw_fd(s)) };
+        (master, slave, name)
+    }
+
+    /// G014: the agent's own terminal stays open by its name (as Linux grants it by the terminal itself), and only that one.
+    #[test]
+    fn a_confined_process_reaches_its_own_terminal_by_name_and_no_other() {
+        let (_own_m, _own_s, own) = test_pty();
+        let (_other_m, _other_s, other) = test_pty();
+        assert!(super::is_terminal_name(std::path::Path::new(&own)), "{own}");
+        let sb = crate::Sandbox {
+            read: vec!["/usr".into(), "/bin".into()],
+            write: vec!["/tmp".into(), "/dev".into()],
+            ..Default::default()
+        };
+        let p = super::build_profile(&sb, None, Some(std::path::Path::new(&own))).unwrap();
+        let script = format!(
+            "printf x > {own} 2>/dev/null && echo own-open || echo own-refused; \
+             printf x > {other} 2>/dev/null && echo other-open || echo other-refused"
+        );
+        let out = std::process::Command::new(super::SANDBOX_EXEC)
+            .args(["-p", &p, "/bin/sh", "-c", &script])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            text.contains("own-open") && text.contains("other-refused"),
+            "{text}"
+        );
+        // A name that is not a terminal's is never reopened as one.
+        assert!(!super::is_terminal_name(std::path::Path::new("/dev/ttys")));
+        assert!(!super::is_terminal_name(std::path::Path::new(
+            "/etc/passwd"
+        )));
+    }
+
+    /// G014: the owner's one opt-in, the same line as on Linux (`sandbox.write = /dev/pts`, "confined agents may open terminals"),
+    /// leaves every terminal open: a program can make a terminal of its own, and every other terminal of the user is reachable too.
+    #[test]
+    fn the_owners_terminal_opt_in_leaves_every_terminal_open() {
+        let (_other_m, _other_s, other) = test_pty();
+        assert!(crate::reaches_terminals(std::path::Path::new("/dev/pts")));
+        assert!(!crate::reaches_terminals(std::path::Path::new("/dev")));
+        let sb = crate::Sandbox {
+            read: vec!["/usr".into(), "/bin".into()],
+            write: vec!["/tmp".into(), "/dev".into(), "/dev/pts".into()],
+            ..Default::default()
+        };
+        let p = super::profile(&sb).unwrap();
+        assert!(
+            p.contains(super::TTY_OPEN) && !p.contains(super::TTY_DENY),
+            "{p}"
+        );
+        let script = format!(
+            "printf x > {other} 2>/dev/null && echo other-open || echo other-refused; \
+             script -q /dev/null true && echo script-ok || echo script-failed"
+        );
+        let out = std::process::Command::new(super::SANDBOX_EXEC)
+            .args(["-p", &p, "/bin/sh", "-c", &script])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            text.contains("other-open") && text.contains("script-ok"),
+            "{text}"
+        );
+    }
+
     #[test]
     fn an_offline_process_reaches_this_machine_and_its_own_socket_but_nothing_else() {
         use std::os::unix::net::UnixListener;
@@ -1800,7 +2054,7 @@ mod sandbox_tests {
                 Some(crate::SandboxRefusal::WorktreeNotFolder),
                 "{target:?}"
             );
-            assert!(super::wrap(&sb, "/bin/sh".as_ref(), &[]).is_err());
+            assert!(super::wrap(&sb, "/bin/sh".as_ref(), &[], None).is_err());
             std::fs::remove_file(&wt).unwrap();
         }
         // Gone, or a file: refused too.
@@ -2247,7 +2501,7 @@ mod sandbox_tests {
                 "{deny:?}"
             );
             assert!(
-                super::wrap(&sb, "/bin/sh".as_ref(), &[]).is_err(),
+                super::wrap(&sb, "/bin/sh".as_ref(), &[], None).is_err(),
                 "{deny:?}"
             );
         }
