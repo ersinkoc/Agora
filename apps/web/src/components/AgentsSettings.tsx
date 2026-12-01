@@ -6,6 +6,8 @@ import { groupKinds, isRegistryKind, kindAccent, kindChoices, plainText, readKno
 import { kindIcon } from '../net/kindIcons';
 import { registryInfo, type RegistryInfo } from '../net/registryCatalog';
 import { Icon } from './Icon';
+import { InstallList, type InstallActions } from './AgentInstall';
+import { canInstallAgents, type InstallFinished } from '../net/agentInstall';
 import { AgentAvatar, KeyValue, Pill, SegmentedControl, Tag, Tooltip } from './kit';
 import { labelOf } from './launchChoice';
 import { settingName } from './launchSettingsModel';
@@ -25,7 +27,7 @@ const SEGMENTS_MAX = 4;
 // questions is ever preselected). A machine that is offline shows what it reported last, marked as older.
 // ADR-0092: the agents the machine has are listed first; the ones it cannot find follow under "Add an agent", with what the window knows of
 // an ACP registry agent (version, licence, repository) and its "Untested" mark. Looking at the list runs nothing and fetches nothing.
-export function AgentsSettings({ machines, loadKinds }: { machines: readonly MachineModel[]; loadKinds: (node: string) => Promise<(KindChoice & { level?: number })[]> }) {
+export function AgentsSettings({ machines, loadKinds, installs, installsFinished }: { machines: readonly MachineModel[]; loadKinds: (node: string) => Promise<(KindChoice & { level?: number })[]>; installs?: InstallActions; installsFinished?: readonly InstallFinished[] }) {
   const [known, setKnown] = useState<Map<string, KnownKinds>>(() => readKnown(storage()));
   const [failed, setFailed] = useState<ReadonlySet<string>>(new Set());
   const [chosen, setChosen] = useState<string | undefined>();
@@ -52,13 +54,13 @@ export function AgentsSettings({ machines, loadKinds }: { machines: readonly Mac
     );
   return (
     <SettingsCard icon="terminal" title={t('settings-agents')} description={t('agents-desc')} end={picker}>
-      {machine ? <MachineAgents key={machine.id} machine={machine} known={known.get(machine.id)} failed={failed.has(machine.id)} now={Date.now()} />
+      {machine ? <MachineAgents key={machine.id} machine={machine} known={known.get(machine.id)} failed={failed.has(machine.id)} now={Date.now()} installs={installs} installsFinished={installsFinished ?? []} />
         : <SettingsBlock><p className="muted m-0">{t('machines-empty')}</p></SettingsBlock>}
     </SettingsCard>
   );
 }
 
-function MachineAgents({ machine, known, failed, now }: { machine: MachineModel; known: KnownKinds | undefined; failed: boolean; now: number }) {
+function MachineAgents({ machine, known, failed, now, installs, installsFinished }: { machine: MachineModel; known: KnownKinds | undefined; failed: boolean; now: number; installs?: InstallActions; installsFinished: readonly InstallFinished[] }) {
   const groups = useMemo(() => groupKinds(known?.kinds ?? []), [known]);
   const stale = !machine.online || failed;
   // ADR-0096 decision 7: the agents a Helper suggests come first under "Add an agent", marked so: the default Helper's kinds in its
@@ -70,6 +72,8 @@ function MachineAgents({ machine, known, failed, now }: { machine: MachineModel;
   const missing = [...groups.missing].sort((a, b) => rank(a) - rank(b));
   return (
     <div className="set-kinds-wrap" aria-label={plainText(machine.name)} role="group">
+      {/* ADR-0142: a machine that installs from its own signed list offers it first. */}
+      {installs && canInstallAgents(machine) && <InstallList machine={machine} actions={installs} finished={installsFinished} />}
       {stale && known && <p className="m-0"><Pill tone="idle">{t('agents-stale', { when: ago(known.atMs, now) })}</Pill></p>}
       {!known ? <p className="muted m-0" role="status">{t(stale ? 'agents-none-known' : 'agents-loading')}</p>
         : installed.length + missing.length === 0 ? <p className="muted m-0">{t('agents-empty')}</p>

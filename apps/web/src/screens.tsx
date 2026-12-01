@@ -1,5 +1,7 @@
 import { StartApproval } from './components/StartApproval';
 import type { WorkspaceActions } from './components/WorkspaceCleanup';
+import type { InstallActions } from './components/AgentInstall';
+import { actionBytes, type InstallAction, type InstallFinished } from './net/agentInstall';
 import { HelperGrants, type HelperGrant } from './components/HelperGrants';
 import { DeviceRequest } from './components/DeviceRequest';
 import { PairCardView, PairRequest } from './components/PairRequest';
@@ -32,7 +34,7 @@ import type { IdleMinutes } from './net/idle';
 import { GALLERY_NOW as MACHINES_NOW, galleryMachineAgents, galleryMachines, galleryPairing, galleryWorkspaces, demoAgents, demoAlwaysApproval, demoAlwaysOnlyApproval, demoApprovals, demoAsksLess, demoHelper, demoSkipApproval, demoRemoteStartApproval, demoStartApproval, demoStartLongApproval, demoStartSettingsApproval, demoStartNoAskApproval } from './fixtures';
 import { forgetSkipCapable, markSkipCapable } from './net/skipApproval';
 import { SessionBar } from './components/SessionBar';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { t } from './i18n';
 import { type AgentTileModel, type UiState, needsAttention } from './model';
 import { GALLERY_NOW, PanelGallery } from './components/PanelGallery';
@@ -256,13 +258,44 @@ export function Gallery() {
 // The Settings page on demo data (#/gallery/settings[/section]): every section filled, nothing sent anywhere. The review surface for the
 // Settings redesign and its visual-regression baseline; a production build serves it like the gallery.
 const demoSettingsDevice = { id: 'web-10a3e055eea9e45f', publicKeyHex: `04${'5be1c09a7d3f42e8'.repeat(8)}`, keys: undefined as unknown as CryptoKeyPair };
+/** ADR-0142 in the gallery: the machine's list, its plan (hashed here as a machine would, so the dialog signs nothing it did not check), and an
+ * install that ends a moment later. Nothing is sent anywhere. */
+function useDemoInstalls(): { actions: InstallActions; finished: InstallFinished[] } {
+  const [finished, setFinished] = useState<InstallFinished[]>([]);
+  const actions = useMemo<InstallActions>(() => ({
+    list: async () => [
+      { name: 'opencode', display: 'OpenCode', publisher: 'sst', version: '1.4.2', installedVersion: '', state: 'missing', yours: false, changelog: '' },
+      { name: 'codex', display: 'Codex', publisher: 'openai', version: '0.9.0', installedVersion: '0.8.0', state: 'outdated', yours: false, changelog: '' },
+      { name: 'claude-code', display: 'Claude Code', publisher: 'anthropic', version: '2.1.0', installedVersion: '2.1.0', state: 'installed', yours: false, changelog: '' },
+    ],
+    plan: async (node, name) => {
+      const action: InstallAction = {
+        nodeId: node, name, display: name === 'codex' ? 'Codex' : 'OpenCode', version: name === 'codex' ? '0.9.0' : '1.4.2',
+        installedVersion: name === 'codex' ? '0.8.0' : '', change: name === 'codex' ? 2 : 1, installer: 'binary-download', platform: 'linux-x86_64',
+        url: `https://downloads.example.org/${name}-linux-x86_64.tar.gz`, sha256: 'a'.repeat(64), archivePath: name, publisher: name === 'codex' ? 'openai' : 'sst',
+        publisherKey: '1'.repeat(64), signatureKey: name === 'codex' ? 'openai-2026' : '', targetDir: `/home/you/.agora/agents/${name}/${name === 'codex' ? '0.9.0' : '1.4.2'}`,
+        launcher: name, listVersion: 7, verifyArgs: ['--version'],
+      };
+      const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', actionBytes(action) as BufferSource));
+      return { action, hash };
+    },
+    install: async (node, plan) => {
+      const installId = `install-${Date.now()}`;
+      setTimeout(() => setFinished((f) => [...f, { node, installId, name: plan.action.name, version: plan.action.version, previous: plan.action.installedVersion, code: '', detail: '' }]), 1200);
+      return installId;
+    },
+  }), []);
+  return { actions, finished };
+}
+
 export function SettingsDemo({ section, onBack }: { section?: string; onBack: () => void }) {
   const [idle, setIdle] = useState<IdleMinutes>(0);
   const [shared] = useState(demoSharedSource);
+  const installs = useDemoInstalls();
   return (
     <DevicePage base="#/gallery/settings" shared={{ source: shared, projects: demoSharedProjects, canSign: true }} section={section} onBack={onBack} now={demoSettingsNow} device={demoSettingsDevice} fingerprint="91c2-9a46-6de1-76e1-6bcf-2d47"
       machines={demoSettingsMachines} trustedOn={demoSettingsTrustedOn} others={demoSettingsDevices} onAsk={async () => true} onRemove={async () => true}
-      onAddPasskey={async () => ({ ok: true })} loadKinds={async (node) => (node === 'mac' ? demoSettingsKinds.slice(0, 3) : demoSettingsKinds)}
+      onAddPasskey={async () => ({ ok: true })} loadKinds={async (node) => (node === 'mac' ? demoSettingsKinds.slice(0, 3) : demoSettingsKinds)} installs={installs.actions} installsFinished={installs.finished}
       security={<ScreenPasswordSettings passwordSet={false} idle={idle} onIdle={setIdle} onSet={async () => ({ ok: true })} />} />
   );
 }

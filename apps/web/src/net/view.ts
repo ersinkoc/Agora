@@ -11,6 +11,7 @@ import { ALWAYS_LIST_MAX, alwaysOffer, type AlwaysOffer } from './always';
 import { type AgentTileModel, type CommandModel, type ConfigCategory, type ConfigOptionModel, type SessionModel, type SessionOptionModel, type UiState, uiState } from '../model';
 import { visible } from './hidden';
 import { applyForward, type Forward, type PreviewSuggestion } from './preview';
+import type { InstallFinished } from './agentInstall';
 export { HIDDEN_RANGES, visible } from './hidden';
 
 type Ev = agora.v1.Event.$Properties;
@@ -248,6 +249,8 @@ export interface View {
   // The forwards this window was told ended (`node/forward`), so a list asked before cannot bring one back.
   forwardsEnded?: Set<string>;
   previewSuggestions?: PreviewSuggestion[];
+  // ADR-0142: how the latest agent installs ended (the owner's window), newest last; a machine speaks for itself only.
+  installsFinished?: InstallFinished[];
   // ADR-0130: project -> the log position of the hub's last `ProjectNoticesChanged` for it (a content-free hint; the notices themselves
   // are read with `ProjectNoticesPage`, net/notices.ts).
   noticeHints?: Map<string, number>;
@@ -259,6 +262,8 @@ const MAX_QUOTA = 64; // per machine, as the hub
 const QUOTA_SKEW_MS = 120_000;
 
 const MAX_MESSAGES = 50;
+/** ADR-0142: how many finished installs a window keeps. */
+const MAX_INSTALLS_FINISHED = 20;
 const MAX_SUGGESTIONS = 20;
 const RESOLVED_KEPT = 256; // decided approvals remembered per machine, as the hub (`RESOLVED_APPROVALS_KEPT`)
 
@@ -576,6 +581,22 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
     case 'agentSessionConfig': {
       const a = v.agents.get(q(e.agentSessionConfig.agentId));
       if (a) a.session = { ...(a.session ?? emptySession()), config: configOf(e.agentSessionConfig.options) };
+      break;
+    }
+    // ADR-0142: how an install a person started on this machine ended. Bounded, newest last.
+    case 'agentInstallFinished': {
+      const b = e.agentInstallFinished;
+      if (!b.installId) break;
+      const done: InstallFinished = {
+        node: producer,
+        installId: visible(String(b.installId)).slice(0, 64),
+        name: visible(String(b.name ?? '')).slice(0, 64),
+        version: visible(String(b.version ?? '')).slice(0, 64),
+        previous: visible(String(b.previousVersion ?? '')).slice(0, 64),
+        code: visible(String(b.errorCode ?? '')).slice(0, 64),
+        detail: visible(String(b.detail ?? '')).slice(0, 64),
+      };
+      v.installsFinished = [...(v.installsFinished ?? []).filter((x) => !(x.node === producer && x.installId === done.installId)), done].slice(-MAX_INSTALLS_FINISHED);
       break;
     }
     // ADR-0088: a machine speaks for itself only.

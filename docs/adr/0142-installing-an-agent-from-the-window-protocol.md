@@ -5,7 +5,8 @@ Accepted: 2026-12-01 (the maintainer's "evet hepsine evet" of 2026-12-01, to age
 
 Built: the schema (20e8a45bb, t-397) and the node, the hub's gate and `agora agent source add` (t-616): the list is
 `<AGORA_HOME>/agent-list.json`, `agents.install = on | off` (default on, offered only once a list is kept), going back (item 6) not yet
-(a signature never approves a plan below the installed version). The window's card follows.
+(a signature never approves a plan below the installed version). The window: Settings → Agents, "Install on this machine" (t-616),
+which signs only a plan whose hash it computed from the fields it shows.
 
 ## Context
 

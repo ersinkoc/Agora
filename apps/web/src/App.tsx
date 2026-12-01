@@ -22,6 +22,8 @@ import { useGrantFlow } from './net/useGrantFlow';
 import type { TerminalSource } from './terminal/source';
 import { signDirectory, signWorkspacesClean, type DirectoryInfo, type DirectoryListing } from './net/directory';
 import { outcomesOf, workspacesOf } from './net/workspaces';
+import { packagesOf, planOf, signInstall } from './net/agentInstall';
+import type { InstallActions } from './components/AgentInstall';
 import type { WorkspaceActions } from './components/WorkspaceCleanup';
 import { StartAgent, readyName, type KindChoice } from './components/StartAgent';
 import { defaultPreset, presetStore, type ReadyPreset } from './readyAgent/presets';
@@ -220,6 +222,28 @@ export function App() {
       const ok = await api.command(node, { workspacesClean: { paths, buildOutputOnly, dryRun: false, authorization } });
       if (!ok.workspacesClean) throw { code: 'protocol.capability_missing' };
       return outcomesOf(ok.workspacesClean);
+    },
+  } : undefined), [api, device]);
+  // ADR-0142: a machine's list of agents it can install, its plan for one, and the install at this device's signature over that plan.
+  const installActions = useMemo<InstallActions | undefined>(() => (api && device ? {
+    list: async (node) => {
+      const ok = await api.command(node, { agentPackageList: {} });
+      if (!ok.agentPackageList) throw { code: 'protocol.capability_missing' };
+      return packagesOf(ok.agentPackageList);
+    },
+    plan: async (node, name) => {
+      const ok = await api.command(node, { agentInstallPlan: { name, version: '' } });
+      const plan = planOf(ok.agentInstallPlan);
+      if (!plan) throw { code: 'protocol.capability_missing' };
+      return plan;
+    },
+    install: async (node, plan) => {
+      // Signed for the list's own version (empty): the node checks the hash of its plan, which names the version.
+      const authorization = await signInstall(device, node, plan, '');
+      const ok = await api.command(node, { agentInstall: { name: plan.action.name, version: '', actionHash: plan.hash, authorization } });
+      const id = ok.agentInstallStarted?.installId ?? '';
+      if (!id) throw { code: 'protocol.capability_missing' };
+      return id;
     },
   } : undefined), [api, device]);
   // The ordinary start command (ADR-0052, ADR-0059, ADR-0066), signed by this device: the new agent's id on its machine, or the refusal's
@@ -869,7 +893,8 @@ export function App() {
       {hash === '#/gallery' ? <Gallery /> : catalogTab ? <CatalogGallery tab={catalogTab} onTab={(k) => go(k === 'plugins' ? '#/catalog/plugins' : '#/catalog')} onBack={() => go('#/')} /> : settingsDemo ? <SettingsDemo section={hash.split('/')[3] || undefined} onBack={() => go('#/gallery')} /> : isMachinesHash(hash) ? <MachinesPage focus={machineOfHash(hash)} machines={live ? machines(live) : hub ? [] : demoMachines} agents={agents} onBack={() => go('#/')} onForget={hub && ownsMachines(role) ? forgetMachines : undefined} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined} heldGrants={hub && api ? heldGrants : undefined} revokeHeld={hub && changes ? revokeHeld : undefined}
         pairing={pairing.ui} onStart={hub && api && live && changes ? (node) => { toWindow(); openStart(node); } : undefined} onNewTerminal={hub && api && live && changes ? (node) => { toWindow(); openStart(node, true); } : undefined} /> : hash === '#/audit' && hub ? <AuditPage load={(who) => loadAudit(hub.token, who)} onBack={() => go('#/')} /> : isSettingsHash(hash) ? <DevicePage section={settingsSectionOf(hash)} device={device} onBack={() => go('#/')} onTheme={editTheme} onAddPasskey={hub && passkeysSupported() ? (password) => addPasskey(hub.token, undefined, password) : undefined} passkeyNeedsPassword={info.passwordRequired}
           fingerprint={device ? prints.get(device.id) : undefined} machines={live ? machines(live) : undefined} trustedOn={trustedOn} others={hub ? others : undefined}
-          loadKinds={hub && api && live ? loadKinds : undefined} shared={sharedSource ? { source: sharedSource, projects: sharedProjects, canSign: true } : undefined} asked={asked} onAsk={hub && api ? askApproval : undefined} onRemove={hub && api && changes ? removeDevice : undefined}
+          loadKinds={hub && api && live ? loadKinds : undefined} installs={hub && changes && ownsMachines(role) ? installActions : undefined} installsFinished={live?.installsFinished}
+          shared={sharedSource ? { source: sharedSource, projects: sharedProjects, canSign: true } : undefined} asked={asked} onAsk={hub && api ? askApproval : undefined} onRemove={hub && api && changes ? removeDevice : undefined}
           security={hub ? <ScreenPasswordSettings passwordSet={info.passwordSet} idle={idle} onIdle={(m) => { setIdleMinutes(m); setIdle(m); }}
             onSet={async (password, current) => { const r = await setPassword(hub.token, password, current); void refreshInfo(); return r; }} /> : undefined}
           sessions={hub ? <SignedInSettings load={loadSessions} end={endOwn} /> : undefined} /> : hash === '#/theme' && phone ? <PhoneTheme onBack={() => go('#/')} />

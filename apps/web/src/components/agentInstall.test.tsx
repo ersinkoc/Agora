@@ -1,0 +1,103 @@
+// @vitest-environment jsdom
+// ADR-0142: "Install on this machine". The list says how each agent stands and offers Install or Update only where it helps; the dialog shows
+// the machine's own plan, signs only a plan whose hash the window computed from the fields shown, and says how the install ended.
+import { readFileSync } from 'node:fs';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setLanguage } from '../i18n';
+import type { InstallAction, InstallFinished, InstallPlan, Package } from '../net/agentInstall';
+import { InstallDialog, InstallList, type InstallActions } from './AgentInstall';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const unhex = (s: string) => new Uint8Array((s.match(/../g) ?? []).map((x) => parseInt(x, 16)));
+const fixture = JSON.parse(readFileSync('../../schema/fixtures/signing/agent-install-v1.json', 'utf8')) as { cases: { action: Record<string, unknown>; action_hash: string }[] };
+const c = fixture.cases[0]!;
+const a = c.action;
+// The first vector: OpenCode 1.4.2 on machine `laptop`, with the hash the node computed.
+const PLAN: InstallPlan = {
+  action: {
+    nodeId: a.node_id, name: a.name, display: a.display, version: a.version, installedVersion: a.installed_version, change: a.change,
+    installer: a.installer, platform: a.platform, url: a.url, sha256: a.sha256, archivePath: a.archive_path, publisher: a.publisher,
+    publisherKey: a.publisher_key, signatureKey: a.signature_key, targetDir: a.target_dir, launcher: a.launcher, listVersion: a.list_version,
+    verifyArgs: a.verify_args,
+  } as InstallAction,
+  hash: unhex(c.action_hash),
+};
+const MACHINE = { id: 'laptop', name: 'laptop' };
+const pkg = (name: string, state: string, over: Partial<Package> = {}): Package => ({
+  name, display: name, publisher: 'example', version: '1.4.2', installedVersion: '', state, yours: false, changelog: '', ...over,
+});
+
+let host: HTMLDivElement;
+let root: Root;
+beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; });
+const settle = async () => { await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
+/** The dialog checks the plan's hash with WebCrypto, which can take more than one tick under load: wait for what should show. */
+const until = async (shown: string) => { for (let i = 0; i < 100 && !text().includes(shown); i++) await act(async () => { await new Promise((r) => setTimeout(r, 10)); }); };
+const text = () => document.body.textContent?.replace(/[⁨⁩]/g, '') ?? '';
+const button = (name: RegExp) => [...document.querySelectorAll('button')].find((b) => name.test(b.textContent ?? '')) as HTMLButtonElement | undefined;
+
+describe('installing an agent from the window', () => {
+  it('lists the machine\'s agents and offers Install or Update only where it helps', async () => {
+    const actions: InstallActions = {
+      list: async () => [pkg('opencode', 'missing'), pkg('codex', 'outdated', { installedVersion: '0.8.0' }), pkg('claude', 'installed'), pkg('gemini', 'not-offered')],
+      plan: async () => PLAN,
+      install: async () => 'install-1',
+    };
+    act(() => root.render(<InstallList machine={MACHINE} actions={actions} finished={[]} />));
+    await settle();
+    const shown = text();
+    expect(shown).toContain('Install on this machine');
+    expect(shown).toContain('Not installed');
+    expect(shown).toContain('0.8.0 installed');
+    expect(shown).toContain('Not for this machine');
+    const buttons = [...document.querySelectorAll('button')].map((b) => b.textContent);
+    expect(buttons).toEqual(['Install', 'Update']);
+  });
+
+  it('shows the machine\'s plan, signs it, and says how it ended', async () => {
+    const install = vi.fn(async () => 'install-7');
+    const actions: InstallActions = { list: async () => [], plan: async () => PLAN, install };
+    const render = (finished: InstallFinished[]) =>
+      act(() => root.render(<InstallDialog machine={MACHINE} pkg={pkg('opencode', 'missing', { display: 'OpenCode' })} actions={actions} finished={finished} onClose={() => {}} />));
+    render([]);
+    await until('Goes to');
+    const shown = text();
+    expect(shown).toContain('Install OpenCode on laptop?');
+    expect(shown).toContain('downloads.example.org');
+    expect(shown).toContain('/home/a/.agora/agents/opencode/1.4.2');
+    expect(shown).toContain('its checksum from the signed list');
+    // The safe answer has the focus.
+    expect(document.activeElement?.textContent).toBe('Not now');
+    act(() => button(/^Install$/)!.click());
+    await settle();
+    expect(install).toHaveBeenCalledWith('laptop', PLAN);
+    expect(text()).toContain('Installing on laptop');
+    render([{ node: 'laptop', installId: 'install-7', name: 'opencode', version: '1.4.2', previous: '', code: '', detail: '' }]);
+    expect(text()).toContain('Installed OpenCode 1.4.2.');
+    render([{ node: 'laptop', installId: 'install-7', name: 'opencode', version: '1.4.2', previous: '', code: 'agent.install.checksum_mismatch', detail: 'sha256' }]);
+    expect(text()).toContain('not the one the list names');
+  });
+
+  it('never signs a plan whose fields do not hash to what the machine sent', async () => {
+    const install = vi.fn(async () => 'x');
+    const forged: InstallPlan = { action: { ...PLAN.action, url: 'https://evil.example/agent' }, hash: PLAN.hash };
+    act(() => root.render(<InstallDialog machine={MACHINE} pkg={pkg('opencode', 'missing')} actions={{ list: async () => [], plan: async () => forged, install }} finished={[]} onClose={() => {}} />));
+    await until('does not match its own summary');
+    expect(text()).toContain('does not match its own summary');
+    expect(button(/^Install$/)).toBeUndefined();
+    expect(install).not.toHaveBeenCalled();
+  });
+
+  it('words a refusal', async () => {
+    const actions: InstallActions = { list: async () => [], plan: async () => PLAN, install: async () => { throw { code: 'agent.install.approval_mismatch' }; } };
+    act(() => root.render(<InstallDialog machine={MACHINE} pkg={pkg('opencode', 'missing')} actions={actions} finished={[]} onClose={() => {}} />));
+    await until('Goes to');
+    act(() => button(/^Install$/)!.click());
+    await settle();
+    expect(text()).toContain('Something changed on the machine since you looked');
+  });
+});

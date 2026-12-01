@@ -56,6 +56,8 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     "workspaces.v1",
     // ADR-0145 point 2: the window sends Helper's first message to a terminal agent only where its machine waits for the ready screen.
     "prompt.startup",
+    // ADR-0142: the window offers "Install on this machine" only where the machine installs from its own signed list.
+    "agents.install",
 ];
 
 /// t-577: a confinement word from a node, kept only when it is one Agora knows (the window maps each to its own words).
@@ -2288,13 +2290,19 @@ mod tests {
             "workspaces.v1",
             "task.dispatch",
             "prompt.startup",
+            "agents.install",
         ]
         .iter()
         .map(|s| s.to_string())
         .collect();
         assert_eq!(
             published_capabilities(&names),
-            ["prompt.startup", "task.dispatch", "workspaces.v1"]
+            [
+                "agents.install",
+                "prompt.startup",
+                "task.dispatch",
+                "workspaces.v1"
+            ]
         );
     }
 

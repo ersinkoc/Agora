@@ -7,8 +7,14 @@
   This device → Agents (`#/device/agents`) shows, for one machine at a time, the agents it can start as a grid of cards (installed first,
   then not installed, dashed), how each runs (terminal, chat, chat through an adapter) and the settings and options each takes (opening a
   card shows the values), read only: they are chosen when an agent starts, an option that skips permission questions is marked with the
-  red bolt, labelled and never a default, and an offline machine shows what it reported last, marked older. Not built yet: installing from the list (ADR-0087), saved defaults per agent. The agents a machine cannot find are listed under "Add an
-  agent" (ADR-0092), Helper's suggested ones first and marked "Suggested for Helper" (ADR-0096 decision 7).
+  red bolt, labelled and never a default, and an offline machine shows what it reported last, marked older. The agents a machine cannot find are listed under "Add an
+  agent" (ADR-0092), Helper's suggested ones first and marked "Suggested for Helper" (ADR-0096 decision 7). On a machine that installs
+  from a signed list its owner kept there (`agora agent source add`; it offers `agents.install`), **Install on this machine** comes first
+  (owner only, ADR-0142): each entry of that list with how it stands there (not installed, a version installed, installed, not for this
+  machine) and **Install** or **Update** where it helps. That opens the machine's own plan (agent, publisher, version, from where, where
+  it goes, how the download is checked) with **Not now** focused; the window signs only a plan whose hash it computed itself from the
+  fields shown, and says how the install ended (`settings-agent-install-*.png`). Not built yet: going back to an older version, saved
+  defaults per agent.
 - **Shared with agents** (ADR-0122, owner only): MCP servers every agent gets at its start, on every machine that trusts the device
   that published them. In the web window today: Settings → Shared with agents (`#/device/shared`) lists each server (its program or
   address, every project or one) with what each machine refused, in words; **Add a server** and **Change** open a form (a program
