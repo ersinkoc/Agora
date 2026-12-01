@@ -65,9 +65,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (and moving existing accounts). Removal refuses while any agent of the account's kind runs or waits to be resumed, since the account a
   run started with is not recorded; recording it (the ledger) would let removal refuse only for that account. `status` is run on
   request, not cached.
-- **Plugin frames in Playwright WebKit** (2026-12-01): mac: rerun e2e-plugin-sandbox and e2e-plugin-gesture with `--engine webkit`
-  on the frame-origin policy (the hub's `plugin_frame_csp`, t-318) when the mac node is back. Neither Linux machine can run
-  Playwright's WebKit (missing libraries).
 - **Durable node handoff writes**: the node writes, syncs and prunes records while it holds the broker mutex. Measured 2026-11-30 on
   blackview (NVMe, load average 4, three runs of 1024 inserts of 30 KiB records): an insert (file and folder synced) takes 6-8 ms at
   p50 and p99 under 10 ms, but its worst was 0.35-1.1 s (a sync stall), during which every mesh call on that node waits; pruning a
@@ -179,6 +176,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   node writes its state before anything is signalled. Linux needs D-Bus.
 
 ## Flaky tests (fix with a proof)
+
+- `scripts/e2e-plugin-gesture.mjs --engine webkit` on macOS (Playwright WebKit, mac/agent-40, 2026-12-01, on the frame-origin
+  policy of 8083277c): 1 of 3 runs had timing misses, which the script before 8083277c shows too; the sandbox checks passed 45/45.
 
 - **The fake agent is copied into place under running tests when test processes run side by side** (macOS, measured 2026-11-30):
   each test binary process builds `agora-fake-agent` once (`static FRESH`, 12 test files), and on macOS even a build with nothing to do
