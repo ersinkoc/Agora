@@ -532,6 +532,7 @@ cli-update-check-failed = Güncellemeler denetlenemedi. En yeni sürüm bulunama
 cli-update-release-not-found = Güncelleme yapılamadı: En yeni sürüm bulunamadı.
 cli-update-checksum = İndirilen dosya yayımlanan sağlama toplamıyla uyuşmuyor. Hiçbir şey değişmedi.
 cli-update-signature = İndirilen dosyanın imzası, sabitlenmiş yayın anahtarıyla doğrulanamadı. Hiçbir şey değişmedi.
+cli-update-manifest = Sürümün imzalı listesi bu indirmeyle uyuşmuyor ({ $reason }). Hiçbir şey değiştirilmedi.
 cli-update-version-mismatch = İndirilen program, indirildiği sürüm olduğunu söylemiyor (söylediği: { $reason }); yeni bir adla sunulmuş eski bir sürüm olabilir. Hiçbir şey değişmedi.
 cli-update-older = { $version } kuruluyor; bu, bu programdan ({ $current }) eski bir sürüm, ama adıyla istendi.
 cli-update-needs-key = Yayının imzalı olması gerekir: açık anahtarını Agora klasörüne release-key adıyla kaydedin (ya da --release-key DOSYA verin). Yalnızca sağlama toplamıyla yetinmek için --unsigned kullanın. Hiçbir şey değişmedi.

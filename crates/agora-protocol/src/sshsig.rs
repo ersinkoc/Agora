@@ -14,7 +14,20 @@
 //! Everything is bounded: a key line of at most [`MAX_KEY_TEXT`] bytes, a signature of at most [`MAX_SIGNATURE_TEXT`].
 
 use ring::signature::{UnparsedPublicKey, ED25519};
-use sha2::{Digest, Sha256, Sha512};
+
+/// SHA-256 and SHA-512 through `ring` (ADR-0019 Amendment A: this module moved here from the hub, with `ring`'s digests in place of
+/// `sha2`, so the node and `agora update` check release signatures too, with no program run).
+fn sha256(message: &[u8]) -> Vec<u8> {
+    ring::digest::digest(&ring::digest::SHA256, message)
+        .as_ref()
+        .to_vec()
+}
+
+fn sha512_digest(message: &[u8]) -> Vec<u8> {
+    ring::digest::digest(&ring::digest::SHA512, message)
+        .as_ref()
+        .to_vec()
+}
 
 /// The key type, and the only one accepted.
 pub const KEY_TYPE: &str = "ssh-ed25519";
@@ -97,7 +110,7 @@ impl PublicKey {
 
     /// The fingerprint `ssh-keygen -l` prints: `SHA256:` and the unpadded base64 of the SHA-256 of the wire form.
     pub fn fingerprint(&self) -> String {
-        let b = base64_encode(&Sha256::digest(self.blob()));
+        let b = base64_encode(&sha256(&self.blob()));
         format!("SHA256:{}", b.trim_end_matches('='))
     }
 }
@@ -166,8 +179,8 @@ pub fn verify(
         return Err(SigError::Malformed);
     };
     let digest: Vec<u8> = match hash {
-        b"sha512" => Sha512::digest(message).to_vec(),
-        b"sha256" => Sha256::digest(message).to_vec(),
+        b"sha512" => sha512_digest(message),
+        b"sha256" => sha256(message),
         _ => return Err(SigError::Malformed),
     };
     if PublicKey::from_blob(signer).as_ref() != Some(key) {
@@ -222,7 +235,7 @@ fn armour_reserved(key_blob: &[u8], namespace: &str, reserved: &[u8], sig: &[u8]
 
 /// The SHA-512 a signature of `message` covers, for [`signed_data`] in a test.
 pub fn sha512(message: &[u8]) -> Vec<u8> {
-    Sha512::digest(message).to_vec()
+    sha512_digest(message)
 }
 
 fn put_string(out: &mut Vec<u8>, b: &[u8]) {

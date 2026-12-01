@@ -27,7 +27,9 @@ Version negotiation and handoff need dedicated tests; Windows handoff may ship l
 Accepted 2026-12-01: the maintainer's explicit OK on the exact text ("1. evet, 2 t-404 ü onaylıyorum"), relayed by agent-113. Being
 built in the order below (t-601). Proposed 2026-12-01. Built so far: the schema (`release.proto`, `node-update-v1`, the `update.*`
 codes); the signed manifest in the release workflow (`scripts/release-manifest.mjs` writes `agora-manifest.json` in the publish job,
-which signs it under `agora-release-manifest`; `scripts/check-release-manifest.sh` checks both with a throw-away key). The maintainer accepted the plan (t-404, agent-86's plan on the mesh board) in the
+which signs it under `agora-release-manifest`; `scripts/check-release-manifest.sh` checks both with a throw-away key); the verify path
+(`sshsig` moved to `agora-protocol` behind its feature, with `ring`'s digests; `agora_node::release`: the built-in pin, the strict
+manifest, the program against its entry), used by `agora update` for every release from 0.3.50 on (one without a manifest is refused). The maintainer accepted the plan (t-404, agent-86's plan on the mesh board) in the
 decision batch of 2026-12-01 ("evet hepsine evet"); this is the exact text that plan asked to be approved on its own, because an update
 replaces the program that enforces every other rule. Nothing here is built until it is accepted. Where the plan offered a choice, the
 safer one is taken and marked **(safer choice)**.

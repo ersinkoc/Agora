@@ -97,8 +97,29 @@ fn allowed(dir: &Path, key: &Path, file: &str) -> PathBuf {
 }
 
 fn sign(file: &Path, key: &Path) -> Vec<u8> {
+    sign_as(file, key, "file")
+}
+
+/// ADR-0019 Amendment A: a release's manifest as `scripts/release-manifest.mjs` writes it, naming `program` for this target.
+fn manifest(version: &str, triple: &str, name: &str, program: &[u8]) -> Vec<u8> {
+    format!(
+        "{{\"format\":1,\"version\":\"{version}\",\"channel\":\"stable\",\"published_ms\":1,\"targets\":[{{\"target\":\"{triple}\",\"file\":\"{name}\",\"size\":{},\"sha256\":\"{}\"}}]}}\n",
+        program.len(),
+        sha256_hex(program)
+    )
+    .into_bytes()
+}
+
+/// `bytes` signed as the release workflow signs a manifest (`ssh-keygen -Y sign -n agora-release-manifest`).
+fn sign_manifest(dir: &Path, bytes: &[u8], key: &Path) -> Vec<u8> {
+    let file = dir.join("manifest-to-sign");
+    std::fs::write(&file, bytes).unwrap();
+    sign_as(&file, key, "agora-release-manifest")
+}
+
+fn sign_as(file: &Path, key: &Path, namespace: &str) -> Vec<u8> {
     assert!(Command::new("ssh-keygen")
-        .args(["-Y", "sign", "-n", "file", "-f"])
+        .args(["-Y", "sign", "-n", namespace, "-f"])
         .arg(key)
         .arg(file)
         .output()
@@ -144,6 +165,10 @@ fn update_check_follows_the_latest_redirect_and_reports_a_missing_release() {
     );
 }
 
+/// ADR-0019 Amendment A: a release from 0.3.50 on is checked against its signed manifest (signed by `ssh-keygen` itself, so the
+/// node's own SSHSIG check is held to the tool's output): the manifest under the pinned key (the built-in one, or the owner's file),
+/// the program's SHA-256 as the manifest names it, and no such release without a manifest. An older release keeps the checksum and
+/// signature files.
 #[test]
 fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out() {
     let Some((triple, ext)) = triple_and_ext() else {
@@ -176,16 +201,35 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
         format!("/releases/download/v9.9.9/{name}.sha256"),
         format!("{}  {name}\n", sha256_hex(&new_program)).into_bytes(),
     );
-    files.insert(format!("/releases/download/v9.9.9/{name}.sig"), signature);
-    // A release whose checksum file is wrong.
+    files.insert(
+        format!("/releases/download/v9.9.9/{name}.sig"),
+        signature.clone(),
+    );
+    let m = manifest("9.9.9", triple, &name, &new_program);
+    files.insert(
+        "/releases/download/v9.9.9/agora-manifest.json.sig".into(),
+        sign_manifest(&dir, &m, &release_key),
+    );
+    files.insert("/releases/download/v9.9.9/agora-manifest.json".into(), m);
+    // A release published without the release key, whose manifest names other bytes than the program (taken only with --unsigned).
     files.insert(
         format!("/releases/download/v9.9.8/{name}"),
         new_program.clone(),
     );
     files.insert(
-        format!("/releases/download/v9.9.8/{name}.sha256"),
-        format!("{}  {name}\n", "0".repeat(64)).into_bytes(),
+        "/releases/download/v9.9.8/agora-manifest.json".into(),
+        manifest("9.9.8", triple, &name, b"other bytes"),
     );
+    // A release with checksum and signature files but no manifest: refused from 0.3.50 on.
+    files.insert(
+        format!("/releases/download/v9.9.6/{name}"),
+        new_program.clone(),
+    );
+    files.insert(
+        format!("/releases/download/v9.9.6/{name}.sha256"),
+        format!("{}  {name}\n", sha256_hex(&new_program)).into_bytes(),
+    );
+    files.insert(format!("/releases/download/v9.9.6/{name}.sig"), signature);
     let port = serve(files, "9.9.9");
     let base = format!("http://127.0.0.1:{port}/releases/download");
 
@@ -219,7 +263,7 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
     );
     assert_eq!(std::fs::read(&program).unwrap(), original);
 
-    // No pinned key and no --unsigned: refused.
+    // No key of the owner's: the program's own (the real release key) did not sign this test release: refused.
     let out = run(&[], &home);
     assert!(
         !out.status.success(),
@@ -228,7 +272,7 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
     );
     assert_eq!(std::fs::read(&program).unwrap(), original);
 
-    // A wrong checksum: refused.
+    // A program the manifest does not name: refused, also with --unsigned.
     let out = run(&["--version", "9.9.8", "--unsigned"], &home);
     assert!(
         !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("checksum"),
@@ -250,6 +294,15 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
     let right = allowed(&dir, &release_key, "release-key");
     std::fs::copy(&right, home.join("release-key")).unwrap();
 
+    // A release from 0.3.50 on with no manifest: refused, whatever its checksum and signature files say.
+    let out = run(&["--version", "9.9.6"], &home);
+    assert!(
+        !out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert_eq!(std::fs::read(&program).unwrap(), original);
+
     // t-581 F2: a release host that tags an older, validly signed program as the newest is refused: the program must say it is the
     // version it was fetched as. Asked for by its version (`--version`), an older one is installed, and the command says it is older.
     let old_program = b"#!/bin/sh\necho 'Agora 0.0.1'\n".to_vec();
@@ -258,6 +311,15 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
     let old_signature = sign(&old_asset, &release_key);
     let mut old_files = HashMap::new();
     for tag in ["9.9.7", "0.0.1"] {
+        // 9.9.7 has a manifest that names the old program: it passes, and the program's own --version gives it away.
+        if tag == "9.9.7" {
+            let m = manifest(tag, triple, &name, &old_program);
+            old_files.insert(
+                format!("/releases/download/v{tag}/agora-manifest.json.sig"),
+                sign_manifest(&dir, &m, &release_key),
+            );
+            old_files.insert(format!("/releases/download/v{tag}/agora-manifest.json"), m);
+        }
         old_files.insert(format!("/releases/tag/v{tag}"), b"release page".to_vec());
         old_files.insert(
             format!("/releases/download/v{tag}/{name}"),

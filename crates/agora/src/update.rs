@@ -1,6 +1,9 @@
-//! `agora update`: replaces this program with the newest release (ADR-0019). The release is checked before anything changes: its
-//! SHA-256 against the published `.sha256`, and its signature (`ssh-keygen -Y verify`, the same check `agora hub ssh install` makes
-//! on the other machine) against the release key the owner pinned in `<AGORA_HOME>/release-key` or `--release-key`. Running agents
+//! `agora update`: replaces this program with the newest release (ADR-0019). The release is checked before anything changes. From
+//! [`FIRST_MANIFEST_RELEASE`] on (ADR-0019 Amendment A), against the release's signed manifest (`agora_node::release`: its signature
+//! under the release key this program carries, or the one the owner pinned in `<AGORA_HOME>/release-key` or `--release-key`; the
+//! version, channel and target it names; the program's size and SHA-256), with no program run to check it. An older release: its
+//! SHA-256 against the published `.sha256` and its signature (`ssh-keygen -Y verify`, as `agora hub ssh install` checks on the other
+//! machine) against the pinned key. Running agents
 //! are not touched; the new program runs when the node is started again, and agents are resumed by their own session ids.
 
 use std::path::{Path, PathBuf};
@@ -12,6 +15,15 @@ use crate::{home, Opts, Say};
 
 /// Where release files are published, unless `--release-url` says otherwise (the same default `hub ssh install` uses).
 const RELEASE_BASE: &str = "https://github.com/ersinkoc/Agora/releases/download";
+
+/// ADR-0019 Amendment A: the first release published with a signed `agora-manifest.json`. From it on a release without one is refused.
+const FIRST_MANIFEST_RELEASE: &str = "0.3.50";
+
+/// Whether `version` (`X.Y.Z` or `X.Y.Z-preview.N`) is one published with a signed manifest.
+fn has_manifest(version: &str) -> bool {
+    let core = version.split('-').next().unwrap_or(version);
+    core == FIRST_MANIFEST_RELEASE || newer(core, FIRST_MANIFEST_RELEASE)
+}
 
 /// The release target of this program, `None` for a platform that ships no binary.
 pub fn target() -> Option<(&'static str, &'static str)> {
@@ -117,6 +129,9 @@ fn fetch(
     let fail = |e: String| (key!("cli-update-failed"), e);
     let file = dir.join(&name);
     let file_s = file.to_string_lossy().into_owned();
+    if has_manifest(version) {
+        return fetch_with_manifest(base, version, triple, o, dir, &url, &file);
+    }
     curl(&["-o", &file_s, &url]).map_err(fail)?;
     let sum_text = curl(&[&format!("{url}.sha256")]).map_err(fail)?;
     let want = sum_text
@@ -152,6 +167,71 @@ fn fetch(
     // tag. The program must say it is the version it was fetched as (`agora --version` prints `Agora X.Y.Z` in every language).
     match program_version(&file) {
         Some(got) if got == version => Ok(file),
+        got => Err((key!("cli-update-version-mismatch"), got.unwrap_or_default())),
+    }
+}
+
+/// ADR-0019 Amendment A: fetches `version`'s signed manifest, checks it (under the pinned key, unless `--unsigned` and the release has
+/// no signature), then the program at `url` against this target's entry; and, as before, that the program says it is `version`.
+fn fetch_with_manifest(
+    base: &str,
+    version: &str,
+    triple: &str,
+    o: &Opts,
+    dir: &Path,
+    url: &str,
+    file: &Path,
+) -> Result<PathBuf, (&'static str, String)> {
+    use agora_node::release;
+    let fail = |e: String| (key!("cli-update-failed"), e);
+    let refused = |e: agora_protocol::Error| {
+        let binary = matches!(e.params.get("what"), Some(agora_protocol::ParamValue::Str(w)) if w == "binary");
+        let id = match e.code {
+            // The program is not the one the signed manifest names: its checksum does not match.
+            agora_protocol::ErrorCode::UpdateSignature if binary => key!("cli-update-checksum"),
+            agora_protocol::ErrorCode::UpdateTooLarge => key!("cli-update-checksum"),
+            agora_protocol::ErrorCode::UpdateSignature => key!("cli-update-signature"),
+            _ => key!("cli-update-manifest"),
+        };
+        let detail = e
+            .params
+            .values()
+            .find_map(|v| match v {
+                agora_protocol::ParamValue::Str(s) => Some(s.clone()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        (id, detail)
+    };
+    let manifest_url = format!(
+        "{}/v{version}/{}",
+        base.trim_end_matches('/'),
+        release::MANIFEST_FILE
+    );
+    let manifest_file = dir.join(release::MANIFEST_FILE);
+    curl(&["-o", &manifest_file.to_string_lossy(), &manifest_url]).map_err(fail)?;
+    let bytes = std::fs::read(&manifest_file).map_err(|e| fail(e.to_string()))?;
+    let sig = curl(&[&format!("{manifest_url}.sig")]);
+    let manifest = match (sig, o.unsigned) {
+        (Ok(sig), _) => {
+            let key_file = o
+                .release_key
+                .clone()
+                .unwrap_or_else(|| home().join("release-key"));
+            let key = release::pinned_key(&key_file).map_err(refused)?;
+            release::verify_manifest(bytes.as_slice(), &sig, &key).map_err(refused)?
+        }
+        // A release published without the release key: only when the person typed --unsigned, every other check holding.
+        (Err(_), true) => release::read_manifest(&bytes).map_err(refused)?,
+        (Err(_), false) => return Err((key!("cli-update-signature"), String::new())),
+    };
+    let entry = release::entry(&manifest, version, release::channel_of(version), triple)
+        .map_err(refused)?
+        .clone();
+    curl(&["-o", &file.to_string_lossy(), url]).map_err(fail)?;
+    release::check_program(file, &entry).map_err(refused)?;
+    match program_version(file) {
+        Some(got) if got == version => Ok(file.to_path_buf()),
         got => Err((key!("cli-update-version-mismatch"), got.unwrap_or_default())),
     }
 }

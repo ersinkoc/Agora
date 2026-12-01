@@ -14,6 +14,8 @@ pub mod jsonrpc;
 pub mod node_update;
 pub mod share;
 pub mod sign_in;
+#[cfg(feature = "sshsig")]
+pub mod sshsig;
 #[cfg(feature = "ws")]
 pub mod ws;
 

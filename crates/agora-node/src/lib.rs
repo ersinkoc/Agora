@@ -47,6 +47,7 @@ pub mod mesh_server;
 pub mod pairing_client;
 pub mod preview;
 pub mod preview_relay;
+pub mod release;
 pub mod runner_folders;
 pub mod sandbox;
 pub mod session_files;
