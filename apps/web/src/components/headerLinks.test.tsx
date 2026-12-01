@@ -76,6 +76,15 @@ describe('the map button in the title bar', () => {
     await act(async () => { map?.click(); });
     const office = [...host.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')].find((x) => x.textContent === '3D Office');
     expect(office?.getAttribute('aria-pressed')).toBe('true');
+    // Over the whole window (t-634 F2), until "Back to the window" or Esc; the map stays in its pane.
+    expect(host.querySelector('.map-window')).not.toBeNull();
+    await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+    expect(host.querySelector('.map-window')).toBeNull();
+    expect([...host.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')].some((x) => x.textContent === '3D Office')).toBe(true);
+    await act(async () => { map?.click(); });
+    const back = [...host.querySelectorAll<HTMLButtonElement>('button')].find((x) => x.textContent?.includes('Back to the window'));
+    await act(async () => { back?.click(); });
+    expect(host.querySelector('.map-window')).toBeNull();
     setLanguage('tr');
     act(() => root.render(<HeaderLinks hash="" />));
     expect(host.querySelector('button[aria-label="Harita ve 3D Ofis"]')).not.toBeNull();

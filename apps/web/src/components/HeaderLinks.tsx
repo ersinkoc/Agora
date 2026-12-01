@@ -16,11 +16,11 @@ const LINKS: { icon: IconName; href: string; label: string; here: (hash: string)
 const subscribe = (cb: () => void) => { window.addEventListener('hashchange', cb); return () => window.removeEventListener('hashchange', cb); };
 
 // The map is a panel of the window, not a page: from another page the window comes back first, and the request waits for it. The map
-// fills the window; its pane's restore brings the layout back.
+// then shows its 3D Office over the whole window; "Back to the window" (or Esc) leaves the map in its pane, the layout as it was.
 export function openOffice() {
   if (!['', '#/', '#/demo'].includes(window.location.hash)) window.location.hash = '#/';
   requestOffice();
-  requestPanel('map', true);
+  requestPanel('map');
 }
 
 // `hash`: the page's own, when it knows it; else the address bar is followed (and nothing is marked while rendering on a server).

@@ -2114,6 +2114,7 @@ quota-hint = { $kind }: { $what } limiti neredeyse doldu (%{ $percent }). Yine d
 settings-link = Ayarlar
 machines-link = Makineler
 map-link = Harita ve 3D Ofis
+map-window-back = Pencereye dön
 header-links = Ayarlar ve makineler
 settings-title = Ayarlar
 settings-sections = Ayar bölümleri

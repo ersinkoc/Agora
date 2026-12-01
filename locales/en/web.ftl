@@ -2243,6 +2243,7 @@ quota-hint = { $kind }: the { $what } limit is almost used ({ $percent } %). You
 settings-link = Settings
 machines-link = Machines
 map-link = Map and 3D Office
+map-window-back = Back to the window
 header-links = Settings and machines
 settings-title = Settings
 settings-sections = Settings sections

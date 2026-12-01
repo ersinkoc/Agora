@@ -89,6 +89,8 @@ export class OfficeScene {
   private atHome = true;
   private plan = false;
   private labels = new Map<string, Vector3>();
+  // Each label's width and height once it was first shown (placeLabels), until the next rebuild.
+  private labelSizes = new WeakMap<HTMLElement, [number, number]>();
   private agentLabels = new Map<string, Vector3>();
   private figures = new Map<string, Figure>();
   private recallTrail = new RecallTrail();
@@ -221,7 +223,11 @@ export class OfficeScene {
         for (const agent of floor.agents) {
           const figure = this.figures.get(agent.id);
           if (!figure) continue;
-          if (figure.agent.state !== agent.state) figure.paint(agent.state);
+          if (figure.agent.state !== agent.state) {
+            figure.paint(agent.state);
+            // Its label may now be wider or narrower: measured again on its next frame.
+            this.labelSizes = new WeakMap();
+          }
           figure.agent = agent;
         }
       }
@@ -247,6 +253,7 @@ export class OfficeScene {
     this.walkRoom.clear();
     this.targets.length = 0;
     this.labels.clear();
+    this.labelSizes = new WeakMap();
     this.agentLabels.clear();
     this.figures.clear();
     this.buildingPorts.clear();
@@ -840,13 +847,34 @@ export class OfficeScene {
   }
 
   private placeLabels() {
+    const shown: { element: HTMLElement; x: number; y: number; w: number; h: number }[] = [];
+    // Writes and reads apart, so a frame never forces a layout: where each label goes and whether it shows first; sizes are read only
+    // for a label not measured since the last rebuild (once, all together), then the transforms are written.
     for (const element of this.overlay.children) {
       if (!(element instanceof HTMLElement)) continue;
       const at = this.labels.get(element.dataset.point ?? '');
       if (at) this.point.copy(at).project(this.camera);
       const inside = !!at && Math.abs(this.point.x) < 0.96 && Math.abs(this.point.y) < 0.94 && Math.abs(this.point.z) < 1;
-      element.hidden = !inside;
-      if (inside) element.style.transform = `translate(${((this.point.x + 1) * this.width / 2).toFixed(1)}px,${((1 - this.point.y) * this.height / 2).toFixed(1)}px) translate(-50%, -50%)`;
+      if (element.hidden === inside) element.hidden = !inside;
+      if (inside) shown.push({ element, x: (this.point.x + 1) * this.width / 2, y: (1 - this.point.y) * this.height / 2, w: 0, h: 0 });
+    }
+    for (const label of shown) {
+      let size = this.labelSizes.get(label.element);
+      if (!size) { size = [label.element.offsetWidth, label.element.offsetHeight]; this.labelSizes.set(label.element, size); }
+      [label.w, label.h] = size;
+    }
+    // t-634 F1: on a full floor the desk labels overlapped. Nearest to the bottom first; a label that would cover one already placed
+    // moves up just past it (a few steps at most), so every name stays readable.
+    shown.sort((a, b) => b.y - a.y);
+    const placed: typeof shown = [];
+    for (const label of shown) {
+      for (let step = 0; step < 8 && label.w > 0; step++) {
+        const hit = placed.find((o) => Math.abs(o.x - label.x) * 2 < o.w + label.w && Math.abs(o.y - label.y) * 2 < o.h + label.h);
+        if (!hit) break;
+        label.y = hit.y - (hit.h + label.h) / 2 - 2;
+      }
+      placed.push(label);
+      label.element.style.transform = `translate(${label.x.toFixed(1)}px,${label.y.toFixed(1)}px) translate(-50%, -50%)`;
     }
   }
 

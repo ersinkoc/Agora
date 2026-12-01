@@ -464,6 +464,14 @@ every requestAnimationFrame callback timed for 10 s, two runs each, alternating 
 The idle office still runs a 60 Hz requestAnimationFrame and draws about 30 times a second for its ambient motion; "Pause
 motion" stops it.
 
+Over the whole window (the title bar's map button, t-634 F2), the desk labels are placed without covering each other: their sizes are read once
+per rebuild, and their positions are written each frame without a layout read. `perf-office.mjs` on blackview with 6 flipping agents measured
+the office's callbacks at p95 0.6 / 1.4 ms and at most 2.6 / 2.0 ms, in a pane (canvas 394×473) and over the whole window (1136×863). The
+whole-window run also shows one long task per frame (up to about 150 ms). That is headless Chromium drawing WebGL in software (swiftshader),
+whose cost grows with the canvas: a 0.28 MP canvas over the window gave 81 long tasks, the pane's 0.19 MP gave 1. The office's own work
+stays under 3 ms. On real GPUs (white's RTX 5080, mac's Apple GPU) the frame interval holds at 16.8 ms; a whole-window run there is the
+number to keep.
+
 ### Commands through the hub while another machine floods output (architecture review R5)
 
 `crates/agora-hub/tests/flood_latency.rs` (release, `--ignored`; a real hub on loopback, Linux, 4 runtime threads): a window sends an

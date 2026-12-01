@@ -169,22 +169,34 @@ const MAP_VIEW_KEY = 'agora.map.view';
 const readMapView = () => { try { return localStorage.getItem(MAP_VIEW_KEY) === 'office'; } catch { return false; } };
 
 function Topology({ state, onOpen, loadHistory }: { state: PanelState; onOpen: PanelActions['openAgent']; loadHistory?: PanelSources['loadHistory'] }) {
-  // The view last chosen in this browser, or the office when the title bar's map button asked for it.
-  const [office, setOfficeState] = useState(() => takeOfficeRequest() || readMapView());
+  // The title bar's map button asks for the office over the whole window (t-634 F2: a maximized pane still left the side panels and
+  // a third of the window to it); else the view last chosen in this browser, in the pane.
+  const [asked] = useState(takeOfficeRequest);
+  const [office, setOfficeState] = useState(() => asked || readMapView());
+  const [whole, setWhole] = useState(asked);
   const setOffice = (on: boolean) => {
     setOfficeState(on);
     try { localStorage.setItem(MAP_VIEW_KEY, on ? 'office' : 'map'); } catch { /* a private window keeps it for this view only */ }
   };
-  useEffect(() => subscribeOfficeRequests(() => { if (takeOfficeRequest()) setOfficeState(true); }), []);
+  useEffect(() => subscribeOfficeRequests(() => { if (takeOfficeRequest()) { setOfficeState(true); setWhole(true); } }), []);
+  // Esc goes back to the window, unless something inside took it (walking, a dialog).
+  useEffect(() => {
+    if (!whole) return;
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('[role=dialog]')) setWhole(false); };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [whole]);
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex shrink-0 gap-1 border-b border-line bg-surface-1 px-2 py-1" role="group" aria-label={t('map-panel')}>
+    <div className={whole ? 'map-window' : 'flex min-h-0 min-w-0 flex-1 flex-col'} {...(whole ? { role: 'region', 'aria-label': t('map-link') } : {})}>
+      <div className="flex shrink-0 items-center gap-1 border-b border-line bg-surface-1 px-2 py-1" role="group" aria-label={t('map-panel')}>
         <button type="button" className={`kit-btn kit-btn--sm ${office ? '' : 'kit-btn--primary'}`} aria-pressed={!office} onClick={() => setOffice(false)}>{t('map-panel')}</button>
         <button type="button" className={`kit-btn kit-btn--sm ${office ? 'kit-btn--primary' : ''}`} aria-pressed={office} onClick={() => setOffice(true)}>{t('office-view')}</button>
+        {whole && <button type="button" className="kit-btn kit-btn--sm ms-auto" onClick={() => setWhole(false)} title="Esc">
+          <Icon name="close" className="size-3.5" />{t('map-window-back')}</button>}
       </div>
       {office ? <Suspense fallback={<div className="fleet-map fleet-map--empty" role="status">{t('office-loading')}</div>}>
-        <Office state={state} onOpen={onOpen} loadHistory={loadHistory} />
-      </Suspense> : <FleetMap machines={state.machines} fleet={state.fleet} messages={state.messages} boards={state.boards} onOpen={onOpen} />}
+        <Office state={state} onOpen={(id) => { setWhole(false); onOpen(id); }} loadHistory={loadHistory} />
+      </Suspense> : <FleetMap machines={state.machines} fleet={state.fleet} messages={state.messages} boards={state.boards} onOpen={(id) => { setWhole(false); onOpen(id); }} />}
     </div>
   );
 }

@@ -23,7 +23,7 @@ for (const scheme of ['dark', 'light']) {
   await page.waitForTimeout(400);
   await page.screenshot({ path: join(out, `title-map-button-${scheme}.png`), clip: { x: 720, y: 0, width: 720, height: 140 } });
   await map.click();
-  await page.getByRole('button', { name: '3D Office', pressed: true }).waitFor({ timeout: 15000 });
+  await page.locator('.map-window').waitFor({ timeout: 15000 });
   await page.waitForTimeout(4000);
   await page.screenshot({ path: join(out, `title-map-office-${scheme}.png`) });
   await ctx.close();

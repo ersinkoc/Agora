@@ -10,7 +10,8 @@ import { startStack } from './browser-harness.mjs';
 const agents = Number(process.argv[2] ?? 6);
 const seconds = Number(process.argv[3] ?? 10);
 // AGORA_PERF_WEB: another built window (a base to compare with).
-const stack = await startStack({ viewport: { width: 1440, height: 900 }, ...(process.env.AGORA_PERF_WEB ? { web: process.env.AGORA_PERF_WEB } : {}) });
+const [vw, vh] = (process.env.AGORA_PERF_VIEW ?? '1440x900').split('x').map(Number);
+const stack = await startStack({ viewport: { width: vw, height: vh }, ...(process.env.AGORA_PERF_WEB ? { web: process.env.AGORA_PERF_WEB } : {}) });
 const { page, run, home, proj, origin } = stack;
 const pct = (xs, p) => [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor((p / 100) * xs.length))] ?? 0;
 try {
@@ -35,13 +36,15 @@ try {
   await page.goto(`${origin}/#/`);
   await page.reload();
   await page.getByRole('button', { name: 'Map and 3D Office' }).click();
-  await page.getByRole('button', { name: '3D Office', pressed: true }).waitFor({ timeout: 15000 });
+  await page.getByRole('button', { name: '3D Office', pressed: true }).first().waitFor({ timeout: 15000 });
+  // AGORA_PERF_PANE=1: back to the window first, so the office is measured in its pane (a smaller canvas) instead of the whole window.
+  if (process.env.AGORA_PERF_PANE) { await page.keyboard.press('Escape'); await page.locator('.map-window').waitFor({ state: 'detached' }); }
   await page.waitForTimeout(5000);
   await page.evaluate(() => { window.__measure = true; });
   await page.waitForTimeout(seconds * 1000);
-  const { raf, long } = await page.evaluate(() => ({ raf: window.__rafTimes, long: window.__longTasks }));
+  const { raf, long, canvas } = await page.evaluate(() => { const c = document.querySelector('.office-viewport canvas'); return { raf: window.__rafTimes, long: window.__longTasks, canvas: c ? `${c.width}x${c.height}` : 'none' }; });
   const states = run(['agent', 'list']).split('\n').filter((l) => l.includes('flip')).map((l) => l.split('\t')[2]);
-  console.log(`agents ${agents} (${states.join(' ')}), ${seconds} s: rAF callbacks ${raf.length}, p50 ${pct(raf, 50).toFixed(2)} ms, p95 ${pct(raf, 95).toFixed(2)} ms, max ${Math.max(0, ...raf).toFixed(2)} ms, over 8 ms ${raf.filter((x) => x > 8).length}; long tasks ${long.length}${long.length ? ` (max ${Math.max(...long).toFixed(0)} ms)` : ''}`);
+  console.log(`canvas ${canvas}, agents ${agents} (${states.join(' ')}), ${seconds} s: rAF callbacks ${raf.length}, p50 ${pct(raf, 50).toFixed(2)} ms, p95 ${pct(raf, 95).toFixed(2)} ms, max ${Math.max(0, ...raf).toFixed(2)} ms, over 8 ms ${raf.filter((x) => x > 8).length}; long tasks ${long.length}${long.length ? ` (max ${Math.max(...long).toFixed(0)} ms)` : ''}`);
 } finally {
   await stack.close();
 }

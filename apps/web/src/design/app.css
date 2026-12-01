@@ -263,6 +263,8 @@
   .fleet-tools__pick select { @apply py-1; font-size: var(--text-caption); }
   /* ADR-0129: the live map: the hub, machines, agents and helpers as a radial picture; mesh messages move along the lines. */
   .fleet-map { @apply relative min-h-0 flex-1 overflow-hidden bg-surface-0; }
+  /* The title bar's map button: the map over the whole window, under dialogs (z-40/50) so an agent's request still shows above it. */
+  .map-window { @apply fixed inset-0 z-30 flex min-h-0 flex-col bg-surface-0; }
   .fleet-map--empty { @apply grid place-items-center; }
   .fleet-map svg { @apply absolute inset-0 h-full w-full; }
   .fleet-map text { fill: var(--color-ink); }
