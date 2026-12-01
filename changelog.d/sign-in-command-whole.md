@@ -1,0 +1,1 @@
+- An agent that needs signing in names the command that signs it in only when it can show that command exactly; a longer or unusual one is no longer shown cut short (t-591).

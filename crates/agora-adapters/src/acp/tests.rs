@@ -18,7 +18,7 @@ fn bridge_with_buffered_chat() -> std::io::Result<super::Bridge<Vec<u8>>> {
         can_load: false,
         mcp_stdio: true,
         sign_in: Vec::new(),
-        command_line: String::new(),
+        agent_argv: Vec::new(),
         said: false,
         session_state: HashMap::new(),
         modes: Vec::new(),
@@ -1845,4 +1845,86 @@ fn places_off_the_middle_keep_their_offsets_through_several_halvings() {
             r#"{"jsonrpc":"2.0","method":"chat/append","params":{"sessionId":"s","text":{"text":"hi"}}}"#
         )
     );
+}
+
+/// t-591 follow-up: a terminal sign-in method's command is named only when it can be shown exactly, never cut or changed.
+mod sign_in_command {
+    use super::*;
+    use serde_json::json;
+
+    fn words(w: &[&str]) -> Vec<String> {
+        w.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_plain_command_is_named_whole() {
+        assert_eq!(
+            shown_command(
+                &words(&["/usr/bin/agent", "--acp"]),
+                &words(&["--login", "--org=a.b/c"])
+            )
+            .as_deref(),
+            Some("/usr/bin/agent --acp --login --org=a.b/c")
+        );
+        // The node's program may be a Windows path or start at a home folder; the agent's arguments may not.
+        assert!(shown_command(&words(&[r"C:\tools\agent.exe"]), &words(&["login"])).is_some());
+        assert!(shown_command(&words(&["~/bin/agent"]), &words(&["login"])).is_some());
+        assert_eq!(shown_command(&words(&["agent"]), &words(&[r"a\b"])), None);
+        assert_eq!(shown_command(&words(&["agent"]), &words(&["~/x"])), None);
+    }
+
+    #[test]
+    fn a_command_that_cannot_be_shown_exactly_is_not_named() {
+        let agent = words(&["agent"]);
+        for arg in [
+            "",
+            "two words",
+            "a;b",
+            "$(x)",
+            "`x`",
+            "a|b",
+            "'q'",
+            "\"q\"",
+            "a\nb",
+            "*",
+            "a#b",
+            "x>y",
+            "&",
+        ] {
+            assert_eq!(shown_command(&agent, &words(&[arg])), None, "{arg:?}");
+        }
+        assert_eq!(shown_command(&words(&["my agent"]), &[]), None);
+        assert_eq!(shown_command(&[], &words(&["login"])), None);
+        // Exactly at the limit it is named; one byte over, not cut but left out.
+        let at = "a".repeat(SIGN_IN_COMMAND_MAX - "agent ".len());
+        assert_eq!(
+            shown_command(&agent, std::slice::from_ref(&at)).map(|l| l.len()),
+            Some(SIGN_IN_COMMAND_MAX)
+        );
+        assert_eq!(shown_command(&agent, &[format!("{at}a")]), None);
+    }
+
+    #[test]
+    fn a_terminal_method_keeps_its_arguments_only_when_all_fit() {
+        let list = |args: Value| {
+            sign_in_methods(Some(
+                &json!([{"id": "t", "name": "T", "type": "terminal", "args": args}]),
+            ))
+        };
+        assert_eq!(list(json!(["--login"]))[0].args, Some(words(&["--login"])));
+        assert_eq!(list(Value::Null)[0].args, Some(Vec::new()));
+        let long = "a".repeat(SIGN_IN_ARG_MAX + 1);
+        for bad in [
+            json!([long]),
+            json!(["a b"]),
+            json!([1]),
+            json!("--login"),
+            json!(vec!["x"; SIGN_IN_ARGS_MAX + 1]),
+        ] {
+            let m = &list(bad.clone())[0];
+            assert!(m.terminal && m.args.is_none(), "{bad}");
+        }
+        let agent = &sign_in_methods(Some(&json!([{"id": "a", "name": "A"}])))[0];
+        assert!(!agent.terminal && agent.args.is_none());
+    }
 }

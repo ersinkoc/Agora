@@ -3405,7 +3405,6 @@ mod every_cut {
                 (".map(|c| clip(c, 40));", "ids, names and words, not chat text"),
                 ("v[\"current\"] = json!(clip(", "ids, names and words, not chat text"),
                 ("clip(s.trim(), max)", "t-591: a sign-in method's name, one line, not chat text"),
-                ("clip(&line, SIGN_IN_COMMAND_MAX)", "t-591: the sign-in command an error's parameter names, not chat text"),
                 ("cut_kept(redact(&clean), OUTPUT_MAX)", "ADR-0111: the place is reported (cleaned, and redacted, first: the node does not keep it either)"),
                 ("cut_kept(", "ADR-0111: the place is reported (cleaned, and redacted, first: the node does not keep it either)"),
                 ("pub(super) fn cut_kept(text: String, max: usize) -> (String, Option<usize>) {", "ADR-0111: the place is reported (cleaned, and redacted, first: the node does not keep it either)"),

@@ -369,17 +369,47 @@ const AUTH_REQUIRED: i64 = -32000;
 /// At most this many of the agent's sign-in methods are kept, each name at most [`SIGN_IN_NAME_MAX`] bytes.
 const SIGN_IN_MAX: usize = 8;
 const SIGN_IN_NAME_MAX: usize = 60;
-/// A terminal method's arguments: at most this many, each at most [`SIGN_IN_ARG_MAX`] bytes; the command said at most
-/// [`SIGN_IN_COMMAND_MAX`].
+/// A terminal method's command is named only when it has at most this many arguments, each at most [`SIGN_IN_ARG_MAX`] bytes,
+/// and the whole command line is at most [`SIGN_IN_COMMAND_MAX`] bytes: never cut, so never a shorter command than the one meant.
 const SIGN_IN_ARGS_MAX: usize = 8;
 const SIGN_IN_ARG_MAX: usize = 100;
 const SIGN_IN_COMMAND_MAX: usize = 300;
 
-/// One sign-in method an agent offers (ACP `authMethods`): its name, and a terminal method's arguments.
+/// One sign-in method an agent offers (ACP `authMethods`): its name, whether it is a terminal method, and that method's arguments
+/// when they can be shown whole ([`shown_command`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SignIn {
     name: String,
-    terminal: Option<Vec<String>>,
+    terminal: bool,
+    args: Option<Vec<String>>,
+}
+
+/// One word of a command a person can type as it is: not empty, and nothing a shell reads as more than the word's own characters
+/// (no space, control character, quote, escape, expansion, glob, redirection, separator or comment).
+fn plain_word(w: &str) -> bool {
+    !w.is_empty()
+        && w.chars().all(|c| {
+            !c.is_whitespace() && !c.is_control() && !"\"'`\\$;&|<>()*?![]{}#~".contains(c)
+        })
+}
+
+/// The agent's own program and arguments followed by a sign-in method's `args`, as one command line a person can type, or `None`
+/// when it cannot be shown exactly: a word that is not a [`plain_word`], or a line over [`SIGN_IN_COMMAND_MAX`] bytes. Nothing is
+/// cut or quoted. The program's own words (the node's manifest, not the agent's) may also hold `\` and `~`, as a Windows path or a
+/// home folder does.
+fn shown_command(program: &[String], args: &[String]) -> Option<String> {
+    let program_word = |w: &str| plain_word(&w.replace(['\\', '~'], "_"));
+    let line = program
+        .iter()
+        .chain(args)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(" ");
+    (!program.is_empty()
+        && program.iter().all(|w| program_word(w))
+        && args.iter().all(|w| plain_word(w))
+        && line.len() <= SIGN_IN_COMMAND_MAX)
+        .then_some(line)
 }
 
 /// One line of text from the agent: control characters become spaces, and it is cut at `max` bytes.
@@ -398,17 +428,30 @@ fn sign_in_methods(list: Option<&Value>) -> Vec<SignIn> {
         .flatten()
         .filter_map(|m| {
             let name = plain_line(m.get("name").and_then(Value::as_str)?, SIGN_IN_NAME_MAX);
-            let terminal = (m.get("type").and_then(Value::as_str) == Some("terminal")).then(|| {
-                m.get("args")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .take(SIGN_IN_ARGS_MAX)
-                    .map(|a| plain_line(a, SIGN_IN_ARG_MAX))
-                    .collect()
-            });
-            (!name.is_empty()).then_some(SignIn { name, terminal })
+            let terminal = m.get("type").and_then(Value::as_str) == Some("terminal");
+            // A terminal method's arguments are kept only when every one is a plain string that fits: otherwise its command is not
+            // named at all (never a cut or changed one).
+            let args = terminal
+                .then(|| {
+                    let list = match m.get("args") {
+                        None | Some(Value::Null) => return Some(Vec::new()),
+                        Some(v) => v.as_array()?,
+                    };
+                    (list.len() <= SIGN_IN_ARGS_MAX).then_some(())?;
+                    list.iter()
+                        .map(|a| {
+                            a.as_str()
+                                .filter(|a| a.len() <= SIGN_IN_ARG_MAX && plain_word(a))
+                                .map(str::to_string)
+                        })
+                        .collect::<Option<Vec<_>>>()
+                })
+                .flatten();
+            (!name.is_empty()).then_some(SignIn {
+                name,
+                terminal,
+                args,
+            })
         })
         .take(SIGN_IN_MAX)
         .collect()
@@ -591,7 +634,8 @@ struct Bridge<W: Write> {
     /// answers its new session with `auth_required` ([`Self::sign_in_required`]).
     sign_in: Vec<SignIn>,
     /// The agent's command line as the bridge started it: with a terminal sign-in method's arguments, the command that signs it in.
-    command_line: String,
+    /// The agent's own program and arguments, for a terminal sign-in method's command ([`Self::sign_in_required`]).
+    agent_argv: Vec<String>,
     /// Something reached the node during the current turn (text, a tool call, a plan, a diff, an approval).
     said: bool,
     session_state: HashMap<String, SessionState>,
@@ -977,9 +1021,10 @@ impl<W: Write> Bridge<W> {
     }
 
     /// ADR-0092 decision 4 (t-591): the agent answered its new session with `auth_required`. The node is told
-    /// `agent.sign_in_required`: the methods the agent offers (`methods`), `how` (`terminal` when one of them is a terminal method,
-    /// else `agent`) and, for a terminal method, the `command` that signs it in on this machine (the agent's own command line with that
-    /// method's arguments). A notice says the same. Nothing is signed in from here: that is the person's, on the machine.
+    /// `agent.sign_in_required`: the methods the agent offers (`methods`), `how` and `command`. `how` is `terminal` with the `command`
+    /// that signs it in on this machine (the agent's own command line with a terminal method's arguments) only when that command can be
+    /// shown exactly ([`shown_command`]); otherwise `agent` with no command (the agent's own sign-in, as its documentation says), never
+    /// a cut command. A notice says the same. Nothing is signed in from here: that is the person's, on the machine.
     fn sign_in_required(&mut self, node_id: &Value) -> io::Result<()> {
         let methods = self
             .sign_in
@@ -987,15 +1032,18 @@ impl<W: Write> Bridge<W> {
             .map(|m| m.name.as_str())
             .collect::<Vec<_>>()
             .join(", ");
-        let terminal = self.sign_in.iter().find_map(|m| m.terminal.as_ref());
-        let command = terminal.map_or_else(String::new, |args| {
-            let line = std::iter::once(self.command_line.as_str())
-                .chain(args.iter().map(String::as_str))
-                .collect::<Vec<_>>()
-                .join(" ");
-            clip(&line, SIGN_IN_COMMAND_MAX)
-        });
-        let params = json!({"methods": methods, "how": if terminal.is_some() { "terminal" } else { "agent" }, "command": command});
+        let command = self
+            .sign_in
+            .iter()
+            .filter(|m| m.terminal)
+            .find_map(|m| shown_command(&self.agent_argv, m.args.as_ref()?));
+        let how = if command.is_some() {
+            "terminal"
+        } else {
+            "agent"
+        };
+        let params =
+            json!({"methods": methods, "how": how, "command": command.unwrap_or_default()});
         self.notice("agent.sign_in_required", &params)?;
         if node_id.is_null() {
             return Ok(());
@@ -1327,7 +1375,7 @@ where
         can_load: false,
         mcp_stdio: true,
         sign_in: Vec::new(),
-        command_line: agent.join(" "),
+        agent_argv: agent.to_vec(),
         said: false,
         session_state: HashMap::new(),
         modes: Vec::new(),
