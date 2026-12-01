@@ -156,7 +156,11 @@ spec text: an adapter starts with a **cleared environment** plus `PATH`, the var
 node passes, so the agent it wraps finds its own configuration and login (it never inherits the node's secrets by accident:
 API keys, tokens, `SSH_AUTH_SOCK`, the temporary and runtime folders (`TMPDIR`, `TEMP`, `XDG_RUNTIME_DIR`) and proxy and CA variables are not on the list; a manifest passes what its agent needs through `process.env`); lines longer than 4 MiB are discarded whole; malformed lines, unknown notifications and unexpected
 requests are ignored and counted (`ignored_lines`), never fatal; a crash fails calls in flight with `Exited` and ends the event
-stream with `Exited`; calls have timeouts. JSON uses the proto3 mapping (lowerCamelCase, enum names or numbers, 64-bit integers
+stream with `Exited`; calls have timeouts. The node holds at most 64 of an adapter's events, and at most 8 MiB of the lines they
+came from (one always fits), until its supervisor takes them; past that it reads no more of the adapter's output until they are
+taken, so the pipe fills and an adapter that writes faster than the node handles blocks on its own writes, and nothing is dropped
+(t-570; `agora_adapters::host::EVENT_QUEUE`). When the node lets a held adapter go, what is still read is taken without that wait.
+JSON uses the proto3 mapping (lowerCamelCase, enum names or numbers, 64-bit integers
 as strings or numbers on input). `agora-fake-agent --adapter` is the reference fake adapter used in tests.
 The supervisor restarts a crashed adapter with the same backoff and budget as a crashed terminal agent (`RestartPolicy`): the
 agent is `unknown` meanwhile, the session is resumed with `resumeSessionId` when the adapter reported a native session id,

@@ -426,13 +426,119 @@ pub struct HeldIo {
 /// time (5 s) when the holder does not answer; a node that stops must not wait that long for each adapter (ADR-0104 O2).
 pub const DETACH_WAIT: Duration = Duration::from_secs(2);
 
+/// The most events the reader of an adapter's output holds for the supervisor, and the most bytes of the lines they came from (t-570).
+/// One event always fits an empty queue, so a single 4 MiB line still passes.
+pub const EVENT_QUEUE: usize = 64;
+pub const EVENT_QUEUE_BYTES: usize = 8 * 1024 * 1024;
+
+/// What the reader of an adapter's output hands the supervisor (t-570): at most [`EVENT_QUEUE`] events and [`EVENT_QUEUE_BYTES`]. Past
+/// either the reader waits, so it reads no more of the adapter's output: the pipe fills and the adapter blocks on its own writes, as
+/// the bridge does towards an agent. Nothing is dropped. The supervisor's [`Adapter::poll`] empties it.
+#[derive(Default)]
+struct EventQueue {
+    inner: Mutex<Queued>,
+    changed: std::sync::Condvar,
+}
+
+#[derive(Default)]
+struct Queued {
+    items: std::collections::VecDeque<(AdapterEvent, usize)>,
+    bytes: usize,
+    /// The adapter was dropped: nobody will take events, so a waiting reader stops.
+    gone: bool,
+    /// ADR-0104 O2: the node let the adapter go; the reader hands over what it already had without waiting for room.
+    unbounded: bool,
+}
+
+impl EventQueue {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Queued> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Queues an event read from a line of `size` bytes, waiting for room; `false` once nobody will take it.
+    fn push(&self, event: AdapterEvent, size: usize) -> bool {
+        let mut q = self.lock();
+        while !q.gone
+            && !q.unbounded
+            && !q.items.is_empty()
+            && (q.items.len() >= EVENT_QUEUE || q.bytes.saturating_add(size) > EVENT_QUEUE_BYTES)
+        {
+            q = self.changed.wait(q).unwrap_or_else(|e| e.into_inner());
+        }
+        if q.gone {
+            return false;
+        }
+        q.bytes = q.bytes.saturating_add(size);
+        q.items.push_back((event, size));
+        self.changed.notify_all();
+        true
+    }
+
+    /// Queues an event without waiting: the replay a node rebuilt before any reader runs, and the end of output.
+    fn push_now(&self, event: AdapterEvent) {
+        let mut q = self.lock();
+        q.items.push_back((event, 0));
+        self.changed.notify_all();
+    }
+
+    fn pop(q: &mut Queued) -> Option<AdapterEvent> {
+        let (event, size) = q.items.pop_front()?;
+        q.bytes = q.bytes.saturating_sub(size);
+        Some(event)
+    }
+
+    /// Every queued event, in order.
+    fn take_all(&self) -> Vec<AdapterEvent> {
+        let mut q = self.lock();
+        let all = std::iter::from_fn(|| Self::pop(&mut q)).collect();
+        self.changed.notify_all();
+        all
+    }
+
+    /// The next event, waiting up to `timeout` for one.
+    fn next(&self, timeout: Duration) -> Option<AdapterEvent> {
+        let end = std::time::Instant::now() + timeout;
+        let mut q = self.lock();
+        loop {
+            if let Some(event) = Self::pop(&mut q) {
+                self.changed.notify_all();
+                return Some(event);
+            }
+            let left = end.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            q = self
+                .changed
+                .wait_timeout(q, left)
+                .map(|(g, _)| g)
+                .unwrap_or_else(|e| e.into_inner().0);
+        }
+    }
+
+    fn unbound(&self) {
+        self.lock().unbounded = true;
+        self.changed.notify_all();
+    }
+
+    fn release(&self) {
+        self.lock().gone = true;
+        self.changed.notify_all();
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.lock().items.len()
+    }
+}
+
 pub struct Adapter {
     proc: Proc,
     /// Lines for the adapter's stdin with the id of the call each one belongs to. A thread of its own writes them, so a
     /// caller never blocks on an adapter that stops reading (the call's timeout holds, and the caller's locks are freed).
     writer: Option<SyncSender<(u64, String)>>,
     pending: Pending,
-    events: Receiver<AdapterEvent>,
+    events: Arc<EventQueue>,
     next_id: Arc<AtomicU64>,
     ignored: Arc<AtomicUsize>,
     /// Events the reader has put in `events` (ADR-0104 O2: so a test can tell that a line was read and is waiting to be taken).
@@ -1145,6 +1251,8 @@ impl Adapter {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .detached = true;
+        // t-570: what the reader still hands over is what the holder already counts as given; it is taken without waiting for room.
+        self.events.unbound();
         stop.store(true, Ordering::Release);
         self.writer = None;
         true
@@ -1186,10 +1294,11 @@ impl Adapter {
     /// ADR-0093: an adapter whose process the holder runs, over the link the node has to it. `replay` are events the node rebuilt from
     /// what the holder kept (a request still waiting for the person); they come first, before anything the process says from now.
     pub fn attach_held(io: HeldIo, replay: Vec<AdapterEvent>) -> io::Result<Self> {
-        let (tx, events) = channel();
+        let events = Arc::new(EventQueue::default());
         for e in replay {
-            let _ = tx.send(e);
+            events.push_now(e);
         }
+        let tx = Arc::clone(&events);
         let mut adapter = Self {
             proc: Proc::Held {
                 pid: io.pid,
@@ -1311,10 +1420,11 @@ impl Adapter {
             Pending,
             Arc<AtomicUsize>,
             Arc<AtomicUsize>,
-            Sender<AdapterEvent>,
+            Arc<EventQueue>,
         ) -> io::Result<std::thread::JoinHandle<()>>,
     ) -> io::Result<Self> {
-        let (tx, events) = channel();
+        let events = Arc::new(EventQueue::default());
+        let tx = Arc::clone(&events);
         // Own the child before starting workers so early errors use the same cleanup as a normal drop.
         let mut adapter = Self {
             proc: Proc::Child(child),
@@ -1518,14 +1628,16 @@ impl Adapter {
     /// `hold_node_pipes`).
     pub fn poll(&self) -> Vec<AdapterEvent> {
         let detached = matches!(self.proc, Proc::Held { detached: true, .. });
-        std::iter::from_fn(|| self.events.try_recv().ok())
+        self.events
+            .take_all()
+            .into_iter()
             .filter(|e| !(detached && *e == AdapterEvent::Exited))
             .collect()
     }
 
     /// Waits up to `timeout` for the next event.
     pub fn next_event(&self, timeout: Duration) -> Option<AdapterEvent> {
-        self.events.recv_timeout(timeout).ok()
+        self.events.next(timeout)
     }
 
     /// Lines the adapter sent that were not valid protocol (bad JSON, bad envelope, too long) and were ignored.
@@ -1540,6 +1652,9 @@ impl Adapter {
     }
 
     fn kill_and_reap(&mut self) {
+        // t-570: nobody takes events any more (both callers end the adapter), so a reader waiting for room ends, and the join below of
+        // a held one's reader returns.
+        self.events.release();
         // Closing stdin lets a well-behaved adapter finish; kill covers the rest. The writer ends once its queue is closed
         // and its pipe is gone; it is not waited for (a descendant still holding the pipe must not hang the caller).
         self.writer = None;
@@ -1669,7 +1784,7 @@ fn read_loop<R: Read>(
     pending: &Pending,
     ignored: &AtomicUsize,
     read: &AtomicUsize,
-    events: &Sender<AdapterEvent>,
+    events: &EventQueue,
 ) {
     let mut r = BufReader::new(stdout);
     while let Ok(Some(line)) = read_line_capped(&mut r) {
@@ -1687,7 +1802,7 @@ fn read_loop<R: Read>(
             }
             Ok(Message::Notification { method, params }) => match to_event(&method, &params) {
                 Some(e) => {
-                    if events.send(e).is_err() {
+                    if !events.push(e, line.len()) {
                         break;
                     }
                     read.fetch_add(1, Ordering::Release);
@@ -1725,7 +1840,7 @@ fn read_loop<R: Read>(
             p.map.clear();
         }
     }
-    let _ = events.send(AdapterEvent::Exited);
+    events.push_now(AdapterEvent::Exited);
 }
 
 /// Writes queued requests in order. When the adapter's input is gone, the call whose line failed and every call queued behind
@@ -2592,7 +2707,7 @@ mod tests {
         let pending: Pending = Arc::default();
         let (reply, response) = channel();
         pending.lock().unwrap().map.insert(1, reply.into());
-        let (events, output) = channel();
+        let events = EventQueue::default();
         let head = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":";
         let tail = b"\"done\"}";
         let input = Cursor::new(head).chain(InterruptOnce(false, Cursor::new(tail)));
@@ -2604,8 +2719,7 @@ mod tests {
             &events,
         );
         assert_eq!(response.try_recv().unwrap().unwrap(), json!("done"));
-        assert_eq!(output.try_recv().unwrap(), AdapterEvent::Exited);
-        assert!(output.try_recv().is_err());
+        assert_eq!(events.take_all(), vec![AdapterEvent::Exited]);
     }
 
     #[test]
@@ -2620,13 +2734,163 @@ mod tests {
         );
     }
 
+    /// Input that counts what it gave (a stand-in for the adapter's stdout pipe).
+    struct Counted(Cursor<Vec<u8>>, Arc<AtomicUsize>);
+    impl Read for Counted {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = self.0.read(buf)?;
+            self.1.fetch_add(n, Ordering::SeqCst);
+            Ok(n)
+        }
+    }
+
+    fn flood(lines: usize, text_bytes: usize) -> Vec<u8> {
+        let text = "x".repeat(text_bytes);
+        let mut out = Vec::new();
+        for i in 0..lines {
+            out.extend_from_slice(
+                format!("{{\"jsonrpc\":\"2.0\",\"method\":\"chat/append\",\"params\":{{\"sessionId\":\"s\",\"text\":{{\"text\":\"{i} {text}\"}}}}}}\n").as_bytes(),
+            );
+        }
+        out
+    }
+
+    /// Waits up to 5 s for `done`.
+    fn wait_for(done: impl Fn() -> bool) -> bool {
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while !done() && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        done()
+    }
+
+    /// t-570: an adapter that floods events while the supervisor takes none fills the queue to [`EVENT_QUEUE`] and no further: the
+    /// reader stops reading its output (the pipe would fill and block the adapter). When the supervisor takes them, every event comes,
+    /// in order, nothing dropped, and the end of output last. Before, the reader read the whole flood into memory (5,578,890 bytes).
+    #[test]
+    fn a_flood_waits_for_the_supervisor_and_nothing_is_dropped() {
+        let input = flood(5_000, 1024);
+        let total = input.len();
+        let given = Arc::new(AtomicUsize::new(0));
+        let events = Arc::new(EventQueue::default());
+        let (counted, queue) = (
+            Counted(Cursor::new(input), Arc::clone(&given)),
+            Arc::clone(&events),
+        );
+        let reader = std::thread::spawn(move || {
+            read_loop(
+                counted,
+                &Pending::default(),
+                &AtomicUsize::new(0),
+                &AtomicUsize::new(0),
+                &queue,
+            );
+        });
+        assert!(wait_for(|| events.len() == EVENT_QUEUE));
+        // Held there: what it read stays far behind the flood while nobody takes events.
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(events.len(), EVENT_QUEUE);
+        assert!(!reader.is_finished());
+        assert!(
+            given.load(Ordering::SeqCst) < total / 10,
+            "read {} of {total}",
+            given.load(Ordering::SeqCst)
+        );
+        // The supervisor, slowly: every event, in order, then the end.
+        let mut got = Vec::new();
+        while got.last() != Some(&AdapterEvent::Exited) {
+            got.extend(events.take_all());
+            assert!(events.len() <= EVENT_QUEUE);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        reader.join().unwrap();
+        assert_eq!(got.len(), 5_001);
+        for (i, e) in got[..5_000].iter().enumerate() {
+            let AdapterEvent::Chat {
+                item: ChatItem::Text(t),
+                ..
+            } = e
+            else {
+                panic!("{e:?}")
+            };
+            assert!(t.starts_with(&format!("{i} ")), "event {i} out of order");
+        }
+    }
+
+    /// t-570: the queue holds at most [`EVENT_QUEUE_BYTES`] of lines, and one line always fits an empty queue (a 4 MiB one too).
+    #[test]
+    fn the_queue_is_bounded_in_bytes_and_one_big_line_still_passes() {
+        let events = Arc::new(EventQueue::default());
+        let (input, queue) = (flood(20, 1024 * 1024), Arc::clone(&events));
+        let reader = std::thread::spawn(move || {
+            read_loop(
+                Cursor::new(input),
+                &Pending::default(),
+                &AtomicUsize::new(0),
+                &AtomicUsize::new(0),
+                &queue,
+            );
+        });
+        // Lines of a little over 1 MiB: seven fit in 8 MiB, the eighth waits.
+        assert!(wait_for(|| events.len() == 7));
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(events.len(), 7);
+        let mut got = 0;
+        while got < 21 {
+            got += events.take_all().len();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        reader.join().unwrap();
+        let big = EventQueue::default();
+        assert!(big.push(AdapterEvent::Exited, MAX_LINE));
+        assert_eq!(big.len(), 1);
+    }
+
+    /// t-570: a reader waiting for room ends once the adapter is released (dropped), and after a let-go it hands over what it still
+    /// has without waiting for room.
+    #[test]
+    fn a_waiting_reader_ends_on_release_and_takes_everything_after_a_let_go() {
+        let events = Arc::new(EventQueue::default());
+        let (input, queue) = (flood(200, 16), Arc::clone(&events));
+        let reader = std::thread::spawn(move || {
+            read_loop(
+                Cursor::new(input),
+                &Pending::default(),
+                &AtomicUsize::new(0),
+                &AtomicUsize::new(0),
+                &queue,
+            );
+        });
+        assert!(wait_for(|| events.len() == EVENT_QUEUE));
+        events.release();
+        assert!(wait_for(|| reader.is_finished()));
+        reader.join().unwrap();
+
+        let events = Arc::new(EventQueue::default());
+        let (input, queue) = (flood(200, 16), Arc::clone(&events));
+        let reader = std::thread::spawn(move || {
+            read_loop(
+                Cursor::new(input),
+                &Pending::default(),
+                &AtomicUsize::new(0),
+                &AtomicUsize::new(0),
+                &queue,
+            );
+        });
+        assert!(wait_for(|| events.len() == EVENT_QUEUE));
+        events.unbound();
+        assert!(wait_for(|| reader.is_finished()));
+        reader.join().unwrap();
+        assert_eq!(events.take_all().len(), 201);
+    }
+
     #[test]
     fn invalid_utf8_is_ignored_without_settling_a_request_or_ending_the_stream() {
         let pending: Pending = Arc::default();
         let (answer, response) = channel();
         pending.lock().unwrap().map.insert(1, answer.into());
         let ignored = AtomicUsize::new(0);
-        let (events, output) = channel();
+        let events = EventQueue::default();
         let input = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"text\":\"\xff\"}}\n\
                       {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"text\":\"valid\"}}\n";
         read_loop(
@@ -2638,8 +2902,7 @@ mod tests {
         );
         assert_eq!(response.recv().unwrap().unwrap(), json!({"text": "valid"}));
         assert_eq!(ignored.load(Ordering::Relaxed), 1);
-        assert_eq!(output.try_recv().unwrap(), AdapterEvent::Exited);
-        assert!(output.try_recv().is_err());
+        assert_eq!(events.take_all(), vec![AdapterEvent::Exited]);
     }
 
     #[test]
