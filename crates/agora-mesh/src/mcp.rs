@@ -9,8 +9,11 @@
 use agora_core::AgentId;
 use agora_protocol::jsonrpc::{parse_line, Message};
 use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
 
-use crate::broker::{inbox_message_number, AskStatus, Limits, Mesh, MeshError, TaskStatus};
+use crate::broker::{
+    inbox_message_number, AskStatus, Limits, Mesh, MeshError, TaskEntry, TaskStatus,
+};
 
 /// Versions of the MCP specification this server can speak, newest first.
 pub const SUPPORTED_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -45,6 +48,10 @@ pub const PARSE_ERROR: i64 = -32700;
 /// The most messages one JSON-RPC batch may hold (#981). A longer batch is refused whole with -32600; the line limit of the
 /// transport bounds its size as for any line, and each message in it is handled, limited and rate counted as if it came alone.
 pub const MAX_BATCH: usize = 32;
+
+/// t-568: the most bytes of rows one `task_list` answer carries (content[0]), half the hub's cap on a board result, so a large
+/// board's list still fits one frame. Only the caller's own claimed and review rows may pass it.
+pub const TASK_LIST_BUDGET: usize = 512 * 1024;
 /// The one protocol version this server speaks whose base protocol has JSON-RPC batches: 2024-11-05 did not define them and
 /// 2025-06-18 removed them.
 pub const BATCH_VERSION: &str = "2025-03-26";
@@ -170,9 +177,10 @@ pub fn tools() -> Vec<Value> {
           schema(&[("since", string("Wait for messages after this message_id; default: messages that arrive from now on")),
                    ("limit", number("Most messages to return")),
                    ("timeout_s", number("Seconds to wait (default 600, at least 5, at most 3600)"))], &[])),
-        t("task_list", "List the project's shared tasks.",
+        t("task_list", "List the project's shared tasks. A big board is answered in part, with a second item saying what was left out.",
           schema(&[("status", json!({"type": "string", "enum": ["open", "claimed", "done"]})),
-                   ("task_id", string("Only this task (an empty list when there is none)"))], &[])),
+                   ("task_id", string("Only this task (an empty list when there is none)")),
+                   ("before", string("Only tasks older than this task_id: pass the next_before a previous answer gave"))], &[])),
         t("task_create", "Add a task to the project's shared board.",
           schema(&[("title", string("Short title")), ("detail", string("What needs doing")),
                    ("depends_on", strings("task_ids that must be done first"))], &["title"])),
@@ -420,6 +428,124 @@ fn text_result(v: &Value, is_error: bool) -> Value {
 
 fn error_result(e: &MeshError, limits: &Limits) -> Value {
     protocol_error_result(&e.to_error(limits))
+}
+
+/// One `task_list` row; `whole` false leaves out the detail and the summary (a done task in a list of every status, t-568).
+fn task_row(t: &TaskEntry, whole: bool) -> Value {
+    let mut row = json!({
+        "task_id": t.id.as_str(), "title": t.title,
+        "status": match t.status { TaskStatus::Open => "open", TaskStatus::Claimed => "claimed", TaskStatus::Review => "review", TaskStatus::Done => "done" },
+        "owner": t.owner.as_ref().map(AgentId::as_str),
+        "depends_on": t.depends_on.iter().map(agora_core::TaskId::as_str).collect::<Vec<_>>(),
+    });
+    if whole {
+        row["detail"] = json!(t.detail);
+        row["summary"] = json!(t.summary);
+    }
+    if let Some(parent) = &t.parent_task_id {
+        row["parent_task_id"] = json!(parent.as_str());
+    }
+    row
+}
+
+fn status_word(s: TaskStatus) -> &'static str {
+    match s {
+        TaskStatus::Open => "open",
+        TaskStatus::Claimed => "claimed",
+        TaskStatus::Review => "review",
+        TaskStatus::Done => "done",
+    }
+}
+
+/// t-568 (1): a `task_list` answer within [`TASK_LIST_BUDGET`] bytes of rows. content[0] is the array of rows it always was, in the
+/// board's order; when rows were left out, content[1] is `{omitted: {<status>: n}, next_before?, over_budget?, hint}`.
+///
+/// Rows are taken in this order until the next would pass the budget, and nothing after that one: the caller's own claimed and review
+/// rows (always, even past the budget: a `task_take_next` looks for them, so `over_budget` says when they alone pass it), then for a
+/// list of every status the other claimed and review rows, the open rows newest first and the done rows newest first without detail
+/// and summary; for one status its rows newest first, whole. One status pages back with `before` (only tasks older than it), and
+/// `next_before` is the oldest row taken, so pages follow each other with nothing missed or repeated.
+fn task_list_answer(
+    me: &AgentId,
+    status: Option<TaskStatus>,
+    before: Option<&str>,
+    tasks: &[TaskEntry],
+) -> Value {
+    // Task ids are `<prefix>-<number>`; newer is a larger number (the text breaks a tie, and orders an id of another form).
+    let key = |id: &str| {
+        let n = id
+            .rsplit_once('-')
+            .and_then(|(_, n)| n.parse::<u64>().ok())
+            .unwrap_or(0);
+        (n, id.to_string())
+    };
+    let before = before.map(key);
+    let own = |t: &TaskEntry| {
+        matches!(t.status, TaskStatus::Claimed | TaskStatus::Review) && t.owner.as_ref() == Some(me)
+    };
+    let rank = |t: &TaskEntry| match (own(t), status, t.status) {
+        (true, _, _) => 0,
+        (false, Some(_), _) => 1,
+        (false, None, TaskStatus::Claimed | TaskStatus::Review) => 1,
+        (false, None, TaskStatus::Open) => 2,
+        (false, None, TaskStatus::Done) => 3,
+    };
+    let mut order: Vec<usize> = (0..tasks.len())
+        .filter(|&i| {
+            before
+                .as_ref()
+                .is_none_or(|b| key(tasks[i].id.as_str()) < *b)
+        })
+        .collect();
+    order.sort_by(|&x, &y| {
+        rank(&tasks[x])
+            .cmp(&rank(&tasks[y]))
+            .then_with(|| key(tasks[y].id.as_str()).cmp(&key(tasks[x].id.as_str())))
+    });
+    let mut taken: Vec<Option<Value>> = vec![None; tasks.len()];
+    let mut used = 2; // `[` and `]`
+    let mut full = false;
+    let mut omitted: BTreeMap<&'static str, u64> = BTreeMap::new();
+    let mut oldest_taken: Option<(u64, String)> = None;
+    for i in order {
+        let t = &tasks[i];
+        let row = task_row(t, status.is_some() || t.status != TaskStatus::Done);
+        let len = row.to_string().len() + 1;
+        let always = own(t) && before.is_none();
+        if always || (!full && used + len <= TASK_LIST_BUDGET) {
+            used += len;
+            if !always {
+                let k = key(t.id.as_str());
+                if oldest_taken.as_ref().is_none_or(|o| k < *o) {
+                    oldest_taken = Some(k);
+                }
+            }
+            taken[i] = Some(row);
+        } else {
+            full = true;
+            *omitted.entry(status_word(t.status)).or_default() += 1;
+        }
+    }
+    let rows: Vec<Value> = taken.into_iter().flatten().collect();
+    let mut content = vec![json!({"type": "text", "text": Value::Array(rows).to_string()})];
+    let over_budget = used > TASK_LIST_BUDGET;
+    if !omitted.is_empty() || over_budget {
+        let mut note = json!({
+            "omitted": omitted,
+            "hint": "Not every task fit in one answer. Ask one status (status) for its rows with detail and summary, and pass \
+                     next_before as before for the older ones; ask task_id for one task.",
+        });
+        if status.is_some() && !omitted.is_empty() {
+            if let Some((_, id)) = oldest_taken {
+                note["next_before"] = json!(id);
+            }
+        }
+        if over_budget {
+            note["over_budget"] = json!(true);
+        }
+        content.push(json!({"type": "text", "text": note.to_string()}));
+    }
+    json!({"content": content, "isError": false})
 }
 
 fn ok_result(v: &Value) -> Value {
@@ -967,22 +1093,25 @@ impl McpConnection {
                     _ => return bad(),
                 };
                 // ADR-0095: one task only, so a node can look one up without the whole board in one answer.
-                let Ok(only) = optional_str_arg(&args, "task_id") else {
+                let (Ok(only), Ok(before)) = (
+                    optional_str_arg(&args, "task_id"),
+                    optional_str_arg(&args, "before"),
+                ) else {
                     return bad();
                 };
-                done(mesh.task_list(me, status).map(|ts| json!(ts.iter().filter(|t| only.is_none_or(|id| t.id.as_str() == id)).map(|t| {
-                    let mut row = json!({
-                    "task_id": t.id.as_str(), "title": t.title, "detail": t.detail,
-                    "status": match t.status { TaskStatus::Open => "open", TaskStatus::Claimed => "claimed", TaskStatus::Review => "review", TaskStatus::Done => "done" },
-                    "owner": t.owner.as_ref().map(AgentId::as_str),
-                    "depends_on": t.depends_on.iter().map(agora_core::TaskId::as_str).collect::<Vec<_>>(),
-                    "summary": t.summary,
-                    });
-                    if let Some(parent) = &t.parent_task_id {
-                        row["parent_task_id"] = json!(parent.as_str());
-                    }
-                    row
-                }).collect::<Vec<_>>())))
+                let tasks = match mesh.task_list(me, status) {
+                    Ok(tasks) => tasks,
+                    Err(e) => return done(Err(e)),
+                };
+                if let Some(only) = only {
+                    let rows: Vec<Value> = tasks
+                        .iter()
+                        .filter(|t| t.id.as_str() == only)
+                        .map(|t| task_row(t, true))
+                        .collect();
+                    return done(Ok(json!(rows)));
+                }
+                reply(id, task_list_answer(me, status, before, &tasks))
             }
             "task_create" | SUBTASK_TOOL => {
                 let (Some(title), Ok(detail), Some(deps)) = (
@@ -1922,6 +2051,166 @@ mod tests {
         assert_eq!(secs_ms(&json!({"ttl_s": -1}), "ttl_s"), Err(()));
         assert_eq!(secs_ms(&json!({"ttl_s": 1e300}), "ttl_s"), Err(()));
         println!("FIX VERIFIED");
+    }
+
+    /// Both content items of a tool result: the rows (content[0]) and, when the list was cut, the note (content[1]).
+    fn list_parts(o: Outcome) -> (String, Option<Value>) {
+        let Outcome::Reply(Message::Response { result, .. }) = o else {
+            panic!("not a result: {o:?}")
+        };
+        assert_eq!(result["isError"], false, "{result}");
+        let rows = result["content"][0]["text"].as_str().unwrap().to_string();
+        let note = result["content"]
+            .get(1)
+            .map(|n| serde_json::from_str(n["text"].as_str().unwrap()).unwrap());
+        (rows, note)
+    }
+
+    /// A board of `done` finished tasks by b (each about 1 KiB of detail and summary), `claimed_by_b` large tasks b holds, and one
+    /// task a holds, made through the broker (an agent's own calls would meet the task rate).
+    fn big_board(done: usize, claimed_by_b: usize) -> (Mesh, McpConnection, String) {
+        let (mut m, a, _) = setup();
+        let (ida, idb) = (AgentId::new("a"), AgentId::new("b"));
+        for i in 0..done {
+            let t = m
+                .task_create(&idb, &format!("done {i}"), &"d".repeat(500), &[])
+                .unwrap();
+            m.task_claim(&idb, t.as_str()).unwrap();
+            m.task_complete(&idb, t.as_str(), &"s".repeat(500)).unwrap();
+        }
+        let big = "x".repeat(Limits::default().max_body_bytes - 16);
+        for i in 0..claimed_by_b {
+            let t = m
+                .task_create(&idb, &format!("held {i} {big}"), &big, &[])
+                .unwrap();
+            m.task_claim(&idb, t.as_str()).unwrap();
+        }
+        let mine = m.task_create(&ida, "mine", "my detail", &[]).unwrap();
+        m.task_claim(&ida, mine.as_str()).unwrap();
+        (m, a, mine.as_str().to_string())
+    }
+
+    /// t-568 (1): a board too big for one answer lists within `TASK_LIST_BUDGET`: the caller's own claimed row always, then the
+    /// others in priority order, done rows without detail and summary; content[0] keeps its shape (an array of rows) and content[1]
+    /// says how many of each status were left out. Before, the whole board was one answer (and the hub refused it past 960 KiB).
+    #[test]
+    fn a_big_board_lists_within_the_budget_and_says_what_it_left_out() {
+        let (mut m, mut a, mine) = big_board(2000, 40);
+        for args in [json!({}), json!({"status": "claimed"})] {
+            let (rows, note) = list_parts(call(&mut a, &mut m, 0, "task_list", args.clone()));
+            assert!(
+                rows.len() <= TASK_LIST_BUDGET,
+                "{args}: {} bytes",
+                rows.len()
+            );
+            let rows: Vec<Value> = serde_json::from_str(&rows).unwrap();
+            let own = rows
+                .iter()
+                .find(|r| r["task_id"] == mine.as_str())
+                .expect("the caller's own row");
+            assert_eq!(
+                (own["owner"].as_str(), own["detail"].as_str()),
+                (Some("a"), Some("my detail"))
+            );
+            let note = note.expect("a note when rows were left out");
+            let shown = |s: &str| rows.iter().filter(|r| r["status"] == s).count() as u64;
+            let left = |s: &str| note["omitted"][s].as_u64().unwrap_or(0);
+            assert_eq!(shown("claimed") + left("claimed"), 41, "{args}");
+            if args == json!({}) {
+                assert_eq!(shown("done") + left("done"), 2000);
+                assert!(left("done") > 0);
+                assert!(rows
+                    .iter()
+                    .filter(|r| r["status"] == "done")
+                    .all(|r| r.get("detail").is_none() && r.get("summary").is_none()));
+            }
+        }
+        // A small board is listed whole, with no note, as before.
+        let (mut m, mut a, _) = big_board(3, 0);
+        let (rows, note) = list_parts(call(&mut a, &mut m, 0, "task_list", json!({})));
+        assert_eq!(serde_json::from_str::<Vec<Value>>(&rows).unwrap().len(), 4);
+        assert!(note.is_none());
+    }
+
+    /// t-568 (1): `status: "done"` keeps detail and summary and pages back with `before` (content[1]'s `next_before`), newest first,
+    /// to the oldest, with no task missed or repeated and each page within the budget.
+    #[test]
+    fn done_tasks_page_back_with_before_without_gaps_or_repeats() {
+        let (mut m, mut a, _) = big_board(2000, 0);
+        let mut seen = Vec::new();
+        let mut before: Option<String> = None;
+        let mut pages = 0;
+        loop {
+            let mut args = json!({"status": "done"});
+            if let Some(b) = &before {
+                args["before"] = json!(b);
+            }
+            let (rows, note) = list_parts(call(&mut a, &mut m, 0, "task_list", args));
+            assert!(rows.len() <= TASK_LIST_BUDGET);
+            let rows: Vec<Value> = serde_json::from_str(&rows).unwrap();
+            assert!(!rows.is_empty());
+            assert!(rows
+                .iter()
+                .all(|r| r["detail"].as_str().is_some_and(|d| d.len() == 500)
+                    && r["summary"].as_str().is_some()));
+            seen.extend(
+                rows.iter()
+                    .map(|r| r["task_id"].as_str().unwrap().to_string()),
+            );
+            pages += 1;
+            match note.and_then(|n| n["next_before"].as_str().map(str::to_string)) {
+                Some(next) => before = Some(next),
+                None => break,
+            }
+            assert!(pages < 100);
+        }
+        assert!(pages > 1);
+        let unique: std::collections::BTreeSet<&String> = seen.iter().collect();
+        assert_eq!((seen.len(), unique.len()), (2000, 2000));
+    }
+
+    /// t-568 (1): one task by `task_id` (a dispatch's lookup) is answered as before on a big board: that row whole, no note.
+    #[test]
+    fn one_task_by_id_is_answered_whole_on_a_big_board() {
+        let (mut m, mut a, _) = big_board(2000, 0);
+        let (rows, note) = list_parts(call(
+            &mut a,
+            &mut m,
+            0,
+            "task_list",
+            json!({"task_id": "t-7"}),
+        ));
+        let rows: Vec<Value> = serde_json::from_str(&rows).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (
+                rows[0]["task_id"].as_str(),
+                rows[0]["summary"].as_str().map(str::len)
+            ),
+            (Some("t-7"), Some(500))
+        );
+        assert!(note.is_none());
+    }
+
+    /// An argument the arm does not know is ignored (so a hub from before `before` answers today's list for it, unchanged).
+    #[test]
+    fn an_unknown_task_list_argument_is_ignored() {
+        let (mut m, mut a, _) = big_board(3, 0);
+        let plain = list_parts(call(
+            &mut a,
+            &mut m,
+            0,
+            "task_list",
+            json!({"status": "done"}),
+        ));
+        let extra = list_parts(call(
+            &mut a,
+            &mut m,
+            0,
+            "task_list",
+            json!({"status": "done", "since_the_moon": 1}),
+        ));
+        assert_eq!(plain, extra);
     }
 
     /// t-568: one agent's leases are bounded: at most 64 paths in one call and 256 paths held at once (a path it holds already is

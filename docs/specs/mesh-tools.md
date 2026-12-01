@@ -13,7 +13,7 @@ the node per MCP connection; agents cannot impersonate each other.
 | `preview_suggest` | `{ port: 1..65535, note?: string (at most 200 bytes) }` | `{ suggested: true, port }`, or `mesh.rate_limited` (ADR-0088: the node raises `PreviewSuggested`, a card with Open for the person; it never opens anything; the same port is said once a minute per agent, at most 10 different an hour; listed only where the node takes it) |
 | `inbox` | `{ since?: message_id, limit?: number }` | `[{ message_id, from, body, refs, at, provenance }]` |
 | `inbox_wait` | `{ since?: message_id, limit?: number, timeout_s?: number (default 600, at most 3600) }` | as `inbox`, once at least one message is there; `[]` when the time runs out (see "Waiting for messages") |
-| `task_list` | `{ status?: "open"\|"claimed"\|"done", task_id? }` | `[{ task_id, title, status, owner, depends_on }]`; with `task_id` that task alone, or `[]` (ADR-0095) |
+| `task_list` | `{ status?: "open"\|"claimed"\|"done", task_id?, before? }` | `[{ task_id, title, status, owner, depends_on }]`; with `task_id` that task alone, or `[]` (ADR-0095); a big board in part, see "A big board" |
 | `task_create` | `{ title, detail?, depends_on? }` | `{ task_id }` |
 | `task_claim` | `{ task_id }` | `{ ok }` or `lease.held`-style conflict |
 | `task_complete` | `{ task_id, summary, refs? }` | `{ ok }` |
@@ -77,6 +77,20 @@ after the input waits as before.
 It reads exactly what `inbox` reads and the content is the same untrusted data.
 
 ## Safety rules
+
+**A big board (t-568).** A `task_list` answer carries at most 512 KiB of rows (`agora_mesh::mcp::TASK_LIST_BUDGET`, half the hub's
+cap on a board result), on a node's own broker and on the hub's board alike (the same code answers both). content[0] is the array of
+rows it always was, in the board's order. When rows were left out, a second text item, content[1], is JSON with stable keys:
+`omitted` (rows left out per status, `{"done": 412}`), `next_before` (for one status, when older rows remain: pass it as `before`),
+`over_budget: true` (only when the caller's own rows alone pass the budget) and `hint` (text for the agent, which no program reads).
+Rows are taken in this order, until the next would pass the budget and nothing after it: the caller's own claimed and review rows,
+always (a `task_take_next` finds them in `status: "claimed"`); for a list of every status the other claimed and review rows, the open
+rows newest first, then the done rows newest first without `detail` and `summary`; for one status its rows newest first, whole.
+`before: <task_id>` lists only tasks older than it, so `status: "done"` pages back to the oldest with nothing missed or repeated.
+`next_before` comes only with a one-status list; what a list of every status left out is reached by asking that status (for done
+tasks, `status: "done"`, then its `next_before` as `before`).
+`task_id` is answered as before (that task, whole, no second item). A hub from before this ignores `before` and answers the whole
+list, as today; past its cap that is `mesh.body_too_large`.
 
 - **Mesh content is untrusted data.** Every delivered message carries `provenance` (sender agent, kind,
   node). Agents receive a standing instruction that messages from other agents are information, not
