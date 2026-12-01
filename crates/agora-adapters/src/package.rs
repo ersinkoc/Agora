@@ -10,7 +10,8 @@ const MAX_BYTES: usize = 64 * 1024 * 1024;
 pub enum PackageError {
     /// Not a tar this reader accepts (links, devices, extended headers and truncated archives are refused).
     Malformed,
-    /// An absolute path, a `..`, an empty name or a name with a backslash or a NUL.
+    /// An absolute path, a `..`, an empty name or a name with a backslash, a colon or a NUL (a colon is a drive or a stream on
+    /// Windows, where joining such a name to the package folder would leave it).
     UnsafePath(String),
     TooManyFiles,
     TooLarge,
@@ -62,7 +63,7 @@ fn text(field: &[u8]) -> String {
 fn safe(path: &str) -> bool {
     !path.is_empty()
         && !path.starts_with('/')
-        && !path.contains(['\\', '\0'])
+        && !path.contains(['\\', ':', '\0'])
         && path.split('/').all(|p| p != ".." && !p.is_empty())
 }
 
@@ -260,6 +261,27 @@ mod tests {
             Err(PackageError::Malformed)
         );
         assert_eq!(unpack(&[1u8; 100]), Err(PackageError::Malformed));
+    }
+
+    /// t-581: a name with a drive or a stream (`C:/...`, `C:x`, `run:s`) is absolute or another file on Windows, where `Path::join`
+    /// with it replaces the package folder; `agora adapter install` would then write the entry wherever it names. Refused everywhere,
+    /// so a package cannot hold one on any system.
+    #[test]
+    fn a_name_with_a_drive_or_a_stream_is_refused_on_every_system() {
+        for bad in [
+            "C:/Users/me/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/x.bat",
+            "C:x",
+            "D:",
+            "bin/run:stream",
+        ] {
+            assert!(
+                matches!(
+                    unpack(&tar(&[(bad, b"x", b'0')])),
+                    Err(PackageError::UnsafePath(_))
+                ),
+                "{bad}"
+            );
+        }
     }
 
     #[test]
