@@ -162,7 +162,7 @@ from (most lines first).
 | File | Lines | From | Result |
 |---|---|---|---|
 | `crates/agora-tui/src/render.rs` | 564 | #411, #175, #409, #178 ... | read (a review agent, checked here): C5 (low): `render_chat_foot` can give more lines than `rows` in a short pane, cutting the typed line (follow-ups) |
-| `crates/agora-platform/src/conpty.rs` | 394 | #191, #229, #832, #306 ... | read statically: W1 (high, verified in the code): `resize` after `ClosePseudoConsole` is a use-after-free; W2 (medium): the job is assigned after the process runs (not suspended; fixed 2026-12-01, created suspended, then put in its job, then resumed); W4 (low): kill skipped once the root exited. For white/agent-73 (follow-ups) |
+| `crates/agora-platform/src/conpty.rs` | 394 | #191, #229, #832, #306 ... | read statically: W1 (high, verified in the code): `resize` after `ClosePseudoConsole` is a use-after-free; W2 (medium): the job is assigned after the process runs (not suspended; fixed 2026-12-01, created suspended, then put in its job, then resumed); W4 (low): kill skipped once the root exited (fixed 2026-12-01: a job is always ended). For white/agent-73 (follow-ups) |
 | `crates/agora-node/src/event_buffer.rs` | 319 | #28, #420, #152, #376 ... | G013: an append that failed part way lost every later event; fix on review/gmktec-event-buffer (f7b61eb5). C2 (numbering below the hub's ack after a power loss), C3, C4: follow-ups |
 | `crates/agora-hub/src/projection.rs` | 274 | #1095, #781, #1100, #1239 ... | read (a review agent), no findings |
 | `crates/agora-vt/src/conformance.rs` | 247 | #17, #340, #525, #362 ... | read in t-464's two rounds (ledgers), no findings |

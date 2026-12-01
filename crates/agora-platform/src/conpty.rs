@@ -330,15 +330,18 @@ impl PtyControlOps for Inner {
     }
 
     fn kill(&self) -> io::Result<()> {
-        if self.exited() {
-            return Ok(());
-        }
         // SAFETY: live handles; ending the job ends every process in it.
         unsafe {
             match &self.job {
-                Some(j) => TerminateJobObject(j.0, 1),
-                None => TerminateProcess(self.process.0, 1),
-            };
+                // Also once the agent's own process exited: what it left in the job is ended too (W4, t-582 review).
+                Some(j) => {
+                    TerminateJobObject(j.0, 1);
+                }
+                None if !self.exited() => {
+                    TerminateProcess(self.process.0, 1);
+                }
+                None => {}
+            }
         }
         Ok(())
     }
@@ -1612,12 +1615,57 @@ mod tests {
     /// W2 (t-582 review): a terminal's process is in its job before it runs, so what it starts at once is in the job too (its limits,
     /// and a kill that ends the whole job). Before, it ran first and joined the job after: a grandchild started in that moment stayed
     /// outside. The test widens that moment to 1.5 s.
-    #[test]
-    fn what_a_terminals_process_starts_at_once_is_in_its_job() {
+    /// How many processes are in `job` now.
+    fn in_job(job: &Handle) -> u32 {
         use windows_sys::Win32::System::JobObjects::{
             JobObjectBasicAccountingInformation, QueryInformationJobObject,
             JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
         };
+        // SAFETY: an all-zero accounting structure is a valid out-buffer.
+        let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: a live job handle and the structure its class names, with its size.
+        let ok = unsafe {
+            QueryInformationJobObject(
+                job.0,
+                JobObjectBasicAccountingInformation,
+                (&mut info as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(),
+                std::mem::size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                null_mut(),
+            )
+        };
+        assert!(ok != 0, "{}", last_error());
+        info.ActiveProcesses
+    }
+
+    /// W4 (t-582 review): a kill after the agent's own process exited still ends what it left in its job. Before, `kill` returned at
+    /// once when the root had exited, and the rest ran on until the job's handle was closed.
+    #[test]
+    fn a_kill_ends_what_an_exited_process_left_in_its_job() {
+        let config = PtyConfig::new(
+            ["cmd.exe", "/c", "start /b ping -n 30 127.0.0.1 > nul"]
+                .map(String::from)
+                .to_vec(),
+        );
+        let (inner, _out) = start_terminal(&config, false).expect("start");
+        let job = inner.job.as_ref().expect("a job");
+        let end = Instant::now() + Duration::from_secs(10);
+        while !inner.exited() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(inner.exited(), "cmd did not exit");
+        assert!(in_job(job) >= 1, "the ping it started is not in the job");
+        inner.kill().unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        while in_job(job) > 0 && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let left = in_job(job);
+        // Whatever this test left is ended with the job when `inner` is dropped.
+        assert_eq!(left, 0, "the kill left {left} process(es) in the job");
+    }
+
+    #[test]
+    fn what_a_terminals_process_starts_at_once_is_in_its_job() {
         JOB_DELAY.with(|d| d.set(Duration::from_millis(1500)));
         let config = PtyConfig::new(
             [
@@ -1634,21 +1682,8 @@ mod tests {
         let job = inner.job.as_ref().expect("a job");
         // Both pings run by now: `cmd` starts them as soon as it runs.
         std::thread::sleep(Duration::from_millis(1500));
-        // SAFETY: an all-zero accounting structure is a valid out-buffer.
-        let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { std::mem::zeroed() };
-        // SAFETY: a live job handle and the structure its class names, with its size.
-        let ok = unsafe {
-            QueryInformationJobObject(
-                job.0,
-                JobObjectBasicAccountingInformation,
-                (&mut info as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(),
-                std::mem::size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
-                null_mut(),
-            )
-        };
-        let active = info.ActiveProcesses;
+        let active = in_job(job);
         let _ = inner.kill();
-        assert!(ok != 0, "{}", last_error());
         // `cmd` and its two pings (the pseudo-console's host is not in the job).
         assert!(active >= 3, "only {active} of the processes are in the job");
     }
