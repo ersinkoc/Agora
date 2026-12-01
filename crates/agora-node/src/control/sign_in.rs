@@ -10,7 +10,7 @@ const AUTHENTICATE_WAIT: Duration = Duration::from_secs(10 * 60);
 const TERMINAL_POLL: Duration = Duration::from_millis(200);
 
 /// Keeps the refused start `a` as a pending sign-in (when this node keeps them and can run one of its methods), and ends it after
-/// [`crate::sign_ins::PENDING_FOR_MS`] unless a sign-in ends it first.
+/// [`crate::sign_ins::PENDING_FOR_MS`] (the supervision tick, [`crate::sign_ins::SignIns::expire_due`]) unless a sign-in ends it first.
 pub(super) fn keep(ctx: &ControlContext, a: &v1::AgentLaunch, n: NeedsSignIn) {
     let Some(sign_ins) = ctx.sign_ins.clone() else {
         return;
@@ -19,21 +19,13 @@ pub(super) fn keep(ctx: &ControlContext, a: &v1::AgentLaunch, n: NeedsSignIn) {
         return;
     }
     let agent = n.agent.as_str().to_string();
-    if !sign_ins.keep(
+    sign_ins.keep(
         &agent,
         a.clone(),
         &n.project_id,
         &n.methods,
         crate::grants::now_ms(),
-    ) {
-        return;
-    }
-    let _ = std::thread::Builder::new()
-        .name("agora-sign-in-expiry".into())
-        .spawn(move || {
-            std::thread::sleep(Duration::from_millis(crate::sign_ins::PENDING_FOR_MS));
-            sign_ins.expire(&agent, crate::grants::now_ms());
-        });
+    );
 }
 
 /// `AgentSignIn`, its signature already checked where the hub's command entered (`grants::agent_sign_in`; the local socket is the

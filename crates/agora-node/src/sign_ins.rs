@@ -224,8 +224,8 @@ impl SignIns {
     }
 
     /// Keeps the refused start `launch`, whose id was `agent`, for its sign-in, and announces it. False (nothing kept, nothing said):
-    /// none of `methods` is one this node can run. Past [`PENDING_MAX`] the oldest is pushed out (`EXPIRED`). The caller arranges
-    /// [`Self::expire`] after [`PENDING_FOR_MS`].
+    /// none of `methods` is one this node can run. Past [`PENDING_MAX`] the oldest is pushed out (`EXPIRED`). The node's supervision
+    /// tick ends it after [`PENDING_FOR_MS`] ([`Self::expire_due`]).
     pub fn keep(
         &self,
         agent: &str,
@@ -344,6 +344,31 @@ impl SignIns {
         };
         if gone {
             self.record(vec![Self::ended(agent, SignInOutcome::Expired)]);
+        }
+    }
+
+    /// Ends every pending sign-in whose time is over and of which no sign-in runs (`EXPIRED`), called on the node's supervision tick, so
+    /// no thread waits for each one.
+    pub fn expire_due(&self, now_ms: u64) {
+        let gone: Vec<String> = {
+            let mut st = self.st();
+            let due: Vec<String> = st
+                .pending
+                .iter()
+                .filter(|(_, p)| !p.busy && p.expires_at_ms <= now_ms)
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in &due {
+                st.pending.remove(id);
+            }
+            due
+        };
+        if !gone.is_empty() {
+            self.record(
+                gone.iter()
+                    .map(|id| Self::ended(id, SignInOutcome::Expired))
+                    .collect(),
+            );
         }
     }
 
@@ -524,6 +549,31 @@ mod tests {
             code(s.begin("agent-3", "a", &hash, 2000)),
             Some(ErrorCode::AgentSignInNotPending)
         );
+    }
+
+    /// The supervision tick ends every pending sign-in whose time is over, at once, but none that is running or still in its time.
+    #[test]
+    fn the_tick_ends_every_pending_sign_in_whose_time_is_over() {
+        let s = SignIns::new(None);
+        let m = [method("a", false)];
+        let hash = method_hash(&announced(&m)[0]);
+        assert!(s.keep("agent-1", launch("k"), "p", &m, 0));
+        assert!(s.keep("agent-2", launch("k"), "p", &m, 0));
+        assert!(s.keep("agent-3", launch("k"), "p", &m, 0));
+        assert!(s.keep("agent-4", launch("k"), "p", &m, 10));
+        s.begin("agent-3", "a", &hash, 5).unwrap();
+        s.expire_due(PENDING_FOR_MS - 1);
+        assert_eq!(s.pending().len(), 4, "not before its time");
+        s.expire_due(PENDING_FOR_MS);
+        let mut left: Vec<String> = s.pending().into_iter().map(|(id, _, _)| id).collect();
+        left.sort();
+        assert_eq!(
+            left,
+            ["agent-3", "agent-4"],
+            "a running one stays, and one kept later"
+        );
+        s.expire_due(PENDING_FOR_MS + 10);
+        assert_eq!(s.pending().len(), 1, "only the running one");
     }
 
     #[test]

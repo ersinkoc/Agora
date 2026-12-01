@@ -574,6 +574,8 @@ impl Node {
             ctx = ctx.with_control_token(token, file);
         }
         let ctx = ctx.shared();
+        // t-606 review: pending sign-ins whose time is over end on the supervision tick, not on a sleeping thread each.
+        let sign_ins_tick = ctx.sign_ins.clone();
         // ADR-0060: `resume = auto` brings back, without anyone asking, the interrupted agents of the kinds and folders the owner listed
         // that can continue their own session. In id order, so a helper comes after its parent (a helper whose parent did not come
         // back stays offered). A refusal leaves the agent offered as before.
@@ -859,6 +861,9 @@ impl Node {
                         ev.record_bodies(shared_tick.take_events());
                         // ADR-0090: versions of chat entries held back to keep to one per 150 ms go out once they are due.
                         chat.flush_due(now_ms());
+                        if let Some(s) = &sign_ins_tick {
+                            s.expire_due(now_ms());
+                        }
                         for v in views.iter().filter(|v| v.running) {
                             mesh.observe(&v.id, state_word(v.state), v.parent.as_ref());
                         }
