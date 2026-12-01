@@ -8,7 +8,7 @@
 // browser run here; nothing of that hub is stopped, started or removed (`stopHub` and `startHub` do nothing), and `addNode` is not
 // offered (it needs a second enrollment code).
 import { spawn, execFileSync } from 'node:child_process';
-import { connect } from 'node:net';
+import { connect, createServer } from 'node:net';
 import { cpSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -22,6 +22,27 @@ export const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 // and not all of them shown at once; any visible one opens the same window.
 export const openStart = (page, name = 'Start an agent') => page.getByRole('button', { name, exact: true }).locator('visible=true').first().click();
 
+// A port nobody listens on now. Each run takes its own (AGORA_TEST_PORT names one instead), so a run started right after another never
+// finds that run's hub still on the port: it would answer the new run's node with another CA ("invalid peer certificate: BadSignature").
+const freePort = () => new Promise((resolve, reject) => {
+  const s = createServer();
+  s.once('error', reject);
+  s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
+});
+const portFree = (port) => new Promise((resolve) => {
+  const s = createServer();
+  s.once('error', () => resolve(false));
+  s.listen(port, '127.0.0.1', () => s.close(() => resolve(true)));
+});
+// Ends a child and waits until it has exited (SIGKILL after 10 s), so whatever it held (the hub's port, its files) is free after `close`.
+const ended = (c) => c.exitCode !== null || c.signalCode !== null;
+const stopChild = (c) => new Promise((resolve) => {
+  if (ended(c)) { resolve(); return; }
+  const hard = setTimeout(() => c.kill('SIGKILL'), 10000);
+  c.once('exit', () => { clearTimeout(hard); resolve(); });
+  c.kill();
+});
+
 export async function startStack({ viewport = { width: 1440, height: 900 }, scale = 1, hostname, binary, web = join(root, 'apps/web/dist'), projects = [] } = {}) {
   const bin = binary ?? process.env.AGORA_PERF_BIN ?? join(root, 'target/debug/agora');
   // The manifest names a file the node checks for, so it needs the `.exe` that Windows process creation would add.
@@ -32,7 +53,15 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
   if (remote && !(remote.ca && remote.enroll && remote.login)) throw new Error('AGORA_REMOTE_ORIGIN needs AGORA_REMOTE_CA, AGORA_REMOTE_ENROLL and AGORA_REMOTE_LOGIN');
   const { chromium } = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
   const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
-  const port = Number(process.env.AGORA_TEST_PORT ?? 17443);
+  const port = remote ? 0 : process.env.AGORA_TEST_PORT ? Number(process.env.AGORA_TEST_PORT) : await freePort();
+  // A port named by hand may still be held by an earlier run's hub that is shutting down: wait for it, or say so.
+  if (!remote && process.env.AGORA_TEST_PORT) {
+    const end = Date.now() + 30000;
+    while (!(await portFree(port))) {
+      if (Date.now() > end) throw new Error(`port ${port} (AGORA_TEST_PORT) is in use: an earlier run's hub still running?`);
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
   const origin = remote ? remote.origin : `https://localhost:${port}`;
   const work = mkdtempSync(join(tmpdir(), 'agt-')); // short: Unix socket paths are limited to about 100 bytes
   const home = join(work, 'h');
@@ -52,7 +81,7 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
   let browser;
   const close = async () => {
     await browser?.close().catch(() => {});
-    for (const c of children.reverse()) c.kill();
+    for (const c of children.reverse()) await stopChild(c);
     // On Windows a process that was just killed still holds its files for a moment.
     try { rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }); } catch (e) { console.log(`left ${work}: ${e.code}`); }
   };
@@ -72,12 +101,20 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
       const end = Date.now() + 60000;
       const ask = () => {
         const s = connect(port, '127.0.0.1');
-        s.once('connect', () => { s.destroy(); resolve(); });
-        s.once('error', () => { s.destroy(); if (Date.now() > end) reject(new Error('the hub did not start listening')); else setTimeout(ask, 200); });
+        s.once('connect', () => { s.destroy(); if (ended(hub)) reject(new Error(`the hub on port ${port} exited (${hub.exitCode ?? hub.signalCode}); something else listens there`)); else resolve(); });
+        s.once('error', () => {
+          s.destroy();
+          // This run's hub ended (its port taken after all?): never go on with whatever else answers there.
+          if (ended(hub)) reject(new Error(`the hub on port ${port} exited (${hub.exitCode ?? hub.signalCode}) before it listened`));
+          else if (Date.now() > end) reject(new Error('the hub did not start listening'));
+          else setTimeout(ask, 200);
+        });
       };
       ask();
     });
     if (!remote) await new Promise((r) => setTimeout(r, 1000));
+    // A hub that lost the port to another process exits within that moment: what answered was not this run's hub.
+    if (!remote && ended(hub)) throw new Error(`the hub on port ${port} exited (${hub.exitCode ?? hub.signalCode}); something else listens there`);
     if (remote) {
       run(['node', 'enroll', '--hub', remote.origin.replace(/^https:/, 'wss:'), '--ca', remote.ca, '--code', remote.enroll, '--id', process.env.AGORA_REMOTE_NODE_ID ?? 'laptop']);
     } else {
@@ -146,7 +183,7 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
       nodeRun(['node', 'trust', trust[3], trust[4]]);
       return { run: nodeRun, env: nodeEnv, home: nodeHome, signal: (signal) => child.kill(signal), stop: () => child.kill() };
     };
-    return { page, run, start, addNode, errors, close, env, bin, origin, work, proj, home, hubDir, stopHub, startHub };
+    return { page, run, start, addNode, errors, close, env, bin, origin, port, work, proj, home, hubDir, stopHub, startHub };
   } catch (e) {
     await close();
     throw e;

@@ -46,7 +46,7 @@ try {
     const firsts = new Map();
     const diag = process.env.DIAG ? setInterval(() => {
       let out = '';
-      try { out = execFileSync('ss', ['-tnpH', 'state', 'established', `( dport = :${process.env.AGORA_TEST_PORT ?? 17443} )`]).toString(); } catch { return; }
+      try { out = execFileSync('ss', ['-tnpH', 'state', 'established', `( dport = :${stack.port} )`]).toString(); } catch { return; }
       for (const m of out.matchAll(/\(\("([^"]+)",pid=(\d+)/g)) if (!firsts.has(m[2])) firsts.set(m[2], `${m[1]}:${m[2]}@${Date.now() - up}`);
     }, 20) : undefined;
     // The window's own link, timed on its own: when it no longer says the hub is unreachable or that it is connecting.

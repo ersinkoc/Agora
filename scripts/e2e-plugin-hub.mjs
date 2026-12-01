@@ -11,7 +11,7 @@
 //   cargo build -p agora -p agora-fake-agent && (cd apps/web && npm ci && npm run gen && npm run build)
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-plugin-hub.mjs
 //
-// AGORA_BIN names another agora binary (default target/debug/agora); AGORA_TEST_PORT another port for the hub (default 17443).
+// AGORA_BIN names another agora binary (default target/debug/agora); AGORA_TEST_PORT a fixed port for the hub (default: a free one).
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
