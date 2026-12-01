@@ -200,9 +200,6 @@ signed manifest from 0.3.50 on; `agora hub ssh install`'s remote step does not y
 
 ## Windows (**win**)
 
-- **Whether a confined agent can signal (terminate) a process it did not start on Windows** (G017, 2026-12-02): Linux now refuses it
-  (Landlock `LANDLOCK_SCOPE_SIGNAL`, threat model T100). The restricted token at Low integrity probably cannot open a medium-integrity
-  process of the user for `PROCESS_TERMINATE` (the node, the holder, another agent); not measured. Check, and record it in T100.
 - **`/dev/shm` is shared between confined agents** (G014 review nit, agora-86): the Linux device list keeps `/dev/shm` writable, as every
   confined agent of the user needs it for POSIX shared memory, so one confined agent can read or replace another's shared-memory objects
   there. Not a regression (it was writable before G014 with all of `/dev`); a per-agent `/dev/shm` would come with the private devpts below.

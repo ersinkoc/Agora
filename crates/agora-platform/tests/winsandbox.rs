@@ -958,3 +958,192 @@ fn a_folder_to_read_the_user_may_not_open_up_is_left_out_and_stays_closed() {
         assert!(!out.contains("LOCKED-CONTENT"), "{out}");
     }
 }
+
+/// What G017's probe asks of a process it did not start, by name: ending it, suspending it, putting a handle into it, everything.
+const SIGNAL_RIGHTS: [(&str, u32); 4] = [
+    ("TERMINATE", 0x0001),  // PROCESS_TERMINATE
+    ("SUSPEND", 0x0800),    // PROCESS_SUSPEND_RESUME
+    ("DUP-HANDLE", 0x0040), // PROCESS_DUP_HANDLE
+    ("ALL", 0x001F_FFFF),   // PROCESS_ALL_ACCESS
+];
+
+/// G017's probe, run by `a_confined_agent_cannot_end_suspend_or_break_a_process_it_did_not_start` inside an agent; on its own it does
+/// nothing. For each `name=pid` in `AGORA_TEST_SIGNAL_TARGETS` it opens the process with each of [`SIGNAL_RIGHTS`] (and never uses a
+/// handle it gets) and sends its process group Ctrl+Break; then it starts a child of its own and ends it.
+#[test]
+#[ignore = "helper run inside an agent"]
+fn signal_helper() {
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Console::GenerateConsoleCtrlEvent;
+    use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess};
+    let Ok(targets) = std::env::var("AGORA_TEST_SIGNAL_TARGETS") else {
+        return;
+    };
+    for target in targets.split(',') {
+        let Some((name, pid)) = target.split_once('=') else {
+            continue;
+        };
+        let pid: u32 = pid.parse().unwrap();
+        for (right, mask) in SIGNAL_RIGHTS {
+            // SAFETY: a plain call; a handle it gets is closed at once, never used.
+            let h = unsafe { OpenProcess(mask, 0, pid) };
+            if h.is_null() {
+                println!("{name}-{right}-REFUSED");
+            } else {
+                println!("{name}-{right}-GRANTED");
+                // SAFETY: opened above, closed once.
+                unsafe { CloseHandle(h) };
+            }
+        }
+        // CTRL_BREAK_EVENT (1) to the target's process group: it reaches only processes attached to this process's own console.
+        // SAFETY: a plain call.
+        let sent = unsafe { GenerateConsoleCtrlEvent(1, pid) };
+        println!("{name}-BREAK-{}", if sent == 0 { "FAILED" } else { "SENT" });
+    }
+    // Its own child stays its own: opened for ending, and ended.
+    let mut child = std::process::Command::new("cmd.exe")
+        .args(["/c", "ping -n 30 127.0.0.1 > nul"])
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+        .spawn()
+        .unwrap();
+    // SAFETY: a plain call; the handle is closed below.
+    let h = unsafe { OpenProcess(0x0001 | 0x0800, 0, child.id()) };
+    // SAFETY: a handle opened for ending the process; closed once.
+    let ended = !h.is_null() && unsafe { TerminateProcess(h, 7) } != 0;
+    if !h.is_null() {
+        // SAFETY: opened above, closed once.
+        unsafe { CloseHandle(h) };
+    }
+    let status = child.wait().unwrap();
+    println!(
+        "OWN-CHILD-{}",
+        if ended && status.code() == Some(7) {
+            "ENDED"
+        } else {
+            "NOT-ENDED"
+        }
+    );
+}
+
+/// G017 on Windows (the threat model's T100): a confined agent (a restricted token at Low integrity) cannot end, suspend or put a handle
+/// into a process of the user it did not start: a process at medium integrity (the node, the holder, the person's shell; here a
+/// process the test starts, an unconfined agent and the test itself) or another confined agent. Ctrl+Break reaches none of them (an
+/// agent has a console of its own). Its own child it ends. The negative control: the same probe from an agent that is not confined
+/// opens the medium process for ending. Every target is alive after both.
+#[test]
+fn a_confined_agent_cannot_end_suspend_or_break_a_process_it_did_not_start() {
+    use std::os::windows::process::CommandExt;
+    enable();
+    let root = scratch("signals");
+    let (a, b, c) = (
+        root.join("agent-a"),
+        root.join("prober"),
+        root.join("plain"),
+    );
+    for d in [&a, &b, &c] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let hold = root.join("hold.cmd");
+    std::fs::write(&hold, "@echo off\r\nping -n 60 127.0.0.1 > nul\r\n").unwrap();
+    let held = |dir: &Path, confined: bool| {
+        let mut cfg = PtyConfig::new(vec![
+            "cmd.exe".into(),
+            "/c".into(),
+            hold.display().to_string(),
+        ]);
+        cfg.cwd = Some(dir.to_path_buf());
+        if confined {
+            cfg.sandbox = Some(Sandbox {
+                read: vec![root.clone()],
+                write: vec![dir.to_path_buf()],
+                ..Default::default()
+            });
+        }
+        spawn(&cfg).unwrap()
+    };
+    // The targets: a medium-integrity process of the user in a process group of its own, an unconfined agent, a confined agent, and
+    // this test (standing for the node: same user, medium integrity).
+    let mut medium = std::process::Command::new("cmd.exe")
+        .args(["/c", "ping -n 60 127.0.0.1 > nul"])
+        .creation_flags(0x0000_0200 | 0x0800_0000) // CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
+        .spawn()
+        .unwrap();
+    let plain = held(&c, false);
+    let confined = held(&a, true);
+    let targets = format!(
+        "medium={},plain={},confined={},node={}",
+        medium.id(),
+        plain.pid(),
+        confined.pid(),
+        std::process::id()
+    );
+    let probe = |sandboxed: bool| {
+        let exe = std::env::current_exe().unwrap();
+        let mut cfg = PtyConfig::new(vec![
+            exe.display().to_string(),
+            "--exact".into(),
+            "signal_helper".into(),
+            "--ignored".into(),
+            "--nocapture".into(),
+            "--test-threads=1".into(),
+        ]);
+        cfg.cwd = Some(b.clone());
+        cfg.env
+            .push(("AGORA_TEST_SIGNAL_TARGETS".into(), targets.clone()));
+        if sandboxed {
+            cfg.sandbox = Some(Sandbox {
+                read: vec![],
+                write: vec![b.clone()],
+                ..Default::default()
+            });
+        }
+        let pty = spawn(&cfg).unwrap();
+        let mut out = Vec::new();
+        let end = Instant::now() + Duration::from_secs(60);
+        while Instant::now() < end {
+            match pty.output().recv_timeout(Duration::from_millis(100)) {
+                Ok(bytes) => out.extend(bytes),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(_) => {}
+            }
+        }
+        drop(pty);
+        String::from_utf8_lossy(&out).into_owned()
+    };
+    let refused = probe(true);
+    let control = probe(false);
+    let medium_alive = medium.try_wait().unwrap().is_none();
+    let _ = medium.kill();
+    drop(plain);
+    drop(confined);
+    let _ = std::process::Command::new("cmd")
+        .args(["/c", "rmdir", "/s", "/q"])
+        .arg(&root)
+        .output();
+    assert!(medium_alive, "a target was ended");
+    for name in ["medium", "plain", "confined", "node"] {
+        for (right, _) in SIGNAL_RIGHTS {
+            assert!(
+                refused.contains(&format!("{name}-{right}-REFUSED")),
+                "{name} {right}: {refused}"
+            );
+        }
+        // An agent's own console holds none of them: Ctrl+Break to their process group is refused (unconfined too: a console matter).
+        assert!(
+            refused.contains(&format!("{name}-BREAK-FAILED")),
+            "{name}: {refused}"
+        );
+    }
+    assert!(refused.contains("OWN-CHILD-ENDED"), "{refused}");
+    // The control: the probe works and every pid is right; unconfined, it may open each of them for everything.
+    for name in ["medium", "plain", "confined", "node"] {
+        for (right, _) in SIGNAL_RIGHTS {
+            assert!(
+                control.contains(&format!("{name}-{right}-GRANTED")),
+                "{name} {right}: {control}"
+            );
+        }
+    }
+    assert!(control.contains("OWN-CHILD-ENDED"), "{control}");
+}
