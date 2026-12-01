@@ -442,6 +442,8 @@ mod board_tests {
             v.nodes.insert(
                 (*n).to_string(),
                 NodeView {
+                    release_target: String::new(),
+                    update_channel: String::new(),
                     hostname: (*n).into(),
                     os: String::new(),
                     build: String::new(),

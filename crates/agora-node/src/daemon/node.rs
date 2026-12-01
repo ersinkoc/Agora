@@ -270,6 +270,14 @@ impl Node {
                     .map(|v| (id, session, v))
             })
             .collect();
+        // ADR-0019 Amendment A (t-645): the channel it follows, said only when it takes updates from its hub.
+        events.set_update_channel(if !crate::updates::supervised_for_updates() {
+            ""
+        } else if policy.update_preview {
+            "preview"
+        } else {
+            "stable"
+        });
         events.node_online_with_runs(&cfg.node_id, kept.iter().map(|(_, _, v)| *v));
         for p in &projects {
             events.checkout_discovered(&cfg.node_id, &p.id, &p.root);

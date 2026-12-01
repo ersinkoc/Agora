@@ -29,6 +29,10 @@ pub struct NodeView {
     pub build: String,
     /// ADR-0069: the node's executable when its folder is not on the node's PATH (`NodeOnline.binary`); empty otherwise.
     pub binary: String,
+    /// ADR-0019 Amendment A (t-645): the release target it runs and the update channel it follows (`NodeOnline`), each empty when it
+    /// did not say or said something that is no such word.
+    pub release_target: String,
+    pub update_channel: String,
     pub online: bool,
     pub agents_running: u32,
     pub terminals_open: u32,
@@ -108,6 +112,8 @@ impl NodeView {
             os: String::new(),
             build: String::new(),
             binary: String::new(),
+            release_target: String::new(),
+            update_channel: String::new(),
             online,
             agents_running: 0,
             terminals_open: 0,
@@ -1006,6 +1012,22 @@ impl View {
                 n.os = e.os.clone();
                 n.build = e.build.clone();
                 n.binary = e.binary.clone();
+                // What a node says of itself is a word or nothing: a target is a plain word, a channel `stable` or `preview`.
+                let plain = |s: &str| {
+                    s.len() <= 64
+                        && s.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                };
+                n.release_target = if plain(&e.release_target) {
+                    e.release_target.clone()
+                } else {
+                    String::new()
+                };
+                n.update_channel = if matches!(e.update_channel.as_str(), "stable" | "preview") {
+                    e.update_channel.clone()
+                } else {
+                    String::new()
+                };
                 n.online = true;
                 n.last_event_ms = n.last_event_ms.max(ev.at_ms);
             }
@@ -2038,6 +2060,8 @@ mod tests {
     fn a_node_cannot_place_things_on_or_change_the_numbers_of_another_node() {
         let online = |id: &str| {
             Body::NodeOnline(NodeOnline {
+                release_target: String::new(),
+                update_channel: String::new(),
                 node_id: id.into(),
                 hostname: id.into(),
                 os: "linux".into(),
@@ -2108,6 +2132,8 @@ mod tests {
     fn a_stored_forged_start_goodbye_or_forget_changes_nothing_on_another_node() {
         let online = |id: &str| {
             Body::NodeOnline(NodeOnline {
+                release_target: String::new(),
+                update_channel: String::new(),
                 node_id: id.into(),
                 hostname: id.into(),
                 os: "linux".into(),
@@ -2205,6 +2231,8 @@ mod tests {
         // ADR-0069: `NodeOnline.binary` is what the snapshot gives windows that connect later; a later start replaces it.
         let online = |binary: &str| {
             Body::NodeOnline(NodeOnline {
+                release_target: String::new(),
+                update_channel: String::new(),
                 node_id: "n1".into(),
                 hostname: "laptop".into(),
                 os: "windows".into(),
@@ -2222,9 +2250,52 @@ mod tests {
         assert_eq!(v.nodes["n1"].binary, "");
     }
 
+    /// ADR-0019 Amendment A (t-645): a node's release target and update channel, from its latest start, reach the snapshot a window
+    /// signs an update from; a word that is no target or channel is kept as nothing.
+    #[test]
+    fn a_nodes_release_target_and_update_channel_reach_the_snapshot() {
+        let online = |target: &str, channel: &str| {
+            Body::NodeOnline(NodeOnline {
+                node_id: "n1".into(),
+                build: "0.3.50".into(),
+                release_target: target.into(),
+                update_channel: channel.into(),
+                ..Default::default()
+            })
+        };
+        let mut v = View::default();
+        v.apply(&ev("n1", 1, online("x86_64-unknown-linux-gnu", "preview")));
+        let snap = crate::server::snapshot_of(&v, 1);
+        assert_eq!(
+            (
+                snap.nodes[0].release_target.as_str(),
+                snap.nodes[0].update_channel.as_str()
+            ),
+            ("x86_64-unknown-linux-gnu", "preview")
+        );
+        v.apply(&ev("n1", 2, online("x86_64/../etc", "nightly")));
+        assert_eq!(
+            (
+                v.nodes["n1"].release_target.as_str(),
+                v.nodes["n1"].update_channel.as_str()
+            ),
+            ("", "")
+        );
+        v.apply(&ev("n1", 3, online("aarch64-apple-darwin", "")));
+        assert_eq!(
+            (
+                v.nodes["n1"].release_target.as_str(),
+                v.nodes["n1"].update_channel.as_str()
+            ),
+            ("aarch64-apple-darwin", "")
+        );
+    }
+
     #[test]
     fn an_interrupted_agent_stays_closed_until_it_starts_again_and_one_never_seen_is_listed() {
         let online = Body::NodeOnline(NodeOnline {
+            release_target: String::new(),
+            update_channel: String::new(),
             node_id: "n1".into(),
             hostname: "laptop".into(),
             os: "linux".into(),
@@ -2477,6 +2548,8 @@ mod tests {
 
     fn node_online(node: &str) -> Body {
         Body::NodeOnline(NodeOnline {
+            release_target: String::new(),
+            update_channel: String::new(),
             node_id: node.into(),
             hostname: "h".into(),
             os: "linux".into(),
@@ -2625,6 +2698,8 @@ mod tests {
             "n1",
             1,
             Body::NodeOnline(NodeOnline {
+                release_target: String::new(),
+                update_channel: String::new(),
                 node_id: "n1".into(),
                 hostname: "laptop".into(),
                 os: "linux".into(),
@@ -2661,6 +2736,8 @@ mod tests {
     fn a_node_that_starts_again_has_lost_its_agents_and_waiting_approvals() {
         let online = || {
             Body::NodeOnline(NodeOnline {
+                release_target: String::new(),
+                update_channel: String::new(),
                 node_id: "n1".into(),
                 hostname: "laptop".into(),
                 os: "linux".into(),
@@ -2697,6 +2774,8 @@ mod tests {
     fn a_resync_announcement_ends_what_went_away_and_keeps_what_still_runs() {
         let online = || {
             Body::NodeOnline(NodeOnline {
+                release_target: String::new(),
+                update_channel: String::new(),
                 node_id: "n1".into(),
                 hostname: "laptop".into(),
                 os: "linux".into(),
@@ -3049,6 +3128,8 @@ mod tests {
     #[test]
     fn a_kept_agent_taken_up_after_its_node_restarts_keeps_its_counters() {
         let online = Body::NodeOnline(NodeOnline {
+            release_target: String::new(),
+            update_channel: String::new(),
             node_id: "n1".into(),
             hostname: "n1".into(),
             os: "linux".into(),

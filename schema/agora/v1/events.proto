@@ -121,6 +121,12 @@ message NodeOnline {
   string binary = 5;
   // ADR-0124: live runs the node is about to reannounce. For the hub only, at most 1,024 entries.
   repeated RetainedAgentRun retained_agent_runs = 6;
+  // ADR-0019 Amendment A (t-645): the release target this node runs (`agora_protocol::release::this_target`, such as
+  // `x86_64-unknown-linux-gnu`; empty where no release binary ships), and the update channel its policy follows (`stable` or
+  // `preview`), empty when it takes no updates from the hub (it offers no `node.update.v1`). What a window signs a `NodeUpdate` for;
+  // empty from an older node, which is offered no update.
+  string release_target = 7;
+  string update_channel = 8;
 }
 
 message RetainedAgentRun {

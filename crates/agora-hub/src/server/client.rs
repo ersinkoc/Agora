@@ -109,6 +109,8 @@ pub(super) fn snapshot_for_client(view: &View, pos: u64, owner: bool) -> v1::Sna
                 } else {
                     crate::scope::short_binary(&n.binary)
                 },
+                release_target: n.release_target.clone(),
+                update_channel: n.update_channel.clone(),
                 cpu_count: n.machine.cpu_count,
                 cpu_busy_permille: n.machine.cpu_busy_permille,
                 memory_total_bytes: n.machine.memory_total_bytes,

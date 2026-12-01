@@ -59,6 +59,7 @@ impl EventSink {
             usage: Mutex::new(crate::usage_merge::UsageMerge::default()),
             secrets: std::sync::OnceLock::new(),
             trusted: Mutex::new(None),
+            update_channel: Mutex::new(String::new()),
             github: Mutex::new(Default::default()),
             github_thread: std::sync::OnceLock::new(),
             github_pending: Mutex::new(Default::default()),
@@ -976,7 +977,24 @@ impl EventSink {
             build: env!("CARGO_PKG_VERSION").to_string(),
             binary: binary_off_path(),
             retained_agent_runs,
+            release_target: agora_protocol::release::this_target()
+                .map(|(t, _)| t.to_string())
+                .unwrap_or_default(),
+            update_channel: self
+                .update_channel
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone(),
         }));
+    }
+
+    /// ADR-0019 Amendment A (t-645): the update channel this node says it follows from its next `NodeOnline` on (empty: it takes no
+    /// updates from its hub).
+    pub fn set_update_channel(&self, channel: &str) {
+        *self
+            .update_channel
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = channel.to_string();
     }
 
     /// ADR-0061: the devices this node trusts now (ids only, sorted).

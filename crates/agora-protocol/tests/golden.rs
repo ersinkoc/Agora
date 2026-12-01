@@ -205,6 +205,9 @@ fn project_metadata_matches_additive_fixtures() {
         ("project-github", "CommandRequest", "node-poll"),
         ("project-github", "CommandRequest", "investigate"),
         ("project-github", "CommandResponse", "project"),
+        // ADR-0019 Amendment A (t-645): a node's release target and update channel, as it starts and in a snapshot.
+        ("node-update", "Event", "online"),
+        ("node-update", "Snapshot", "node"),
     ] {
         let path = dir().join("..").join(folder);
         let name = format!("agora.v1.{ty}");

@@ -1,0 +1,14 @@
+{
+  "pos": "12",
+  "nodes": [
+    {
+      "nodeId": "laptop",
+      "hostname": "laptop",
+      "os": "linux",
+      "build": "0.3.50",
+      "online": true,
+      "releaseTarget": "aarch64-unknown-linux-gnu",
+      "updateChannel": "preview"
+    }
+  ]
+}

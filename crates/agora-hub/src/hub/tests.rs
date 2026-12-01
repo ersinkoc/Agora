@@ -163,6 +163,8 @@ mod hub_tests {
             seq,
             at_ms: seq,
             body: Some(Body::NodeOnline(NodeOnline {
+                release_target: String::new(),
+                update_channel: String::new(),
                 node_id: node.into(),
                 hostname: "h".into(),
                 os: "linux".into(),
@@ -1253,6 +1255,8 @@ mod hub_tests {
         };
         let started = |node: &str| {
             Body::NodeOnline(NodeOnline {
+                release_target: String::new(),
+                update_channel: String::new(),
                 node_id: node.into(),
                 hostname: "h".into(),
                 os: "linux".into(),

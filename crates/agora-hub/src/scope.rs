@@ -1205,6 +1205,8 @@ mod tests {
             ev(
                 "n2",
                 Body::NodeOnline(v1::NodeOnline {
+                    release_target: String::new(),
+                    update_channel: String::new(),
                     node_id: "n2".into(),
                     hostname: "h".into(),
                     os: "o".into(),
@@ -1216,6 +1218,8 @@ mod tests {
             ev(
                 "n1",
                 Body::NodeOnline(v1::NodeOnline {
+                    release_target: String::new(),
+                    update_channel: String::new(),
                     node_id: "n1".into(),
                     hostname: "h".into(),
                     os: "o".into(),
@@ -1262,6 +1266,8 @@ mod tests {
             ev(
                 "n1",
                 Body::NodeOnline(v1::NodeOnline {
+                    release_target: String::new(),
+                    update_channel: String::new(),
                     node_id: "n1".into(),
                     hostname: "h".into(),
                     os: "o".into(),

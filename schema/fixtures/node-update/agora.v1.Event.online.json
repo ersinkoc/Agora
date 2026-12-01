@@ -1,0 +1,13 @@
+{
+  "producerId": "laptop",
+  "seq": "3",
+  "atMs": "1700000000000",
+  "nodeOnline": {
+    "nodeId": "laptop",
+    "hostname": "laptop",
+    "os": "linux",
+    "build": "0.3.50",
+    "releaseTarget": "x86_64-unknown-linux-gnu",
+    "updateChannel": "stable"
+  }
+}

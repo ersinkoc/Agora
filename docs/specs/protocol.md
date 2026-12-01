@@ -1834,7 +1834,10 @@ policy follows (`update.channel = stable | preview`, default stable, a typo stab
 time (`update.busy`); only then does it fetch into a fresh private folder under `<data>/update-staging` (an earlier update's leftovers
 removed). `update.auto = off | stable | preview` (default and typo off) is read but not used yet. The hub routes a window's `NodeUpdate` only from
 the unscoped owner (`auth.forbidden` otherwise), only to a node that offers `node.update.v1` (it does under a supervisor that restarts
-into an update: `protocol.capability_missing` otherwise), and never for a version newer than the hub's own (`update.not_available`).
+into an update: `protocol.capability_missing` otherwise), and never for a version newer than the hub's own (`update.not_available`). A node says what an update is signed for in its `NodeOnline`
+(`release_target`, `update_channel`: the target it runs, and the channel it follows, empty unless it takes updates from its hub); the
+hub keeps them from its latest start in `NodeSnapshot` (a word that is no target or channel is kept as nothing), and a window offers an
+update only to a node that names both and offers `node.update.v1`.
 `NodeUpdateProgress` (Event 114: `node_id`, `version`, `stage` one of `downloading`, `verifying`, `restarting`, `done`, `refused`,
 `put_back`, `code`, `at_ms`) says how it goes; a member's scope never gets it. Errors: the eleven `update.*` codes (error-codes.md).
 What a node checks and when it applies one: ADR-0019 Amendment A.

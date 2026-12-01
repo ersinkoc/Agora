@@ -49,6 +49,9 @@ message NodeSnapshot {
   uint64 resources_at_ms = 18;
   // ADR-0132: the published capabilities of the node's current link; absent: not known (offline, an older hub, not negotiated yet).
   NodeCapabilities capabilities = 19;
+  // ADR-0019 Amendment A (t-645): `NodeOnline.release_target` and `NodeOnline.update_channel` of this node's latest start.
+  string release_target = 20;
+  string update_channel = 21;
 }
 
 message CheckoutSnapshot {

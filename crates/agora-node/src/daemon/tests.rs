@@ -238,6 +238,35 @@ mod announce_tests {
         }
     }
 
+    /// ADR-0019 Amendment A (t-645): `NodeOnline` names the release target this build runs and, once the node takes updates from its
+    /// hub, the channel it follows; before that, no channel.
+    #[test]
+    fn node_online_names_the_release_target_and_the_update_channel() {
+        let dir = std::env::temp_dir().join(format!("agora-online-update-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = EventSink::open(&dir, "n1").unwrap();
+        let online = |s: &EventSink, mark: u64| {
+            said(s, mark)
+                .into_iter()
+                .find_map(|b| match b {
+                    Body::NodeOnline(o) => Some((o.release_target, o.update_channel)),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let target = agora_protocol::release::this_target()
+            .map(|(t, _)| t.to_string())
+            .unwrap_or_default();
+        let mark = s.next_seq() - 1;
+        s.node_online("n1");
+        assert_eq!(online(&s, mark), (target.clone(), String::new()));
+        s.set_update_channel("preview");
+        let mark = s.next_seq() - 1;
+        s.node_online("n1");
+        assert_eq!(online(&s, mark), (target, "preview".to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn said(s: &EventSink, mark: u64) -> Vec<Body> {
         s.events_after(mark)
             .into_iter()
