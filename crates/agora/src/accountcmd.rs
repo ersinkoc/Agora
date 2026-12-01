@@ -96,9 +96,11 @@ fn remove(say: &Say, store: &AccountStore, id: &str) -> ExitCode {
     }
 }
 
-/// Refuses while the node runs or keeps an agent of `kind` (running, or interrupted and so still to be resumed), and when the node
-/// cannot be asked (its agents may be running with their holder).
-fn refuse_while_running(say: &Say, o: &Opts, kind: &str) -> Result<(), ExitCode> {
+/// Refuses while the node runs or keeps (interrupted, so still to be resumed) an agent that started with account `id` of `kind`, and
+/// when the node cannot be asked (its agents may be running with their holder). The account each run started with is in the node's
+/// session ledger (t-574); an agent of the kind whose account the ledger does not know (one an older node started, or one not written
+/// yet) may use any of the kind's accounts, so it refuses too.
+fn refuse_while_running(say: &Say, o: &Opts, kind: &str, id: &str) -> Result<(), ExitCode> {
     use agora_protocol::v1::{self, command_ok::Result as Ok_, command_request::Command as Cmd};
     let Ok(mut c) = agora_node::control::Client::connect(&crate::socket_path(o)) else {
         say.err(key!("cli-account-remove-needs-node"), &[]);
@@ -110,11 +112,39 @@ fn refuse_while_running(say: &Say, o: &Opts, kind: &str) -> Result<(), ExitCode>
         } => list,
         _ => return Err(ExitCode::from(1)),
     };
-    let busy = list.agents.iter().any(|a| a.kind == kind && a.running)
-        || list.interrupted.iter().any(|i| i.kind == kind);
-    if busy {
-        say.err(key!("cli-account-kind-running"), &[("kind", kind.into())]);
-        return Err(ExitCode::from(1));
+    let ledger = agora_node::ledger::read_entries(&data_dir(o)).unwrap_or_default();
+    let started_with = |agent: &str| {
+        ledger
+            .iter()
+            .find(|e| e.agent_id == agent)
+            .and_then(|e| e.account.clone())
+    };
+    let of_kind = list
+        .agents
+        .iter()
+        .filter(|a| a.kind == kind && a.running)
+        .map(|a| a.agent_id.as_str())
+        .chain(
+            list.interrupted
+                .iter()
+                .filter(|i| i.kind == kind)
+                .map(|i| i.agent_id.as_str()),
+        );
+    for agent in of_kind {
+        match started_with(agent) {
+            Some(account) if account == id => {
+                say.err(
+                    key!("cli-account-agent-uses"),
+                    &[("agent", agent.into()), ("kind", kind.into())],
+                );
+                return Err(ExitCode::from(1));
+            }
+            Some(_) => {}
+            None => {
+                say.err(key!("cli-account-kind-running"), &[("kind", kind.into())]);
+                return Err(ExitCode::from(1));
+            }
+        }
     }
     Ok(())
 }
@@ -185,8 +215,8 @@ pub fn account(say: &Say, o: &Opts) -> ExitCode {
             }
         }
         ["remove", id] => {
-            // ADR-0134 decision 5: not while a run may use it. The node knows its agents; the account a running agent started
-            // with is not recorded, so any running or interrupted agent of the account's kind refuses (stop or close them first).
+            // ADR-0134 decision 5: not while a run may use it: an agent that started with it, running or interrupted (t-574: the
+            // node's session ledger records the account each run started with).
             let kind = match store.list() {
                 Ok(all) => all.into_iter().find(|a| a.id == *id).map(|a| a.kind),
                 Err(e) => return failed(say, &e),
@@ -194,7 +224,7 @@ pub fn account(say: &Say, o: &Opts) -> ExitCode {
             let Some(kind) = kind else {
                 return failed(say, &AccountError::NotFound);
             };
-            if let Err(code) = refuse_while_running(say, o, &kind) {
+            if let Err(code) = refuse_while_running(say, o, &kind, id) {
                 return code;
             }
             remove(say, &store, id)

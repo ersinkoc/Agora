@@ -648,6 +648,10 @@ impl Node {
                         for v in views.iter().filter(|v| v.running) {
                             let holder = held.1.filter(|_| held.0.contains(&v.id));
                             ledger_tick.set_holder(v.id.as_str(), holder, now_ms());
+                            // t-574: the account this run started with, when this node launched it (one taken up keeps what was written).
+                            if let Some(account) = &v.account {
+                                ledger_tick.set_account(v.id.as_str(), account, now_ms());
+                            }
                         }
                         // ADR-0093: what a later node needs to take up an adapter agent the holder runs (it cannot ask the adapter again).
                         for (agent, session, capabilities) in &adapter_states {

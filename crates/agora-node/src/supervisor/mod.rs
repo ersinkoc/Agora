@@ -821,6 +821,9 @@ pub struct AgentView {
     pub launch_settings: Vec<(String, String)>,
     /// ADR-0094: the kind of the program a person runs by hand in this plain terminal, found by its foreground program.
     pub runs_inside: Option<String>,
+    /// t-574 (ADR-0134): the account the current run started with (`Some("")`: none, its ordinary configuration); `None` when this
+    /// node did not launch it (a run taken up from the holder: the ledger keeps what the node before wrote).
+    pub account: Option<String>,
 }
 
 /// ADR-0095: whether an agent started with `launch_skips` (a launch option that skips permissions) and with these options in use acts
@@ -1489,6 +1492,8 @@ pub struct Supervisor {
     /// ADR-0134: the accounts the owner made on this node and the one each kind launches with (`None`: no account store, as in
     /// most tests: every launch keeps the agent's ordinary configuration).
     accounts: Option<crate::accounts::AccountStore>,
+    /// t-574: the account each agent's current launch uses (`""`: none), as [`Self::note_account`] records it; read into [`AgentView`].
+    launched_accounts: std::sync::Mutex<BTreeMap<AgentId, String>>,
     adapters: BTreeMap<AgentId, AdapterEntry>,
     /// ADR-0090: the outcome of sends of queued prompts, made on threads of their own (a hung adapter must not stall the tick): `(agent,
     /// tag, sent)`. The next poll reads them.
@@ -1542,6 +1547,7 @@ impl Supervisor {
             sandbox: Default::default(),
             credentials: Default::default(),
             accounts: None,
+            launched_accounts: std::sync::Mutex::default(),
             adapters: BTreeMap::new(),
             sent: Arc::default(),
             parents: BTreeMap::new(),

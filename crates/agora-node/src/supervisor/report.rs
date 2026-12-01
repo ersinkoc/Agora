@@ -376,6 +376,12 @@ impl Supervisor {
     }
 
     pub fn list(&self) -> Vec<AgentView> {
+        let mut launched = self
+            .launched_accounts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // An agent the node no longer has does not keep its entry.
+        launched.retain(|id, _| self.agents.contains_key(id) || self.adapters.contains_key(id));
         let mut out: Vec<AgentView> = self
             .agents
             .iter()
@@ -398,6 +404,7 @@ impl Supervisor {
                 skips_permissions: e.launch.skips_permissions,
                 launch_settings: e.launch.settings.clone(),
                 runs_inside: e.inside.clone(),
+                account: launched.get(id).cloned(),
             })
             .collect();
         out.extend(self.adapters.iter().map(|(id, e)| AgentView {
@@ -419,6 +426,7 @@ impl Supervisor {
             skips_permissions: e.launch.skips_permissions,
             launch_settings: e.launch.settings.clone(),
             runs_inside: None,
+            account: launched.get(id).cloned(),
         }));
         out.sort_by(|a, b| a.id.cmp(&b.id));
         out

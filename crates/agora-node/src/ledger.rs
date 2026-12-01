@@ -115,6 +115,10 @@ pub struct Entry {
     /// (the adapter's own session id, and the capabilities it declared in `initialize`). Empty otherwise.
     pub adapter_session: String,
     pub adapter_capabilities: Vec<String>,
+    /// t-574 (ADR-0134 decision 5): the account its current run started with (`Some("")`: none, the agent's ordinary configuration),
+    /// written by the node that launched it ([`Ledger::set_account`]); `None` when not known (an entry from before, or not written yet),
+    /// which `agora node account remove` treats as possibly any account of the kind. Never leaves the machine.
+    pub account: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -497,6 +501,7 @@ impl Entry {
             "holder_started": self.holder_started,
             "adapter_session": self.adapter_session,
             "adapter_capabilities": self.adapter_capabilities,
+            "account": self.account,
         })
     }
 
@@ -595,6 +600,12 @@ impl Entry {
                         .collect()
                 })
                 .unwrap_or_default(),
+            // An account id as the node makes them (`acct-` and 16 hex digits) or empty; anything else is not known.
+            account: v
+                .get("account")
+                .and_then(Value::as_str)
+                .filter(|a| a.is_empty() || crate::accounts::is_account_id(a))
+                .map(str::to_string),
         };
         (!e.agent_id.is_empty() && !e.kind.is_empty()).then_some(e)
     }
@@ -898,6 +909,24 @@ impl Ledger {
             return true;
         }
         (e.holder_pid, e.holder_started) = (pid, started);
+        e.updated_at_ms = now_ms;
+        st.dirty = true;
+        drop(st);
+        let _ = self.flush();
+        true
+    }
+
+    /// t-574: the account the agent's current run started with (`""`: none). Written when it changed. `false` when the ledger does not
+    /// hold the agent yet (try again later), as [`Self::set_process`].
+    pub fn set_account(&self, agent_id: &str, account: &str, now_ms: u64) -> bool {
+        let mut st = self.st();
+        let Some(e) = st.entries.get_mut(agent_id) else {
+            return false;
+        };
+        if e.account.as_deref() == Some(account) {
+            return true;
+        }
+        e.account = Some(account.to_string());
         e.updated_at_ms = now_ms;
         st.dirty = true;
         drop(st);
@@ -1521,6 +1550,50 @@ mod tests {
             state: state as i32,
             reported: false,
         })
+    }
+
+    /// t-574: the account a run started with is kept through a restart of the node; an entry with none written, or with a value that is
+    /// not an account id, is not known (`None`), which removal treats as any account of the kind.
+    #[test]
+    fn the_account_a_run_started_with_is_kept_and_an_unknown_one_stays_unknown() {
+        let dir = temp("account");
+        let l = Ledger::open(&dir, 1).unwrap();
+        assert!(
+            !l.set_account("agent-1", "acct-0123456789abcdef", 1),
+            "not in the ledger yet"
+        );
+        l.observe(&started("agent-1", "/wt/a", ""), 1);
+        l.observe(&started("agent-2", "/wt/b", ""), 1);
+        l.observe(&started("agent-3", "/wt/c", ""), 1);
+        assert!(l.set_account("agent-1", "acct-0123456789abcdef", 2));
+        assert!(l.set_account("agent-2", "", 2));
+        drop(l);
+        let l = Ledger::open(&dir, 20).unwrap();
+        assert_eq!(
+            l.get("agent-1").unwrap().account.as_deref(),
+            Some("acct-0123456789abcdef")
+        );
+        assert_eq!(l.get("agent-2").unwrap().account.as_deref(), Some(""));
+        assert_eq!(l.get("agent-3").unwrap().account, None);
+        drop(l);
+        // A value no node writes is not taken for an account.
+        let file = dir.join(LEDGER_DIR).join(LEDGER_FILE);
+        let text = std::fs::read_to_string(&file)
+            .unwrap()
+            .replace("acct-0123456789abcdef", "../../etc");
+        std::fs::write(&file, text).unwrap();
+        let l = Ledger::open(&dir, 30).unwrap();
+        assert_eq!(l.get("agent-1").unwrap().account, None);
+        assert_eq!(
+            read_entries(&dir)
+                .unwrap()
+                .iter()
+                .find(|e| e.agent_id == "agent-2")
+                .unwrap()
+                .account
+                .as_deref(),
+            Some("")
+        );
     }
 
     /// ADR-0108: a forgotten agent is no longer offered for Resume, also after the node starts again, its kept session goes, and its

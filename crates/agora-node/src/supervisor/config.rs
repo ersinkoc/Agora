@@ -770,7 +770,7 @@ impl Supervisor {
         &self,
         project: &str,
         kind: &str,
-    ) -> Result<Option<(String, std::path::PathBuf)>, SupervisorError> {
+    ) -> Result<Option<(String, std::path::PathBuf, String)>, SupervisorError> {
         let Some(store) = &self.accounts else {
             return Ok(None);
         };
@@ -793,7 +793,16 @@ impl Supervisor {
         let root = store
             .ready_root(&account.id)
             .ok_or_else(|| refused("missing"))?;
-        Ok(Some((env, root)))
+        Ok(Some((env, root, account.id)))
+    }
+
+    /// t-574 (ADR-0134 decision 5): the account the agent's current launch uses (`None`: its ordinary configuration), kept for the
+    /// node's session ledger, so removing an account is refused only while a run that started with it runs or waits to be resumed.
+    pub(super) fn note_account(&self, id: &AgentId, account: Option<&str>) {
+        self.launched_accounts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id.clone(), account.unwrap_or_default().to_string());
     }
 
     /// The kind's own credential names (`[accounts] credential_env`): with an account chosen, none of them reaches the agent, from the
@@ -828,12 +837,15 @@ impl Supervisor {
     /// ADR-0084: the variables an adapter of `kind` is given (an adapter starts from a clean environment, so nothing is scrubbed).
     pub(super) fn credential_vars(
         &self,
+        id: &AgentId,
         kind: &str,
         project: &str,
     ) -> Result<Vec<(String, String)>, SupervisorError> {
         // ADR-0134: an account chosen for the kind is all it gets; one that cannot be used refuses the start (an adapter starts from
         // a clean environment, so leaving the variable out would quietly give it its ordinary configuration).
-        if let Some((env, root)) = self.account_launch(project, kind)? {
+        let account = self.account_launch(project, kind)?;
+        self.note_account(id, account.as_ref().map(|a| a.2.as_str()));
+        if let Some((env, root, _)) = account {
             return Ok(vec![(env, root.display().to_string())]);
         }
         Ok(self

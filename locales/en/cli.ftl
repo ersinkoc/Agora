@@ -763,6 +763,7 @@ cli-account-status = Account { $id }: { $status ->
        *[unavailable] this kind has no way to check it.
     }
 cli-account-remove-needs-node = This machine's node is not answering, so it cannot say whether an agent still uses the account. Start it (agora) and try again.
+cli-account-agent-uses = Agent { $agent } ({ $kind }) started with that account and is running or waiting to be resumed on this machine. Stop or close it first.
 cli-account-kind-running = A { $kind } agent is running or waiting to be resumed on this machine and may use that account. Stop or close the { $kind } agents first.
 cli-account-invalid = That is not a usable agent kind or label: a kind is one word (letters, digits, - _ .), a label is one line of at most 64 characters.
 cli-account-not-found = No such account here (or it is not for that kind). agora node account list shows them.

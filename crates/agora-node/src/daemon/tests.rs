@@ -232,6 +232,7 @@ mod announce_tests {
             launch_options: Vec::new(),
             skips_permissions: false,
             runs_inside: None,
+            account: None,
         }
     }
 
@@ -1302,6 +1303,7 @@ mod process_record_tests {
             launch_options: Vec::new(),
             skips_permissions: false,
             runs_inside: None,
+            account: None,
         };
         let exited = |code| SupervisorEvent::Exited {
             agent: AgentId::new("agent-1"),

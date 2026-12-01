@@ -20,6 +20,7 @@ impl Supervisor {
         }
         // ADR-0134: the account chosen for the kind, checked again at every launch (a restart after a crash included).
         let account = self.account_launch(project, kind)?;
+        self.note_account(id, account.as_ref().map(|a| a.2.as_str()));
         let mut argv = argv.to_vec();
         // ADR-0087 item 3: a program `agora agent install` made is found first, then the user's PATH (the node's own, as before).
         if let Some(first) = argv.first_mut() {
@@ -100,7 +101,7 @@ impl Supervisor {
             }
             // ADR-0134: the account's folder and nothing that could stand in for its login: the kind's own credential names are
             // left out whatever the store, the policy or the node's environment holds.
-            Some((env, root)) => {
+            Some((env, root, _)) => {
                 let own = self.own_credential_names(kind);
                 cfg.env.retain(|(k, _)| !own.contains(k) && k != env);
                 cfg.env_remove.extend(own);
@@ -983,7 +984,7 @@ impl Supervisor {
                 entry.agent.session.as_deref(),
                 profile,
                 mesh.as_ref(),
-                self.credential_vars(&entry.agent.kind, &entry.agent.project.to_string())?,
+                self.credential_vars(id, &entry.agent.kind, &entry.agent.project.to_string())?,
                 folder.as_ref(),
                 git_config,
                 runner.as_deref(),

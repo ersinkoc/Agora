@@ -746,6 +746,7 @@ cli-account-status = { $id } hesabı: { $status ->
        *[unavailable] bu türün onu denetlemenin bir yolu yok.
     }
 cli-account-remove-needs-node = Bu makinenin düğümü yanıt vermiyor, bu yüzden hesabı hâlâ bir ajanın kullanıp kullanmadığını söyleyemiyor. Düğümü başlatın (agora) ve yeniden deneyin.
+cli-account-agent-uses = { $agent } ajanı ({ $kind }) o hesapla başladı ve bu makinede çalışıyor ya da devam ettirilmeyi bekliyor. Önce onu durdurun ya da kapatın.
 cli-account-kind-running = Bu makinede çalışan ya da devam ettirilmeyi bekleyen bir { $kind } ajanı var ve o hesabı kullanıyor olabilir. Önce { $kind } ajanlarını durdurun ya da kapatın.
 cli-account-invalid = Bu kullanılabilir bir ajan türü ya da etiket değil: tür tek bir sözcüktür (harf, rakam, - _ .), etiket en fazla 64 karakterlik tek bir satırdır.
 cli-account-not-found = Burada böyle bir hesap yok (ya da o tür için değil). agora node account list hesapları gösterir.

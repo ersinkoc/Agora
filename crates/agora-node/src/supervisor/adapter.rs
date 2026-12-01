@@ -387,7 +387,7 @@ impl Supervisor {
         let creds = self
             .adapters
             .get(id)
-            .map(|e| self.credential_vars(&e.agent.kind, &e.agent.project.to_string()))
+            .map(|e| self.credential_vars(id, &e.agent.kind, &e.agent.project.to_string()))
             .unwrap_or_else(|| Ok(Vec::new()));
         // #1150: a new folder for this start, as at the first (the one the process that ended used is removed off this thread).
         let runner = self

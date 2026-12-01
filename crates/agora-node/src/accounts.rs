@@ -73,6 +73,11 @@ fn label_ok(label: &str) -> bool {
         && !label.chars().any(char::is_control)
 }
 
+/// Whether `id` is an account id as this node makes them (`acct-` and 16 lowercase hex digits).
+pub fn is_account_id(id: &str) -> bool {
+    id_ok(id)
+}
+
 fn id_ok(id: &str) -> bool {
     id.len() == 21
         && id.starts_with("acct-")
