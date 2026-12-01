@@ -2807,6 +2807,25 @@ mod tests {
                 "{n}"
             );
         }
+        // The file a confinement opens the folder of (`crate::program_file`): the `.exe` where one is, else the shim; nothing for a name
+        // with a path, an extension or found nowhere.
+        assert_eq!(
+            crate::program_file(&name, Some(path.as_os_str())),
+            Some(b.join(format!("{name}.exe")))
+        );
+        std::fs::remove_file(b.join(format!("{name}.exe"))).unwrap();
+        assert_eq!(
+            crate::program_file(&name, Some(path.as_os_str())),
+            Some(a.join(format!("{name}.cmd")))
+        );
+        for n in [
+            "",
+            "npx.cmd",
+            r"C:\tools\npx",
+            "definitely-not-installed-xyz",
+        ] {
+            assert_eq!(crate::program_file(n, Some(path.as_os_str())), None, "{n}");
+        }
         // A relative PATH entry (a current folder) is never searched.
         let dirs = search_dirs(Some(std::ffi::OsStr::new(r"relative;.;C:\abs")));
         assert!(dirs.iter().all(|d| d.is_absolute()), "{dirs:?}");

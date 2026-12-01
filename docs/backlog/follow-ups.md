@@ -209,6 +209,14 @@ signed manifest from 0.3.50 on; `agora hub ssh install`'s remote step does not y
   it needs every start in the process to go through one lock of ours; worth revisiting only if Agora ever starts processes from many
   threads at once.
 
+- **A confined Windows agent's program folder on a big tree** (agora-86's nit on the bare-program grant, 2026-12-01): the read entry is
+  inherited, so Windows writes it on every file below at each start and takes it back at each stop. Measured on WHITE (debug build,
+  scratch node, a bare-name tool in a folder holding 100,000 files): start 11.1-13.9 s and stop 7.8-11.2 s, against 1.6-2.9 s and
+  0.1-0.25 s without the grant; nothing left behind after a stop. An npm-installed tool's shim folder (`%APPDATA%\npm`) holds all of
+  `node_modules`, so this is the cost there, and for a program named by path in such a folder too. Before confinement is on by default:
+  grant a program's folder to its direct children only (`NO_PROPAGATE_INHERIT_ACE`, enough for the DLLs beside an `.exe`), or keep the
+  entry across starts of the same program.
+
 - **Adapter package names Windows treats specially** (t-581, 2026-12-01): after F1 a package path with a colon is refused, but reserved
   device names (`CON`, `NUL`, `AUX`, `COM1`...) and names ending in a dot or a space are still accepted and misbehave when written on
   Windows (`crates/agora-adapters/src/package.rs` `safe`). Not an escape; refuse them as `agora_platform::valid_component` does.
@@ -218,8 +226,7 @@ signed manifest from 0.3.50 on; `agora hub ssh install`'s remote step does not y
   work confined on Windows. Bun 1.4.5 fails the same way (2026-12-01), so Bun-built agents (Claude Code, WrongStack, opencode) wait on a
   Bun release with the fix too. Node 26.13.0 does not have it yet.
 - **Windows confinement with real agents** (M2.3, [review of 2026-12-01](../reviews/2026-12-01-windows-confinement-real-agents.md)): no
-  shipped real kind works confined. Left besides the pipes above: the node grants a program named by bare name no folder (resolve it
-  through `PATH` and grant its folder, as for a path); a tool's home under the profile must be opened by the owner, and Codex's is refused
+  shipped real kind works confined. Left besides the pipes above: a tool's home under the profile must be opened by the owner, and Codex's is refused
   with `label_failed`; msys (Claude Code's shell tool) and Windows PowerShell 5.1 do not start at Low integrity; an ended confined agent's
   view says only "Finished", with no reason.
 - **Holder link G2:** widen `holder_link_write_bound`'s window if it ever flakes (none seen).

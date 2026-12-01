@@ -514,6 +514,41 @@ pub fn private_folder(
     }) || (dir.starts_with(node_home) && !dir.starts_with(worktree_root))
 }
 
+impl SandboxPolicy {
+    /// The folder of the file a bare program name starts from (`agora_platform::program_file`: Windows only), opened for reading as a
+    /// program named by path is: a confined `codex` found on `PATH` gets its folder as `C:\...\codex.exe` would. `None` elsewhere, where
+    /// no folder has it, and where [`Self::program_folder_opened`] refuses the folder.
+    fn bare_program_dir(&self, program: &str, home: Option<&Path>) -> Option<PathBuf> {
+        self.program_folder_opened(&agora_platform::program_file(program, None)?, home)
+    }
+
+    /// `file`'s folder, unless opening it for reading would open more than the program's own folder may (agora-86's review): a
+    /// filesystem root; the person's home or a folder above it (the whole profile); a secret folder of the home or a folder in one
+    /// (`private_folder`'s list: `~/.ssh`, `~/.aws`...); a folder at or below the node's own paths, or one that holds them (its data,
+    /// identity, control token: `protect`, `data_dir`, `control_token`). Judged by where the paths really are.
+    fn program_folder_opened(&self, file: &Path, home: Option<&Path>) -> Option<PathBuf> {
+        let dir = file.parent()?;
+        // Never a filesystem root.
+        dir.parent()?;
+        let real = canonical(dir);
+        let home = home.map(canonical);
+        let in_home_secret = home.as_ref().is_some_and(|h| {
+            SECRET_HOME_FOLDERS
+                .iter()
+                .any(|f| real.starts_with(h.join(f)))
+        });
+        let node = self
+            .protect
+            .iter()
+            .chain(self.data_dir.iter())
+            .chain(self.control_token.iter())
+            .map(|p| canonical(p))
+            .any(|p| p.starts_with(&real) || real.starts_with(&p));
+        let opens_home = home.as_ref().is_some_and(|h| h.starts_with(&real));
+        (!in_home_secret && !node && !opens_home).then(|| dir.to_path_buf())
+    }
+}
+
 /// The private temp folder of the agent that works in `worktree`; the node points `TMPDIR`, `TEMP` and `TMP` at it where
 /// [`agora_platform::PRIVATE_TEMP`] says the system's temp folder is out of the agent's reach. The place is part of the name: two
 /// worktrees called `web` of different projects must not share one. Only the first 48 characters of the name are used (at most 192
@@ -664,6 +699,10 @@ impl SandboxPolicy {
                     read.push(dir.to_path_buf());
                 }
             }
+        } else if let Some(dir) =
+            self.bare_program_dir(program, crate::usage_files::home_dir().as_deref())
+        {
+            read.push(dir);
         }
         read.extend(self.read.iter().cloned());
         if agora_platform::NARROW_GIT_WRITES {
@@ -1539,6 +1578,95 @@ mod tests {
             sb.sockets
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// agora-86's review of the bare-program folder: a program found inside the node's own folder (its home, its data), in a folder
+    /// that holds the node's folder, or in a secret folder of the home, does not get that folder opened; one elsewhere does.
+    #[test]
+    fn a_program_folder_holding_or_inside_the_nodes_paths_or_a_secret_folder_is_not_opened() {
+        let root = std::env::temp_dir().join(format!("agora-sb-progdir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (node_home, person, tools) =
+            (root.join("node"), root.join("person"), root.join("tools"));
+        for d in [
+            node_home.join("agents/bin"),
+            node_home.join("data"),
+            person.join(".ssh"),
+            tools.clone(),
+        ] {
+            std::fs::create_dir_all(&d).unwrap();
+        }
+        let p = SandboxPolicy {
+            level: Level::Worktree,
+            protect: vec![node_home.clone()],
+            data_dir: Some(node_home.join("data")),
+            ..Default::default()
+        };
+        let home = Some(person.as_path());
+        // Inside the node's home: refused (a PATH entry into the node's own folder).
+        assert_eq!(
+            p.program_folder_opened(&node_home.join("agents/bin/tool.exe"), home),
+            None
+        );
+        assert_eq!(
+            p.program_folder_opened(&node_home.join("data/tool.exe"), home),
+            None
+        );
+        // A folder that holds the node's home: refused.
+        assert_eq!(p.program_folder_opened(&root.join("tool.exe"), home), None);
+        // A secret folder of the person's home: refused; the home itself too.
+        assert_eq!(
+            p.program_folder_opened(&person.join(".ssh/tool.exe"), home),
+            None
+        );
+        assert_eq!(
+            p.program_folder_opened(&person.join("tool.exe"), home),
+            None
+        );
+        // Elsewhere: opened.
+        assert_eq!(
+            p.program_folder_opened(&tools.join("tool.exe"), home),
+            Some(tools.clone())
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Follow-ups, "Windows confinement with real agents": a program named by bare name gets the folder it starts from opened, as one
+    /// named by path does, but never the person's home or a folder above it. Only where the platform names that file (Windows).
+    #[test]
+    fn a_bare_program_name_opens_its_folder_never_the_home_or_above() {
+        let p = SandboxPolicy {
+            level: Level::Worktree,
+            ..Default::default()
+        };
+        let Some(file) = agora_platform::program_file("cmd", None) else {
+            assert_eq!(p.bare_program_dir("cmd", None), None);
+            return;
+        };
+        let dir = file.parent().unwrap().to_path_buf();
+        assert_eq!(p.bare_program_dir("cmd", None), Some(dir.clone()));
+        assert_eq!(
+            p.bare_program_dir("cmd", Some(&dir.join("me"))),
+            None,
+            "a home below it"
+        );
+        assert_eq!(
+            p.bare_program_dir("cmd", Some(&dir)),
+            None,
+            "the home itself"
+        );
+        assert_eq!(
+            p.bare_program_dir("definitely-not-installed-xyz", None),
+            None
+        );
+        let wt = std::env::temp_dir().join(format!("agora-sb-bare-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&wt);
+        assert!(p
+            .profile("k", None, &wt, "cmd")
+            .unwrap()
+            .read
+            .contains(&dir));
+        let _ = std::fs::remove_dir_all(&wt);
     }
 
     #[test]
