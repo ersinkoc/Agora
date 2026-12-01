@@ -13,7 +13,9 @@ caught even before Windows-specific work starts.
 
 Between those runs, `scripts/local-ci.sh` runs CI's Linux jobs on one machine (web first, then docs, the Rust steps one cargo at a time,
 then every browser script `ci.yml` lists, visual regression included): daily on blackview and before a release. It stops at the first red
-step and says what the host cannot run; the by-hand CI covers macOS, Windows and WebKit.
+step and says what the host cannot run; the by-hand CI covers macOS, Windows and WebKit. Run it in a clean clone of main, never in a
+checkout someone works in: it reinstalls `node_modules` and rebuilds `dist`, and it refuses a working tree with changes unless
+`LOCAL_CI_FORCE=1`.
 
 The Linux web CI job runs `scripts/e2e-browser.mjs` and `scripts/e2e-hub-restart.mjs` in Chromium
 against a temporary hub and nodes. The scenarios cover signing in, typing in a terminal, approving an

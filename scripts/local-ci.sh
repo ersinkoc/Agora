@@ -7,11 +7,21 @@
 # the two lists never drift apart. It stops at the first red step and prints one line per step; what this host cannot run (WebKit
 # without its system libraries, pwsh, cargo-deny, shellcheck, or every browser step when PW_DIR is not set) is skipped and said.
 #
+# Meant for a clean clone of main: it runs `npm ci` (which empties node_modules) and rebuilds apps/web/dist and the target folder, so
+# in a checkout where someone has work in progress (the shared one) it would pull those out from under them. It refuses to start while
+# the working tree has any change, untracked files included, unless LOCAL_CI_FORCE=1.
+#
 # Environment: PW_DIR names a folder with node_modules/playwright-core (browser steps); CHROME a Chromium (default: Playwright's);
 # CARGO_TARGET_DIR as usual. Logs go to .temp_files/local-ci/<step>.log (ignored by git).
 set -u
 root=$(git rev-parse --show-toplevel) || exit 2
 cd "$root" || exit 2
+if [ -n "$(git status --porcelain)" ] && [ "${LOCAL_CI_FORCE:-}" != 1 ]; then
+  echo "local-ci: $root has uncommitted changes; it is meant for a clean clone of main (it reinstalls node_modules and rebuilds dist)." >&2
+  echo "local-ci: commit or move them, run it in a clone of its own, or set LOCAL_CI_FORCE=1 if this checkout is yours alone." >&2
+  git status --short >&2
+  exit 2
+fi
 logs="$root/.temp_files/local-ci"
 mkdir -p "$logs"
 export CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=4
