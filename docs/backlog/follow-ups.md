@@ -158,6 +158,11 @@ signed manifest from 0.3.50 on; `agora hub ssh install`'s remote step does not y
 - **Serial devices stay readable to a confined agent on macOS** (agora-86's review of G014 on macOS, 2026-12-01): the profile closes
   every terminal device by name, but `/dev/tty.*` and `/dev/cu.*` (Bluetooth and USB serial ports) stay readable under `(allow default)`;
   close them too, or list why not (out of G014's scope).
+- **The 3D Office in the macOS desktop app: camera input and the WebCrypto key** (t-634, mac/agent-40, 2026-12-01; **human** at the
+  Mac): drag, wheel and arrow keys on the canvas, the project filter and flights between two buildings passed in Playwright WebKit and
+  in Safari 27.2 (before/after pictures of the paused canvas), not yet in the desktop app's WKWebView, which needs someone at the Mac
+  to answer the keychain prompt. The same run checks that prompt: after "Always Allow" the app still logged `Cannot store WebCrypto
+  master key, error -60008`, so the key may not be kept and the next start may ask again.
 - **Title rules** (#1204): the stale title after a denied or escaped approval and after Esc mid-turn is not captured (**human**: real
   captures).
 - **WrongStack agents have no mesh** (external, WrongStack 1.7.22, 2026-11-27): `wstack --mcp-config <file>` starts Agora's
