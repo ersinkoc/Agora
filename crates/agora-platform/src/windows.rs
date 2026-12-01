@@ -576,6 +576,12 @@ struct ListenState {
     pending: Option<Pending>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A test's way to make the next completed connect fail, so it can see what the listener leaves behind then.
+    static FAIL_CONNECT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 pub struct Listener {
     /// An empty file at the socket path while this listens, as the Unix backend has a socket file: callers and tests look at the path
     /// to see that a node is up. The pipe is what is served; a file left by a crash is harmless.
@@ -724,10 +730,18 @@ impl Listener {
             // SAFETY: the operation completed (the event is signalled); `ov` is the one it was started with.
             let ok = unsafe { GetOverlappedResult(inst, &*p.ov, &mut n, 0) };
             let err = (ok == 0).then(|| unsafe { GetLastError() });
+            #[cfg(test)]
+            let err = if FAIL_CONNECT.with(std::cell::Cell::take) {
+                Some(ERROR_BROKEN_PIPE)
+            } else {
+                err
+            };
             st.pending = None;
             if let Some(e) = err {
-                // This instance is unusable; the next accept makes a new one.
-                st.instance = None;
+                // This instance is unusable. Its replacement is made before it is closed, so the name is never without an instance
+                // of this listener's: no other process could create the first one in between (W6, t-582 review). If none can be made,
+                // the next accept tries again.
+                st.instance = create_instance(&self.name, &self.sd, false).ok();
                 return Err(os_error(e));
             }
         }
@@ -2206,6 +2220,37 @@ mod tests {
         assert!(bind_loopback_exclusive(port).is_err());
         drop(l);
         assert!(bind_loopback_exclusive(port).is_ok());
+    }
+
+    /// W6 (t-582 review): after a connect fails, the pipe's name stays this listener's, so no other process can create the first instance
+    /// of it in between and take the clients that come next. Before, the failed instance was closed at once and the name was free
+    /// until the next accept made another instance (without `FILE_FLAG_FIRST_PIPE_INSTANCE`).
+    #[test]
+    fn a_failed_connect_never_leaves_the_pipes_name_free() {
+        let path = std::env::temp_dir().join(format!("agora-w6-{}.sock", std::process::id()));
+        let l = listen(&path).unwrap();
+        // A connect is pending, then a client comes and the connect is made to fail.
+        assert!(l
+            .accept_timeout(Duration::from_millis(10))
+            .unwrap()
+            .is_none());
+        let client = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(pipe_name_text(&path))
+            .unwrap();
+        FAIL_CONNECT.with(|f| f.set(true));
+        let failed = l.accept_timeout(Duration::from_secs(5));
+        FAIL_CONNECT.with(|f| f.set(false));
+        assert!(failed.is_err(), "the connect was not made to fail");
+        drop(client);
+        // Another process's first instance of the name: refused while the listener lives.
+        let squatter = create_instance(&pipe_name(&path), &Descriptor::owner_only().unwrap(), true);
+        let taken = squatter.is_ok();
+        drop(squatter);
+        drop(l);
+        let _ = std::fs::remove_file(&path);
+        assert!(!taken, "the pipe's name was free after a failed connect");
     }
 
     #[test]

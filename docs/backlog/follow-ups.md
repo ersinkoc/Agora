@@ -134,9 +134,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - **ConPTY and Windows process review** (t-582, 2026-12-01, a static read; white/agent-73, see docs/reviews/2026-12-01-review-debt.md):
   (W1, a resize after the console was closed, W2, the process running before it was in its job, and W3, a bare program name looked up
-  on the caller's PATH, and W4, a kill that skipped the job once the root exited, are fixed.) W5 (low, winproc.rs):
-  inheritable log/NUL handles without std's spawn lock. W6 (low, speculative, windows.rs): a pipe re-created without
-  `FILE_FLAG_FIRST_PIPE_INSTANCE` after a failed connect.
+  on the caller's PATH, W4, a kill that skipped the job once the root exited, and W6, a pipe's name left free after a failed
+  connect, are fixed.) W5 (low, winproc.rs, `spawn_detached_with`): the empty input and the log are made inheritable for the one
+  `CreateProcessW` call that lists them (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST` takes only inheritable handles), so a child that another
+  thread starts through std in that same moment inherits them too: std serialises its own starts with a lock outside code cannot
+  take. Both files are closed right after the call, so at most that child keeps them open. Not fixed (agent-113, 2026-12-01): closing
+  it needs every start in the process to go through one lock of ours; worth revisiting only if Agora ever starts processes from many
+  threads at once.
 
 - **Adapter package names Windows treats specially** (t-581, 2026-12-01): after F1 a package path with a colon is refused, but reserved
   device names (`CON`, `NUL`, `AUX`, `COM1`...) and names ending in a dot or a space are still accepted and misbehave when written on
