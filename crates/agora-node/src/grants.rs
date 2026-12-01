@@ -537,6 +537,64 @@ impl Grants {
             .map_err(|NonceSpent| bad("nonce"))
     }
 
+    /// ADR-0019 Amendment A decision 4 (t-601): checks a `NodeUpdate` the hub routed here: a device this node trusts signed exactly it
+    /// (`agora-node-update-v1`: this node, the version, its channel, the target, the manifest's and the binary's SHA-256, the expiry,
+    /// the nonce), unexpired and at most 15 minutes ahead, with a nonce never used before (kept until it expires, across a restart).
+    /// Replacing the program that enforces every limit concerns the whole machine, so a device the owner limited to some projects is
+    /// refused (`auth.forbidden`, `action: node_update`). A grant never stands in for the signature. Whether the release is newer, of
+    /// this node's channel and target, and what its manifest and binary hash to, is the update's own check, on what it fetched.
+    pub fn node_update_action(&self, u: &v1::NodeUpdate, now: u64) -> Result<(), Error> {
+        let bad = || Error::new(ErrorCode::UpdateSignature).with("what", "decision");
+        let hex64 = |s: &str| {
+            s.len() == 64
+                && s.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        };
+        let plain = |s: &str| {
+            !s.is_empty()
+                && s.len() <= 64
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        };
+        if u.signer_device_id.is_empty()
+            || u.signer_device_id.len() > 4096
+            || u.signer_device_id.contains('\0')
+            || u.nonce.len() != 32
+            || !u.nonce.bytes().all(|b| b.is_ascii_hexdigit())
+            || !agora_protocol::release::version_shape(&u.version)
+            || u.channel != agora_protocol::release::channel_of(&u.version)
+            || !plain(&u.target)
+            || !hex64(&u.manifest_sha256)
+            || !hex64(&u.binary_sha256)
+            || u.expires_at_ms <= now
+            || u.expires_at_ms > now.saturating_add(15 * 60 * 1000)
+        {
+            return Err(bad());
+        }
+        let msg = agora_protocol::node_update::signed_message(
+            &self.node_id,
+            &u.version,
+            &u.channel,
+            &u.target,
+            &u.manifest_sha256,
+            &u.binary_sha256,
+            u.expires_at_ms,
+            &u.nonce,
+        );
+        if !self
+            .approvals
+            .verify_device(&u.signer_device_id, &msg, &u.signature)
+        {
+            return Err(bad());
+        }
+        // After the signature, as for the other signed actions: only a trusted device learns that it is limited.
+        if self.limits.is_limited(&u.signer_device_id) {
+            return Err(Error::new(ErrorCode::AuthForbidden).with("action", "node_update"));
+        }
+        self.spend_nonce(&u.signer_device_id, &u.nonce, u.expires_at_ms, now)
+            .map_err(|NonceSpent| bad())
+    }
+
     /// ADR-0088: checks a `PreviewOpen` the hub routed here: a device this node trusts signed exactly this open (this node, this port,
     /// this lifetime) under `preview-action-v1`, the signature is unexpired and at most 5 minutes ahead, and its nonce is new (kept,
     /// on disk, until the signature's expiry). The signing device's id, which the forward names as its creator. A device the owner

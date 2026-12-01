@@ -2009,6 +2009,14 @@ fn run_local_on(
                 .with("node_id", ""),
         );
     }
+    // ADR-0019 Amendment A: nor replaces its own program for the hub.
+    if grants.is_none() && matches!(req.command, Some(command_request::Command::NodeUpdate(_))) {
+        return fail(
+            Error::new(ErrorCode::NodePolicyDenied)
+                .with("rule", "update.authorization")
+                .with("node_id", ""),
+        );
+    }
     // ADR-0088: a node that cannot check a device's signature opens no preview for the hub.
     if grants.is_none() && matches!(req.command, Some(command_request::Command::PreviewOpen(_))) {
         return fail(
@@ -2052,6 +2060,12 @@ fn run_local_on(
             // ADR-0142 item 4: an install only at a person's signature over the node's own plan, never a grant.
             Some(command_request::Command::AgentInstall(i)) => {
                 if let Err(e) = g.agent_install_action(i, now) {
+                    return fail(e);
+                }
+            }
+            // ADR-0019 Amendment A decision 4: an update only at a person's signature over this node and this release, never a grant.
+            Some(command_request::Command::NodeUpdate(u)) => {
+                if let Err(e) = g.node_update_action(u, now) {
                     return fail(e);
                 }
             }
