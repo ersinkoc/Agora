@@ -148,7 +148,60 @@ fn fetch(
         (None, true) => {}
         (None, false) => return Err((key!("cli-update-needs-key"), String::new())),
     }
-    Ok(file)
+    // t-581 F2: a signature binds the bytes, not the version, so a release host could serve an older signed program under a newer
+    // tag. The program must say it is the version it was fetched as (`agora --version` prints `Agora X.Y.Z` in every language).
+    match program_version(&file) {
+        Some(got) if got == version => Ok(file),
+        got => Err((key!("cli-update-version-mismatch"), got.unwrap_or_default())),
+    }
+}
+
+/// How long a downloaded program may take to say its version.
+const VERSION_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// The version the program at `file` says it is (the word after `Agora` in its `--version` line), or `None` when it says none in
+/// [`VERSION_WAIT`]. Only run after its checksum (and, unless `--unsigned`, its signature) checked out.
+fn program_version(file: &Path) -> Option<String> {
+    agora_platform::set_executable(file, true).ok()?;
+    let mut child = Command::new(file)
+        .arg("--version")
+        .env("AGORA_LANG", "en")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let end = std::time::Instant::now() + VERSION_WAIT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if std::time::Instant::now() < end => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let mut out = String::new();
+    std::io::Read::read_to_string(&mut child.stdout.take()?, &mut out).ok()?;
+    version_in(&out)
+}
+
+/// The version in a `--version` line: the word after `Agora`, on the first line.
+fn version_in(output: &str) -> Option<String> {
+    let mut words = output.lines().next()?.split_whitespace();
+    (words.next()? == "Agora")
+        .then(|| words.next())
+        .flatten()
+        .filter(|v| {
+            !v.is_empty()
+                && v.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || ".-+".contains(c))
+        })
+        .map(str::to_string)
 }
 
 pub fn update(say: &Say, o: &Opts) -> ExitCode {
@@ -199,6 +252,16 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
             &[("version", wanted.into()), ("current", current.into())],
         );
         return ExitCode::SUCCESS;
+    }
+    // An older version than this one is installed only when it was asked for by name (`--version`), and the command says so.
+    if o.version.is_some() && newer(current, &wanted) {
+        say.out(
+            key!("cli-update-older"),
+            &[
+                ("version", wanted.clone().into()),
+                ("current", current.into()),
+            ],
+        );
     }
     let Ok(exe) = std::env::current_exe() else {
         say.err(
@@ -295,6 +358,22 @@ mod tests {
         assert!(d1.is_dir() && d2.is_dir());
         assert!(agora_platform::ensure_private_dir(&d1).is_ok());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_version_is_the_word_after_agora_on_the_first_line() {
+        assert_eq!(version_in("Agora 0.3.48\n"), Some("0.3.48".into()));
+        assert_eq!(version_in("Agora 1.0.0-rc.1"), Some("1.0.0-rc.1".into()));
+        for bad in [
+            "",
+            "agora 0.3.48",
+            "Agora",
+            "Agora 0.3.48;rm",
+            "other\nAgora 0.3.48",
+            "updated-program",
+        ] {
+            assert_eq!(version_in(bad), None, "{bad:?}");
+        }
     }
 
     #[test]

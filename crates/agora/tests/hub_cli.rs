@@ -578,7 +578,7 @@ fn hub_ssh_install_walks_the_four_steps_on_a_machine_and_stops_with_the_failing_
     std::fs::write(
         &fake,
         format!(
-            "#!/bin/sh\nfor last; do :; done\nprintf '%s\\n' \"$last\" >> {log}\ncat >> {log}.stdin\ncase \"$last\" in\n  'uname -sm') echo 'Linux x86_64';;\n  'uname -s') echo Linux;;\n  *--version*) exit 1;;\n  *'node enroll'*) [ -f {root}/refuse ] && {{ echo refused >&2; exit 1; }};;\nesac\nexit 0\n",
+            "#!/bin/sh\nfor last; do :; done\nprintf '%s\\n' \"$last\" >> {log}\ncat >> {log}.stdin\ncase \"$last\" in\n  'uname -sm') echo 'Linux x86_64';;\n  'uname -s') echo Linux;;\n  '\"$HOME/.local/bin/agora\" --version'*) exit 1;;\n  *'node enroll'*) [ -f {root}/refuse ] && {{ echo refused >&2; exit 1; }};;\nesac\nexit 0\n",
             log = log.display(),
             root = root.display()
         ),

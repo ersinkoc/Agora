@@ -8,6 +8,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Release metadata is not signed** (t-581 F2, 2026-12-01): a release signature binds the bytes only. The version check `agora update` and
+  `hub ssh install` now make (T93) stops a rollback under a newer tag; a signed manifest naming version, target and SHA-256 would also
+  stop a freeze and bind the target. For the maintainer with ADR-0019 Amendment A (t-404).
+- **File leases compare paths case-sensitively** (t-581, 2026-12-01): on a case-insensitive host (macOS, Windows) `Src/x` and `src/x`
+  name one file but do not overlap in `agora_core::lease`, so a lease can be passed by another spelling. Board leases span machines with
+  different file systems; ADR-0115 is the related decision for project ids.
 - **Old project ids that held a remote's query** (G008, t-575, 2026-12-01): until 26e6aa54's release, a remote with a token in its query
   (`?private_token=…`) made it part of the project id, which reached the hub, its append-only event log and every window. Entries
   written before keep the old id and there is no scrub; the changelog tells the owner to revoke such a token. Whether the hub should
@@ -129,6 +135,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Windows (**win**)
 
+- **Adapter package names Windows treats specially** (t-581, 2026-12-01): after F1 a package path with a colon is refused, but reserved
+  device names (`CON`, `NUL`, `AUX`, `COM1`...) and names ending in a dot or a space are still accepted and misbehave when written on
+  Windows (`crates/agora-adapters/src/package.rs` `safe`). Not an escape; refuse them as `agora_platform::valid_component` does.
 - **Node.js agents cannot spawn when confined** (was #895; ADR-0105). Cause in libuv's `src/win/pipe.c` (the server end of the stdio pipe
   is created with NULL security attributes). Filed upstream as libuv/libuv#5464 with a fix proposed in libuv/libuv#5467. Done when a
   Node.js release carrying the fix is verified confined on Windows (ADR-0105 decision 4); until then the docs say Node-based agents do not

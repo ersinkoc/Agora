@@ -162,7 +162,9 @@ pub fn install(
     )?;
     let current = have.ok && have.stdout.split_whitespace().any(|w| w == o.version);
 
-    // 2. Binary: only a release asset, checked before it is put in place.
+    // 2. Binary: only a release asset, checked before it is put in place: its checksum, its signature, and that it says it is the
+    // version the hub runs (t-581 F2: a signature binds the bytes, not the version, so an older signed program under a newer tag
+    // is refused).
     if !current {
         say("binary");
         if o.release_base.is_empty()
@@ -198,7 +200,10 @@ pub fn install(
              got=$( (sha256sum agora 2>/dev/null || shasum -a 256 agora) | cut -d' ' -f1); \
              [ \"$want\" = \"$got\" ] || {{ echo checksum mismatch >&2; exit 3; }}; \
              {verify_sig}\
-             mkdir -p \"$HOME/.local/bin\"; install -m 755 agora \"$HOME/.local/bin/agora\"; cd /; rm -rf \"$d\""
+             chmod 755 agora; v=$(AGORA_LANG=en ./agora --version 2>/dev/null | head -n 1) || true; \
+             [ \"$v\" = \"Agora {version}\" ] || {{ echo \"version mismatch: $v\" >&2; exit 5; }}; \
+             mkdir -p \"$HOME/.local/bin\"; install -m 755 agora \"$HOME/.local/bin/agora\"; cd /; rm -rf \"$d\"",
+            version = o.version
         );
         let out = run(
             &cmd,
@@ -313,7 +318,7 @@ mod tests {
                 "uname -sm" => ok(self.uname),
                 "uname -s" if self.uname_s_fails => bad("connection reset"),
                 "uname -s" => ok(self.uname.split_whitespace().next().unwrap()),
-                c if c.contains("--version") => match self.version {
+                c if c.starts_with("\"$HOME/.local/bin/agora\" --version") => match self.version {
                     Some(v) => ok(&format!("agora {v}")),
                     None => bad(""),
                 },
@@ -371,6 +376,10 @@ mod tests {
             "https://example.test/releases/download/v0.3.0/agora-x86_64-unknown-linux-gnu"
         ));
         assert!(bin.0.contains("ssh-keygen -Y verify"));
+        // t-581 F2: the program must say it is the version the hub runs before it is installed.
+        let check = bin.0.find("[ \"$v\" = \"Agora 0.3.0\" ]").unwrap();
+        assert!(check > bin.0.find("ssh-keygen -Y verify").unwrap());
+        assert!(check < bin.0.find("install -m 755").unwrap());
         assert_eq!(bin.1, "allowed-signers");
         let enroll = log.iter().find(|(c, _)| c.contains("node enroll")).unwrap();
         assert!(enroll

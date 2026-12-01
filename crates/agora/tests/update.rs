@@ -157,7 +157,8 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
     let dir = std::env::temp_dir().join(format!("agora-update-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let new_program = b"#!/bin/sh\necho updated-program\n".to_vec();
+    let new_program =
+        b"#!/bin/sh\ncase \"$1\" in --version) echo 'Agora 9.9.9';; *) echo updated-program;; esac\n".to_vec();
     let asset = dir.join("asset");
     std::fs::write(&asset, &new_program).unwrap();
     let release_key = keygen(&dir, "release");
@@ -246,9 +247,62 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
     );
     assert_eq!(std::fs::read(&program).unwrap(), original);
 
-    // The pinned key signed it: the program is replaced (and still runs).
     let right = allowed(&dir, &release_key, "release-key");
     std::fs::copy(&right, home.join("release-key")).unwrap();
+
+    // t-581 F2: a release host that tags an older, validly signed program as the newest is refused: the program must say it is the
+    // version it was fetched as. Asked for by its version (`--version`), an older one is installed, and the command says it is older.
+    let old_program = b"#!/bin/sh\necho 'Agora 0.0.1'\n".to_vec();
+    let old_asset = dir.join("old-asset");
+    std::fs::write(&old_asset, &old_program).unwrap();
+    let old_signature = sign(&old_asset, &release_key);
+    let mut old_files = HashMap::new();
+    for tag in ["9.9.7", "0.0.1"] {
+        old_files.insert(format!("/releases/tag/v{tag}"), b"release page".to_vec());
+        old_files.insert(
+            format!("/releases/download/v{tag}/{name}"),
+            old_program.clone(),
+        );
+        old_files.insert(
+            format!("/releases/download/v{tag}/{name}.sha256"),
+            format!("{}  {name}\n", sha256_hex(&old_program)).into_bytes(),
+        );
+        old_files.insert(
+            format!("/releases/download/v{tag}/{name}.sig"),
+            old_signature.clone(),
+        );
+    }
+    let old_port = serve(old_files, "9.9.7");
+    let old_base = format!("http://127.0.0.1:{old_port}/releases/download");
+    let run_old = |args: &[&str]| {
+        Command::new(&program)
+            .arg("update")
+            .args(args)
+            .args(["--release-url", &old_base])
+            .env("AGORA_HOME", &home)
+            .env("LC_ALL", "en_US.UTF-8")
+            .output()
+            .unwrap()
+    };
+    let out = run_old(&[]);
+    assert!(
+        !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("0.0.1"),
+        "{} {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(std::fs::read(&program).unwrap(), original);
+    let out = run_old(&["--version", "0.0.1"]);
+    assert!(
+        out.status.success() && String::from_utf8_lossy(&out.stdout).contains("older"),
+        "{} {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(std::fs::read(&program).unwrap(), old_program);
+    reset();
+
+    // The pinned key signed it: the program is replaced (and still runs).
     let out = run(&[], &home);
     assert!(
         out.status.success(),
