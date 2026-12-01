@@ -143,6 +143,8 @@ enum Waiting {
         mode: bool,
         id: String,
     },
+    /// t-606: the node's `auth/authenticate`, until the agent answered its `authenticate`.
+    Authenticate { node_id: Value },
 }
 
 struct Permission {
@@ -374,14 +376,64 @@ const SIGN_IN_NAME_MAX: usize = 60;
 const SIGN_IN_ARGS_MAX: usize = 8;
 const SIGN_IN_ARG_MAX: usize = 100;
 const SIGN_IN_COMMAND_MAX: usize = 300;
+/// t-606: what is passed to a node that signs agents in (`auth/required`): a method's id and description at most these many bytes
+/// (an id over it is not passed), and a terminal method's variables at most [`SIGN_IN_ENV_MAX`] of a name at most
+/// [`SIGN_IN_ENV_NAME_MAX`] and a value at most [`SIGN_IN_ENV_VALUE_MAX`] bytes.
+const SIGN_IN_ID_MAX: usize = 64;
+const SIGN_IN_DESCRIPTION_MAX: usize = 200;
+const SIGN_IN_ENV_MAX: usize = 8;
+const SIGN_IN_ENV_NAME_MAX: usize = 64;
+const SIGN_IN_ENV_VALUE_MAX: usize = 1024;
 
 /// One sign-in method an agent offers (ACP `authMethods`): its name, whether it is a terminal method, and that method's arguments
-/// when they can be shown whole ([`shown_command`]).
+/// when they can be shown whole ([`shown_command`]). t-606: also its id and description, and a terminal method's arguments and
+/// variables exactly as the agent listed them (`raw`), when every one fits the bounds; `None` otherwise (the node cannot run it).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SignIn {
     name: String,
     terminal: bool,
     args: Option<Vec<String>>,
+    id: String,
+    description: String,
+    raw: Option<RawTerminal>,
+}
+
+/// A terminal method's arguments and variables (`name`, `value`), as the agent listed them.
+type RawTerminal = (Vec<String>, Vec<(String, String)>);
+
+/// t-606: a terminal method's arguments and variables exactly as listed, when each fits: at most [`SIGN_IN_ARGS_MAX`] string arguments
+/// of at most [`SIGN_IN_ARG_MAX`] bytes, at most [`SIGN_IN_ENV_MAX`] string variables, names and values within their bounds (the
+/// node checks names and contents itself). Missing lists are empty.
+fn raw_terminal(m: &Value) -> Option<RawTerminal> {
+    let args = match m.get("args") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(v) => {
+            let list = v.as_array()?;
+            (list.len() <= SIGN_IN_ARGS_MAX).then_some(())?;
+            list.iter()
+                .map(|a| {
+                    a.as_str()
+                        .filter(|a| a.len() <= SIGN_IN_ARG_MAX)
+                        .map(str::to_string)
+                })
+                .collect::<Option<Vec<_>>>()?
+        }
+    };
+    let env = match m.get("env") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(v) => {
+            let map = v.as_object()?;
+            (map.len() <= SIGN_IN_ENV_MAX).then_some(())?;
+            map.iter()
+                .map(|(k, v)| {
+                    let v = v.as_str()?;
+                    (k.len() <= SIGN_IN_ENV_NAME_MAX && v.len() <= SIGN_IN_ENV_VALUE_MAX)
+                        .then(|| (k.clone(), v.to_string()))
+                })
+                .collect::<Option<Vec<_>>>()?
+        }
+    };
+    Some((args, env))
 }
 
 /// One word of a command a person can type as it is: not empty, and nothing a shell reads as more than the word's own characters
@@ -447,10 +499,28 @@ fn sign_in_methods(list: Option<&Value>) -> Vec<SignIn> {
                         .collect::<Option<Vec<_>>>()
                 })
                 .flatten();
+            let id = m
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|i| i.len() <= SIGN_IN_ID_MAX)
+                .unwrap_or("")
+                .to_string();
+            let description = plain_line(
+                m.get("description").and_then(Value::as_str).unwrap_or(""),
+                SIGN_IN_DESCRIPTION_MAX,
+            );
+            let raw = if terminal {
+                raw_terminal(m)
+            } else {
+                Some((Vec::new(), Vec::new()))
+            };
             (!name.is_empty()).then_some(SignIn {
                 name,
                 terminal,
                 args,
+                id,
+                description,
+                raw,
             })
         })
         .take(SIGN_IN_MAX)
@@ -633,7 +703,9 @@ struct Bridge<W: Write> {
     /// ADR-0092 decision 4 (t-591): the sign-in methods the agent's `initialize` listed (`authMethods`), said to the node when the agent
     /// answers its new session with `auth_required` ([`Self::sign_in_required`]).
     sign_in: Vec<SignIn>,
-    /// The agent's command line as the bridge started it: with a terminal sign-in method's arguments, the command that signs it in.
+    /// t-606: the node signs agents in (its `initialize` named `agent.sign_in.v1`): the bridge offers terminal sign-in to the agent, tells
+    /// the node the methods (`auth/required`) and takes `auth/authenticate`.
+    sign_in_node: bool,
     /// The agent's own program and arguments, for a terminal sign-in method's command ([`Self::sign_in_required`]).
     agent_argv: Vec<String>,
     /// Something reached the node during the current turn (text, a tool call, a plan, a diff, an approval).
@@ -935,7 +1007,7 @@ impl<W: Write> Bridge<W> {
         waiting.sort_by_key(|(n, _)| *n);
         let stage_of = |w: &Waiting| match w {
             Waiting::Initialize { .. } => "initialize",
-            Waiting::NewSession { .. } => "session",
+            Waiting::NewSession { .. } | Waiting::Authenticate { .. } => "session",
             Waiting::Prompt { .. } => "turn",
             Waiting::SetOption { .. } | Waiting::SetConfig { .. } => "option",
         };
@@ -960,7 +1032,8 @@ impl<W: Write> Bridge<W> {
             if let Waiting::Initialize { node_id }
             | Waiting::NewSession { node_id, .. }
             | Waiting::SetOption { node_id, .. }
-            | Waiting::SetConfig { node_id, .. } = w
+            | Waiting::SetConfig { node_id, .. }
+            | Waiting::Authenticate { node_id } = w
             {
                 if !node_id.is_null() {
                     let data =
@@ -1044,6 +1117,23 @@ impl<W: Write> Bridge<W> {
         };
         let params =
             json!({"methods": methods, "how": how, "command": command.unwrap_or_default()});
+        // t-606: a node that signs agents in gets every method it could run, exactly as listed (values included: they stay on the
+        // node), before the refusal.
+        if self.sign_in_node {
+            let methods: Vec<Value> = self
+                .sign_in
+                .iter()
+                .filter(|m| !m.id.is_empty())
+                .filter_map(|m| {
+                    let (args, env) = m.raw.as_ref()?;
+                    let env: serde_json::Map<String, Value> =
+                        env.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+                    Some(json!({"id": m.id, "name": m.name, "description": m.description,
+                        "type": if m.terminal { "terminal" } else { "agent" }, "args": args, "env": env}))
+                })
+                .collect();
+            self.note("auth/required", json!({ "methods": methods }))?;
+        }
         self.notice("agent.sign_in_required", &params)?;
         if node_id.is_null() {
             return Ok(());
@@ -1375,6 +1465,7 @@ where
         can_load: false,
         mcp_stdio: true,
         sign_in: Vec::new(),
+        sign_in_node: false,
         agent_argv: agent.to_vec(),
         said: false,
         session_state: HashMap::new(),

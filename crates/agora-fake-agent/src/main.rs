@@ -86,6 +86,11 @@ fn main() -> ExitCode {
             let code = agora_fake_agent::acp::fail_at_start(&mut io::stderr().lock());
             return ExitCode::from(u8::try_from(code).unwrap_or(1));
         }
+        // t-606: the terminal sign-in method's run (the agent's own program with the method's arguments).
+        if std::env::args().any(|a| a == "--login") {
+            let code = agora_fake_agent::acp::login(&mut io::stdout().lock());
+            return ExitCode::from(u8::try_from(code).unwrap_or(1));
+        }
         // L2 mode: the Agent Client Protocol over stdio.
         return match agora_fake_agent::acp::run(std::io::stdin().lock(), &mut io::stdout().lock()) {
             Ok(()) => ExitCode::SUCCESS,

@@ -18,6 +18,7 @@ fn bridge_with_buffered_chat() -> std::io::Result<super::Bridge<Vec<u8>>> {
         can_load: false,
         mcp_stdio: true,
         sign_in: Vec::new(),
+        sign_in_node: false,
         agent_argv: Vec::new(),
         said: false,
         session_state: HashMap::new(),

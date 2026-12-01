@@ -14,13 +14,23 @@ impl<W: Write> Bridge<W> {
         };
         match method {
             "initialize" => {
-                self.rich.on = params
-                    .get("nodeCapabilities")
-                    .and_then(Value::as_array)
-                    .is_some_and(|a| a.iter().any(|c| c.as_str() == Some("chat.rich")));
+                let offered = |name: &str| {
+                    params
+                        .get("nodeCapabilities")
+                        .and_then(Value::as_array)
+                        .is_some_and(|a| a.iter().any(|c| c.as_str() == Some(name)))
+                };
+                self.rich.on = offered("chat.rich");
+                self.sign_in_node = offered("agent.sign_in.v1");
+                // t-606: terminal sign-in is offered to the agent only when the node can run it (ACP: an agent lists a terminal
+                // method only to a client that says so).
+                let mut client = json!({"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false});
+                if self.sign_in_node {
+                    client["auth"] = json!({"terminal": true});
+                }
                 self.ask_agent(
                     "initialize",
-                    json!({"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}}),
+                    json!({"protocolVersion": 1, "clientCapabilities": client}),
                     Waiting::Initialize {
                         node_id: id.clone().unwrap_or(Value::Null),
                     },
@@ -112,6 +122,30 @@ impl<W: Write> Bridge<W> {
                         cancelling: false,
                         superseded: false,
                     },
+                );
+            }
+            // t-606: sign the agent in with an agent method it listed, before `session/start`. A terminal method is the node's to run,
+            // never `authenticate` (ACP); an id the agent did not list is refused too.
+            "auth/authenticate" => {
+                let method = params.get("methodId").and_then(Value::as_str).unwrap_or("");
+                let listed = self.sign_in_node
+                    && self
+                        .sign_in
+                        .iter()
+                        .any(|m| !m.terminal && !m.id.is_empty() && m.id == method);
+                let node_id = id.clone().unwrap_or(Value::Null);
+                if !listed {
+                    if !node_id.is_null() {
+                        let data = json!({"code": "agent.sign_in.method_unknown", "params": {"agent_id": "", "method_id": clip(method, SIGN_IN_ID_MAX)}});
+                        self.send_node(&json!({"jsonrpc": "2.0", "id": node_id,
+                            "error": {"code": -32602, "message": "not an agent sign-in method", "data": data}}))?;
+                    }
+                    return Ok(ControlFlow::Continue(()));
+                }
+                self.ask_agent(
+                    "authenticate",
+                    json!({ "methodId": method }),
+                    Waiting::Authenticate { node_id },
                 );
             }
             "session/cancel" => {

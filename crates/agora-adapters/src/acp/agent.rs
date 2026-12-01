@@ -607,6 +607,14 @@ impl<W: Write> Bridge<W> {
                             self.state("WORKING")?;
                         }
                     }
+                    // t-606: the agent's answer to `authenticate`: signed in, or refused (said as any refusal of the agent's).
+                    Some(Waiting::Authenticate { node_id }) => {
+                        if msg.get("error").is_some() {
+                            self.refused(&node_id, "authenticate", msg)?;
+                        } else {
+                            self.reply(&node_id, json!({}))?;
+                        }
+                    }
                     Some(Waiting::SetConfig {
                         node_id,
                         session_id,

@@ -161,6 +161,20 @@ fn acp_child_needs_terminal_sign_in() {
     let _ = agora_fake_agent::acp::run(std::io::stdin().lock(), &mut std::io::stdout().lock());
 }
 
+/// t-606: the same, its terminal method with an argument holding a space.
+#[test]
+fn acp_child_needs_terminal_sign_in_spaced() {
+    if std::env::var_os("AGORA_TEST_ACP").is_none()
+        || !std::env::args().any(|a| a == "acp_child_needs_terminal_sign_in_spaced")
+    {
+        return;
+    }
+    println!();
+    std::env::set_var("AGORA_FAKE_ACP_SIGN_IN", "terminal");
+    std::env::set_var("AGORA_FAKE_ACP_LOGIN_ARGS", r#"["--login", "two words"]"#);
+    let _ = agora_fake_agent::acp::run(std::io::stdin().lock(), &mut std::io::stdout().lock());
+}
+
 /// The fake agent that says it takes no stdio MCP servers (`mcpCapabilities.stdio: false`).
 #[test]
 fn acp_child_no_stdio_mcp() {
@@ -918,6 +932,77 @@ fn an_agent_that_needs_signing_in_says_so_with_its_methods() {
     assert!(
         command.contains("acp_child_needs_terminal_sign_in") && command.ends_with(" --login"),
         "{command}"
+    );
+}
+
+/// t-606: a node that signs agents in (`agent.sign_in.v1`) is told, before the refusal, every method exactly as the agent listed it
+/// (an argument with a space stays one argument; the values of its variables reach the node). An agent method signs the agent in with
+/// `auth/authenticate`, and the session then starts; a terminal method, or an id the agent did not list, is never sent to the agent as
+/// `authenticate`; a method the agent refuses is its refusal.
+#[test]
+fn a_node_that_signs_agents_in_gets_the_methods_and_can_sign_one_in() {
+    let mut n = Node::start_with("acp_child_needs_terminal_sign_in_spaced");
+    n.call(
+        "initialize",
+        json!({"nodeCapabilities": ["agent.sign_in.v1"]}),
+    );
+    let start = json!({"projectRoot": ".", "worktree": "."});
+    let r = n.call("session/start", start.clone());
+    assert_eq!(
+        r["error"]["data"]["code"], "agent.sign_in_required",
+        "{r:#}"
+    );
+    let all = n.messages();
+    let at = |want: &dyn Fn(&Value) -> bool| all.iter().position(want).unwrap();
+    let note = at(&|m| m["method"] == "auth/required");
+    assert!(
+        note < at(&|m| m.get("error").is_some()),
+        "said before the refusal"
+    );
+    assert_eq!(
+        all[note]["params"]["methods"],
+        json!([
+            {"id": "fake-account", "name": "Fake account", "description": "Opens a browser", "type": "agent", "args": [], "env": {}},
+            {"id": "api-key", "name": "API key", "description": "", "type": "agent", "args": [], "env": {}},
+            {"id": "login", "name": "Terminal login", "description": "", "type": "terminal", "args": ["--login", "two words"],
+             "env": {"FAKE_LOGIN": "1"}},
+        ])
+    );
+    for method in ["login", "not-listed"] {
+        let r = n.call("auth/authenticate", json!({ "methodId": method }));
+        assert_eq!(
+            r["error"]["data"],
+            json!({"code": "agent.sign_in.method_unknown", "params": {"agent_id": "", "method_id": method}}),
+            "{method}"
+        );
+    }
+    let r = n.call("auth/authenticate", json!({"methodId": "api-key"}));
+    assert_eq!(r["error"]["data"]["code"], "adapter.agent_refused", "{r:#}");
+    assert_eq!(r["error"]["data"]["params"]["stage"], "authenticate");
+    let r = n.call("auth/authenticate", json!({"methodId": "fake-account"}));
+    assert_eq!(r["result"], json!({}), "{r:#}");
+    let r = n.call("session/start", start);
+    assert!(r["result"]["sessionId"].is_string(), "{r:#}");
+}
+
+/// t-606: a node without `agent.sign_in.v1` hears nothing new and cannot ask for `authenticate`: today's refusal, unchanged.
+#[test]
+fn a_node_that_does_not_sign_agents_in_hears_only_the_refusal() {
+    let mut n = Node::start_with("acp_child_needs_sign_in");
+    n.call("initialize", json!({}));
+    let r = n.call(
+        "session/start",
+        json!({"projectRoot": ".", "worktree": "."}),
+    );
+    assert_eq!(
+        r["error"]["data"]["code"], "agent.sign_in_required",
+        "{r:#}"
+    );
+    assert!(!n.messages().iter().any(|m| m["method"] == "auth/required"));
+    let r = n.call("auth/authenticate", json!({"methodId": "fake-account"}));
+    assert_eq!(
+        r["error"]["data"]["code"], "agent.sign_in.method_unknown",
+        "{r:#}"
     );
 }
 

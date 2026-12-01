@@ -44,7 +44,11 @@
 //! `AGORA_FAKE_ACP_REFUSE_SESSION=1` `session/new` itself is refused; with `AGORA_FAKE_ACP_NO_STDIO_MCP=1` `initialize` says
 //! `mcpCapabilities.stdio: false`; with `AGORA_FAKE_ACP_NO_CURRENT=1` the agent does not say which mode and model it runs with; with
 //! `AGORA_FAKE_ACP_SIGN_IN=agent` (or `terminal`) `initialize` lists sign-in methods (`authMethods`, a terminal one too with `terminal`)
-//! and `session/new` answers `auth_required` (`-32000`), as an agent nobody signed in on this machine does (ADR-0092 decision 4). [`fail_at_start`] is an agent
+//! and `session/new` answers `auth_required` (`-32000`), as an agent nobody signed in on this machine does (ADR-0092 decision 4). t-606: it is
+//! signed in by `authenticate` with `fake-account` (`api-key` is refused, a terminal method too), or by its terminal method's run
+//! ([`login`]: `--acp --login`, with `FAKE_LOGIN=1`), which writes `signed-in` into `AGORA_FAKE_ACP_SIGN_IN_DIR`; a later process sees
+//! that file and starts its session. `AGORA_FAKE_ACP_LOGIN_ARGS` (a JSON list) replaces the terminal method's announced arguments and
+//! `AGORA_FAKE_ACP_LOGIN_FAIL=1` makes the login exit 1. [`fail_at_start`] is an agent
 //! that dies before `initialize` (`agora-fake-agent --acp --fail-at-start`).
 
 /// What an agent killed by a broken plugin writes before it exits: an error, a path in the home folder and a token that must not
@@ -236,8 +240,37 @@ fn update<W: Write>(out: &mut W, session: &str, u: Value) -> io::Result<()> {
     )
 }
 
+/// t-606: where a sign-in is remembered across this fake agent's processes.
+fn sign_in_marker() -> Option<std::path::PathBuf> {
+    std::env::var_os("AGORA_FAKE_ACP_SIGN_IN_DIR")
+        .map(|d| std::path::PathBuf::from(d).join("signed-in"))
+}
+
+/// t-606: the terminal sign-in method's run (`agora-fake-agent --acp ... --login`). With its variable `FAKE_LOGIN=1` applied it writes
+/// the arguments it was given (a JSON list, so one with a space can be told from two) into `signed-in` and exits 0; without it, or with
+/// `AGORA_FAKE_ACP_LOGIN_FAIL=1`, it says so and exits 1.
+pub fn login<W: Write>(out: &mut W) -> i32 {
+    let _ = writeln!(out, "Fake agent sign-in");
+    if std::env::var_os("AGORA_FAKE_ACP_LOGIN_FAIL").is_some()
+        || std::env::var("FAKE_LOGIN").as_deref() != Ok("1")
+    {
+        let _ = writeln!(out, "Sign-in failed");
+        return 1;
+    }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match sign_in_marker() {
+        Some(path) if std::fs::write(&path, Value::from(args).to_string()).is_ok() => {
+            let _ = writeln!(out, "Signed in");
+            0
+        }
+        _ => 1,
+    }
+}
+
 pub fn run<R: BufRead, W: Write>(input: R, out: &mut W) -> io::Result<()> {
     let load_session = std::env::args().any(|a| a == "--load-session");
+    // t-606: signed in by `authenticate` in this process (without a marker folder), or by an earlier run (`signed-in`).
+    let mut signed_here = false;
     let mut lines = input.lines();
     // The `mcpServers` of the session, and the servers whose call is still open.
     let mut servers = Value::Array(Vec::new());
@@ -275,7 +308,11 @@ pub fn run<R: BufRead, W: Write>(input: R, out: &mut W) -> io::Result<()> {
                     methods.push(json!({"id": "fake-account", "name": "Fake account", "description": "Opens a browser"}));
                     methods.push(json!({"id": "api-key", "name": "API key"}));
                     if how == "terminal" {
-                        methods.push(json!({"id": "login", "name": "Terminal login", "type": "terminal", "args": ["--login"], "env": {"FAKE_LOGIN": "1"}}));
+                        let args = std::env::var("AGORA_FAKE_ACP_LOGIN_ARGS")
+                            .ok()
+                            .and_then(|a| serde_json::from_str::<Value>(&a).ok())
+                            .unwrap_or_else(|| json!(["--login"]));
+                        methods.push(json!({"id": "login", "name": "Terminal login", "type": "terminal", "args": args, "env": {"FAKE_LOGIN": "1"}}));
                     }
                 }
                 reply(
@@ -283,7 +320,27 @@ pub fn run<R: BufRead, W: Write>(input: R, out: &mut W) -> io::Result<()> {
                     json!({"protocolVersion": 1, "agentCapabilities": caps, "authMethods": methods}),
                 )?;
             }
-            "session/new" if std::env::var_os("AGORA_FAKE_ACP_SIGN_IN").is_some() => {
+            // t-606: ACP `authenticate`: `fake-account` signs it in; anything else is refused (a terminal method never comes this way).
+            "authenticate" => {
+                let method = params.get("methodId").and_then(Value::as_str).unwrap_or("");
+                if method == "fake-account" {
+                    signed_here = true;
+                    if let Some(path) = sign_in_marker() {
+                        std::fs::write(path, "[\"authenticate\"]")?;
+                    }
+                    reply(out, json!({}))?;
+                } else if let Some(id) = &id {
+                    send(
+                        out,
+                        &json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": format!("cannot sign in with {method}")}}),
+                    )?;
+                }
+            }
+            "session/new"
+                if std::env::var_os("AGORA_FAKE_ACP_SIGN_IN").is_some()
+                    && !signed_here
+                    && !sign_in_marker().is_some_and(|p| p.exists()) =>
+            {
                 if let Some(id) = &id {
                     send(
                         out,
