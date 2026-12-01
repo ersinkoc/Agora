@@ -14,10 +14,12 @@
   `resource` and `limit` and leaves no worktree behind); per-process `RLIMIT_CPU` everywhere on Unix and
   `RLIMIT_AS` on Linux (`ProcessLimits`, applied in the child before exec; macOS does not enforce address-space
   limits, so none is applied there); worktree disk usage (`files::disk_usage`, `Supervisor::disk_usage`);
-  output rate coalescing (`coalesce::Coalescer`: 16 ms / 64 KiB, so a lone keystroke waits at most one frame).
+  output rate coalescing (`coalesce::Coalescer`: 16 ms / 64 KiB, so a lone keystroke waits at most one frame);
+  mesh rate limits (`agora_mesh::broker::Limits`: 30 messages a minute per agent, 5 open asks, bodies and refs 16 KiB each, 1000
+  messages kept per inbox).
 - **Not yet:** cgroups v2 memory/CPU caps on Linux (needs a delegated cgroup, so it is best-effort and will be
   added with the platform's service integration), Job Objects (Windows: each terminal runs in a job that ends its whole tree and carries the memory and CPU limits, ADR-0045), worktree cleanup offers,
-  mesh rate limits, idle-agent timeouts, the kill switch, hub-side start queue.
+  idle-agent timeouts, the kill switch, hub-side start queue.
 
 ## Hub queues (architecture review R5)
 
