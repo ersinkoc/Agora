@@ -217,6 +217,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - `apps/web` e2e "The same plugin sandbox checks under WebKit": `a plugin taking the focus while not in use cannot keep it` failed once
   on CI run 46261157676 (88840a0c, a node-only commit): `stopped: ""; frames left 1`. Not looked into yet. Again on run 46306576945
   (97e05651, a test-only commit), the same words.
+  Also in Chromium, on gmktec-ubuntu only, with `scripts/e2e-plugin-sandbox.mjs` (2026-12-01, 2 of 2: on the unchanged tree before
+  8083277c and on 02fbc08a): `stopped: ""; frames left 1; keys in the frame before the key ""`, the other 44 checks green; blackview
+  passes 45/45 on the same tree.
 
 - `crates/agora/tests/front_door.rs:330` `status_says_not_connected_while_the_hub_refuses_the_node` failed once on Windows CI (run on
   d9f36145, a doc-comment-only commit): "The node could not leave the job of the terminal that started it … did not start within 20 s".
