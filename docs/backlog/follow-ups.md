@@ -58,7 +58,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 signed manifest from 0.3.50 on; `agora hub ssh install`'s remote step does not yet. This goes once it does.
 - **File leases compare paths case-sensitively** (t-581, 2026-12-01): on a case-insensitive host (macOS, Windows) `Src/x` and `src/x`
   name one file but do not overlap in `agora_core::lease`, so a lease can be passed by another spelling. Board leases span machines with
-  different file systems; ADR-0115 is the related decision for project ids.
+  different file systems; ADR-0115 is the related decision for project ids. A fold in `LeaseTable` alone was tried and reviewed (agent-113,
+  2026-12-02, not pushed): every place that matches lease paths byte for byte must fold with it, or a lease is lost. These are the
+  broker's rollback of a failed `lease_acquire` (`held`), its batch bookkeeping on release and expiry (`b.paths.retain`), the node's
+  `lease_renewal` `granted`, the hub board's `merge_snapshots`/`load_retaining` (a stored board with two spellings would be refused whole)
+  and the projection's `agent\0path` key. Fold per character (`to_uppercase` then `to_lowercase`), not `str::to_lowercase`, whose
+  final-sigma rule and µ/ſ/ı cases miss same-file spellings. NFC against NFD (macOS) and Windows aliases (a trailing dot, 8.3 names) are
+  left even then.
 - **Old project ids that held a remote's query** (G008, t-575, 2026-12-01): until 26e6aa54's release, a remote with a token in its query
   (`?private_token=…`) made it part of the project id, which reached the hub, its append-only event log and every window. Entries
   written before keep the old id and there is no scrub; the changelog tells the owner to revoke such a token. Whether the hub should
