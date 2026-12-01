@@ -44,7 +44,7 @@ const fleet = [
   { ...base, id: 'white/a1', name: 'rm-acp · amber' },
   { ...base, id: 'white/a2', name: 'rm-helper · teal', parentId: 'white/a1', parentName: 'rm-acp · amber' },
   { ...base, id: 'white/a3', name: 'rm-helper · sky', parentId: 'white/a1', parentName: 'rm-acp · amber', skipsPermissions: true },
-  { ...base, id: 'white/a4', name: 'rm-helper · rose', parentId: 'white/a2', parentName: 'rm-helper · teal', filesChanged: 3 },
+  { ...base, id: 'white/a4', name: 'rm-helper · rose', parentId: 'white/a2', parentName: 'rm-helper · teal', filesChanged: 37, model: 'gpt-6.2-sol', effort: 'high' },
   { ...base, id: 'white/a5', name: 'rm-probe · slate', skipsPermissions: true },
   { ...base, id: 'white/a6', name: 'claude · plum', workspace: 'other', project: 'other', shared: false, skipsPermissions: true },
   { ...base, id: 'white/a7', name: 'codex · lime', workspace: 'other', project: 'other', shared: false },
@@ -173,6 +173,31 @@ try {
     }
     await ctx.close();
   }
+  // t-680: the model and change count can leave no room for the parent note even above the row's old width cutoff.
+  const helperPage = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+  await helperPage.goto(base + '?w=480');
+  const helper = helperPage.locator('[data-agent-row="white/a4"]');
+  await helper.waitFor();
+  for (const [width, noteShown] of [[440, true], [234, false]]) {
+    const row = await helper.evaluate((el, width) => {
+      el.style.flex = 'none';
+      el.style.width = width + 'px';
+      const cell = el.querySelector('[data-agent-name-cell]');
+      const note = [...cell.querySelectorAll('span')].find((s) => !s.childElementCount && s.textContent.startsWith('started by '));
+      return { width: el.clientWidth, display: getComputedStyle(note).display, note: note.clientWidth,
+        name: cell.querySelector('[data-agent-name]').clientWidth, title: el.title };
+    }, width);
+    const good = row.width === width && row.name >= MIN_SHOWN && row.title.includes('started by rm-helper · teal')
+      && (noteShown ? row.note >= 48 : row.display === 'none');
+    if (!good) failed++;
+    console.log(`${good ? 'ok  ' : 'FAIL'} ${width} px helper with model and changes: ${JSON.stringify(row)}`);
+    if (shots) for (const theme of ['light', 'dark']) {
+      await helperPage.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+      await helper.screenshot({ path: join(shots, `agents-helper-note-${width}-${theme}.png`), animations: 'disabled' });
+    }
+  }
+  await helperPage.close();
+
   // The session bar: switched to a mode that skips approvals, so the sign says it was switched and names the mode.
   for (const [scale, width] of [[1, 640], [1.25, 360]]) {
     const label = `session bar ${Math.round(scale * 100)} % ${width} px`;

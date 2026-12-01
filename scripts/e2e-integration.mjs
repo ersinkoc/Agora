@@ -94,8 +94,7 @@ try {
   const helper = await asked.catch(e => ({ error: true, value: e.message }));
   check(!helper.error && /agent-\d+/.test(helper.value?.agent_id ?? ''), `the helper started: ${JSON.stringify(helper.value)}`);
   await step('the helper is shown under its parent', async () => {
-    // The helper's row in the tree names its parent. In a narrow row the visible "started by" note is the first part to shrink, down to
-    // nothing beside a model and a change count, so read it from the row's own description (its tooltip), which always carries it.
+    // The row's tooltip names the parent at every width, including when the visible note has no room.
     await page.locator('[data-agent-row][title*="started by"]').first().waitFor({ timeout: 20000 });
     check(true, 'the helper is shown under its parent');
   });
