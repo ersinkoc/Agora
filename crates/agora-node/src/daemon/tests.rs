@@ -1486,6 +1486,104 @@ mod event_redaction_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// G011 (t-580): the folder an agent asked a helper to start in is its own words too: when the node refuses the start before asking
+    /// anyone, the `AgentStartRefused` event carries it with the node's secret values replaced, as the start card already does.
+    #[test]
+    fn a_refused_starts_folder_holds_no_secret() {
+        let value = "SK-REFUSED-0123456789-ABCDEFGH";
+        let dir = std::env::temp_dir().join(format!("agora-ev-refused-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::credentials::SecretStore::in_data(&dir)
+            .set("T", &crate::credentials::Secret::new(value).unwrap())
+            .unwrap();
+        let store = Arc::new(crate::transcript::Store::new(
+            &dir,
+            crate::transcript::Limits::default(),
+            Some(crate::credentials::SecretStore::in_data(&dir)),
+        ));
+        let sink = EventSink::open(&dir.join("events"), "n1").unwrap();
+        sink.set_secrets(store);
+        sink.agent_start_refused(
+            &agora_core::AgentId::new("a"),
+            "k",
+            &format!("/tmp/{value}/x"),
+            "mesh.folder_not_allowed",
+        );
+        let text = format!(
+            "{:?}",
+            sink.events_after(0)
+                .iter()
+                .map(|e| &e.body)
+                .collect::<Vec<_>>()
+        );
+        assert!(text.contains("AgentStartRefused"), "{text}");
+        assert!(!text.contains(value), "{text}");
+        drop(sink);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// G009 (t-580): an error the node answers the hub with holds no secret value of the node in its text parameters: an L3 adapter's
+    /// `adapter.agent_exited` carries its agent's stderr tail, which may print the key the node gave the agent. Codes, numbers and
+    /// other answers are left as they are.
+    #[test]
+    fn an_error_answer_reaches_the_hub_without_the_nodes_secret() {
+        use agora_protocol::v1::{
+            command_response, param_value, CommandResponse, ErrorInfo, ParamValue,
+        };
+        let value = "SK-ANSWER-0123456789-ABCDEFGH";
+        let dir = std::env::temp_dir().join(format!("agora-ev-answer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::credentials::SecretStore::in_data(&dir)
+            .set("T", &crate::credentials::Secret::new(value).unwrap())
+            .unwrap();
+        let store = Arc::new(crate::transcript::Store::new(
+            &dir,
+            crate::transcript::Limits::default(),
+            Some(crate::credentials::SecretStore::in_data(&dir)),
+        ));
+        let sink = EventSink::open(&dir.join("events"), "n1").unwrap();
+        sink.set_secrets(store);
+        let s = |v: &str| ParamValue {
+            value: Some(param_value::Value::Str(v.into())),
+        };
+        let error = |tail: &str| CommandResponse {
+            request_id: "r1".into(),
+            result: Some(command_response::Result::Err(ErrorInfo {
+                code: "adapter.agent_exited".into(),
+                params: [
+                    ("stage".to_string(), s("initialize")),
+                    ("stderr_tail".to_string(), s(tail)),
+                    (
+                        "exit_code".to_string(),
+                        ParamValue {
+                            value: Some(param_value::Value::Int(1)),
+                        },
+                    ),
+                ]
+                .into_iter()
+                .collect(),
+            })),
+        };
+        let out = sink.answer_for_hub(error(&format!("error: invalid API key {value}")));
+        let Some(command_response::Result::Err(e)) = &out.result else {
+            panic!("{out:?}")
+        };
+        let text = format!("{e:?}");
+        assert!(!text.contains(value), "{text}");
+        assert_eq!(e.code, "adapter.agent_exited");
+        assert_eq!(e.params["stage"], s("initialize"));
+        assert_eq!(
+            e.params["exit_code"].value,
+            Some(param_value::Value::Int(1))
+        );
+        // Nothing to replace: the answer as it was.
+        assert_eq!(sink.answer_for_hub(error("plain")), error("plain"));
+        drop(sink);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn f341_reported_clears_session_on_agent_started() {
         let mut r = super::Reported::default();

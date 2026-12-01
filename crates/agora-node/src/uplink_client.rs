@@ -944,6 +944,8 @@ where
                 if waited.jumped(live.suspended_after) {
                     return Err(LinkError::Suspended);
                 }
+                // G009 (t-580): every answer leaves through here; an error's text parameters lose the node's secret values.
+                let answer = sink.answer_for_hub(answer);
                 put(&mut conn, &frame(STREAM_COMMANDS, 1, answer.encode_to_vec()), limit).await?;
                 // F1700: a slow send (a hub that reads slowly) is not a suspension; only the wait above is measured.
                 waited = Wake::now();

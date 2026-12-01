@@ -1622,6 +1622,85 @@ fn wall_ms() -> u64 {
 }
 
 /// ADR-0119: a start another machine asks for, as the hub carries it (origin and root written by the hub).
+/// G010 (t-580): what the asking machine's agent reads of a helper here (`agent_output` through the hub, `HelperFollowResult`) holds
+/// the node's secret values replaced: the helper's screen shows one, the lines that leave this machine do not.
+#[test]
+fn a_helper_followed_from_another_machine_shows_no_secret() {
+    use agora_node::approvals::{start_signed_message_v4, REMOTE_START_ACTION};
+    if !supported() {
+        return;
+    }
+    let value = "SK-FOLLOW-qwertyuiop-ABCDEFGHIJ";
+    let e = Env::with_secret("remote-follow", Some(value));
+    std::fs::write(
+        e.root.join("screen.toml"),
+        format!("[[frame]]\ntext = \"key {value} ok\\n> \"\ndelay_ms = 120000\n"),
+    )
+    .unwrap();
+    let sp = &e.node().spawner;
+    let mut ask = remote_ask(&e, 1, 9);
+    ask.kind = "screen".into();
+    let first = sp.remote_start(&ask, wall_ms()).unwrap();
+    let p = e
+        .node()
+        .approvals
+        .waiting()
+        .into_iter()
+        .find(|p| p.id == first.approval_id)
+        .unwrap();
+    assert_eq!(p.action, REMOTE_START_ACTION);
+    let grant = v1::RemoteGrant::default();
+    let sig = e.sign(&start_signed_message_v4(
+        NODE,
+        p.remote.as_ref().unwrap(),
+        &p.id,
+        true,
+        &[],
+        &[],
+        &grant,
+        &p.detail,
+    ));
+    e.client()
+        .call(Cmd::ApprovalResolve(v1::ApprovalResolve {
+            approval_id: p.id.clone(),
+            approved: true,
+            signer_device_id: DEVICE.into(),
+            signature: sig,
+            remote_grant: Some(grant),
+            ..Default::default()
+        }))
+        .unwrap()
+        .unwrap();
+    let results = sp.take_remote_results();
+    let helper = results[0].agent_id.clone();
+    assert!(
+        !helper.is_empty() && results[0].error.is_none(),
+        "{results:?}"
+    );
+    let follow = v1::HelperFollow {
+        agent_id: helper.clone(),
+        from_agent: "agent-3".into(),
+        from_run_id: vec![9; 16],
+        origin: "mac".into(),
+        wait_state: String::new(),
+        wait_ms: 0,
+        lines: 5,
+    };
+    // The helper's screen shows the line (read as the node reads it), then its follow answer is taken.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut seen = sp.remote_follow(&follow).unwrap();
+    while !seen.lines.iter().any(|l| l.contains("ok")) && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        seen = sp.remote_follow(&follow).unwrap();
+    }
+    assert_eq!(seen.source, "screen", "{seen:?}");
+    let text = seen.lines.join("\n");
+    assert!(text.contains("key ") && text.contains(" ok"), "{text}");
+    let pieces: Vec<&str> = (0..=value.len() - 4).map(|i| &value[i..i + 4]).collect();
+    assert!(!pieces.iter().any(|x| text.contains(x)), "{text}");
+    e.stop(&helper, true);
+}
+
 fn remote_ask(e: &Env, start: u8, run: u8) -> v1::HelperStart {
     v1::HelperStart {
         start_id: vec![start; 16],

@@ -1367,10 +1367,13 @@ impl Spawner {
                 ),
             };
             let start = text.len().saturating_sub(lines);
-            (
-                source.to_string(),
-                tail_within(text[start..].to_vec(), MAX_OUTPUT_BYTES),
-            )
+            // G010 (t-580): these lines go to an agent on another machine, through the hub: the node's secret values are replaced
+            // (a transcript's lines already are; a screen's are not). The same node's `agent_output` reads them as they are.
+            let lines: Vec<String> = text[start..]
+                .iter()
+                .map(|l| self.chat.redact_text(l))
+                .collect();
+            (source.to_string(), tail_within(lines, MAX_OUTPUT_BYTES))
         };
         Ok(v1::HelperFollowResult {
             state: now,

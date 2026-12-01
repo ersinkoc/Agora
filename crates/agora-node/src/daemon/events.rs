@@ -78,7 +78,8 @@ impl EventSink {
 
     /// #1147 (audit of #1157): the text an agent chose in `body`, with the node's secret values replaced (whole, and pieces of 4 bytes
     /// or more at the text's ends), so the hub never records them: a mesh message's body, a task's title, a handoff's summary, and the
-    /// names, descriptions and hints of the agent's modes, options and commands. Ids are kept (they are answered back). An approval's
+    /// names, descriptions and hints of the agent's modes, options and commands, and the folder of a helper start refused before asking
+    /// anyone. Ids are kept (they are answered back). An approval's
     /// action and detail are replaced before the request is queued (the always signature binds what the card shows), not here.
     pub(super) fn redact_body(&self, body: Body) -> Body {
         let Some(store) = self.secrets.get() else {
@@ -93,6 +94,8 @@ impl EventSink {
         match &mut body {
             Body::MessagePosted(m) => r(&mut m.body),
             Body::TaskChanged(t) => r(&mut t.title),
+            // G011 (t-580): the folder an agent asked a refused helper start for, as the start card's folder is replaced.
+            Body::AgentStartRefused(a) => r(&mut a.folder),
             Body::HandoffCreated(h) => {
                 r(&mut h.summary);
                 h.refs.iter_mut().for_each(r);
@@ -122,6 +125,31 @@ impl EventSink {
             _ => {}
         }
         body
+    }
+
+    /// G009 (t-580): an answer on its way to the hub, with the node's secret values replaced in every text parameter of an error (an
+    /// adapter's reason carries its agent's stderr, which may print a key the node gave it).
+    pub(crate) fn answer_for_hub(
+        &self,
+        mut answer: agora_protocol::v1::CommandResponse,
+    ) -> agora_protocol::v1::CommandResponse {
+        use agora_protocol::v1::{command_response, param_value};
+        let Some(command_response::Result::Err(e)) = answer.result.as_mut() else {
+            return answer;
+        };
+        let Some(store) = self.secrets.get() else {
+            return answer;
+        };
+        let sec = store.current();
+        if sec.is_empty() {
+            return answer;
+        }
+        for p in e.params.values_mut() {
+            if let Some(param_value::Value::Str(s)) = p.value.as_mut() {
+                *s = crate::transcript::redact_text(s, &sec);
+            }
+        }
+        answer
     }
 
     /// ADR-0060: the session ledger that learns from what this sink records. Set once; a second call is ignored.
