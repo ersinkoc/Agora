@@ -324,9 +324,9 @@ strace's own cost and TLS (records are matched by size) make those two figures a
 window first) did not change it either (release, 3 runs, wire p95 28–34 ms). Summing `/proc/<pid>/task/*/schedstat` every half second during a stock
 release run: while five panes flood, the node's threads together run 4.1 CPU-seconds a second and wait in the run queue another 4.5,
 and the hub's run 0.1 and wait 0.16–0.20; `/proc/pressure/cpu` ("some") grows by about 55 % of wall time. When the floods end both
-waits fall to 0. On this 12-thread machine the floods' own processes, the node moving 58 MB/s (about 70 ms of CPU per MB, through the
-pseudo-terminal reader, the local socket and a thread per relay) and Chromium take every CPU, and the hub and the node wait to be
-scheduled before they read a key or pass an echo on. It is not a queue in Agora, which is why none of the queue changes above helped.
+waits fall to 0. On this 12-thread machine the floods' own processes, the node moving them (the five floods of the echo step write
+about 140 MB/s together: 800 MB in 4.7–5.7 s) and Chromium take every CPU, and the hub and the node wait to be scheduled before they
+read a key or pass an echo on. It is not a queue in Agora, which is why none of the queue changes above helped.
 Per thread (`/proc/<pid>/task/*/stat` while the keys were typed, release): the node's `agora-terminal` threads (one per terminal, its
 own emulator) about 75 % of its CPU, the pseudo-terminal readers about 23 %, the uplink 3 %; the hub 55 ms/s in all. Two more
 experiments did not help: the agents' shells at `nice -n 10` (wire p95 22–30 ms: the floods' own processes are not the main cost) and
@@ -337,9 +337,20 @@ terminals nobody is typing in.
 **Today's single-machine stress limit (recorded 2026-12-01, t-567).** With the browser, the hub, the node and five panes flooding as fast
 as `yes | head` writes, all on one 12-thread machine (blackview, release build), a key typed into a sixth pane of the same window shows in
 p50 24–31 ms, p95 60–83 ms (quiet: p50 3.7–4.1 ms, p95 35 ms). The machine is out of CPU meanwhile (the node about 4 CPU-seconds a
-second at 58 MB/s, `/proc/pressure/cpu` "some" about 55 %), so this is the limit of this setup, not of the design: ADR-0022's p95 ≤ 16 ms
-input budget is not met while five terminals flood at full speed on the same machine as the browser. Work on the node's CPU per byte
-follows (t-569).
+second while the five floods write about 140 MB/s, `/proc/pressure/cpu` "some" about 55 %), so this is the limit of this setup, not of the design: ADR-0022's p95 ≤ 16 ms
+input budget is not met while five terminals flood at full speed on the same machine as the browser.
+
+**The node's CPU per byte (t-569, the same day).** Over a whole release `perf-panes.mjs 16` run (976 MB through six terminals) the node
+used 27.1 CPU-seconds, **27.8 ms per MB** (36 MB/s per CPU), and the hub 2.2 ms per MB. (An earlier figure here, about 70 ms per MB,
+divided the node's CPU during the echo step by the 58 MB/s of the six-pane step instead of the echo step's ~140 MB/s; it was wrong.)
+`agora-bench` now runs the node's own terminal path too (`node-terminal-throughput`, `node-terminals-6`: the flood through
+`agora_node::terminal::TerminalHandle`, its actor, the node's scrollback and one subscriber reading everything, as one window's relay):
+on blackview, 5 s each, one terminal 85.1 MB/s against 89.8 for the bare emulator (`pty-vt-throughput`), six terminals 209 against 231
+for twenty bare ones. With the perf-panes content (`yes` of 64 characters in a 70×20 terminal) the bare emulator with its reader takes
+about 16 ms of CPU per MB and the node's terminal path about 21: the node adds about 30 % around the emulator, and the relay, the local
+socket and the uplink another 7 ms or so. So the machine runs out of CPU because five floods at full speed write ~140 MB/s, not because
+the node is wasteful per byte; cutting what it adds could give back about a third of its CPU, not the several times the wrong figure
+suggested.
 
 **On Windows at 125 % and 150 % (2026-12-01, mesh task t-393).** The same script on WHITE (Windows 11 Pro 10.0.26300, Ryzen 9 9950X3D,
 32 logical CPUs), a debug build of `main` at baf8f362 (window credits on), headless Chromium 1248 (Playwright 1.64), 1440x900 CSS

@@ -49,6 +49,8 @@ pub fn run_scenario(name: &str, duration: Duration, slowdown: Duration) -> Optio
         "channel-throughput" => Some(channel_throughput(duration, slowdown)),
         "pty-vt-throughput" => pty_vt("pty-vt-throughput", 1, duration, slowdown),
         "terminals-20" => pty_vt("terminals-20", 20, duration, slowdown),
+        "node-terminal-throughput" => node_terminal("node-terminal-throughput", 1, duration),
+        "node-terminals-6" => node_terminal("node-terminals-6", 6, duration),
         _ => None,
     }
 }
@@ -170,6 +172,73 @@ fn pty_vt_with(
         name: name.into(),
         throughput_mb_s: bytes as f64 / 1e6 / secs,
         p95_latency_us: p95_us(&mut latencies),
+    })
+}
+
+/// The node's own terminal path (t-569): the same flood as `pty-vt-throughput`, through `agora_node::terminal::TerminalHandle` (its
+/// actor thread, the screen with the node's scrollback, the shared lock) with one subscriber reading everything, as a relay to one
+/// window does. Throughput only; the gap to `pty-vt-throughput` is what the node adds around the emulator.
+fn node_terminal(name: &str, n: usize, duration: Duration) -> Option<ScenarioResult> {
+    use agora_node::terminal::{Output, TerminalHandle, TerminalOptions};
+    use agora_platform::{spawn, PtyConfig};
+    use agora_vt::Size;
+
+    let exe = std::env::current_exe().ok()?.to_string_lossy().into_owned();
+    let size = Size {
+        cols: 120,
+        rows: 40,
+    };
+    let mut terms = Vec::new();
+    for _ in 0..n {
+        let mut cfg = PtyConfig::new(vec![exe.clone(), FLOOD_CHILD_ARG.to_string()]);
+        cfg.cols = size.cols;
+        cfg.rows = size.rows;
+        let pty = spawn(&cfg).ok()?;
+        terms.push(
+            TerminalHandle::start(
+                pty,
+                TerminalOptions {
+                    size,
+                    ..TerminalOptions::default()
+                },
+            )
+            .ok()?,
+        );
+    }
+    let start = Instant::now();
+    let deadline = start + duration;
+    let bytes: usize = thread::scope(|s| {
+        let readers: Vec<_> = terms
+            .iter()
+            .map(|t| {
+                let (_, sub) = t.subscribe();
+                s.spawn(move || {
+                    let mut bytes = 0usize;
+                    while Instant::now() < deadline {
+                        match sub.recv_timeout(Duration::from_millis(100)) {
+                            Ok(Output::Data(d)) => bytes += d.len(),
+                            Ok(Output::Lagged) => {
+                                let _ = sub.resync();
+                            }
+                            Ok(_) => {}
+                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                        }
+                    }
+                    bytes
+                })
+            })
+            .collect();
+        readers.into_iter().map(|h| h.join().unwrap_or(0)).sum()
+    });
+    let secs = start.elapsed().as_secs_f64();
+    for t in &terms {
+        let _ = t.kill();
+    }
+    Some(ScenarioResult {
+        name: name.into(),
+        throughput_mb_s: bytes as f64 / 1e6 / secs,
+        p95_latency_us: 0.0,
     })
 }
 
