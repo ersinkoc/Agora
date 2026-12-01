@@ -410,6 +410,13 @@ script's first line holds on Linux only.
 | key → echo drawn, the other five quiet | p50 36 ms, p95 36.6 ms | p50 36 ms, p95 36.6 ms |
 | key → echo drawn, five panes of the same window flooding | p50 46 ms, **p95 1.23 s**, max 1.81 s (59 of 60 within 2 s) | p50 36 ms, **p95 1.77 s**, max 1.83 s (57 of 60) |
 
+**First key after clicking another pane (t-680, Blackview Linux, Chromium, `8ca5586d`).** The test clicked the receiving pane and
+sent a real browser key immediately, without a focus wait. A shell in that pane read each line with terminal echo disabled and printed
+the exact bytes it received. The other pane printed the same 8 MB burst of repeated lines as `scripts/perf-panes.mjs`. Its terminal
+already showed flood output and had not shown the completion marker when the first key was pressed. The quiet control passed in both
+runs. All 40 checks during a burst (20 per run) delivered the complete line in the selected pane. This closes the Linux reproduction
+follow-up. The original observation was on Windows Edge and WebView2; those browsers were outside these runs.
+
 ### Through a hub on another machine, over a LAN (M3.8 and M7.11 input, 2026-12-01, 0.3.48)
 
 The same `perf-panes.mjs` steps with the hub on another machine (t-472): a throw-away hub on blackview (release build, 0.3.48 and
