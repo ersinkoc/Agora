@@ -258,6 +258,152 @@ pub trait Apply: Send + Sync {
     fn apply(&self, staged: &Path, target: &release::Target, version: &str) -> Result<(), Error>;
 }
 
+/// The exit code a node ends with to hand over to the release it just put in place: its supervisor starts the program again at once
+/// and puts the previous one back if the new one does not start ([`HANDOFF_FILE`]).
+pub const EXIT_UPDATE: i32 = 75;
+/// Set by a supervisor that restarts into an update: the program path it resolved at its start, the one an update replaces (never the
+/// node's own `current_exe`, which a replaced file can make `… (deleted)`).
+pub const PROGRAM_ENV: &str = "AGORA_PROGRAM";
+/// `<home>/run/node.version`: `version pid` of the node, written once it is up on this machine (its control socket bound, its ledger
+/// read). What the supervisor waits for after an update; whether the node reaches its hub is said apart and never puts it back.
+pub const VERSION_FILE: &str = "node.version";
+/// `<home>/run/node.update`: the update a node handed to its supervisor (the release, its binary's SHA-256, the previous program, the
+/// data folder), written before the swap; read only after an exit with [`EXIT_UPDATE`].
+pub const HANDOFF_FILE: &str = "node.update";
+
+/// Says that this node (`version`, `pid`) is up on this machine ([`VERSION_FILE`] in `run_dir`).
+pub fn write_started(run_dir: &Path, version: &str, pid: u32) -> std::io::Result<()> {
+    agora_platform::write_private(
+        &run_dir.join(VERSION_FILE),
+        format!("{version} {pid}\n").as_bytes(),
+    )
+}
+
+/// The version and pid in [`VERSION_FILE`], when there is one.
+pub fn read_started(run_dir: &Path) -> Option<(String, u32)> {
+    let text = std::fs::read_to_string(run_dir.join(VERSION_FILE)).ok()?;
+    let mut words = text.split_whitespace();
+    let version = words.next()?.to_string();
+    let pid = words.next()?.parse().ok()?;
+    agora_protocol::release::version_shape(&version).then_some((version, pid))
+}
+
+/// An update handed to the supervisor ([`HANDOFF_FILE`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Handoff {
+    pub version: String,
+    pub sha256: String,
+    pub previous: PathBuf,
+    pub data_dir: PathBuf,
+}
+
+impl Handoff {
+    /// Writes it in `run_dir`, one `key=value` per line.
+    pub fn write(&self, run_dir: &Path) -> std::io::Result<()> {
+        let text = format!(
+            "version={}\nsha256={}\nprevious={}\ndata={}\n",
+            self.version,
+            self.sha256,
+            self.previous.display(),
+            self.data_dir.display()
+        );
+        agora_platform::write_private(&run_dir.join(HANDOFF_FILE), text.as_bytes())
+    }
+
+    /// The one in `run_dir`, when it is whole.
+    pub fn read(run_dir: &Path) -> Option<Self> {
+        let text = std::fs::read_to_string(run_dir.join(HANDOFF_FILE)).ok()?;
+        let get = |k: &str| {
+            text.lines()
+                .find_map(|l| l.strip_prefix(k).and_then(|r| r.strip_prefix('=')))
+                .map(str::to_string)
+        };
+        let h = Self {
+            version: get("version")?,
+            sha256: get("sha256")?,
+            previous: PathBuf::from(get("previous")?),
+            data_dir: PathBuf::from(get("data")?),
+        };
+        agora_protocol::release::version_shape(&h.version).then_some(h)
+    }
+
+    /// Forgets it (the supervisor took it, or it was not used).
+    pub fn clear(run_dir: &Path) {
+        let _ = std::fs::remove_file(run_dir.join(HANDOFF_FILE));
+    }
+}
+
+/// `path` with `suffix` added to its file name (`agora` → `agora.new`).
+pub fn beside(path: &Path, suffix: &str) -> PathBuf {
+    let mut p = path.as_os_str().to_owned();
+    p.push(suffix);
+    PathBuf::from(p)
+}
+
+/// A copy of `from` at `to` (replacing it), on disk before this returns.
+fn copy_synced(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::copy(from, to)?;
+    std::fs::OpenOptions::new().write(true).open(to)?.sync_all()
+}
+
+/// ADR-0019 Amendment A decision 5: the swap. The checked release is copied beside the program (`<program>.new`, on its disk, synced),
+/// the running program is copied (never linked) to `<program>.previous`, the hand-off is written, and the new file is renamed over the
+/// program ([`agora_platform::replace_executable`]: Windows moves the running one aside first). Then the node is asked to stop cleanly
+/// and end with [`EXIT_UPDATE`]; its supervisor starts the program again at once. On a failure before the rename nothing changed.
+pub struct Swap {
+    program: PathBuf,
+    run_dir: PathBuf,
+    data_dir: PathBuf,
+    stop: Box<dyn Fn() + Send + Sync>,
+}
+
+impl Swap {
+    pub fn new(
+        program: PathBuf,
+        run_dir: PathBuf,
+        data_dir: PathBuf,
+        stop: Box<dyn Fn() + Send + Sync>,
+    ) -> Self {
+        Self {
+            program,
+            run_dir,
+            data_dir,
+            stop,
+        }
+    }
+}
+
+impl Apply for Swap {
+    fn apply(&self, staged: &Path, target: &release::Target, version: &str) -> Result<(), Error> {
+        let fail = || Error::new(ErrorCode::Internal).with("incident_id", "update.swap");
+        let new = beside(&self.program, ".new");
+        let previous = beside(&self.program, ".previous");
+        let undo = || {
+            let _ = std::fs::remove_file(&new);
+            Handoff::clear(&self.run_dir);
+        };
+        let handoff = Handoff {
+            version: version.to_string(),
+            sha256: target.sha256.clone(),
+            previous: previous.clone(),
+            data_dir: self.data_dir.clone(),
+        };
+        let prepared = copy_synced(staged, &new)
+            .and_then(|()| copy_synced(&self.program, &previous))
+            .and_then(|()| handoff.write(&self.run_dir));
+        if prepared.is_err() {
+            undo();
+            return Err(fail());
+        }
+        if agora_platform::replace_executable(&new, &self.program).is_err() {
+            undo();
+            return Err(fail());
+        }
+        (self.stop)();
+        Ok(())
+    }
+}
+
 /// Whether `version` with binary `sha256` failed here before (`<data>/update-failed`).
 pub fn failed_before(data_dir: &Path, version: &str, sha256: &str) -> bool {
     std::fs::read_to_string(data_dir.join(FAILED_FILE))
@@ -1046,5 +1192,111 @@ mod tests {
             .collect();
         assert!(left.is_empty(), "{left:?}");
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    // ---- the swap ----
+
+    fn target_of(sha: &str) -> release::Target {
+        release::Target {
+            target: TARGET.into(),
+            file: format!("agora-{TARGET}"),
+            size: 3,
+            sha256: sha.into(),
+        }
+    }
+
+    #[test]
+    fn the_swap_puts_the_release_in_place_keeps_the_previous_and_hands_over() {
+        let dir = staging("swap");
+        let (program, run, data) = (dir.join("agora"), dir.join("run"), dir.join("data"));
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(&program, b"old program").unwrap();
+        let staged = dir.join("staged");
+        std::fs::write(&staged, b"new program").unwrap();
+        let stopped = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&stopped);
+        let swap = Swap::new(
+            program.clone(),
+            run.clone(),
+            data.clone(),
+            Box::new(move || flag.store(true, Ordering::Release)),
+        );
+        swap.apply(&staged, &target_of(&"d".repeat(64)), "0.3.50")
+            .unwrap();
+        assert_eq!(std::fs::read(&program).unwrap(), b"new program");
+        assert_eq!(
+            std::fs::read(beside(&program, ".previous")).unwrap(),
+            b"old program"
+        );
+        assert!(!beside(&program, ".new").exists());
+        assert!(
+            stopped.load(Ordering::Acquire),
+            "the node is asked to stop and hand over"
+        );
+        assert_eq!(
+            Handoff::read(&run),
+            Some(Handoff {
+                version: "0.3.50".into(),
+                sha256: "d".repeat(64),
+                previous: beside(&program, ".previous"),
+                data_dir: data,
+            })
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_swap_that_cannot_be_prepared_changes_nothing() {
+        let dir = staging("swap-fails");
+        let (program, run) = (dir.join("agora"), dir.join("run"));
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(&program, b"old program").unwrap();
+        let stopped = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&stopped);
+        let swap = Swap::new(
+            program.clone(),
+            run.clone(),
+            dir.join("data"),
+            Box::new(move || flag.store(true, Ordering::Release)),
+        );
+        let e = swap
+            .apply(
+                &dir.join("no-such-file"),
+                &target_of(&"d".repeat(64)),
+                "0.3.50",
+            )
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::Internal);
+        assert_eq!(std::fs::read(&program).unwrap(), b"old program");
+        assert!(!beside(&program, ".new").exists() && Handoff::read(&run).is_none());
+        assert!(!stopped.load(Ordering::Acquire));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_started_and_handoff_records_read_back_and_refuse_what_is_not_whole() {
+        let dir = staging("records");
+        assert_eq!(read_started(&dir), None);
+        write_started(&dir, "0.3.50", 4242).unwrap();
+        assert_eq!(read_started(&dir), Some(("0.3.50".into(), 4242)));
+        std::fs::write(dir.join(VERSION_FILE), "../x 1\n").unwrap();
+        assert_eq!(read_started(&dir), None);
+        std::fs::write(dir.join(HANDOFF_FILE), "version=0.3.50\nsha256=aa\n").unwrap();
+        assert_eq!(Handoff::read(&dir), None, "no previous, no data folder");
+        Handoff::clear(&dir);
+        assert!(!dir.join(HANDOFF_FILE).exists());
+        // A failed release is recorded once and found again.
+        assert!(!failed_before(&dir, "0.3.50", "aa"));
+        record_failed(&dir, "0.3.50", "aa").unwrap();
+        record_failed(&dir, "0.3.50", "aa").unwrap();
+        assert!(failed_before(&dir, "0.3.50", "aa") && !failed_before(&dir, "0.3.50", "bb"));
+        assert_eq!(
+            std::fs::read_to_string(dir.join(FAILED_FILE))
+                .unwrap()
+                .lines()
+                .count(),
+            1
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -954,11 +954,10 @@ const STOP_POLL: Duration = Duration::from_millis(100);
 /// it arrived, so the node stops cleanly, and the process ends anyway [`NODE_STOP_DEADLINE`] after it. Before the node is up there is
 /// nothing to keep, and a request ends the process at once, as a second request always does. `None` where stop requests are not
 /// caught or the watch could not start (Windows: the session's end is the request): a request then ends the process at once, as before.
-fn node_stop_watch(up: Arc<AtomicBool>) -> Option<std::sync::mpsc::Receiver<()>> {
+fn node_stop_watch(up: Arc<AtomicBool>, tx: std::sync::mpsc::Sender<()>) -> Option<()> {
     if !agora_platform::STOP_REQUESTS_CAUGHT {
         return None;
     }
-    let (tx, rx) = std::sync::mpsc::channel();
     // The watch first: requests are caught only once something is there to act on them.
     std::thread::Builder::new()
         .name("agora-stop-watch".into())
@@ -981,7 +980,7 @@ fn node_stop_watch(up: Arc<AtomicBool>) -> Option<std::sync::mpsc::Receiver<()>>
         })
         .ok()?;
     agora_platform::catch_stop_requests_once().ok()?;
-    Some(rx)
+    Some(())
 }
 
 fn node_run(say: &Say, o: &Opts) -> ExitCode {
@@ -995,7 +994,8 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
     // ADR-0104 O2: a stop request from here on ends the node cleanly (its agents in the holder keep running), within the deadline, once
     // the node is up; before, at once.
     let up = Arc::new(AtomicBool::new(false));
-    let stop = node_stop_watch(Arc::clone(&up));
+    let (stop_tx, stop_rx) = std::sync::mpsc::channel();
+    let watching = node_stop_watch(Arc::clone(&up), stop_tx.clone()).is_some();
     // A machine enrolled with a hub reports under the id the hub's certificate names. A link folder another command held past every
     // working hold is not read (it may be half saved) and the node does not start with no link or half of one: it ends, and its
     // supervisor starts it again later (Codex review of F1031). A folder that cannot be read yet (a volume still being mounted) is tried
@@ -1079,6 +1079,29 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
     }
     // ADR-0104 O2: from here a stop request is a clean stop.
     up.store(true, Ordering::Release);
+    // ADR-0019 Amendment A: up on this machine (its control socket bound, its ledger read): what a supervisor waits for after an
+    // update, whether or not a hub is reached.
+    let run_dir = h.join("run");
+    let _ =
+        agora_node::updates::write_started(&run_dir, env!("CARGO_PKG_VERSION"), std::process::id());
+    // Under a supervisor that restarts into an update (it names the program it runs), the node can put a release in place and hand
+    // over: a clean stop, then the end with EXIT_UPDATE.
+    let update_exit = Arc::new(AtomicBool::new(false));
+    if let Some(program) =
+        std::env::var_os(agora_node::updates::PROGRAM_ENV).filter(|p| !p.is_empty())
+    {
+        let (tx, flag) = (stop_tx.clone(), Arc::clone(&update_exit));
+        node.updates
+            .set_apply(Arc::new(agora_node::updates::Swap::new(
+                PathBuf::from(program),
+                run_dir,
+                cfg.data_dir.clone(),
+                Box::new(move || {
+                    flag.store(true, Ordering::Release);
+                    let _ = tx.send(());
+                }),
+            )));
+    }
     // An earlier run's link state is never read as this run's; a node without a hub has none.
     agora_node::link_state::LinkState::clear(&cfg.data_dir);
     for (path, reason) in &node.manifest_problems {
@@ -1144,12 +1167,22 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
     // Run until the process is stopped; the socket file is replaced on next start. ADR-0104 O2: on a stop request the node stops cleanly
     // (it records what the held adapters said and it had not recorded, writes the conversation, the usage and the ledger, and lets the
     // held agents go; no agent is ended) and the process then ends as the request would have ended it.
-    let Some(stop) = stop else {
-        loop {
-            std::thread::sleep(Duration::from_secs(3600));
-        }
-    };
-    let _ = stop.recv();
+    // Without a stop watch only an update ends it (the sender kept here keeps the wait open otherwise).
+    let _ = stop_rx.recv();
+    if update_exit.load(Ordering::Acquire) {
+        // ADR-0019 Amendment A: the same clean stop (the held agents keep running), then the end its supervisor restarts at once;
+        // within the stop deadline whatever happens.
+        let _ = std::thread::Builder::new()
+            .name("agora-update-deadline".into())
+            .spawn(|| {
+                std::thread::sleep(NODE_STOP_DEADLINE);
+                std::process::exit(agora_node::updates::EXIT_UPDATE);
+            });
+        let _ =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| node.stop_keeping_agents()));
+        std::process::exit(agora_node::updates::EXIT_UPDATE);
+    }
+    let _ = watching;
     // Whatever happens in the stop (a panic included), the process ends as the request would have ended it.
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| node.stop_keeping_agents()));
     agora_platform::end_as_stopped()
