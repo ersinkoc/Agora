@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A helper's "started by" note can shrink to nothing in the tree** (mac, 2026-12-01): in a 234 px agent row with a model chip and a
+  change count, `Explorer.tsx`'s `helper-started-by` span (`min-w-0 truncate`, hidden only below 11rem) measures 0 px wide, so the
+  parent shows only in the row's tooltip and its indent. Seen in `scripts/e2e-integration.mjs`, which now reads the row's `title`
+  instead. **decision**: hide it outright when it cannot keep a few characters, or give it a minimum width ahead of the change count.
 - **appViewerGates.test.tsx flakes under the full web suite** (t-618, 2026-12-01): "another device is not offered for removal" and
   "forgetting a machine is the owner's alone" failed once in a full `vitest run` and passed alone and in the next two full runs; a wait
   that settles one tick is the likely cause.

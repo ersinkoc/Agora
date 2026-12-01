@@ -80,6 +80,11 @@ try {
   const asked = ms.tool('agent_start', { kind: 'fake-acp', prompt: 'help with the tests' }, 120000);
   await step('the helper request is answered in the window', async () => {
     await page.getByText(/asks to start a fake-acp/).first().waitFor({ timeout: 30000 });
+    // The floating card for a request that needs reading opens over the window and takes the click: put it aside first (as in
+    // e2e-layout and e2e-chat-rich), then answer where the pane shows the request.
+    await page.locator('.attention-card').waitFor({ timeout: 3000 }).catch(() => {});
+    const later = page.locator('.attention-card').getByRole('button', { name: 'Later', exact: true });
+    if (await later.count()) await later.first().click();
     // Redesign PR 5: the card is a summary; Allow is in Review, after its own dwell (approvals.md "Start and switch requests").
     await page.getByRole('button', { name: /^Read the whole request from/ }).locator('visible=true').first().click();
     const review = page.locator('[data-review-dialog]');
@@ -89,7 +94,9 @@ try {
   const helper = await asked.catch(e => ({ error: true, value: e.message }));
   check(!helper.error && /agent-\d+/.test(helper.value?.agent_id ?? ''), `the helper started: ${JSON.stringify(helper.value)}`);
   await step('the helper is shown under its parent', async () => {
-    await page.getByText(/started by/).first().waitFor({ timeout: 20000 });
+    // The helper's row in the tree names its parent. In a narrow row the visible "started by" note is the first part to shrink, down to
+    // nothing beside a model and a change count, so read it from the row's own description (its tooltip), which always carries it.
+    await page.locator('[data-agent-row][title*="started by"]').first().waitFor({ timeout: 20000 });
     check(true, 'the helper is shown under its parent');
   });
   const helperIdle = await ms.tool('agent_wait', { agent_id: helper.value?.agent_id, state: 'idle', timeout_s: 60 }, 70000).catch(e => ({ error: true, value: e.message }));
@@ -150,7 +157,7 @@ try {
       const now = Object.fromEntries([...document.querySelectorAll('aside section[data-machine-id]')].map(s => [s.dataset.machineId, s.querySelectorAll('button[aria-pressed]').length]));
       return Object.keys(want).length === 2 && Object.entries(want).every(([m, n]) => now[m] === n);
     }, before, { timeout: 30000 });
-    await page.getByText(/started by/).first().waitFor({ timeout: 20000 });
+    await page.locator('[data-agent-row][title*="started by"]').first().waitFor({ timeout: 20000 });
     check(before.laptop >= 3 && before.desktop >= 2, `a reload keeps both machines, every agent row (${JSON.stringify(before)}) and the helper`);
   });
 

@@ -35,6 +35,22 @@ try {
     await page.waitForFunction(path => document.querySelector('[aria-label="Conversation"]')?.textContent.includes(path), JSON.stringify(folder).slice(1, -1));
     return id;
   };
+  // Home opens the Fleet panel in front of the agents' tabs (ADR-0129): close it, so the agent's pane and its address are in view
+  // (as e2e-layout does). Its label follows the window's language.
+  const closeFleet = async () => {
+    const tab = page.locator('main [role=tab]').filter({ hasText: /^\s*(Fleet|Genel durum)\s*$/ });
+    await tab.first().waitFor({ timeout: 3000 }).catch(() => {});
+    if (await tab.count()) await tab.first().locator('button').click();
+  };
+  // Then bring the agent's tab to the front: home keeps the order the agents were last opened in, not the order they started in.
+  const showOnHome = async (id, copyLabel = 'Copy agent address') => {
+    await closeFleet();
+    const copy = page.getByRole('button', { name: `${copyLabel} ${id}`, exact: true });
+    for (const tab of await page.locator('main [role=tab]').all()) {
+      if (await copy.count()) return;
+      await tab.click();
+    }
+  };
   const first = await launch('laptop', proj);
   const second = await launch('desktop', copy);
   await page.goto(`${origin}/#/`);
@@ -47,6 +63,7 @@ try {
   check(!existsSync(join(copy, 'local-only.txt')), 'portable identity never synchronizes local edits');
   await projectFilter.selectOption(await projectFilter.locator('option').nth(1).getAttribute('value'));
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await showOnHome(first);
   const copyAddress = page.getByRole('button', { name: `Copy agent address ${first}`, exact: true });
   await copyAddress.click();
   check(await page.evaluate(() => navigator.clipboard.readText()) === first, 'clipboard receives the actual agent routing address');
@@ -71,11 +88,13 @@ try {
   // Clipboard refusal must still leave the selectable address and useful instructions.
   await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true,
     value: { writeText: async () => { throw new Error('test refusal'); } } }));
-  // Home shows one pane at a time, the first agent's.
+  // Home shows one pane at a time: the first agent's is brought to the front.
+  await showOnHome(first);
   await page.getByRole('button', { name: `Copy agent address ${first}`, exact: true }).click();
   await page.getByText('Copy failed. Select the address and copy it manually.', { exact: true }).waitFor();
   check(true, 'clipboard refusal retains a selectable address and manual-copy instructions');
   await page.reload();
+  await showOnHome(first);
   await page.getByRole('button', { name: `Copy agent address ${first}`, exact: true }).waitFor();
   check(await page.locator('aside section[data-machine-id]').count() === 2, 'snapshot reload preserves machine identity and session addresses');
   await page.goto(`${origin}/#/machines`);
@@ -86,6 +105,7 @@ try {
   await page.addInitScript(() => Object.defineProperty(navigator, 'language', { get: () => 'tr-TR' }));
   await page.goto(`${origin}/#/`);
   await page.reload();
+  await showOnHome(first, 'Ajan adresini kopyala');
   await page.getByRole('button', { name: `Ajan adresini kopyala ${first}`, exact: true }).waitFor();
   check(await page.locator('main section header strong').evaluateAll(names => names.every(name => name.getBoundingClientRect().width > 50)),
     'localized pane headers keep agent names readable beside the actions');
