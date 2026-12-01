@@ -70,6 +70,13 @@ fn a_confined_agent_commits_in_its_own_worktree() {
     // The target folder lies inside this repository's own checkout: git (the test's, the supervisor's and the agent's) must never
     // search up into it.
     std::env::set_var("GIT_CEILING_DIRECTORIES", env!("CARGO_TARGET_TMPDIR"));
+    // The agent's private temp folder (`agora_node::sandbox::agent_temp`) is the one write grant outside `dir`: it is made under this
+    // process's temp folder. Kept inside `dir`, so tightening `dir` below covers it too: a runner whose temp folder lets `Users` write
+    // refused the retry (`broad_write_grant`) on that folder alone (CI run 46666321887). A user's own temp folder is theirs only.
+    let temp = dir.join("tmp");
+    std::fs::create_dir_all(&temp).unwrap();
+    std::env::set_var("TEMP", &temp);
+    std::env::set_var("TMP", &temp);
     let repo = dir.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     git(&repo, &["init", "-q", "-b", "main"]);
@@ -141,7 +148,24 @@ fn a_confined_agent_commits_in_its_own_worktree() {
             assert!(git(&repo, &["branch", "--list", "agent/a"])
                 .trim()
                 .is_empty());
-            sup.start(&req, Instant::now()).unwrap();
+            if let Err(e) = sup.start(&req, Instant::now()) {
+                // Name what is still broad: the ACL of each place the agent is given to write.
+                let worktree = dir.join("worktrees").join("a");
+                let acls = [
+                    dir.clone(),
+                    worktree.clone(),
+                    agora_node::sandbox::agent_temp(&worktree),
+                    repo.join(".git"),
+                ]
+                .iter()
+                .map(|p| {
+                    let out = Command::new("icacls").arg(p).output().unwrap();
+                    String::from_utf8_lossy(&out.stdout).into_owned()
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+                panic!("start after tightening: {e:?}\n{acls}");
+            }
         }
         Err(e) => panic!("start: {e:?}"),
     }
