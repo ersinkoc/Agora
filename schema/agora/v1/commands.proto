@@ -935,6 +935,31 @@ message GitDiffResult {
   string diff = 1;
   // ADR-0080: files whose change is named in `diff` (a header, no hunk) and counted here, without content.
   repeated SecretFileChange secret_files = 2;
+  // ADR-0071: every changed file in the diff's scope (tracked changes as git's name-status says them, plus the untracked files the diff
+  // shows as added), in git's order, at most 5,000; `paths_truncated` when there are more. Empty from an older node.
+  repeated ChangedPath paths = 3;
+  bool paths_truncated = 4;
+  // ADR-0071 (its second open question, answered yes): `diff` was cut at the node's cap, so files after the cut have no text in it.
+  bool diff_truncated = 5;
+}
+
+// ADR-0071: one changed file. A path is bytes (a Linux name need not be UTF-8); a client shows it lossily and without control, bidi or
+// hidden characters, never as markup.
+message ChangedPath {
+  bytes path = 1;
+  ChangedPathStatus status = 2;
+  bytes old_path = 3;   // for RENAMED and COPIED: where it came from; empty otherwise
+  bool binary = 4;      // git counts no lines for it (or, untracked, its first bytes hold a NUL)
+}
+
+enum ChangedPathStatus {
+  CHANGED_PATH_STATUS_UNSPECIFIED = 0;
+  CHANGED_PATH_STATUS_ADDED = 1;
+  CHANGED_PATH_STATUS_MODIFIED = 2;
+  CHANGED_PATH_STATUS_DELETED = 3;
+  CHANGED_PATH_STATUS_RENAMED = 4;
+  CHANGED_PATH_STATUS_COPIED = 5;
+  CHANGED_PATH_STATUS_TYPE_CHANGED = 6;
 }
 
 // ADR-0080: a changed secret file: its path (as `diff` names it) and its line counts, which hold no value.

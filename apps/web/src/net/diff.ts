@@ -42,25 +42,85 @@ export interface DiffFile {
   partial?: boolean;
   /** ADR-0080: the node treats this file as secret by its name and sent no content; `added` and `removed` are its counts. */
   secret?: boolean;
+  /** ADR-0071: the machine names this file as changed, but the diff was cut before it: no lines here, and no counts. */
+  unread?: boolean;
 }
 
 /** A changed secret file as `git.diff` reports it (`GitDiffResult.secret_files`): counts only, no value. */
 export interface SecretChange { path: string; added: number; removed: number }
 
-/** A diff as the views take it: the text, or the text with the secret files the node left out of it. */
-export type DiffSource = string | { diff: string; secretFiles?: readonly SecretChange[] };
+/** A changed file as `git.diff` names it (`GitDiffResult.paths`, ADR-0071), whether or not the diff text reached it. */
+export interface ChangedName { path: string; oldPath?: string; status: DiffStatus; binary: boolean }
+
+/** A diff as the views take it: the text, or the text with what the node says beside it: the secret files it left out of the text,
+ *  every changed file by name (`paths`, at most 5,000: `pathsCut` when there were more) and whether it cut the text (`cut`). */
+export type DiffSource = string | {
+  diff: string;
+  secretFiles?: readonly SecretChange[];
+  paths?: readonly ChangedName[];
+  pathsCut?: boolean;
+  cut?: boolean;
+};
 
 export const diffText = (src: DiffSource): string => (typeof src === 'string' ? src : src.diff);
 
-/** The files of a diff, a secret one marked and carrying the node's counts (its section has no hunk). */
+/** `GitDiffResult` as protobufjs decodes it: the fields `diffSource` reads. */
+export interface GitDiffFields {
+  diff?: string | null;
+  secretFiles?: readonly { path?: string | null; added?: number | null; removed?: number | null }[] | null;
+  paths?: readonly { path?: Uint8Array | null; status?: number | null; oldPath?: Uint8Array | null; binary?: boolean | null }[] | null;
+  pathsTruncated?: boolean | null;
+  diffTruncated?: boolean | null;
+}
+
+// `ChangedPathStatus` by number (schema/agora/v1/commands.proto): a copy is a new file here, a type change a change of the file.
+const STATUS_OF: Record<number, DiffStatus> = { 1: 'added', 2: 'modified', 3: 'deleted', 4: 'renamed', 5: 'added', 6: 'modified' };
+
+// A name is bytes on the machine (ADR-0071 item 4): shown as UTF-8, a byte that is not becoming U+FFFD as in git's quoted names.
+const nameOf = (b: Uint8Array | null | undefined): string => (b && b.length > 0 ? new TextDecoder('utf-8', { ignoreBOM: true }).decode(b) : '');
+
+/** What the views take from a `git.diff` answer. A node from before ADR-0071 sends neither names nor the cut flag (both read as
+ *  empty), so the answer stays the text and the cut is judged by its length. */
+export function diffSource(r: GitDiffFields | null | undefined): DiffSource {
+  const diff = r?.diff ?? '';
+  const secretFiles = (r?.secretFiles ?? []).map((c) => ({ path: c.path ?? '', added: Number(c.added ?? 0), removed: Number(c.removed ?? 0) }));
+  const paths: ChangedName[] = (r?.paths ?? []).map((p) => {
+    const oldPath = nameOf(p.oldPath);
+    return { path: nameOf(p.path), ...(oldPath ? { oldPath } : {}), status: STATUS_OF[p.status ?? 0] ?? 'modified', binary: !!p.binary };
+  }).filter((p) => p.path !== '');
+  const named = paths.length > 0 || !!r?.diffTruncated;
+  if (!named && secretFiles.length === 0) return diff;
+  return {
+    diff,
+    ...(secretFiles.length > 0 ? { secretFiles } : {}),
+    ...(named ? { cut: !!r?.diffTruncated } : {}),
+    ...(paths.length > 0 ? { paths, pathsCut: !!r?.pathsTruncated } : {}),
+  };
+}
+
+/** Was the diff text cut? As the node says (ADR-0071), or, from an older node, as its length says. */
+export const diffCut = (src: DiffSource): boolean => (typeof src !== 'string' && src.cut !== undefined ? src.cut : isTruncated(diffText(src)));
+
+/** Does the node name every changed file (ADR-0071), so files the text does not reach are listed as unread? */
+export const namesAll = (src: DiffSource): boolean => typeof src !== 'string' && src.paths !== undefined && !src.pathsCut;
+
+/** The files of a diff: a secret one marked and carrying the node's counts (its section has no hunk), then each file the node names
+ *  that the text does not reach, marked unread. */
 export function readDiff(src: DiffSource): DiffFile[] {
   const files = parseDiff(diffText(src));
-  const secret = typeof src === 'string' ? [] : src.secretFiles ?? [];
-  if (secret.length === 0) return files;
+  if (typeof src === 'string') return files;
+  const secret = src.secretFiles ?? [];
   const by = new Map(secret.map((c) => [c.path, c]));
+  const inText = new Set(files.map((f) => f.path));
+  for (const n of src.paths ?? []) {
+    if (inText.has(n.path)) continue;
+    inText.add(n.path);
+    files.push({ path: n.path, ...(n.oldPath ? { oldPath: n.oldPath } : {}), status: n.status, binary: n.binary, added: 0, removed: 0, lines: [], hunks: [], unread: true });
+  }
+  if (secret.length === 0) return files;
   for (const f of files) {
     const c = by.get(f.path);
-    if (c) { f.secret = true; f.added = c.added; f.removed = c.removed; f.binary = false; f.lines = []; f.hunks = []; }
+    if (c) { f.secret = true; f.added = c.added; f.removed = c.removed; f.binary = false; f.lines = []; f.hunks = []; delete f.unread; }
   }
   return files;
 }
@@ -327,11 +387,11 @@ export function byFolder(files: DiffFile[]): FolderGroup[] {
     .map(([folder, list]) => ({ folder, files: [...list].sort((x, y) => Number(!!x.secret) - Number(!!y.secret) || baseName(x.path).localeCompare(baseName(y.path))) }));
 }
 
-/** The file the review screen opens on: the first one in list order that is not kept private (a private file has nothing to show),
- *  or the first of all when every file is private. */
+/** The file the review screen opens on: the first one in list order that is not kept private (a private file has nothing to show)
+ *  and whose change was read, else the first not kept private, or the first of all when every file is private. */
 export function firstVisible(files: DiffFile[]): string | undefined {
   const all = byFolder(files).flatMap((g) => g.files);
-  return (all.find((f) => !f.secret) ?? all[0])?.path;
+  return (all.find((f) => !f.secret && !f.unread) ?? all.find((f) => !f.secret) ?? all[0])?.path;
 }
 
 export function baseName(path: string): string {

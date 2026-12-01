@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { t } from '../i18n';
-import { baseName, diffText, isTruncated, readDiff, type DiffFile, type DiffSource, type DiffStatus } from '../net/diff';
+import { baseName, diffCut, namesAll, readDiff, type DiffFile, type DiffSource, type DiffStatus } from '../net/diff';
 import { ancestors, changedFolders, changeMarks, crumbs, findMatches, statusByPath, type ChangeMark, type Match } from '../net/fileview';
 import { decodeText, formatSize, joinPath, readFailure, type FileItem, type WorkspaceFiles } from '../net/files';
 import { markRanges } from '../net/highlight';
@@ -39,7 +39,8 @@ export function FilesView({ files, load, changed, compact = false }: {
   const [active, setActive] = useState<string | undefined>();
   const [contents, setContents] = useState<Map<string, Content>>(new Map());
   const [changes, setChanges] = useState<DiffFile[]>([]);
-  // The diff was cut at 512 KiB: files after the cut carry no mark, and the view says so.
+  // The diff was cut at 512 KiB: files after the cut carry no mark, and the view says so. A node that names every changed file
+  // (ADR-0071) gives each its mark anyway: no cut to tell then.
   const [cut, setCut] = useState(false);
   const [onlyChanged, setOnlyChanged] = useState(false);
   const [query, setQuery] = useState('');
@@ -113,7 +114,7 @@ export function FilesView({ files, load, changed, compact = false }: {
       if (!loader) { setChanges([]); setCut(false); return; }
       const again = () => { if (live && n < 3) timer = setTimeout(() => attempt(n + 1), 1500 * (n + 1)); };
       loader().then(
-        (d) => { if (!live) return; const parsed = readDiff(d); setChanges(parsed); setCut(isTruncated(diffText(d))); if (parsed.length === 0 && (changed ?? 0) > 0) again(); },
+        (d) => { if (!live) return; const parsed = readDiff(d); setChanges(parsed); setCut(diffCut(d) && !namesAll(d)); if (parsed.length === 0 && (changed ?? 0) > 0) again(); },
         () => { if (live) { setChanges([]); setCut(false); again(); } },
       );
     };

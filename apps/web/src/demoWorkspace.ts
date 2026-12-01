@@ -1,4 +1,4 @@
-import type { DiffSource } from './net/diff';
+import type { ChangedName, DiffSource } from './net/diff';
 import { SECRET_CODE, type WorkspaceFiles } from './net/files';
 
 // Demo data for the review screen and the file browser in the demo window (`#/demo`, development): the login-fix workspace of the
@@ -19,8 +19,21 @@ const FILES: Record<string, string> = {
   "README.md": "# login-fix\n\nSign-in tokens with a short lifetime, bound to their user and time of issue by an HMAC.\n"
 };
 
+// ADR-0071, for screenshots (`#/demo` with `?demo-cut` in the address): the same changes as a node answers when the text is cut after
+// the first file, naming every changed file beside it.
+const CUT_AT = DIFF.indexOf('\ndiff --git ') + 1;
+const NAMES: ChangedName[] = [
+  { path: '.env', status: 'modified', binary: false },
+  { path: 'src/auth.rs', status: 'modified', binary: false },
+  { path: 'src/session.rs', oldPath: 'src/sessions.rs', status: 'renamed', binary: false },
+  { path: 'tests/auth_test.rs', status: 'added', binary: false },
+  { path: 'assets/logo.png', status: 'added', binary: true },
+];
+const demoCut = () => { try { return new URLSearchParams(location.search).has('demo-cut'); } catch { return false; } };
+
 export async function demoDiff(path = ''): Promise<DiffSource> {
   const secret = { diff: SECRET_DIFF, secretFiles: [{ path: '.env', added: 2, removed: 1 }] };
+  if (!path && demoCut()) return { diff: SECRET_DIFF + DIFF.slice(0, CUT_AT), secretFiles: secret.secretFiles, cut: true, paths: NAMES };
   if (!path) return { diff: SECRET_DIFF + DIFF, secretFiles: secret.secretFiles };
   if (path === '.env') return secret;
   const at = DIFF.indexOf(`diff --git a/${path} `);

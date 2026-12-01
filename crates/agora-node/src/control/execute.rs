@@ -927,6 +927,10 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
             }
             let (mut diff, secret) =
                 git::diff_with(&wt, path, ctx.show_secret).map_err(|e| e.to_protocol())?;
+            // ADR-0071: every changed file of the same scope, so a client can say what the cut text leaves out. One more git process;
+            // when it fails the diff is still answered, with no names (as from an older node).
+            let (changed, paths_truncated) = git::changed_paths(&wt, path).unwrap_or_default();
+            let diff_truncated = diff.len() > MAX_DIFF_BYTES;
             if diff.len() > MAX_DIFF_BYTES {
                 let mut end = MAX_DIFF_BYTES;
                 while !diff.is_char_boundary(end) {
@@ -937,6 +941,25 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
             Ok(v1::CommandOk {
                 result: Some(Ok_::GitDiff(v1::GitDiffResult {
                     diff,
+                    paths: changed
+                        .into_iter()
+                        .map(|c| v1::ChangedPath {
+                            path: c.path,
+                            status: match c.kind {
+                                git::ChangeKind::Added => v1::ChangedPathStatus::Added,
+                                git::ChangeKind::Modified => v1::ChangedPathStatus::Modified,
+                                git::ChangeKind::Deleted => v1::ChangedPathStatus::Deleted,
+                                git::ChangeKind::Renamed => v1::ChangedPathStatus::Renamed,
+                                git::ChangeKind::Copied => v1::ChangedPathStatus::Copied,
+                                git::ChangeKind::TypeChanged => v1::ChangedPathStatus::TypeChanged,
+                            }
+                            .into(),
+                            old_path: c.old_path,
+                            binary: c.binary,
+                        })
+                        .collect(),
+                    paths_truncated,
+                    diff_truncated,
                     secret_files: secret
                         .into_iter()
                         .map(|c| v1::SecretFileChange {

@@ -473,6 +473,10 @@ code-hidden-characters = Bu dosyada gizli ya da yön değiştiren karakterler va
 changes-eol = { $count } değişen satır yalnızca satır sonunda (LF veya CRLF) farklı; metin aynı.
 changes-load-file = Yalnızca bu dosyayı oku
 changes-load-file-failed = Bu dosya tek başına da okunamayacak kadar büyük.
+changes-unread = Bu dosyanın değişiklikleri diğerleriyle birlikte okunmadı: tek seferde okunamayacak kadar çok değişiklik vardı.
+changes-unread-count = { $total } değişen dosyadan { $count } tanesinin burada satırı yok: tek seferde okunamayacak kadar çoktu. Listede "okunmadı" diye işaretli ve her biri tek başına okunabilir.
+changes-unread-mark = okunmadı
+changes-truncated-unread = Bu değişiklikler 512 KiB'tan büyük, bu yüzden yalnızca ilk kısmı okundu. { $total } değişen dosyadan { $count } tanesinin burada satırı yok; listede "okunmadı" diye işaretli ve her biri tek başına okunabilir.
 changes-show-all = { $count ->
     [one] 1 satırın tümünü göster
    *[other] { $count } satırın tümünü göster

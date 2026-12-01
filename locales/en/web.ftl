@@ -508,6 +508,16 @@ changes-eol = { $count ->
 }
 changes-load-file = Read only this file
 changes-load-file-failed = This file alone is still too large to read.
+changes-unread = This file's changes were not read with the others: there were too many changes to read at once.
+changes-unread-count = { $count ->
+        [one] One of the { $total } changed files has
+       *[other] { $count } of the { $total } changed files have
+    } no lines here: there were too many to read at once. Each is marked "not read" in the list and can be read on its own.
+changes-unread-mark = not read
+changes-truncated-unread = These changes are larger than 512 KiB, so only the first part was read. { $count ->
+        [one] One of the { $total } changed files has
+       *[other] { $count } of the { $total } changed files have
+    } no lines here; each is marked "not read" in the list and can be read on its own.
 changes-show-all = { $count ->
     [one] Show all 1 line
    *[other] Show all { $count } lines

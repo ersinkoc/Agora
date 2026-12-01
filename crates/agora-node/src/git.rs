@@ -1098,6 +1098,228 @@ fn capped_text(mut buf: Vec<u8>, cap: u64) -> String {
     text
 }
 
+/// [`git_capped`] keeping the bytes as git wrote them (file names need not be UTF-8), and saying whether the cap cut them.
+fn git_capped_bytes(dir: &Path, args: &[&str], cap: u64) -> Result<(Vec<u8>, bool), GitError> {
+    use std::io::Read;
+    let mut command = hardened(dir);
+    let mut child = command
+        .args(args)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| GitError::Io(e.to_string()))?;
+    let mut buf = Vec::new();
+    if let Some(out) = child.stdout.take() {
+        let _ = out.take(cap).read_to_end(&mut buf);
+    }
+    // Stopped only when the cap cut its output: a git that ended its output on its own is waited for, so its status says whether
+    // it worked (a kill landing first would read as a failure).
+    let cut = buf.len() as u64 >= cap;
+    if cut {
+        let _ = child.kill();
+    }
+    let status = child.wait().map_err(|e| GitError::Io(e.to_string()))?;
+    if let Some(moved) = moved_links(&command) {
+        return Err(moved);
+    }
+    if cut || status.success() {
+        Ok((buf, cut))
+    } else {
+        Err(GitError::Command {
+            args: args.join(" "),
+            stderr: String::new(),
+        })
+    }
+}
+
+/// New files opened per `changed_paths` to tell whether they are binary (ADR-0071's cost bound: 500 × 8,000 bytes).
+const MAX_SNIFFED: usize = 500;
+/// ADR-0071: the most changed files a diff names.
+pub const MAX_CHANGED_PATHS: usize = 5_000;
+/// The most bytes of git's name list read for them (5,000 long names fit).
+const MAX_CHANGED_READ: u64 = 4 * 1024 * 1024;
+
+/// How a file changed (ADR-0071), as git's name-status letters say it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangeKind {
+    Added,
+    Modified,
+    Deleted,
+    Renamed,
+    Copied,
+    TypeChanged,
+}
+
+/// One changed file of a diff's scope (ADR-0071): its name as git gives it (bytes), how it changed, where a rename or copy came from,
+/// and whether git counts no lines for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangedFile {
+    pub path: Vec<u8>,
+    pub kind: ChangeKind,
+    pub old_path: Vec<u8>,
+    pub binary: bool,
+}
+
+/// `git diff --raw --numstat -z` read back: the raw records (`:<modes> <ids> <status>` then one name, or two for a rename or copy) in
+/// git's order, each marked binary when its numstat record counts `-` lines. Anything git did not write that way is skipped.
+fn parse_raw_numstat(out: &[u8]) -> Vec<ChangedFile> {
+    let mut fields = out.split(|&b| b == 0).peekable();
+    let mut files: Vec<ChangedFile> = Vec::new();
+    let mut binary: Vec<Vec<u8>> = Vec::new();
+    while let Some(f) = fields.next() {
+        if f.is_empty() {
+            continue;
+        }
+        if f.first() == Some(&b':') {
+            let status = f.rsplit(|&b| b == b' ').next().unwrap_or_default();
+            let kind = match status.first() {
+                Some(b'A') => ChangeKind::Added,
+                Some(b'M') => ChangeKind::Modified,
+                Some(b'D') => ChangeKind::Deleted,
+                Some(b'R') => ChangeKind::Renamed,
+                Some(b'C') => ChangeKind::Copied,
+                Some(b'T') => ChangeKind::TypeChanged,
+                _ => {
+                    fields.next();
+                    continue;
+                }
+            };
+            let first = fields.next().unwrap_or_default().to_vec();
+            let (path, old_path) = if matches!(kind, ChangeKind::Renamed | ChangeKind::Copied) {
+                (fields.next().unwrap_or_default().to_vec(), first)
+            } else {
+                (first, Vec::new())
+            };
+            if !path.is_empty() {
+                files.push(ChangedFile {
+                    path,
+                    kind,
+                    old_path,
+                    binary: false,
+                });
+            }
+        } else {
+            // numstat: `added\tremoved\tname`, or `added\tremoved\t` and then the two names of a rename or copy.
+            let mut parts = f.splitn(3, |&b| b == b'\t');
+            let (added, removed, name) =
+                (parts.next(), parts.next(), parts.next().unwrap_or_default());
+            let name = if name.is_empty() {
+                fields.next();
+                fields.next().unwrap_or_default()
+            } else {
+                name
+            };
+            if added == Some(b"-".as_slice()) && removed == Some(b"-".as_slice()) {
+                binary.push(name.to_vec());
+            }
+        }
+    }
+    for f in &mut files {
+        f.binary = binary.contains(&f.path);
+    }
+    files
+}
+
+/// Whether an untracked file reads as binary: its first 8,000 bytes hold a NUL, as git decides. Only a plain file is opened (never a
+/// link, a FIFO or a device), and nothing of it is kept.
+/// `out` up to its last NUL when a cap `cut` it: a cut read can end inside a name, and only whole NUL-ended fields are names.
+fn whole_fields(out: &[u8], cut: bool) -> &[u8] {
+    if !cut {
+        return out;
+    }
+    out.iter()
+        .rposition(|&b| b == 0)
+        .map_or(&[], |at| &out[..=at])
+}
+
+fn untracked_binary(path: &Path) -> bool {
+    use std::io::Read;
+    // Opened without following a link and without blocking (a FIFO swapped in for the file must not hold git.diff), then checked
+    // on the handle: what was opened is what is judged.
+    let Ok(file) = agora_platform::open_read_no_follow(path) else {
+        return false;
+    };
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        return false;
+    }
+    let mut head = Vec::new();
+    file.take(8_000).read_to_end(&mut head).is_ok() && head.contains(&0)
+}
+
+/// ADR-0071: every changed file in the scope [`diff_with`] shows (the same base, pathspec and hardening): the tracked changes as git's
+/// name-status says them, renames found, then the untracked files the diff shows as added. At most [`MAX_CHANGED_PATHS`]; the flag says
+/// more were left out. Names are as git wrote them, relative to the workspace.
+pub fn changed_paths(
+    worktree: &Path,
+    path: Option<&str>,
+) -> Result<(Vec<ChangedFile>, bool), GitError> {
+    with_links(worktree, || changed_paths_unchecked(worktree, path))
+}
+
+fn changed_paths_unchecked(
+    worktree: &Path,
+    path: Option<&str>,
+) -> Result<(Vec<ChangedFile>, bool), GitError> {
+    let literal = path.map(|p| format!(":(literal){p}"));
+    let tracked_against = |base: &str| {
+        git_capped_bytes(
+            worktree,
+            &[
+                "diff",
+                "--raw",
+                "--numstat",
+                "-z",
+                "-M",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-textconv",
+                SUBMODULE_COMMITS_ONLY,
+                "--relative",
+                base,
+                "--",
+                literal.as_deref().unwrap_or("."),
+            ],
+            MAX_CHANGED_READ,
+        )
+    };
+    let (raw, mut cut) = match tracked_against("HEAD") {
+        Ok(r) => r,
+        Err(_) if no_commit_yet(worktree) => tracked_against(empty_tree(worktree))?,
+        Err(e) => return Err(e),
+    };
+    let mut files = parse_raw_numstat(whole_fields(&raw, cut));
+    let mut ls = vec!["ls-files", "--others", "--exclude-standard", "-z"];
+    if let Some(p) = &literal {
+        ls.extend(["--", p]);
+    }
+    let (listed, ls_cut) = git_capped_bytes(worktree, &ls, MAX_CHANGED_READ)?;
+    let listed = whole_fields(&listed, ls_cut);
+    cut |= ls_cut;
+    let mut sniffed = 0;
+    for name in listed.split(|&b| b == 0).filter(|n| !n.is_empty()) {
+        if files.len() > MAX_CHANGED_PATHS {
+            break;
+        }
+        // At most MAX_SNIFFED new files are opened to tell binary ones (8,000 bytes each); the rest count as text.
+        let binary = sniffed < MAX_SNIFFED
+            && std::str::from_utf8(name).is_ok_and(|n| {
+                sniffed += 1;
+                untracked_binary(&worktree.join(n))
+            });
+        files.push(ChangedFile {
+            path: name.to_vec(),
+            kind: ChangeKind::Added,
+            old_path: Vec::new(),
+            binary,
+        });
+    }
+    if files.len() > MAX_CHANGED_PATHS {
+        files.truncate(MAX_CHANGED_PATHS);
+        cut = true;
+    }
+    Ok((files, cut))
+}
+
 /// A changed secret file (ADR-0080): named, counted, never shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SecretChange {
@@ -1714,6 +1936,112 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
                 let _ = fs::remove_dir_all(self.wt(suffix));
             }
         }
+    }
+
+    /// ADR-0071: every changed file of the diff's scope, as git names it: modified, deleted, renamed (with where it came from), a binary
+    /// one marked, and the untracked ones the diff shows as added (a binary one by its NUL). A path limits the scope as for the diff.
+    #[test]
+    fn the_diff_names_every_changed_file() {
+        let r = Repo::new(None);
+        fs::write(r.dir.join("b.txt"), "bee\n").expect("write");
+        fs::write(
+            r.dir.join("c.txt"),
+            "a long enough line to be found again\nand another\n",
+        )
+        .expect("write");
+        fs::write(r.dir.join("blob.bin"), [0u8, 1, 2, 0, 3]).expect("write");
+        r.commit("second");
+        fs::write(r.dir.join("a.txt"), "two\n").expect("write");
+        fs::remove_file(r.dir.join("b.txt")).expect("rm");
+        r.git(&["mv", "c.txt", "d.txt"]);
+        fs::write(r.dir.join("blob.bin"), [0u8, 9, 9, 0]).expect("write");
+        fs::write(r.dir.join("new.txt"), "new\n").expect("write");
+        fs::write(r.dir.join("new.bin"), [7u8, 0, 7]).expect("write");
+
+        let (files, cut) = changed_paths(&r.dir, None).expect("paths");
+        assert!(!cut);
+        let find = |p: &str| {
+            files
+                .iter()
+                .find(|f| f.path == p.as_bytes())
+                .unwrap_or_else(|| panic!("{p}: {files:?}"))
+        };
+        assert_eq!(find("a.txt").kind, ChangeKind::Modified);
+        assert_eq!(find("b.txt").kind, ChangeKind::Deleted);
+        let d = find("d.txt");
+        assert_eq!(
+            (d.kind, d.old_path.as_slice()),
+            (ChangeKind::Renamed, b"c.txt".as_slice())
+        );
+        assert!(find("blob.bin").binary && !find("a.txt").binary);
+        assert_eq!(find("new.txt").kind, ChangeKind::Added);
+        assert!(!find("new.txt").binary && find("new.bin").binary);
+        assert_eq!(files.len(), 6, "{files:?}");
+        // A path limits it as it limits the diff.
+        let (one, _) = changed_paths(&r.dir, Some("a.txt")).expect("paths");
+        assert_eq!(
+            one.iter().map(|f| f.path.clone()).collect::<Vec<_>>(),
+            vec![b"a.txt".to_vec()]
+        );
+    }
+
+    /// ADR-0071: git's `--raw --numstat -z` output is read back exactly, a rename's two names and a binary's `-` counts included.
+    #[test]
+    fn a_cut_name_list_keeps_only_whole_names() {
+        assert_eq!(whole_fields(b"a.txt\0src/secr", true), b"a.txt\0");
+        assert_eq!(whole_fields(b"src/secr", true), b"");
+        // Negative control: an uncut list is read as it is.
+        assert_eq!(whole_fields(b"a.txt\0b", false), b"a.txt\0b");
+    }
+
+    /// F1 of the t-625 review: a new file is judged by what was opened, without following a link or waiting on a FIFO.
+    #[test]
+    fn telling_a_binary_file_never_follows_a_link_or_waits() {
+        let r = Repo::new(None);
+        fs::write(r.dir.join("b.bin"), b"x\0y").expect("write");
+        fs::write(r.dir.join("t.txt"), b"text").expect("write");
+        assert!(untracked_binary(&r.dir.join("b.bin")));
+        assert!(!untracked_binary(&r.dir.join("t.txt")));
+        if agora_platform::symlink(&r.dir.join("b.bin"), &r.dir.join("link.bin")).is_ok() {
+            assert!(!untracked_binary(&r.dir.join("link.bin")));
+        }
+        let fifo = r.dir.join("pipe");
+        if Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .is_ok_and(|s| s.success())
+            && fs::metadata(&fifo).is_ok_and(|m| !m.is_file())
+        {
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(untracked_binary(&fifo));
+            });
+            assert_eq!(
+                rx.recv_timeout(std::time::Duration::from_secs(5)),
+                Ok(false),
+                "a FIFO is not waited on"
+            );
+        }
+    }
+
+    #[test]
+    fn raw_numstat_output_is_read_back() {
+        let out = b":100644 100644 aaa bbb M\0a.txt\0:100644 100644 aaa aaa R100\0old.txt\0new.txt\0:000000 100644 0 ccc A\0x.bin\x003\t1\ta.txt\x000\t0\t\0old.txt\0new.txt\0-\t-\tx.bin\0";
+        let files = parse_raw_numstat(out);
+        assert_eq!(files.len(), 3);
+        assert_eq!(
+            (
+                files[1].kind,
+                files[1].path.as_slice(),
+                files[1].old_path.as_slice()
+            ),
+            (
+                ChangeKind::Renamed,
+                b"new.txt".as_slice(),
+                b"old.txt".as_slice()
+            )
+        );
+        assert!(files[2].binary && !files[0].binary && !files[1].binary);
     }
 
     /// #941 (RM-35): a repository with no commit yet is a normal state, not a failure. Its files are all new: what is staged and

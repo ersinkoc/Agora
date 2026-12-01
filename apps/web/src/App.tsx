@@ -11,7 +11,7 @@ import { QuotaProvider } from './components/Quota';
 import { demoDiff, demoFiles } from './demoWorkspace';
 import { chooseLanguage, getLanguage, subscribeLanguage, t } from './i18n';
 import { nextNeedingMe, type AgentTileModel, type ResumeAction } from './model';
-import type { DiffSource } from './net/diff';
+import { diffSource, type DiffSource } from './net/diff';
 import { usePairing } from './net/usePairing';
 import { mayChange, ownsMachines, type PersonRole } from './net/role';
 import { PairRequest } from './components/PairRequest';
@@ -665,9 +665,7 @@ export function App() {
   const loadDiff = useCallback(async (a: AgentTileModel, path = ''): Promise<DiffSource> => {
     if (!api || !a.workspaceRef) return '';
     const ok = await api.command(a.workspaceRef.node, a.workspaceRef.directory ? { workspaceQuery: { workspaceId: a.workspaceRef.id, operation: 'diff', path } } : { gitDiff: { worktreeId: a.workspaceRef.id, path } });
-    const diff = ok.gitDiff?.diff ?? '';
-    const secret = (ok.gitDiff?.secretFiles ?? []).map((c) => ({ path: c.path ?? '', added: Number(c.added ?? 0), removed: Number(c.removed ?? 0) }));
-    return secret.length > 0 ? { diff, secretFiles: secret } : diff;
+    return diffSource(ok.gitDiff);
   }, [api]);
 
   // File access per workspace, kept stable so an open file browser does not reload when the fleet updates.

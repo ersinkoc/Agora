@@ -33,10 +33,14 @@ The review screen opens from an agent's "files changed" chip, from Changes in De
   The file's own diff is read again to catch a change inside a folded region, except for a renamed file: a diff of the new
   name alone cannot pair it with the old one, so only the diff's own lines are checked, and a change made since inside a
   folded region of a renamed file goes unnoticed. A read that completes after the changes were read again is dropped.
-- A diff the node cuts at 512 KiB says so, with how many files were read and at least how many of the files the machine counts
-  are not listed (the node counts an untracked folder as one path, so the number is a floor); the cut-off last file can be read
-  on its own (`git.diff` with a path). Naming every file after the cut needs the node's list of paths (ADR pending, option A of
-  the web review follow-up).
+- A diff the node cuts at 512 KiB says so. A machine that names every changed file (ADR-0071) gets each one in the list: the
+  files the text does not reach (or new files past the 50 the text shows) are marked "not read" in place of their counts, the
+  notice says how many of how many have no lines here, and the screen opens on a file it could read. Picking one says why it has
+  no lines and offers "Read only this file" (`git.diff` with its path); once read, the list counts it. A binary one says it is
+  binary. A copy shows as added and a change of type as changed. The cut-off last file can be read on its own the same way. From an older machine, with no names, the notice says how
+  many files were read and at least how many of the files the machine counts are not listed (the node counts an untracked folder
+  as one path, so the number is a floor). Screens: `changes-unread-*.png`, `changes-unread-read-*.png`
+  (`scripts/screenshots-changes-unread.mjs`).
 - Very long files are drawn in parts ("Show all N lines"). Shown whole, past 3 000 rows, only the rows near the view are drawn,
   one line high each (1.25 rem, so they follow the text size) and unwrapped (scroll sideways; Wrap is off there), so neither
   "Show all" nor side by side holds the page.

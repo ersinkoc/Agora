@@ -357,7 +357,8 @@ sign: everything it says is on screen too.
     and `ı`/`I` included). `/` filters the tree. The whole file can be copied.
   - The tree is one Tab stop: arrows move between the items shown, Right opens a folder and goes into it, Left goes back up and
     closes it, Home and End go to the ends.
-  - When the changes are larger than 512 KiB, the files after the cut carry no mark, and the tree says so with the machine's count.
+  - When the changes are larger than 512 KiB, a machine that names every changed file (ADR-0071) still marks each one. From an older
+    machine the files after the cut carry no mark, and the tree says so with the machine's count.
   - In a narrow pane the tree sits above the file.
   - Syntax colours (highlight.js, loaded on demand) for files up to 128 KiB in about 25 languages, chosen by file name.
   - Not built yet: a lock mark on a file in the file browser (the task board lists the leases an agent holds), editing.

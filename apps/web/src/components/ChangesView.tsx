@@ -5,8 +5,8 @@ import { decodeText } from '../net/files';
 import { markRanges } from '../net/highlight';
 import { useHighlightedFile, useHighlightedLines } from '../highlight/useHighlight';
 import {
-  baseName, byFolder, firstVisible, readDiff, changedSpan, lineEndingOnly, countByStatus, fileLines, gapLines, gapsOf, isTruncated, matchesFile, pairedLines, parseDiff,
-  sameChange, splitRows, diffText, type DiffFile, type DiffLine, type DiffSource, type DiffStatus, type Gap,
+  baseName, byFolder, firstVisible, readDiff, changedSpan, lineEndingOnly, countByStatus, diffCut, fileLines, gapLines, gapsOf, matchesFile, namesAll, pairedLines, parseDiff,
+  sameChange, splitRows, type DiffFile, type DiffLine, type DiffSource, type DiffStatus, type Gap,
 } from '../net/diff';
 import { Rounds } from '../net/rounds';
 import { Icon } from './Icon';
@@ -50,7 +50,8 @@ export function ChangesView({ load, read, changed }: {
   /** How many files the node counts as changed: says how many a diff cut at 512 KiB leaves out. */
   changed?: number;
 }) {
-  const [diff, setDiff] = useState<{ files: DiffFile[]; truncated: boolean } | 'loading' | 'failed'>('loading');
+  // `named`: the node named every changed file (ADR-0071), so a file the cut text does not reach is in the list, marked unread.
+  const [diff, setDiff] = useState<{ files: DiffFile[]; truncated: boolean; named: boolean } | 'loading' | 'failed'>('loading');
   const [round, setRound] = useState(0);
   const [selected, setSelected] = useState<string | undefined>();
   const [filter, setFilter] = useState<Filter>('all');
@@ -85,7 +86,7 @@ export function ChangesView({ load, read, changed }: {
       (text) => {
         if (!live) return;
         const files = readDiff(text);
-        setDiff({ files, truncated: isTruncated(diffText(text)) });
+        setDiff({ files, truncated: diffCut(text), named: namesAll(text) });
         setSelected((s) => (s !== undefined && files.some((f) => f.path === s) ? s : firstVisible(files)));
       },
       () => { if (live) setDiff('failed'); },
@@ -111,6 +112,9 @@ export function ChangesView({ load, read, changed }: {
   const listed = files.find((f) => f.path === selected);
   const loaded = selected !== undefined ? single.get(selected) : undefined;
   const file = loaded && loaded !== 'loading' && loaded !== 'failed' ? loaded : listed;
+
+  // A file read on its own (one cut off, or one the cut text did not reach), as the list counts it.
+  const readAlone = (path: string): DiffFile | undefined => { const x = single.get(path); return x && x !== 'loading' && x !== 'failed' ? x : undefined; };
 
   const select = useCallback((path: string | undefined) => {
     setSelected(path);
@@ -227,7 +231,7 @@ export function ChangesView({ load, read, changed }: {
           title={windowed ? t('changes-wrap-long') : undefined} onClick={() => setWrap((w) => !w)}>{t('changes-wrap')}</button>}
         <button type="button" className="ide-iconbtn" onClick={() => setRound((r) => r + 1)} aria-label={t('changes-refresh')} title={t('changes-refresh')}><Icon name="restore" /></button>
       </div>
-      {diff.truncated && <p role="status" className="m-0 flex-none border-b border-line bg-tint-accent px-3 py-1.5 text-xs text-ink">{truncatedText(files.length, changed)}</p>}
+      {(diff.truncated || (diff.named && files.some((f) => f.unread))) && <p role="status" className="m-0 flex-none border-b border-line bg-tint-accent px-3 py-1.5 text-xs text-ink">{diff.named ? namedText(files, diff.truncated) : truncatedText(files.length, changed)}</p>}
 
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <div role="listbox" tabIndex={0} aria-label={t('changes-list')} aria-activedescendant={activeOption}
@@ -254,7 +258,8 @@ export function ChangesView({ load, read, changed }: {
                     <span className={`min-w-0 flex-1 truncate font-mono text-xs ${f.status === 'deleted' ? 'text-muted line-through' : ''}`} dir="ltr">{visibleText(baseName(f.path))}</span>
                     {f.partial && <span className="text-xs text-muted" title={t('changes-partial')}>…</span>}
                     {f.secret && <span className="flex-none text-muted" title={t('changes-secret')}><Icon name="lock" className="size-3" /><span className="sr-only">{t('changes-secret')}</span></span>}
-                    {!f.binary && <Counts added={f.added} removed={f.removed} />}
+                    {f.unread && !readAlone(f.path) ? <span className="flex-none text-xs text-muted" title={t('changes-unread')}>{t('changes-unread-mark')}</span>
+                      : !f.binary && <Counts added={readAlone(f.path)?.added ?? f.added} removed={readAlone(f.path)?.removed ?? f.removed} />}
                   </div>
                 ))}
               </div>
@@ -273,7 +278,7 @@ export function ChangesView({ load, read, changed }: {
                   <span className="font-semibold text-ink">{visibleText(baseName(file.path))}</span>
                   {file.oldPath && <span className="ms-2 text-xs text-muted">{t('changes-renamed-from', { name: visibleText(file.oldPath) })}</span>}
                 </span>
-                {!file.binary && <Counts added={file.added} removed={file.removed} />}
+                {!file.binary && !file.unread && <Counts added={file.added} removed={file.removed} />}
                 {read && gapsOf(file).length > 0 && <button type="button" className="ide-iconbtn w-auto px-2 text-xs" aria-pressed={whole.has(file.path)} onClick={() => toggleWhole(file)}>{t('changes-whole-file')}</button>}
                 <button type="button" className="ide-iconbtn" disabled={at <= 0} onClick={() => step(-1)} aria-label={t('changes-prev')} title={`${t('changes-prev')} (k)`}><Icon name="chevron" className="-rotate-90" /></button>
                 <button type="button" className="ide-iconbtn" disabled={at < 0 || at >= order.length - 1} onClick={() => step(1)} aria-label={t('changes-next')} title={`${t('changes-next')} (j)`}><Icon name="chevron" className="rotate-90" /></button>
@@ -304,6 +309,13 @@ export function truncatedText(listed: number, changed: number | undefined): stri
   return changed !== undefined && changed > listed
     ? t('changes-truncated-count', { count: listed, total: changed, min: changed - listed })
     : t('changes-truncated');
+}
+// From a node that names every changed file (ADR-0071): how many have no lines on screen (each can be read on its own), because the
+// text was cut at 512 KiB or because the diff shows at most 50 new files git does not track.
+export function namedText(files: readonly DiffFile[], cut: boolean): string {
+  const unread = files.filter((f) => f.unread).length;
+  if (unread === 0) return t('changes-truncated');
+  return t(cut ? 'changes-truncated-unread' : 'changes-unread-count', { count: unread, total: files.length });
 }
 const optionId = (path: string) =>`changes-${encodeURIComponent(path).replace(/%/g, '_')}`;
 
@@ -368,9 +380,9 @@ export function FileBody({ file, layout, wrap, text, opened, canExpand, onOpenGa
   const oneSided = file.status === 'added' || file.status === 'deleted';
 
   const notices: ReactNode[] = [];
-  if (file.partial) {
+  if (file.partial || (file.unread && !file.binary)) {
     notices.push(<div key="partial" className="flex flex-wrap items-center gap-2 border-b border-line bg-tint-accent px-3 py-1.5 text-xs">
-      <span>{t('changes-partial')}</span>
+      <span>{t(file.unread ? 'changes-unread' : 'changes-partial')}</span>
       {single === 'loading' ? <span className="text-muted">{t('start-loading')}</span>
         : <button type="button" className="button" onClick={onLoadSingle}>{t('changes-load-file')}</button>}
       {single === 'failed' && <span role="alert" className="text-danger">{t('changes-load-file-failed')}</span>}
@@ -383,6 +395,7 @@ export function FileBody({ file, layout, wrap, text, opened, canExpand, onOpenGa
 
   if (file.secret) return <div role="note" className="flex items-start gap-2 p-4 text-muted"><Icon name="lock" className="mt-0.5 size-4" /><div><p className="m-0 font-semibold text-ink">{t('changes-secret')}</p><p className="m-0 text-xs">{t('files-secret')}</p></div></div>;
   if (file.binary) return <>{notices}<p className="muted p-4">{t('changes-binary')}</p></>;
+  if (file.unread) return <>{notices}</>;
   if (file.hunks.length === 0) return <>{notices}<p className="muted p-4">{t('changes-no-lines')}</p></>;
 
   let budget = showAll ? Infinity : ROW_LIMIT;

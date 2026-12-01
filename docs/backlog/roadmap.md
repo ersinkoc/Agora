@@ -221,7 +221,7 @@ checkpoint and retention decision.
   - [x] the event and the snapshot field (`AgentRunsInside`, `AgentSnapshot.runs_inside`; schema approved 2026-11-26)
   - [x] the "Claude Code in Shell" chip in the windows and the TUI line
   - [x] the **win** lookup (step 3, measured on WHITE first; ADR-0094 Amendment A)
-- [ ] **M3.5 The diff names every changed file** (ADR-0071, **schema**): `GitDiffResult.paths`, the review screen says what is not shown
+- [x] **M3.5 The diff names every changed file** (ADR-0071, **schema**): `GitDiffResult.paths`, the review screen says what is not shown (t-625; the TUI's diff view still reads the text)
 - [x] **M3.6 A reply keeps its link across machines** (ADR-0074, schema approved 2026-11-28): `MeshPost.message_id` / `reply_to`, the broker and hub checks
 - [ ] **M3.7 Workspace clean-up and disk limits** (ADR-0064): the node cleans what it created, "Clean up workspaces", build output apart, disk watch, the cap
   - [x] the node records its worktrees and removes them after the grace period when nothing would be lost; `agora workspaces [clean]`;
