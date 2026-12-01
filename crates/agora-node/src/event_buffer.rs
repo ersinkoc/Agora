@@ -8,7 +8,8 @@
 //! Layout in the buffer directory:
 //! - `events.log`: header (`AGORAEV1`, `first_seq` u64 LE) then records `len` u32 LE, `checksum` u32 LE
 //!   (FNV-1a of the payload), payload. A record cut short by a crash or failing its checksum ends the log;
-//!   the damaged tail is truncated on open, so a torn final write never poisons earlier events.
+//!   the damaged tail is truncated on open, so a torn final write never poisons earlier events; a write that fails part way (a full
+//!   disk) is cut off at once, so it never poisons later ones either.
 //! - `ack`: the acknowledged sequence number, u64 LE, replaced atomically (write + rename).
 //!
 //! Size is capped. When the log outgrows `max_bytes`, the oldest events are dropped down to 80% of the cap.
@@ -109,6 +110,12 @@ pub struct DiskEventLog {
     /// Current file length.
     end: u64,
     max_bytes: u64,
+    /// t-582: a failed append's partial record could not be cut off: the next append cuts it off first, or fails rather than write
+    /// after it.
+    torn: bool,
+    /// Test seam: the next record write stops after this many bytes and fails (a short write, then `ENOSPC`).
+    #[cfg(test)]
+    fail_after: Option<usize>,
 }
 
 impl DiskEventLog {
@@ -153,6 +160,9 @@ impl DiskEventLog {
             acked,
             end: pos,
             max_bytes,
+            torn: false,
+            #[cfg(test)]
+            fail_after: None,
         })
     }
 
@@ -210,8 +220,17 @@ impl DiskEventLog {
                 "event sequence exhausted",
             ));
         };
+        // t-582: a record cut short by a failed write is never followed by another: it is cut off at once, or before the next write.
+        if self.torn {
+            self.cut_back()?;
+        }
         let buf = encode(payload)?;
-        self.file.write_all(&buf)?;
+        if let Err(e) = self.write_record(&buf) {
+            if self.cut_back().is_err() {
+                self.torn = true;
+            }
+            return Err(e);
+        }
         self.offsets.push(self.end);
         self.end += buf.len() as u64;
         let evicted_unacked = if self.end > self.max_bytes {
@@ -223,6 +242,23 @@ impl DiskEventLog {
             seq,
             evicted_unacked,
         })
+    }
+
+    /// Cuts the file back to the end of the last whole record and writes from there again (t-582).
+    fn cut_back(&mut self) -> io::Result<()> {
+        self.file.set_len(self.end)?;
+        self.file.seek(SeekFrom::Start(self.end))?;
+        self.torn = false;
+        Ok(())
+    }
+
+    fn write_record(&mut self, buf: &[u8]) -> io::Result<()> {
+        #[cfg(test)]
+        if let Some(n) = self.fail_after.take() {
+            self.file.write_all(&buf[..n.min(buf.len())])?;
+            return Err(io::Error::other("injected short write"));
+        }
+        self.file.write_all(buf)
     }
 
     /// Flush buffered data to stable storage.
@@ -514,6 +550,29 @@ mod tests {
         assert_eq!(log.replay_after(3).unwrap(), evs(4..=5));
         assert!(log.replay_after(5).unwrap().is_empty());
         assert!(log.replay_after(99).unwrap().is_empty());
+    }
+
+    /// t-582: an append that fails after writing part of its record (a disk that fills mid-write: a short write, then `ENOSPC`)
+    /// leaves nothing behind, so the events appended after it are stored where the log says and replayed, also after a restart.
+    /// Before, the partial bytes stayed: the next record landed after them while its offset said otherwise, every later replay stopped
+    /// at the torn record (the uplink sent nothing more), and the next open cut off every event appended after the failure.
+    #[test]
+    fn a_failed_append_leaves_nothing_behind() {
+        let d = dir();
+        {
+            let mut log = DiskEventLog::open(&d, 1 << 20).unwrap();
+            log.append(&ev(1)).unwrap();
+            log.append(&ev(2)).unwrap();
+            log.fail_after = Some(5);
+            assert!(log.append(&ev(3)).is_err());
+            // The caller goes on (a full disk must never stop agents): the next event gets the same number.
+            assert_eq!(log.append(&ev(3)).unwrap().seq, 3);
+            assert_eq!(log.append(&ev(4)).unwrap().seq, 4);
+            assert_eq!(log.replay_after(0).unwrap(), evs(1..=4));
+        }
+        let log = DiskEventLog::open(&d, 1 << 20).unwrap();
+        assert_eq!(log.replay_after(0).unwrap(), evs(1..=4));
+        assert_eq!(log.next_seq(), 5);
     }
 
     #[test]
