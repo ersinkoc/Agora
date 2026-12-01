@@ -142,3 +142,12 @@ the release is not of the node's channel).
 3. `agora hub releases add | list | remove` and the schema above with its golden fixtures; `ReleaseList`, `ReleaseFetch` and its stream.
 4. `NodeUpdate` with `node-update-v1` verified on the node; `update.auto` and `update.channel` in the node policy.
 5. The window: one machine, then the whole fleet.
+
+Built (2026-12-01, t-601): steps 1 to 4. The node checks a `NodeUpdate` where it runs (the hub's and the local socket's alike), fetches
+the release under its own credit into a fresh private folder, checks it against its own pin and its own copy of the entry, copies it
+beside the program, keeps the previous as `<program>.previous`, renames it over the program and ends with exit code 75. `agora supervise
+node` tells its node `AGORA_SUPERVISOR=update-v1` and the program it resolved at its start (`AGORA_PROGRAM`), starts it again at once on
+that code, and puts the previous program back (and records the release in `<data>/update-failed`) unless the new node writes its
+version in `run/node.version` within 60 s: "started on this machine" (control socket bound, ledger read), never "reached the hub"
+(on macOS an ad hoc signed build may need the Local Network permission again, which `agora status` names). The program Windows moves
+aside (`.old`, `.old-<pid>-<n>`) is removed when the supervisor starts. `update.auto` is read and not used yet; step 5 is next.

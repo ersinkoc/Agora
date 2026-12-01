@@ -1074,6 +1074,34 @@ mod tests {
     /// #983: a holder keeps no more agents than one `List` reply can name. A `Start` or `StartPipe` past its capacity (terminal and
     /// pipe agents together) is refused with `Failed`, which the node takes as "run it yourself", and nothing is started; `List`
     /// still answers with what it keeps.
+    /// ADR-0019 Amendment A (t-601, white's note): after a put-back the node is older than a holder the newer node may have started.
+    /// A holder takes up a node that speaks any link version a released node used, the first one included, so the agents held stay
+    /// reachable after a rollback; dropping an old version must break this test first.
+    #[test]
+    fn a_holder_takes_up_a_node_of_every_older_link_version() {
+        let me = std::process::id();
+        let mine = agora_platform::process_start_time(me).unwrap();
+        for version in [LINK_VERSION, LINK_VERSION_PIPES, LINK_VERSION_PROOF] {
+            let home = std::env::temp_dir().join(format!("agora-hold-v{version}-{me}"));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let mut holder = Holder::open(&home, Box::new(move |_| Some(mine))).unwrap();
+            let socket = socket_path(&home);
+            let node = std::thread::spawn(move || {
+                agora_node::holder_link::Client::connect_with_version(&socket, version).map(|_| ())
+            });
+            let until = std::time::Instant::now() + Duration::from_secs(10);
+            while holder.accept() == 0 && std::time::Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let got = node.join().unwrap();
+            assert!(got.is_ok(), "version {version}: {:?}", got.err());
+            assert_eq!(holder.node.as_ref().map(|n| n.version), Some(version));
+            drop(holder);
+            let _ = std::fs::remove_dir_all(&home);
+        }
+    }
+
     #[test]
     fn a_full_holder_refuses_another_start_and_its_list_still_fits() {
         let home = std::env::temp_dir().join(format!("agora-full-{}", std::process::id()));

@@ -1058,6 +1058,11 @@ where
     if has_handoffs {
         capabilities.push(agora_protocol::handshake::TASK_HANDOFF_V1);
     }
+    // ADR-0019 Amendment A: offered only under a supervisor that restarts into an update and names the program it runs, so a window
+    // offers no update to a node that would only answer `update.supervisor_too_old`.
+    if crate::updates::supervised_for_updates() {
+        capabilities.push(crate::updates::CAPABILITY);
+    }
     // ADR-0112: offered only when the node's policy allows the hub-wide view (`mesh.fleet`), so a hub never sees it agreed otherwise.
     if mesh.as_ref().is_some_and(|mesh| mesh.fleet_allowed()) {
         capabilities.push(agora_protocol::handshake::FLEET_STATUS_V1);

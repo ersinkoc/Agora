@@ -1375,13 +1375,21 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
                 }
             }
             (Some(l), _) => match supervised_child(l.pid) {
+                // ADR-0019 Amendment A: after an update the supervisor (whose version the lock names) still runs the program it was
+                // started from; the node's own version is the one it wrote when it came up (white's note on t-601).
                 Some(child) => say.out(
                     key!("status-running-supervised"),
                     &[
                         ("role", label),
                         ("pid", i64::from(child).into()),
                         ("supervisor", i64::from(l.pid).into()),
-                        ("version", l.version.into()),
+                        (
+                            "version",
+                            agora_node::updates::read_started(&h.join("run"))
+                                .filter(|(_, pid)| matches!(role, Role::Node) && *pid == child)
+                                .map_or(l.version, |(v, _)| v)
+                                .into(),
+                        ),
                     ],
                 ),
                 None => say.out(

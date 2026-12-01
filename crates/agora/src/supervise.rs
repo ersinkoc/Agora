@@ -82,6 +82,113 @@ pub(crate) enum Event {
     AlreadyRunning,
     /// Before a start: the lock no longer names this supervisor (`agora down` ran, or another took over).
     LostLock,
+    /// ADR-0019 Amendment A: the node put release `version` in place and ended to hand over; started again at once.
+    UpdateRestart { version: String },
+    /// The node of release `version` started (it wrote its version): the update is done.
+    Updated { version: String },
+    /// The node of release `version` did not start in time: the previous program was put back and starts; the release is recorded as
+    /// failed and never applied again.
+    PutBack { version: String },
+}
+
+/// How long the node of a new release has to say it started ([`agora_node::updates::VERSION_FILE`]) before the previous program is
+/// put back.
+pub(crate) const UPDATE_START_WAIT: Duration = Duration::from_secs(60);
+
+/// ADR-0019 Amendment A decisions 5 and 6: what the supervisor does about a node's update (a hub has none).
+pub(crate) trait Updater {
+    /// The child ended with `end`: the release it handed over, to start at once; `None` for any other end (a hand-off left without
+    /// the update's exit code is forgotten).
+    fn handed_over(&mut self, end: End) -> Option<String>;
+    /// Whether the child `pid` started for that release said it is up.
+    fn started(&mut self, pid: u32) -> bool;
+    /// It did not: the previous program is put back (and the release recorded as failed).
+    fn put_back(&mut self) -> std::io::Result<()>;
+    /// It did: the hand-off is forgotten.
+    fn done(&mut self);
+}
+
+/// No updates (a hub; the tests of the restart rule).
+pub(crate) struct NoUpdates;
+
+impl Updater for NoUpdates {
+    fn handed_over(&mut self, _: End) -> Option<String> {
+        None
+    }
+    fn started(&mut self, _: u32) -> bool {
+        true
+    }
+    fn put_back(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn done(&mut self) {}
+}
+
+/// A node's updates: the program this supervisor runs (resolved at its start, `AGORA_PROGRAM` for the node) and its `run` folder.
+pub(crate) struct NodeUpdater {
+    program: PathBuf,
+    run: PathBuf,
+    handoff: Option<agora_node::updates::Handoff>,
+}
+
+impl NodeUpdater {
+    pub(crate) fn new(program: PathBuf, run: PathBuf) -> Self {
+        Self {
+            program,
+            run,
+            handoff: None,
+        }
+    }
+
+    /// What earlier updates left: the program Windows moved aside (`.old`, `.old-<pid>-<n>`, removable once nothing runs it) and a
+    /// copy that was never renamed (`.new`); a hand-off no update is waiting on.
+    pub(crate) fn clean_leftovers(&self) {
+        use agora_node::updates::{beside, Handoff};
+        let _ = std::fs::remove_file(beside(&self.program, ".new"));
+        let _ = std::fs::remove_file(beside(&self.program, ".old"));
+        if let (Some(dir), Some(name)) = (self.program.parent(), self.program.file_name()) {
+            let prefix = format!("{}.old-", name.to_string_lossy());
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                if e.file_name().to_string_lossy().starts_with(&prefix) {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
+        Handoff::clear(&self.run);
+    }
+}
+
+impl Updater for NodeUpdater {
+    fn handed_over(&mut self, end: End) -> Option<String> {
+        use agora_node::updates::{Handoff, EXIT_UPDATE};
+        let h = Handoff::read(&self.run);
+        Handoff::clear(&self.run);
+        if end.signal != 0 || end.code != EXIT_UPDATE {
+            self.handoff = None;
+            return None;
+        }
+        let version = h.as_ref().map(|h| h.version.clone());
+        self.handoff = h;
+        version
+    }
+
+    fn started(&mut self, pid: u32) -> bool {
+        let want = self.handoff.as_ref().map(|h| h.version.as_str());
+        agora_node::updates::read_started(&self.run)
+            .is_some_and(|(v, p)| Some(v.as_str()) == want && p == pid)
+    }
+
+    fn put_back(&mut self) -> std::io::Result<()> {
+        let Some(h) = self.handoff.take() else {
+            return Ok(());
+        };
+        agora_platform::replace_executable(&h.previous, &self.program)?;
+        agora_node::updates::record_failed(&h.data_dir, &h.version, &h.sha256)
+    }
+
+    fn done(&mut self) {
+        self.handoff = None;
+    }
 }
 
 /// Runs children made by `start` by the rule until one stops, refuses, or the supervisor gives up or is asked to stop. `blocked` is
@@ -91,10 +198,14 @@ pub(crate) fn run(
     mut start: impl FnMut() -> std::io::Result<agora_platform::Bound>,
     mut blocked: impl FnMut() -> Option<Event>,
     mut note: impl FnMut(&Event),
+    updater: &mut dyn Updater,
+    update_wait: Duration,
 ) -> std::io::Result<i32> {
     let clock = Instant::now();
     let ms = |at: Instant| u64::try_from(at.duration_since(clock).as_millis()).unwrap_or(u64::MAX);
     let mut restarts = Restarts::default();
+    // ADR-0019 Amendment A: the release the child just started for, when it was handed over.
+    let mut updating: Option<String> = None;
     loop {
         if agora_platform::stop_requested() {
             note(&Event::StopRequest);
@@ -119,6 +230,34 @@ pub(crate) fn run(
         if agora_platform::stop_requested() {
             let _ = agora_platform::terminate_process(b.child.id());
         }
+        // ADR-0019 Amendment A decision 6: the node of a new release has `update_wait` to say it is up on this machine (whether it
+        // reaches its hub is not asked); else it is ended and the previous program is put back and started at once.
+        if let Some(version) = updating.take() {
+            let until = Instant::now() + update_wait;
+            let up = loop {
+                if updater.started(b.child.id()) {
+                    break true;
+                }
+                if agora_platform::stop_requested()
+                    || b.child.try_wait()?.is_some()
+                    || Instant::now() >= until
+                {
+                    break false;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            };
+            if up {
+                updater.done();
+                note(&Event::Updated { version });
+            } else if !agora_platform::stop_requested() {
+                agora_platform::forward_stop_to(None);
+                let _ = b.child.kill();
+                let _ = b.child.wait();
+                updater.put_back()?;
+                note(&Event::PutBack { version });
+                continue;
+            }
+        }
         // Wait without reaping, so the pid a stop request is passed on to stays this child's until the target is cleared.
         let ended = agora_platform::wait_unreaped(&b.child);
         agora_platform::forward_stop_to(None);
@@ -129,6 +268,15 @@ pub(crate) fn run(
             return Ok(0);
         }
         let end = End::of(&status);
+        // ADR-0019 Amendment A decision 5: a node that put a release in place and ended to hand over starts again at once (not a
+        // crash: the restart rule does not count it).
+        if let Some(version) = updater.handed_over(end) {
+            note(&Event::UpdateRestart {
+                version: version.clone(),
+            });
+            updating = Some(version);
+            continue;
+        }
         let now = ms(Instant::now());
         let up_ms = now.saturating_sub(began);
         let ending = if status.success() {
@@ -259,6 +407,7 @@ impl Record {
             Event::Refused { end, up_ms } => ("refused", *end, *up_ms, 0),
             Event::GaveUp { end } => ("gave-up", *end, 0, 0),
             Event::Stopped | Event::StopRequest => ("stopped", clean, 0, 0),
+            Event::PutBack { .. } => ("put-back", clean, 0, 0),
             _ => return None,
         };
         Some(Record {
@@ -349,6 +498,18 @@ fn text(say: &Say, role: Role, rule: &RestartRule, e: &Event) -> String {
         ),
         Event::AlreadyRunning => say.text(key!("supervise-already-running"), &[("role", r)]),
         Event::LostLock => say.text(key!("supervise-lost-lock"), &[("role", r)]),
+        Event::UpdateRestart { version } => say.text(
+            key!("supervise-update-restart"),
+            &[("role", r), ("version", version.clone().into())],
+        ),
+        Event::Updated { version } => say.text(
+            key!("supervise-updated"),
+            &[("role", r), ("version", version.clone().into())],
+        ),
+        Event::PutBack { version } => say.text(
+            key!("supervise-put-back"),
+            &[("role", r), ("version", version.clone().into())],
+        ),
     }
 }
 
@@ -460,6 +621,25 @@ pub fn supervise(say: &Say, word: &str, start: &Start) -> ExitCode {
         Ok(c) => c,
         Err(e) => return fail(&e),
     };
+    // ADR-0019 Amendment A: a node under this supervisor may update from its hub. It is told so, and which program it runs (resolved
+    // here, once: what a release replaces); what earlier updates left is cleaned first.
+    let mut node_updates = None;
+    if matches!(role, Role::Node) {
+        let program = PathBuf::from(cmd.get_program());
+        cmd.env(
+            agora_node::updates::SUPERVISOR_ENV,
+            agora_node::updates::SUPERVISOR_UPDATE,
+        )
+        .env(agora_node::updates::PROGRAM_ENV, &program);
+        let u = NodeUpdater::new(program, h.join("run"));
+        u.clean_leftovers();
+        node_updates = Some(u);
+    }
+    let mut no_updates = NoUpdates;
+    let updater: &mut dyn Updater = match node_updates.as_mut() {
+        Some(u) => u,
+        None => &mut no_updates,
+    };
     // Where the notes go: the role's log opened here (`--log`), or this process's error output, which the front door already points
     // at that log.
     let mut out: Box<dyn Write> = if start.log {
@@ -528,6 +708,8 @@ pub fn supervise(say: &Say, word: &str, start: &Start) -> ExitCode {
                 append_record(&record, &r);
             }
         },
+        updater,
+        UPDATE_START_WAIT,
     );
     match code {
         Ok(c) => planned(u8::try_from(c).unwrap_or(1)),
@@ -678,6 +860,8 @@ mod tests {
             },
             || None,
             |e| events.push(e.clone()),
+            &mut NoUpdates,
+            UPDATE_START_WAIT,
         )
         .unwrap();
         (rc, starts, events)
@@ -723,6 +907,173 @@ mod tests {
         );
     }
 
+    /// An updater as the tests script it: the first end with the update's code hands release 0.3.50 over; whether the node of
+    /// that release says it started; what was done.
+    struct Scripted {
+        starts_up: bool,
+        handed: bool,
+        put_back: usize,
+        done: usize,
+    }
+
+    impl Updater for Scripted {
+        fn handed_over(&mut self, end: End) -> Option<String> {
+            (end.code == agora_node::updates::EXIT_UPDATE
+                && !std::mem::replace(&mut self.handed, true))
+            .then(|| "0.3.50".to_string())
+        }
+        fn started(&mut self, _: u32) -> bool {
+            self.starts_up
+        }
+        fn put_back(&mut self) -> std::io::Result<()> {
+            self.put_back += 1;
+            Ok(())
+        }
+        fn done(&mut self) {
+            self.done += 1;
+        }
+    }
+
+    /// Runs children `plan` (each: how long, which code) under `updater`, with a short wait for an update's start.
+    fn supervise_plan(plan: &[(u64, i32)], updater: &mut Scripted) -> (usize, Vec<Event>) {
+        let mut starts = 0;
+        let mut events = Vec::new();
+        run(
+            &fast_rule(),
+            || {
+                let (after, code) = plan[starts.min(plan.len() - 1)];
+                starts += 1;
+                agora_platform::spawn_bound(&mut child(after, code))
+            },
+            || None,
+            |e| events.push(e.clone()),
+            updater,
+            Duration::from_millis(400),
+        )
+        .unwrap();
+        (starts, events)
+    }
+
+    /// ADR-0019 Amendment A: a node that ends to hand over a release starts again at once (no wait, no restart counted); once it
+    /// says it is up, the update is done.
+    #[test]
+    fn a_handed_over_update_restarts_at_once_and_is_done_once_up() {
+        let mut u = Scripted {
+            starts_up: true,
+            handed: false,
+            put_back: 0,
+            done: 0,
+        };
+        let (starts, events) =
+            supervise_plan(&[(100, agora_node::updates::EXIT_UPDATE), (300, 0)], &mut u);
+        assert_eq!(starts, 2);
+        assert_eq!(
+            events,
+            [
+                Event::UpdateRestart {
+                    version: "0.3.50".into()
+                },
+                Event::Updated {
+                    version: "0.3.50".into()
+                },
+                Event::Stopped
+            ]
+        );
+        assert_eq!((u.done, u.put_back), (1, 0));
+    }
+
+    /// The node of the new release never says it is up: it is ended, the previous program put back and started at once.
+    #[test]
+    fn an_update_that_does_not_start_is_put_back() {
+        let mut u = Scripted {
+            starts_up: false,
+            handed: false,
+            put_back: 0,
+            done: 0,
+        };
+        let (starts, events) = supervise_plan(
+            &[
+                (100, agora_node::updates::EXIT_UPDATE),
+                (5_000, 0),
+                (300, 0),
+            ],
+            &mut u,
+        );
+        assert_eq!(starts, 3);
+        assert_eq!(
+            events,
+            [
+                Event::UpdateRestart {
+                    version: "0.3.50".into()
+                },
+                Event::PutBack {
+                    version: "0.3.50".into()
+                },
+                Event::Stopped
+            ]
+        );
+        assert_eq!((u.done, u.put_back), (0, 1));
+    }
+
+    /// The node's updater on real files: the hand-off is taken only with the update's exit code, the start is the new release's
+    /// version from that child, a put-back renames the previous program over the program and records the release as failed, and
+    /// Windows' leftovers are cleaned.
+    #[test]
+    fn the_node_updater_reads_the_handoff_and_puts_the_previous_program_back() {
+        use agora_node::updates::{beside, write_started, Handoff, EXIT_UPDATE, HANDOFF_FILE};
+        let dir = std::env::temp_dir().join(format!("agora-node-updater-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (run_dir, data) = (dir.join("run"), dir.join("data"));
+        std::fs::create_dir_all(&run_dir).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        let program = dir.join("agora");
+        std::fs::write(&program, b"new").unwrap();
+        std::fs::write(beside(&program, ".previous"), b"old").unwrap();
+        for leftover in [".old", ".old-12-0", ".new"] {
+            std::fs::write(beside(&program, leftover), b"x").unwrap();
+        }
+        let handoff = Handoff {
+            version: "0.3.50".into(),
+            sha256: "e".repeat(64),
+            previous: beside(&program, ".previous"),
+            data_dir: data.clone(),
+        };
+        let mut u = NodeUpdater::new(program.clone(), run_dir.clone());
+        handoff.write(&run_dir).unwrap();
+        u.clean_leftovers();
+        for leftover in [".old", ".old-12-0", ".new"] {
+            assert!(!beside(&program, leftover).exists(), "{leftover}");
+        }
+        assert!(
+            !run_dir.join(HANDOFF_FILE).exists(),
+            "a hand-off nothing waits on is forgotten"
+        );
+        // A crash is not a hand-over, even with a hand-off on disk.
+        handoff.write(&run_dir).unwrap();
+        assert_eq!(u.handed_over(End { code: 1, signal: 0 }), None);
+        handoff.write(&run_dir).unwrap();
+        assert_eq!(
+            u.handed_over(End {
+                code: EXIT_UPDATE,
+                signal: 0
+            }),
+            Some("0.3.50".into())
+        );
+        // Up only when that release's node, this child, says so.
+        write_started(&run_dir, "0.3.49", 7).unwrap();
+        assert!(!u.started(7));
+        write_started(&run_dir, "0.3.50", 8).unwrap();
+        assert!(!u.started(7) && u.started(8));
+        u.put_back().unwrap();
+        assert_eq!(std::fs::read(&program).unwrap(), b"old");
+        assert!(agora_node::updates::failed_before(
+            &data,
+            "0.3.50",
+            &"e".repeat(64)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn nothing_starts_when_the_role_already_runs_or_the_lock_is_gone() {
         for blocker in [Event::AlreadyRunning, Event::LostLock] {
@@ -736,6 +1087,8 @@ mod tests {
                 },
                 || Some(blocker.clone()),
                 |e| events.push(e.clone()),
+                &mut NoUpdates,
+                UPDATE_START_WAIT,
             )
             .unwrap();
             assert_eq!((rc, starts), (0, 0));

@@ -247,6 +247,13 @@ pub const CAPABILITY: &str = "node.update.v1";
 /// (`AGORA_SUPERVISOR=update-v1`); without it an update is `update.supervisor_too_old` until the service is restarted once.
 pub const SUPERVISOR_ENV: &str = "AGORA_SUPERVISOR";
 pub const SUPERVISOR_UPDATE: &str = "update-v1";
+/// Whether this process runs under a supervisor that restarts into an update ([`SUPERVISOR_ENV`]) and names the program it runs
+/// ([`PROGRAM_ENV`]): only then does the node offer [`CAPABILITY`].
+pub fn supervised_for_updates() -> bool {
+    std::env::var(SUPERVISOR_ENV).is_ok_and(|v| v == SUPERVISOR_UPDATE)
+        && std::env::var_os(PROGRAM_ENV).is_some_and(|p| !p.is_empty())
+}
+
 /// `<data>/update-failed`: the releases that failed here (`version sha256` per line), never applied again.
 pub const FAILED_FILE: &str = "update-failed";
 /// `<data>/update-staging`: each update's own private folder, under it; what an earlier update left (a crash) is removed first.

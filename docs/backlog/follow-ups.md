@@ -391,3 +391,5 @@ No repro on gmktec-ubuntu either (2026-11-30): the resync tests 36 times, 6 at a
 
 - Windows `control.rs` timing: one more test seen on 0.3.40's main runs, name not recorded (the stuck-write test's 5 s budget is
   now 20 s).
+- t-601: after a hub-driven update on macOS, an ad hoc signed node that lost the Local Network permission says so only in `agora status`
+  (`status-node-link-unreachable-macos`); the window should say it too once the node is linked again (mac/agent-40's answer, 2026-12-01).
