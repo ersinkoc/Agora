@@ -44,6 +44,23 @@ impl Preparer {
         node: &str,
         request: &GitHubActionPrepare,
     ) -> Result<GitHubPreparedAction, Error> {
+        self.prepare_with(node, request, |binding, input| {
+            let api = self.api.get_or_init(|| Http::new(Arc::clone(&self.stop)));
+            app_jwt(&self.data, binding.app_id)
+                .and_then(|jwt| install(api, binding, &jwt))
+                .and_then(|installation| revision(api, &installation, input))
+        })
+    }
+
+    fn prepare_with(
+        &self,
+        node: &str,
+        request: &GitHubActionPrepare,
+        read_revision: impl FnOnce(
+            &Binding,
+            &GitHubActionDraftInput,
+        ) -> Result<(String, String), PollError>,
+    ) -> Result<GitHubPreparedAction, Error> {
         let input = validate(request)?;
         let mut next = self.next.try_lock().map_err(|_| rate_limited())?;
         if next.is_some_and(|time| Instant::now() < time) {
@@ -51,10 +68,7 @@ impl Preparer {
         }
         let project = agora_core::fold_project_id(&request.project_id);
         let binding = find_binding(&self.data, project.as_ref(), request.repository_id)?;
-        let api = self.api.get_or_init(|| Http::new(Arc::clone(&self.stop)));
-        let identity = app_jwt(&self.data, binding.app_id)
-            .and_then(|jwt| install(api, &binding, &jwt))
-            .and_then(|installation| revision(api, &installation, input));
+        let identity = read_revision(&binding, input);
         *next = Some(
             Instant::now()
                 + match &identity {
@@ -272,9 +286,9 @@ fn rate_limited() -> Error {
 mod tests {
     use super::*;
 
-    struct Fake(Value);
+    struct Fake<F>(Value, F);
 
-    impl GetGitHub for Fake {
+    impl<F: Fn()> GetGitHub for Fake<F> {
         fn request(
             &self,
             path: &str,
@@ -286,6 +300,7 @@ mod tests {
             let body = body.unwrap();
             assert!(body["query"].as_str().unwrap().starts_with("query "));
             assert_eq!(body["variables"], json!({"id":"bound-repo","number":9}));
+            (self.1)();
             Ok(Response {
                 status: 200,
                 retry_after: None,
@@ -318,6 +333,7 @@ mod tests {
         let fake = |id, item| {
             Fake(
                 json!({"data":{"node":{"id":id,"nameWithOwner":"owner/repo","issueOrPullRequest":item}}}),
+                || {},
             )
         };
         let closed = json!({"__typename":"Issue","number":9,"state":"CLOSED","updatedAt":"2026-12-01T00:01:00Z"});
@@ -346,6 +362,92 @@ mod tests {
             sha
         );
         assert!(revision(&pull, &auth, &reopen).is_err());
+    }
+
+    #[test]
+    fn github_prepare_checks_machine_binding_before_and_after_the_provider_read() {
+        use agora_protocol::v1::GitHubItemKind as Kind;
+        use GitHubActionOperation as Op;
+        let data = std::env::temp_dir().join(format!(
+            "agora-github-prepare-rebind-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&data).unwrap();
+        let write_binding = |installation_id| {
+            std::fs::write(
+                data.join("github.toml"),
+                format!(
+                    "[[bindings]]\nproject_id = 'project'\nrepository_id = 14\napp_id = 6\ninstallation_id = {installation_id}\n"
+                ),
+            )
+            .unwrap();
+        };
+        write_binding(17);
+        let preparer = Preparer::new(data.clone(), Arc::new(AtomicBool::new(false)));
+        let request = GitHubActionPrepare {
+            project_id: "project".into(),
+            repository_id: 14,
+            draft_id: "draft9".into(),
+            input: Some(input(Op::IssueReopen, Kind::Issue)),
+        };
+        let unexpected_read = |_: &Binding, _: &GitHubActionDraftInput| {
+            panic!("request must be refused before reaching the provider")
+        };
+        for unbound in [
+            GitHubActionPrepare {
+                repository_id: 15,
+                ..request.clone()
+            },
+            GitHubActionPrepare {
+                project_id: "other".into(),
+                ..request.clone()
+            },
+        ] {
+            assert_eq!(
+                preparer
+                    .prepare_with("node", &unbound, unexpected_read)
+                    .unwrap_err(),
+                invalid("binding")
+            );
+        }
+        {
+            let _in_flight = preparer.next.lock().unwrap();
+            assert_eq!(
+                preparer
+                    .prepare_with("node", &request, unexpected_read)
+                    .unwrap_err(),
+                rate_limited()
+            );
+        }
+        let auth = Installation {
+            token: "fake-read-token".into(),
+            node_id: "bound-repo".into(),
+            refresh_at: Instant::now(),
+        };
+        let api = Fake(
+            json!({"data":{"node":{"id":"bound-repo","nameWithOwner":"owner/repo",
+                "issueOrPullRequest":{"__typename":"Issue","number":9,"state":"CLOSED","updatedAt":"2026-12-01T00:01:00Z"}}}}),
+            || write_binding(18),
+        );
+        assert_eq!(
+            preparer
+                .prepare_with("node", &request, |binding, input| {
+                    assert_eq!(binding.installation_id, 17);
+                    revision(&api, &auth, input)
+                })
+                .unwrap_err(),
+            invalid("binding")
+        );
+        assert!(!data.join("github-actions-prepared.bin").exists());
+        assert!(preparer.next.lock().unwrap().is_some());
+        *preparer.next.lock().unwrap() = Some(Instant::now() + Duration::from_secs(60));
+        assert_eq!(
+            preparer
+                .prepare_with("node", &request, unexpected_read)
+                .unwrap_err(),
+            rate_limited()
+        );
+        std::fs::remove_dir_all(&data).unwrap();
     }
 
     #[test]

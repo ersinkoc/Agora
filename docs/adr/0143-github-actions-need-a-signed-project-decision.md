@@ -39,6 +39,8 @@ the machine needs to remember an attempt through a restart.
    number as unsigned 32-bit big-endian, operation as one byte, expected provider revision, and
    the exact outbound UTF-8 bytes. The node verifies the signature against the stored prepared
    record, the device's current project allowance, its own policy and a live five-minute expiry.
+   Before executing, the node compares the prepared record's binding revision with its current
+   binding and refuses a mismatch.
 5. **Attempt.** The node atomically consumes the nonce and durably records the intent before
    sending a GitHub mutation. A node restart loads prepared records and old intents before
    accepting another decision. An intent without a verified result is shown as unknown. The node
