@@ -14,7 +14,11 @@
 // Nothing here calls `page.evaluate`: Playwright runs it as a user gesture in Chromium, which would give the window activation of its
 // own. The window's observations come out through the console, and every input is real (mouse and keyboard through the engine).
 //
-//   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-plugin-gesture.mjs [--engine chromium|webkit]
+//   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-plugin-gesture.mjs [--engine chromium|webkit] [--cdp <url>]
+//
+// `--cdp http://127.0.0.1:<port>` runs the same checks in a Chromium-based webview that is already running instead of a browser it
+// launches: the desktop app's WebView2 on Windows, started with WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<port>
+// (docs/ux/plugins.md). Its first page is taken over and left on the test page; the app is not closed.
 //
 // Needs a Chromium (CHROME=<path>, default: Playwright's cache) or Playwright's WebKit (WEBKIT=<path>, default: Playwright's cache).
 // Starts one local server on 127.0.0.1; changes nothing else.
@@ -26,6 +30,9 @@ import { hubHeaders, PLUGIN_FRAME_CSP, PLUGIN_FRAME_PATH } from './hub-headers.m
 const engineArg = process.argv.indexOf('--engine');
 const engine = engineArg > 0 ? process.argv[engineArg + 1] : 'chromium';
 if (!['chromium', 'webkit'].includes(engine)) throw new Error(`--engine chromium|webkit, not ${engine}`);
+const cdpArg = process.argv.indexOf('--cdp');
+const cdp = cdpArg > 0 ? process.argv[cdpArg + 1] : undefined;
+if (cdp && engine !== 'chromium') throw new Error('--cdp needs the chromium engine');
 const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
 const launchOptions = engine === 'webkit'
   ? (process.env.WEBKIT ? { executablePath: process.env.WEBKIT } : {})
@@ -55,6 +62,7 @@ window.addEventListener('message', (e) => {
     active: navigator.userActivation ? navigator.userActivation.isActive : null,
     focused: document.activeElement === frame,
     inert: frame.inert,
+    hidden: document.hidden,
     t: Math.round(performance.now() - start),
   });
 });
@@ -90,9 +98,11 @@ const base = `http://127.0.0.1:${server.address().port}`;
 const failures = [];
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failures.push(what); };
 
-const browser = await pw[engine].launch(launchOptions);
+const browser = cdp ? await pw.chromium.connectOverCDP(cdp) : await pw[engine].launch(launchOptions);
+console.log(`browser: ${browser.version()}${cdp ? ` (attached over CDP at ${cdp})` : ''}`);
 try {
-  const page = await browser.newPage({ viewport: { width: 900, height: 500 } });
+  // Attached, the webview's own page (its size is the window's); launched, a page of the test's own.
+  const page = cdp ? browser.contexts()[0].pages()[0] : await browser.newPage({ viewport: { width: 900, height: 500 } });
   const log = [];
   let hasActivation;
   page.on('console', (m) => {
@@ -185,7 +195,8 @@ try {
   const late = ticks(since(n));
   check(late.length >= 5 && late.every((e) => e.active === false), `timer messages with no input find no activation (${late.length} ticks)`);
 } finally {
-  await browser.close();
+  // Attached over CDP, closing the browser would close the webview, and with it the app: the script only lets go (it exits below).
+  if (!cdp) await browser.close();
   server.close();
 }
 
@@ -194,3 +205,5 @@ if (failures.length) {
   process.exit(1);
 }
 console.log(`\nall passed in ${engine}`);
+// The CDP connection would keep the process alive.
+if (cdp) process.exit(0);

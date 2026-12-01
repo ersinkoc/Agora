@@ -205,8 +205,8 @@ starts, stops or prompts an agent, or changes settings, themes or other plugins.
 - **Only during the person's turn with the frame**, judged from what the window observes, never from the frame's word: the frame is in
   use (the person clicked into it or pressed Enter on it), has the window's focus, is on screen, and the window has the person's
   transient activation (`navigator.userActivation.isActive`). A click or a key inside the opaque frame gives the window activation, and a
-  message the frame sends from a timer finds none (proven in Chromium and WebKit, `scripts/e2e-plugin-gesture.mjs`, and in the macOS
-  desktop app's own WKWebView, below); a click elsewhere
+  message the frame sends from a timer finds none (proven in Chromium and WebKit, `scripts/e2e-plugin-gesture.mjs`, and in the
+  desktop app's own WKWebView on macOS and WebView2 on Windows, below); a click elsewhere
   also gives the window activation, but then the frame is inert and not focused. An engine without `navigator.userActivation` takes no
   action at all (`no-gesture`). Activation lasts about five seconds, so an action may come a moment after the click.
 - **One gesture, one action.** A taken action ends the turn: the frame is inert again, and the window moves the keyboard to the pane it
@@ -582,7 +582,20 @@ runs.
   real input on, so WebKit took them as the person's; the page reported what it observed to the test's server, as the webview has no
   console to read. Two conditions on a Mac: the screen must be unlocked (a locked screen hides every window, and WebKit then slows the
   frame's timer to once a second and stops it), and the first click shows where the webview starts in the window (32 points below the
-  content's top). Not run yet: `scripts/e2e-plugin-actions.mjs` in this webview, WebView2 on Windows, WebKitGTK on Linux.
+  content's top). Not run yet: `scripts/e2e-plugin-actions.mjs` in this webview, WebKitGTK on Linux.
+- The gesture proof in the desktop app's own webview, Windows (2026-12-01, t-560): the 15 checks of `scripts/e2e-plugin-gesture.mjs`
+  inside `apps/desktop` (Tauri 2, WebView2 runtime 158.0.4370.45 on Windows 11 Pro 10.0.26300), passed in 14 of 16 runs; activation
+  lasted 5.07–5.10 s. The app was a local debug build under its own identifier (`TAURI_CONFIG={"identifier":"dev.agora.desktop.t560"}`),
+  so it had a profile and settings of its own and opened no saved hub, started with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=
+  "--remote-debugging-port=<port> --remote-debugging-address=127.0.0.1 --disable-features=CalculateNativeWinOcclusion"`; the script
+  attached with `--cdp http://127.0.0.1:<port>`, took over the window's page and gave its input through the DevTools protocol, the path
+  Playwright's Chromium is driven by in CI, not the operating system's (unlike the Mac run). A native-pointer run (`SendInput`) is
+  not done: it takes over the desk's pointer. One condition: without that last flag, WebView2 treats the window as hidden whenever other
+  windows cover it, and slows the frame's timer (in the one run without it, activation seemed to last 11.9 s, the key's then never ran
+  out, and the app's window closed during the run, for a reason not known); with it, the messages printed said the page was visible. The two runs that failed were the first two after the app first started, on one check (a click
+  elsewhere giving the window activation while the frame is inert and unfocused); the 14 runs after, three with a freshly started app,
+  passed every check, and the failure was not seen again, so its cause is not known. Not run yet: `scripts/e2e-plugin-actions.mjs` in
+  this webview.
 - Reload on save in a real browser (`scripts/screenshots-plugin-reload.mjs`, headless Chromium under the hub's headers per path, the
   file picker stood in for): a plugin loaded through the picker is listed as watched, a changed package that passes starts a new frame
   that draws the new version and is inert, and one that fails keeps the running frame with the reason above it; screenshots
