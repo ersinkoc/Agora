@@ -73,6 +73,20 @@ pub(super) const OPTION_DESCRIPTION_MAX: usize = 500;
 /// The longest parameter value of an adapter's reason passed on in an error (the bridge's stderr tail is at most about 400 bytes).
 pub(super) const REASON_PARAM_MAX: usize = 600;
 
+/// G006 (t-575): `s` with its control characters but a line break and a tab (C0, the carriage return included, DEL, C1 and so ESC) as
+/// U+FFFD, as the catalog renders a value: an adapter's words are text wherever they go.
+pub(super) fn as_text(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            if c.is_control() && c != '\n' && c != '\t' {
+                char::REPLACEMENT_CHARACTER
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
 pub(super) fn clip(s: &str, max: usize) -> String {
     let mut end = s.len().min(max);
     while !s.is_char_boundary(end) {
@@ -533,8 +547,9 @@ pub(super) fn reason_among(
                 .map(|k| {
                     let v = params.get(*k).and_then(serde_json::Value::as_str);
                     // The one parameter an adapter may leave out: an agent killed by a signal has no exit code.
+                    // G006 (t-575, T49): text, so no control character of the adapter's reaches a terminal, a log or the audit.
                     let v = match (v, *k) {
-                        (Some(v), _) => clip(v, REASON_PARAM_MAX),
+                        (Some(v), _) => clip(&as_text(v), REASON_PARAM_MAX),
                         (None, "exit_code") => "?".to_string(),
                         (None, _) => String::new(),
                     };

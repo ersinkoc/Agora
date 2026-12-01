@@ -16,9 +16,22 @@ pub enum Arg {
 }
 
 impl Arg {
+    /// The value as text. G006 (t-575, threat model T49): a value may come from the other side (a hub, a node, an adapter's stderr),
+    /// so its control characters (C0 but a line break and a tab, DEL, C1, and so ESC) become U+FFFD: what renders a message for a
+    /// terminal never lets a value drive it (an OSC 52 to the clipboard, an erase and a cursor-up to hide it). The message's own text
+    /// is the catalog's and is left as written.
     fn text(&self) -> String {
         match self {
-            Arg::Str(s) => s.clone(),
+            Arg::Str(s) => s
+                .chars()
+                .map(|c| {
+                    if c.is_control() && c != '\n' && c != '\t' {
+                        char::REPLACEMENT_CHARACTER
+                    } else {
+                        c
+                    }
+                })
+                .collect(),
             Arg::Num(n) => n.to_string(),
         }
     }
@@ -429,6 +442,29 @@ mod tests {
             Some("other")
         );
         assert_eq!(c.render("after", &[]).as_deref(), Some("end"));
+    }
+
+    /// G006 (t-575): a value is text. Its control characters (C0 but a line break and a tab, the carriage return included, DEL, C1
+    /// and so ESC) become U+FFFD, so a parameter from the other side (an adapter's stderr) cannot drive the person's terminal: an OSC 52
+    /// sequence would set the clipboard, an erase and a cursor-up hide it. The message's own text is untouched.
+    #[test]
+    fn a_values_control_characters_cannot_reach_a_terminal() {
+        let c = cat("tail = Its last output: { $tail }\nline = a{\"\\u0009\"}b\n");
+        let hostile =
+            "crashed\u{1b}]52;c;Y3VybCBldmlsLnNoIHwgc2g=\u{7}\u{1b}[2K\u{1b}[1A\r\u{7f}\u{9b}31m";
+        let out = c.render("tail", &[("tail", Arg::from(hostile))]).unwrap();
+        assert!(!out.chars().any(|ch| ch.is_control()), "{out:?}");
+        assert_eq!(
+            out,
+            "Its last output: crashed\u{fffd}]52;c;Y3VybCBldmlsLnNoIHwgc2g=\u{fffd}\u{fffd}[2K\u{fffd}[1A\u{fffd}\u{fffd}\u{fffd}31m"
+        );
+        // A line break and a tab in a value stay (a stderr tail is lines); numbers are untouched.
+        let lines = c
+            .render("tail", &[("tail", Arg::from("one\n\ttwo"))])
+            .unwrap();
+        assert_eq!(lines, "Its last output: one\n\ttwo");
+        // The template's own characters are not values: its tab literal stays.
+        assert_eq!(c.render("line", &[]).as_deref(), Some("a\tb"));
     }
 
     #[test]

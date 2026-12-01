@@ -1781,6 +1781,39 @@ mod adapter_option_tests {
                 && c.input_hint.len() <= COMMAND_HINT_MAX));
     }
 
+    /// G006 (t-575): an adapter's reason is passed on as text: its control characters (C0 but a line break and a tab, DEL, C1, ESC)
+    /// become U+FFFD before the hub stores or forwards it, so no client's terminal, log or audit gets an escape from an adapter.
+    #[test]
+    fn an_adapters_reason_reaches_the_hub_without_control_characters() {
+        let hostile = "crashed\u{1b}]52;c;Y3VybCBldmlsLnNoIHwgc2g=\u{7}\u{1b}[2K\u{1b}[1A\nnext\tline\r\u{9b}";
+        let exited = HostError::Rpc {
+            code: -32000,
+            data: Some(serde_json::json!({"code": "adapter.agent_exited",
+                "params": {"stage": "turn\u{1b}[31m", "exit_code": "1", "stderr_tail": hostile}})),
+        };
+        let e = adapter_error(exited).to_protocol();
+        let s = |k: &str| match e.params.get(k) {
+            Some(agora_protocol::ParamValue::Str(s)) => s.clone(),
+            other => panic!("{k}: {other:?}"),
+        };
+        assert_eq!(
+            s("stderr_tail"),
+            "crashed\u{fffd}]52;c;Y3VybCBldmlsLnNoIHwgc2g=\u{fffd}\u{fffd}[2K\u{fffd}[1A\nnext\tline\u{fffd}\u{fffd}"
+        );
+        assert_eq!(s("stage"), "turn\u{fffd}[31m");
+        // Neutralised first, then cut: a tail of control characters stays within the limit.
+        let escapes = HostError::Rpc {
+            code: -32000,
+            data: Some(serde_json::json!({"code": "adapter.agent_exited",
+                "params": {"stage": "turn", "stderr_tail": "\u{1b}".repeat(2000)}})),
+        };
+        let e = adapter_error(escapes).to_protocol();
+        let Some(agora_protocol::ParamValue::Str(tail)) = e.params.get("stderr_tail") else {
+            panic!()
+        };
+        assert!(tail.len() <= REASON_PARAM_MAX && tail.chars().all(|c| c == '\u{fffd}'));
+    }
+
     #[test]
     fn an_adapters_reason_is_passed_on_only_for_known_codes_with_their_own_params() {
         let exited = HostError::Rpc {
