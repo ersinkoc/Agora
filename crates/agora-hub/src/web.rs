@@ -735,12 +735,14 @@ where
         if status == 401 || status == 429 {
             tokio::time::sleep(FAILURE_DELAY).await;
         }
-        respond(
+        // A session token, a preview ticket or a passkey's answer: never stored by a browser or a cache on the way (review of t-576).
+        respond_as(
             &mut stream,
             status,
             "application/json",
             out.as_bytes(),
             false,
+            Page::Private,
         )
         .await?;
         return Ok(First::Answered);
@@ -921,7 +923,8 @@ const PLUGIN_FRAME_CSP: &str = "sandbox allow-scripts; default-src 'none'; scrip
 enum Page {
     App,
     PluginFrame,
-    /// An answer that names the person's sessions or the audit trail: as `App`, and never stored by a browser or a proxy cache.
+    /// An answer that names the person's sessions or the audit trail, or carries a credential (a session token, a preview ticket, a
+    /// passkey's or the password's answer): as `App`, and never stored by a browser or a proxy cache.
     Private,
 }
 
@@ -1503,6 +1506,11 @@ mod tests {
         )
         .await;
         assert!(out.starts_with("HTTP/1.1 200"), "{out}");
+        // An answer that carries a credential is never stored by a browser or a cache on the way (review of t-576, A001).
+        assert!(
+            out.contains("Cache-Control: private, no-store\r\n"),
+            "{out}"
+        );
         let token =
             serde_json::from_str::<serde_json::Value>(out.split("\r\n\r\n").nth(1).unwrap())
                 .unwrap()["token"]
