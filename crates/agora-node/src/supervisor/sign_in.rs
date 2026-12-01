@@ -27,6 +27,9 @@ impl Supervisor {
             .and_then(|k| k.manifest.driver(&bridge_program()))
             .filter(|s| !s.command.is_empty())
             .ok_or_else(|| SupervisorError::UnknownKind(kind.to_string()))?;
+        // The account's confinement hold is written as for the start (the sign-in runs confined as the start will). It also notes the
+        // account and level under this id; when the start then does not happen, they stay on an id that never started, which nothing
+        // reads (the supervisor's list keeps them only for agents it runs).
         let account = self.launch_account(id, project, kind)?;
         let (profile, git_config) =
             self.adapter_sandbox(project, kind, folder, &spec.command[0], account.as_ref())?;

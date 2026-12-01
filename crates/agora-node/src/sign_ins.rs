@@ -61,10 +61,12 @@ pub struct SignIns {
     events: Option<Arc<crate::daemon::EventSink>>,
 }
 
-/// A method's text as Agora shows it: no control character, so what the window shows is what was hashed. Anything else is not
-/// announced (never cleaned into something else).
+/// A method's text as Agora shows it: no control character and no character that changes how text looks without being seen (bidi
+/// overrides, zero-width characters: `agora_core::text::is_hidden`), so what the window shows reads as what was hashed. Anything else
+/// is not announced (never cleaned into something else).
 fn plain(s: &str) -> bool {
-    !s.chars().any(char::is_control)
+    !s.chars()
+        .any(|c| c.is_control() || agora_core::text::is_hidden(c))
 }
 
 /// The methods this node announces of what the bridge said: agent methods with plain, non-empty ids and names (this build runs no
@@ -300,10 +302,16 @@ mod tests {
     fn only_agent_methods_with_plain_text_are_announced_and_never_a_value() {
         let mut odd = method("odd", false);
         odd.name = "two\nlines".into();
+        let mut bidi = method("bidi", false);
+        bidi.description = "safe\u{202e}txe".into();
+        let mut zero = method("zero\u{200b}", false);
+        zero.name = "Zero".into();
         let a = announced(&[
             method("a", false),
             method("t", true),
             odd,
+            bidi,
+            zero,
             method("", false),
         ]);
         assert_eq!(a.len(), 1);

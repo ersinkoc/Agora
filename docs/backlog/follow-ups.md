@@ -17,6 +17,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   "[Pasted text …]" placeholder, so the `[[typed]]` check may not see the typed text in its input box, and Helper's first message is then
   left there unsent (`agent.blocked`, `reason = typed`). Measure against a real capture of a long first message (a human check, real
   agent); if it folds, the rule should accept the placeholder or the preset's message stay under the fold length.
+- **One sleeping thread per pending sign-in** (t-606 review, 2026-12-01): `control::sign_in::keep` starts a thread that sleeps 15 minutes
+  to end the pending sign-in (`EXPIRED`). Bounded by the pending sign-ins kept (16) and the starts refused, but one sweeper on the
+  supervision tick (or ending them when next looked at, as `begin` already refuses an expired one) would need none.
 - **Release metadata is not signed** (t-581 F2, 2026-12-01): a release signature binds the bytes only. The version check `agora update` and
   `hub ssh install` now make (T93) stops a rollback under a newer tag; a signed manifest naming version, target and SHA-256 would also
   stop a freeze and bind the target. For the maintainer with ADR-0019 Amendment A (t-404).

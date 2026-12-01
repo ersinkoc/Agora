@@ -1765,7 +1765,8 @@ device over `agora-agent-sign-in-v1` (`F(node_id) F(agent_id) F(method_id) F(hex
 `method_hash` is SHA-256 over `agora_protocol::sign_in::method_bytes` (`agora-agent-sign-in-method-v1`; vectors in
 `schema/fixtures/signing/agent-sign-in-v1.json`); the node checks it against its own copy of the method. It answers
 `AgentSignInAccepted` (CommandOk 70: the `terminal_id` a TERMINAL method runs in, the owner's only) at once; the outcome follows as
-`AgentSignInEnded`, then, for STARTED, the ordinary `AgentStarted` of the same id. Between the node and its ACP bridge (adapter
+`AgentSignInEnded`; with STARTED comes the ordinary `AgentStarted` of the same id (recorded just before it, once the start
+succeeded). Between the node and its ACP bridge (adapter
 protocol): the notification `auth/required` (`AuthRequiredParams`, the agent's methods, raw and bounded) and the request
 `auth/authenticate` (`AuthAuthenticateParams`), sent only for an agent method the bridge listed. Errors: `agent.sign_in.not_pending`,
 `method_unknown`, `approval_mismatch`, `busy`; the device, signature, nonce and expiry as for other signed commands. The design and

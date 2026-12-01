@@ -682,7 +682,7 @@ message AgentSignInEnded {
 
 enum SignInOutcome {
   SIGN_IN_OUTCOME_UNSPECIFIED = 0;
-  SIGN_IN_OUTCOME_STARTED = 1;         // signed in, and the start went on: its `AgentStarted` follows under the same id
+  SIGN_IN_OUTCOME_STARTED = 1;         // signed in, and the start went on: its `AgentStarted`, under the same id, comes with it
   SIGN_IN_OUTCOME_FAILED = 2;          // the method failed (the sign-in program did not exit 0, the agent refused) or the start then failed
   SIGN_IN_OUTCOME_EXPIRED = 3;         // nobody signed it in in time, or newer pending sign-ins pushed it out
   SIGN_IN_OUTCOME_STILL_REQUIRED = 4;  // signed in, yet the agent asked again: a new `AgentSignInRequired` follows (one start per choice)
