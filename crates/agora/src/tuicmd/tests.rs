@@ -3384,6 +3384,7 @@ mod viewer_console_tests {
             snapshot: c.snapshot.as_ref().and_then(|s| s.agents.first().cloned()),
             options: Vec::new(),
             thoughts: false,
+            older: agora_tui::chat::Older::default(),
         }
     }
 

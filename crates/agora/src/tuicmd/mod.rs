@@ -20,7 +20,9 @@ use agora_tui::device::Device;
 use agora_tui::input::Parser;
 use agora_tui::pane::ColorMode;
 use agora_tui::preview::{Preview, Pumped};
-use agora_tui::render::{chat_command, plain, render, render_chat_view, ChatCommand};
+use agora_tui::render::{
+    chat_command, plain, render, render_chat_view, render_chat_view_back, ChatCommand,
+};
 use agora_tui::split::{app_details, app_rows};
 use agora_tui::split::{
     frame, reader_frame, start_card_fit, start_card_lines_for, tree_order, View,

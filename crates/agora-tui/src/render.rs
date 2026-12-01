@@ -915,7 +915,63 @@ pub fn render_chat_view(
     } else {
         Foot::Input
     };
-    render_chat_foot(entries, agent, typed, size, color, t, foot, view)
+    render_chat_foot(entries, agent, typed, size, color, t, foot, view, 0)
+}
+
+/// M3.3: [`render_chat_view`] scrolled `back` rows from the live bottom (the wheel): only the conversation moves, the hint and the line
+/// being typed stay. `back` is clamped to [`chat_max_back`] here, on a copy; the caller keeps its own.
+#[allow(clippy::too_many_arguments)]
+pub fn render_chat_view_back(
+    entries: &[ChatEntry],
+    agent: &str,
+    typed: &str,
+    size: (usize, usize),
+    color: bool,
+    t: Text<'_>,
+    watching: bool,
+    view: crate::chat::View,
+    back: usize,
+) -> Vec<String> {
+    let foot = if watching {
+        Foot::Watching
+    } else {
+        Foot::Input
+    };
+    render_chat_foot(entries, agent, typed, size, color, t, foot, view, back)
+}
+
+/// M3.3: how far back [`render_chat_view_back`] can scroll with these arguments: the rows of the conversation that do not fit. The
+/// reader is at the top of what is held when scrolled this far.
+#[allow(clippy::too_many_arguments)]
+pub fn chat_max_back(
+    entries: &[ChatEntry],
+    agent: &str,
+    typed: &str,
+    size: (usize, usize),
+    t: Text<'_>,
+    watching: bool,
+    view: crate::chat::View,
+) -> usize {
+    let foot = if watching {
+        Foot::Watching
+    } else {
+        Foot::Input
+    };
+    let (conversation, hint, typed_line) =
+        chat_parts(entries, agent, typed, size, false, t, foot, view);
+    let fixed = usize::from(typed_line.is_some());
+    let (room, _) = chat_room(conversation.len(), hint.len(), fixed, size.1);
+    conversation.len().saturating_sub(room)
+}
+
+/// How a conversation fits `rows` (t-584): the rows for the conversation and how many of the hint's `hint` lines stay, with `fixed`
+/// lines for the line being typed. The hint's last lines go first, then the oldest of the conversation; the line being typed, where the
+/// cursor is, always stays. One row is kept spare, as before.
+fn chat_room(conversation: usize, hint: usize, fixed: usize, rows: usize) -> (usize, usize) {
+    let room = rows.saturating_sub(1 + fixed + hint).max(1);
+    let shown = conversation.min(room);
+    let hint = hint.min(rows.saturating_sub(shown + fixed));
+    (room.min(rows.saturating_sub(hint + fixed)), hint)
 }
 
 /// What a conversation's last lines are: the hint and the line being typed, the watcher's hint, or (M8.9) the hint of a pane that has
@@ -936,7 +992,7 @@ pub fn render_chat_elsewhere(
     t: Text<'_>,
     view: crate::chat::View,
 ) -> Vec<String> {
-    render_chat_foot(entries, agent, "", size, false, t, Foot::Elsewhere, view)
+    render_chat_foot(entries, agent, "", size, false, t, Foot::Elsewhere, view, 0)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -949,12 +1005,42 @@ fn render_chat_foot(
     t: Text<'_>,
     foot: Foot,
     view: crate::chat::View,
+    back: usize,
 ) -> Vec<String> {
-    let (bold, dim, reset) = if color {
-        (BOLD, DIM, RESET)
-    } else {
-        ("", "", "")
-    };
+    let (lines, hint, typed_line) =
+        chat_parts(entries, agent, typed, (cols, rows), color, t, foot, view);
+    let (dim, reset) = if color { (DIM, RESET) } else { ("", "") };
+    let fixed = usize::from(typed_line.is_some());
+    // t-584: never more lines than `rows` (a short, narrow pane).
+    let (room, hint_rows) = chat_room(lines.len(), hint.len(), fixed, rows);
+    // M3.3: `back` rows up from the live bottom, never past the first row held.
+    let back = back.min(lines.len().saturating_sub(room));
+    let end = lines.len() - back;
+    let start = end.saturating_sub(room);
+    let mut out: Vec<String> = lines[start..end].to_vec();
+    out.extend(
+        hint.into_iter()
+            .take(hint_rows)
+            .map(|h| format!("{dim}{h}{reset}")),
+    );
+    out.extend(typed_line);
+    out
+}
+
+/// The parts of a conversation as [`render_chat_foot`] fits them: every row of it (oldest first), the hint's rows, and the line being
+/// typed (none in a pane without input).
+#[allow(clippy::too_many_arguments)]
+fn chat_parts(
+    entries: &[ChatEntry],
+    agent: &str,
+    typed: &str,
+    (cols, _rows): (usize, usize),
+    color: bool,
+    t: Text<'_>,
+    foot: Foot,
+    view: crate::chat::View,
+) -> (Vec<String>, Vec<String>, Option<String>) {
+    let (bold, reset) = if color { (BOLD, RESET) } else { ("", "") };
     let mut lines: Vec<String> = Vec::new();
     for e in entries {
         let who = if e.role == ChatRole::User as i32 {
@@ -1009,28 +1095,9 @@ fn render_chat_foot(
         Foot::Input => crate::chat::hint_key(view.rich),
     };
     let hint = wrap_row(&t(hint_id, &[]), hint_width, hint_width);
-    let input = usize::from(foot == Foot::Input);
-    let room = rows.saturating_sub(1 + input + hint.len()).max(1);
-    let skip = lines.len().saturating_sub(room);
-    let mut conversation: Vec<String> = lines.into_iter().skip(skip).collect();
-    let mut hint: Vec<String> = hint
-        .into_iter()
-        .map(|h| format!("{dim}{h}{reset}"))
-        .collect();
     let typed_line = (foot == Foot::Input)
         .then(|| format!("{} {}", t(key!("tui-chat-input"), &[]), plain(typed)));
-    // t-584: never more lines than `rows` (a short, narrow pane): the hint's last lines go first, then the oldest of the conversation;
-    // the line being typed, where the cursor is, always stays.
-    let fixed = usize::from(typed_line.is_some());
-    while conversation.len() + hint.len() + fixed > rows && !hint.is_empty() {
-        hint.pop();
-    }
-    let over = (conversation.len() + hint.len() + fixed).saturating_sub(rows);
-    conversation.drain(..over.min(conversation.len()));
-    let mut out = conversation;
-    out.extend(hint);
-    out.extend(typed_line);
-    out
+    (lines, hint, typed_line)
 }
 
 #[cfg(test)]
@@ -1314,6 +1381,59 @@ mod tests {
         assert!(
             line.contains("mode=Plan") && line.contains("model=Two"),
             "{line}"
+        );
+    }
+
+    /// M3.3: scrolled back, only the conversation moves (the hint and the line being typed stay), never past its first row; and with a
+    /// page put above, the same offset shows the same rows, so the reader's place holds.
+    #[test]
+    fn a_conversation_scrolls_back_and_a_page_above_keeps_the_place() {
+        let entry = |i: u64| ChatEntry {
+            entry_id: i,
+            role: ChatRole::Agent as i32,
+            kind: ChatKind::Text as i32,
+            text: format!("line {i}"),
+            ..Default::default()
+        };
+        let view = crate::chat::View::default();
+        let size = (60, 8);
+        let held: Vec<ChatEntry> = (11..=30).map(entry).collect();
+        let draw = |e: &[ChatEntry], back: usize| {
+            render_chat_view_back(e, "a", "hi", size, false, &t, false, view, back)
+        };
+        let live = draw(&held, 0);
+        assert_eq!(
+            live,
+            render_chat_view(&held, "a", "hi", size, false, &t, false, view)
+        );
+        assert!(live.iter().any(|l| l.contains("line 30")));
+        let max = chat_max_back(&held, "a", "hi", size, &t, false, view);
+        let room = live.len() - 2; // the hint and the typed line
+        assert_eq!(max, 20 - room);
+        let back = draw(&held, 3);
+        assert_eq!(back.len(), live.len());
+        assert_eq!(
+            back[room..],
+            live[room..],
+            "the hint and the line being typed stay"
+        );
+        assert!(back[room - 1].contains(&format!("line {}", 30 - 3)));
+        // Past the top: the first rows held.
+        let top = draw(&held, max + 50);
+        assert!(top[0].contains("line 11"), "{top:?}");
+        assert_eq!(top, draw(&held, max));
+        // A page put above: the same offset shows the same rows; the reader can now go further.
+        let mut more: Vec<ChatEntry> = (1..=10).map(entry).collect();
+        more.extend(held.clone());
+        assert_eq!(draw(&more, max), top);
+        assert_eq!(
+            chat_max_back(&more, "a", "hi", size, &t, false, view),
+            max + 10
+        );
+        assert!(
+            draw(&more, max + 10)[0].ends_with("line 1"),
+            "{:?}",
+            draw(&more, max + 10)
         );
     }
 

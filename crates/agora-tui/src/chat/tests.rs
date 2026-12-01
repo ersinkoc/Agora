@@ -530,3 +530,107 @@ fn agent_names_in_one_line_notes_keep_no_line_break() {
         "tui-chat-effort[effort=Low x]"
     );
 }
+
+fn ids(entries: &[ChatEntry]) -> Vec<u64> {
+    entries.iter().map(|e| e.entry_id).collect()
+}
+
+fn texts(range: std::ops::RangeInclusive<u64>) -> Vec<ChatEntry> {
+    range
+        .map(|i| entry(i, ChatKind::Text, &format!("line {i}")))
+        .collect()
+}
+
+/// M3.3: a conversation whose oldest entry is its first asks nothing; one that starts later asks for the page before its oldest, until
+/// the machine says nothing older remains, a page adds nothing, or an ask failed.
+#[test]
+fn the_page_before_the_oldest_is_asked_only_while_older_ones_can_remain() {
+    let mut older = Older::default();
+    assert_eq!(older_ask(&[], &older), None, "nothing held");
+    assert_eq!(older_ask(&texts(1..=5), &older), None, "ids start at 1");
+    let mut entries = texts(301..=310);
+    assert_eq!(older_ask(&entries, &older), Some(301));
+    // The machine answers newest first; only what is older than the oldest held goes in, in id order.
+    let mut page = texts(201..=300);
+    page.reverse();
+    page.push(entry(305, ChatKind::Text, "already held"));
+    assert_eq!(prepend_older(&mut entries, &mut older, page, true), 100);
+    assert_eq!(ids(&entries)[..3], [201, 202, 203]);
+    assert_eq!(entries.len(), 110);
+    assert_eq!(older_ask(&entries, &older), Some(201));
+    // `more` false ends it.
+    assert_eq!(
+        prepend_older(&mut entries, &mut older, texts(150..=200), false),
+        51
+    );
+    assert_eq!(older_ask(&entries, &older), None);
+    // A page that adds nothing ends it too, whatever `more` said.
+    let mut older = Older::default();
+    let mut entries = texts(50..=60);
+    assert_eq!(
+        prepend_older(&mut entries, &mut older, texts(55..=60), true),
+        0
+    );
+    assert_eq!(older_ask(&entries, &older), None);
+    // A failed ask is not repeated until cleared.
+    let older = Older {
+        failed: true,
+        ..Older::default()
+    };
+    assert_eq!(older_ask(&texts(50..=60), &older), None);
+}
+
+/// M3.3: a page loaded on top of a full live conversation stays when the next live entry comes (so it is not asked for again), up to
+/// the bound; a snapshot stands for everything, so the pages go and may be asked for again.
+#[test]
+fn loaded_pages_stay_while_live_entries_come_and_a_snapshot_resets_them() {
+    let mut entries = Vec::new();
+    let mut older = Older::default();
+    let live = texts(1001..=(1000 + MAX_ENTRIES as u64));
+    assert!(merge_live(&mut entries, &mut older, live, true));
+    assert_eq!(entries.len(), MAX_ENTRIES);
+    assert_eq!(
+        prepend_older(&mut entries, &mut older, texts(901..=1000), true),
+        100
+    );
+    let next = 1001 + MAX_ENTRIES as u64;
+    assert!(merge_live(
+        &mut entries,
+        &mut older,
+        texts(next..=next),
+        false
+    ));
+    assert_eq!(
+        entries.first().map(|e| e.entry_id),
+        Some(901),
+        "the page stays"
+    );
+    assert_eq!(entries.len(), MAX_ENTRIES + 101, "the cap counts the page");
+    assert_eq!(
+        older_ask(&entries, &older),
+        Some(901),
+        "not the same page again"
+    );
+    // At the bound, the oldest of the pages that would pass it are left out, and nothing more is asked.
+    let mut older = Older {
+        loaded: MAX_OLDER - 10,
+        ..Older::default()
+    };
+    let mut held = texts(5001..=5010);
+    assert_eq!(
+        prepend_older(&mut held, &mut older, texts(4901..=5000), true),
+        10
+    );
+    assert_eq!(held.first().map(|e| e.entry_id), Some(4991));
+    assert_eq!(older_ask(&held, &older), None);
+    // A snapshot after loading: the pages go, the conversation is what it says, and asking starts again.
+    assert!(merge_live(
+        &mut entries,
+        &mut older,
+        texts(2001..=2010),
+        true
+    ));
+    assert_eq!(older, Older::default());
+    assert_eq!(ids(&entries), (2001..=2010).collect::<Vec<_>>());
+    assert_eq!(older_ask(&entries, &older), Some(2001));
+}

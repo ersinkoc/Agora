@@ -23,6 +23,15 @@ pub const MAX_ENTRIES: usize = 500;
 /// order. A node without `chat.rich` never sends a repeat, so for it this is what the client did before. Returns whether anything
 /// changed.
 pub fn merge(entries: &mut Vec<ChatEntry>, lines: Vec<ChatEntry>, replace: bool) -> bool {
+    merge_up_to(entries, lines, replace, MAX_ENTRIES)
+}
+
+fn merge_up_to(
+    entries: &mut Vec<ChatEntry>,
+    lines: Vec<ChatEntry>,
+    replace: bool,
+    cap: usize,
+) -> bool {
     if replace {
         *entries = lines;
         entries.sort_by_key(|e| e.entry_id);
@@ -34,7 +43,7 @@ pub fn merge(entries: &mut Vec<ChatEntry>, lines: Vec<ChatEntry>, replace: bool)
                 false
             }
         });
-        trim(entries);
+        trim(entries, cap);
         return true;
     }
     let mut changed = false;
@@ -52,15 +61,91 @@ pub fn merge(entries: &mut Vec<ChatEntry>, lines: Vec<ChatEntry>, replace: bool)
             }
         }
     }
-    trim(entries);
+    trim(entries, cap);
     changed
 }
 
-fn trim(entries: &mut Vec<ChatEntry>) {
-    let over = entries.len().saturating_sub(MAX_ENTRIES);
+fn trim(entries: &mut Vec<ChatEntry>, cap: usize) {
+    let over = entries.len().saturating_sub(cap);
     if over > 0 {
         entries.drain(..over);
     }
+}
+
+/// M3.3 (ADR-0089 decision 4): the most older entries a conversation holds on top of [`MAX_ENTRIES`], read from the machine's
+/// transcript a page at a time (every entry is wrapped again on each draw, so this bounds the drawing too).
+pub const MAX_OLDER: usize = 1000;
+/// How many older entries one page asks for (the node gives at most 200 and 256 KiB).
+pub const OLDER_PAGE: u32 = 100;
+
+/// M3.3: the pages read before what the live conversation holds: how many are held, whether the machine said older ones remain, and
+/// whether the last ask failed (no new ask until the reader leaves the top and comes back, or another conversation is opened).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Older {
+    pub loaded: usize,
+    pub more: bool,
+    pub failed: bool,
+}
+
+impl Default for Older {
+    fn default() -> Self {
+        Self {
+            loaded: 0,
+            more: true,
+            failed: false,
+        }
+    }
+}
+
+/// [`merge`] for a conversation that may hold older pages: they are kept while live entries come (all together at most
+/// [`MAX_ENTRIES`] + [`MAX_OLDER`]); a snapshot
+/// (`replace`) stands for everything, so the pages go and may be asked for again.
+pub fn merge_live(
+    entries: &mut Vec<ChatEntry>,
+    older: &mut Older,
+    lines: Vec<ChatEntry>,
+    replace: bool,
+) -> bool {
+    if replace {
+        *older = Older::default();
+    }
+    // Once a page is held the whole bound applies, so a live entry never pushes a page out (it would only be asked for again).
+    let cap = if older.loaded > 0 {
+        MAX_ENTRIES + MAX_OLDER
+    } else {
+        MAX_ENTRIES
+    };
+    merge_up_to(entries, lines, replace, cap)
+}
+
+/// M3.3: the entry id to ask the page before, when the reader is at the top of what is held: none when nothing is held, the oldest
+/// held is the conversation's first (ids start at 1), the machine said nothing older remains, the bound is reached, or the last ask
+/// failed.
+pub fn older_ask(entries: &[ChatEntry], older: &Older) -> Option<u64> {
+    let first = entries.first()?.entry_id;
+    (first > 1 && older.more && !older.failed && older.loaded < MAX_OLDER).then_some(first)
+}
+
+/// M3.3: puts a page the machine answered (newest first or in any order) before what is held: only entries older than the oldest held
+/// are taken, up to [`MAX_OLDER`]. A page that adds nothing ends the asking, as `more` false does. Returns how many were added.
+pub fn prepend_older(
+    entries: &mut Vec<ChatEntry>,
+    older: &mut Older,
+    mut page: Vec<ChatEntry>,
+    more: bool,
+) -> usize {
+    let first = entries.first().map_or(u64::MAX, |e| e.entry_id);
+    page.retain(|e| e.entry_id < first);
+    page.sort_by_key(|e| e.entry_id);
+    page.dedup_by_key(|e| e.entry_id);
+    let room = MAX_OLDER.saturating_sub(older.loaded);
+    let skip = page.len().saturating_sub(room);
+    let page: Vec<ChatEntry> = page.into_iter().skip(skip).collect();
+    let added = page.len();
+    older.loaded += added;
+    older.more = more && added > 0 && skip == 0;
+    entries.splice(0..0, page);
+    added
 }
 
 /// Whether the node speaks the rich form for this conversation, as far as a client can tell (it cannot read a node's capabilities,

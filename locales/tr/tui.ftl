@@ -72,6 +72,7 @@ tui-hint-open = Tab: sonraki ajan · Enter: aç · x: durdur · s: yeni başlat 
 tui-opening-failed = Bu terminal açılamadı ({ $code }).
 tui-usage = { $input } giriş tokenı · { $output } çıkış tokenı
 tui-chat-you = Siz
+tui-chat-older-failed = Önceki mesajlar yüklenemedi ({ $reason }). Yeniden denemek için aşağı, sonra tekrar yukarı kaydırın.
 tui-chat-agent = { $agent }
 tui-chat-tool = çalıştırdı: { $text }
 tui-chat-plan = Plan

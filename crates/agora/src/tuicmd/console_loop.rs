@@ -443,7 +443,7 @@ pub(super) fn console(
                         }
                     }
                     // The wheel moved the tab's view (App.scroll): never further back than its screen and history hold.
-                    Action::Scroll(_) => {
+                    Action::Scroll(step) => {
                         let height = c.app.areas(area).terminal.height;
                         if let Some(p) = preview
                             .as_ref()
@@ -452,6 +452,12 @@ pub(super) fn console(
                             c.app.scroll = c.app.scroll.min(
                                 agora_tui::pane::TerminalPane::max_scroll(p.screen(), height),
                             );
+                        } else if let Some(p) = chat
+                            .as_mut()
+                            .filter(|p| Some(p.agent.as_str()) == c.app.active_agent())
+                        {
+                            // M3.3: a conversation scrolls back through what it holds, then through the machine's older pages.
+                            older_on_scroll(say, session, c, p, area, step < 0);
                         }
                     }
                     Action::Open(_) => {}
@@ -686,7 +692,12 @@ pub(super) fn console(
             match session.chat_next(pane.stream, Duration::from_millis(1)) {
                 // ADR-0090: a later version of an entry replaces the one shown.
                 ChatEvent::Lines(lines, replace) => {
-                    redraw |= agora_tui::chat::merge(&mut pane.entries, lines, replace);
+                    redraw |= agora_tui::chat::merge_live(
+                        &mut pane.entries,
+                        &mut pane.older,
+                        lines,
+                        replace,
+                    );
                 }
                 ChatEvent::Ended => {
                     if let Some(p) = chat.take() {
@@ -986,4 +997,40 @@ pub(super) fn read_keys(
     *typed_at = Some(now);
     events.extend(parser.push(&bytes));
     true
+}
+
+/// M3.3 (ADR-0089 decision 4): the wheel moved the conversation `p` (`up` or down). Clamped to what it holds; at its top, going up,
+/// the page before the oldest entry held is asked of the machine and put above it, the reader's line staying where it was (the
+/// offset counts from the live bottom). A failed ask is said once and not repeated until the reader leaves the top.
+fn older_on_scroll(
+    say: &Say,
+    session: &mut Session,
+    c: &mut Console,
+    p: &mut ChatPane,
+    area: Area,
+    up: bool,
+) {
+    let pane = c.app.areas(area).terminal;
+    let max = conversation_max_back(say, c, p, pane);
+    c.app.scroll = c.app.scroll.min(max);
+    if c.app.scroll < max {
+        p.older.failed = false;
+        return;
+    }
+    if !up {
+        return;
+    }
+    let Some(before) = agora_tui::chat::older_ask(&p.entries, &p.older) else {
+        return;
+    };
+    let (node, local) = p.agent.split_once('/').unwrap_or(("", p.agent.as_str()));
+    match session.chat_history(node, local, before, agora_tui::chat::OLDER_PAGE) {
+        Ok((page, more)) => {
+            agora_tui::chat::prepend_older(&mut p.entries, &mut p.older, page, more);
+        }
+        Err(code) => {
+            p.older.failed = true;
+            c.notice = say.text(key!("tui-chat-older-failed"), &[("reason", Arg::Str(code))]);
+        }
+    }
 }

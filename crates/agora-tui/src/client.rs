@@ -1006,6 +1006,31 @@ impl Session {
         )
     }
 
+    /// M3.3 (ADR-0089 decision 4): the entries of an agent's conversation older than `before`, from the machine's transcript (newest
+    /// first), and whether older ones remain. A machine without `chat.history.v1` has none to give: an empty page, nothing more. A
+    /// viewer may read it, as the conversation itself. `agent_id` is the machine's own id, as for [`Session::chat_open`].
+    pub fn chat_history(
+        &mut self,
+        node: &str,
+        agent_id: &str,
+        before: u64,
+        limit: u32,
+    ) -> Result<(Vec<agora_protocol::v1::ChatEntry>, bool), String> {
+        let command = command_request::Command::ChatHistory(agora_protocol::v1::ChatHistory {
+            agent_id: agent_id.to_string(),
+            before_entry_id: before,
+            limit,
+        });
+        match self.command_ok(node, command, Duration::from_secs(10)) {
+            Ok(ok) => match ok.result {
+                Some(command_ok::Result::ChatHistory(page)) => Ok((page.entries, page.more)),
+                _ => Err("protocol.invalid_message".into()),
+            },
+            Err(code) if code == "protocol.capability_missing" => Ok((Vec::new(), false)),
+            Err(code) => Err(code),
+        }
+    }
+
     fn open_stream(
         &mut self,
         node: &str,

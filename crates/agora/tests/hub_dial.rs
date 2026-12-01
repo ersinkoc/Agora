@@ -91,6 +91,8 @@ fn hub_state(store: SqliteStore, ca: Ca) -> Arc<ServerState> {
                 // ADR-0090: Stop turn and an agent's settings from the terminal console.
                 "agent.cancel_turn".into(),
                 "agent.set_config".into(),
+                // ADR-0089 decision 4 (M3.3): older pages of a conversation, as the real hub offers (`HUB_CAPABILITIES`).
+                agora_node::transcript::HISTORY_CAPABILITY.into(),
                 // ADR-0108
                 "agent.forget.local".into(),
                 // ADR-0112: only a node whose link carries its mesh (and whose policy allows it) offers it too.
@@ -701,6 +703,33 @@ fn the_terminal_console_follows_a_chat_agents_conversation_sends_a_request_and_s
             ChatEvent::Lost | ChatEvent::Ended => panic!("the chat stream ended"),
             ChatEvent::Quiet => {}
         }
+    }
+    // M3.3: the same conversation read back as a page from the machine's transcript, through the hub (the capability gate and the
+    // console's decoding), once the node's writer saved it.
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let (page, more) = session
+            .chat_history("laptop", &s.agent_id, 0, 10)
+            .expect("a page");
+        if page
+            .iter()
+            .any(|e| e.text.contains("hello from the console"))
+        {
+            assert!(!more, "one page holds it all: {page:?}");
+            let ids: Vec<u64> = page.iter().map(|e| e.entry_id).collect();
+            assert!(ids.windows(2).all(|w| w[0] > w[1]), "newest first: {ids:?}");
+            let oldest = *ids.last().unwrap();
+            let (before, _) = session
+                .chat_history("laptop", &s.agent_id, oldest, 10)
+                .expect("a page");
+            assert!(before.is_empty(), "nothing before the first: {before:?}");
+            break;
+        }
+        assert!(
+            Instant::now() < end,
+            "the conversation never came back as a page: {page:?}"
+        );
+        std::thread::sleep(Duration::from_millis(200));
     }
     // ADR-0090 step 7: Stop turn and a setting reach the machine through the hub (the agent stays).
     session

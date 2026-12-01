@@ -6,49 +6,21 @@ use super::*;
 /// the line being typed. A viewer's (ADR-0106) has no line to type on, and its request shows without the keys that answer it.
 pub(super) fn conversation_lines(say: &Say, c: &Console, p: &ChatPane, pane: Area) -> Vec<String> {
     let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
-    let local = p.agent.split_once('/').map_or(p.agent.as_str(), |(_, l)| l);
-    let head = p
-        .snapshot
-        .as_ref()
-        .and_then(|a| agora_tui::chat::session_line(a, &p.options, &text))
-        .map(|l| plain(&l));
-    let room = usize::from(pane.height)
-        .saturating_sub(usize::from(head.is_some()) + usize::from(!p.note.is_empty()));
-    // A request of this agent that waits takes the input line's place: what it asks, and the keys that answer it.
-    let watching = c.app.viewer;
-    let waiting: Vec<String> = c
-        .snapshot
-        .as_ref()
-        .and_then(|s| waiting_for(s, &p.agent))
-        .map(|a| chat_request_block(say, a, usize::from(pane.width), watching).0)
-        .unwrap_or_default();
-    let room = room.saturating_sub(waiting.len());
-    // The agent speaks under its name (as in the tree), not its id.
-    let speaker = p.snapshot.as_ref().map_or_else(
-        || local.to_string(),
-        |a| agora_tui::split::agent_name(&a.agent_id, &a.kind),
-    );
-    // ADR-0090: the agent's live state says whether its turn is over (a call still running then is shown stopped); blocked on a
-    // request, or in a state not known, it is not (the web window reads it the same way).
-    let turn_over = c.snapshot.as_ref().is_some_and(|s| {
-        s.agents
-            .iter()
-            .any(|a| a.agent_id == p.agent && agora_tui::chat::turn_over(a))
-    });
-    let mut lines = render_chat_view(
+    let f = conversation_frame(say, c, p, pane);
+    let watching = f.watching;
+    // M3.3: scrolled back as far as the wheel took the tab (`App.scroll`, clamped on a copy).
+    let mut lines = render_chat_view_back(
         &p.entries,
-        &speaker,
+        &f.speaker,
         &String::from_utf8_lossy(&p.typed),
-        (usize::from(pane.width), room.max(2)),
+        f.size,
         false,
         &text,
         watching,
-        agora_tui::chat::View {
-            thoughts: p.thoughts,
-            rich: agora_tui::chat::is_rich(&p.entries, &p.options),
-            turn_over,
-        },
+        f.view,
+        c.app.scroll,
     );
+    let (head, waiting) = (f.head, f.waiting);
     // What goes above the line being typed; a viewer's chat has none (ADR-0106).
     let input = usize::from(!watching);
     if !p.note.is_empty() {
@@ -328,6 +300,77 @@ pub(super) fn chat_shows_request(
     whole && usize::from(head) + note_rows + block.len() + 2 <= usize::from(height)
 }
 
+/// What [`conversation_lines`] fits a conversation with: the line of what it runs with, a request that waits, who speaks, the size
+/// left for the conversation, how it reads, and whether the window only watches.
+struct ConversationFrame {
+    head: Option<String>,
+    waiting: Vec<String>,
+    speaker: String,
+    size: (usize, usize),
+    view: agora_tui::chat::View,
+    watching: bool,
+}
+
+fn conversation_frame(say: &Say, c: &Console, p: &ChatPane, pane: Area) -> ConversationFrame {
+    let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+    let local = p.agent.split_once('/').map_or(p.agent.as_str(), |(_, l)| l);
+    let head = p
+        .snapshot
+        .as_ref()
+        .and_then(|a| agora_tui::chat::session_line(a, &p.options, &text))
+        .map(|l| plain(&l));
+    let room = usize::from(pane.height)
+        .saturating_sub(usize::from(head.is_some()) + usize::from(!p.note.is_empty()));
+    // A request of this agent that waits takes the input line's place: what it asks, and the keys that answer it.
+    let watching = c.app.viewer;
+    let waiting: Vec<String> = c
+        .snapshot
+        .as_ref()
+        .and_then(|s| waiting_for(s, &p.agent))
+        .map(|a| chat_request_block(say, a, usize::from(pane.width), watching).0)
+        .unwrap_or_default();
+    let room = room.saturating_sub(waiting.len());
+    // The agent speaks under its name (as in the tree), not its id.
+    let speaker = p.snapshot.as_ref().map_or_else(
+        || local.to_string(),
+        |a| agora_tui::split::agent_name(&a.agent_id, &a.kind),
+    );
+    // ADR-0090: the agent's live state says whether its turn is over (a call still running then is shown stopped); blocked on a
+    // request, or in a state not known, it is not (the web window reads it the same way).
+    let turn_over = c.snapshot.as_ref().is_some_and(|s| {
+        s.agents
+            .iter()
+            .any(|a| a.agent_id == p.agent && agora_tui::chat::turn_over(a))
+    });
+    ConversationFrame {
+        head,
+        waiting,
+        speaker,
+        size: (usize::from(pane.width), room.max(2)),
+        view: agora_tui::chat::View {
+            thoughts: p.thoughts,
+            rich: agora_tui::chat::is_rich(&p.entries, &p.options),
+            turn_over,
+        },
+        watching,
+    }
+}
+
+/// M3.3: how far back the conversation in `pane` can be scrolled: at this, the reader is at the top of what is held.
+pub(super) fn conversation_max_back(say: &Say, c: &Console, p: &ChatPane, pane: Area) -> usize {
+    let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+    let f = conversation_frame(say, c, p, pane);
+    agora_tui::render::chat_max_back(
+        &p.entries,
+        &f.speaker,
+        &String::from_utf8_lossy(&p.typed),
+        f.size,
+        &text,
+        f.watching,
+        f.view,
+    )
+}
+
 /// A chat agent's conversation shown in the console's pane (ADR-0063): its stream, what came, and the line being typed.
 pub(super) struct ChatPane {
     pub(super) agent: String,
@@ -342,6 +385,8 @@ pub(super) struct ChatPane {
     /// ADR-0090: the settings the agent reported last (and switched here since), and whether its thinking is shown.
     pub(super) options: Vec<agora_protocol::v1::SessionConfigOption>,
     pub(super) thoughts: bool,
+    /// M3.3: the pages read from the machine before what the live conversation holds.
+    pub(super) older: agora_tui::chat::Older,
 }
 
 /// The conversation follows the active tab: opened when a chat agent's tab comes to the front, closed when another does. An agent
@@ -392,6 +437,7 @@ pub(super) fn follow_chat(
                     .cloned()
                     .unwrap_or_default(),
                 thoughts: false,
+                older: agora_tui::chat::Older::default(),
             });
             *failed = None;
             Ok(true)

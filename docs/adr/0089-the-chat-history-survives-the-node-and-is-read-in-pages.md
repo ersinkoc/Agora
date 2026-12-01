@@ -76,8 +76,10 @@ a confined agent cannot read it; paging returns exactly the entries before an id
 - Decision 4, built 2026-12-01 (M3.3, t-639): `ChatHistory` / `ChatHistoryResult` (schema, capability `chat.history.v1`), the node's
   paging from the file (`Store::page`), the hub's routing and scope, and the window's "Load earlier messages" above what the live
   snapshot held. Decision 5's markers, built 2026-12-02: a resume and a fresh start each add the node's own notice to a chat agent's
-  conversation (`agent.resumed`, `agent.started_again`), shown by the web window and the terminal client. Not built: opening the
-  earlier session's file (`<id>.earlier.jsonl`) from the window, the terminal client's scroll-back, search (decision 6).
+  conversation (`agent.resumed`, `agent.started_again`), shown by the web window and the terminal client. The terminal client's
+  scroll-back, built 2026-12-02 (t-678): the wheel scrolls a chat pane back through what it holds, and at its top asks for the page
+  before the oldest entry (`Session::chat_history`), keeping the reader's place, up to 1000 older entries. Not built: opening the
+  earlier session's file (`<id>.earlier.jsonl`) from the window, search (decision 6).
 - Decision 3's "forgetting an agent forgets its history" is built by ADR-0108 (#1104): a forget at the hub reaches a node that offers
   `agent.forget.local` (at once, or when it next connects), which removes the agent's file and its earlier session's and no longer
   offers it for Resume. An older node still leaves the file to retention.

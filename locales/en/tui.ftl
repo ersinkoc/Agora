@@ -76,6 +76,7 @@ tui-hint-open = Tab: next agent · Enter: open it · x: stop it · s: start one 
 tui-opening-failed = Could not open that terminal ({ $code }).
 tui-usage = { $input } tokens in · { $output } out
 tui-chat-you = You
+tui-chat-older-failed = Earlier messages could not be loaded ({ $reason }). Scroll down and up again to retry.
 tui-chat-agent = { $agent }
 tui-chat-tool = ran { $text }
 tui-chat-plan = Plan
