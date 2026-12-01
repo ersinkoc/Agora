@@ -868,3 +868,45 @@ tui-manager-count = { $folders ->
        *[other] { $files } files
     }, { $size }
 tui-manager-changed = * holds changed files
+
+# ADR-0064 decision 3 (t-617): cleaning up a machine's workspaces from the terminal client.
+tui-app-cmd-workspaces = Clean up workspaces on a machine…
+tui-workspaces-title = Clean up workspaces on { $name }
+tui-workspaces-none = { $name } keeps no workspaces of ended agents.
+tui-workspaces-can-go = { $count ->
+        [one] Can go (1): nothing would be lost
+       *[other] Can go ({ $count }): nothing would be lost
+    }
+tui-workspaces-stays = { $count ->
+        [one] Stays (1)
+       *[other] Stay ({ $count })
+    }
+tui-workspaces-kept-in-use = an agent works there
+tui-workspaces-kept-changes = has changes that are not committed
+tui-workspaces-kept-submodules = has a submodule checked out
+tui-workspaces-kept-unmerged = has commits that exist nowhere else
+tui-workspaces-kept-links-moved = its Git links changed, so it is left alone
+tui-workspaces-kept-moved = it is no longer where it was made
+tui-workspaces-kept-git-failed = Git could not answer
+tui-workspaces-kept-ignored = holds files Git ignores that would be lost
+tui-workspaces-kept-other = stays
+tui-workspaces-key-remove = { $count ->
+        [one] y  remove the one that can go (frees { $size })
+       *[other] y  remove the { $count } that can go (frees { $size })
+    }
+tui-workspaces-key-build = b  clean only the build output of those that stay (frees { $size })
+tui-workspaces-key-machine = m  another machine
+tui-workspaces-key-keep = any other key keeps them
+tui-workspaces-done = { $kept ->
+        [0] Done. { $size } freed.
+       *[other] Done. { $size } freed; { $kept } stayed (the machine said why).
+    }
+tui-app-cmd-remove-workspace = Remove the selected agent's workspace…
+tui-workspaces-not-made = The selected agent is running, or its machine did not make its folder, so there is no workspace of it to remove here.
+tui-workspaces-nowhere = No machine here can clean up its workspaces from the terminal client (it needs a newer Agora there).
+tui-workspaces-role = Only the owner can clean up a machine's workspaces.
+tui-workspaces-failed = The machine did not clean up ({ $code }). Try again.
+tui-workspaces-failed-unsupported = This machine runs an older Agora that cannot clean up from here. Use `agora workspaces clean` on it.
+tui-workspaces-failed-forbidden = Only the owner can clean up a machine's workspaces.
+tui-workspaces-failed-unknown = A workspace is no longer one the machine made. Open the list again.
+tui-workspaces-failed-offline = The machine is not reachable now.

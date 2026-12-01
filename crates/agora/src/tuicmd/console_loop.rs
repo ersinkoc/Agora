@@ -510,6 +510,14 @@ pub(super) fn console(
                         c.notice = clean_up_old(say, session, c, rx);
                         dirty_since.get_or_insert_with(Instant::now);
                     }
+                    Action::CleanWorkspaces => {
+                        c.notice = clean_workspaces(say, session, c, rx);
+                        dirty_since.get_or_insert_with(Instant::now);
+                    }
+                    Action::RemoveAgentWorkspace => {
+                        c.notice = remove_agent_workspace(say, session, c, rx);
+                        dirty_since.get_or_insert_with(Instant::now);
+                    }
                     Action::ToggleBell => c.notice = toggle_bell(say, c),
                     Action::Command(k) => {
                         // A command's result replaces the last notice: the same long result (the trust command again) opens its

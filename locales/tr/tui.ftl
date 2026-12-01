@@ -804,3 +804,45 @@ tui-manager-name = Ad
 tui-manager-size = Boyut
 tui-manager-count = { $folders } klasör, { $files } dosya, { $size }
 tui-manager-changed = * değişen dosyalar içerir
+
+# ADR-0064 decision 3 (t-617): cleaning up a machine's workspaces from the terminal client.
+tui-app-cmd-workspaces = Bir makinedeki çalışma alanlarını temizle…
+tui-workspaces-title = { $name } makinesindeki çalışma alanlarını temizle
+tui-workspaces-none = { $name }, biten ajanlardan kalan çalışma alanı tutmuyor.
+tui-workspaces-can-go = { $count ->
+        [one] Gidebilir (1): hiçbir şey kaybolmaz
+       *[other] Gidebilir ({ $count }): hiçbir şey kaybolmaz
+    }
+tui-workspaces-stays = { $count ->
+        [one] Kalır (1)
+       *[other] Kalır ({ $count })
+    }
+tui-workspaces-kept-in-use = orada bir ajan çalışıyor
+tui-workspaces-kept-changes = işlenmemiş değişiklikleri var
+tui-workspaces-kept-submodules = içinde açılmış bir alt modül var
+tui-workspaces-kept-unmerged = başka hiçbir yerde olmayan commit'leri var
+tui-workspaces-kept-links-moved = Git bağlantıları değişmiş, bu yüzden dokunulmuyor
+tui-workspaces-kept-moved = artık oluşturulduğu yerde değil
+tui-workspaces-kept-git-failed = Git cevap veremedi
+tui-workspaces-kept-ignored = Git'in yok saydığı ve kaybolacak dosyalar tutuyor
+tui-workspaces-kept-other = kalır
+tui-workspaces-key-remove = { $count ->
+        [one] y  gidebilecek olanı kaldır ({ $size } açılır)
+       *[other] y  gidebilecek { $count } tanesini kaldır ({ $size } açılır)
+    }
+tui-workspaces-key-build = b  kalanların yalnızca derleme çıktısını temizle ({ $size } açılır)
+tui-workspaces-key-machine = m  başka bir makine
+tui-workspaces-key-keep = başka herhangi bir tuş hepsini tutar
+tui-workspaces-done = { $kept ->
+        [0] Tamam. { $size } açıldı.
+       *[other] Tamam. { $size } açıldı; { $kept } tanesi kaldı (makine nedenini söyledi).
+    }
+tui-app-cmd-remove-workspace = Seçili ajanın çalışma alanını kaldır…
+tui-workspaces-not-made = Seçili ajan çalışıyor ya da klasörünü makinesi oluşturmadı; bu yüzden burada kaldırılacak bir çalışma alanı yok.
+tui-workspaces-nowhere = Buradaki hiçbir makine çalışma alanlarını terminal istemcisinden temizleyemiyor (orada daha yeni bir Agora gerekir).
+tui-workspaces-role = Bir makinenin çalışma alanlarını yalnızca sahip temizleyebilir.
+tui-workspaces-failed = Makine temizlemedi ({ $code }). Yeniden deneyin.
+tui-workspaces-failed-unsupported = Bu makinede buradan temizleyemeyen eski bir Agora çalışıyor. Makinede `agora workspaces clean` kullanın.
+tui-workspaces-failed-forbidden = Bir makinenin çalışma alanlarını yalnızca sahip temizleyebilir.
+tui-workspaces-failed-unknown = Bir çalışma alanı artık makinenin oluşturduğu biri değil. Listeyi yeniden açın.
+tui-workspaces-failed-offline = Makineye şu an ulaşılamıyor.

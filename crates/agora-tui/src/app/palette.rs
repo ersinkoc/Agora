@@ -81,6 +81,14 @@ impl App {
             all.push((Command::CleanUpOld, t(key!("tui-app-cmd-cleanup"), &[])));
         }
         all.push((
+            Command::CleanWorkspaces,
+            t(key!("tui-app-cmd-workspaces"), &[]),
+        ));
+        all.push((
+            Command::RemoveAgentWorkspace,
+            t(key!("tui-app-cmd-remove-workspace"), &[]),
+        ));
+        all.push((
             Command::ToggleBell,
             t(
                 if self.bell {
@@ -323,6 +331,8 @@ impl App {
                     Some(Command::ToggleInspector) => self.toggle_inspector(cx.area),
                     Some(Command::CloseTab) => self.close_tab(out),
                     Some(Command::CleanUpOld) => out.push(Action::CleanUpOld),
+                    Some(Command::CleanWorkspaces) => out.push(Action::CleanWorkspaces),
+                    Some(Command::RemoveAgentWorkspace) => out.push(Action::RemoveAgentWorkspace),
                     Some(Command::ToggleBell) => out.push(Action::ToggleBell),
                     Some(Command::Quit) => out.push(Action::Quit),
                     Some(c) => self.layout_command(c, cx, out),

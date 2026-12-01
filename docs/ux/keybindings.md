@@ -259,7 +259,7 @@ The terminal client's commands, with their default keys (the keys it had before)
 | `layout.split-right`, `layout.split-down`, `layout.close-pane`, `layout.swap-next`, `layout.move-next`, `layout.take-out`, `layout.wider`, `layout.narrower`, `layout.taller`, `layout.shorter`, `layout.save-as`, `layout.reset` | the pane in focus; the layout | none | list, details |
 | `window.mouse`, `window.details` | take or release the mouse; show or hide the details | m, Alt+M and Alt+Shift+M; i | anywhere (the Alt keys); list, details |
 | `tab.close` | close the tab or pane | w | the list |
-| `machines.clean-up`, `app.quit` | clean up old machines; quit | none; q | list, details |
+| `machines.clean-up`, `machines.workspaces`, `agent.remove-workspace`, `app.quit` | clean up old machines; clean up a machine's workspaces; remove the selected closed agent's workspace (t-617); quit | none; none; none; q | list, details |
 | `agent.start`, `agent.start-in-folder`, `agent.stop`, `agent.resume`, `agent.start-again`, `agent.review`, `agent.files`, `board.open`, `agent.helpers`, `agent.remove`, `device.ask`, `devices.approve`, `typing.grant`, `machines.pair`, `theme.choose` | the console's letters for the selected agent (`agent.helpers`: what it may start without asking, M8.9) | s, f, x, u, Shift+U, r, o, b, e, d, a, v, g, p, t | list, details |
 
 No command answers a request; Ctrl+C still quits from the list (it is a fixed key, so no file can take it). Known gaps: the palette's and

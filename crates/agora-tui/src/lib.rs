@@ -31,3 +31,4 @@ pub mod theme;
 pub mod tool;
 pub mod traffic;
 pub mod usage;
+pub mod workspaces;

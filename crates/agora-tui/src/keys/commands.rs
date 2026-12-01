@@ -40,6 +40,8 @@ pub enum Act {
     Inspector,
     CloseTab,
     CleanUpOld,
+    CleanWorkspaces,
+    RemoveAgentWorkspace,
     Quit,
     /// One of the caller's letters for the selected agent (start, stop, review, ...): `Action::Command`.
     Letter(char),
@@ -171,6 +173,13 @@ pub fn commands() -> Vec<CommandDef> {
         def("window.details", Window, Act::Inspector, &["i"]),
         def("tab.close", List, Act::CloseTab, &["w"]),
         def("machines.clean-up", Window, Act::CleanUpOld, &[]),
+        def("machines.workspaces", Window, Act::CleanWorkspaces, &[]),
+        def(
+            "agent.remove-workspace",
+            Window,
+            Act::RemoveAgentWorkspace,
+            &[],
+        ),
         def("app.quit", Window, Act::Quit, &["q"]),
     ]);
     for (id, letter, key) in LETTERS {

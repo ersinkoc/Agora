@@ -157,6 +157,10 @@ pub enum Action {
     Copy(Selection),
     /// ADR-0073: forget the old machines (not seen for a day); the caller asks first.
     CleanUpOld,
+    /// ADR-0064 decision 3 (t-617): clean up the workspaces a machine made for agents that ended; the caller asks first.
+    CleanWorkspaces,
+    /// t-617: remove the one workspace the selected closed agent's machine made for it; the caller asks first.
+    RemoveAgentWorkspace,
     /// Ctrl+click in the active pane at this cell (the pane's rows and columns): the caller looks for a web address there and, if it
     /// finds one, shows it and asks to click again before opening it (never opened by a plain click).
     OpenLink {
@@ -272,6 +276,8 @@ enum Command {
     ToggleInspector,
     CloseTab,
     CleanUpOld,
+    CleanWorkspaces,
+    RemoveAgentWorkspace,
     /// ADR-0068: the layout's commands.
     Preset(Preset),
     Maximize,

@@ -3439,6 +3439,82 @@ mod viewer_console_tests {
         }
     }
 
+    /// t-617: the clean-up of a machine's workspaces is the owner's: a member or viewer is told so and nothing is sent; the owner is
+    /// told when no machine answers it (before any signing key is made).
+    #[test]
+    fn clean_workspaces_is_the_owners_and_needs_a_machine_that_answers_it() {
+        for role in [PersonRoleOnHub::Viewer, PersonRoleOnHub::Member] {
+            let h = hub(role);
+            let say = Say(agora_i18n::Catalog::english());
+            let mut session = Session::connect(&h.hub, "token").unwrap();
+            let mut c = console();
+            connected_role(&mut session, &mut c);
+            let (_tx, rx) = mpsc::channel::<u8>();
+            let line = clean_workspaces(&say, &mut session, &mut c, &rx);
+            assert_eq!(line, say.text(key!("tui-workspaces-role"), &[]), "{role:?}");
+            assert_eq!(rows(&h), Vec::<(String, String)>::new(), "{role:?}");
+        }
+        let h = hub(PersonRoleOnHub::Owner);
+        let say = Say(agora_i18n::Catalog::english());
+        let mut session = Session::connect(&h.hub, "token").unwrap();
+        let mut c = console();
+        connected_role(&mut session, &mut c);
+        let (_tx, rx) = mpsc::channel::<u8>();
+        // The console's machine publishes no `workspaces.v1`.
+        assert_eq!(
+            clean_workspaces(&say, &mut session, &mut c, &rx),
+            say.text(key!("tui-workspaces-nowhere"), &[])
+        );
+    }
+
+    /// t-617: a closed agent's own workspace is the one its machine made on an `agent/` branch, found by the agent's worktree id (bare or
+    /// qualified); a running agent, one in a folder of its own, or a branch Agora did not make, has none.
+    #[test]
+    fn a_closed_agents_own_workspace_is_found_by_its_worktree() {
+        use agora_protocol::v1::{AgentSnapshot, Snapshot, WorktreeSnapshot};
+        let snapshot = |running: bool, branch: &str, wt_id: &str| Snapshot {
+            agents: vec![AgentSnapshot {
+                agent_id: "n1/agent-1".into(),
+                node_id: "n1".into(),
+                worktree_id: "wt-1".into(),
+                running,
+                ..Default::default()
+            }],
+            worktrees: vec![WorktreeSnapshot {
+                worktree_id: wt_id.into(),
+                path: "/w/agent-1".into(),
+                branch: branch.into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let want = Some((
+            "n1".to_string(),
+            "/w/agent-1".to_string(),
+            "agent/agent-1".to_string(),
+        ));
+        assert_eq!(
+            own_workspace(&snapshot(false, "agent/agent-1", "n1/wt-1"), "n1/agent-1"),
+            want
+        );
+        assert_eq!(
+            own_workspace(&snapshot(false, "agent/agent-1", "wt-1"), "n1/agent-1"),
+            want
+        );
+        assert_eq!(
+            own_workspace(&snapshot(true, "agent/agent-1", "n1/wt-1"), "n1/agent-1"),
+            None
+        );
+        assert_eq!(
+            own_workspace(&snapshot(false, "main", "n1/wt-1"), "n1/agent-1"),
+            None
+        );
+        assert_eq!(
+            own_workspace(&snapshot(false, "agent/agent-1", "n1/wt-1"), "n1/agent-2"),
+            None
+        );
+    }
+
     /// `tui`'s sign-in loop cannot be driven without a terminal. A `--code` is spent only once a hub has received it: an unreachable
     /// hub saw neither the code nor a refusal, so the next retry must offer the flag's code again rather than report it as refused.
     #[test]

@@ -1205,6 +1205,219 @@ pub(super) fn clean_up_old(
     say.text(key!("tui-cleanup-done"), &[("count", Arg::Num(forgotten))])
 }
 
+/// ADR-0064 decision 3 (t-617): cleans up the workspaces one machine made for agents that ended, as the web window's "Clean up
+/// workspaces" does. The owner only (the hub refuses anyone else; a member or viewer is told, nothing sent). The machine is the selected
+/// agent's when it answers the clean-up, else the first that does; `m` goes to the next. Its listing and the clean-up are signed by this
+/// device (`directory-action-v1` with the operation `workspaces`, then `workspaces-clean-v1` over the exact paths). `y` removes what
+/// may go (nothing would be lost), `b` only the build output of those that stay, anything else keeps them. Says the line to show.
+pub(super) fn clean_workspaces(
+    say: &Say,
+    session: &mut Session,
+    c: &mut Console,
+    rx: &mpsc::Receiver<u8>,
+) -> String {
+    clean_workspaces_of(say, session, c, rx, false)
+}
+
+/// The workspace a closed agent's machine made for it: its machine, folder and branch as the snapshot says them (an `agent/` branch
+/// only, as the window's "Remove workspace…"). `None`: the selected agent is running, unknown, or worked in a folder of its own.
+pub(super) fn own_workspace(snapshot: &Snapshot, agent: &str) -> Option<(String, String, String)> {
+    let a = snapshot
+        .agents
+        .iter()
+        .find(|a| a.agent_id == agent && !a.running)?;
+    if a.worktree_id.is_empty() {
+        return None;
+    }
+    let qualified = format!("{}/{}", a.node_id, a.worktree_id);
+    let w = snapshot
+        .worktrees
+        .iter()
+        .find(|w| w.worktree_id == a.worktree_id || w.worktree_id == qualified)?;
+    (w.branch.starts_with("agent/") && !w.path.is_empty())
+        .then(|| (a.node_id.clone(), w.path.clone(), w.branch.clone()))
+}
+
+/// t-617: "Remove the selected agent's workspace…": the clean-up of [`clean_workspaces`] narrowed to the one workspace the machine made
+/// for the selected closed agent, matched by exact folder and branch in the machine's own listing (anything else is none: two
+/// repositories may share a branch name).
+pub(super) fn remove_agent_workspace(
+    say: &Say,
+    session: &mut Session,
+    c: &mut Console,
+    rx: &mpsc::Receiver<u8>,
+) -> String {
+    clean_workspaces_of(say, session, c, rx, true)
+}
+
+fn clean_workspaces_of(
+    say: &Say,
+    session: &mut Session,
+    c: &mut Console,
+    rx: &mpsc::Receiver<u8>,
+    own: bool,
+) -> String {
+    use agora_protocol::v1::command_request::Command as Cmd;
+    use agora_tui::workspaces as ws;
+    match session.person_role() {
+        agora_protocol::v1::PersonRole::Viewer | agora_protocol::v1::PersonRole::Member => {
+            return say.text(key!("tui-workspaces-role"), &[]);
+        }
+        // A hub older than roles says none: asked anyway, and it refuses anyone but its owner itself.
+        agora_protocol::v1::PersonRole::Owner | agora_protocol::v1::PersonRole::Unspecified => {}
+    }
+    let Some(snapshot) = c.snapshot.clone() else {
+        return say.text(key!("tui-workspaces-nowhere"), &[]);
+    };
+    let machines: Vec<&agora_protocol::v1::NodeSnapshot> = snapshot
+        .nodes
+        .iter()
+        .filter(|n| {
+            n.online
+                && n.capabilities
+                    .as_ref()
+                    .is_some_and(|c| c.names.iter().any(|x| x == ws::CAPABILITY))
+        })
+        .collect();
+    if machines.is_empty() {
+        return say.text(key!("tui-workspaces-nowhere"), &[]);
+    }
+    let Some(device) = device() else {
+        return say.text(
+            key!("tui-answer-failed"),
+            &[("code", Arg::Str("device".into()))],
+        );
+    };
+    let selected = c.selected.clone();
+    let only = if own {
+        match own_workspace(&snapshot, &selected) {
+            Some(o) if machines.iter().any(|n| n.node_id == o.0) => Some(o),
+            _ => return say.text(key!("tui-workspaces-not-made"), &[]),
+        }
+    } else {
+        None
+    };
+    let mut at = snapshot
+        .agents
+        .iter()
+        .find(|a| a.agent_id == selected)
+        .and_then(|a| machines.iter().position(|n| n.node_id == a.node_id))
+        .unwrap_or(0);
+    let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+    let failed = |code: &str| match code {
+        "approval.signature_invalid" => None,
+        "client.sign" => Some(say.text(
+            key!("tui-answer-failed"),
+            &[("code", Arg::Str(code.into()))],
+        )),
+        _ => Some(say.text(ws::error_key(code), &[("code", Arg::Str(code.into()))])),
+    };
+    const WAIT: Duration = Duration::from_secs(30);
+    loop {
+        let node = machines[at];
+        let name = if node.hostname.is_empty() {
+            &node.node_id
+        } else {
+            &node.hostname
+        };
+        let Some(auth) = device.authorize(
+            &node.node_id,
+            "workspaces",
+            "",
+            "",
+            "",
+            false,
+            false,
+            now_ms(),
+        ) else {
+            return say.text(
+                key!("tui-answer-failed"),
+                &[("code", Arg::Str("client.sign".into()))],
+            );
+        };
+        let list = match session.command_ok(
+            &node.node_id,
+            Cmd::WorkspacesList(agora_protocol::v1::WorkspacesList {
+                authorization: Some(auth),
+            }),
+            WAIT,
+        ) {
+            Ok(ok) => match ok.result {
+                Some(agora_protocol::v1::command_ok::Result::WorkspacesList(l)) => l.workspaces,
+                _ => return say.text(key!("tui-workspaces-failed-unsupported"), &[]),
+            },
+            Err(code) => {
+                return failed(&code).unwrap_or_else(|| {
+                    not_trusted(
+                        say,
+                        &device,
+                        node_binary(&snapshot, &node.node_id).as_deref(),
+                    )
+                })
+            }
+        };
+        let list: Vec<_> = match &only {
+            None => list,
+            Some((_, path, branch)) => {
+                let exact: Vec<_> = list
+                    .into_iter()
+                    .filter(|w| &w.path == path && &w.branch == branch)
+                    .collect();
+                if exact.len() != 1 {
+                    return say.text(key!("tui-workspaces-not-made"), &[]);
+                }
+                exact
+            }
+        };
+        let lines = ws::question(name, &list, only.is_none() && machines.len() > 1, &text);
+        let answer = over_console(say, c, session, None, rx, |_, ask| {
+            ask.key(&lines, Duration::from_secs(120))
+        });
+        let offer = ws::offer(&list);
+        let (paths, build_only) = match answer {
+            Some(b'm') if only.is_none() && machines.len() > 1 => {
+                at = (at + 1) % machines.len();
+                continue;
+            }
+            Some(b'y') if !offer.goes.is_empty() => (offer.goes, false),
+            Some(b'b') if !offer.builds.is_empty() => (offer.builds, true),
+            _ => return String::new(),
+        };
+        let Some(auth) =
+            device.authorize_workspaces_clean(&node.node_id, &paths, build_only, now_ms())
+        else {
+            return say.text(
+                key!("tui-answer-failed"),
+                &[("code", Arg::Str("client.sign".into()))],
+            );
+        };
+        return match session.command_ok(
+            &node.node_id,
+            Cmd::WorkspacesClean(agora_protocol::v1::WorkspacesClean {
+                paths,
+                build_output_only: build_only,
+                dry_run: false,
+                authorization: Some(auth),
+            }),
+            Duration::from_secs(120),
+        ) {
+            Ok(ok) => match ok.result {
+                Some(agora_protocol::v1::command_ok::Result::WorkspacesClean(r)) => {
+                    ws::done(&r.outcomes, &text)
+                }
+                _ => say.text(key!("tui-workspaces-failed-unsupported"), &[]),
+            },
+            Err(code) => failed(&code).unwrap_or_else(|| {
+                not_trusted(
+                    say,
+                    &device,
+                    node_binary(&snapshot, &node.node_id).as_deref(),
+                )
+            }),
+        };
+    }
+}
+
 /// Asks which of a machine's installed `kinds` to start (`s`, `f`), up to nine to a page numbered from 1 (fewer when a page of nine
 /// would not fit a window of `area`, #1150): one key picks, `n` turns to the next page (after the last, the first again) when there is
 /// more than one, and the question says so; any other key, or none in `wait`, cancels, so no kind is ever chosen for the person

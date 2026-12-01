@@ -103,7 +103,7 @@ Settings > Keyboard lists every command with its id and its keys now.
 | `layout.split-right`, `layout.split-down`, `layout.close-pane`, `layout.swap-next`, `layout.move-next`, `layout.take-out` | none |
 | `layout.wider`, `layout.narrower`, `layout.taller`, `layout.shorter`, `layout.save-as`, `layout.reset` | none |
 | `window.mouse`, `window.details` | m, Alt+M, Alt+Shift+M; i |
-| `tab.close`, `app.quit`, `machines.clean-up` | w; q; none |
+| `tab.close`, `app.quit`, `machines.clean-up`, `machines.workspaces`, `agent.remove-workspace` | w; q; none; none; none |
 | `agent.start`, `agent.start-in-folder`, `agent.stop`, `agent.resume`, `agent.start-again`, `agent.review`, `agent.files` | s, f, x, u, Shift+U, r, o |
 | `board.open`, `agent.helpers`, `agent.remove`, `device.ask`, `devices.approve`, `typing.grant`, `machines.pair`, `theme.choose` | b, e, d, a, v, g, p, t |
 

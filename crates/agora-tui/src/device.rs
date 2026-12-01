@@ -282,6 +282,34 @@ fn signed_list(items: &[String]) -> String {
     out
 }
 
+/// ADR-0064 decision 3: what a device signs for a clean-up of a machine's workspaces: the exact paths in the order sent and both flags
+/// (`workspaces-clean-v1`; `agora-node::directory::workspaces_clean_signed_message`, checked against
+/// `schema/fixtures/signing/workspaces-clean-v1.json` as the node and the web window are).
+pub fn workspaces_clean_message(
+    node: &str,
+    paths: &[String],
+    build_output_only: bool,
+    dry_run: bool,
+    nonce: &str,
+    expires_at_ms: u64,
+) -> Vec<u8> {
+    let paths = signed_list(paths);
+    let mut m = b"workspaces-clean-v1".to_vec();
+    for part in [
+        node,
+        paths.as_str(),
+        if build_output_only { "1" } else { "0" },
+        if dry_run { "1" } else { "0" },
+        nonce,
+    ] {
+        m.push(0);
+        m.extend_from_slice(part.as_bytes());
+    }
+    m.push(0);
+    m.extend_from_slice(expires_at_ms.to_string().as_bytes());
+    m
+}
+
 /// ADR-0059: what a device signs for a launch that chose launch options: the `directory-action-v1` launch fields under the domain
 /// `directory-action-v3`, then the chosen ids and the ids the user confirmed, as two length-prefixed lists, before the nonce. Checked
 /// against `schema/fixtures/signing/directory-action-v3.json`, as the node and the web window are.
@@ -407,6 +435,29 @@ impl Device {
             &nonce,
             expires_at_ms,
         );
+        Some(agora_protocol::v1::DirectoryAuthorization {
+            device_id: self.id.clone(),
+            nonce,
+            expires_at_ms,
+            signature: self.sign(&message)?,
+        })
+    }
+
+    /// ADR-0064 decision 3: this device's authorization for a clean-up of exactly `paths` on `node`, valid for two minutes.
+    pub fn authorize_workspaces_clean(
+        &self,
+        node: &str,
+        paths: &[String],
+        build_output_only: bool,
+        now_ms: u64,
+    ) -> Option<agora_protocol::v1::DirectoryAuthorization> {
+        use ring::rand::SecureRandom;
+        let mut b = [0u8; 16];
+        SystemRandom::new().fill(&mut b).ok()?;
+        let nonce = hex(&b);
+        let expires_at_ms = now_ms + FOLDER_ACTION_TTL_MS;
+        let message =
+            workspaces_clean_message(node, paths, build_output_only, false, &nonce, expires_at_ms);
         Some(agora_protocol::v1::DirectoryAuthorization {
             device_id: self.id.clone(),
             nonce,
@@ -663,6 +714,32 @@ pub fn new_grant_id() -> Option<String> {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
+
+    /// ADR-0064 decision 3: the terminal client signs a clean-up as the node and the web window do.
+    #[test]
+    fn a_workspace_clean_up_is_signed_as_the_shared_vectors_say() {
+        let v: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../schema/fixtures/signing/workspaces-clean-v1.json"
+        ))
+        .unwrap();
+        for c in v["cases"].as_array().unwrap() {
+            let paths: Vec<String> = c["paths"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| p.as_str().unwrap().to_string())
+                .collect();
+            let m = workspaces_clean_message(
+                c["node"].as_str().unwrap(),
+                &paths,
+                c["build_output_only"].as_bool().unwrap(),
+                c["dry_run"].as_bool().unwrap(),
+                c["nonce"].as_str().unwrap(),
+                c["expires"].as_u64().unwrap(),
+            );
+            assert_eq!(hex(&m), c["hex"].as_str().unwrap(), "{}", c["name"]);
+        }
+    }
 
     /// ADR-0119: the v4 vectors with no grant are signed byte for byte as the node checks them.
     #[test]

@@ -197,6 +197,8 @@ fn run(
                     | Action::Command(_)
                     | Action::Copy(_)
                     | Action::CleanUpOld
+                    | Action::CleanWorkspaces
+                    | Action::RemoveAgentWorkspace
                     | Action::SaveLayout(_)
                     | Action::UseLayout(_)
                     | Action::DeleteLayout(_)
