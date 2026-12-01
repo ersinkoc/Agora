@@ -166,12 +166,17 @@ fn person_file(key: &str, name: &str) -> Option<PathBuf> {
     })
 }
 
-/// The text of the person's file at `path`, at most [`MAX_COMPANION_BYTES`]; empty when there is none, it cannot be read, or it is longer.
+/// The text of the person's file at `path`, at most [`MAX_COMPANION_BYTES`]; empty when there is none, it cannot be read, it is longer,
+/// or it is not a regular file. Opened without waiting (G015 review F1: a FIFO there, or a link to one, would otherwise hold the agent's
+/// start until a writer came) and checked on the handle.
 fn companion_text(path: Option<&Path>) -> Vec<u8> {
     use std::io::Read;
-    let Some(file) = path.and_then(|p| std::fs::File::open(p).ok()) else {
+    let Some(file) = path.and_then(|p| agora_platform::open_read(p).ok()) else {
         return Vec::new();
     };
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        return Vec::new();
+    }
     let mut text = Vec::new();
     match file.take(MAX_COMPANION_BYTES + 1).read_to_end(&mut text) {
         Ok(n) if (n as u64) <= MAX_COMPANION_BYTES => text,
@@ -281,16 +286,25 @@ pub fn write_for_result(data_dir: &Path) -> std::io::Result<PathBuf> {
     let path = dir.join(format!("agent-{:032x}", u128::from_ne_bytes(nonce)));
     // G015: the copies first, so the file that names them is never there without them.
     let copies = companions(&path);
-    for (target, (key, name)) in copies.iter().zip(COMPANIONS) {
-        use std::io::Write;
-        let text = companion_text(person_file(key, name).as_deref());
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(target)
-            .and_then(|mut f| f.write_all(&text))?;
+    let written = (|| {
+        for (target, (key, name)) in copies.iter().zip(COMPANIONS) {
+            use std::io::Write;
+            let text = companion_text(person_file(key, name).as_deref());
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(target)
+                .and_then(|mut f| f.write_all(&text))?;
+        }
+        write_to(&path, &read_allowed(), Some(&copies))
+    })();
+    if written.is_err() {
+        // No launch file names them: they go now, not with a launch that never was.
+        for copy in &copies {
+            let _ = std::fs::remove_file(copy);
+        }
     }
-    write_to(&path, &read_allowed(), Some(&copies))
+    written
 }
 
 /// One launch's generated file (#933): it is removed when this is dropped. The node keeps it beside what the launch started (the

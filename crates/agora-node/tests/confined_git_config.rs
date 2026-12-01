@@ -570,6 +570,45 @@ fn the_copies_of_the_persons_git_files_live_and_go_with_the_launch_file() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// G015 review F1 (agora-86): a person's excludes file that is a FIFO (or a link to one) is copied as empty at once; opening it to read
+/// must never wait for a writer, which would hold the agent's start for good.
+#[cfg(unix)]
+#[test]
+fn a_fifo_where_the_persons_ignore_file_is_never_waited_on() {
+    let _serial = serial();
+    let h = home();
+    let xdg = h.join(".config/git");
+    std::fs::create_dir_all(&xdg).unwrap();
+    let _ = std::fs::remove_file(xdg.join("ignore"));
+    let fifo = xdg.join("ignore");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("gitcfg-fifo-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let at = dir.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(gitconfig::write_for(&at));
+    });
+    let written = rx.recv_timeout(Duration::from_secs(5));
+    let _ = std::fs::remove_file(&fifo);
+    let _ = std::fs::remove_dir_all(&xdg);
+    let file = written.expect("the start waited on a FIFO").unwrap();
+    assert_eq!(
+        std::fs::metadata(&gitconfig::companions(&file)[0])
+            .unwrap()
+            .len(),
+        0
+    );
+    drop(gitconfig::LaunchFile::new(file));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// G015 (M1.5 audit): git stops on an excludes or attributes file it cannot read, and its default ones are in the person's home
 /// folder (`~/.config/git/ignore`, `~/.config/git/attributes`), which a confined agent never reads. The node gives the agent copies of
 /// them beside its generated configuration: git works, the person's ignore rules still apply, and the real files stay out of reach.

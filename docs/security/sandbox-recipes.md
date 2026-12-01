@@ -31,7 +31,9 @@ when it supplies the file. Other inherited variables such as `GIT_SSH_COMMAND` a
 
 Your global ignore and attributes files (`core.excludesFile` and `core.attributesFile`, by default `~/.config/git/ignore` and
 `~/.config/git/attributes`) are copied beside that file for each launch, up to 1 MiB each, so your ignore rules keep working while the
-agent cannot read your home folder.
+agent cannot read your home folder. The agent can read those copies: if your configuration names some other file there, up to 1 MiB of
+it reaches the agent, so point those two settings only at ignore and attributes files. A FIFO or anything but a regular file is copied as
+empty.
 
 If you list `~/.gitconfig` in `sandbox.read`, the agent uses your configuration as before, including settings such as
 `safe.directory` for a checkout owned by another user. The node leaves generated files on disk after each launch and
