@@ -1585,6 +1585,19 @@ pub(crate) fn program_path(program: &str, child_path: Option<&std::ffi::OsStr>) 
         .unwrap_or(unchanged)
 }
 
+/// W3 (t-582 review): where a bare name with no extension is found as `<name>.exe`, in [`search_dirs`]' order (the child's own `PATH`
+/// first), as the standard library starts it. For a caller of `CreateProcessW` itself, which would search this process's `PATH` and
+/// current folder instead. `None` for any other name, or where no folder has it.
+pub(crate) fn exe_path(program: &str, child_path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    if program.is_empty() || program.contains(['\\', '/', ':', '.', '\0']) {
+        return None;
+    }
+    search_dirs(child_path)
+        .into_iter()
+        .map(|d| d.join(format!("{program}.exe")))
+        .find(|p| p.is_file())
+}
+
 /// Shutdown safety: the session ends (a log off, a shutdown or a restart) or this process's console is closed: see [`catch_session_end`].
 static SESSION_ENDING: AtomicBool = AtomicBool::new(false);
 

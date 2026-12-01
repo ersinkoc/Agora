@@ -922,9 +922,12 @@ fn start_process(
     hpc: HPCON,
     clear_env: bool,
 ) -> io::Result<(Handle, Handle, u32, Option<Confinement>)> {
-    // A bare name installed as a `.cmd` shim (`npx`) becomes its full path; `CreateProcess` alone adds only `.exe`.
+    // A bare name installed as a `.cmd` shim (`npx`) becomes its full path; `CreateProcess` alone adds only `.exe`. A bare name found
+    // as `<name>.exe` becomes its full path too: `CreateProcess` would search this process's `PATH`, not the child's (W3).
     let first = config.argv.first().map(|p| {
-        crate::windows::program_path(p, child_path(&config.env))
+        let path = child_path(&config.env);
+        crate::windows::exe_path(p, path)
+            .unwrap_or_else(|| crate::windows::program_path(p, path))
             .to_str()
             .map_or_else(|| p.clone(), str::to_string)
     });
@@ -1574,6 +1577,36 @@ mod tests {
                 _ => assert!(Instant::now() < end, "the output never ended"),
             }
         }
+    }
+
+    /// W3 (t-582 review): a bare program name is started from where the child's own `PATH` finds it, as `program_path` finds it,
+    /// not from the caller's `PATH` (`CreateProcessW`'s own search; a holder keeps the `PATH` it started with). Before, a program only on
+    /// the child's `PATH` was not found at all.
+    #[test]
+    fn a_bare_name_is_found_on_the_childs_own_path() {
+        let dir = std::env::temp_dir().join(format!("agora-w3-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = format!("agoracmd{}", std::process::id());
+        let system =
+            std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+        std::fs::copy(system.join("cmd.exe"), dir.join(format!("{name}.exe"))).unwrap();
+        let path = std::env::join_paths([&dir, &system]).unwrap();
+        let mut config = PtyConfig::new(vec![
+            name.clone(),
+            "/c".into(),
+            "echo found-on-child-path".into(),
+        ]);
+        config.env = vec![("PATH".into(), path.to_string_lossy().into_owned())];
+        let seen = spawn(&config).map(|p| {
+            let seen = read_until(&*p, "found-on-child-path");
+            drop(p);
+            seen
+        });
+        // The copy may still be held for a moment by the process that just ended.
+        std::thread::sleep(Duration::from_millis(300));
+        let _ = std::fs::remove_dir_all(&dir);
+        let seen = seen.expect("the program on the child's PATH was not started");
+        assert!(seen.contains("found-on-child-path"), "{seen:?}");
     }
 
     /// W2 (t-582 review): a terminal's process is in its job before it runs, so what it starts at once is in the job too (its limits,

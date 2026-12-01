@@ -133,8 +133,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 ## Windows (**win**)
 
 - **ConPTY and Windows process review** (t-582, 2026-12-01, a static read; white/agent-73, see docs/reviews/2026-12-01-review-debt.md):
-  (W1, a resize after the console was closed, and W2, the process running before it was in its job, are fixed.) W3 (medium): a bare program name is found on the child's PATH but `CreateProcessW` searches the
-  caller's (a holder keeps a stale PATH). W4 (low): `kill` skips `TerminateJobObject` once the root exited. W5 (low, winproc.rs):
+  (W1, a resize after the console was closed, W2, the process running before it was in its job, and W3, a bare program name looked up
+  on the caller's PATH, are fixed.) W4 (low): `kill` skips `TerminateJobObject` once the root exited. W5 (low, winproc.rs):
   inheritable log/NUL handles without std's spawn lock. W6 (low, speculative, windows.rs): a pipe re-created without
   `FILE_FLAG_FIRST_PIPE_INSTANCE` after a failed connect.
 
