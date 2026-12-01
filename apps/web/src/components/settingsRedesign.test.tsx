@@ -10,6 +10,7 @@ import { DevicePage, type MyDevice } from '../screens';
 import { themeStore } from '../themes/store';
 import type { MachineModel } from '../net/view';
 import { demoSettingsKinds } from '../fixtures';
+import { registryInfo } from '../net/registryCatalog';
 import { AgentsSettings } from './AgentsSettings';
 import { AttentionSettings } from './AttentionSettings';
 import { ScreenPasswordSettings } from './Locks';
@@ -358,7 +359,8 @@ describe('Add an agent (ADR-0092)', () => {
     expect(icon.style.getPropertyValue('--icon')).toMatch(/^url\(/);
     expect(goose.querySelector('.kit-avatar svg, .kit-avatar img')).toBeNull();
     const more = goose.querySelector('.set-kind__more')!.textContent ?? '';
-    expect(more).toContain('Version1.60.2');
+    // The version the compiled catalog has (it moves with every registry update, ADR-0092 step 3).
+    expect(more).toContain(`Version${registryInfo('registry-goose')!.version}`);
     expect(more).toContain('LicenseApache-2.0');
     expect(more).toContain('Listed byACP registry');
     expect(more).toContain('cannot find goose');
