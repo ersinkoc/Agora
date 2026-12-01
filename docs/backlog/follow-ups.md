@@ -8,6 +8,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **GitHub prepared preview expiry** (ADR-0143, review F3, `crates/agora-node/src/github/actions.rs`): previews expire after five
+  minutes. The node only compacts its private prepared-action file when it prepares another preview, so expired draft text stays on
+  disk until then. Prune expired records during ledger maintenance, including when a node receives no more prepare requests.
+- **GitHub installation-token reuse during preparation** (ADR-0143, review F4): every preview mints a fresh repository-scoped read
+  installation token. Reuse an unexpired read token for the same current binding and invalidate it when that binding changes.
 - **The node's event buffer after a crash or a full disk** (t-582, 2026-12-01, `event_buffer.rs`; G013's partial append is fixed): C2: after a
   power loss that loses the log's unsynced tail but not the synced ack, `open` clamps the ack to the log's last number and numbering
   restarts below what the hub acked, so the new events (a restart's `NodeOnline`) are Duplicate on the hub and dropped silently
