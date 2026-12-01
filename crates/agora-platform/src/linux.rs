@@ -86,6 +86,9 @@ const FILE_FS: u64 = 1 | (1 << 1) | (1 << 2) | TRUNCATE_FS;
 
 /// `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET` (ABI 6): no connecting to an abstract unix socket made outside the domain.
 const SCOPE_ABSTRACT_UNIX_SOCKET: u64 = 1;
+/// `LANDLOCK_SCOPE_SIGNAL` (ABI 6): no signal to a process outside the domain. Set on every confined start, whatever its sockets: a
+/// confined agent signals only what it started itself, never the node, the holder, another agent or the person's processes (G017).
+const SCOPE_SIGNAL: u64 = 2;
 /// The first Landlock version that has scopes.
 const ABI_SCOPES: libc::c_long = 6;
 
@@ -165,7 +168,8 @@ pub(crate) fn ruleset(
     let attr = RulesetAttr {
         handled_access_fs: all,
         handled_access_net: 0,
-        scoped: if scope { SCOPE_ABSTRACT_UNIX_SOCKET } else { 0 },
+        scoped: if scope { SCOPE_ABSTRACT_UNIX_SOCKET } else { 0 }
+            | if abi >= ABI_SCOPES { SCOPE_SIGNAL } else { 0 },
     };
     let attr_size = if abi >= ABI_SCOPES {
         std::mem::size_of::<RulesetAttr>()

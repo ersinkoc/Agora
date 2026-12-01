@@ -85,10 +85,10 @@ pub(crate) fn hold(say: &Say, opts: &Opts) -> ExitCode {
 
 /// Whether `peer` is the node holding the role lock now. Returns the peer's start time.
 ///
-/// The lock names the process that holds the role: a supervisor, which runs the node as its child (ADR-0062 item 8), or the node itself
-/// when it holds the lock. So a peer is admitted when it is that process (its pid and its start time, read now, are the lock's: a pid
-/// another process got after the node ended is not admitted) or its direct child, an `agora` process, while the lock holder is alive
-/// (the supervisor's node).
+/// The lock names the process that holds the role: a supervisor, which runs the node as its child (ADR-0062 item 8), or the front door
+/// for the moment it hands the lock to the supervisor it starts; `agora node run` never takes it (only a test writes its own pid there).
+/// So a peer is admitted when it is that process (its pid and its start time, read now, are the lock's: a pid another process got after
+/// the node ended is not admitted) or its direct child, an `agora` process, while the lock holder is alive (the supervisor's node).
 pub(crate) fn admit_by_lock(lock: &Path, peer: &Peer) -> Option<u64> {
     if !peer.same_user {
         return None;
@@ -100,8 +100,7 @@ pub(crate) fn admit_by_lock(lock: &Path, peer: &Peer) -> Option<u64> {
     }
     // The supervisor's one child is the node, an `agora` process. The name is the process's own to set, so it is not what makes this
     // safe: a supervisor starts nothing but its node, and an agent (a confined one too) is the node's or the holder's child, never a
-    // direct child of the lock holder. The name only keeps a lock held by something else (a test, a node that holds it itself) from
-    // admitting whatever it started.
+    // direct child of the lock holder. The name only keeps a lock a test holds from admitting whatever it started.
     let child = l.alive()
         && agora_platform::process_children(l.pid).is_ok_and(|c| c.contains(&peer.pid))
         && agora_platform::process_name(peer.pid)

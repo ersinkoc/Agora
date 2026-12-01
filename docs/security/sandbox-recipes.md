@@ -50,6 +50,15 @@ project. A confined agent gets a write grant to that folder, as to its worktree 
 home); nothing else of the data folder. To run confined, `npx` and `uvx` will usually also need their caches and your own configuration (`~/.npm`, `~/.npmrc`,
 `~/.cache/uv`, `~/.config/uv`) in `sandbox.read` or `sandbox.write`. See `threat-model.md`, T52.
 
+## Signals (G017)
+
+A confined agent can't signal processes it didn't start. On Linux with Landlock scopes (ABI 6, Linux 6.12) it signals only what it
+started itself (and what those started): not the node, the holder, another agent or your shell. A `kill` aimed at anything else fails
+with `EPERM`, and so does `kill -0` on a process outside the agent's domain (a tool that checks whether a process lives that way sees
+"not permitted", which most read as "it exists"). So an agent can't stop a dev server you or another agent started; stop it yourself, or
+let that agent start it. Signals to the agent (from the node, the holder, its terminal's Ctrl+C) are not affected. On an older kernel
+signals are not limited.
+
 ## Terminals and device files (G014)
 
 A confined agent may use its own terminal (also by name: `/dev/stdout`, `/dev/stderr`, `/dev/tty`) and the device files every program

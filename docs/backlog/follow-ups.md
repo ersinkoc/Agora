@@ -154,6 +154,10 @@ signed manifest from 0.3.50 on; `agora hub ssh install`'s remote step does not y
 - **Fleet answer** (F182x, suspected, narrowed): two clones differing only in case on one older node get commands in the latest
   clone's spelling. (An offline machine's last `agents_running` beside no listed agents is the spec, now said in mesh-tools.md; a
   `Repo.GIT` remote folds on the case-insensitive hosts, ADR-0115, and stays exact elsewhere by design.)
+- **Whether a confined agent can signal a process it did not start on macOS** (G017, 2026-12-02): Linux now refuses it (Landlock
+  `LANDLOCK_SCOPE_SIGNAL`, threat model T100); the Seatbelt profile starts from `(allow default)`, so signals to the node, the holder and other
+  agents are probably allowed there. Measure (asked of mac/agent-40), and if so close them with a `signal` rule limited to the agent's own
+  processes.
 - **The 3D Office in the macOS desktop app: camera input and the WebCrypto key** (t-634, mac/agent-40, 2026-12-01; **human** at the
   Mac): drag, wheel and arrow keys on the canvas, the project filter and flights between two buildings passed in Playwright WebKit and
   in Safari 27.2 (before/after pictures of the paused canvas), not yet in the desktop app's WKWebView, which needs someone at the Mac
@@ -200,6 +204,9 @@ signed manifest from 0.3.50 on; `agora hub ssh install`'s remote step does not y
 
 ## Windows (**win**)
 
+- **Whether a confined agent can signal (terminate) a process it did not start on Windows** (G017, 2026-12-02): Linux now refuses it
+  (Landlock `LANDLOCK_SCOPE_SIGNAL`, threat model T100). The restricted token at Low integrity probably cannot open a medium-integrity
+  process of the user for `PROCESS_TERMINATE` (the node, the holder, another agent); not measured. Check, and record it in T100.
 - **`/dev/shm` is shared between confined agents** (G014 review nit, agora-86): the Linux device list keeps `/dev/shm` writable, as every
   confined agent of the user needs it for POSIX shared memory, so one confined agent can read or replace another's shared-memory objects
   there. Not a regression (it was writable before G014 with all of `/dev`); a per-agent `/dev/shm` would come with the private devpts below.
