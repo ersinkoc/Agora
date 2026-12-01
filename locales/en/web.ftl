@@ -2983,3 +2983,24 @@ install-err-off = This machine's owner switched installs off here (agents.instal
 install-err-limited = This device may act only in some projects, so it cannot install programs on a machine.
 install-err-capability = This machine cannot install agents from the window.
 install-err-other = The install could not be done.
+
+## t-606 (ADR-0092 decision 4): signing an ACP agent in from the window
+sign-in-title = { $agent } needs signing in on { $machine }
+sign-in-explain = It could not start because nobody is signed in to it on that machine. Choose how it signs in: your account on that machine is used, and the agent starts once it is signed in.
+sign-in-action = Sign in
+sign-in-later = Later
+sign-in-close = Close
+sign-in-running = Signing in on { $machine }. A browser on that machine may open for you.
+sign-in-ended-started = { $agent } is signed in and has started.
+sign-in-ended-failed = { $agent } could not be signed in this way. Start it again to try another way.
+sign-in-ended-expired = This sign-in waited too long. Start the agent again.
+sign-in-ended-still-required = { $agent } still needs signing in. Choose a way again.
+sign-in-ended-unknown = The sign-in ended.
+sign-in-err-not-pending = This sign-in no longer waits on that machine. Start the agent again.
+sign-in-err-busy = A sign-in of this agent is already running.
+sign-in-err-mismatch = That machine no longer offers this way to sign in. Start the agent again.
+sign-in-err-limited = This device may act only for some projects, so it cannot sign an agent in.
+sign-in-err-signature = That machine did not accept this device's signature. Check that it trusts this device.
+sign-in-err-capability = That machine cannot sign agents in from the window yet.
+sign-in-err-offline = That machine is not connected.
+sign-in-err-other = The sign-in could not be sent.

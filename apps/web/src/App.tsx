@@ -48,6 +48,8 @@ import { demoSource } from './terminal/source';
 import { AuditPage, DevicePage, Focus, Gallery, MachinesPage, SettingsDemo, SignInPage, type MyDevice } from './screens';
 import { browserName, canBeApprovedOn, deviceLabel, fingerprint, fromHex, registrationVerifies, signAsk, signEndorsement, signRegistration, signRevocation, trustedBy, waitingForApproval, type DeviceInfo } from './net/devices';
 import { DeviceRequest } from './components/DeviceRequest';
+import { SignInRequest } from './components/SignInRequest';
+import { canSignIn, signSignIn, type PendingSignIn, type SignInMethodV } from './net/signIn';
 import { num } from './net/view';
 import { plainText, validProvider } from './net/agentKinds';
 import { loadAudit } from './net/audit';
@@ -168,6 +170,9 @@ export function App() {
   const [mine, setMine] = useState<DeviceInfo[]>([]);
   const [prints, setPrints] = useState<Map<string, string>>(new Map());
   const [later, setLater] = useState<Set<string>>(new Set());
+  // t-606: pending sign-ins put off for now (`<node>/<agent>`), and the one this window sent a choice for (kept to say how it ended).
+  const [signInLater, setSignInLater] = useState<Set<string>>(new Set());
+  const [signing, setSigning] = useState<PendingSignIn>();
   const [proven, setProven] = useState<Set<string>>(new Set());
   const [notice, setNotice] = useState<string | undefined>();
   // `ready`: a ready agent ("Helper", ADR-0096) is started: the same window and signed start, with its kinds, settings and folder rule chosen.
@@ -457,6 +462,22 @@ export function App() {
   }, [api, device, refreshDevices]);
   const trustedOn = device ? trustedBy(live?.trusted, device.id) : [];
   const waiting = device && trustedOn.length ? waitingForApproval(mine, device.id).filter((d) => !later.has(d.deviceId ?? '') && proven.has(d.deviceId ?? '')) : [];
+  // t-606: an ACP agent waiting to be signed in on a machine that signs agents in from the window; the owner's, with this device.
+  const signInMachines = live ? machines(live) : [];
+  const nextSignIn = hub && live && changes && device && ownsMachines(role)
+    ? [...(live.signIns?.values() ?? [])].find((p) => !signInLater.has(`${p.node}/${p.agentId}`) && canSignIn(signInMachines.find((m) => m.id === p.node)))
+    : undefined;
+  const shownSignIn = signing ?? nextSignIn;
+  const signInOutcome = shownSignIn ? live?.signInsEnded?.find((x) => x.key === `${shownSignIn.node}/${shownSignIn.agentId}`)?.outcome : undefined;
+  const sendSignIn = async (p: PendingSignIn, m: SignInMethodV): Promise<string | undefined> => {
+    if (!api || !device) return 'protocol.capability_missing';
+    try {
+      const s = await signSignIn(device, p, m);
+      await api.command(p.node, { agentSignIn: s });
+      setSigning(p);
+      return undefined;
+    } catch (e) { return (e as { code?: string }).code ?? 'error'; }
+  };
   const others: MyDevice[] = mine.filter((d) => d.deviceId && d.deviceId !== device?.id).map((d) => ({
     id: d.deviceId ?? '', name: d.name ?? '', fingerprint: prints.get(d.deviceId ?? '') ?? '', lastUsedMs: num(d.lastUsedMs),
     trustedOn: trustedBy(live?.trusted, d.deviceId ?? ''), waiting: num(d.approvalAskedMs) > 0, removed: num(d.revokedMs) > 0,
@@ -930,6 +951,11 @@ export function App() {
         machines={machines(live).filter((m) => trustedOn.includes(m.id)).map((m) => ({ id: m.id, name: m.name }))}
         onApprove={(nodes) => approveDevice(waiting[0]!, nodes)}
         onLater={() => setLater((l) => new Set(l).add(waiting[0]?.deviceId ?? ''))} />}
+      {hub && live && changes && !waiting[0] && shownSignIn && <SignInRequest key={`${shownSignIn.node}/${shownSignIn.agentId}`} request={shownSignIn}
+        machine={signInMachines.find((m) => m.id === shownSignIn.node)?.name || shownSignIn.node} outcome={signInOutcome}
+        agentName={knownKinds.get(shownSignIn.node)?.kinds.find((k) => k.kind === shownSignIn.kind)?.name}
+        onSignIn={(m) => sendSignIn(shownSignIn, m)}
+        onLater={() => { if (signing) setSigning(undefined); else setSignInLater((l) => new Set(l).add(`${shownSignIn.node}/${shownSignIn.agentId}`)); }} />}
     </GiveContext.Provider>
     </ChannelNotices.Provider>
     </PublicNames.Provider>

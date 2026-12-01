@@ -4,6 +4,7 @@ import type { InstallActions } from './components/AgentInstall';
 import { actionBytes, type InstallAction, type InstallFinished } from './net/agentInstall';
 import { HelperGrants, type HelperGrant } from './components/HelperGrants';
 import { DeviceRequest } from './components/DeviceRequest';
+import { SignInRequest } from './components/SignInRequest';
 import { PairCardView, PairRequest } from './components/PairRequest';
 import { ApprovalBanner } from './components/ApprovalBanner';
 import { SkipApproval } from './components/SkipApproval';
@@ -202,6 +203,12 @@ function Themed({ theme, onStart }: { theme: 'dark' | 'light'; onStart?: () => v
       <div data-helper-grants><HelperGrants view="demo" list={async () => [{ id: 'ap-1', kind: 'codex', folder: '/home/dev/code/login-fix', remaining: 2 }, { id: 'ap-7', kind: 'codex', folder: '/home/dev/code/login-fix', remaining: 4, machine: 'beta', machineName: 'Beta', max: 6 }]} revoke={async () => {}} refresh={0} /></div>
       <DeviceRequest inline request={{ id: 'web-3fa9c1d24e5b6a70', name: 'Firefox · Linux', fingerprint: 'f947-3cb5-e304-81be-ecf2-64cd' }}
         machines={[{ id: 'laptop', name: 'laptop' }, { id: 'vps-1', name: 'vps-1' }]} onApprove={async () => true} onLater={() => {}} />
+      {/* t-606: an ACP agent waiting to be signed in on its machine, as the owner's window shows it. */}
+      <SignInRequest inline machine="laptop" agentName="Claude Agent" onSignIn={async () => undefined} onLater={() => {}}
+        request={{ node: 'laptop', agentId: 'agent-7', kind: 'claude-acp', projectId: 'demo-login', expiresAtMs: 0, methods: [
+          { id: 'oauth', name: 'Sign in with your browser', description: 'Opens a browser on this machine to sign in to your account', kind: 1, args: [], envNames: [] },
+          { id: 'api-key', name: 'Use an API key', description: 'Reads the key from the agent\'s own settings', kind: 1, args: [], envNames: [] },
+        ] }} />
       {/* ADR-0065: a machine's request to join as the owner sees it, in each state. The clock is fixed so the gallery does not change by itself. */}
       <div className="gallery__row items-start">
         <PairRequest inline now={0} request={{ id: 'pair-machine', kind: 'machine', name: 'laptop', os: 'windows', address: '192.168.1.50', number: '482193', expiresMs: 272_000 }} onAnswer={async () => 'ok'} />

@@ -73,7 +73,10 @@ the agent's own sign-in; one that lists a terminal method anyway gets its comman
 the node's pending sign-ins (`crates/agora-node/src/sign_ins.rs`; the refused start's id reserved in the ledger), `AgentSignIn` checked
 in the grants and against the announced method, run off the supervisor's lock (`control/sign_in.rs`: the kind's bridge made as its
 start makes it, `authenticate`, then the start once again under the same id), the hub (owner only, the capability gate, the view and
-the owner's snapshot). Terminal methods are not announced until step B (their terminal, `signin-agent-N`). The window's card: next.
+the owner's snapshot). Terminal methods are not announced until step B (their terminal, `signin-agent-N`). The window: a card for the
+owner (`apps/web/src/components/SignInRequest.tsx`, `net/signIn.ts`: the method's hash computed in the window from the method as
+announced, `agora-agent-sign-in-v1` checked against the shared vectors), one row per method and Sign in, then how it ended; only on a
+machine that offers `agent.sign_in.v1`, never for a member (screenshots `docs/ux/screens/sign-in-request-{dark,light}.png`).
 
 The shapes marked (added) below: agent-113's call, 2026-12-01, under the maintainer's standing yes of 2026-12-01 (option A and its
 schema approved; these are additive refinements), with five conditions, part of this plan:

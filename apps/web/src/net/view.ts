@@ -2,6 +2,7 @@
 // positioned events. Keys are hub-wide `<producer>/<local id>`. Pure: no sockets, no React.
 
 import { agora } from '../gen/agora.js';
+import { outcomeOf, pendingOf, SIGN_INS_PER_NODE, type PendingSignIn, type SignInOutcome } from './signIn';
 import type { QuotaObs } from './quota';
 import { SKIP_ACTION, skipOf, type SkipRequest } from './skipApproval';
 import { AGENT_COLOUR_NAMES } from '../themes/tokens';
@@ -256,6 +257,9 @@ export interface View {
   noticeHints?: Map<string, number>;
   /** ADR-0130 Amendment B: how many times the hub said this person's own notices changed on this connection (`PersonalNoticesChanged`). */
   personalHint?: number;
+  /** t-606: the pending sign-ins of ACP agents (the owner's window), keyed `<node>/<agent>`, and how the latest ones ended. */
+  signIns?: Map<string, PendingSignIn>;
+  signInsEnded?: { key: string; outcome: SignInOutcome }[];
 }
 export interface QuotaV { nodeId: string; tool: string; window: string; usedPercent: number; resetsAtMs: number; observedAtMs: number }
 const MAX_QUOTA = 64; // per machine, as the hub
@@ -342,7 +346,23 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
   }
   for (const row of s.taskHandoffDeliveries ?? []) recordHandoff(v, row);
   foldRecentMessages(v, s.recentMessages ?? []);
+  // t-606: the pending sign-ins (the hub sends them to the owner only).
+  for (const si of s.signIns ?? []) {
+    const p = pendingOf(si.nodeId ?? '', si.required);
+    if (p && p.node) keepSignIn(v, p);
+  }
   return v;
+}
+
+/** t-606: how many ended sign-ins a window remembers. */
+const SIGN_INS_ENDED = 20;
+
+function keepSignIn(v: View, p: PendingSignIn): void {
+  const all = (v.signIns ??= new Map());
+  const key = `${p.node}/${p.agentId}`;
+  const prefix = `${p.node}/`;
+  if (!all.has(key) && [...all.keys()].filter((k) => k.startsWith(prefix)).length >= SIGN_INS_PER_NODE) return;
+  all.set(key, p);
 }
 
 // One mesh message, live or from the snapshot (ADR-0103), recorded by `producer` at `at`.
@@ -414,12 +434,26 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
     case 'workspaceRegistered': { const w = e.workspaceRegistered; const known = v.workspaces.get(q(w.workspaceId)); v.workspaces.set(q(w.workspaceId), { nodeId: producer, projectId: w.projectId ?? '', path: w.path ?? '', gitRoot: w.gitRoot ?? '', branch: w.branch ?? '', managed: !!w.managedWorktree, filesChanged: w.filesChanged || known?.filesChanged || 0 }); break; }
     case 'agentWorkspaceBound': v.agentWorkspaces.set(q(e.agentWorkspaceBound.agentId), q(e.agentWorkspaceBound.workspaceId)); break;
     case 'workspaceStatusChanged': { const w = v.workspaces.get(q(e.workspaceStatusChanged.workspaceId)); if (w) w.filesChanged = e.workspaceStatusChanged.filesChanged ?? 0; break; }
+    // t-606: a machine speaks for its own pending sign-ins only.
+    case 'agentSignInRequired': {
+      const p = pendingOf(producer, e.agentSignInRequired);
+      if (p) keepSignIn(v, p);
+      break;
+    }
+    case 'agentSignInEnded': {
+      const key = q(e.agentSignInEnded.agentId ?? '');
+      v.signIns?.delete(key);
+      v.signInsEnded = [...(v.signInsEnded ?? []).filter((x) => x.key !== key), { key, outcome: outcomeOf(e.agentSignInEnded.outcome) }].slice(-SIGN_INS_ENDED);
+      break;
+    }
     case 'nodeOnline': {
       const b = e.nodeOnline;
       // The node's process started: what it ran before is gone, and its waiting approvals are lost.
       // F1421: an ended agent can be asked nothing; its settings and commands go, as after `agentExited` (a later snapshot has none).
       for (const a of v.agents.values()) if (a.nodeId === b.nodeId && a.running) { a.running = false; a.state = 4 /* done */; a.alwaysAllowed = undefined; a.runsInside = undefined; if (a.session) a.session = { ...a.session, config: undefined, commands: undefined }; }
       for (const k of [...v.approvals.keys()]) if (k.startsWith(`${b.nodeId}/`)) v.approvals.delete(k);
+      // t-606: its pending sign-ins lived in that process only.
+      for (const k of [...(v.signIns?.keys() ?? [])]) if (k.startsWith(`${b.nodeId}/`)) v.signIns?.delete(k);
       for (const k of [...v.withTerminal]) if (k.startsWith(`${b.nodeId}/`)) v.withTerminal.delete(k);
       const was = v.nodes.get(b.nodeId);
       // The start says which program it is (`build`) and, ADR-0069, where it runs from when that folder is not on the PATH. The last

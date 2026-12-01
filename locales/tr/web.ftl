@@ -2838,3 +2838,24 @@ install-err-off = Bu makinenin sahibi burada kurulumları kapattı (agents.insta
 install-err-limited = Bu cihaz yalnızca bazı projelerde işlem yapabilir; bu yüzden bir makineye program kuramaz.
 install-err-capability = Bu makine pencereden ajan kuramaz.
 install-err-other = Kurulum yapılamadı.
+
+## t-606 (ADR-0092 decision 4): signing an ACP agent in from the window
+sign-in-title = { $agent } için { $machine } üzerinde oturum açılması gerekiyor
+sign-in-explain = O makinede bu ajana kimse oturum açmadığı için başlayamadı. Nasıl oturum açacağını seçin: o makinedeki hesabınız kullanılır ve ajan oturum açılınca başlar.
+sign-in-action = Oturum aç
+sign-in-later = Sonra
+sign-in-close = Kapat
+sign-in-running = { $machine } üzerinde oturum açılıyor. O makinede sizin için bir tarayıcı açılabilir.
+sign-in-ended-started = { $agent } oturum açtı ve başladı.
+sign-in-ended-failed = { $agent } bu yolla oturum açamadı. Başka bir yol denemek için yeniden başlatın.
+sign-in-ended-expired = Bu oturum açma çok uzun bekledi. Ajanı yeniden başlatın.
+sign-in-ended-still-required = { $agent } için hâlâ oturum açılması gerekiyor. Yeniden bir yol seçin.
+sign-in-ended-unknown = Oturum açma bitti.
+sign-in-err-not-pending = Bu oturum açma o makinede artık beklemiyor. Ajanı yeniden başlatın.
+sign-in-err-busy = Bu ajan için zaten bir oturum açma sürüyor.
+sign-in-err-mismatch = O makine bu oturum açma yolunu artık sunmuyor. Ajanı yeniden başlatın.
+sign-in-err-limited = Bu cihaz yalnızca bazı projeler için işlem yapabildiğinden bir ajana oturum açamaz.
+sign-in-err-signature = O makine bu cihazın imzasını kabul etmedi. Bu cihaza güvendiğini denetleyin.
+sign-in-err-capability = O makine henüz pencereden ajanlara oturum açamıyor.
+sign-in-err-offline = O makine bağlı değil.
+sign-in-err-other = Oturum açma gönderilemedi.
