@@ -592,6 +592,7 @@ mod tests {
         reads: Cell<usize>,
         writes: Cell<usize>,
         revision: &'a str,
+        during_write: Option<&'a dyn Fn()>,
     }
 
     impl GetGitHub for Fake<'_> {
@@ -628,6 +629,9 @@ mod tests {
             assert_eq!(recorded.len(), 1);
             assert!(recorded[0].provider_id.is_none());
             self.writes.set(self.writes.get() + 1);
+            if let Some(overlap) = self.during_write {
+                overlap();
+            }
             Err(PollError::Unavailable)
         }
     }
@@ -843,6 +847,7 @@ mod tests {
             reads: Cell::new(0),
             writes: Cell::new(0),
             revision: sha,
+            during_write: None,
         };
         let issue_token = |binding: &Binding, permission: &str| {
             assert_eq!(binding.repository_id, 14);
@@ -921,8 +926,26 @@ mod tests {
             invalid("provider_revision")
         );
         assert!(!journal.exists());
+        let overlap = || {
+            // A second client arrives while the first provider call still owns the delivery slot.
+            let racing = Fake {
+                journal: &journal,
+                reads: Cell::new(0),
+                writes: Cell::new(0),
+                revision: sha,
+                during_write: None,
+            };
+            assert_eq!(
+                node.execute_with("node", &request, &approvals, &racing, no_token)
+                    .unwrap_err(),
+                rate_limited()
+            );
+            assert_eq!(racing.reads.get(), 0);
+            assert_eq!(racing.writes.get(), 0);
+        };
         let api = Fake {
             revision: sha,
+            during_write: Some(&overlap),
             ..changed
         };
         let unknown = node
