@@ -402,6 +402,11 @@ impl Apply for Swap {
             undo();
             return Err(fail());
         }
+        // The staged file was checked; its copy is checked again before it replaces anything (a short or changed copy is refused).
+        if let Err(e) = release::check_program(&new, target) {
+            undo();
+            return Err(e);
+        }
         if agora_platform::replace_executable(&new, &self.program).is_err() {
             undo();
             return Err(fail());
@@ -1203,12 +1208,12 @@ mod tests {
 
     // ---- the swap ----
 
-    fn target_of(sha: &str) -> release::Target {
+    fn target_of(program: &[u8]) -> release::Target {
         release::Target {
             target: TARGET.into(),
             file: format!("agora-{TARGET}"),
-            size: 3,
-            sha256: sha.into(),
+            size: program.len() as u64,
+            sha256: sha_hex(program),
         }
     }
 
@@ -1228,7 +1233,7 @@ mod tests {
             data.clone(),
             Box::new(move || flag.store(true, Ordering::Release)),
         );
-        swap.apply(&staged, &target_of(&"d".repeat(64)), "0.3.50")
+        swap.apply(&staged, &target_of(b"new program"), "0.3.50")
             .unwrap();
         assert_eq!(std::fs::read(&program).unwrap(), b"new program");
         assert_eq!(
@@ -1244,7 +1249,7 @@ mod tests {
             Handoff::read(&run),
             Some(Handoff {
                 version: "0.3.50".into(),
-                sha256: "d".repeat(64),
+                sha256: sha_hex(b"new program"),
                 previous: beside(&program, ".previous"),
                 data_dir: data,
             })
@@ -1269,11 +1274,18 @@ mod tests {
         let e = swap
             .apply(
                 &dir.join("no-such-file"),
-                &target_of(&"d".repeat(64)),
+                &target_of(b"new program"),
                 "0.3.50",
             )
             .unwrap_err();
         assert_eq!(e.code, ErrorCode::Internal);
+        // A copy that is not the checked release (here the staged file changed after its check) replaces nothing.
+        let staged = dir.join("staged");
+        std::fs::write(&staged, b"new programX").unwrap();
+        let e = swap
+            .apply(&staged, &target_of(b"new program"), "0.3.50")
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::UpdateSignature);
         assert_eq!(std::fs::read(&program).unwrap(), b"old program");
         assert!(!beside(&program, ".new").exists() && Handoff::read(&run).is_none());
         assert!(!stopped.load(Ordering::Acquire));
