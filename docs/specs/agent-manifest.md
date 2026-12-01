@@ -230,7 +230,12 @@ Engine details (`agora-adapters`):
   (`" build done "` is not found in "prebuild done"); a line break counts as one, and so do the start and end of the region, so a
   padded phrase, one word included, is still found when it wraps or stands at the start or end of the region.
 - Regexes match per line (`^`/`$` are line anchors), use a linear-time engine (no catastrophic backtracking),
-  and are size-limited.
+  and are size-limited: each compiles within 256 KiB (one Unicode `\w` takes about 50 KB, so five fit) and its match cache stays
+  within 256 KiB. The node compiles every regex when it loads a manifest and keeps a detector for each agent of the kind, so a
+  manifest has at most 64 rules in each of `[[rules]]`, `[[ready]]` and `[[typed]]`, 16 conditions (`all`, `any` and `not`
+  together) in a rule, and 32 regexes in all (rules, conditions, anchors and `input_box`); past any of these it is not loaded
+  (`rules`, `rules[i].conditions`, `regexes`, `rules[i].regex`). The costliest manifest these allow takes about 20 MiB per agent
+  (G005, t-570); the shipped manifests use at most 7 rules, 8 conditions, 5 regexes and 10.7 KB.
 - `state = "hold"` (ADR-0117 decision 2, `min_engine = 8`): when a hold rule is the highest-priority matching rule, detection stops there and the state stays as it is (the node keeps the state, drops a change the timing gate was confirming, and types nothing into that screen). It is for a full-screen view (a transcript viewer, a picker) whose old text lower rules would read. A hold rule must rank below every `blocked` rule of the manifest (a permission question drawn over the view still reads as blocked), and is not allowed in `[[ready]]` or `[[typed]]`. `agora agent explain` says "held by rule X"; a fixture expecting it says `hold <rule id>`.
 - Anchored regions (ADR-0117 decision 3, `min_engine = 9`): `[[anchor]]` tables (`id` of `a-z0-9_`, at most 32; `regex`, matched
   against each row on its own with the rule regex limits; `search`, how many rows from the bottom to look in, 1..=200, default 40; at

@@ -674,6 +674,13 @@ pub enum HookState {
 
 /// The most `[[anchor]]` tables a manifest may have, and the longest anchor id.
 pub const MAX_ANCHORS: usize = 8;
+/// G005 (t-570): what a manifest's screen rules may cost, since the node compiles every regex when it loads the manifest and keeps a
+/// detector for each agent of the kind. Rules in each of `[[rules]]`, `[[ready]]` and `[[typed]]`; conditions (`all`, `any` and `not`
+/// together) in one rule; regexes in the whole manifest (rules, conditions, anchors and `input_box`). Each regex also compiles within
+/// `rules::REGEX_SIZE_LIMIT`. The shipped manifests use at most 7, 8 and 5.
+pub const MAX_RULES: usize = 64;
+pub const MAX_CONDITIONS: usize = 16;
+pub const MAX_REGEXES: usize = 32;
 pub const MAX_ANCHOR_ID: usize = 32;
 
 /// `[[anchor]]` (ADR-0117 decision 3): a row of the live screen found by `regex`, looked for in the bottom `search` rows (bottom row
@@ -1154,6 +1161,25 @@ impl Manifest {
             let anchors: &[Anchor] = if name == "rules" { &self.anchor } else { &[] };
             Self::validate_rules(name, list, anchors)?;
         }
+        // G005: every regex the node compiles for this manifest, together.
+        let regexes = self.anchor.len()
+            + usize::from(self.input_box.is_some())
+            + [&self.rules, &self.ready, &self.typed]
+                .iter()
+                .flat_map(|list| list.iter())
+                .map(|r| {
+                    usize::from(r.regex.is_some())
+                        + r.all
+                            .iter()
+                            .chain(&r.any)
+                            .chain(&r.not)
+                            .filter(|c| c.regex.is_some())
+                            .count()
+                })
+                .sum::<usize>();
+        if regexes > MAX_REGEXES {
+            return Err(invalid("regexes"));
+        }
         // #1150: phrases are found with runs of whitespace as one space, so a prompt holding a footer word the input box breaks in its
         // middle would read as the footer once typed. Only a regex sees the rows as they are: every `[[typed]]` rule must need one to
         // match, its own or one in `all` (one in `any` need not match, one in `not` only excludes), and not one that matches empty
@@ -1401,11 +1427,17 @@ impl Manifest {
     }
 
     fn validate_rules(name: &str, rules: &[Rule], anchors: &[Anchor]) -> Result<(), ManifestError> {
+        if rules.len() > MAX_RULES {
+            return Err(invalid(name.to_string()));
+        }
         let mut ids = HashSet::new();
         for (i, r) in rules.iter().enumerate() {
             let at = |f: &str| invalid(format!("{name}[{i}].{f}"));
             if r.id.is_empty() || !ids.insert(r.id.as_str()) {
                 return Err(at("id"));
+            }
+            if r.all.len() + r.any.len() + r.not.len() > MAX_CONDITIONS {
+                return Err(at("conditions"));
             }
             crate::rules::Region::parse(&r.region, anchors).ok_or_else(|| at("region"))?;
             let own = r.contains.is_some() || r.regex.is_some();
@@ -2917,6 +2949,72 @@ mod session_tests {
     const BASE: &str = "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"k\"]\n";
     const FILE: &str =
         "[session.file]\nglob = \"{home}/.x/*.jsonl\"\nid = \"payload.id\"\ncwd = \"payload.cwd\"\n";
+
+    /// G005 (t-570): how much a manifest's screen rules may cost is bounded, since the node compiles every regex when it loads the
+    /// manifest and keeps a detector for each agent of the kind: at most 64 rules in a list, 16 conditions in a rule, 32 regexes in the
+    /// manifest (rules, conditions, anchors and the input box together), each compiling within 256 KiB. Before, a 20 KiB manifest of 200
+    /// `\w{20}` rules cost 336 MiB per detector (.temp_files/adprobe prove_G005). The shipped manifests use at most 7, 8, 5 and 10.7 KB.
+    #[test]
+    fn a_manifests_rules_and_regexes_are_bounded() {
+        let rule = |i: usize, body: &str| {
+            format!("[[rules]]\nid = \"r{i}\"\nstate = \"working\"\npriority = 1\nregion = \"bottom_lines(5)\"\n{body}\n")
+        };
+        let with = |rules: &str| {
+            format!("kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"k\"]\n{rules}")
+        };
+        let refused = |src: &str, at: &str| matches!(Manifest::parse(src), Err(ManifestError::Invalid { field }) if field == at);
+        let plain = |n: usize| {
+            (0..n)
+                .map(|i| rule(i, &format!("contains = \"t{i}\"")))
+                .collect::<String>()
+        };
+        assert!(Manifest::parse(&with(&plain(64))).is_ok());
+        assert!(refused(&with(&plain(65)), "rules"));
+        let conditions = |n: usize| {
+            let list: Vec<String> = (0..n)
+                .map(|i| format!("{{ contains = \"c{i}\" }}"))
+                .collect();
+            rule(0, &format!("all = [{}]", list.join(", ")))
+        };
+        assert!(Manifest::parse(&with(&conditions(16))).is_ok());
+        assert!(refused(&with(&conditions(17)), "rules[0].conditions"));
+        let regexes = |n: usize| {
+            (0..n)
+                .map(|i| rule(i, &format!("regex = 'x{i}'")))
+                .collect::<String>()
+        };
+        assert!(Manifest::parse(&with(&regexes(32))).is_ok());
+        assert!(refused(&with(&regexes(33)), "regexes"));
+        // Counted over every list and condition: 16 rules of two regexes each are 32, one more condition is 33.
+        let pairs = |n: usize, extra: bool| {
+            (0..n)
+                .map(|i| {
+                    let more = if extra && i == 0 {
+                        ", { regex = 'z' }"
+                    } else {
+                        ""
+                    };
+                    rule(
+                        i,
+                        &format!("regex = 'x{i}'\nall = [{{ regex = 'y{i}' }}{more}]"),
+                    )
+                })
+                .collect::<String>()
+        };
+        assert!(Manifest::parse(&with(&pairs(16, false))).is_ok());
+        assert!(refused(&with(&pairs(16, true)), "regexes"));
+        // A regex that compiles only past 256 KiB (`\w{20}` takes about a MiB) is refused; five Unicode `\w` load, and so does the
+        // shipped input box regex (10.7 KB).
+        assert!(refused(
+            &with(&rule(0, r"regex = '\w{20}'")),
+            "rules[0].regex"
+        ));
+        assert!(Manifest::parse(&with(&rule(0, r"regex = '\w+: \w+ \w+ \w+ \w+'"))).is_ok());
+        assert!(crate::rules::compile(
+            r"^─{20,}\n❯[^\S\n]+\S(?s:.*?)\n─{20,}\n(?:[^\n]*\n)?[^\n]*shift\+tab to cycle"
+        )
+        .is_ok());
+    }
 
     #[test]
     fn a_session_spec_names_its_id_one_way_only() {

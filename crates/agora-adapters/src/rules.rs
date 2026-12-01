@@ -222,12 +222,21 @@ impl<'a> Rows<'a> {
     }
 }
 
+/// G005 (t-570): the most a rule's regex may take compiled. The largest shipped one needs 10.7 KB (claude-code's `input_box`); one
+/// Unicode `\w` takes about 50 KB, so this lets a regex hold five (`\w+: \w+` needs 100 KB). At the earlier 1 MiB a `\w{20}` fitted,
+/// and 200 such rules cost 336 MiB per agent.
+pub const REGEX_SIZE_LIMIT: usize = 256 * 1024;
+/// G005: the most one regex's lazy DFA cache may grow to while it matches screens (the default is 2 MiB); past it the engine falls back
+/// to a slower search for that match rather than growing. Measured on the shipped screens: no change to a detection tick.
+pub const REGEX_CACHE_LIMIT: usize = 256 * 1024;
+
 /// Patterns match per line (`^`/`$` are line anchors); size-limited so a manifest cannot make the node
-/// allocate without bound.
+/// allocate without bound (with the manifest's own limits, `manifest::MAX_REGEXES`).
 pub(crate) fn compile(pattern: &str) -> Result<Regex, regex::Error> {
     RegexBuilder::new(pattern)
         .multi_line(true)
-        .size_limit(1 << 20)
+        .size_limit(REGEX_SIZE_LIMIT)
+        .dfa_size_limit(REGEX_CACHE_LIMIT)
         .build()
 }
 
