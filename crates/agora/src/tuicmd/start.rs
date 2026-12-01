@@ -362,6 +362,40 @@ pub(super) fn start_in_folder(
     color: bool,
     role: &mut agora_tui::picker::Role,
 ) -> String {
+    start_folder(
+        say,
+        session,
+        snapshot,
+        selected,
+        ask,
+        (color, role),
+        None,
+        &mut None,
+    )
+}
+
+/// An agent a start in a folder started: its hub-wide id and its kind's integration level.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Started {
+    pub(super) agent: String,
+    pub(super) level: i32,
+}
+
+/// The start in a folder (`f`), or Helper's (ADR-0096) with `helper`: then the kind is the first of the preset's kinds the machine
+/// has installed (no question), and the preset's settings are preselected. Everything else is the same signed start: the folder, a
+/// changed project's question, how the agent acts (asked and confirmed every time) and the settings' questions. Says the line to
+/// show; an agent it started is put in `started`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn start_folder(
+    say: &Say,
+    session: &mut Session,
+    snapshot: &Snapshot,
+    selected: &str,
+    ask: &mut dyn Asker,
+    (color, role): (bool, &mut agora_tui::picker::Role),
+    helper: Option<&agora_tui::helper::Preset>,
+    started: &mut Option<Started>,
+) -> String {
     let Some(device) = device() else {
         return say.text(
             key!("tui-answer-failed"),
@@ -401,26 +435,41 @@ pub(super) fn start_in_folder(
     };
     // Which agent: the machine's installed kinds by number, as `s` asks.
     let machine = [("machine", Arg::Str(node.clone()))];
+    let mut levels = std::collections::HashMap::new();
     let (kinds, missing) = match session.agent_kinds_all(&node) {
-        Ok(all) => split_kinds(say, all),
+        Ok(all) => {
+            levels.extend(all.iter().map(|k| (k.kind.clone(), k.level)));
+            split_kinds(say, all)
+        }
         Err(code) => return say.text(key!("tui-start-failed"), &[("code", Arg::Str(code))]),
     };
     if kinds.is_empty() {
         let none = say.text(key!("tui-start-none"), &machine);
         return missing.map_or(none.clone(), |m| format!("{none} {m}"));
     }
-    let pick = pick_kind(
-        say,
-        ask,
-        &node,
-        &[plain(&info.path)],
-        &kinds,
-        missing.as_deref(),
-        window_area(),
-        Duration::from_secs(60),
-    );
-    let Some((kind, _)) = pick.and_then(|i| kinds.get(i)) else {
-        return String::new();
+    let kind: &str = if let Some(preset) = helper {
+        // Helper: the first of the preset's kinds this machine has, asked nothing; none of them: nothing is started.
+        let installed: Vec<&str> = kinds.iter().map(|(k, _)| k.as_str()).collect();
+        let Some(kind) = agora_tui::helper::pick(preset, &installed) else {
+            let none = say.text(key!("tui-helper-no-kind"), &machine);
+            return missing.map_or(none.clone(), |m| format!("{none} {m}"));
+        };
+        kind
+    } else {
+        let pick = pick_kind(
+            say,
+            ask,
+            &node,
+            &[plain(&info.path)],
+            &kinds,
+            missing.as_deref(),
+            window_area(),
+            Duration::from_secs(60),
+        );
+        let Some((kind, _)) = pick.and_then(|i| kinds.get(i)) else {
+            return String::new();
+        };
+        kind
     };
     // A folder whose project changed since an agent last ran there needs the user's yes (ADR-0052).
     let accept = !info.previous_project_id.is_empty();
@@ -487,7 +536,12 @@ pub(super) fn start_in_folder(
     // how the agent acts above is never remembered, so an option that skips permissions is asked and confirmed every time.
     let specs = session.kind_settings(&node, kind).unwrap_or_default();
     let memory = home().join(agora_tui::launch::MEMORY_FILE);
-    let remembered = agora_tui::launch::recall(&memory, &node, kind);
+    let mut remembered = agora_tui::launch::recall(&memory, &node, kind);
+    // Helper: the preset's settings are preselected over what was chosen last (only where the kind offers them, as any).
+    if let Some(preset) = helper {
+        remembered.retain(|(id, _)| !preset.settings.iter().any(|(p, _)| p == id));
+        remembered.extend(preset.settings.iter().cloned());
+    }
     let Some(settings) = ask_settings(say, ask, specs, &remembered) else {
         return String::new();
     };
@@ -508,12 +562,71 @@ pub(super) fn start_in_folder(
     };
     match session.launch_in(&node, launch) {
         Ok(agent) => {
-            // A convenience: a choice that cannot be kept is simply not preselected next time.
-            let _ = agora_tui::launch::remember(&memory, &node, kind, &sent);
-            say.text(key!("tui-started"), &[("agent", Arg::Str(agent))])
+            // A convenience: a choice that cannot be kept is simply not preselected next time. A Helper's start is the preset's,
+            // not the person's last choice for the kind, so it is not remembered.
+            if helper.is_none() {
+                let _ = agora_tui::launch::remember(&memory, &node, kind, &sent);
+            }
+            let level = levels.get(kind).copied().unwrap_or_default();
+            let line = match helper {
+                None => say.text(key!("tui-started"), &[("agent", Arg::Str(agent.clone()))]),
+                Some(p)
+                    if !p.instruction.is_empty()
+                        && agora_tui::helper::takes_first_message(level) =>
+                {
+                    say.text(
+                        key!("tui-helper-started-brief"),
+                        &[("agent", Arg::Str(agent.clone()))],
+                    )
+                }
+                Some(p) if !p.instruction.is_empty() => say.text(
+                    key!("tui-helper-started-terminal"),
+                    &[("agent", Arg::Str(agent.clone()))],
+                ),
+                Some(_) => say.text(
+                    key!("tui-helper-started"),
+                    &[("agent", Arg::Str(agent.clone()))],
+                ),
+            };
+            *started = Some(Started { agent, level });
+            line
         }
         Err(code) if code == "approval.signature_invalid" => not_trusted(&device, &node),
         Err(code) => say.text(key!("tui-start-failed"), &[("code", Arg::Str(code))]),
+    }
+}
+
+/// ADR-0096: sends the first messages that are due (each Helper in `snapshot` now running between turns, without a terminal), with
+/// the ordinary `agent.prompt`, as the window does. One the machine did not take for a reason that may pass (it was away, the agent
+/// waits for an answer) is tried at a later snapshot, within the wait; any other answer ends it.
+pub(super) fn send_first_messages(
+    session: &mut Session,
+    snapshot: &Snapshot,
+    messages: &mut agora_tui::helper::FirstMessages,
+    now: Instant,
+) {
+    if messages.is_empty() {
+        return;
+    }
+    let seen: Vec<agora_tui::helper::Seen<'_>> = snapshot
+        .agents
+        .iter()
+        .map(|a| agora_tui::helper::Seen {
+            id: &a.agent_id,
+            state: a.state(),
+            terminal: snapshot.terminals.iter().any(|t| t.agent_id == a.agent_id),
+            running: a.running,
+        })
+        .collect();
+    for (agent, text) in messages.due(&seen, now) {
+        let reached = match agent.split_once('/') {
+            Some((node, local)) => match session.prompt(node, local, &text) {
+                Ok(()) => true,
+                Err(code) => !agora_tui::helper::not_sent(&code),
+            },
+            None => true,
+        };
+        messages.settle(&agent, reached);
     }
 }
 

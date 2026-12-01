@@ -93,6 +93,12 @@ Steps 1 to 4 are built in the web window (branch `claude/helper-agent`), with no
 
 Not built: a first message for an agent that runs in a terminal (the node types `AgentPrompt` into a terminal at once, which could land in
 a startup dialog; it needs the node to hold the prompt until the agent is idle, or a prompt on the signed launch, which is a protocol
-change), the terminal client's Helper, the "stale or blocked" marks (the board's data has no times or dependencies; counts are shown per
-lane and for a filter), the rename of the other "helper" words for child agents (decision 5 is applied in the task picker only), and the
-fake sign-in test of the threat model (T91). Threat-model entries: T89, T90, T91.
+change), the "stale or blocked" marks (the board's data has no times or dependencies; counts are shown per
+lane and for a filter), the rename of the other "helper" words for child agents (decision 5 is applied in the task picker only), and, in the
+terminal client, a person's own presets and the separate-workspace rule (its folder start offers no workspace yet). Threat-model entries:
+T89, T90, T91 (tested: `crates/agora/tests/helper_signin.rs`).
+
+The terminal client (built 2026-12-01): "Start Helper in a folder" in its commands (`crates/agora-tui/src/helper.rs`, never a typed
+key): the bundled preset read with the window's checks, the first of its kinds the machine has installed (none: it says so and starts
+nothing), the same signed folder start as `f` (how the agent acts asked and confirmed every time; the preset's settings preselected),
+and the first message with `agent.prompt` once a chat agent is between turns, kept in that client's memory for at most five minutes.

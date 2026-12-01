@@ -68,7 +68,16 @@ pub fn learn_on(session: &mut Session, held: Owner, role: Role) -> Option<(Owner
 pub fn changes(key: char) -> bool {
     matches!(
         key,
-        'y' | 'n' | crate::app::ALLOW_ALWAYS | 's' | 'f' | 'x' | 'u' | 'U' | 'd' | 'v'
+        'y' | 'n'
+            | crate::app::ALLOW_ALWAYS
+            | crate::app::START_HELPER
+            | 's'
+            | 'f'
+            | 'x'
+            | 'u'
+            | 'U'
+            | 'd'
+            | 'v'
     )
 }
 
@@ -133,6 +142,7 @@ mod tests {
             'y',
             'n',
             crate::app::ALLOW_ALWAYS,
+            crate::app::START_HELPER,
             's',
             'f',
             'x',

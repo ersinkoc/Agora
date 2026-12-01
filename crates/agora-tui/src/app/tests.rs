@@ -1515,6 +1515,25 @@ mod app_tests {
         );
     }
 
+    /// ADR-0096: Helper is started from the commands only: they offer it, and a typed `H` in the tree sends nothing.
+    #[test]
+    fn helper_is_a_command_and_never_a_typed_key() {
+        let rows = rows();
+        let mut app = App::default();
+        let offered: Vec<_> = app
+            .commands(&cx(&rows))
+            .into_iter()
+            .filter(|(c, _)| *c == Command::Letter(START_HELPER))
+            .collect();
+        assert_eq!(offered.len(), 1);
+        assert_eq!(offered[0].1, "tui-app-cmd-helper");
+        assert_eq!(key(&mut app, &rows, Key::Char(START_HELPER)), vec![]);
+        assert!(
+            crate::role::changes(START_HELPER),
+            "a viewer is not offered it"
+        );
+    }
+
     /// ADR-0101: the always command's letter folds into no other: not Ask (`a`), not any other command.
     #[test]
     fn the_always_key_folds_into_no_other_command() {

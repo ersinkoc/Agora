@@ -201,8 +201,9 @@ checkpoint and retention decision.
   - [x] presets from settings (kept in the browser until #1233)
   - [x] board chores in the client (sort, group, filter), rebuilt on the board's Review column
   - [x] the fake sign-in test (T91): `crates/agora/tests/helper_signin.rs`
-  - [ ] a first message for terminal agents (**schema** or a node change: hold the prompt until the agent is idle); the terminal client's
-    Helper
+  - [x] the terminal client's Helper: "Start Helper in a folder" in its commands (the bundled preset, the same signed folder start; the
+    first message to a chat agent once it is between turns)
+  - [ ] a first message for terminal agents (**schema** or a node change: hold the prompt until the agent is idle)
 - [ ] **M3.2 The board's Review column and subtasks** (ADR-0095 steps 4–5, **schema**)
   - [x] shared-board Review with a person accepting a report into Done or returning the task to Backlog (ADR-0125)
   - [x] shared-board subtasks and parent progress ([ADR-0126](../adr/0126-subtasks-on-the-shared-board.md))

@@ -93,6 +93,10 @@ pub(super) fn console(
                     .layout_act(agora_tui::layout::engine::Action::Prune { alive });
                 c.snapshot = Some(*s);
                 c.quotas = session.quotas().to_vec();
+                // ADR-0096: a Helper started here that is now ready gets its first message.
+                if let Some(s) = c.snapshot.as_ref() {
+                    send_first_messages(session, s, &mut c.first_messages, Instant::now());
+                }
                 dirty_since = None;
                 redraw = true;
                 // M6.7: what changed since the last look: the finished marks, and an alert when an agent finished or needs you

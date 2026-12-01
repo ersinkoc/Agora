@@ -40,6 +40,7 @@ impl App {
             ('n', key!("tui-app-cmd-deny")),
             ('s', key!("tui-app-cmd-start")),
             ('f', key!("tui-app-cmd-folder")),
+            (START_HELPER, key!("tui-app-cmd-helper")),
             ('x', key!("tui-app-cmd-stop")),
             ('u', key!("tui-app-cmd-resume")),
             ('U', key!("tui-app-cmd-again")),

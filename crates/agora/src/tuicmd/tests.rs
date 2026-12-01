@@ -806,6 +806,7 @@ mod adr0069_tests {
             name: name.into(),
             installed,
             program: program.into(),
+            level: 0,
         }
     }
 
@@ -2767,7 +2768,7 @@ mod viewer_console_tests {
         let (_tx, rx) = mpsc::channel::<u8>();
         let area = Area::new(0, 0, 100, 30);
         // A key that would stop, remove, resume, start or answer: the line says why, and nothing goes to the hub.
-        for k in ['x', 'd', 'u', 's', 'f', 'v', 'y', 'n'] {
+        for k in ['x', 'd', 'u', 's', 'f', START_HELPER, 'v', 'y', 'n'] {
             c.notice.clear();
             assert!(
                 !command(&say, &mut session, &rx, false, &mut c, area, k),
@@ -2797,6 +2798,120 @@ mod viewer_console_tests {
             let _ = session.next(Duration::from_millis(50));
         }
         assert_eq!(rows(&h), Vec::<(String, String)>::new());
+    }
+
+    /// ADR-0096: a Helper's first message goes with `agent.prompt` once the agent is in the snapshot, running between turns and without
+    /// a terminal. A machine that is away keeps it waiting for the next snapshot; a refusal for good (here a viewer's session) ends it;
+    /// an agent that turned out to have a terminal gets none.
+    #[test]
+    fn a_helpers_first_message_waits_for_its_machine_and_a_refusal_for_good_ends_it() {
+        let ready = |c: &mut Console, terminal: bool| {
+            let s = c.snapshot.as_mut().unwrap();
+            s.agents[0].state = agora_protocol::v1::AgentState::Idle as i32;
+            s.terminals = if terminal {
+                vec![agora_protocol::v1::TerminalSnapshot {
+                    agent_id: "n1/agent-1".into(),
+                    node_id: "n1".into(),
+                    ..Default::default()
+                }]
+            } else {
+                Vec::new()
+            };
+        };
+        let now = Instant::now();
+        // The owner's session: the hub knows the agent but its machine is not connected now, so the prompt does not reach it and
+        // the message waits.
+        let h = hub(PersonRoleOnHub::Owner);
+        {
+            use prost::Message;
+            let support = agora_protocol::handshake::Support {
+                generations: vec![1],
+                capabilities: vec![],
+                required: vec![],
+            };
+            let mut node =
+                agora_hub::session::NodeSession::new(h.state.hub.store(), "n1", &support);
+            node.hello(
+                &agora_protocol::v1::Hello {
+                    role: agora_protocol::v1::Role::Node as i32,
+                    protocol_generations: vec![1],
+                    ..Default::default()
+                },
+                0,
+            )
+            .unwrap();
+            node.resume(&agora_protocol::v1::Resume::default()).unwrap();
+            use agora_protocol::v1::event::Body;
+            let bodies = [
+                Body::NodeOnline(agora_protocol::v1::NodeOnline {
+                    node_id: "n1".into(),
+                    ..Default::default()
+                }),
+                Body::AgentStarted(agora_protocol::v1::AgentStarted {
+                    agent_id: "agent-1".into(),
+                    node_id: "n1".into(),
+                    kind: "chat".into(),
+                    ..Default::default()
+                }),
+            ];
+            for (seq, body) in (1..).zip(bodies) {
+                let event = agora_protocol::v1::Event {
+                    producer_id: "n1".into(),
+                    seq,
+                    at_ms: seq,
+                    body: Some(body),
+                };
+                h.state
+                    .hub
+                    .ingest(&mut node, &event.encode_to_vec())
+                    .unwrap();
+            }
+        }
+        let mut session = Session::connect(&h.hub, "token").unwrap();
+        let mut c = console();
+        c.first_messages.queue("n1/agent-1", "brief", now);
+        send_first_messages(
+            &mut session,
+            c.snapshot.as_ref().unwrap(),
+            &mut c.first_messages,
+            now,
+        );
+        assert!(!c.first_messages.is_empty(), "working: not sent yet");
+        ready(&mut c, false);
+        for _ in 0..2 {
+            send_first_messages(
+                &mut session,
+                c.snapshot.as_ref().unwrap(),
+                &mut c.first_messages,
+                now,
+            );
+            assert!(
+                !c.first_messages.is_empty(),
+                "the machine is away: it waits"
+            );
+        }
+        // With a terminal it is given up, unsent.
+        ready(&mut c, true);
+        send_first_messages(
+            &mut session,
+            c.snapshot.as_ref().unwrap(),
+            &mut c.first_messages,
+            now,
+        );
+        assert!(c.first_messages.is_empty());
+        // A viewer's session is refused for good: nothing waits after it.
+        let h = hub(PersonRoleOnHub::Viewer);
+        let mut session = Session::connect(&h.hub, "token").unwrap();
+        let mut c = console();
+        ready(&mut c, false);
+        c.first_messages.queue("n1/agent-1", "brief", now);
+        send_first_messages(
+            &mut session,
+            c.snapshot.as_ref().unwrap(),
+            &mut c.first_messages,
+            now,
+        );
+        assert!(c.first_messages.is_empty());
     }
 
     /// #1140: a viewer's chat tab has no line to type on: neither a request nor a mode or model switch is sent, nothing typed is kept,
@@ -3478,6 +3593,7 @@ mod registry_picker_tests {
             name: name.into(),
             installed,
             program: program.into(),
+            level: 0,
         }
     }
 

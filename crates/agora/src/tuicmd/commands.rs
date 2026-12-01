@@ -65,6 +65,35 @@ pub(super) fn command(
             });
             true
         }
+        // ADR-0096: Helper, the bundled preset's ready agent, started as `f` starts one; its first message waits for it to be ready.
+        START_HELPER => {
+            let Some(preset) = agora_tui::helper::bundled() else {
+                c.notice = say.text(key!("tui-helper-no-preset"), &[]);
+                return false;
+            };
+            let mut role = c.role;
+            let mut started = None;
+            c.notice = over_console(say, c, session, None, rx, |session, ask| {
+                start_folder(
+                    say,
+                    session,
+                    &s,
+                    &selected,
+                    ask,
+                    (color, &mut role),
+                    Some(&preset),
+                    &mut started,
+                )
+            });
+            c.role = role;
+            if let Some(st) = started {
+                if agora_tui::helper::takes_first_message(st.level) {
+                    c.first_messages
+                        .queue(&st.agent, &preset.instruction, Instant::now());
+                }
+            }
+            true
+        }
         // ADR-0060: an agent that stopped with its machine comes back (u) or starts again in its folder (U).
         'u' | 'U' => {
             let local = selected

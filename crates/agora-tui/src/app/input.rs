@@ -218,7 +218,7 @@ impl App {
             Key::Ctrl('c') => out.push(Action::Quit),
             // ADR-0101: never "always" from the list, where `a` is Ask: a one-letter case difference must not be the gap between a single
             // and a remembered answer. Enter opens the request (its tab, where Alt+A answers so), or the commands name it.
-            Key::Char(ALLOW_ALWAYS) => {}
+            Key::Char(ALLOW_ALWAYS | START_HELPER) => {}
             Key::Char(c) if c.is_alphanumeric() => out.push(Action::Command(c)),
             _ => {}
         }

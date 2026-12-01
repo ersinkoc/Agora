@@ -44,6 +44,8 @@ pub(super) struct Console {
     /// The agent (`node/local`) typing was allowed for here, and the last request sent before: a refusal of that typing, read
     /// later, is old news. Per session (request numbers start over on a reconnect).
     pub(super) typing_allowed: Option<(String, u64)>,
+    /// ADR-0096: the first messages of Helpers started here, sent once each agent is ready (this client's memory only).
+    pub(super) first_messages: agora_tui::helper::FirstMessages,
     /// A question was asked over the console ([`over_console`]) while a batch of input was handled: the rest of that batch was
     /// typed before the question was seen, so none of it may answer anything (ADR-0063).
     pub(super) asked: bool,
@@ -369,6 +371,7 @@ impl Console {
             typing_refused: None,
             typing_notice: String::new(),
             typing_allowed: None,
+            first_messages: agora_tui::helper::FirstMessages::default(),
             asked: false,
             typing_taken: std::collections::HashMap::new(),
             give_lacking: agora_tui::board::Lacking::default(),

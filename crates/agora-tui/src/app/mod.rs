@@ -179,6 +179,10 @@ pub enum Action {
 /// tree never sends it for a typed `A`.
 pub const ALLOW_ALWAYS: char = 'A';
 
+/// ADR-0096: the command that starts Helper, the ready agent of the bundled preset (`crate::helper`). Offered by the commands only: a
+/// typed `H` in the tree does nothing, so a start that is signed and asks its questions is never one stray key away.
+pub const START_HELPER: char = 'H';
+
 /// One agent in the tree, in the order the caller wants them shown. Words are already localised.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {

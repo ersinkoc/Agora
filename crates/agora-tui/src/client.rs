@@ -484,6 +484,8 @@ pub struct Kind {
     pub installed: bool,
     /// ADR-0069: the program the machine looks for in its `PATH` (a bare name such as `wstack`); empty from an older machine.
     pub program: String,
+    /// The kind's integration level (`IntegrationLevel`: 1 generic, 2 manifest, 3 ACP, 4 adapter; 0 from a machine that does not say).
+    pub level: i32,
 }
 
 /// ADR-0092: the prefix of every kind a machine converted from the ACP registry (`agora_adapters::registry_convert`); such a kind is
@@ -1478,6 +1480,7 @@ impl Session {
                     name,
                     installed: k.installed,
                     program: k.program,
+                    level: k.level,
                 }
             })
             .collect())
@@ -3357,6 +3360,7 @@ mod start_kinds_tests {
             name: kind.into(),
             installed,
             program: String::new(),
+            level: 0,
         }
     }
 
