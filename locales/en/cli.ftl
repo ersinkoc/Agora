@@ -46,6 +46,7 @@ cli-usage =
       agora hub restore FILE [--hub-dir DIR]
       agora hub machines [forget NAME | forget --old] [--refuse-return] [--yes] [--hub-dir DIR]
       agora hub devices [forget DEVICE_ID] [--hub-dir DIR]
+      agora hub releases add VERSION [--channel stable|preview] [--release-url URL] [--release-key FILE] | list | remove VERSION [--hub-dir DIR]
       agora pair open [--minutes N] | close | status [--hub-dir DIR]
       agora join [ADDRESS] [--id NAME] [--replace]
       agora node enroll --hub URL --ca FILE|- --code CODE|- --id NAME [--yes --fingerprint FP]... [--include-others] [--replace]
@@ -352,6 +353,14 @@ cli-hub-fleet-off = Agents see only the machines and agents of their own project
 cli-hub-remote-helpers-solo = Agents may ask other machines of this hub to start helpers: nobody but you uses it. Each start still needs your signed approval on the machine it starts on, or a standing grant you gave there.
 cli-hub-remote-helpers-on = Agents may ask other machines of this hub to start helpers, also when other people use it. Each start still needs a signed approval on the machine it starts on. `agora hub remote-helpers off` turns it off.
 cli-hub-remote-helpers-off = Agents cannot ask other machines to start helpers, because other people use this hub. `agora hub remote-helpers on` allows it.
+cli-hub-releases-added = This hub keeps release { $version } ({ $channel }), { $count } program(s), checked against its signed list. Its machines can update to it.
+cli-hub-releases-kept-already = This hub keeps release { $version } already.
+cli-hub-releases-none = This hub keeps no release.
+cli-hub-releases-line = { $version }  { $channel }
+cli-hub-releases-removed = This hub no longer keeps release { $version }.
+cli-hub-releases-unknown = This hub keeps no release { $version }.
+cli-hub-releases-failed = The release could not be added: { $reason }
+cli-hub-releases-refused = The release was not kept: it did not check out ({ $reason }). Nothing was kept.
 cli-hub-plugin-added = Installed { $name } { $version } ({ $id }) for this hub. It asks to see: { $capabilities }. Each person chooses in the window whether to show it and what it may see.
 cli-hub-plugin-replaced = Installed { $name } { $version } ({ $id }) for this hub, in place of { $old }. It asks to see: { $capabilities }. Anyone who allowed the old version is asked again in the window if this one asks to see more.
 cli-hub-plugin-line = { $id } { $version }  { $name }  asks to see: { $capabilities }  (installed { $installed })

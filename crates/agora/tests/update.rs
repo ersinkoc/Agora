@@ -395,3 +395,152 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
     assert!(String::from_utf8_lossy(&ran.stdout).contains("updated-program"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// ADR-0019 Amendment A decision 3 (t-601): `agora hub releases add` keeps a release only when its manifest is signed by the hub's pin
+/// and every binary is the one the manifest names; nothing is kept otherwise. `list` shows it; `remove` forgets it.
+#[test]
+fn a_hub_keeps_a_release_only_as_its_signed_manifest_names_it() {
+    if Command::new("curl").arg("--version").output().is_err()
+        || Command::new("ssh-keygen").arg("-?").output().is_err()
+    {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("agora-hub-releases-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let release_key = keygen(&dir, "release");
+    let other_key = keygen(&dir, "other");
+    // Sorted by target, as the manifest's canonical form wants them.
+    let targets = [
+        (
+            "x86_64-pc-windows-msvc",
+            "agora-x86_64-pc-windows-msvc.exe",
+            b"windows program".to_vec(),
+        ),
+        (
+            "x86_64-unknown-linux-gnu",
+            "agora-x86_64-unknown-linux-gnu",
+            b"linux program".to_vec(),
+        ),
+    ];
+    let manifest_of = |version: &str| {
+        let list: Vec<String> = targets
+            .iter()
+            .map(|(t, f, p)| {
+                format!(
+                    "{{\"target\":\"{t}\",\"file\":\"{f}\",\"size\":{},\"sha256\":\"{}\"}}",
+                    p.len(),
+                    sha256_hex(p)
+                )
+            })
+            .collect();
+        format!(
+            "{{\"format\":1,\"version\":\"{version}\",\"channel\":\"stable\",\"published_ms\":1,\"targets\":[{}]}}\n",
+            list.join(",")
+        )
+        .into_bytes()
+    };
+    let mut files = HashMap::new();
+    for (version, key, broken) in [
+        ("9.9.9", &release_key, false),
+        ("9.9.8", &other_key, false),
+        ("9.9.7", &release_key, true),
+    ] {
+        let m = manifest_of(version);
+        files.insert(
+            format!("/releases/download/v{version}/agora-manifest.json.sig"),
+            sign_manifest(&dir, &m, key),
+        );
+        files.insert(
+            format!("/releases/download/v{version}/agora-manifest.json"),
+            m,
+        );
+        for (i, (_, f, p)) in targets.iter().enumerate() {
+            let mut body = p.clone();
+            // 9.9.7: its second binary differs from its entry by one byte.
+            if broken && i == 1 {
+                body[0] ^= 1;
+            }
+            files.insert(format!("/releases/download/v{version}/{f}"), body);
+        }
+    }
+    let port = serve(files, "9.9.9");
+    let base = format!("http://127.0.0.1:{port}/releases/download");
+    let hub = dir.join("hub");
+    std::fs::create_dir_all(&hub).unwrap();
+    std::fs::copy(allowed(&dir, &release_key, "pin"), hub.join("release-key")).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(AGORA)
+            .args(["hub", "releases"])
+            .args(args)
+            .args(["--hub-dir", &hub.to_string_lossy(), "--release-url", &base])
+            .env("LC_ALL", "en_US.UTF-8")
+            .env("no_proxy", "127.0.0.1")
+            .output()
+            .unwrap()
+    };
+    let kept = |v: &str| hub.join("releases").join(v).is_dir();
+    // Signed by another key, and a binary one byte off: refused, nothing kept (no staging folder left either).
+    for v in ["9.9.8", "9.9.7"] {
+        let out = run(&["add", v]);
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && !kept(v), "{v}: {said}");
+        // Each for its own reason: the signature, then the one binary.
+        let why = if v == "9.9.8" {
+            "update.signature manifest"
+        } else {
+            "update.signature binary"
+        };
+        assert!(said.contains(why), "{v}: {said}");
+    }
+    // No release kept yet: the folder may not even exist.
+    let left: Vec<_> = std::fs::read_dir(hub.join("releases"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+    // `--channel` only confirms the version's own channel: a stable version asked for as preview is refused before any download.
+    let out = run(&["add", "9.9.9", "--channel", "preview"]);
+    assert!(!out.status.success() && !kept("9.9.9"));
+    // A version that is not a release tag never becomes a path or a URL: refused as bad arguments, nothing fetched or made.
+    for bad in ["../9.9.9", "9.9.9/x", "9.9", ".."] {
+        assert_eq!(run(&["add", bad]).status.code(), Some(2), "{bad}");
+        assert_eq!(run(&["remove", bad]).status.code(), Some(1), "{bad}");
+    }
+    assert!(!hub.join("9.9.9").exists() && !dir.join("9.9.9").exists());
+    // The good one: kept with its manifest, signature and both binaries.
+    let out = run(&["add", "v9.9.9", "--channel", "stable"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for f in [
+        "agora-manifest.json",
+        "agora-manifest.json.sig",
+        "agora-x86_64-unknown-linux-gnu",
+        "agora-x86_64-pc-windows-msvc.exe",
+    ] {
+        assert!(hub.join("releases/9.9.9").join(f).is_file(), "{f}");
+    }
+    // Private to the hub's user: the folder and every file in it.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o077;
+        assert_eq!(mode(&hub.join("releases")), 0);
+        assert_eq!(mode(&hub.join("releases/9.9.9")), 0);
+        for f in std::fs::read_dir(hub.join("releases/9.9.9"))
+            .unwrap()
+            .flatten()
+        {
+            assert_eq!(mode(&f.path()), 0, "{:?}", f.path());
+        }
+    }
+    let out = run(&["list"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("9.9.9  stable"));
+    let out = run(&["remove", "9.9.9"]);
+    assert!(out.status.success() && !kept("9.9.9"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -187,6 +187,7 @@ mod panelcmd;
 mod plugincmd;
 mod pluginkit;
 mod pricefeed;
+mod releasescmd;
 mod remotecmd;
 mod reportcmd;
 mod secretcmd;
@@ -324,6 +325,8 @@ pub(crate) struct Opts {
     unsigned: bool,
     release_url: Option<String>,
     release_key: Option<PathBuf>,
+    /// `agora hub releases add VERSION --channel C`: the channel the version must belong to.
+    channel: Option<String>,
     version: Option<String>,
     check: bool,
     registry: Option<String>,
@@ -450,6 +453,7 @@ fn parse(args: &[String]) -> Option<Opts> {
             "--unsigned" => o.unsigned = true,
             "--release-url" => o.release_url = Some(it.next()?.clone()),
             "--release-key" => o.release_key = Some(it.next()?.into()),
+            "--channel" => o.channel = Some(it.next()?.clone()),
             "--version" => o.version = Some(it.next()?.clone()),
             "--check" => o.check = true,
             "--registry" => o.registry = Some(it.next()?.clone()),
@@ -675,6 +679,8 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         ["hub", "remote-helpers"] => Box::new(hubcli::hub_remote_helpers),
         ["hub", "task-review"] => Box::new(hubcli::hub_task_review),
         ["hub", "plugin"] => Box::new(hubcli::hub_plugin),
+        // ADR-0019 Amendment A: the releases this hub keeps for its nodes' updates.
+        ["hub", "releases"] => Box::new(releasescmd::hub_releases),
         ["hub", "metrics-token"] => Box::new(hubcli::hub_metrics_token),
         ["hub", "audit"] => Box::new(hubcli::hub_audit),
         ["hub", "devices"] => Box::new(hubcli::hub_devices),

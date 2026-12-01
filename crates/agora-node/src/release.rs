@@ -66,7 +66,7 @@ pub fn pinned_key(key_file: &Path) -> Result<PublicKey, Error> {
 }
 
 /// A version as a release tag names it: `X.Y.Z` or `X.Y.Z-preview.N`, digits only.
-fn version_shape(v: &str) -> bool {
+pub fn version_shape(v: &str) -> bool {
     let (core, pre) = match v.split_once("-preview.") {
         Some((c, n)) => (c, Some(n)),
         None => (v, None),

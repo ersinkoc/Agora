@@ -14,7 +14,7 @@ use agora_i18n::key;
 use crate::{home, Opts, Say};
 
 /// Where release files are published, unless `--release-url` says otherwise (the same default `hub ssh install` uses).
-const RELEASE_BASE: &str = "https://github.com/ersinkoc/Agora/releases/download";
+pub(crate) const RELEASE_BASE: &str = "https://github.com/ersinkoc/Agora/releases/download";
 
 /// ADR-0019 Amendment A: the first release published with a signed `agora-manifest.json`. From it on a release without one is refused.
 const FIRST_MANIFEST_RELEASE: &str = "0.3.50";
@@ -63,7 +63,7 @@ pub fn newer(a: &str, b: &str) -> bool {
     matches!((n(a), n(b)), (Some(a), Some(b)) if a > b)
 }
 
-fn curl(args: &[&str]) -> Result<String, String> {
+pub(crate) fn curl(args: &[&str]) -> Result<String, String> {
     let out = Command::new("curl")
         .args([
             "--fail",
@@ -89,7 +89,7 @@ const SMALL_FETCH_SECONDS: &str = "60";
 
 /// `url`'s body, at most `max` bytes (ADR-0019 Amendment A: the manifest and its signature): curl is told the limit, and the body is
 /// read through it too, since a body sent without a length passes curl's own check. Larger, or a failed fetch: `Err`.
-fn fetch_small(url: &str, max: usize) -> Result<Vec<u8>, String> {
+pub(crate) fn fetch_small(url: &str, max: usize) -> Result<Vec<u8>, String> {
     use std::io::Read;
     let mut child = Command::new("curl")
         .args([
@@ -141,7 +141,7 @@ fn release_key(o: &Opts) -> Option<PathBuf> {
     path.exists().then_some(path)
 }
 
-fn create_staging_dir(base: &Path) -> std::io::Result<PathBuf> {
+pub(crate) fn create_staging_dir(base: &Path) -> std::io::Result<PathBuf> {
     let mut rand = [0u8; 16];
     getrandom::getrandom(&mut rand)
         .map_err(|e| std::io::Error::other(format!("random bytes unavailable: {e}")))?;

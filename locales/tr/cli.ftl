@@ -46,6 +46,7 @@ cli-usage =
       agora hub restore DOSYA [--hub-dir DİZİN]
       agora hub machines [forget AD | forget --old] [--refuse-return] [--yes] [--hub-dir DİZİN]
       agora hub devices [forget CİHAZ_ID] [--hub-dir DİZİN]
+      agora hub releases add SÜRÜM [--channel stable|preview] [--release-url URL] [--release-key DOSYA] | list | remove SÜRÜM [--hub-dir DİZİN]
       agora pair open [--minutes N] | close | status [--hub-dir DIR]
       agora join [ADDRESS] [--id NAME] [--replace]
       agora node enroll --hub URL --ca FILE|- --code CODE|- --id NAME [--yes --fingerprint PARMAK_İZİ]... [--include-others] [--replace]
@@ -340,6 +341,14 @@ cli-hub-fleet-off = Bu hub'ı başka kişiler de kullandığı için ajanlar yal
 cli-hub-remote-helpers-solo = Ajanlar bu hub'ın diğer makinelerinden yardımcı başlatmalarını isteyebilir: hub'ı sizden başka kimse kullanmıyor. Her başlatma yine de başlayacağı makinede imzalı onayınızı ya da orada verdiğiniz kalıcı izni gerektirir.
 cli-hub-remote-helpers-on = Ajanlar bu hub'ın diğer makinelerinden, başka kişiler de kullansa, yardımcı başlatmalarını isteyebilir. Her başlatma yine de başlayacağı makinede imzalı onay gerektirir. `agora hub remote-helpers off` bunu kapatır.
 cli-hub-remote-helpers-off = Bu hub'ı başka kişiler de kullandığı için ajanlar başka makinelerden yardımcı başlatmalarını isteyemez. `agora hub remote-helpers on` buna izin verir.
+cli-hub-releases-added = Bu hub { $version } ({ $channel }) sürümünü tutuyor: { $count } program, imzalı listesine göre denetlendi. Makineleri ona güncellenebilir.
+cli-hub-releases-kept-already = Bu hub { $version } sürümünü zaten tutuyor.
+cli-hub-releases-none = Bu hub hiçbir sürüm tutmuyor.
+cli-hub-releases-line = { $version }  { $channel }
+cli-hub-releases-removed = Bu hub artık { $version } sürümünü tutmuyor.
+cli-hub-releases-unknown = Bu hub { $version } sürümünü tutmuyor.
+cli-hub-releases-failed = Sürüm eklenemedi: { $reason }
+cli-hub-releases-refused = Sürüm tutulmadı: denetimden geçmedi ({ $reason }). Hiçbir şey tutulmadı.
 cli-hub-plugin-added = { $name } { $version } ({ $id }) bu hub için kuruldu. Görmek istedikleri: { $capabilities }. Her kişi pencerede onu gösterip göstermeyeceğini ve neyi görebileceğini kendisi seçer.
 cli-hub-plugin-replaced = { $name } { $version } ({ $id }), { $old } sürümünün yerine bu hub için kuruldu. Görmek istedikleri: { $capabilities }. Eski sürüme izin veren herkese, bu sürüm daha fazlasını görmek isterse pencerede yeniden sorulur.
 cli-hub-plugin-line = { $id } { $version }  { $name }  görmek istedikleri: { $capabilities }  (kuruldu: { $installed })
