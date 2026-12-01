@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Hidden characters in remote parameters on a terminal** (G006, t-575, 2026-12-01): the CLI and TUI now turn a remote parameter's
+  control characters into U+FFFD (`agora_i18n::Arg`), but format characters (bidi overrides such as U+202E, zero-width characters)
+  pass: they run nothing in a terminal, yet can make a remote reason read differently from what it says. Show them visibly, as the
+  web's `visible()` (`agora_core::text::visible`) does.
 - **Input behind other panes' output** (ADR-0022 "input beats output", `scripts/perf-panes.mjs` with `PERF_SPLIT`, design/performance.md
   "One key's way, timed at each point"): with a release build and five panes of one window flooding at 58 MB/s, a key's echo in a sixth
   pane is p50 24–31 ms, p95 60–83 ms in headless Chromium (t-567; the 42–59 ms of t-562 was mostly the debug build). Left: wire spikes of
