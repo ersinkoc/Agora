@@ -2669,6 +2669,9 @@ pub struct Bound {
 /// child's process group (the child alone when it leads none) once this process has ended, and ends with the child otherwise (Linux:
 /// pidfds, 5.3 and later; without them the child alone is told). macOS, which has no parent-death signal, has only the watcher.
 /// Elsewhere it does nothing.
+///
+/// The child's whole group ends on *any* end of this process, a clean one included. Its one caller is the shared MCP server launcher
+/// (`crates/agora/src/mcplaunch.rs`); agents and the terminal holder, which must outlive the node, never use it.
 pub fn end_with_parent(cmd: &mut std::process::Command) -> &mut std::process::Command {
     #[cfg(target_os = "linux")]
     linux::end_with_parent(cmd);
