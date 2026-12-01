@@ -17,6 +17,8 @@ export function avatarMotion(body: InstancedMesh, first: number, limbs: readonly
   const range = { start: first * 16, count: limbs.length * 16 };
   let lastPose: AvatarPose = 'rest';
   let lastPhase = 0;
+  const restSole = limbs[3]![1] - limbs[3]![4] / 2;
+  let sole = restSole;
   body.instanceMatrix.setUsage(DynamicDrawUsage);
   body.computeBoundingSphere();
   // InstancedMesh caches its sphere. Allow the hands and feet to reach outside the neutral pose.
@@ -34,10 +36,11 @@ export function avatarMotion(body: InstancedMesh, first: number, limbs: readonly
   };
 
   return (pose: AvatarPose, phase: number) => {
-    if (pose === lastPose && phase === lastPhase) return;
+    if (pose === lastPose && phase === lastPhase) return sole;
     lastPose = pose;
     lastPhase = phase;
     const stride = pose === 'stride' ? Math.sin(phase * CYCLE) : 0;
+    sole = pose === 'stride' ? Infinity : restSole;
 
     for (let i = 0; i < 2; i++) {
       const side = i === 0 ? -1 : 1;
@@ -57,9 +60,16 @@ export function avatarMotion(body: InstancedMesh, first: number, limbs: readonly
       transformLimb(arm, side * shoulder, SHOULDER_Y, pitch, yaw, extension);
       const step = side * stride;
       transformLimb(arm + 2, side * 0.132, HIP_Y, step * 0.54, 0, 1, step * 0.042);
+      if (pose === 'stride') {
+        // The final matrix for this leg is its boot. Use the lowest Y of its transformed box.
+        const m = matrix.elements;
+        const bottom = offset.y - (Math.abs(m[1]!) + Math.abs(m[5]!) + Math.abs(m[9]!)) / 2;
+        sole = Math.min(sole, bottom);
+      }
     }
     // A hidden mesh can go several frames without uploading. Keep only the newest complete limb range.
     body.instanceMatrix.updateRanges[0] = range;
     body.instanceMatrix.needsUpdate = true;
+    return sole;
   };
 }

@@ -487,6 +487,11 @@ With `AGORA_PERF_FLOOR=1 AGORA_PERF_VIEW=1024x768 node scripts/perf-office.mjs 6
 1.80 ms with the new motion. One callback exceeded 8 ms on the previous build and none did on
 the new build.
 
+Contact shadows and foot placement (t-671) add one instanced draw on a selected floor and share
+the scenery's soft shadow texture. The mesh uploads only when a projection changes. In the same
+six-agent Chromium floor test, the callback p95 was 1.10 ms on the baseline and 1.10–1.40 ms
+across two runs with the change. No callback exceeded 8 ms.
+
 ### Commands through the hub while another machine floods output (architecture review R5)
 
 `crates/agora-hub/tests/flood_latency.rs` (release, `--ignored`; a real hub on loopback, Linux, 4 runtime threads): a window sends an

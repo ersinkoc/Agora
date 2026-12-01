@@ -14,6 +14,7 @@ import { RECALL_LIMIT, RecallTrail, type RecallCue } from './recall';
 import { Blocks, LEVEL_H, capsule, desk, officeFloor, officePalette, paper, pet, roomInterior, tube } from './scenery';
 import { avatar } from './avatar';
 import type { AvatarPose } from './avatarMotion';
+import { ContactShadows, contactSurfaces, overGardenDeck, type ContactSurfaces } from './contactShadows';
 import oakUrl from './assets/oak.webp';
 
 export const CAMPUS_LIMIT = 12;
@@ -32,6 +33,7 @@ interface Figure {
   marker: ReturnType<typeof avatar>['marker'];
   pose: ReturnType<typeof avatar>['pose'];
   stride: number;
+  shadow?: { index: number; surface: ContactSurfaces };
   /** Paints the desk and the mark for a state, in place: a change of state rebuilds nothing. */
   paint: (state: OfficeAgent['state']) => void;
   agent: OfficeAgent;
@@ -108,6 +110,7 @@ export class OfficeScene {
   private before = new Vector3();
   private flights: Flight[] = [];
   private trafficModels: Record<OfficeActivity['kind'], Group[]> = { message: [], capsule: [], task: [] };
+  private shadows?: ContactShadows;
   private cat?: ReturnType<typeof pet>;
   private point = new Vector3();
   private direction = new Vector3();
@@ -365,6 +368,7 @@ export class OfficeScene {
           this.boardPorts.set(key, board.clone().add(new Vector3(0, 1.24, 0)));
           this.labels.set(key, board.clone().add(new Vector3(0, 2.67, -0.5)));
         }
+        const surface = showFloor && desks.length ? contactSurfaces(origin, base) : undefined;
         desks.forEach((agent, deskIndex) => {
           const { x, z } = deskPosition(deskIndex);
           const at = origin.clone().add(new Vector3(x, 0, z));
@@ -383,7 +387,7 @@ export class OfficeScene {
           if (sameLot && previous) figure.human.position.copy(previous.human.position);
           else placeInGarden(gardens, trip, figure.human.position);
           const actor: Figure = { ...figure, paint: (state) => { paintDesk(state); figure.paint(state); }, home: at, board, agent, live: building.online, labelHeight,
-            gardens, trip, seat, heading: previous?.heading ?? 0, stride: previous?.stride ?? 0, pendingVisit: previous?.pendingVisit, visit: previous?.visit, task: previous?.task };
+            shadow: surface ? { index: this.figures.size, surface } : undefined, gardens, trip, seat, heading: previous?.heading ?? 0, stride: previous?.stride ?? 0, pendingVisit: previous?.pendingVisit, visit: previous?.visit, task: previous?.task };
           this.figures.set(agent.id, actor);
           this.targets.push({ location: { machine: building.id, floor: floor.id, agent: agent.id },
             bounds: new Box3(), walker: actor });
@@ -422,6 +426,10 @@ export class OfficeScene {
     this.cat = pet(b, p, 'cat');
     this.model.add(this.cat);
     b.flush(this.model);
+    this.shadows = showFloor && this.figures.size
+      ? new ContactShadows(b.contactShadowBatch(this.figures.size, p.daylight ? p.shadow.clone().lerp(p.line, 0.10) : p.back))
+      : undefined;
+    if (this.shadows) this.model.add(this.shadows.mesh);
     if (showFloor) {
       roomInterior(b, p);
       b.flush(this.walkRoom);
@@ -796,6 +804,7 @@ export class OfficeScene {
     for (const [id, figure] of this.figures) {
       if (id !== follow) this.drawFigure(id, figure, now, seconds, time, moving, false);
     }
+    this.shadows?.flush();
     this.recallTrail.endFrame();
     const previous = this.recallCues;
     if (this.nextCues.length !== previous.length || this.nextCues.some((cue, index) => {
@@ -838,9 +847,11 @@ export class OfficeScene {
 
     human.rotation.set(0, 0, 0);
     let pose: AvatarPose = 'rest';
+    let routeY = home.y;
     let phase = 0;
     if (figure.trip.commute > 0) {
       placeInGarden(gardens, figure.trip, human.position);
+      routeY = human.position.y;
       const stride = this.turnWalker(figure, time, resting ? 6 : 14);
       if (stride !== undefined) { pose = 'stride'; phase = stride; }
       if (moving && !resting) {
@@ -881,7 +892,15 @@ export class OfficeScene {
         human.rotation.y = 0.65;
       }
     }
-    figure.pose?.(pose, phase);
+    const sole = figure.pose?.(pose, phase);
+    if (figure.shadow) {
+      const { x, z } = human.position;
+      const { index, surface } = figure.shadow;
+      if (sole !== undefined && overGardenDeck(x, routeY, z, surface)) {
+        human.position.y = surface.garden.shadowY - sole;
+      }
+      this.shadows?.place(index, x, routeY, z, surface);
+    }
     marker.position.y = live && agent.state === 'needs-you' ? Math.sin(time * 3) * 0.13 : 0;
     // Keep an idle agent's desk identifiable at floor scale. A visit to that agent or a traced
     // delivery follows the figure, as do the labels of agents returning to work.

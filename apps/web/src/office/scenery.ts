@@ -1,11 +1,11 @@
 import {
-  BoxGeometry, BufferGeometry, Color, CylinderGeometry, DataTexture, DoubleSide, Float32BufferAttribute,
+  BoxGeometry, BufferGeometry, Color, CylinderGeometry, DataTexture, DoubleSide, DynamicDrawUsage, Float32BufferAttribute,
   Group, InstancedMesh, LinearFilter, Matrix4, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, Quaternion, SphereGeometry, Vector3, type Texture,
 } from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { UiState } from '../model';
 import { taskColumns, type OfficeAgent, type OfficeFloor } from './model';
-import { BASE_FLOOR_Y, FLOOR_D, FLOOR_W } from './floorPlan';
+import { BASE_FLOOR_Y, DESK_MAT_TOP, FLOOR_D, FLOOR_W } from './floorPlan';
 export { FLOOR_D, FLOOR_W } from './floorPlan';
 
 export type Palette = ReturnType<typeof officePalette>;
@@ -103,6 +103,15 @@ export class Blocks {
 
   deck(x: number, y: number, z: number, w: number, d: number, color: Color) {
     this.decks.push({ transform: new Matrix4().makeScale(w, 1, d).setPosition(x, y, z), color });
+  }
+
+  contactShadowBatch(count: number, color: Color) {
+    const batch = new InstancedMesh(this.shadowGeometry, this.shadowMaterial, count);
+    batch.frustumCulled = false;
+    batch.instanceMatrix.setUsage(DynamicDrawUsage);
+    for (let i = 0; i < count; i++) batch.setColorAt(i, color);
+    this.batches.push(batch);
+    return batch;
   }
 
   crown(x: number, y: number, z: number, w: number, h: number, d: number, color: Color) {
@@ -394,7 +403,7 @@ export function desk(b: Blocks, p: Palette, at: Vector3, agent: OfficeAgent, onl
   const { x, y, z } = at;
   const status = online ? p.states[agent.state] : p.states.idle;
   b.shade(x + 0.13, y + 0.086, z - 0.06, 2.92, 3.59, p.shadow);
-  const tint = b.addSlot(x, y + 0.075, z + 0.07, 1.72, 0.026, 1.43, status.clone().lerp(p.slab, 0.88));
+  const tint = b.addSlot(x, y + DESK_MAT_TOP - 0.026 / 2, z + 0.07, 1.72, 0.026, 1.43, status.clone().lerp(p.slab, 0.88));
   const lines: Slot[] = [];
   b.add(x, y + 0.69, z - 0.72, 1.77, 0.14, 0.96, p.wood);
   b.add(x, y + 0.767, z - 0.72, 1.71, 0.03, 0.90, p.wood.clone().lerp(p.porcelain, 0.19));

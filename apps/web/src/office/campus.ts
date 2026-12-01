@@ -1,7 +1,7 @@
 import type { Color, Vector3 } from 'three';
 import { PARK_D, PARK_W, type GardenPlot } from './campusPlan';
 import { BASE_FLOOR_Y } from './floorPlan';
-import { GARDEN_Y, GARDEN_Z, LIFT_X, LIFT_Z } from './garden';
+import { GARDEN_DECK_D, GARDEN_DECK_W, GARDEN_DECK_X, GARDEN_Y, GARDEN_Z, LIFT_X, LIFT_Z } from './garden';
 import { FLOOR_D, FLOOR_W, LEVEL_H, plants, type Blocks, type Palette } from './scenery';
 
 export function houseStyle(p: Palette, identity: string, online: boolean) {
@@ -267,7 +267,7 @@ export function officeGarden(b: Blocks, p: Palette, lot: Vector3, facade: Color,
   const garden = z + GARDEN_Z;
   const tint = p.foliage.clone().lerp(p.stone, 0.56);
   b.add(x - 3.14, -0.035, garden, 5.32, 0.25, 2.67, p.line);
-  b.add(x - 3.14, 0.098, garden, 5.14, 0.043, 2.49, p.stone);
+  b.add(x + GARDEN_DECK_X, 0.098, garden, GARDEN_DECK_W, 0.043, GARDEN_DECK_D, p.stone);
   b.add(x - 3.14, 0.137, garden, 2.89, 0.057, 0.72, tint);
   plants(b, p, x - 4.32, GARDEN_Y, garden, 0.89);
   plants(b, p, x - 1.97, GARDEN_Y, garden, 0.83);

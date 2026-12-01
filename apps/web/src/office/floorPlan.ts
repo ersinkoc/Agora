@@ -1,6 +1,7 @@
 export const FLOOR_W = 12.4;
 export const FLOOR_D = 10.1;
 export const BASE_FLOOR_Y = 0.42;
+export const DESK_MAT_TOP = 0.088;
 
 export function deskPosition(index: number) {
   return { x: -4.58 + (index % 3) * 2.14, z: 2.98 - Math.floor(index / 3) * 2.8 };

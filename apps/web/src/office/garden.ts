@@ -2,6 +2,9 @@ import { Vector3 } from 'three';
 
 export const GARDEN_Y = 0.125;
 export const GARDEN_Z = 7.72;
+export const GARDEN_DECK_X = -3.14;
+export const GARDEN_DECK_W = 5.14;
+export const GARDEN_DECK_D = 2.49;
 export const LIFT_X = -6.62;
 export const LIFT_Z = 4.65;
 

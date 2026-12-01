@@ -46,6 +46,17 @@ describe('Office figure motion', () => {
     expect(position(8)).toEqual(rightFoot);
   });
 
+  it('reports the lower boot even when an unchanged pose skips the upload', () => {
+    const { mesh, pose } = sample();
+    expect(pose('rest', 0)).toBeCloseTo(0.10);
+    const sole = pose('stride', 0.25);
+    expect(sole).toBeLessThan(0.10);
+    expect(sole).toBeGreaterThan(0);
+    const version = mesh.instanceMatrix.version;
+    expect(pose('stride', 0.25)).toBe(sole);
+    expect(mesh.instanceMatrix.version).toBe(version);
+  });
+
   it('raises one hand at the board and keeps the feet at rest', () => {
     const { pose, position } = sample();
     const leftHand = position(2);
