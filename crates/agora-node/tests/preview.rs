@@ -987,13 +987,32 @@ fn through_the_hub_data_beyond_the_credit_ends_the_connection() {
         c.send(&frame(3, 0, connect_req("c1", &id))).await.unwrap();
         let fs = hub_frames(&mut c, 3, |fs| answered(fs, "c1").is_some()).await;
         assert_eq!(answered(&fs, "c1").as_deref(), Some("ok"));
-        // Far beyond the window, without waiting for credit.
-        for _ in 0..200 {
-            c.send(&frame(3, kinds::PREVIEW_DATA, vec![b'x'; 16_384]))
-                .await
-                .unwrap();
+        // Far beyond the window, without waiting for credit: until the node ends the connection. How much that takes depends on the
+        // machine's socket buffers (the node drains into them and gives credit back until they are full: 3.2 MB was not enough with
+        // a 32 MB `tcp_rmem` maximum), so send in batches up to 128 MB and read what came back between them.
+        let mut fs = Vec::new();
+        let closed = |fs: &[Frame]| fs.iter().any(|f| f.kind == STREAM_CLOSE);
+        let mut sent = 0usize;
+        while !closed(&fs) && sent < 128 << 20 {
+            for _ in 0..64 {
+                c.send(&frame(3, kinds::PREVIEW_DATA, vec![b'x'; 16_384]))
+                    .await
+                    .unwrap();
+            }
+            sent += 64 * 16_384;
+            while let Ok(Ok(Some(f))) =
+                tokio::time::timeout(Duration::from_millis(20), c.recv()).await
+            {
+                if (f.stream_id, f.kind) == (STREAM_CONTROL, kinds::PING) {
+                    let _ = c.send(&frame(STREAM_CONTROL, kinds::PONG, f.payload)).await;
+                } else if f.stream_id == 3 {
+                    fs.push(f);
+                }
+            }
         }
-        let fs = hub_frames(&mut c, 3, |fs| fs.iter().any(|f| f.kind == STREAM_CLOSE)).await;
+        if !closed(&fs) {
+            fs.extend(hub_frames(&mut c, 3, closed).await);
+        }
         let end = end_of(&fs);
         assert!(
             end.reason == v1::PreviewCloseReason::Protocol as i32,
