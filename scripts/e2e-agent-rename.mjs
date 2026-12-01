@@ -63,7 +63,8 @@ try {
     await field.press('Enter');
     const name = page.locator(`[data-agent-row="${id}"] [data-agent-name]`);
     check((await name.textContent()) === 'Backend fixer', `${scheme}: Enter keeps the new name in the row`);
-    check(await page.evaluate(() => document.activeElement?.hasAttribute('data-agent-row')), `${scheme}: the focus goes back to the row`);
+    // The row takes the focus on the next frame (Explorer's endNaming), which WebKit may not have drawn yet when Enter returns.
+    check(await page.waitForFunction(() => document.activeElement?.hasAttribute('data-agent-row'), null, { timeout: 2000 }).then(() => true, () => false), `${scheme}: the focus goes back to the row`);
     await page.locator(`[data-agent-row="${id}"]`).click();
     check(await page.locator('[role="tab"]', { hasText: 'Backend fixer' }).count() > 0, `${scheme}: the agent's tab shows the new name`);
 

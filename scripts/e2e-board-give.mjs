@@ -107,7 +107,8 @@ try {
   await shoot('confirm');
   // The focus is on Back, never on "Give the task": a fresh Tab and Enter send it.
   assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Back');
-  await page.keyboard.press('Tab');
+  // WebKit (E2E_ENGINE=webkit; Safari and the macOS app by default) leaves buttons out of Tab: there Option+Tab moves between them.
+  await page.keyboard.press(process.env.E2E_ENGINE === 'webkit' ? 'Alt+Tab' : 'Tab');
   await page.keyboard.press('Enter');
   await give.locator('[data-give-step="result"]').waitFor();
   const answer = await give.locator('[role=status]').innerText();
