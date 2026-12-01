@@ -26,7 +26,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   supervision tick (or ending them when next looked at, as `begin` already refuses an expired one) would need none.
 - **Release metadata is not signed** (t-581 F2, 2026-12-01): a release signature binds the bytes only. The version check `agora update` and
   `hub ssh install` now make (T93) stops a rollback under a newer tag; a signed manifest naming version, target and SHA-256 would also
-  stop a freeze and bind the target. For the maintainer with ADR-0019 Amendment A (t-404).
+  bind the version and the target. ADR-0019 Amendment A is accepted (2026-12-01) and being built (t-601); this goes once its manifest
+step lands.
 - **File leases compare paths case-sensitively** (t-581, 2026-12-01): on a case-insensitive host (macOS, Windows) `Src/x` and `src/x`
   name one file but do not overlap in `agora_core::lease`, so a lease can be passed by another spelling. Board leases span machines with
   different file systems; ADR-0115 is the related decision for project ids.

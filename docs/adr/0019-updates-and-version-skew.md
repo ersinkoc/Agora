@@ -21,3 +21,120 @@ Version negotiation and handoff need dedicated tests; Windows handoff may ship l
 - Node binaries are signed with the official release key, which nodes pin. The hub only distributes them and never signs;
   a compromised hub cannot push a malicious binary (consistent with ADR-0020).
 - The first release ships restart with native agent resume; live handoff is added behind the same interface once tested.
+
+## Amendment A: node updates from the hub, and a signed release manifest (Accepted 2026-12-01, t-601)
+
+Accepted 2026-12-01: the maintainer's explicit OK on the exact text ("1. evet, 2 t-404 ü onaylıyorum"), relayed by agent-113. Being
+built in the order below (t-601). Proposed 2026-12-01. The maintainer accepted the plan (t-404, agent-86's plan on the mesh board) in the
+decision batch of 2026-12-01 ("evet hepsine evet"); this is the exact text that plan asked to be approved on its own, because an update
+replaces the program that enforces every other rule. Nothing here is built until it is accepted. Where the plan offered a choice, the
+safer one is taken and marked **(safer choice)**.
+
+### Decisions
+1. **A signed release manifest (closes t-581 F2's rollback hole).** Every release publishes `agora-manifest.json` beside its binaries and
+   signs it with the release key under its own namespace, `agora-release-manifest` (`ssh-keygen -Y sign -n agora-release-manifest`), so a
+   manifest signature can never pass for a file signature (namespace `file`) or the other way round. Its content, exactly:
+   `{"format": 1, "version": "X.Y.Z[-preview.N]", "channel": "stable" | "preview", "published_ms": N,
+   "targets": [{"target": "<triple>", "file": "agora-<triple>[.exe]", "size": N, "sha256": "<64 hex>"}]}`, keys in this order, no other
+   key (a reader refuses an unknown one). A node or `agora update` accepts a binary only when the manifest's signature verifies under the
+   pinned key, its `version` is what it was fetched as, its `channel` is the one the node follows, and the binary's size and SHA-256 are
+   the manifest's for this machine's target. The `--version` check of t-581 F2 stays as a second check. The release workflow writes and
+   signs the manifest in its Sign step; a release without a signed manifest is refused by the hub path and, after one release that ships
+   both, by `agora update` too.
+2. **The pinned key (Q1).** The binary carries `docs/security/release-key.pub` as its built-in pin; `<AGORA_HOME>/release-key` (or
+   `--release-key`) still overrides it. Key rotation: a release may publish `agora-release-key-next.pub` signed by the current key under
+   namespace `agora-release-key`; a node takes it as its pin only after verifying that signature, keeps the old key beside it for one
+   release, and says so in its log and `agora doctor`. Rotation is built after the update path, not before it.
+3. **Where the hub gets releases (Q2).** Only by its owner's command on the hub's machine: `agora hub releases add VERSION [--channel
+   preview]` downloads the manifest, its signature and every listed binary from the release URL, checks them as a node would, and stores
+   them; `agora hub releases list | remove VERSION`. The hub never fetches on its own **(safer choice)**. Storage:
+   `<hub>/releases/<version>/{agora-manifest.json, agora-manifest.json.sig, <file>, ...}`, the newest 3 per channel kept (Q5). The hub's
+   check is only a fast failure; every node checks again with its own pin.
+4. **An update is always the machine's decision (Q3).** A node applies a release only with one of:
+   - a decision signed by a device the node trusts **and that is not limited to some projects** (a limited device cannot replace the
+     program that enforces its limits), over `node-update-v1` (below), single use: its nonce is kept on disk until it expires; or
+   - the owner's local policy in the node's policy file, which the hub cannot change: `update.auto = off | stable | preview`, default
+     `off`; an unreadable policy file counts as `off`.
+   Never through a standing grant (ADR-0119) and never unsigned from the hub path (`--unsigned` stays a person-typed local option).
+5. **Applying (the plan's step 1).** One function verifies and applies for both `agora update` and the hub path: the manifest and its
+   signature, the binary against the manifest, the version newer than the running one (an older or equal one is refused, also when
+   asked by name through the hub: a downgrade stays the local `agora update --version`), the new build's holder-link version able to take
+   the running holder up (else refused: agents would be stranded), and a supervisor new enough to restart it (else
+   `update.supervisor_too_old` until the person restarts its service once). Apply keeps the previous program as `agora.previous`,
+   renames the verified file into place (never re-read after the check), and exits with the update code; the supervisor starts the new
+   node, which takes up the holder and its agents (ADR-0079): the same processes, nothing resumed.
+6. **Put back (Q4).** If the new node does not report its version within 60 s, the supervisor puts `agora.previous` back and starts it.
+   A release that failed is recorded in `<data>/update-failed` (version and hash) and never applied again by policy or by the same
+   decision.
+7. **Channels (Q5).** Preview builds are tagged `vX.Y.Z-preview.N`, signed with the same key, and say `"channel": "preview"` in their
+   manifest. A node follows `update.channel = stable | preview` (default `stable`) and is never offered, nor applies, the other channel.
+8. **The window (the plan's step 5; built last).** "Update to X" in a machine's menu when its channel has a newer release. The whole
+   fleet: one dialog lists the machines that can move (version, channel, agents running) and the hub's version; **one signed decision
+   per machine (Q6, safer choice: each decision names one node)**, applied one machine at a time, the next only after the previous is
+   back on the new version with its agents taken up; the first failure stops the rest and says where.
+9. **The hub's own update (Q7).** Stays the owner's local `agora update` on the hub's machine, first; the window never offers a node a
+   version newer than the hub's own **(safer choice)**, so nodes never run ahead of the hub (version skew, above). On the hub's machine
+   the node and the hub share one program: a node update there changes the hub's next start too, and the window says so.
+10. **Code.** `crates/agora-hub/src/sshsig.rs` moves to `agora-protocol` behind a feature `sshsig` (ring, already in the workspace;
+    its SHA-256 and SHA-512 in place of `sha2`), used by the hub, the node and `agora update`, so `ssh-keygen` is no longer needed to
+    verify a release. No new crate.
+
+### What the person signs: `node-update-v1`
+The UTF-8 bytes `agora-node-update-v1`, one NUL, then F(node_id) F(version) F(channel) F(target) F(manifest_sha256) F(binary_sha256)
+F(expires_at_ms) F(nonce), where F(x) is the byte length of x in decimal, `:`, then x (as `agora-approval-start-v4`). `manifest_sha256`
+is of the manifest file as served; `nonce` is 16 random bytes in hex; `expires_at_ms` at most 15 minutes ahead. ECDSA P-256 over
+SHA-256, 64 bytes `r || s`, by the window's device key, verified on the node against its trusted devices (ADR-0020, ADR-0061). The
+window shows before signing: the machine, its current and new version, the channel, the number of agents it runs and that they keep
+running, and "the machine restarts its node".
+
+### Schema (new file `schema/agora/v1/release.proto`; command and event numbers are the next free ones on `main` when it is built)
+```proto
+// A release as the hub keeps it (ADR-0019 Amendment A).
+message ReleaseTarget { string target = 1; string file = 2; uint64 size = 3; string sha256 = 4; }
+message ReleaseEntry {
+  string version = 1; string channel = 2; uint64 published_ms = 3; uint64 added_ms = 4;
+  repeated ReleaseTarget targets = 5;
+  bytes manifest = 6;      // agora-manifest.json as published
+  string manifest_sig = 7; // its armoured signature
+}
+// client or node -> hub: the releases the hub keeps (a node asks only for its channel).
+message ReleaseList { string channel = 1; }
+message ReleaseListResult { repeated ReleaseEntry releases = 1; string hub_version = 2; }
+// node -> hub: one binary of a kept release, streamed on a dynamic stream of the hub link with credits (frame kinds
+// RELEASE_DATA = 23, RELEASE_CREDIT = 24, RELEASE_END = 25; docs/specs/protocol.md), never as events.
+message ReleaseFetch { string version = 1; string target = 2; }
+message ReleaseFetchResult { uint32 stream = 1; uint64 size = 2; string sha256 = 3; }
+// client -> hub -> node: apply this release now, with the person's signed decision.
+message NodeUpdate {
+  string version = 1; string channel = 2; string target = 3;
+  string manifest_sha256 = 4; string binary_sha256 = 5;
+  uint64 expires_at_ms = 6; string nonce = 7;
+  string signer_device_id = 8; bytes signature = 9;
+}
+// node -> hub (event): how an update goes. Stages: downloading, verifying, restarting, done, refused, put_back.
+message NodeUpdateProgress { string node_id = 1; string version = 2; string stage = 3; string code = 4; uint64 at_ms = 5; }
+```
+Capabilities: `node.update.v1` (a node that applies updates from the hub), `hub.releases.v1` (a hub that keeps releases). A peer
+without them keeps today's behaviour; the window offers nothing for a node without `node.update.v1`.
+
+### Error codes (`docs/specs/error-codes.md`, additive)
+`update.needs_approval` (no valid decision and no policy allows it), `update.not_newer` (`version`, `current`), `update.signature`
+(`what`: manifest, binary, decision), `update.manifest` (`field`: a manifest that does not name this version, channel or target),
+`update.busy` (one update at a time), `update.too_large` (over 200 MB), `update.supervisor_too_old`, `update.holder_incompatible`,
+`update.failed_before` (`version`), `update.not_available` (`version`: the hub keeps no such release), `update.channel` (`channel`:
+the release is not of the node's channel).
+
+### Threat model (rows to add when accepted)
+- A compromised hub can offer only binaries named by a manifest the release key signed, cannot make any node apply one (no device's
+  decision, no local policy), cannot roll a node back (manifest version and the version check), and cannot move a node to the other
+  channel. Residual: it can withhold or delay releases (a freeze) and see which machines are behind.
+- A stolen trusted device not limited to projects can approve an update, but only to a signed, newer release of the node's channel.
+- The release key is the root of trust; its theft is outside what this contains (rotation, decision 2, needs the old key).
+- The download is checked in the node's private staging folder and renamed into place without being read again.
+
+### Build order (each step its own review)
+1. The manifest in the release workflow, `sshsig` moved, the one verify-and-apply function used by `agora update` (local file first).
+2. The supervisor's update exit code, the program path resolved at its start, put-back after 60 s, `update-failed`.
+3. `agora hub releases add | list | remove` and the schema above with its golden fixtures; `ReleaseList`, `ReleaseFetch` and its stream.
+4. `NodeUpdate` with `node-update-v1` verified on the node; `update.auto` and `update.channel` in the node policy.
+5. The window: one machine, then the whole fleet.
