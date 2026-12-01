@@ -319,6 +319,33 @@ script's first line holds on Linux only.
 | key → echo drawn, the other five quiet | p50 36 ms, p95 36.6 ms | p50 36 ms, p95 36.6 ms |
 | key → echo drawn, five panes of the same window flooding | p50 46 ms, **p95 1.23 s**, max 1.81 s (59 of 60 within 2 s) | p50 36 ms, **p95 1.77 s**, max 1.83 s (57 of 60) |
 
+### Through a hub on another machine, over a LAN (M3.8 and M7.11 input, 2026-12-01, 0.3.48)
+
+The same `perf-panes.mjs` steps with the hub on another machine (t-472): a throw-away hub on blackview (release build, 0.3.48 and
+main), the node and headless Chromium on gmktec-ubuntu (release build, Ubuntu 26.04), joined through `scripts/browser-harness.mjs`'s
+remote mode (`AGORA_REMOTE_ORIGIN`, `AGORA_REMOTE_CA`, `AGORA_REMOTE_ENROLL`, `AGORA_REMOTE_LOGIN`). The two machines reach each other
+over Tailscale, which takes the direct LAN path (`tailscale ping`: direct, 1 ms; ICMP round trip 1.10–1.13 ms average, at most 1.6 ms).
+A key therefore crosses the network twice each way (window → hub → node, and the echo back): about 2.2 ms of round trips. The baseline
+is the same machine with hub, node and window all on it (two runs; the machine was loaded, load average up to 8.6).
+
+| 20 MB per pane | Same machine (gmktec, 2 runs) | Hub on blackview, over the LAN (1 run) |
+| --- | --- | --- |
+| one pane flooding | 28.3–28.6 MB/s | 28.5 MB/s |
+| four panes flooding | 57.8–60.7 MB/s together | 64.8 MB/s together |
+| six panes flooding | 66.3–74.6 MB/s together | 77.3 MB/s together |
+| frames while flooding | p95 16.8 ms, at most 1 frame over 33 ms, no long task | the same |
+| key → echo drawn, the other five quiet | p50 3.8–4.3 ms, p95 34.7–35.6 ms | **p50 36.4 ms, p95 36.7 ms**, max 36.7 ms |
+| key → echo drawn, five panes flooding (credits) | p50 31–37 ms, p95 61 ms | p50 36.5 ms, p95 68.8 ms, max 97.5 ms |
+
+Throughput through the remote hub matches the same machine: a 1 ms network is not what limits it. **The quiet echo misses the remote
+budget** (network round trip + ≤ 5 ms of Agora, here about 7 ms): every key took about 36 ms, a constant about 34 ms over the round trips,
+where the same machine takes about 4 ms at the median. Ruled out so far: Nagle's algorithm on Agora's own sockets (the hub sets
+`TCP_NODELAY` on every accepted connection, `server/accept.rs`, and the node on its uplink, `uplink_client.rs`), output batching on the
+node (`coalesce.rs` is not used on this path), and the hub's own response time (an HTTPS request to it answers its first byte about
+1.5 ms after the TLS handshake). A run with the window on the hub's machine, so that only node ↔ hub crosses the network, is set up to
+tell the two legs apart; until it says which leg holds the 34 ms, see [follow-ups](../backlog/follow-ups.md) ("Remote echo"). The same
+constant appears with no network at all on Windows (above: hub, node and window on WHITE, quiet echo p50 36 ms, p95 36.6 ms), so the
+browser's drawing path is as much a suspect as either network leg.
 ### Commands through the hub while another machine floods output (architecture review R5)
 
 `crates/agora-hub/tests/flood_latency.rs` (release, `--ignored`; a real hub on loopback, Linux, 4 runtime threads): a window sends an

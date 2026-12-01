@@ -1,11 +1,18 @@
 // Shared by the real-browser scripts: a throw-away hub and node on this machine, and a signed-in Chromium page.
 // Needs `cargo build -p agora -p agora-fake-agent`, a built `apps/web/dist`, playwright-core (PW_DIR) and a Chromium (CHROME).
+// AGORA_PERF_BIN names another `agora` (a release build; the fake agent is taken from beside it).
+//
+// A hub on another machine instead (measurements over a real network, performance.md): set AGORA_REMOTE_ORIGIN
+// (`https://host:port`, the window's address), AGORA_REMOTE_CA (that hub's `ca.pem`), AGORA_REMOTE_ENROLL (a node enrollment code
+// from `agora hub code` there) and AGORA_REMOTE_LOGIN (a browser login code from `agora hub login` there). Only the node and the
+// browser run here; nothing of that hub is stopped, started or removed (`stopHub` and `startHub` do nothing), and `addNode` is not
+// offered (it needs a second enrollment code).
 import { spawn, execFileSync } from 'node:child_process';
 import { connect } from 'node:net';
 import { cpSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // `fileURLToPath`, not `.pathname`: on Windows the latter is `/D:/...`, which `resolve` turns into `D:\D:\...`.
@@ -16,13 +23,17 @@ export const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 export const openStart = (page, name = 'Start an agent') => page.getByRole('button', { name, exact: true }).locator('visible=true').first().click();
 
 export async function startStack({ viewport = { width: 1440, height: 900 }, scale = 1, hostname, binary, web = join(root, 'apps/web/dist'), projects = [] } = {}) {
-  const bin = binary ?? join(root, 'target/debug/agora');
+  const bin = binary ?? process.env.AGORA_PERF_BIN ?? join(root, 'target/debug/agora');
   // The manifest names a file the node checks for, so it needs the `.exe` that Windows process creation would add.
-  const fake = join(root, `target/debug/agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
+  const fake = join(dirname(bin), `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
+  const remote = process.env.AGORA_REMOTE_ORIGIN
+    ? { origin: process.env.AGORA_REMOTE_ORIGIN.replace(/\/$/, ''), ca: process.env.AGORA_REMOTE_CA, enroll: process.env.AGORA_REMOTE_ENROLL, login: process.env.AGORA_REMOTE_LOGIN }
+    : null;
+  if (remote && !(remote.ca && remote.enroll && remote.login)) throw new Error('AGORA_REMOTE_ORIGIN needs AGORA_REMOTE_CA, AGORA_REMOTE_ENROLL and AGORA_REMOTE_LOGIN');
   const { chromium } = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
   const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
   const port = Number(process.env.AGORA_TEST_PORT ?? 17443);
-  const origin = `https://localhost:${port}`;
+  const origin = remote ? remote.origin : `https://localhost:${port}`;
   const work = mkdtempSync(join(tmpdir(), 'agt-')); // short: Unix socket paths are limited to about 100 bytes
   const home = join(work, 'h');
   const hubDir = join(work, 'hub');
@@ -53,11 +64,11 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     for (const a of [['init', '-q', '-b', 'main'], ['commit', '-q', '--allow-empty', '-m', 'init']]) execFileSync('git', ['-C', proj, ...a], { env });
     // The hub can be stopped and started again on the same data and port (outage scripts); `close` stops whichever runs.
     let hub;
-    const startHub = () => { hub = spawn(bin, ['hub', 'run', '--listen', `127.0.0.1:${port}`, '--hub-dir', hubDir, ...(web ? ['--web', web] : [])], { env, stdio: 'ignore' }); children.push(hub); };
-    const stopHub = () => new Promise(resolve => { if (hub.exitCode !== null || hub.signalCode !== null) { resolve(); return; } hub.once('exit', () => resolve()); hub.kill('SIGKILL'); });
+    const startHub = remote ? () => {} : () => { hub = spawn(bin, ['hub', 'run', '--listen', `127.0.0.1:${port}`, '--hub-dir', hubDir, ...(web ? ['--web', web] : [])], { env, stdio: 'ignore' }); children.push(hub); };
+    const stopHub = remote ? async () => {} : () => new Promise(resolve => { if (hub.exitCode !== null || hub.signalCode !== null) { resolve(); return; } hub.once('exit', () => resolve()); hub.kill('SIGKILL'); });
     startHub();
     // Wait until the hub accepts connections (a slow runner needs more than a fixed pause), then give it a moment to write its files.
-    await new Promise((resolve, reject) => {
+    if (!remote) await new Promise((resolve, reject) => {
       const end = Date.now() + 60000;
       const ask = () => {
         const s = connect(port, '127.0.0.1');
@@ -66,9 +77,13 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
       };
       ask();
     });
-    await new Promise((r) => setTimeout(r, 1000));
-    const code = run(['hub', 'code', '--hub-dir', hubDir]).match(/[A-Z0-9]{4}-[A-Z0-9]{4}/)[0];
-    run(['node', 'enroll', '--hub', `wss://localhost:${port}`, '--ca', join(hubDir, 'ca.pem'), '--code', code, '--id', 'laptop']);
+    if (!remote) await new Promise((r) => setTimeout(r, 1000));
+    if (remote) {
+      run(['node', 'enroll', '--hub', remote.origin.replace(/^https:/, 'wss:'), '--ca', remote.ca, '--code', remote.enroll, '--id', process.env.AGORA_REMOTE_NODE_ID ?? 'laptop']);
+    } else {
+      const code = run(['hub', 'code', '--hub-dir', hubDir]).match(/[A-Z0-9]{4}-[A-Z0-9]{4}/)[0];
+      run(['node', 'enroll', '--hub', `wss://localhost:${port}`, '--ca', join(hubDir, 'ca.pem'), '--code', code, '--id', 'laptop']);
+    }
     children.push(spawn(bin, ['node', 'run', '--project', proj, ...projects.flatMap(path => ['--project', path])], { env, stdio: 'ignore' }));
     await new Promise((r) => setTimeout(r, 3000));
     browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbox'] });
@@ -77,7 +92,7 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     page.on('pageerror', (e) => errors.push(e.message));
     page.on('console', m => { if (m.type() === 'error') console.log(m.text()); });
     await page.goto(`${origin}/`);
-    await page.fill('input', run(['hub', 'login', '--hub-dir', hubDir]).match(/app: (\S+) \(/)[1]);
+    await page.fill('input', remote ? remote.login : run(['hub', 'login', '--hub-dir', hubDir]).match(/app: (\S+) \(/)[1]);
     await page.click('button[type=submit]');
     await page.waitForSelector('text=Start an agent', { timeout: 10000 });
     await page.goto(`${origin}/#/device`);
@@ -117,6 +132,7 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     };
     // A separately enrolled node, with its own home, policy, processes and cloned project folder.
     const addNode = async ({ id, project, hostname: host, projects: extraProjects = [] }) => {
+      if (remote) throw new Error('addNode needs the hub on this machine');
       const nodeHome = join(work, `node-${id}`);
       mkdirSync(nodeHome);
       cpSync(join(home, 'manifests'), join(nodeHome, 'manifests'), { recursive: true });

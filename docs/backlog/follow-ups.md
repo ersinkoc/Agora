@@ -71,6 +71,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (and moving existing accounts). Removal refuses while any agent of the account's kind runs or waits to be resumed, since the account a
   run started with is not recorded; recording it (the ledger) would let removal refuse only for that account. `status` is run on
   request, not cached.
+- **Remote echo** (t-472, 2026-12-01, 0.3.48): through a hub on another machine over a 1 ms LAN, a key's echo in the web window took
+  a constant ~36 ms (p50 36.4, p95 36.7) against ~4 ms at the median with everything on one machine; throughput was the same
+  (docs/design/performance.md, "Through a hub on another machine"). Not Nagle on Agora's sockets (TCP_NODELAY on both), not the
+  unused coalescer, not the hub's response time. Next: the same keys with the window on the hub's machine (only node ↔ hub over the
+  network) to find the leg, then the timer or buffer on it.
 - **Durable node handoff writes**: the node writes, syncs and prunes records while it holds the broker mutex. Measured 2026-11-30 on
   blackview (NVMe, load average 4, three runs of 1024 inserts of 30 KiB records): an insert (file and folder synced) takes 6-8 ms at
   p50 and p99 under 10 ms, but its worst was 0.35-1.1 s (a sync stall), during which every mesh call on that node waits; pruning a
