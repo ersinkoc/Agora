@@ -44,7 +44,6 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 
 console.log(`engine: ${engine}`);
 console.log(`window policy: ${APP_CSP}`);
-console.log(`frame page policy: ${PLUGIN_FRAME_CSP}`);
 
 const hubLog = [];
 const loaderOrigins = [];
@@ -66,6 +65,8 @@ const out = createServer((req, res) => { outLog.push(req.url); res.writeHead(200
 for (const s of [hub, out]) s.on('upgrade', (req, sock) => { (s === hub ? hubLog : outLog).push(`upgrade ${req.url}`); sock.destroy(); });
 await Promise.all([hub, out].map((s) => new Promise((r) => (s.listening ? r() : s.once('listening', r)))));
 const HUB = `http://127.0.0.1:${hub.address().port}`;
+// As served: the hub's frame policy with this page's own origin beside 'self'.
+console.log(`frame page policy: ${hubHeaders('/plugin-frame.html', true, new URL(HUB).host)['content-security-policy']}`);
 const OUT = `http://localhost:${out.address().port}`;
 
 // A plugin package of one entry script (the folder format, packed as scripts/pack-plugin.mjs does).

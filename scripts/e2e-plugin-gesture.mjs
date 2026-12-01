@@ -25,7 +25,7 @@
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { hubHeaders, PLUGIN_FRAME_CSP, PLUGIN_FRAME_PATH } from './hub-headers.mjs';
+import { hubHeaders, PLUGIN_FRAME_PATH } from './hub-headers.mjs';
 
 const engineArg = process.argv.indexOf('--engine');
 const engine = engineArg > 0 ? process.argv[engineArg + 1] : 'chromium';
@@ -39,7 +39,6 @@ const launchOptions = engine === 'webkit'
   : { executablePath: process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`, args: ['--no-sandbox'] };
 
 console.log(`engine: ${engine}`);
-console.log(`frame page policy: ${PLUGIN_FRAME_CSP}`);
 
 // The window: a box holding the frame, inert until the person clicks into it (as PluginFrame.tsx), and a button elsewhere that makes it
 // inert again. Every message from the frame is logged with what the window itself sees at that moment.
@@ -94,6 +93,8 @@ const server = createServer((req, res) => {
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
+// As served: the hub's frame policy with this page's own origin beside 'self'.
+console.log(`frame page policy: ${hubHeaders(PLUGIN_FRAME_PATH, true, new URL(base).host)['content-security-policy']}`);
 
 const failures = [];
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failures.push(what); };
