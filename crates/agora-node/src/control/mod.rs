@@ -495,6 +495,10 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         Cmd::AgentInstall(_) => "agent.install",
         // t-606: answered once the node keeps pending sign-ins (the node step).
         Cmd::AgentSignIn(_) => "agent.sign_in",
+        // ADR-0019 Amendment A (t-601): answered once the node and hub steps are built.
+        Cmd::ReleaseList(_) => "release.list",
+        Cmd::ReleaseFetch(_) => "release.fetch",
+        Cmd::NodeUpdate(_) => "node.update",
     }
 }
 

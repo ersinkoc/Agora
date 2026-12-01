@@ -10,6 +10,7 @@ import "agora/v1/events.proto";
 import "agora/v1/pairing.proto";
 import "agora/v1/plugins.proto";
 import "agora/v1/preview.proto";
+import "agora/v1/release.proto";
 import "agora/v1/settings.proto";
 import "agora/v1/share.proto";
 
@@ -176,6 +177,11 @@ message CommandRequest {
     // ADR-0092 decision 4, option A (t-606): sent only to a node with the capability `agent.sign_in.v1`, relayed by the hub only from
     // the owner's session, signed by the person's device over `agora-agent-sign-in-v1`.
     AgentSignIn agent_sign_in = 162;
+    // ADR-0019 Amendment A (t-601, release.proto): the releases a hub keeps and one binary of one (a node asks the hub), and a
+    // person's signed word to update a node now (client -> hub -> node).
+    ReleaseList release_list = 163;
+    ReleaseFetch release_fetch = 164;
+    NodeUpdate node_update = 165;
   }
 }
 
@@ -269,6 +275,9 @@ message CommandOk {
     AgentInstallStarted agent_install_started = 69;
     // ADR-0092 decision 4, option A (t-606).
     AgentSignInAccepted agent_sign_in_accepted = 70;
+    // ADR-0019 Amendment A (t-601).
+    ReleaseListResult release_list = 71;
+    ReleaseFetchResult release_fetch = 72;
   }
 }
 

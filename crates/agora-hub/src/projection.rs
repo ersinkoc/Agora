@@ -587,6 +587,8 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         Body::NodeForgotten(_) => return Err("node_forgotten"),
         Body::AgentForgotten(_) => return Err("agent_forgotten"),
         Body::NodeOnline(e) => &e.node_id,
+        // ADR-0019 Amendment A: a node's own update.
+        Body::NodeUpdateProgress(e) => &e.node_id,
         Body::NodeOffline(e) => &e.node_id,
         Body::NodeResources(e) => &e.node_id,
         // ADR-0091: names its machine, so a node cannot report another machine's limits.
@@ -1513,6 +1515,8 @@ impl View {
             Body::AgentInstallFinished(_) => {}
             // t-606: the view keeps the pending sign-ins from the hub step on; nothing yet.
             // t-606: a pending sign-in of the producer's machine, as it announced it; ended by its outcome or the node's next start.
+            // ADR-0019 Amendment A (t-601): the view keeps nothing of an update's progress yet (hub delivery step).
+            Body::NodeUpdateProgress(_) => {}
             Body::AgentSignInRequired(e) => {
                 let id = e.agent_id.as_str();
                 if !id.is_empty() && !id.contains('/') && id.len() <= 64 && e.methods.len() <= 8 {

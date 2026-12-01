@@ -1,0 +1,11 @@
+{
+  "version": "x",
+  "channel": "x",
+  "target": "x",
+  "manifestSha256": "x",
+  "binarySha256": "x",
+  "expiresAtMs": "1",
+  "nonce": "x",
+  "signerDeviceId": "x",
+  "signature": "AQID"
+}

@@ -1,0 +1,36 @@
+syntax = "proto3";
+
+package agora.v1;
+
+// ADR-0019 Amendment A (t-601): node updates from the hub, and a signed release manifest. Capabilities `node.update.v1` (a node that
+// applies updates from the hub) and `hub.releases.v1` (a hub that keeps releases); a peer without them keeps today's behaviour.
+//
+// Carriage: `ReleaseList`, `ReleaseFetch` and `NodeUpdate` are `CommandRequest` arms (163..165); `ReleaseListResult` and
+// `ReleaseFetchResult` are `CommandOk` arms (71, 72; `NodeUpdate` answers `empty`); `NodeUpdateProgress` is an `Event` arm (114). A
+// binary's bytes ride a dynamic stream of the hub link with credits, frame kinds 23..25 (docs/specs/protocol.md, "Node updates"),
+// never events. Everything here is new; nothing published changed.
+
+// A release as the hub keeps it (ADR-0019 Amendment A).
+message ReleaseTarget { string target = 1; string file = 2; uint64 size = 3; string sha256 = 4; }
+message ReleaseEntry {
+  string version = 1; string channel = 2; uint64 published_ms = 3; uint64 added_ms = 4;
+  repeated ReleaseTarget targets = 5;
+  bytes manifest = 6;      // agora-manifest.json as published
+  string manifest_sig = 7; // its armoured signature
+}
+// client or node -> hub: the releases the hub keeps (a node asks only for its channel).
+message ReleaseList { string channel = 1; }
+message ReleaseListResult { repeated ReleaseEntry releases = 1; string hub_version = 2; }
+// node -> hub: one binary of a kept release, streamed on a dynamic stream of the hub link with credits (frame kinds
+// RELEASE_DATA = 23, RELEASE_CREDIT = 24, RELEASE_END = 25; docs/specs/protocol.md), never as events.
+message ReleaseFetch { string version = 1; string target = 2; }
+message ReleaseFetchResult { uint32 stream = 1; uint64 size = 2; string sha256 = 3; }
+// client -> hub -> node: apply this release now, with the person's signed decision.
+message NodeUpdate {
+  string version = 1; string channel = 2; string target = 3;
+  string manifest_sha256 = 4; string binary_sha256 = 5;
+  uint64 expires_at_ms = 6; string nonce = 7;
+  string signer_device_id = 8; bytes signature = 9;
+}
+// node -> hub (event): how an update goes. Stages: downloading, verifying, restarting, done, refused, put_back.
+message NodeUpdateProgress { string node_id = 1; string version = 2; string stage = 3; string code = 4; uint64 at_ms = 5; }

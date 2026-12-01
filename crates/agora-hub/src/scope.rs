@@ -435,6 +435,8 @@ impl Scope {
             Body::AgentInstallFinished(_) => false,
             // t-606: signing an agent in acts for the machine's account: the owner's only, never a member's, even of the project.
             Body::AgentSignInRequired(_) | Body::AgentSignInEnded(_) => false,
+            // ADR-0019 Amendment A: updating a machine's program is the owner's.
+            Body::NodeUpdateProgress(_) => false,
             // ADR-0095: a dispatch is about one agent of the producer; it is theirs when that agent is.
             Body::TaskDispatched(e) => self.granted(self.agents.get(&q(&e.agent_id))),
         }

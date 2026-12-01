@@ -201,6 +201,11 @@ pub mod kinds {
     pub const PREVIEW_DATA: u8 = 20;
     pub const PREVIEW_CREDIT: u8 = 21;
     pub const PREVIEW_END: u8 = 22;
+    // ADR-0019 Amendment A (t-601): a release binary's dynamic stream on the hub link (`ReleaseFetch`). 23 raw bytes of the binary, 24
+    // an encoded `PreviewCredit` and 25 an encoded `PreviewEnd`, as for a preview stream (docs/specs/protocol.md, "Node updates").
+    pub const RELEASE_DATA: u8 = 23;
+    pub const RELEASE_CREDIT: u8 = 24;
+    pub const RELEASE_END: u8 = 25;
 }
 
 #[cfg(test)]

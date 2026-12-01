@@ -153,6 +153,17 @@ or a local response timeout has a localized retry message.
 | `task.pickup_off` | `reason` | ADR-0131: `task_take_next` does not apply to this caller now; nothing was claimed. Said by the node before it asks: `node_policy` (its `[mesh] take_next` is off), `skips_permissions` (the run's launch mode skips permission prompts), `unknown_run` (it cannot name the run, project or mode). Said by the hub: `owner_off`, `review_off`, `not_shared`, `node` or `kind` (not on the owner's allow-list; the kind the hub recorded at the run's start), `unknown_run` (a run it cannot place on the calling node) |
 | `task.pickup_stale` | `committed_seq` | ADR-0131: a `task_take_next` request sequence older than the one the hub committed for this run (`committed_seq`); nothing was tried. The node goes on from the committed value |
 | `agent.report_refused` | `reason` | ADR-0118: a terminal agent's own state report on its socket (`agora/report_state`), or ADR-0091 step 4 its status line reporter's plan limits (`agora/report_quota`), was not taken; nothing changed. `reason`: `token` (not this run's token), `stale` (its `seq` is not above the last one taken, or missing), `state` (not `working`, `blocked`, `idle` or `done`, or a line over 4 KiB), `quota` (a plan-limit line that is not at most 4 windows of exactly `minutes`, `percent` and `resets_ms`, or over 4 KiB), `rate` (more than 20 state reports, or 5 plan-limit reports, a second), `session` (it names another conversation's session id), `disabled` (the node's `agents.self_report = off`; a state report from a kind without `[hooks]` or plan limits from one without `[status_line]`; or this process was given no token: it was taken up from the holder), `not_terminal` (an adapter or ACP agent, which reports through its own protocol) |
+| `update.needs_approval` |  | ADR-0019 Amendment A: an update with no valid signed decision of a trusted device not limited to projects, and no local `update.auto` that allows it; nothing was applied |
+| `update.not_newer` | `version`, `current` | ADR-0019 Amendment A: the release is not newer than the running program (`current`); going back stays the local `agora update --version` |
+| `update.signature` | `what` | ADR-0019 Amendment A: a signature does not verify: `what` is `manifest` (not by the pinned release key), `binary` (its size or SHA-256 is not the manifest's) or `decision` (the person's signed decision, its expiry or its nonce) |
+| `update.manifest` | `field` | ADR-0019 Amendment A: the signed manifest does not name this `version`, `channel` or `target`, or is malformed |
+| `update.busy` |  | ADR-0019 Amendment A: an update of this node runs already (one at a time) |
+| `update.too_large` |  | ADR-0019 Amendment A: the binary is over 200 MB |
+| `update.supervisor_too_old` |  | ADR-0019 Amendment A: the service that runs this node cannot restart it into a new program; restart that service once by hand |
+| `update.holder_incompatible` |  | ADR-0019 Amendment A: the new program could not take up the agents this node's holder keeps; nothing was applied |
+| `update.failed_before` | `version` | ADR-0019 Amendment A: this release failed on this node before (it was put back) and is not applied again |
+| `update.not_available` | `version` | ADR-0019 Amendment A: the hub keeps no such release |
+| `update.channel` | `channel` | ADR-0019 Amendment A: the release is not of the node's channel |
 | `internal` | `incident_id` | Unexpected failure; details only in logs |
 
 ### Command-line codes (ADR-0067 rung 3)

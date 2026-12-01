@@ -1775,6 +1775,23 @@ protocol): the notification `auth/required` (`AuthRequiredParams`, the agent's m
 `method_unknown`, `approval_mismatch`, `busy`; the device, signature, nonce and expiry as for other signed commands. The design and
 its rules: `docs/design/acp-authenticate.md`.
 
+### Node updates from the hub (ADR-0019 Amendment A; t-601, being built)
+
+Schema `release.proto`. Capabilities `node.update.v1` (a node that applies updates from the hub) and `hub.releases.v1` (a hub that
+keeps releases); a peer without them keeps today's behaviour, and the window offers nothing for a node without `node.update.v1`.
+`ReleaseList` (163: `channel`) answers `ReleaseListResult` (CommandOk 71: the `releases` the hub keeps, each a `ReleaseEntry` with its
+targets and the published `agora-manifest.json` and its signature as they are, and the hub's own version); `ReleaseFetch` (164:
+`version`, `target`), from a node, answers `ReleaseFetchResult` (72: the dynamic `stream`, `size`, `sha256`) and sends the binary on
+that stream with credits: frame kinds `RELEASE_DATA` (23, raw bytes), `RELEASE_CREDIT` (24, an encoded `PreviewCredit`) and
+`RELEASE_END` (25, an encoded `PreviewEnd`), never as events. `NodeUpdate` (165), client → hub → node, carries the release
+(`version`, `channel`, `target`, `manifest_sha256`, `binary_sha256`) and the person's decision (`expires_at_ms` at most 15 minutes
+ahead, a 16-byte hex `nonce`, `signer_device_id`, `signature`: ECDSA P-256 over SHA-256, 64 bytes `r || s`) over
+`agora-node-update-v1`: `F(node_id) F(version) F(channel) F(target) F(manifest_sha256) F(binary_sha256) F(expires_at_ms) F(nonce)`
+(`agora_protocol::node_update::signed_message`, vectors in `schema/fixtures/signing/node-update-v1.json`); it answers `empty`.
+`NodeUpdateProgress` (Event 114: `node_id`, `version`, `stage` one of `downloading`, `verifying`, `restarting`, `done`, `refused`,
+`put_back`, `code`, `at_ms`) says how it goes; a member's scope never gets it. Errors: the eleven `update.*` codes (error-codes.md).
+What a node checks and when it applies one: ADR-0019 Amendment A.
+
 ## Helpers on another machine (ADR-0119)
 
 Capability `mesh.spawn.remote`, named in the schema; no node or hub offers it until ADR-0119's build steps 2 to 4, and both refuse the
