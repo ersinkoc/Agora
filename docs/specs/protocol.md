@@ -1746,7 +1746,8 @@ no longer matches is refused at once; a second install while one runs is `agent.
 version: another `version` is `agent.install.not_offered` (`detail = version`), and a plan below the installed version is never approved by
 a signature (`agent.install.downgrade`; going back, ADR-0142 item 6, is a later step). Rung-3 results with no code of their own on the wire
 are carried by the nearest one with their word first in `detail`: a launcher name another agent owns as `not_offered`
-(`conflict_...`), a missing `curl` or `ssh-keygen` as `unsupported_platform` (`tool_missing_...`), a file system failure as `needs_admin`. The outcome is the event `AgentInstallFinished` (111), recorded by
+(`conflict_...`), a missing `curl` or `ssh-keygen` as `unsupported_platform` (`tool_missing_...`), a file system failure the system
+refused for want of rights as `needs_admin`, any other as `internal` (`incident_id = agent_install_<io kind>`). The outcome is the event `AgentInstallFinished` (111), recorded by
 the node; agents already running keep the old program. Errors: the sixteen `agent.install.*` codes (error-codes.md), each with `name` and
 a stable `detail` word. No mesh tool installs, and an agent's message never fills a field of these commands.
 

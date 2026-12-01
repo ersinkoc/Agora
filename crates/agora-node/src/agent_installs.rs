@@ -278,7 +278,7 @@ impl Installs {
                         name: name.clone(),
                         version: planned_version,
                         previous_version: previous,
-                        error_code: wire_code(e.code).as_str().to_string(),
+                        error_code: wire_code_of(e).as_str().to_string(),
                         detail: detail_word(e),
                     },
                 };
@@ -305,8 +305,17 @@ impl Drop for Release {
 
 /// The wire code of an install result. The rung-3 codes that have no `agent.install.*` code of their own on the wire (ADR-0142
 /// item 8 lists sixteen) are carried by the nearest one, their detail word saying which: a launcher name another agent owns is
-/// `not_offered` (`conflict`), a missing `curl` or `ssh-keygen` is `unsupported_platform` (`tool_missing`), and a file system failure
-/// is `needs_admin` (the I/O error's kind).
+/// `not_offered` (`conflict`), a missing `curl` or `ssh-keygen` is `unsupported_platform` (`tool_missing`), a file system failure the
+/// system refused for want of rights is `needs_admin` (ADR-0087 item 7), and any other file system failure is `internal` with the I/O
+/// error's kind (gmktec's review of t-616: "needs admin" would send the person after rights that are not the problem).
+pub fn wire_code_of(e: &InstallError) -> ErrorCode {
+    if e.code == Code::IoFailed && e.detail != "permissiondenied" {
+        return ErrorCode::Internal;
+    }
+    wire_code(e.code)
+}
+
+/// [`wire_code_of`] by the code alone (an I/O failure counted as refused rights).
 pub fn wire_code(c: Code) -> ErrorCode {
     match c {
         Code::IndexInvalid => ErrorCode::AgentInstallIndexInvalid,
@@ -340,9 +349,15 @@ fn detail_word(e: &InstallError) -> String {
 
 fn wire(name: &str, e: &InstallError) -> Error {
     let name: String = name.chars().take(64).collect();
-    Error::new(wire_code(e.code))
-        .with("name", name.as_str())
-        .with("detail", detail_word(e).as_str())
+    match wire_code_of(e) {
+        ErrorCode::Internal => Error::new(ErrorCode::Internal).with(
+            "incident_id",
+            format!("agent_install_{}", detail_word(e)).as_str(),
+        ),
+        code => Error::new(code)
+            .with("name", name.as_str())
+            .with("detail", detail_word(e).as_str()),
+    }
 }
 
 /// This machine's platform key, or `unsupported_platform` where Agora names none.
@@ -638,6 +653,24 @@ mod tests {
             Code::IoFailed,
         ] {
             assert!(wire_code(c).as_str().starts_with("agent.install."), "{c:?}");
+        }
+    }
+
+    /// Only a refusal for want of rights says "needs admin"; another file system failure is said as one.
+    #[test]
+    fn only_a_rights_refusal_says_needs_admin() {
+        let io = |detail: &str| InstallError {
+            code: Code::IoFailed,
+            detail: detail.into(),
+        };
+        assert_eq!(
+            wire_code_of(&io("permissiondenied")),
+            ErrorCode::AgentInstallNeedsAdmin
+        );
+        for other in ["uncategorized_5", "other_32", "notfound"] {
+            let e = wire("fake-agent", &io(other));
+            assert_eq!(e.code, ErrorCode::Internal, "{other}");
+            assert!(format!("{e:?}").contains(other), "{e:?}");
         }
     }
 }
