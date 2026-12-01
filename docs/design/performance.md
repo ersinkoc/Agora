@@ -334,6 +334,13 @@ every `agora-terminal` and reader thread of the node at nice 10 (p95 41–45 ms;
 echo passes through). What would: less CPU per byte in the node's emulator threads, or a lower priority for the threads of the
 terminals nobody is typing in.
 
+**Today's single-machine stress limit (recorded 2026-12-01, t-567).** With the browser, the hub, the node and five panes flooding as fast
+as `yes | head` writes, all on one 12-thread machine (blackview, release build), a key typed into a sixth pane of the same window shows in
+p50 24–31 ms, p95 60–83 ms (quiet: p50 3.7–4.1 ms, p95 35 ms). The machine is out of CPU meanwhile (the node about 4 CPU-seconds a
+second at 58 MB/s, `/proc/pressure/cpu` "some" about 55 %), so this is the limit of this setup, not of the design: ADR-0022's p95 ≤ 16 ms
+input budget is not met while five terminals flood at full speed on the same machine as the browser. Work on the node's CPU per byte
+follows (t-569).
+
 **On Windows at 125 % and 150 % (2026-12-01, mesh task t-393).** The same script on WHITE (Windows 11 Pro 10.0.26300, Ryzen 9 9950X3D,
 32 logical CPUs), a debug build of `main` at baf8f362 (window credits on), headless Chromium 1248 (Playwright 1.64), 1440x900 CSS
 pixels at a device scale factor of 1.25 and 1.5 (`PERF_SCALE`). Other agents ran on the machine meanwhile (38–59 % CPU). The Shell
