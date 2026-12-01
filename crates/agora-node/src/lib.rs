@@ -68,6 +68,11 @@ pub mod workspaces;
 
 pub mod directory;
 
+/// Ask the node's local Git watcher to check early. Returns false when the operator's opt-in is off.
+pub fn signal_local_post_commit(data: &std::path::Path) -> std::io::Result<bool> {
+    github::post_commit::signal(data)
+}
+
 /// ADR-0143 (F2 of agent-113's review): forgets one GitHub action attempt whose outcome this node could not learn, for
 /// `agora node github forget` while the node is stopped. `Ok(false)`: no such unknown attempt in `data`.
 pub fn forget_github_attempt(

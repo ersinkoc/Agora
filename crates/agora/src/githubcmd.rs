@@ -10,6 +10,20 @@ use crate::{home, Opts, Say};
 
 pub fn github(say: &Say, o: &Opts) -> ExitCode {
     let args: Vec<&str> = o.positional.iter().map(String::as_str).collect();
+    if args == ["post-commit"] {
+        let data = o.data.clone().unwrap_or_else(|| home().join("data"));
+        return match agora_node::signal_local_post_commit(&data) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => {
+                say.err(key!("cli-github-post-commit-disabled"), &[]);
+                ExitCode::from(1)
+            }
+            Err(_) => {
+                say.err(key!("cli-github-post-commit-failed"), &[]);
+                ExitCode::from(1)
+            }
+        };
+    }
     let ["forget", action] = args.as_slice() else {
         say.err(key!("cli-bad-arguments"), &[]);
         return ExitCode::from(2);

@@ -109,3 +109,17 @@ current lists even when a delivery is missed.
 The project's **Recent GitHub deliveries** section shows verified item activity and confirmed
 pushes. Each confirmed push names the full ref and exact object GitHub reported. The Office's
 local Git history stays separate and shows the commits found in the selected workspace.
+
+## Announce local commits sooner
+
+Set `local_post_commit = true` at the top of the node's `github.toml` and restart the node. In
+a workspace where you want early checks, add the following to its executable `post-commit` hook.
+Keep any hook commands already in use.
+
+```sh
+agora node github post-commit
+```
+
+Use the same `--data` folder as the node if it runs with a custom one. The node coalesces
+rapid signals and checks its watched workspaces through the existing Git watcher. It reads the current HEAD itself. The command carries no ref or object ID and sends
+nothing to GitHub. Confirmed pushes still come from GitHub delivery evidence.

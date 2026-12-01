@@ -1,6 +1,7 @@
 //! ADR-0141: repository-scoped GitHub App reads on the configured machine.
 
 pub(crate) mod actions;
+pub(crate) mod post_commit;
 mod webhook;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -51,6 +52,9 @@ struct Config {
     webhook_port: Option<u16>,
     #[serde(default)]
     webhook_host: Option<String>,
+    #[serde(default)]
+    local_post_commit: bool,
+    #[serde(default)]
     bindings: Vec<Binding>,
 }
 

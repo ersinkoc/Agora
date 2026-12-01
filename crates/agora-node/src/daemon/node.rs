@@ -1155,9 +1155,10 @@ impl Node {
                 Arc::clone(&stop),
                 Arc::clone(&mesh),
             );
+            let post_commit = crate::github::post_commit::Wake::enabled(&cfg.data_dir);
             std::thread::Builder::new()
                 .name("agora-git".into())
-                .spawn(move || watch_git(&sup, &ev, &mesh, &stop, &git_wake))?
+                .spawn(move || watch_git(&sup, &ev, &mesh, &stop, &git_wake, post_commit))?
         };
         // ADR-0061: what this machine trusts, said at start and whenever it changes (the owner's CLI, an endorsement, a revocation, an
         // expiry), so a window can tell whether this machine trusts its device. The file is small and read every 2 s off every hot path.

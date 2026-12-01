@@ -1000,6 +1000,8 @@ cli-agent-source-added = Kept the signed agent list version { $version } ({ $cou
        *[other] { $count } agents
     }) as this machine's own, in { $path }. The window can now offer them on this machine (policy `agents.install`); each install still needs a person's approval.
 cli-agent-source-no-root-key = No root key to check the list with: save the 64-character key as { $path }. Nothing was changed.
+cli-github-post-commit-disabled = Enable local_post_commit in the node's github.toml first.
+cli-github-post-commit-failed = The local Git watcher could not be notified.
 cli-github-forget-bad-id = Give the action's id: 32 hexadecimal characters, as the window shows it.
 cli-github-forget-node-running = The node is running and writes the same record. Stop it first (agora down) and keep it stopped until this is done.
 cli-github-forgot = Forgot the GitHub action { $action }. Check on GitHub that it did not happen twice before you send the item another one.

@@ -40,6 +40,7 @@ pub(super) fn watch_git(
     mesh: &crate::mesh_server::MeshServer,
     stop: &AtomicBool,
     wake: &AtomicBool,
+    mut post_commit: Option<crate::github::post_commit::Wake>,
 ) {
     let mut last: std::collections::HashMap<(PathBuf, bool), (u32, u32, u32, String)> =
         std::collections::HashMap::new();
@@ -99,6 +100,12 @@ pub(super) fn watch_git(
                 // A start registers its folder again with no count (#1017), also a folder another agent shares, whose changes are
                 // the same: every folder's count is said again, so it follows that registration for the hub and every window.
                 last.clear();
+                break;
+            }
+            if post_commit
+                .as_mut()
+                .is_some_and(|wake| wake.changed(Instant::now()))
+            {
                 break;
             }
             std::thread::sleep(TICK);

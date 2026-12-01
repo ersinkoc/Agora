@@ -1890,6 +1890,28 @@ mod source_add_route_tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
 
+    #[test]
+    fn github_post_commit_routes_with_the_nodes_data_folder() {
+        let data = std::env::temp_dir().join(format!("agora-hook-cli-{}", std::process::id()));
+        std::fs::create_dir(&data).unwrap();
+        let args = [
+            "node".to_string(),
+            "github".into(),
+            "post-commit".into(),
+            "--data".into(),
+            data.to_string_lossy().into_owned(),
+        ];
+        let (words, opts) = split(&args).unwrap();
+        assert_eq!(opts.positional, ["post-commit"]);
+        assert_eq!(opts.data.as_ref(), Some(&data));
+        let invoke = || route(&words, &opts).unwrap()(&Say(Catalog::english()), &opts);
+        assert_eq!(invoke(), ExitCode::from(1));
+        std::fs::write(data.join("github.toml"), "local_post_commit = true\n").unwrap();
+        assert_eq!(invoke(), ExitCode::SUCCESS);
+        assert!(data.join("git-post-commit-wake").is_file());
+        std::fs::remove_dir_all(&data).unwrap();
+    }
+
     /// t-621 (gmktec): `agora agent source add FILE` routes as `main` routes it, through `split`; a two-word route that missed it
     /// printed the usage page.
     #[test]
