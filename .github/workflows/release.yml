@@ -161,11 +161,22 @@ jobs:
     permissions:
       contents: write
     steps:
+      # ADR-0019 Amendment A: the manifest's script (checked out before the artifacts are put beside it). No git credentials are kept:
+      # this job can write the repository's releases, and nothing after needs git (gh uses GH_TOKEN).
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: dist
           pattern: agora-*
           merge-multiple: true
+      # ADR-0019 Amendment A, decision 1: agora-manifest.json names this release's version, channel and every target's file, size and
+      # SHA-256 (scripts/release-manifest.mjs; a tag that is not vX.Y.Z or vX.Y.Z-preview.N stops the release here).
+      - name: Manifest
+        env:
+          TAG: ${{ github.ref_name }}
+        run: node scripts/release-manifest.mjs dist "$TAG"
       - name: Sign
         env:
           KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
@@ -173,9 +184,11 @@ jobs:
           [ -n "$KEY" ] || { echo "no RELEASE_SIGNING_KEY: publishing checksums only"; exit 0; }
           umask 077; printf '%s\n' "$KEY" > key
           for f in dist/agora-*; do
-            case "$f" in *.sha256|*.sig) continue;; esac
+            case "$f" in *.sha256|*.sig|*/agora-manifest.json) continue;; esac
             ssh-keygen -Y sign -f key -n file "$f"
           done
+          # The manifest under its own namespace, so its signature never passes for a file's, nor a file's for it.
+          ssh-keygen -Y sign -f key -n agora-release-manifest dist/agora-manifest.json
           rm -f key
       - name: Publish
         env:

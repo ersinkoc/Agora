@@ -55,6 +55,7 @@ step web-build sh -c 'cd apps/web && npm run build'
 # 2. The docs job.
 step check-docs sh scripts/check-docs.sh
 step check-case sh scripts/check-case.sh
+step check-release-manifest sh scripts/check-release-manifest.sh
 if command -v shellcheck >/dev/null 2>&1; then
   step shellcheck shellcheck -s sh install.sh
 else
