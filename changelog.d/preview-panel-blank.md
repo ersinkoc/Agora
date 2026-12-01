@@ -1,1 +1,0 @@
-- The Preview panel no longer stays blank when it is drawn before the hub's first answer about previews (ADR-0088).

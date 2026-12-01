@@ -1,1 +1,0 @@
-- Helper's first message, in the window and the terminal client, now also reaches Claude Code, Codex and WrongStack when they run in a terminal, on machines that wait for the agent's ready screen before typing it; elsewhere the start window still says it is not sent (ADR-0145).

@@ -1,1 +1,0 @@
-- The project owner can send a reviewed GitHub action with a trusted-device signature and check its delivery in the project.

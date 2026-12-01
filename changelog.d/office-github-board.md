@@ -1,1 +1,0 @@
-- Send a GitHub pull request or issue to the shared project board from the 3D Office. The Office shows the acknowledged task and traces its delivery to a board in the campus. Project owners can also prepare GitHub action drafts there.

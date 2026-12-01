@@ -1,1 +1,0 @@
-- The hub owner can draft and discard GitHub actions from a project's GitHub tab before any action is sent.

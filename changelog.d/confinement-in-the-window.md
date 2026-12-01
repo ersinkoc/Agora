@@ -1,1 +1,0 @@
-- The window shows how each agent is confined ("Confined to its folder", with "no network" where it is), and when its machine now confines that kind of agent more, that starting it again applies the stricter setting (ADR-0047).

@@ -1,1 +1,0 @@
-- An ACP agent that could not start because nobody signed it in on its machine now waits there for you: the window shows how it signs in, and choosing one signs it in and starts it, at your device's signature (ADR-0092).

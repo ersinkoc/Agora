@@ -1,1 +1,0 @@
-- `opencode` run by hand in a Shell now shows its state (working, needs you, idle) from its own screen (M8.7)

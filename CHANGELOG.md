@@ -6,6 +6,133 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.49
+
+- An ACP agent that could not start because nobody signed it in on its machine now waits there for you: the window shows how it signs in, and choosing one signs it in and starts it, at your device's signature (ADR-0092).
+- The project owner can draft reopening a closed GitHub issue by number and check the actual issue state after an unconfirmed close or reopen.
+- The project owner can send a reviewed GitHub action with a trusted-device signature and check its delivery in the project.
+- Settings → Agents shows **Install on this machine** on a machine that keeps a signed agent list: each agent with how it stands
+  there, and Install or Update, which opens the machine's own plan (publisher, version, where it comes from and goes) for you to
+  approve. Your device signs exactly what it shows, and agents already running keep their program.
+- A machine can now install a coding agent's program when the window asks, from a signed list its owner keeps on it with
+  `agora agent source add FILE`: the node plans the install itself, a person's trusted device signs exactly that plan, and only the
+  hub's owner can ask. `agents.install = off` in the node's policy turns it off. The window's "Add an agent" card follows (ADR-0142).
+- A message sent to Claude Code, Codex or WrongStack in its first two minutes is typed only once its input box shows, and sent only
+  when the box holds exactly that text, so it can no longer answer a sign-in or "trust this folder" question by accident. Until the
+  box shows, the message is refused with a reason ("still starting") and can be sent again (ADR-0145).
+- Helper's first message, in the window and the terminal client, now also reaches Claude Code, Codex and WrongStack when they run in a terminal, on machines that wait for the agent's ready screen before typing it; elsewhere the start window still says it is not sent (ADR-0145).
+- A confined agent can now use an agent account: the account's folder moves beside the node's data folder at the next start (Linux,
+  macOS and Windows), and an account a confined agent used is refused to a less confined launch until `agora node account trust` (ADR-0134)
+- The window shows how each agent is confined ("Confined to its folder", with "no network" where it is), and when its machine now confines that kind of agent more, that starting it again applies the stricter setting (ADR-0047).
+- An agent that needs signing in names the command that signs it in only when it can show that command exactly; a longer or unusual one is no longer shown cut short (t-591).
+- On Windows, a node's control channel and an agent's mesh endpoint keep their pipe name after a failed connection, so another local
+  program cannot take the name over in that moment (t-582 review, W6).
+- On Windows, an agent whose kind names its program by bare name now starts the copy its own `PATH` finds, as the agent's tools see
+  it, instead of searching the node's or holder's `PATH`; a program on the agent's `PATH` only is no longer "not found" (t-582
+  review, W3).
+- On Windows, stopping an agent whose own program had already exited now also ends what it left running in its terminal's job, at once
+  instead of when the terminal is let go (t-582 review, W4).
+- An ACP agent that nobody has signed in on the machine no longer fails to start with a generic refusal: the window says it needs signing in
+  there, lists the sign-in methods it offers and, for a terminal method, the command that signs it in (`agent.sign_in_required`).
+- `opencode` run by hand in a Shell now shows its state (working, needs you, idle) from its own screen (M8.7)
+- In the terminal client and the command line, an invisible or direction-changing character in text from an agent or another machine
+  (such as a right-to-left override in a name) is shown as an escape like `\u{202e}`, as the web window already does
+- `scripts/update-acp-registry.sh` brings the ACP registry's agents up to date for review: it converts the newest registry and lists new and
+  removed agents, version bumps and changed download hashes, and refuses (exit 3) a hash changed without a new version.
+- On Windows, an agent's terminal process is now in its job before it runs, so programs it starts at once are held to the agent's
+  memory and CPU limits and end with it, instead of slipping out in its first moment (t-582 review, W2).
+- The window's page may open WebSockets only to the address it was opened at (`connect-src`), not to any host, when the hub is reached
+  by a name or address that is not a loopback one; behind a proxy that keeps `localhost` as the Host, and in the desktop app, the policy
+  stays as it was.
+- On Windows, resizing the window of an agent whose terminal had just ended no longer reaches the terminal's freed pseudoconsole; it is
+  refused instead (t-582 review, W1).
+- The file view and the review screen draw hidden and direction-changing characters in code as escapes (`\u{202e}`) and say when a file
+  holds any, so a change cannot read differently from what it does ("Trojan Source").
+- `agora update` and `agora hub ssh install` check that a downloaded release says it is the version it was fetched as before installing
+  it, so a release host cannot pass off an older signed release as a newer one. An older version is installed only when asked for by
+  name (`agora update --version X`), and the command says it is older.
+- `agora hub ssh install` gives the new machine its one-time enrollment code on standard input instead of on the command line, where
+  other users of either machine could read it from the process list and enroll a machine of their own first. `agora node enroll`
+  takes `--code -` for this.
+- A key the node holds no longer leaves the machine inside an agent's error output (an adapter's last lines), in the lines another
+  machine's agent reads of a helper, or in a refused helper start's folder: the node replaces it, as it already did in messages and
+  task titles
+- `agora adapter install` refuses a package with a file name that holds a colon. On Windows such a name (`C:/...`, `C:x`) is a drive,
+  so the file would have been written outside the adapter's folder; a stream name (`run:s`) is refused too.
+- A token in a repository's remote address (`?private_token=…`) no longer becomes part of the project's id that the hub and every
+  window see; such a project gets a new id without it once its machines run this release. If a Git remote of yours carried a token
+  in its query, that token was sent to the hub and kept in its history: revoke it at your Git provider
+- An agent asking to lock files with a pattern such as `src/*.rs` is now told it cannot, instead of getting a lock that protected
+  nothing; it locks the files or their folder
+- Error details that come from an agent's adapter (such as the end of its error output) are shown as text: control characters in
+  them can no longer move the cursor, hide a line or set your clipboard in your terminal
+- `agora agent list` now says when a running agent kept from before the machine's confinement was raised would be confined more
+  by a restart, and when how it was confined is not known (ADR-0047)
+- `agora node account remove` now refuses only while an agent that started with that account runs or waits to be resumed, not while
+  any agent of its kind does; the node keeps the account each run started with in its session ledger (ADR-0134)
+- An adapter that writes more than 64 MiB before its session starts is stopped and the start fails, instead of the node holding all
+  of it; a resumed agent replaying a long conversation still starts as before
+- On Linux, a shared MCP server's own child processes (such as the real server `npx` starts) now end with its launcher when the
+  launcher is killed outright, as on macOS, instead of running on until their input closed
+- A WrongStack agent waiting on its provider list (its saved model is no longer usable) or on its first-run setup menu now shows
+  that it needs you, instead of no state (M8.7)
+- An adapter that writes faster than the node can handle now waits for the node instead of filling its memory: the node holds at most
+  64 events (8 MiB) of it at a time and reads on as it catches up, and nothing is lost
+- With two projects or more, each project has a colour on its folder icon in the Agents list and an agent's header, changed from
+  its heading's menu when the list is grouped by project; in the terminal client a project heading's name is drawn in it
+  (ADR-0113)
+- An agent can have at most 8 requests waiting for you at once; one more is refused without a card, so an agent cannot flood your
+  windows with requests
+- A manifest's screen rules are bounded (64 rules a list, 16 conditions a rule, 32 regexes, each within 256 KiB compiled), so a
+  short manifest can no longer make the node use hundreds of MiB for each of its agents. A manifest of your own in the manifests
+  folder past these limits (or with a regex as large as `\w{20}`) is no longer loaded after this update, and its kind is not
+  offered: the node's log says which file and which field (`manifests: <file> is not loaded: manifest field is invalid: rules`),
+  and `agora agent explain <kind>` and `agora doctor` name it too. The manifests this release ships are well within the limits
+- With two machines or more, each machine has a frame colour: an agent's pane bar is underlined in its machine's colour, and a
+  machine card's Frame colour row changes it on this device; in the terminal client the tab in front is marked in its machine's
+  colour (ADR-0113)
+- An agent's task list on a big board is answered in part instead of failing: open and claimed tasks first, finished ones newest first
+  (with `status: done` paging back through older ones), and a note saying how many were left out
+- An agent's board calls are bounded: at most 30 new tasks a minute, 64 paths in one lease, 256 paths held at once and 32
+  dependencies per task, so one agent can no longer flood a project's board or send the hub tens of thousands of lease events in
+  one call
+- A screen a program drew inside a synchronized update it never ended, and then waited with nothing more (a question waiting for a
+  key), now reaches the agent's state, a window that opens it and the terminal client within about a second; before, it stayed
+  unseen until the program wrote something else
+- Plugins run in the Linux desktop app: its webview (WebKitGTK) refused a plugin frame's own script under the hub's frame policy,
+  which now also names the page's own address (ADR-0114)
+- An agent whose program failed now says "Ended with an error (exit code N)" in the header of its own full-size view, as Home and its
+  tab do, instead of "Finished" (RM-65)
+- The project GitHub tab can preview an action draft against the latest item revision through its connected machine.
+- The owner can clean up a machine's workspaces from the window: **Clean up workspaces** in the machine's More menu lists what can
+  go and what stays and why, frees the build output alone, and removes only what loses nothing; a closed agent has Remove workspace… for its own (ADR-0064)
+- Settings shows where you're signed in, with the browser, address and time of each session, and signs out any of them; while the hub is reachable from the internet through a proxy, every window says so on every screen (ADR-0067).
+- The terminal client can start Helper: "Start Helper in a folder" in its commands starts the first agent the bundled preset
+  suggests that the machine has installed, with the same signed start as any folder start, and sends a chat agent its first message
+  once it is ready (ADR-0096)
+- On Windows with confinement on, `agora down` now takes back the permissions of a confined agent it ends, instead of leaving them on
+  the agent's folders until the node starts again (ADR-0050).
+- Switching between light and dark (or following the system) now changes every row and button at once, instead of fading them for a
+  moment in the other theme's colours
+- Send a GitHub pull request or issue to the shared project board from the 3D Office. The Office shows the acknowledged task and traces its delivery to a board in the campus. Project owners can also prepare GitHub action drafts there.
+- The hub owner can draft and discard GitHub actions from a project's GitHub tab before any action is sent.
+- The Preview panel no longer stays blank when it is drawn before the hub's first answer about previews (ADR-0088).
+- Project owners can add an open GitHub pull request or issue to the project’s task board and give it to an agent. Adding it again reuses the active task.
+- The project board can be filtered (by title, parent task or agent), sorted (added, newest, A–Z) and grouped by column or by agent,
+  in the window only: nothing is sent and no task changes (ADR-0096)
+- On Windows with confinement on, a node that stopped while a confined agent ran no longer leaves that agent's permission record
+  behind for good: the next node start takes back what was granted and removes the record, instead of retrying a folder it was never
+  allowed to change (`System32`) at every start (ADR-0050).
+- Codex agents get the MCP servers you share in Settings → Shared, as Claude Code agents do; a server that needs a secret still gets it
+  only through Agora's launcher, never on the command line. Codex sessions started after a machine's update get them (ADR-0122)
+- **Helper**: start an agent ready for chores (writing up or splitting tasks) from the command palette with **Start Helper**. It is one
+  of your agents, started through the usual start window with its own sign-in and the usual approvals; the first one of WrongStack,
+  opencode, Claude Code or Codex your machine has is chosen (the one you picked last on that machine next time), and an agent with a chat
+  view gets Helper's first message once it is ready. "Give to an agent" offers Helper first, and says so and offers **Add an agent** when
+  no machine of the project has an agent yet. Settings → Helper lets you add your own (agents in order, folder, model, effort, first
+  message), kept in this browser. The board can now filter its tasks, sort them (added, newest, A–Z) and group them by column or by agent
+  (ADR-0096)
+
 ## 0.3.48
 
 - Visit a dedicated GitHub building in the 3D Office to inspect a project's pull requests, issues, and local commit history. Updates observed by the existing tracker travel to the machine assigned to that repository.
