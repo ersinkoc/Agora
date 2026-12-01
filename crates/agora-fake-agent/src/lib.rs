@@ -48,6 +48,10 @@ pub struct Frame {
     /// input, as Claude Code does, and draw the first line it prints.
     #[serde(default)]
     pub statusline: Option<String>,
+    /// T91: after drawing, sign in as a real agent does on its terminal: show this one-time code on the screen and keep it in the
+    /// agent's own credentials file (`$AGORA_FAKE_AGENT_HOME/credentials`, only when that variable is set). Never anywhere else.
+    #[serde(default)]
+    pub signin: Option<String>,
 }
 
 fn default_clear() -> bool {
@@ -95,6 +99,14 @@ pub fn play<W: Write>(
             out.write_all(CLEAR_HOME.as_bytes())?;
         }
         out.write_all(frame.text.replace('\n', "\r\n").as_bytes())?;
+        if let Some(code) = &frame.signin {
+            write!(out, "Signed in with code {code}\r\n")?;
+            if let Some(home) = std::env::var_os("AGORA_FAKE_AGENT_HOME") {
+                let home = std::path::PathBuf::from(home);
+                std::fs::create_dir_all(&home)?;
+                std::fs::write(home.join("credentials"), code)?;
+            }
+        }
         out.flush()?;
         if frame.report.is_some() || frame.hook.is_some() || frame.statusline.is_some() {
             report(frame);
