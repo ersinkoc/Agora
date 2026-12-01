@@ -32,8 +32,8 @@ use windows_sys::Win32::System::JobObjects::{
 use windows_sys::Win32::System::Pipes::{CreatePipe, PeekNamedPipe};
 use windows_sys::Win32::System::Threading::{
     CreateProcessAsUserW, CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess,
-    GetExitCodeProcess, InitializeProcThreadAttributeList, TerminateProcess,
-    UpdateProcThreadAttribute, WaitForSingleObject, CREATE_UNICODE_ENVIRONMENT,
+    GetExitCodeProcess, InitializeProcThreadAttributeList, ResumeThread, TerminateProcess,
+    UpdateProcThreadAttribute, WaitForSingleObject, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT,
     EXTENDED_STARTUPINFO_PRESENT, INFINITE, PROCESS_INFORMATION, STARTF_USESTDHANDLES,
     STARTUPINFOEXW,
 };
@@ -434,7 +434,7 @@ fn start_terminal(config: &PtyConfig, clear_env: bool) -> io::Result<(Arc<Inner>
     drop(out_write);
 
     let result = start_process(config, hpc, clear_env);
-    let (process, pid, confinement) = match result {
+    let (process, thread, pid, confinement) = match result {
         Ok(p) => p,
         Err(e) => {
             // SAFETY: the console was created above and is closed once.
@@ -442,7 +442,24 @@ fn start_terminal(config: &PtyConfig, clear_env: bool) -> io::Result<(Arc<Inner>
             return Err(e);
         }
     };
+    #[cfg(test)]
+    std::thread::sleep(JOB_DELAY.with(std::cell::Cell::get));
     let job = make_job(config, process.0);
+    if job.is_none() {
+        // Operational log, not UI text: the agent runs without its limits, and a kill ends only its own process.
+        eprintln!("agora-platform: a terminal's process {pid} runs outside a job (its limits are not applied)");
+    }
+    // W2 (t-582 review): the process was created suspended, so it is in its job before it runs anything, and so is all it starts.
+    // SAFETY: the process's main thread, as `start_process` returned it.
+    if unsafe { ResumeThread(thread.0) } == u32::MAX {
+        let e = last_error();
+        // SAFETY: a live process handle; it never ran.
+        unsafe { TerminateProcess(process.0, 1) };
+        // SAFETY: the console was created above and is closed once (no `Inner` owns it yet).
+        unsafe { ClosePseudoConsole(hpc) };
+        return Err(e);
+    }
+    drop(thread);
     let inner = Arc::new(Inner {
         input: Mutex::new(in_write),
         console: Mutex::new(Some(hpc)),
@@ -452,6 +469,12 @@ fn start_terminal(config: &PtyConfig, clear_env: bool) -> io::Result<(Arc<Inner>
         _confinement: confinement,
     });
     Ok((inner, out_read))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's pause between the process's creation and its job, so a test can show what the process does in that moment.
+    static JOB_DELAY: std::cell::Cell<std::time::Duration> = const { std::cell::Cell::new(std::time::Duration::ZERO) };
 }
 
 /// When the process is over, close the console: that is what ends the output pipe, so the reader sees the end.
@@ -898,7 +921,7 @@ fn start_process(
     config: &PtyConfig,
     hpc: HPCON,
     clear_env: bool,
-) -> io::Result<(Handle, u32, Option<Confinement>)> {
+) -> io::Result<(Handle, Handle, u32, Option<Confinement>)> {
     // A bare name installed as a `.cmd` shim (`npx`) becomes its full path; `CreateProcess` alone adds only `.exe`.
     let first = config.argv.first().map(|p| {
         crate::windows::program_path(p, child_path(&config.env))
@@ -977,7 +1000,8 @@ fn start_process(
     // SAFETY: an all-zero PROCESS_INFORMATION is a valid out-buffer.
     let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
     // SAFETY: every pointer is valid for the call; `cmdline` is mutable as the API requires.
-    let flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT;
+    // Suspended: the caller puts it in its job before it runs (W2, t-582 review).
+    let flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED;
     let created = unsafe {
         match &confinement {
             Some(c) => CreateProcessAsUserW(
@@ -1013,8 +1037,12 @@ fn start_process(
     if let Some(e) = error {
         return Err(e);
     }
-    drop(Handle(pi.hThread));
-    Ok((Handle(pi.hProcess), pi.dwProcessId, confinement))
+    Ok((
+        Handle(pi.hProcess),
+        Handle(pi.hThread),
+        pi.dwProcessId,
+        confinement,
+    ))
 }
 
 /// A job that ends every process in it when it is closed, with the memory and CPU limits of the request where they are set.
@@ -1546,6 +1574,50 @@ mod tests {
                 _ => assert!(Instant::now() < end, "the output never ended"),
             }
         }
+    }
+
+    /// W2 (t-582 review): a terminal's process is in its job before it runs, so what it starts at once is in the job too (its limits,
+    /// and a kill that ends the whole job). Before, it ran first and joined the job after: a grandchild started in that moment stayed
+    /// outside. The test widens that moment to 1.5 s.
+    #[test]
+    fn what_a_terminals_process_starts_at_once_is_in_its_job() {
+        use windows_sys::Win32::System::JobObjects::{
+            JobObjectBasicAccountingInformation, QueryInformationJobObject,
+            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+        };
+        JOB_DELAY.with(|d| d.set(Duration::from_millis(1500)));
+        let config = PtyConfig::new(
+            [
+                "cmd.exe",
+                "/c",
+                "start /b ping -n 30 127.0.0.1 > nul & ping -n 30 127.0.0.1 > nul",
+            ]
+            .map(String::from)
+            .to_vec(),
+        );
+        let started = start_terminal(&config, false);
+        JOB_DELAY.with(|d| d.set(Duration::ZERO));
+        let (inner, _out) = started.expect("start");
+        let job = inner.job.as_ref().expect("a job");
+        // Both pings run by now: `cmd` starts them as soon as it runs.
+        std::thread::sleep(Duration::from_millis(1500));
+        // SAFETY: an all-zero accounting structure is a valid out-buffer.
+        let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: a live job handle and the structure its class names, with its size.
+        let ok = unsafe {
+            QueryInformationJobObject(
+                job.0,
+                JobObjectBasicAccountingInformation,
+                (&mut info as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(),
+                std::mem::size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                null_mut(),
+            )
+        };
+        let active = info.ActiveProcesses;
+        let _ = inner.kill();
+        assert!(ok != 0, "{}", last_error());
+        // `cmd` and its two pings (the pseudo-console's host is not in the job).
+        assert!(active >= 3, "only {active} of the processes are in the job");
     }
 
     /// W1 (t-582 review): a resize after the console was closed (the agent ended, or the holder hung it up) never reaches the closed
