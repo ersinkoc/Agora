@@ -12,7 +12,7 @@
       "kind": "npx",
       "not_installable_reason": "no_integrity_hash",
       "package": "@xai-official/grok",
-      "version": "1.0.93"
+      "version": "1.0.97"
     }
   ],
   "name": "registry-grok-build",
@@ -21,7 +21,7 @@
     "id": "grok-build",
     "license": "proprietary",
     "license_url": "https://x.ai/legal/terms-of-service",
-    "version": "1.0.93",
+    "version": "1.0.97",
     "website": "https://x.ai/cli"
   },
   "tested": false

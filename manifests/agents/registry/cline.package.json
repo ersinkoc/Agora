@@ -11,7 +11,7 @@
       "kind": "npx",
       "not_installable_reason": "no_integrity_hash",
       "package": "cline",
-      "version": "3.0.75"
+      "version": "3.0.76"
     }
   ],
   "name": "registry-cline",
@@ -21,7 +21,7 @@
     "license": "Apache-2.0",
     "license_url": "https://github.com/cline/cline/blob/main/LICENSE",
     "repository": "https://github.com/cline/cline",
-    "version": "3.0.75",
+    "version": "3.0.76",
     "website": "https://cline.bot/cli"
   },
   "tested": false

@@ -112,10 +112,6 @@ pub const REGISTRY: &[(&str, &str)] = &[
         include_str!("../../../manifests/agents/registry/factory-droid.toml"),
     ),
     (
-        "fast-agent.toml",
-        include_str!("../../../manifests/agents/registry/fast-agent.toml"),
-    ),
-    (
         "gemini.toml",
         include_str!("../../../manifests/agents/registry/gemini.toml"),
     ),
@@ -567,7 +563,7 @@ mod tests {
             .iter()
             .filter(|l| needs_signed_start(&l.manifest, true))
             .count();
-        assert_eq!(signed, 23);
+        assert_eq!(signed, 22);
         for l in registry {
             let first = program(&l.manifest).unwrap();
             assert_eq!(

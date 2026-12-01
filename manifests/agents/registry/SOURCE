@@ -1,7 +1,7 @@
 # Generated from the ACP registry by agora-adapters registry_convert (ADR-0092). Do not edit; reviewed before it ships.
 registry = https://github.com/agentclientprotocol/registry
-commit = 6f2077ceb4b890a3280a287cb6b6359d2ef7071c
-date = 2026-11-23T19:07:25Z
+commit = 92b4e7a5588374a03fbd6ea7de29026cf8461462
+date = 2026-11-30T22:39:29Z
 entries = 46
-converted = 41
-skipped = 5
+converted = 40
+skipped = 6

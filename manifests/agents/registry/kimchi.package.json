@@ -13,32 +13,32 @@
         "darwin-aarch64": {
           "cmd": "./bin/kimchi",
           "env_names_not_copied": [],
-          "sha256": "2d66ddb853741c04b452f93964a5b533273f1195b9b9031f4bb71fe464d06fd7",
-          "url": "https://github.com/getkimchi/kimchi/releases/download/v1.37.6/kimchi_darwin_arm64.tar.gz"
+          "sha256": "c28e53976dd65c3ba46b617f7b1822b3b0965da32441f3f1022b62567bf06cf4",
+          "url": "https://github.com/getkimchi/kimchi/releases/download/v1.43.2/kimchi_darwin_arm64.tar.gz"
         },
         "darwin-x86_64": {
           "cmd": "./bin/kimchi",
           "env_names_not_copied": [],
-          "sha256": "ca176f628f1cbd853423b63384277998b854be891b4db313a89c904d6bf98728",
-          "url": "https://github.com/getkimchi/kimchi/releases/download/v1.37.6/kimchi_darwin_amd64.tar.gz"
+          "sha256": "9114ce3f08dd5a72305da130f94e3bdd3ee6ac8c1d1e984d9fc067f3b3b9e5e2",
+          "url": "https://github.com/getkimchi/kimchi/releases/download/v1.43.2/kimchi_darwin_amd64.tar.gz"
         },
         "linux-aarch64": {
           "cmd": "./bin/kimchi",
           "env_names_not_copied": [],
-          "sha256": "c2a3fe6e7038ad7b0b165ce962577a151722804a1804aa6767e02d7fa37dee1a",
-          "url": "https://github.com/getkimchi/kimchi/releases/download/v1.37.6/kimchi_linux_arm64.tar.gz"
+          "sha256": "4c02ab22e45c01de5a8908c42283f911e7afab37cc99c6d85f514c451a25b6b1",
+          "url": "https://github.com/getkimchi/kimchi/releases/download/v1.43.2/kimchi_linux_arm64.tar.gz"
         },
         "linux-x86_64": {
           "cmd": "./bin/kimchi",
           "env_names_not_copied": [],
-          "sha256": "3df984fd2e98c9a76201cc8d192208d6dbb6f6394bee2a539b139d1e68c91333",
-          "url": "https://github.com/getkimchi/kimchi/releases/download/v1.37.6/kimchi_linux_amd64.tar.gz"
+          "sha256": "643286573732d798a6981f004b90d7095bc2b9b74a2208bfa053dc50b1846158",
+          "url": "https://github.com/getkimchi/kimchi/releases/download/v1.43.2/kimchi_linux_amd64.tar.gz"
         },
         "windows-x86_64": {
           "cmd": "./bin/kimchi.exe",
           "env_names_not_copied": [],
-          "sha256": "381e36b89f39066ad1a8aa696ad3695cf15f0b6639c043041fe46c963cfae732",
-          "url": "https://github.com/getkimchi/kimchi/releases/download/v1.37.6/kimchi_windows_amd64.zip"
+          "sha256": "8d4a52999bb96519938a9bc25baf0c536d0e7eced3050b3184c49efd1f9cd6dc",
+          "url": "https://github.com/getkimchi/kimchi/releases/download/v1.43.2/kimchi_windows_amd64.zip"
         }
       },
       "provides": [
@@ -53,7 +53,7 @@
     "license": "Apache-2.0",
     "license_url": "https://github.com/getkimchi/kimchi/blob/master/LICENSE",
     "repository": "https://github.com/getkimchi/kimchi",
-    "version": "1.37.6",
+    "version": "1.43.2",
     "website": "https://kimchi.dev"
   },
   "tested": false

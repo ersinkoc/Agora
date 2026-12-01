@@ -11,7 +11,7 @@
       "kind": "npx",
       "not_installable_reason": "no_integrity_hash",
       "package": "@minimax-ai/code-acp",
-      "version": "0.7.9"
+      "version": "0.8.0"
     }
   ],
   "name": "registry-minimax-code",
@@ -20,7 +20,7 @@
     "id": "minimax-code",
     "license": "MIT",
     "license_url": "https://agent.minimax.io/doc/en/terms-of-service.html",
-    "version": "0.7.9",
+    "version": "0.8.0",
     "website": "https://agent.minimax.io"
   },
   "tested": false

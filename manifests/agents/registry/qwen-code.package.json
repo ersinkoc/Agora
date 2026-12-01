@@ -12,7 +12,7 @@
       "kind": "npx",
       "not_installable_reason": "no_integrity_hash",
       "package": "@qwen-code/qwen-code",
-      "version": "0.28.4"
+      "version": "0.29.1"
     }
   ],
   "name": "registry-qwen-code",
@@ -22,7 +22,7 @@
     "license": "Apache-2.0",
     "license_url": "https://github.com/QwenLM/qwen-code/blob/main/LICENSE",
     "repository": "https://github.com/QwenLM/qwen-code",
-    "version": "0.28.4",
+    "version": "0.29.1",
     "website": "https://qwenlm.github.io/qwen-code-docs/en/users/overview"
   },
   "tested": false

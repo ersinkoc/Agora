@@ -61,7 +61,7 @@
       "repository": "https://github.com/agentclientprotocol/claude-agent-acp",
       "runs": "npx",
       "tested": false,
-      "version": "0.110.0"
+      "version": "0.113.0"
     },
     {
       "icon": true,
@@ -73,7 +73,7 @@
       "repository": "https://github.com/cline/cline",
       "runs": "npx",
       "tested": false,
-      "version": "3.0.75",
+      "version": "3.0.76",
       "website": "https://cline.bot/cli"
     },
     {
@@ -85,7 +85,7 @@
       "name": "Codebuddy Code",
       "runs": "npx",
       "tested": false,
-      "version": "2.185.0",
+      "version": "2.188.0",
       "website": "https://www.codebuddy.cn/cli/"
     },
     {
@@ -98,7 +98,7 @@
       "repository": "https://github.com/agentclientprotocol/codex-acp",
       "runs": "npx",
       "tested": false,
-      "version": "2.10.0"
+      "version": "2.12.1"
     },
     {
       "icon": true,
@@ -135,7 +135,7 @@
       "repository": "https://github.com/crow-cli/crow-cli",
       "runs": "binary",
       "tested": false,
-      "version": "0.1.49",
+      "version": "0.1.51",
       "website": "https://crow-ai.dev"
     },
     {
@@ -160,7 +160,7 @@
       "repository": "https://github.com/CognitionAI/devin-cli",
       "runs": "binary",
       "tested": false,
-      "version": "3000.14.30821",
+      "version": "3000.15.14",
       "website": "https://docs.devin.ai/cli"
     },
     {
@@ -172,7 +172,7 @@
       "name": "DimCode",
       "runs": "npx",
       "tested": false,
-      "version": "0.5.32",
+      "version": "0.5.36",
       "website": "https://dimagent.cn/"
     },
     {
@@ -185,7 +185,7 @@
       "repository": "https://github.com/dirac-run/dirac",
       "runs": "npx",
       "tested": false,
-      "version": "0.6.1",
+      "version": "0.6.3",
       "website": "https://dirac.run"
     },
     {
@@ -197,21 +197,8 @@
       "name": "Factory Droid",
       "runs": "npx",
       "tested": false,
-      "version": "1.17.2",
+      "version": "1.23.0",
       "website": "https://factory.ai/product/cli"
-    },
-    {
-      "icon": true,
-      "id": "fast-agent",
-      "kind": "registry-fast-agent",
-      "license": "Apache 2.0",
-      "license_url": "https://github.com/evalstate/fast-agent/blob/main/LICENSE",
-      "name": "fast-agent",
-      "repository": "https://github.com/evalstate/fast-agent",
-      "runs": "uvx",
-      "tested": false,
-      "version": "0.10.65",
-      "website": "https://fast-agent.ai"
     },
     {
       "icon": true,
@@ -223,7 +210,7 @@
       "repository": "https://github.com/google-gemini/gemini-cli",
       "runs": "npx",
       "tested": false,
-      "version": "0.70.0",
+      "version": "0.71.1",
       "website": "https://geminicli.com"
     },
     {
@@ -236,7 +223,7 @@
       "repository": "https://github.com/github/copilot-language-server-release",
       "runs": "npx",
       "tested": false,
-      "version": "1.574.0",
+      "version": "1.575.0",
       "website": "https://github.com/github/copilot-language-server-release"
     },
     {
@@ -249,7 +236,7 @@
       "repository": "https://github.com/github/copilot-cli",
       "runs": "npx",
       "tested": false,
-      "version": "1.0.114",
+      "version": "1.0.117",
       "website": "https://github.com/features/copilot/cli/"
     },
     {
@@ -262,7 +249,7 @@
       "repository": "https://github.com/stefandevo/glm-acp-agent",
       "runs": "npx",
       "tested": false,
-      "version": "1.17.1"
+      "version": "1.19.0"
     },
     {
       "icon": true,
@@ -274,7 +261,7 @@
       "repository": "https://github.com/block/goose",
       "runs": "binary",
       "tested": false,
-      "version": "1.60.2",
+      "version": "1.61.1",
       "website": "https://block.github.io/goose/"
     },
     {
@@ -286,7 +273,7 @@
       "name": "Grok Build",
       "runs": "npx",
       "tested": false,
-      "version": "1.0.93",
+      "version": "1.0.97",
       "website": "https://x.ai/cli"
     },
     {
@@ -299,7 +286,7 @@
       "repository": "https://github.com/burin-labs/harn",
       "runs": "binary",
       "tested": false,
-      "version": "0.10.202",
+      "version": "0.10.204",
       "website": "https://harnlang.com"
     },
     {
@@ -312,7 +299,7 @@
       "repository": "https://github.com/JetBrains/junie-acp-release",
       "runs": "binary",
       "tested": false,
-      "version": "4100.11.0",
+      "version": "4171.7.0",
       "website": "https://junie.jetbrains.com"
     },
     {
@@ -338,7 +325,7 @@
       "repository": "https://github.com/getkimchi/kimchi",
       "runs": "binary",
       "tested": false,
-      "version": "1.37.6",
+      "version": "1.43.2",
       "website": "https://kimchi.dev"
     },
     {
@@ -364,7 +351,7 @@
       "repository": "https://github.com/MoonshotAI/kimi-code",
       "runs": "npx",
       "tested": false,
-      "version": "2.7.2",
+      "version": "2.8.1",
       "website": "https://moonshotai.github.io/kimi-code/"
     },
     {
@@ -377,7 +364,7 @@
       "repository": "https://github.com/kirodotdev/Kiro",
       "runs": "binary",
       "tested": false,
-      "version": "3.0.0",
+      "version": "3.6.2",
       "website": "https://kiro.dev/docs/cli/acp/"
     },
     {
@@ -389,7 +376,7 @@
       "name": "MiniMax Code",
       "runs": "npx",
       "tested": false,
-      "version": "0.7.9",
+      "version": "0.8.0",
       "website": "https://agent.minimax.io"
     },
     {
@@ -414,7 +401,7 @@
       "name": "Muse Code",
       "runs": "binary",
       "tested": false,
-      "version": "1.4.24",
+      "version": "1.4.25",
       "website": "https://dev.meta.ai/docs/muse-code"
     },
     {
@@ -427,7 +414,7 @@
       "repository": "https://github.com/Compass-Agentic-Platform/nova",
       "runs": "npx",
       "tested": false,
-      "version": "1.1.68",
+      "version": "1.1.69",
       "website": "https://www.compassap.ai/portfolio/nova.html"
     },
     {
@@ -440,7 +427,7 @@
       "repository": "https://github.com/anomalyco/opencode",
       "runs": "binary",
       "tested": false,
-      "version": "2.3.2",
+      "version": "2.4.3",
       "website": "https://opencode.ai"
     },
     {
@@ -477,7 +464,7 @@
       "name": "Qoder CLI",
       "runs": "npx",
       "tested": false,
-      "version": "1.1.95",
+      "version": "1.1.102",
       "website": "https://qoder.com"
     },
     {
@@ -490,7 +477,7 @@
       "repository": "https://github.com/QwenLM/qwen-code",
       "runs": "npx",
       "tested": false,
-      "version": "0.28.4",
+      "version": "0.29.1",
       "website": "https://qwenlm.github.io/qwen-code-docs/en/users/overview"
     },
     {
@@ -503,7 +490,7 @@
       "repository": "https://github.com/getsigit/sigit",
       "runs": "npx",
       "tested": false,
-      "version": "1.7.10",
+      "version": "1.7.11",
       "website": "https://github.com/getsigit/sigit"
     },
     {
@@ -520,5 +507,5 @@
       "website": "https://stakpak.dev"
     }
   ],
-  "registry_commit": "6f2077ceb4b890a3280a287cb6b6359d2ef7071c"
+  "registry_commit": "92b4e7a5588374a03fbd6ea7de29026cf8461462"
 }

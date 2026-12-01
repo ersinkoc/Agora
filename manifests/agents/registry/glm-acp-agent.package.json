@@ -9,7 +9,7 @@
       "kind": "npx",
       "not_installable_reason": "no_integrity_hash",
       "package": "glm-acp-agent",
-      "version": "1.17.1"
+      "version": "1.19.0"
     }
   ],
   "name": "registry-glm-acp-agent",
@@ -19,7 +19,7 @@
     "license": "Apache-2.0",
     "license_url": "https://github.com/stefandevo/glm-acp-agent/blob/main/LICENSE",
     "repository": "https://github.com/stefandevo/glm-acp-agent",
-    "version": "1.17.1"
+    "version": "1.19.0"
   },
   "tested": false
 }

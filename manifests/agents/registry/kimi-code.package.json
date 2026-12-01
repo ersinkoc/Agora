@@ -11,7 +11,7 @@
       "kind": "npx",
       "not_installable_reason": "no_integrity_hash",
       "package": "@moonshot-ai/kimi-code",
-      "version": "2.7.2"
+      "version": "2.8.1"
     }
   ],
   "name": "registry-kimi-code",
@@ -21,7 +21,7 @@
     "license": "MIT",
     "license_url": "https://github.com/MoonshotAI/kimi-code/blob/main/LICENSE",
     "repository": "https://github.com/MoonshotAI/kimi-code",
-    "version": "2.7.2",
+    "version": "2.8.1",
     "website": "https://moonshotai.github.io/kimi-code/"
   },
   "tested": false

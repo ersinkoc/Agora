@@ -16,7 +16,7 @@
       "kind": "npx",
       "not_installable_reason": "no_integrity_hash",
       "package": "droid",
-      "version": "1.17.2"
+      "version": "1.23.0"
     }
   ],
   "name": "registry-factory-droid",
@@ -25,7 +25,7 @@
     "id": "factory-droid",
     "license": "proprietary",
     "license_url": "https://factory.ai/legal/terms",
-    "version": "1.17.2",
+    "version": "1.23.0",
     "website": "https://factory.ai/product/cli"
   },
   "tested": false

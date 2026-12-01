@@ -12,50 +12,50 @@
         "darwin-aarch64": {
           "cmd": "./opencode",
           "env_names_not_copied": [],
-          "sha256": "31ab5a06a29edc7e49b895f35c2b64ebfe7c7f0437b0f2581b006efcd79fee1a",
-          "url": "https://github.com/anomalyco/opencode/releases/download/v2.3.2/opencode-darwin-arm64.zip"
+          "sha256": "81a7abcf4587e2d48ff814206a41ae9ff3937efec155eb4e74d4ba034e678233",
+          "url": "https://github.com/anomalyco/opencode/releases/download/v2.4.3/opencode-darwin-arm64.zip"
         },
         "darwin-x86_64": {
           "cmd": "./opencode",
           "env_names_not_copied": [],
-          "sha256": "1875a6d1106702f04c9468831563c061bd00337f891a1b4a6cd151155e6aaf5c",
-          "url": "https://github.com/anomalyco/opencode/releases/download/v2.3.2/opencode-darwin-x64.zip"
+          "sha256": "59b31589021b96f6817e04c6e4d0ca5ee929233a39e11aec35f1fb89b8277aac",
+          "url": "https://github.com/anomalyco/opencode/releases/download/v2.4.3/opencode-darwin-x64.zip"
         },
         "linux-aarch64": {
           "cmd": "./opencode",
           "env_names_not_copied": [],
-          "sha256": "9d10185acdb72336e086e699ca363a6065f410fd3c1caed0dc8046e95ac06ccb",
-          "url": "https://github.com/anomalyco/opencode/releases/download/v2.3.2/opencode-linux-arm64.tar.gz"
+          "sha256": "6c7390a391917b0c241a1530b2efb40ac7255d9a2c49dd363f5c7dc8178adaeb",
+          "url": "https://github.com/anomalyco/opencode/releases/download/v2.4.3/opencode-linux-arm64.tar.gz"
         },
         "linux-aarch64-musl": {
           "cmd": "./opencode",
           "env_names_not_copied": [],
-          "sha256": "2148ba748f5410177868ed67d59ef70626cb6bd4fb2abc5177c807adfdc24fc3",
-          "url": "https://github.com/anomalyco/opencode/releases/download/v2.3.2/opencode-linux-arm64-musl.tar.gz"
+          "sha256": "25523be398c27925efb7265a1834e8544eec9f95ebbf33583ed268f81f726979",
+          "url": "https://github.com/anomalyco/opencode/releases/download/v2.4.3/opencode-linux-arm64-musl.tar.gz"
         },
         "linux-x86_64": {
           "cmd": "./opencode",
           "env_names_not_copied": [],
-          "sha256": "563b5d663637226b6e3bb4bb6803281bc39b0d2cd88db06d674b6420aab009b0",
-          "url": "https://github.com/anomalyco/opencode/releases/download/v2.3.2/opencode-linux-x64.tar.gz"
+          "sha256": "1bf509e8055b00693bf14d1623fd74712a7c6c107565e2acf38044944e7535d7",
+          "url": "https://github.com/anomalyco/opencode/releases/download/v2.4.3/opencode-linux-x64.tar.gz"
         },
         "linux-x86_64-musl": {
           "cmd": "./opencode",
           "env_names_not_copied": [],
-          "sha256": "4e952a67874cfdb4f53eeae5840f9813acc9f109c10e61bc26020271f56d7d84",
-          "url": "https://github.com/anomalyco/opencode/releases/download/v2.3.2/opencode-linux-x64-musl.tar.gz"
+          "sha256": "c20fcaac71aec0b6d34c474f5679406862e4cd6dd307a10a2fc8f59b229ac09f",
+          "url": "https://github.com/anomalyco/opencode/releases/download/v2.4.3/opencode-linux-x64-musl.tar.gz"
         },
         "windows-aarch64": {
           "cmd": "./opencode.exe",
           "env_names_not_copied": [],
-          "sha256": "13dabbf6874c8abfc7ff44bee0e64c3758e918a0e27f56f74173c353d56a842d",
-          "url": "https://github.com/anomalyco/opencode/releases/download/v2.3.2/opencode-windows-arm64.zip"
+          "sha256": "60318d6b6eaf8d5d11d76553452fe0fa516b4c1068843344ab13550b4afb7651",
+          "url": "https://github.com/anomalyco/opencode/releases/download/v2.4.3/opencode-windows-arm64.zip"
         },
         "windows-x86_64": {
           "cmd": "./opencode.exe",
           "env_names_not_copied": [],
-          "sha256": "8ad59f1992a0594d8bd72b5ed3be1f5bfffcd9d1756853eec7e5d3141c25be1f",
-          "url": "https://github.com/anomalyco/opencode/releases/download/v2.3.2/opencode-windows-x64.zip"
+          "sha256": "4b78df40b66b70bb1f7c02690294d4a0467c38f4563b2f35309b402bc77ad92d",
+          "url": "https://github.com/anomalyco/opencode/releases/download/v2.4.3/opencode-windows-x64.zip"
         }
       },
       "provides": [
@@ -70,7 +70,7 @@
     "license": "MIT",
     "license_url": "https://github.com/anomalyco/opencode/blob/dev/LICENSE",
     "repository": "https://github.com/anomalyco/opencode",
-    "version": "2.3.2",
+    "version": "2.4.3",
     "website": "https://opencode.ai"
   },
   "tested": false

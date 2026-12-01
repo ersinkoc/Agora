@@ -9,7 +9,7 @@
       "kind": "npx",
       "not_installable_reason": "no_integrity_hash",
       "package": "@agentclientprotocol/codex-acp",
-      "version": "2.10.0"
+      "version": "2.12.1"
     }
   ],
   "name": "registry-codex-acp",
@@ -19,7 +19,7 @@
     "license": "Apache-2.0",
     "license_url": "https://github.com/agentclientprotocol/codex-acp/blob/main/LICENSE",
     "repository": "https://github.com/agentclientprotocol/codex-acp",
-    "version": "2.10.0"
+    "version": "2.12.1"
   },
   "tested": false
 }

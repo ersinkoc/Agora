@@ -11,7 +11,7 @@
       "kind": "npx",
       "not_installable_reason": "no_integrity_hash",
       "package": "@github/copilot-language-server",
-      "version": "1.574.0"
+      "version": "1.575.0"
     }
   ],
   "name": "registry-github-copilot",
@@ -21,7 +21,7 @@
     "license": "proprietary",
     "license_url": "https://github.com/github/copilot-language-server-release/blob/main/LICENSE",
     "repository": "https://github.com/github/copilot-language-server-release",
-    "version": "1.574.0",
+    "version": "1.575.0",
     "website": "https://github.com/github/copilot-language-server-release"
   },
   "tested": false

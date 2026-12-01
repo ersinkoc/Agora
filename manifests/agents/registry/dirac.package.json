@@ -11,7 +11,7 @@
       "kind": "npx",
       "not_installable_reason": "no_integrity_hash",
       "package": "dirac-cli",
-      "version": "0.6.1"
+      "version": "0.6.3"
     }
   ],
   "name": "registry-dirac",
@@ -21,7 +21,7 @@
     "license": "Apache-2.0",
     "license_url": "https://github.com/dirac-run/dirac/blob/master/LICENSE",
     "repository": "https://github.com/dirac-run/dirac",
-    "version": "0.6.1",
+    "version": "0.6.3",
     "website": "https://dirac.run"
   },
   "tested": false

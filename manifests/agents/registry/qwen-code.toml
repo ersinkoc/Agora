@@ -1,9 +1,9 @@
 # Generated from the ACP registry by agora-adapters registry_convert (ADR-0092). Do not edit; reviewed before it ships.
-# Registry id qwen-code, version 0.28.4. Untested in Agora until someone runs it.
+# Registry id qwen-code, version 0.29.1. Untested in Agora until someone runs it.
 kind = "registry-qwen-code"
 display_name = "Qwen Code"
-version = "0.28.4"
+version = "0.29.1"
 min_engine = 1
 
 [structured]
-acp = { argv = ["npx", "--yes", "@qwen-code/qwen-code@0.28.4", "--acp", "--experimental-skills"] }
+acp = { argv = ["npx", "--yes", "@qwen-code/qwen-code@0.29.1", "--acp", "--experimental-skills"] }
