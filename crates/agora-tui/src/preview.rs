@@ -195,8 +195,10 @@ impl PaneFeed {
         false
     }
 
-    /// Feeds a held screen whose size has not come in time; true when it did.
+    /// Feeds a held screen whose size has not come in time, and applies a synchronized update the program never ended once its
+    /// timeout is over with nothing after it (G003); true when either changed the screen.
     pub fn tick(&mut self) -> bool {
+        let settled = self.term.settle();
         if self
             .held
             .as_ref()
@@ -205,7 +207,7 @@ impl PaneFeed {
             self.release();
             return true;
         }
-        false
+        settled
     }
 
     /// Feeds a held screen and its history at the size the emulator has (something else came before the size).
@@ -440,6 +442,21 @@ mod tests {
         std::thread::sleep(super::SIZE_WAIT);
         assert!(feed.tick());
         assert_eq!(feed.screen_term().history_len(), 8);
+    }
+
+    /// G003: a frame the program drew inside a synchronized update it never ended, with nothing after it, is shown once the update's
+    /// timeout is over (the pump's tick), and only then counts as a change.
+    #[test]
+    fn a_held_frame_is_shown_once_its_update_times_out_with_nothing_after_it() {
+        let mut feed = PaneFeed::new();
+        feed.data(b"\x1b[?2026hAllow? [y/n]");
+        assert!(!feed.tick(), "the update may still end");
+        assert_eq!(feed.screen_term().line(0), "");
+        // The backend's synchronized update timeout is 150 ms.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(feed.tick());
+        assert_eq!(feed.screen_term().line(0), "Allow? [y/n]");
+        assert!(!feed.tick(), "applied once");
     }
 
     // #977, kept with the history replay: a size after the repaint's own size only resizes the emulator.

@@ -398,14 +398,20 @@ impl AlacrittyTerminal {
 
 impl Terminal for AlacrittyTerminal {
     fn feed(&mut self, bytes: &[u8]) {
-        // A synchronized update (`CSI ? 2026 h`) the program never ended is applied once its timeout has passed, as a
-        // terminal window does; the parser only buffers it and leaves the expiry to its owner (F702).
-        if let Some(deadline) = self.parser.sync_timeout().sync_timeout() {
-            if Instant::now() >= deadline {
-                self.parser.stop_sync(&mut self.term);
-            }
-        }
+        self.settle();
         self.advance_bounded(bytes);
+    }
+
+    /// A synchronized update (`CSI ? 2026 h`) the program never ended is applied once its timeout has passed, as a terminal window
+    /// does; the parser only buffers it and leaves the expiry to its owner (F702, G003).
+    fn settle(&mut self) -> bool {
+        match self.parser.sync_timeout().sync_timeout() {
+            Some(deadline) if Instant::now() >= deadline => {
+                self.parser.stop_sync(&mut self.term);
+                true
+            }
+            _ => false,
+        }
     }
 
     fn clamp_size(&self, size: Size) -> Size {
@@ -773,6 +779,25 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(300));
         t.feed(b"\r\n$ ");
         assert_eq!(t.bottom_non_empty_lines(2), vec!["frame", "$"]);
+    }
+
+    /// G003: with no more bytes, `settle` applies an unfinished synchronized update once its timeout is over and says so; before the
+    /// timeout, after it was applied and with none held it changes nothing and says no.
+    #[test]
+    fn settle_applies_an_unfinished_synchronized_update_with_no_more_bytes() {
+        let mut t = AlacrittyTerminal::new(Size { cols: 20, rows: 3 });
+        assert!(!t.settle(), "nothing held");
+        t.feed(b"\x1b[?2026hAllow? [y/n]");
+        assert!(!t.settle(), "the update may still end");
+        assert_eq!(t.line(0), "");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(t.settle());
+        assert_eq!(t.line(0), "Allow? [y/n]");
+        assert!(!t.settle(), "applied once");
+        // An update the program ends is applied by `feed` as before; nothing is left to settle.
+        t.feed(b"\x1b[?2026h\r\nnext\x1b[?2026l");
+        assert_eq!(t.line(1), "next");
+        assert!(!t.settle());
     }
 
     fn margins(top: u16, bottom: u16) -> Option<Margins> {

@@ -211,6 +211,15 @@ impl Style {
 pub trait Terminal: Send {
     /// Process bytes written by the program. Never panics on malformed input.
     fn feed(&mut self, bytes: &[u8]);
+    /// Apply what the backend holds back until a time passes, with no new bytes: a synchronized update (`CSI ? 2026 h`) the program
+    /// never ended, once its timeout is over, as a terminal window does. Returns whether the live screen may have changed. [`feed`]
+    /// does this itself; an owner calls it while the program is quiet, so a frame drawn inside such an update and followed by
+    /// nothing (a program waiting for a key) still reaches the screen (G003).
+    ///
+    /// [`feed`]: Terminal::feed
+    fn settle(&mut self) -> bool {
+        false
+    }
     /// Change the screen size. A backend may keep a minimum size; [`size`](Terminal::size) reports the size it has.
     fn resize(&mut self, size: Size);
     /// The size [`resize`](Terminal::resize) would really give the screen for `size` (a backend may keep a minimum). Whoever also

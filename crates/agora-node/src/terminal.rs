@@ -843,6 +843,17 @@ fn bump(inner: &Inner, f: impl FnOnce(&mut Shared)) {
     inner.advance(g);
 }
 
+/// While the program is quiet: what the emulator held back until a time passed is applied, and only then is it a change (G003). A
+/// frame drawn inside a synchronized update the program never ended, and followed by nothing (a program waiting for a key), so
+/// reaches the screen detection and a repaint read, and wakes those waiting for a change, within one [`IDLE_CHECK`]. The window's own
+/// emulator already got the bytes and keeps its own timeout, so nothing is sent.
+fn settle_quiet(inner: &Inner) {
+    let mut g = inner.lock();
+    if g.term.settle() {
+        inner.advance(g);
+    }
+}
+
 /// How often the actor checks that the child still exists, idle or not (F1480). Normally the output channel closing ends the
 /// loop at once; this only matters when a descendant that escaped the process group keeps the PTY open.
 const IDLE_CHECK: Duration = Duration::from_secs(1);
@@ -873,6 +884,7 @@ fn run(mut pty: Box<dyn Pty>, inner: &Inner) {
             // Closed: the process side of the terminal is gone (killed or exited).
             Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {
+                settle_quiet(inner);
                 if matches!(pty.try_wait(), Ok(Some(_))) {
                     break;
                 }
@@ -1308,6 +1320,59 @@ mod tests {
             }
         });
         assert_eq!(handle.inner.lock().waiters, 0);
+    }
+
+    /// G003: a frame drawn inside a synchronized update the program never ends, and followed by nothing, reaches the screen once the
+    /// update's timeout is over and the program stays quiet, and wakes a waiter (detection) then; nothing changes before the timeout,
+    /// and a quiet terminal with nothing held never counts as a change.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn a_held_frame_reaches_the_screen_while_the_program_is_quiet() {
+        let handle = TerminalHandle {
+            inner: inner(AlacrittyTerminal::new(Size { cols: 20, rows: 3 })),
+            control: None,
+            pid: 0,
+            launch: 0,
+            started: None,
+            thread: None,
+            held: false,
+            launch_file: None,
+            scoped_at: None,
+            inputs: Arc::default(),
+            report_token: None,
+        };
+        let inner = &handle.inner;
+        settle_quiet(inner);
+        assert_eq!(inner.lock().seq, 0, "nothing held: no change");
+        bump(inner, |s| s.term.feed(b"\x1b[?2026hAllow? [y/n]"));
+        settle_quiet(inner);
+        let held = snapshot_of(&inner.lock());
+        assert_eq!(
+            (held.seq, held.lines[0].as_str()),
+            (1, ""),
+            "held while the update may still end"
+        );
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let (tx, handle) = (tx.clone(), &handle);
+            scope.spawn(move || {
+                tx.send(handle.wait_change(1, Duration::from_secs(10)))
+                    .unwrap();
+            });
+            let until = Instant::now() + Duration::from_secs(3);
+            while inner.lock().waiters < 1 {
+                assert!(Instant::now() < until);
+                std::thread::yield_now();
+            }
+            // The backend's synchronized update timeout is 150 ms.
+            std::thread::sleep(Duration::from_millis(400));
+            settle_quiet(inner);
+            let woke = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+            assert_eq!((woke.seq, woke.lines[0].as_str()), (2, "Allow? [y/n]"));
+        });
+        settle_quiet(inner);
+        assert_eq!(inner.lock().seq, 2, "applied once: no further change");
     }
 
     #[test]
