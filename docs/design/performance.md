@@ -320,8 +320,8 @@ In a hub-only trace of the release build the slow keys (on the wire over 10 ms) 
 and writing it to the node (p50 5.9 ms, p95 39 ms) and between the echo leaving the hub and reaching the page (p50 11.8 ms, p95 36 ms);
 strace's own cost and TLS (records are matched by size) make those two figures approximate.
 
-**What holds it: the CPU.** Neither a capped drain in the hub's window loop (at most 32 KiB of relayed frames per pass, then read the
-window first; release, 3 runs, wire p95 28–34 ms) changed it. Summing `/proc/<pid>/task/*/schedstat` every half second during a stock
+**What holds it: the CPU.** A capped drain in the hub's window loop (at most 32 KiB of relayed frames per pass, then read the
+window first) did not change it either (release, 3 runs, wire p95 28–34 ms). Summing `/proc/<pid>/task/*/schedstat` every half second during a stock
 release run: while five panes flood, the node's threads together run 4.1 CPU-seconds a second and wait in the run queue another 4.5,
 and the hub's run 0.1 and wait 0.16–0.20; `/proc/pressure/cpu` ("some") grows by about 55 % of wall time. When the floods end both
 waits fall to 0. On this 12-thread machine the floods' own processes, the node moving 58 MB/s (about 70 ms of CPU per MB, through the
