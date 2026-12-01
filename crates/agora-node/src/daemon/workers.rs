@@ -528,6 +528,10 @@ pub(super) fn deliver_held(
 /// The node reads them at start and again before it lists or starts agents, so a manifest added later is seen without a restart.
 pub fn load_manifests(dir: &Path) -> (Vec<crate::manifests::Loaded>, Vec<(PathBuf, String)>) {
     let (loaded, problems) = crate::manifests::load(dir);
+    // A file that is not loaded says so, and why (the field it breaks, G005's limits among them), so a kind does not just vanish.
+    for (file, why) in &problems {
+        crate::log_line!("manifests: {} is not loaded: {why}", file.display());
+    }
     for (kind, file) in crate::manifests::shadowing(&loaded) {
         crate::log_line!(
             "manifests: {} replaces the built-in kind {kind}; newer built-in features of it (such as plan limits) are not used",
