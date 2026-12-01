@@ -47,11 +47,12 @@ it('signs the plan for this machine with a fresh nonce, valid for two minutes', 
 
 it('reads the list and the plan as the machine sends them', () => {
   const list = packagesOf({ listVersion: 3, packages: [
-    { name: 'codex', display: 'Codex', publisher: 'openai', version: '0.9.0', installedVersion: '0.8.0', state: 3, installedByYou: false, changelog: 'https://example.org/c' },
+    { name: 'codex', display: 'Codex', publisher: 'openai', version: '0.9.0', installedVersion: '0.8.0', state: 3, installedByYou: false, changelog: 'https://example.org/c', keptVersions: ['0.7.0'] },
     { name: 'x', state: 9 as never, changelog: 'javascript:alert(1)' },
   ] });
   expect(list[0]).toMatchObject({ name: 'codex', state: 'outdated', installedVersion: '0.8.0', changelog: 'https://example.org/c' });
-  expect(list[1]).toMatchObject({ state: 'unknown', changelog: '' });
+  expect(list[0]?.kept).toEqual(['0.7.0']);
+  expect(list[1]).toMatchObject({ state: 'unknown', changelog: '', kept: [] });
   expect(planOf(null)).toBeUndefined();
   expect(planOf({ action: { nodeId: 'n', name: 'codex', listVersion: 7 }, actionHash: new Uint8Array(32) })?.action.listVersion).toBe(7);
   expect(sourceHost('https://downloads.example.org/a.tar.gz')).toBe('downloads.example.org');

@@ -104,6 +104,22 @@ pub enum VersionPolicy {
     Range { min: String, max: String },
 }
 
+impl VersionPolicy {
+    /// ADR-0142 Amendment A: whether a kept `version` may be gone back to under this policy: inside a `range` (on major.minor.patch),
+    /// never under `pin` or `track`, which allow only the list's own version.
+    pub fn allows_kept(&self, version: &str) -> bool {
+        match self {
+            Self::Range { min, max } => {
+                match (version_core(min), version_core(max), version_core(version)) {
+                    (Some(lo), Some(hi), Some(at)) => lo <= at && at <= hi,
+                    _ => false,
+                }
+            }
+            Self::Pin | Self::Track => false,
+        }
+    }
+}
+
 /// One file to download for one platform (`<os>-<arch>[-musl]`, as the ADR-0092 converter names them).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Download {

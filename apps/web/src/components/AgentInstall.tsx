@@ -29,7 +29,8 @@ const STATE_TONE: Record<string, 'finished' | 'accent' | 'danger' | 'idle' | 'pl
 export function InstallList({ machine, actions, finished }: { machine: { id: string; name: string }; actions: InstallActions; finished: readonly InstallFinished[] }) {
   const [list, setList] = useState<Package[]>();
   const [failure, setFailure] = useState<string>();
-  const [open, setOpen] = useState<Package>();
+  // The entry, and the version to go back to when that is what was asked (the list's own one, or one the machine keeps).
+  const [open, setOpen] = useState<{ pkg: Package; goBack?: string }>();
   const [asked, setAsked] = useState(0);
   useEffect(() => {
     let live = true;
@@ -54,28 +55,32 @@ export function InstallList({ machine, actions, finished }: { machine: { id: str
                   {p.yours && <> · {t('install-row-yours')}</>}</span>
               </span>
               <Pill tone={STATE_TONE[p.state] ?? 'plain'}>{t(`install-state-${p.state}`, { version: plainText(p.installedVersion, 24) })}</Pill>
-              {installable(p) && <Button size="sm" variant="primary" onClick={() => setOpen(p)}>{t(p.state === 'outdated' ? 'install-update' : 'install-install')}</Button>}
-              {p.state === 'newer' && <Button size="sm" onClick={() => setOpen(p)}>{t('install-go-back', { version: plainText(p.version, 24) })}</Button>}
+              {installable(p) && <Button size="sm" variant="primary" onClick={() => setOpen({ pkg: p })}>{t(p.state === 'outdated' ? 'install-update' : 'install-install')}</Button>}
+              {p.state === 'newer' ? <Button size="sm" onClick={() => setOpen({ pkg: p, goBack: p.version })}>{t('install-go-back', { version: plainText(p.version, 24) })}</Button>
+                : p.state !== 'broken' && p.kept[0] && <Button size="sm" onClick={() => setOpen({ pkg: p, goBack: p.kept[0] })}>{t('install-go-back', { version: plainText(p.kept[0], 24) })}</Button>}
             </li>
           ))}
         </ul>}
-      {open && <InstallDialog machine={machine} pkg={open} actions={actions} finished={finished} onClose={() => { setOpen(undefined); setAsked((n) => n + 1); }} />}
+      {open && <InstallDialog machine={machine} pkg={open.pkg} goBack={open.goBack} actions={actions} finished={finished} onClose={() => { setOpen(undefined); setAsked((n) => n + 1); }} />}
     </section>
   );
 }
 
 /** The machine's plan for one entry, every field the signature covers, then Install. */
-export function InstallDialog({ machine, pkg, actions, finished, onClose, initial }: {
+export function InstallDialog({ machine, pkg, goBack, actions, finished, onClose, initial }: {
   machine: { id: string; name: string };
   pkg: Package;
+  /** Going back to this version, named in the plan and the signature (ADR-0142 item 6 and Amendment A). */
+  goBack?: string;
   actions: InstallActions;
   finished: readonly InstallFinished[];
   onClose: () => void;
   /** The gallery: a plan to show at once, without asking a machine. */
   initial?: InstallPlan;
 }) {
-  // ADR-0142 item 6: the list names a version below the installed one; going back to it names that version in the plan and the signature.
-  const goingBack = pkg.state === 'newer';
+  // ADR-0142 item 6: going back (to the list's own lower version, or to one the machine keeps) names that version in the plan and the
+  // signature.
+  const goingBack = !!goBack;
   const [plan, setPlan] = useState<InstallPlan | undefined>(initial);
   const [failure, setFailure] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -85,13 +90,16 @@ export function InstallDialog({ machine, pkg, actions, finished, onClose, initia
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
     if (initial) return;
-    actions.plan(machine.id, pkg.name, goingBack ? pkg.version : '').then(async (p) => {
+    actions.plan(machine.id, pkg.name, goBack ?? '').then(async (p) => {
       if (!mounted.current) return;
-      // A window signs only a hash it computed itself from the fields it shows.
-      if (!(await planHolds(machine.id, p))) { setFailure('install-err-plan'); return; }
+      // A window signs only a hash it computed itself from the fields it shows, for the agent and version it asked about.
+      if (p.action.name !== pkg.name || (goBack !== undefined && p.action.version !== goBack) || !(await planHolds(machine.id, p))) {
+        setFailure('install-err-plan');
+        return;
+      }
       if (mounted.current) setPlan(p);
     }, (e: { code?: string }) => { if (mounted.current) setFailure(installErrorKey(e?.code)); });
-  }, [actions, machine.id, pkg.name, initial]);
+  }, [actions, machine.id, pkg.name, goBack, initial]);
   // The plan arrives after the dialog opened: the safe answer then takes the focus (as the clean-up's does at once).
   useEffect(() => {
     if (plan && !installId) document.querySelector<HTMLElement>('.install-dialog [data-keep]')?.focus();
@@ -113,13 +121,16 @@ export function InstallDialog({ machine, pkg, actions, finished, onClose, initia
     }
   };
   const a = plan?.action;
+  // A version the machine keeps (ADR-0142 Amendment A): switched back to without a download.
+  const kept = a?.installer === 'kept';
   const facts = a ? [
     { label: t('install-fact-agent'), value: plainText(a.display || a.name, 40) },
     { label: t('install-fact-publisher'), value: plainText(a.publisher, 40) },
     { label: t('install-fact-version'), value: a.installedVersion ? t('install-fact-version-change', { from: plainText(a.installedVersion, 24), to: plainText(a.version, 24) }) : plainText(a.version, 24), mono: true },
-    { label: t('install-fact-from'), value: <span title={a.url}>{plainText(sourceHost(a.url), 60)}</span>, mono: true },
+    kept ? { label: t('install-fact-from'), value: t('install-fact-from-kept') }
+      : { label: t('install-fact-from'), value: <span title={a.url}>{plainText(sourceHost(a.url), 60)}</span>, mono: true },
     { label: t('install-fact-to'), value: <bdi title={a.targetDir}>{plainText(a.targetDir, 80)}</bdi>, mono: true },
-    { label: t('install-fact-checks'), value: a.signatureKey ? t('install-fact-checks-signed', { key: plainText(a.signatureKey, 32) }) : t('install-fact-checks-hash') },
+    { label: t('install-fact-checks'), value: kept ? t('install-fact-checks-kept') : a.signatureKey ? t('install-fact-checks-signed', { key: plainText(a.signatureKey, 32) }) : t('install-fact-checks-hash') },
   ] : [];
   const waiting = !!installId && !done;
   // Worded from the plan once it is here (what is signed), else from the list: the list may have changed since it was read.
@@ -139,9 +150,9 @@ export function InstallDialog({ machine, pkg, actions, finished, onClose, initia
             <span aria-hidden className="kit-chip kit-tone-accent"><Icon name="download" /></span>
             <div className="grid min-w-0 gap-1">
               <Dialog.Title className="m-0 text-base font-semibold tracking-normal text-ink normal-case">
-                {t(back ? 'install-title-go-back' : updating ? 'install-title-update' : 'install-title', { agent: plainText(pkg.display || pkg.name, 40), name: isolated(machine.name), version: plainText(pkg.version, 24) })}
+                {t(back ? 'install-title-go-back' : updating ? 'install-title-update' : 'install-title', { agent: plainText(pkg.display || pkg.name, 40), name: isolated(machine.name), version: plainText(goBack ?? pkg.version, 24) })}
               </Dialog.Title>
-              <p id="install-explain" className="muted m-0">{t('install-explain')}</p>
+              <p id="install-explain" className="muted m-0">{t(kept ? 'install-explain-kept' : 'install-explain')}</p>
             </div>
           </div>
           {failure && <p role="alert" className="m-0 text-sm text-danger">{t(failure)}</p>}

@@ -1761,7 +1761,12 @@ no longer matches is refused at once; a second install while one runs is `agent.
 version: another `version` is `agent.install.not_offered` (`detail = version`). Going back (ADR-0142 item 6) is the list's own version when
 it is below the installed one: the plan's change is `GO_BACK`, and a signature approves it only when the request named that version
 outright (`AgentInstallPlan` and `AgentInstall` with `version` set); for "the list's version" (`version` empty) it is
-`agent.install.downgrade`. Going back to a kept version the list no longer names is a later step. Rung-3 results with no code of their own on the wire
+`agent.install.downgrade`. ADR-0142 Amendment A: `AgentPackage.kept_versions` (9) lists the versions the machine keeps from earlier
+installs that it may go back to (strictly below the installed one, inside the entry's `range`, installed from the entry's current
+publisher and key as the `.agora-origin` record each install writes says, in folders others cannot write; none under `pin` or `track`). A plan for
+one is a re-link of its folder with no download: `installer = "kept"`, `url`, `archive_path` and `signature_key` empty, `sha256` the
+program's as the node reads it, `change = GO_BACK`; it is approved as above, and under the install lock the node reads the program again
+(a changed folder is `agent.install.approval_mismatch`), runs the entry's `verify`, then moves the launcher. Rung-3 results with no code of their own on the wire
 are carried by the nearest one with their word first in `detail`: a launcher name another agent owns as `not_offered`
 (`conflict_...`), a missing `curl` or `ssh-keygen` as `unsupported_platform` (`tool_missing_...`), a file system failure the system
 refused for want of rights as `needs_admin`, any other as `internal` (`incident_id = agent_install_<io kind>`). The outcome is the event `AgentInstallFinished` (111), recorded by

@@ -22,6 +22,8 @@ export interface Package {
   /** A program of that name was found outside Agora's folder (it is left alone). */
   yours: boolean;
   changelog: string;
+  /** Versions kept on the machine from earlier installs that it may go back to, newest first (ADR-0142 Amendment A). */
+  kept: string[];
 }
 
 const STATES: Record<number, string> = { 1: 'missing', 2: 'installed', 3: 'outdated', 4: 'newer', 5: 'broken', 6: 'not-offered' };
@@ -36,6 +38,7 @@ export function packagesOf(r: agora.v1.IAgentPackageListResult | null | undefine
     state: STATES[Number(p.state ?? 0)] ?? 'unknown',
     yours: !!p.installedByYou,
     changelog: (p.changelog ?? '').startsWith('https://') ? p.changelog ?? '' : '',
+    kept: (p.keptVersions ?? []).filter((v) => typeof v === 'string' && v !== ''),
   }));
 }
 

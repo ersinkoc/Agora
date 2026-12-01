@@ -162,7 +162,17 @@ pub struct Plan {
     pub change: Change,
     /// The program's path inside the downloaded `.tar.gz` (the entry's `cmd`), or `None` when the download is the program itself.
     pub archive: Option<String>,
+    /// ADR-0142 Amendment A: going back to a version this machine keeps: a re-link of `target_dir`, no download (`url` empty, `sha256`
+    /// the kept program's as read when planned). Only [`plan_version`] sets it ([`Plan::is_kept`]).
+    kept: bool,
     verify: Verify,
+}
+
+impl Plan {
+    /// Whether this plan is a re-link of a version the machine keeps (ADR-0142 Amendment A), not a download.
+    pub fn is_kept(&self) -> bool {
+        self.kept
+    }
 }
 
 /// `<AGORA_HOME>/agents`.
@@ -252,8 +262,187 @@ pub fn plan(
         installed,
         change,
         archive,
+        kept: false,
         verify: entry.verify.clone(),
     })
+}
+
+/// The plan for `name` at `version` as a window asks it (ADR-0142 items 3 and 6): empty or the list's own version plans from the list;
+/// another one only when it is a version this machine keeps ([`kept_versions`]), planned as a re-link ([`Plan::kept`]); anything else
+/// is `not_offered` (`version`).
+pub fn plan_version(
+    list: &AgentList,
+    name: &str,
+    version: &str,
+    platform: &str,
+    home: &Path,
+) -> Result<Plan, InstallError> {
+    let mut plan = plan(list, name, platform, home)?;
+    if version.is_empty() || version == plan.version {
+        return Ok(plan);
+    }
+    if !kept_versions_of(list, &plan, home)
+        .iter()
+        .any(|v| v == version)
+    {
+        return err(Code::NotOffered, "version");
+    }
+    plan.sha256 = kept_program_sha256(home, name, version, &plan.exe)?;
+    plan.target_dir = agents_dir(home).join(name).join(version);
+    plan.version = version.to_string();
+    plan.url = String::new();
+    plan.host = String::new();
+    plan.port = 0;
+    plan.signature = None;
+    plan.archive = None;
+    plan.change = Change::Downgrade;
+    plan.kept = true;
+    Ok(plan)
+}
+
+/// ADR-0142 Amendment A: the versions of `name` this machine keeps that a plan may go back to, newest first: strictly below the
+/// installed version, not the list's own one, inside the entry's `range` (none for `pin` or `track`, for an entry not offered here,
+/// or with nothing installed), in a folder that passes [`kept_record`] (the owner's own, holding the entry's program and the record its
+/// install wrote) installed from the entry's current publisher. The newer release a person went back from is never one: going forward
+/// is the list's own version. The list and [`plan_version`] use this one rule.
+pub fn kept_versions(list: &AgentList, name: &str, platform: &str, home: &Path) -> Vec<String> {
+    match plan(list, name, platform, home) {
+        Ok(p) => kept_versions_of(list, &p, home),
+        Err(_) => Vec::new(),
+    }
+}
+
+fn kept_versions_of(list: &AgentList, plan: &Plan, home: &Path) -> Vec<String> {
+    let Some(installed) = plan.installed.as_deref() else {
+        return Vec::new();
+    };
+    let Some(policy) = list.offer(&plan.name).ok().and_then(|entries| {
+        entries
+            .into_iter()
+            .find(|e| matches!(e.installer, Installer::BinaryDownload { .. }))
+            .map(|e| e.policy.clone())
+    }) else {
+        return Vec::new();
+    };
+    let dir = agents_dir(home).join(&plan.name);
+    let mut kept: Vec<String> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str().map(str::to_string))
+        .filter(|v| {
+            valid_component_text(v)
+                && !v.starts_with('.')
+                && v != "current"
+                && v != "exe"
+                && *v != plan.version
+                && compare_versions(v, installed) == Ordering::Less
+                && policy.allows_kept(v)
+                && kept_record(home, &plan.name, v, &plan.exe).is_some_and(|k| {
+                    k.publisher == plan.publisher && k.publisher_key == plan.publisher_key
+                })
+        })
+        .collect();
+    kept.sort_by(|a, b| compare_versions(b, a));
+    kept
+}
+
+/// The record an install writes beside the program in its version folder: who published it (id and key) and the program's SHA-256 as
+/// installed.
+const ORIGIN: &str = ".agora-origin";
+const ORIGIN_HEAD: &str = "agora-origin-v1";
+
+/// What a kept version folder holds: its program (open, a regular file) and the record its install wrote.
+struct Kept {
+    program: File,
+    publisher: String,
+    publisher_key: String,
+    sha256: String,
+}
+
+/// A kept version folder as a go-back trusts it: `agents`, `<name>` and `<name>/<version>` real folders others cannot write to (as
+/// [`lookup_installed`] judges the live one), the program a regular file others cannot write to, opened through the folder's own
+/// handles (no link followed), and the record of its install. `None` for anything else, also a version installed before records were
+/// written (it is not offered).
+fn kept_record(home: &Path, name: &str, version: &str, exe: &str) -> Option<Kept> {
+    let agents = agents_dir(home);
+    let safe_dir = |p: &Path| {
+        std::fs::symlink_metadata(p)
+            .is_ok_and(|m| m.is_dir() && !agora_platform::others_can_write(&m))
+    };
+    let folder = agents.join(name).join(version);
+    if !safe_dir(&agents) || !safe_dir(&agents.join(name)) || !safe_dir(&folder) {
+        return None;
+    }
+    let dir = ConfinedDir::open_root(&agents)
+        .and_then(|root| root.subdir(OsStr::new(name), false))
+        .and_then(|d| d.subdir(OsStr::new(version), false))
+        .ok()?;
+    let program = dir.open_read(OsStr::new(exe)).ok()?;
+    let meta = program.metadata().ok()?;
+    if !meta.is_file() || agora_platform::others_can_write(&meta) {
+        return None;
+    }
+    let mut text = String::new();
+    dir.open_read(OsStr::new(ORIGIN))
+        .ok()?
+        .take(1024)
+        .read_to_string(&mut text)
+        .ok()?;
+    let mut lines = text.lines();
+    if lines.next() != Some(ORIGIN_HEAD) {
+        return None;
+    }
+    let (publisher, publisher_key, sha256) = (
+        lines.next()?.to_string(),
+        lines.next()?.to_string(),
+        lines.next()?.to_string(),
+    );
+    (sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit())).then_some(Kept {
+        program,
+        publisher,
+        publisher_key,
+        sha256,
+    })
+}
+
+/// SHA-256 of what `reader` gives, bounded as an unpacked download is.
+fn sha256_of(mut reader: impl Read) -> Result<String, InstallError> {
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0_u8; 64 * 1024];
+    let mut total: u64 = 0;
+    loop {
+        let n = reader.read(&mut buf).map_err(|e| io_err(&e))?;
+        if n == 0 {
+            break;
+        }
+        total += n as u64;
+        if total > crate::archive::MAX_INFLATED_BYTES {
+            return err(Code::IoFailed, "too_large");
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex(&hasher.finalize()))
+}
+
+/// The SHA-256 of a kept version's program ([`kept_record`]), only when it is still the one its install recorded; anything else is
+/// `not_offered` (`version`).
+fn kept_program_sha256(
+    home: &Path,
+    name: &str,
+    version: &str,
+    exe: &str,
+) -> Result<String, InstallError> {
+    let missing = || InstallError {
+        code: Code::NotOffered,
+        detail: "version".into(),
+    };
+    let kept = kept_record(home, name, version, exe).ok_or_else(missing)?;
+    let sha = sha256_of(&kept.program)?;
+    if sha != kept.sha256 {
+        return Err(missing());
+    }
+    Ok(sha)
 }
 
 fn exe_name(program: &str) -> String {
@@ -377,7 +566,7 @@ pub fn action(
             Change::Downgrade => C::GoBack,
         }
         .into(),
-        installer: "binary-download".into(),
+        installer: if plan.kept { "kept" } else { "binary-download" }.into(),
         platform: plan.platform.clone(),
         url: plan.url.clone(),
         sha256: plan.sha256.clone(),
@@ -1540,6 +1729,161 @@ fn install_locked(
     check_names(home, &plan.name, &plan.exe)?;
     clean_leftovers(agents);
 
+    // A kept version (ADR-0142 Amendment A) is already in its folder: no download, nothing staged.
+    let staged = if plan.kept {
+        None
+    } else {
+        Some(stage_download(
+            plan,
+            tools,
+            root,
+            agents,
+            key_file.as_deref(),
+        )?)
+    };
+
+    // Put the folder where it will live (not yet linked).
+    let name_dir = root
+        .subdir(OsStr::new(&plan.name), true)
+        .map_err(|e| io_err(&e))?;
+    let name_path = agents.join(&plan.name);
+    agora_platform::restrict_to_owner(&name_path).map_err(|e| io_err(&e))?;
+    let version_path = name_path.join(&plan.version);
+    let bin = agents.join("bin");
+    let launcher = bin.join(&plan.exe);
+    if let Some((_, stage)) = &staged {
+        match name_dir
+            .entry(OsStr::new(&plan.version))
+            .map_err(|e| io_err(&e))?
+        {
+            None => {}
+            // A folder of that version that nothing uses (an earlier failure, a version that was rolled back) is replaced; one the
+            // launcher resolves into is live and is left alone.
+            Some(e) if e.kind == EntryKind::Folder => {
+                if launcher_uses(&launcher, &plan.name, &plan.version) {
+                    return err(Code::IoFailed, "in_use");
+                }
+                std::fs::remove_dir_all(&version_path).map_err(|e| io_err(&e))?;
+            }
+            Some(_) => name_dir
+                .remove_file(OsStr::new(&plan.version))
+                .map_err(|e| io_err(&e))?,
+        }
+        std::fs::rename(stage, &version_path).map_err(|e| io_err(&e))?;
+    }
+
+    // Verify before anything live changes.
+    let checked = (|| {
+        if !std::fs::metadata(version_path.join(&plan.exe)).is_ok_and(|m| m.is_file()) {
+            return err(Code::VerifyFailed, "program_missing");
+        }
+        run_verify(
+            &version_path.join(&plan.exe),
+            &plan.verify,
+            &version_path,
+            tools.verify_timeout,
+        )
+    })();
+    // A kept program is read again after it ran: what is linked is what the person signed, or nothing changes.
+    let checked = checked.and_then(|()| {
+        if plan.kept
+            && kept_program_sha256(home, &plan.name, &plan.version, &plan.exe)
+                .ok()
+                .as_deref()
+                != Some(plan.sha256.as_str())
+        {
+            return err(Code::ApprovalMismatch, "kept_changed");
+        }
+        Ok(())
+    });
+    if let Err(e) = checked {
+        // The launcher was not touched and still resolves to what it did. A kept folder stays as it was.
+        if !plan.kept {
+            remove_version(&launcher, &plan.name, &plan.version, &version_path);
+        }
+        return Err(e);
+    }
+
+    let old_target = std::fs::read_link(&launcher).ok();
+    // Whether this attempt makes the launcher where there was none (a link, or a copy on Windows, which `launcher_uses` cannot read).
+    let launcher_was_there = std::fs::symlink_metadata(&launcher).is_ok();
+    let mut created = false;
+    // The records as they were, put back exactly if the switch fails (Codex review of #1027: the `exe` record too, so a renamed
+    // program's new name is not left owned by a version that was rolled back).
+    let (exe_was, current_was) = (
+        Was::of(&name_path.join("exe")),
+        Was::of(&name_path.join("current")),
+    );
+    let same_exe =
+        matches!(&exe_was, Was::Held(b) if String::from_utf8_lossy(b).trim() == plan.exe);
+    // Switch, then record. Any failure puts the launcher back before the new folder goes.
+    let switched = (|| -> Result<(), InstallError> {
+        root.subdir(OsStr::new("bin"), true)
+            .map_err(|e| io_err(&e))?;
+        agora_platform::restrict_to_owner(&bin).map_err(|e| io_err(&e))?;
+        link(plan, &plan.version, &version_path, &launcher)?;
+        created = !launcher_was_there;
+        if tools.fault == Some(Fault::BeforeCurrent) {
+            return err(Code::IoFailed, "injected");
+        }
+        agora_platform::write_private(&name_path.join("exe"), plan.exe.as_bytes())
+            .map_err(|e| io_err(&e))?;
+        if tools.fault == Some(Fault::RecordsUnrestorable) {
+            return err(Code::IoFailed, "injected");
+        }
+        agora_platform::write_private(&name_path.join("current"), plan.version.as_bytes())
+            .map_err(|e| io_err(&e))
+    })();
+    if let Err(e) = switched {
+        match (&old_target, installed.as_deref()) {
+            // Exactly what the launcher pointed at before, even when `current` could not be read.
+            (Some(t), _) => {
+                let _ = agora_platform::install_launcher(&bin.join(t), t, &launcher);
+            }
+            // The previous version had this launcher name (its launcher went missing): it points there again.
+            (None, Some(old)) if same_exe => {
+                let _ = link(plan, old, &name_path.join(old), &launcher);
+            }
+            // A new launcher name (a first install, or an update that renamed the program): it goes; the old one was not touched.
+            (None, _) => remove_new_launcher(&launcher, &plan.name, &plan.version, created),
+        }
+        let restored = exe_was.put_back(&name_path.join("exe"))
+            & current_was.put_back(&name_path.join("current"))
+            & (tools.fault != Some(Fault::RecordsUnrestorable));
+        if !plan.kept {
+            remove_version(&launcher, &plan.name, &plan.version, &version_path);
+        }
+        if !restored {
+            // Not a clean rollback: said as such, not as the write failure that started it.
+            return err(Code::IoFailed, "rollback_incomplete");
+        }
+        return Err(e);
+    }
+    prune(
+        &name_path,
+        &launcher,
+        &plan.name,
+        &plan.version,
+        installed.as_deref(),
+    );
+    Ok(Outcome {
+        version: plan.version.clone(),
+        previous: installed,
+        dir: version_path,
+        launcher,
+        unchanged: false,
+    })
+}
+
+/// Downloads and checks the planned program into a staging folder of its own (the hash, then the detached signature, then the one
+/// program out of an archive), ready to be moved to `<name>/<version>`. The folder goes when the returned guard is dropped.
+fn stage_download(
+    plan: &Plan,
+    tools: &Tools<'_>,
+    root: &ConfinedDir,
+    agents: &Path,
+    key_file: Option<&Path>,
+) -> Result<(TempDir, PathBuf), InstallError> {
     let tmp_name = format!(".tmp-{}", std::process::id());
     let tmp = TempDir {
         path: agents.join(&tmp_name),
@@ -1607,120 +1951,24 @@ fn install_locked(
         program.sync_all().map_err(|e| io_err(&e))?;
     }
     agora_platform::set_executable(&stage.join(&plan.exe), true).map_err(|e| io_err(&e))?;
-
-    // Put the folder where it will live (not yet linked).
-    let name_dir = root
-        .subdir(OsStr::new(&plan.name), true)
+    // ADR-0142 Amendment A: who published this program and its bytes, so a later go-back to this folder can tell it is still the same.
+    let program = stage_dir
+        .open_read(OsStr::new(&plan.exe))
         .map_err(|e| io_err(&e))?;
-    let name_path = agents.join(&plan.name);
-    agora_platform::restrict_to_owner(&name_path).map_err(|e| io_err(&e))?;
-    let version_path = name_path.join(&plan.version);
-    let bin = agents.join("bin");
-    let launcher = bin.join(&plan.exe);
-    match name_dir
-        .entry(OsStr::new(&plan.version))
-        .map_err(|e| io_err(&e))?
-    {
-        None => {}
-        // A folder of that version that nothing uses (an earlier failure, a version that was rolled back) is replaced; one the
-        // launcher resolves into is live and is left alone.
-        Some(e) if e.kind == EntryKind::Folder => {
-            if launcher_uses(&launcher, &plan.name, &plan.version) {
-                return err(Code::IoFailed, "in_use");
-            }
-            std::fs::remove_dir_all(&version_path).map_err(|e| io_err(&e))?;
-        }
-        Some(_) => name_dir
-            .remove_file(OsStr::new(&plan.version))
-            .map_err(|e| io_err(&e))?,
-    }
-    std::fs::rename(&stage, &version_path).map_err(|e| io_err(&e))?;
-
-    // Verify before anything live changes.
-    let checked = (|| {
-        if !std::fs::metadata(version_path.join(&plan.exe)).is_ok_and(|m| m.is_file()) {
-            return err(Code::VerifyFailed, "program_missing");
-        }
-        run_verify(
-            &version_path.join(&plan.exe),
-            &plan.verify,
-            &version_path,
-            tools.verify_timeout,
-        )
-    })();
-    if let Err(e) = checked {
-        // The launcher was not touched and still resolves to what it did.
-        remove_version(&launcher, &plan.name, &plan.version, &version_path);
-        return Err(e);
-    }
-
-    let old_target = std::fs::read_link(&launcher).ok();
-    // Whether this attempt makes the launcher where there was none (a link, or a copy on Windows, which `launcher_uses` cannot read).
-    let launcher_was_there = std::fs::symlink_metadata(&launcher).is_ok();
-    let mut created = false;
-    // The records as they were, put back exactly if the switch fails (Codex review of #1027: the `exe` record too, so a renamed
-    // program's new name is not left owned by a version that was rolled back).
-    let (exe_was, current_was) = (
-        Was::of(&name_path.join("exe")),
-        Was::of(&name_path.join("current")),
+    let record = format!(
+        "{ORIGIN_HEAD}\n{}\n{}\n{}\n",
+        plan.publisher,
+        plan.publisher_key,
+        sha256_of(program)?
     );
-    let same_exe =
-        matches!(&exe_was, Was::Held(b) if String::from_utf8_lossy(b).trim() == plan.exe);
-    // Switch, then record. Any failure puts the launcher back before the new folder goes.
-    let switched = (|| -> Result<(), InstallError> {
-        root.subdir(OsStr::new("bin"), true)
-            .map_err(|e| io_err(&e))?;
-        agora_platform::restrict_to_owner(&bin).map_err(|e| io_err(&e))?;
-        link(plan, &plan.version, &version_path, &launcher)?;
-        created = !launcher_was_there;
-        if tools.fault == Some(Fault::BeforeCurrent) {
-            return err(Code::IoFailed, "injected");
-        }
-        agora_platform::write_private(&name_path.join("exe"), plan.exe.as_bytes())
-            .map_err(|e| io_err(&e))?;
-        if tools.fault == Some(Fault::RecordsUnrestorable) {
-            return err(Code::IoFailed, "injected");
-        }
-        agora_platform::write_private(&name_path.join("current"), plan.version.as_bytes())
-            .map_err(|e| io_err(&e))
-    })();
-    if let Err(e) = switched {
-        match (&old_target, installed.as_deref()) {
-            // Exactly what the launcher pointed at before, even when `current` could not be read.
-            (Some(t), _) => {
-                let _ = agora_platform::install_launcher(&bin.join(t), t, &launcher);
-            }
-            // The previous version had this launcher name (its launcher went missing): it points there again.
-            (None, Some(old)) if same_exe => {
-                let _ = link(plan, old, &name_path.join(old), &launcher);
-            }
-            // A new launcher name (a first install, or an update that renamed the program): it goes; the old one was not touched.
-            (None, _) => remove_new_launcher(&launcher, &plan.name, &plan.version, created),
-        }
-        let restored = exe_was.put_back(&name_path.join("exe"))
-            & current_was.put_back(&name_path.join("current"))
-            & (tools.fault != Some(Fault::RecordsUnrestorable));
-        remove_version(&launcher, &plan.name, &plan.version, &version_path);
-        if !restored {
-            // Not a clean rollback: said as such, not as the write failure that started it.
-            return err(Code::IoFailed, "rollback_incomplete");
-        }
-        return Err(e);
-    }
-    prune(
-        &name_path,
-        &launcher,
-        &plan.name,
-        &plan.version,
-        installed.as_deref(),
-    );
-    Ok(Outcome {
-        version: plan.version.clone(),
-        previous: installed,
-        dir: version_path,
-        launcher,
-        unchanged: false,
-    })
+    let mut origin = stage_dir
+        .create_new(OsStr::new(ORIGIN), 0o600)
+        .map_err(|e| io_err(&e))?;
+    origin
+        .write_all(record.as_bytes())
+        .and_then(|()| origin.sync_all())
+        .map_err(|e| io_err(&e))?;
+    Ok((tmp, stage))
 }
 
 fn link(

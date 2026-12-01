@@ -13,8 +13,9 @@ use std::time::Duration;
 
 use agora_adapters::agent_install::{
     action, action_hash, blocked_address, compare_versions, curl_args, install, install_replanned,
-    last_seen_version, plan, remember_list_version, Approval, Change, Code, Fault, FetchRequest,
-    Fetcher, InstallError, Plan, Resolver, SignatureCheck, SshKeygen, Tools,
+    kept_versions, last_seen_version, plan, plan_version, remember_list_version, Approval, Change,
+    Code, Fault, FetchRequest, Fetcher, InstallError, Plan, Resolver, SignatureCheck, SshKeygen,
+    Tools,
 };
 use agora_adapters::agent_packages::{verify_list, AgentList};
 use ring::digest;
@@ -65,6 +66,8 @@ struct Opts {
     provides: &'static str,
     /// Where the download is.
     url: &'static str,
+    /// `version_policy = "range"` with this `min..=max` (else `track`).
+    range: Option<(&'static str, &'static str)>,
 }
 impl Opts {
     fn new(version: &'static str, body: &str) -> Self {
@@ -77,7 +80,12 @@ impl Opts {
             platform: PLATFORM,
             provides: "fake-agent",
             url: "https://agents.example.com/fake-agent",
+            range: None,
         }
+    }
+    fn range(mut self, min: &'static str, max: &'static str) -> Self {
+        self.range = Some((min, max));
+        self
     }
 }
 
@@ -85,6 +93,14 @@ impl Opts {
 fn list(o: &Opts) -> AgentList {
     let (envelope, key) = signed_list(o, 3);
     verify_list(&envelope, &key, 1, 0).unwrap()
+}
+
+/// The fake publisher's key as the lists here name it.
+fn publisher_key() -> String {
+    hex(Ed25519KeyPair::from_seed_unchecked(&[2; 32])
+        .unwrap()
+        .public_key()
+        .as_ref())
 }
 
 /// The signed envelope of list `version` and the root key that opens it.
@@ -99,7 +115,7 @@ fn signed_list(o: &Opts, version: u64) -> (String, String) {
         dl["signature_url"] = json!("https://agents.example.com/fake-agent.sig");
         dl["signature_key"] = json!("vendor");
     }
-    let payload = json!({
+    let mut payload = json!({
         "version": version, "expires_ms": 2_000_000_000_000_u64,
         "publishers": [{"id": "fake-official", "key": hex(publisher.public_key().as_ref()), "revoked": o.revoked}],
         "agents": [{
@@ -110,8 +126,14 @@ fn signed_list(o: &Opts, version: u64) -> (String, String) {
             "verify": {"args": ["--version"], "regex": "fake-agent [0-9]+"},
             "installer": {"kind": "binary-download", "platforms": {o.platform: dl}},
         }],
-    })
-    .to_string();
+    });
+    if let Some((min, max)) = o.range {
+        let entry = &mut payload["agents"][0];
+        entry["version_policy"] = json!("range");
+        entry["min"] = json!(min);
+        entry["max"] = json!(max);
+    }
+    let payload = payload.to_string();
     let envelope =
         json!({"payload": payload, "sig": hex(root.sign(payload.as_bytes()).as_ref())}).to_string();
     (envelope, hex(root.public_key().as_ref()))
@@ -455,8 +477,13 @@ fn the_program_a_tar_gz_names_is_installed_and_verified() {
         std::fs::read_to_string(o.dir.join("fake-agent")).unwrap(),
         GOOD
     );
-    // Only the program: nothing else of the archive, and not the archive itself.
-    assert_eq!(std::fs::read_dir(&o.dir).unwrap().count(), 1);
+    // Only the program (and the record of its install, ADR-0142 Amendment A): nothing else of the archive, and not the archive itself.
+    let mut names: Vec<String> = std::fs::read_dir(&o.dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, [".agora-origin", "fake-agent"]);
     assert!(launcher(&home).exists());
     assert!(released(&home));
     nothing_live(&home, "none");
@@ -2103,4 +2130,226 @@ fn a_source_list_is_kept_only_when_it_opens() {
         std::os::unix::fs::symlink(&real, source_path(&home.0)).unwrap();
         assert_eq!(load_source(&home.0, 1).unwrap_err().detail, "not_a_file");
     }
+}
+
+// ---- going back to a kept version (ADR-0142 Amendment A) ------------------------------------------------------------------
+
+const OLD: &str = "#!/bin/sh\necho \"fake-agent 1.0.0\"\n";
+
+/// 1.0.0 (`OLD`) then 1.1.0 (`GOOD`) installed under a list whose entry is a `range`: 1.0.0 is kept as the previous version.
+fn two_installed(home: &Home, min: &'static str) -> AgentList {
+    run(home, &Opts::new("1.0.0", OLD).range(min, "1.9.9"), OLD).unwrap();
+    run(home, &Opts::new("1.1.0", GOOD).range(min, "1.9.9"), GOOD).unwrap();
+    list(&Opts::new("1.1.0", GOOD).range(min, "1.9.9"))
+}
+
+#[test]
+fn a_kept_version_inside_the_range_is_gone_back_to_by_a_relink_with_no_download() {
+    if skip() {
+        return;
+    }
+    let home = Home::new();
+    let l = two_installed(&home, "1.0.0");
+    assert_eq!(
+        kept_versions(&l, "fake-agent", PLATFORM, &home.0),
+        ["1.0.0"]
+    );
+    let p = plan_version(&l, "fake-agent", "1.0.0", PLATFORM, &home.0).unwrap();
+    assert!(p.is_kept());
+    assert_eq!(
+        (p.version.as_str(), p.change, p.installed.as_deref()),
+        ("1.0.0", Change::Downgrade, Some("1.1.0"))
+    );
+    // The signed action names the kept folder and the program's bytes as read now, and no source.
+    let a = action(&p, "laptop", l.version);
+    assert_eq!((a.installer.as_str(), a.url.as_str()), ("kept", ""));
+    assert_eq!(a.sha256, sha(OLD));
+    assert!(a.target_dir.ends_with("1.0.0"));
+    // Never by accident: the older version must be named.
+    assert_eq!(
+        Approval::typed(&p, "fake-agent", None).unwrap_err().code,
+        Code::Downgrade
+    );
+    let net = Net::default();
+    let o = install(&p, &approval(&p), &home.0, &tools(&net, &Sig(true))).unwrap();
+    assert!(net.requests.borrow().is_empty(), "nothing is downloaded");
+    assert_eq!(
+        (o.version.as_str(), o.previous.as_deref()),
+        ("1.0.0", Some("1.1.0"))
+    );
+    assert_eq!(
+        agora_adapters::agent_install::installed_version(&home.0, "fake-agent").as_deref(),
+        Some("1.0.0")
+    );
+    let out = std::process::Command::new(launcher(&home))
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "fake-agent 1.0.0"
+    );
+    // The release gone back from is kept, but never offered as a kept version: going forward is the list's own version.
+    assert!(home.agents().join("fake-agent").join("1.1.0").is_dir());
+    assert!(kept_versions(&l, "fake-agent", PLATFORM, &home.0).is_empty());
+    assert_eq!(
+        plan_version(&l, "fake-agent", "1.1.0", PLATFORM, &home.0).map(|p| (p.is_kept(), p.change)),
+        Ok((false, Change::Upgrade))
+    );
+}
+
+#[test]
+fn track_pin_and_outside_the_range_keep_nothing_to_go_back_to() {
+    if skip() {
+        return;
+    }
+    let refused = |l: &AgentList, home: &Home| {
+        assert!(kept_versions(l, "fake-agent", PLATFORM, &home.0).is_empty());
+        let e = plan_version(l, "fake-agent", "1.0.0", PLATFORM, &home.0).unwrap_err();
+        assert_eq!((e.code, e.detail.as_str()), (Code::NotOffered, "version"));
+    };
+    // `track` (the default here): only the list's own version.
+    let home = Home::new();
+    run(&home, &Opts::new("1.0.0", OLD), OLD).unwrap();
+    run(&home, &Opts::new("1.1.0", GOOD), GOOD).unwrap();
+    refused(&list(&Opts::new("1.1.0", GOOD)), &home);
+    // A range that starts above the kept version.
+    let home = Home::new();
+    run(&home, &Opts::new("1.0.0", OLD), OLD).unwrap();
+    run(
+        &home,
+        &Opts::new("1.1.0", GOOD).range("1.1.0", "1.9.9"),
+        GOOD,
+    )
+    .unwrap();
+    refused(
+        &list(&Opts::new("1.1.0", GOOD).range("1.1.0", "1.9.9")),
+        &home,
+    );
+    // A version that is not kept, and one that is not a version.
+    let home = Home::new();
+    let l = two_installed(&home, "1.0.0");
+    for v in ["0.9.0", "../1.0.0"] {
+        let e = plan_version(&l, "fake-agent", v, PLATFORM, &home.0).unwrap_err();
+        assert_eq!(
+            (e.code, e.detail.as_str()),
+            (Code::NotOffered, "version"),
+            "{v}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_kept_folder_or_program_that_is_a_link_is_not_offered() {
+    if skip() {
+        return;
+    }
+    let home = Home::new();
+    let l = two_installed(&home, "1.0.0");
+    let kept = home.agents().join("fake-agent").join("1.0.0");
+    let elsewhere = home.0.join("elsewhere");
+    std::fs::rename(&kept, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &kept).unwrap();
+    assert!(kept_versions(&l, "fake-agent", PLATFORM, &home.0).is_empty());
+    std::fs::remove_file(&kept).unwrap();
+    std::fs::create_dir(&kept).unwrap();
+    std::os::unix::fs::symlink(elsewhere.join("fake-agent"), kept.join("fake-agent")).unwrap();
+    assert!(kept_versions(&l, "fake-agent", PLATFORM, &home.0).is_empty());
+    assert!(plan_version(&l, "fake-agent", "1.0.0", PLATFORM, &home.0).is_err());
+}
+
+#[test]
+fn a_failed_relink_puts_the_launcher_back_and_keeps_the_kept_folder() {
+    if skip() {
+        return;
+    }
+    let home = Home::new();
+    let l = two_installed(&home, "1.0.0");
+    let before = std::fs::read_link(launcher(&home)).ok();
+    let p = plan_version(&l, "fake-agent", "1.0.0", PLATFORM, &home.0).unwrap();
+    let net = Net::default();
+    let mut t = tools(&net, &Sig(true));
+    t.fault = Some(Fault::BeforeCurrent);
+    assert_eq!(
+        install(&p, &approval(&p), &home.0, &t).unwrap_err().detail,
+        "injected"
+    );
+    assert_eq!(std::fs::read_link(launcher(&home)).ok(), before);
+    let kept = home.agents().join("fake-agent").join("1.0.0");
+    assert!(kept.join("fake-agent").is_file(), "the kept folder stays");
+    // A kept program that no longer passes `verify` is not linked, and its folder stays too.
+    std::fs::write(kept.join("fake-agent"), "#!/bin/sh\necho broken\n").unwrap();
+    let e = install(&p, &approval(&p), &home.0, &tools(&net, &Sig(true))).unwrap_err();
+    assert_eq!(e.code, Code::VerifyFailed);
+    assert!(kept.join("fake-agent").is_file());
+    assert_eq!(
+        agora_adapters::agent_install::installed_version(&home.0, "fake-agent").as_deref(),
+        Some("1.1.0")
+    );
+}
+
+#[test]
+fn a_kept_version_from_another_publisher_with_no_record_or_changed_bytes_is_not_offered() {
+    if skip() {
+        return;
+    }
+    let home = Home::new();
+    let l = two_installed(&home, "1.0.0");
+    let kept = home.agents().join("fake-agent").join("1.0.0");
+    let origin = std::fs::read_to_string(kept.join(".agora-origin")).unwrap();
+    assert_eq!(
+        origin,
+        format!(
+            "agora-origin-v1\nfake-official\n{}\n{}\n",
+            publisher_key(),
+            sha(OLD)
+        )
+    );
+    let offered = |home: &Home| kept_versions(&l, "fake-agent", PLATFORM, &home.0);
+    // Installed from another publisher (a revoked one replaced by the list's current one), or under a key since rotated: its bytes never
+    // come back under the new name.
+    for other in [
+        origin.replace("fake-official", "old-publisher"),
+        origin.replace(&publisher_key(), &"0".repeat(64)),
+    ] {
+        std::fs::write(kept.join(".agora-origin"), other).unwrap();
+        assert!(offered(&home).is_empty());
+    }
+    // No record (installed before records were written): not offered either.
+    std::fs::remove_file(kept.join(".agora-origin")).unwrap();
+    assert!(offered(&home).is_empty());
+    // Bytes changed since their install: listed by the record's publisher, but the plan refuses them.
+    std::fs::write(kept.join(".agora-origin"), &origin).unwrap();
+    assert_eq!(offered(&home), ["1.0.0"]);
+    std::fs::write(
+        kept.join("fake-agent"),
+        "#!/bin/sh\necho \"fake-agent 6.6.6\"\n",
+    )
+    .unwrap();
+    let e = plan_version(&l, "fake-agent", "1.0.0", PLATFORM, &home.0).unwrap_err();
+    assert_eq!((e.code, e.detail.as_str()), (Code::NotOffered, "version"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_kept_folder_or_program_others_can_write_is_not_offered() {
+    use std::os::unix::fs::PermissionsExt;
+    if skip() {
+        return;
+    }
+    let home = Home::new();
+    let l = two_installed(&home, "1.0.0");
+    let kept = home.agents().join("fake-agent").join("1.0.0");
+    let mode =
+        |p: &Path, m: u32| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(&kept, 0o777);
+    assert!(kept_versions(&l, "fake-agent", PLATFORM, &home.0).is_empty());
+    mode(&kept, 0o700);
+    mode(&kept.join("fake-agent"), 0o722);
+    assert!(kept_versions(&l, "fake-agent", PLATFORM, &home.0).is_empty());
+    mode(&kept.join("fake-agent"), 0o700);
+    assert_eq!(
+        kept_versions(&l, "fake-agent", PLATFORM, &home.0),
+        ["1.0.0"]
+    );
 }

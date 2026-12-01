@@ -35,6 +35,12 @@ for (const scheme of ['dark', 'light']) {
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(out, `settings-agent-go-back-${scheme}.png`) });
   await dialog.getByRole('button', { name: 'Not now' }).click();
+  // ADR-0142 Amendment A: a version the machine keeps, switched back to without a download.
+  await page.getByRole('button', { name: 'Go back to 2.0.4' }).click();
+  await dialog.getByText('Goes to').waitFor();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(out, `settings-agent-go-back-kept-${scheme}.png`) });
+  await dialog.getByRole('button', { name: 'Not now' }).click();
   await ctx.close();
 }
 await browser.close();

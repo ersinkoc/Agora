@@ -5,8 +5,8 @@ Accepted: 2026-12-01 (the maintainer's "evet hepsine evet" of 2026-12-01, to age
 
 Built: the schema (20e8a45bb, t-397) and the node, the hub's gate and `agora agent source add` (t-616): the list is
 `<AGORA_HOME>/agent-list.json`, `agents.install = on | off` (default on, offered only once a list is kept), going back (item 6)
-to the list's own version when it is below the installed one, named outright and signed as `GO_BACK` (t-618; a kept version the list
-no longer names is a later step). The window: Settings → Agents, "Install on this machine" (t-616),
+to the list's own version when it is below the installed one, named outright and signed as `GO_BACK` (t-618), and to a version the
+machine keeps (Amendment A, t-624). The window: Settings → Agents, "Install on this machine" (t-616),
 which signs only a plan whose hash it computed from the fields it shows.
 
 ## Context
@@ -157,6 +157,32 @@ not fixed here: they are the next free ones on main when it is built (other appr
    ADR-0106). The hub cannot widen anything: the node plans from its own list, verifies the device's signature itself, and its policy
    line `agents.install = off` refuses every `AgentInstall` (`node.policy_denied`, `rule = install_off`). No mesh tool installs (ADR-0087
    item 11), and an agent's message never fills a field of these commands.
+
+## Amendment A: going back to a version the machine keeps (2026-12-02, item 6 part 2, t-624)
+
+Recorded by agent-113 under the maintainer's standing yes to additive schema in accepted ADRs (2026-12-01), before it is built.
+
+1. `AgentPackage` gains `repeated string kept_versions = 9;`: the versions installed earlier and still kept on this machine
+   (`<AGORA_HOME>/agents/<name>/<version>`) that a plan may go back to. Only versions strictly below the installed one, not the list's own
+   version, inside the entry's `range` (`min..=max` on major.minor.patch); a `pin` or `track` entry lists none, and neither does a
+   revoked publisher's. Each install writes a record beside its program (`.agora-origin`: the publisher's id and key and the program's
+   SHA-256). A kept version is offered only when its folders and program are the owner's own and others cannot write them (as for the
+   live install: checked on Unix; on Windows the owner-only ACL set at install keeps them) and its record names the entry's current
+   publisher and key, so a version installed from a publisher since replaced or revoked never
+   comes back under the new one's name; a version installed before records were written is not offered. The newer release a person
+   went back from (still kept) is never offered: going forward again is the list's own version, an ordinary update. The list and the
+   plan use one rule (the plan also reads the bytes), and the window offers no going back while the live install is `broken` (a display rule: the node's plan does not consult it). A kept
+   program without its execute bit is listed and fails `verify` after the signature, changing nothing.
+2. `AgentInstallPlan` with such a version plans a re-link, no download: `AgentInstallAction` keeps its shape (no new field, the signing
+   vectors stay), with `installer = "kept"`, `url`, `archive_path` and `signature_key` empty, `sha256` the program file's SHA-256 as the node
+   reads it now (refused, `agent.install.not_offered`, when it is no longer the recorded one), `target_dir` the kept folder,
+   `change = GO_BACK`. The window shows "kept on this machine" where it shows the source, and refuses a plan for another agent or
+   version than it asked about.
+3. It is approved as item 6 says (named outright, signed as `GO_BACK`). Under the install lock the node plans again from the list and
+   reads the program again: bytes changed since the plan are refused. It runs the entry's `verify`, reads the hash once more, then moves
+   the launcher and `current`; a failure puts the launcher back and never removes the kept folder. What a re-link proves: the bytes are
+   the ones the person's signature names and the ones recorded when the entry's current publisher's release was installed, and they
+   pass `verify` now; that the record itself is true rests on the folder being the owner's own, as for every installed version.
 
 ## Consequences
 

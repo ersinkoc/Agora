@@ -27,7 +27,7 @@ const PLAN: InstallPlan = {
 };
 const MACHINE = { id: 'laptop', name: 'laptop' };
 const pkg = (name: string, state: string, over: Partial<Package> = {}): Package => ({
-  name, display: name, publisher: 'example', version: '1.4.2', installedVersion: '', state, yours: false, changelog: '', ...over,
+  name, display: name, publisher: 'example', version: '1.4.2', installedVersion: '', state, yours: false, changelog: '', kept: [], ...over,
 });
 
 let host: HTMLDivElement;
@@ -59,7 +59,7 @@ describe('installing an agent from the window', () => {
   });
 
   it('offers going back where the list names a version below the installed one, and names that version in the plan and the send', async () => {
-    const back = { ...PLAN.action, version: '0.8.0', installedVersion: '0.9.0', change: 4 };
+    const back = { ...PLAN.action, name: 'codex', version: '0.8.0', installedVersion: '0.9.0', change: 4 };
     const backPlan: InstallPlan = { action: back, hash: new Uint8Array(await crypto.subtle.digest('SHA-256', actionBytes(back) as BufferSource)) };
     const plan = vi.fn(async () => backPlan);
     const install = vi.fn(async () => 'install-9');
@@ -76,6 +76,45 @@ describe('installing an agent from the window', () => {
     act(() => inDialog.click());
     await settle();
     expect(install).toHaveBeenCalledWith('laptop', backPlan, '0.8.0');
+  });
+
+  it('offers going back to a version the machine keeps, shows it as kept with no source, and names it in the plan and the send', async () => {
+    const kept = { ...PLAN.action, version: '1.3.0', installedVersion: '1.4.2', change: 4, installer: 'kept', url: '', archivePath: '', signatureKey: '',
+      targetDir: '/home/a/.agora/agents/opencode/1.3.0' };
+    const keptPlan: InstallPlan = { action: kept, hash: new Uint8Array(await crypto.subtle.digest('SHA-256', actionBytes(kept) as BufferSource)) };
+    const plan = vi.fn(async () => keptPlan);
+    const install = vi.fn(async () => 'install-3');
+    const actions: InstallActions = { list: async () => [pkg('opencode', 'installed', { installedVersion: '1.4.2', kept: ['1.3.0'] }), pkg('codex', 'installed', { installedVersion: '1.4.2' })], plan, install };
+    act(() => root.render(<InstallList machine={MACHINE} actions={actions} finished={[]} />));
+    await settle();
+    // One button, on the entry that keeps a version.
+    expect([...document.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Go back to 1.3.0']);
+    act(() => button(/^Go back to 1\.3\.0$/)!.click());
+    await until('Goes to');
+    expect(plan).toHaveBeenCalledWith('laptop', 'opencode', '1.3.0');
+    const shown = text();
+    expect(shown).toContain('1.4.2 → 1.3.0');
+    expect(shown).toContain('kept on this machine from an earlier install');
+    expect(shown).toContain('without downloading anything');
+    expect(shown).toContain('its checksum as the machine reads it now');
+    const inDialog = [...document.querySelectorAll('[role=alertdialog] button')].find((b) => b.textContent === 'Go back to 1.3.0') as HTMLButtonElement;
+    act(() => inDialog.click());
+    await settle();
+    expect(install).toHaveBeenCalledWith('laptop', keptPlan, '1.3.0');
+  });
+
+  it('never shows a plan for another version than the one asked to go back to, and offers no going back from a broken install', async () => {
+    const other = { ...PLAN.action, version: '1.2.0', installedVersion: '1.4.2', change: 4, installer: 'kept', url: '' };
+    const otherPlan: InstallPlan = { action: other, hash: new Uint8Array(await crypto.subtle.digest('SHA-256', actionBytes(other) as BufferSource)) };
+    const install = vi.fn(async () => 'x');
+    act(() => root.render(<InstallDialog machine={MACHINE} pkg={pkg('opencode', 'installed', { kept: ['1.3.0'] })} goBack="1.3.0"
+      actions={{ list: async () => [], plan: async () => otherPlan, install }} finished={[]} onClose={() => {}} />));
+    await until('does not match its own summary');
+    expect(button(/^Go back to/)).toBeUndefined();
+    act(() => root.render(<InstallList machine={MACHINE} actions={{ list: async () => [pkg('opencode', 'broken', { kept: ['1.3.0'] })], plan: async () => PLAN, install }} finished={[]} />));
+    await settle();
+    expect(button(/^Go back to/)).toBeUndefined();
+    expect(install).not.toHaveBeenCalled();
   });
 
   it('shows the machine\'s plan, signs it, and says how it ended', async () => {

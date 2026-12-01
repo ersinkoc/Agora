@@ -272,12 +272,21 @@ function useDemoInstalls(): { actions: InstallActions; finished: InstallFinished
   const [finished, setFinished] = useState<InstallFinished[]>([]);
   const actions = useMemo<InstallActions>(() => ({
     list: async () => [
-      { name: 'opencode', display: 'OpenCode', publisher: 'sst', version: '1.4.2', installedVersion: '', state: 'missing', yours: false, changelog: '' },
-      { name: 'codex', display: 'Codex', publisher: 'openai', version: '0.9.0', installedVersion: '0.8.0', state: 'outdated', yours: false, changelog: '' },
-      { name: 'claude-code', display: 'Claude Code', publisher: 'anthropic', version: '2.1.0', installedVersion: '2.1.0', state: 'installed', yours: false, changelog: '' },
-      { name: 'gemini', display: 'Gemini CLI', publisher: 'google', version: '0.8.5', installedVersion: '0.9.0', state: 'newer', yours: false, changelog: '' },
+      { name: 'opencode', display: 'OpenCode', publisher: 'sst', version: '1.4.2', installedVersion: '', state: 'missing', yours: false, changelog: '', kept: [] },
+      { name: 'codex', display: 'Codex', publisher: 'openai', version: '0.9.0', installedVersion: '0.8.0', state: 'outdated', yours: false, changelog: '', kept: [] },
+      { name: 'claude-code', display: 'Claude Code', publisher: 'anthropic', version: '2.1.0', installedVersion: '2.1.0', state: 'installed', yours: false, changelog: '', kept: ['2.0.4'] },
+      { name: 'gemini', display: 'Gemini CLI', publisher: 'google', version: '0.8.5', installedVersion: '0.9.0', state: 'newer', yours: false, changelog: '', kept: [] },
     ],
     plan: async (node, name, asked) => {
+      if (name === 'claude-code') {
+        // ADR-0142 Amendment A: a version the machine keeps, switched back to without a download.
+        const action: InstallAction = {
+          nodeId: node, name, display: 'Claude Code', version: asked, installedVersion: '2.1.0', change: 4, installer: 'kept', platform: 'linux-x86_64',
+          url: '', sha256: 'b'.repeat(64), archivePath: '', publisher: 'anthropic', publisherKey: '2'.repeat(64), signatureKey: '',
+          targetDir: `/home/you/.agora/agents/${name}/${asked}`, launcher: 'claude', listVersion: 7, verifyArgs: ['--version'],
+        };
+        return { action, hash: new Uint8Array(await crypto.subtle.digest('SHA-256', actionBytes(action) as BufferSource)) };
+      }
       const back = name === 'gemini';
       const version = back ? asked || '0.8.5' : name === 'codex' ? '0.9.0' : '1.4.2';
       const action: InstallAction = {

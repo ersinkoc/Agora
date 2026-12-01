@@ -160,11 +160,12 @@ checkpoint and retention decision.
 
 ## M2. Finish what is half built (all ADRs Accepted)
 
-- [ ] **M2.1 Install coding agents from the window** (ADR-0087)
+- [x] **M2.1 Install coding agents from the window** (ADR-0087)
   - [x] an archive reader for `.tar.gz` (flate2 + tar; decided 2026-11-30), `.zip` later for Windows
   - [x] the protocol (ADR-0142): the schema, the node's own list (`agora agent source add`), the plan and the signed install (t-616)
   - [x] the window's "Add an agent": the signed list, what is installed where, install with a person's signed approval (t-616)
-  - [ ] update and roll back from the window (the CLI already keeps the previous version)
+  - [x] update and roll back from the window: update to the list's version (t-616), go back to the list's lower version (t-618) or to
+    a version the machine keeps (t-624, ADR-0142 Amendment A)
 - [x] **M2.2 Pickers everywhere** (ADR-0066): the terminal client's start picker for model, effort and mode (#1242); remembering the
   last choice per kind and machine (web window and terminal client; never how the agent acts)
 - [ ] **M2.3 Confinement** (ADR-0047, ADR-0050, ADR-0083)

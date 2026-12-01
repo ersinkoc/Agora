@@ -1481,6 +1481,7 @@ message AgentPackage {
   AgentPackageState state = 6;
   bool installed_by_you = 7;        // a program of that name found outside Agora's folder (left alone)
   string changelog = 8;             // https link from the entry
+  repeated string kept_versions = 9; // versions kept on this machine a plan may go back to (ADR-0142 Amendment A)
 }
 
 enum AgentPackageState {

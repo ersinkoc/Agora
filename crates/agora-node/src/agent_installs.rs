@@ -130,6 +130,11 @@ impl Installs {
                     state: state.into(),
                     installed_by_you: yours,
                     changelog: entry.changelog.clone(),
+                    // Not while the live install is unsafe to use: going back is offered from a sound state only.
+                    kept_versions: platform
+                        .filter(|_| state != AgentPackageState::Broken)
+                        .map(|p| inst::kept_versions(&list, name, p, &self.home))
+                        .unwrap_or_default(),
                 })
             })
             .collect();
@@ -139,7 +144,7 @@ impl Installs {
         })
     }
 
-    /// The node's plan for `name` at `version` (empty: the list's). Another version (going back, ADR-0142 item 6) is a later step.
+    /// The node's plan for `name` at `version` (empty: the list's; another one only a version this machine keeps, ADR-0142 Amendment A).
     fn plan(
         &self,
         list: &agora_adapters::agent_packages::AgentList,
@@ -152,14 +157,7 @@ impl Installs {
                 detail: "unknown_name".into(),
             });
         }
-        let plan = inst::plan(list, name, &this_platform()?, &self.home)?;
-        if !version.is_empty() && version != plan.version {
-            return Err(InstallError {
-                code: Code::NotOffered,
-                detail: "version".into(),
-            });
-        }
-        Ok(plan)
+        inst::plan_version(list, name, version, &this_platform()?, &self.home)
     }
 
     /// `AgentInstallPlan`: the exact action and its hash.
@@ -260,13 +258,9 @@ impl Installs {
                             detail: "unknown_name".into(),
                         });
                     }
-                    let plan = inst::plan(&list, &name, &this_platform()?, &home)?;
-                    if !version.is_empty() && version != plan.version {
-                        return Err(InstallError {
-                            code: Code::NotOffered,
-                            detail: "version".into(),
-                        });
-                    }
+                    // A kept version's program is read again here: a folder changed since the plan is `approval_mismatch`.
+                    let plan =
+                        inst::plan_version(&list, &name, &version, &this_platform()?, &home)?;
                     let approval = Approval::signed(
                         &plan,
                         &node_id,
@@ -396,6 +390,11 @@ mod tests {
     struct Home(PathBuf);
     impl Home {
         fn with_list(tag: &str, version: &str) -> Self {
+            Self::with_policy(tag, version, json!({"version_policy": "track"}))
+        }
+
+        /// [`Self::with_list`] with the entry's policy fields (`version_policy`, `min`, `max`) as given.
+        fn with_policy(tag: &str, version: &str, policy: serde_json::Value) -> Self {
             let home =
                 std::env::temp_dir().join(format!("agora-installs-{tag}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&home);
@@ -403,7 +402,7 @@ mod tests {
             let root = Ed25519KeyPair::from_seed_unchecked(&[1; 32]).unwrap();
             let publisher = Ed25519KeyPair::from_seed_unchecked(&[2; 32]).unwrap();
             let platform = agora_platform::platform_key().unwrap();
-            let payload = json!({
+            let mut payload = json!({
                 "version": 3, "expires_ms": 4_000_000_000_000_u64,
                 "publishers": [{"id": "fake-official", "key": hex(publisher.public_key().as_ref()), "revoked": false}],
                 "agents": [{
@@ -416,8 +415,11 @@ mod tests {
                         "url": "https://agents.example.com/fake-agent", "sha256": "00".repeat(32)
                     }}},
                 }],
-            })
-            .to_string();
+            });
+            for (k, v) in policy.as_object().unwrap() {
+                payload["agents"][0][k] = v.clone();
+            }
+            let payload = payload.to_string();
             let envelope =
                 json!({"payload": payload, "sig": hex(root.sign(payload.as_bytes()).as_ref())})
                     .to_string();
@@ -658,11 +660,10 @@ mod tests {
         unnamed.version.clear();
         let e = i.start_with(&unnamed, |_, _| unreachable!()).unwrap_err();
         assert_eq!(e.code, ErrorCode::AgentInstallDowngrade);
-        i.start_with(&named, |_, replan| {
-            assert!(
-                replan().is_ok(),
-                "the plan made again under the lock is approved too"
-            );
+        // Carried out of the install thread: a panic there would not fail the test.
+        let (tx, rx) = std::sync::mpsc::channel();
+        i.start_with(&named, move |_, replan| {
+            let _ = tx.send(replan().is_ok());
             Err(InstallError {
                 code: Code::DownloadFailed,
                 detail: "test".into(),
@@ -670,6 +671,105 @@ mod tests {
         })
         .unwrap();
         settled(&i);
+        assert!(
+            rx.recv().unwrap(),
+            "the plan made again under the lock is approved too"
+        );
+    }
+
+    /// ADR-0142 Amendment A: under a `range`, the list names the version this machine keeps below the installed one, and going back to
+    /// it is a re-link of that folder, planned and signed with the program's hash as read; a folder changed after the plan is refused.
+    #[test]
+    fn going_back_to_a_kept_version_is_listed_planned_and_checked_again() {
+        let home = Home::with_policy(
+            "kept",
+            "1.1.0",
+            json!({"version_policy": "range", "min": "1.0.0", "max": "1.9.9"}),
+        );
+        let dir = inst::agents_dir(&home.0).join("fake-agent");
+        let exe = format!("fake-agent{}", agora_platform::EXECUTABLE_SUFFIX);
+        for v in ["1.0.0", "1.1.0"] {
+            std::fs::create_dir_all(dir.join(v)).unwrap();
+            // As an install leaves them: the owner's only (a folder or file others could write is not offered).
+            for d in [inst::agents_dir(&home.0), dir.clone(), dir.join(v)] {
+                agora_platform::restrict_to_owner(&d).unwrap();
+            }
+            let program = format!("program {v}");
+            agora_platform::write_private(&dir.join(v).join(&exe), program.as_bytes()).unwrap();
+            // The record each install writes (who published it, the program's SHA-256).
+            let sha = hex(ring::digest::digest(&ring::digest::SHA256, program.as_bytes()).as_ref());
+            let key = hex(Ed25519KeyPair::from_seed_unchecked(&[2; 32])
+                .unwrap()
+                .public_key()
+                .as_ref());
+            agora_platform::write_private(
+                &dir.join(v).join(".agora-origin"),
+                format!("agora-origin-v1\nfake-official\n{key}\n{sha}\n").as_bytes(),
+            )
+            .unwrap();
+        }
+        std::fs::write(dir.join("current"), "1.1.0").unwrap();
+        let i = home.installs(false);
+        let list = i.packages().unwrap();
+        assert_eq!(list.packages[0].kept_versions, ["1.0.0"]);
+        let plan = i
+            .plan_result(&v1::AgentInstallPlan {
+                name: "fake-agent".into(),
+                version: "1.0.0".into(),
+            })
+            .unwrap();
+        let action = plan.action.unwrap();
+        assert_eq!(
+            (
+                action.installer.as_str(),
+                action.url.as_str(),
+                action.change()
+            ),
+            ("kept", "", v1::AgentInstallChange::GoBack)
+        );
+        let named = signed(&i, "1.0.0");
+        // What the replan under the lock said, carried out of the install thread (a panic there would not fail the test).
+        let (tx, rx) = std::sync::mpsc::channel();
+        let said = tx.clone();
+        i.start_with(&named, move |_, replan| {
+            let _ = said.send(replan().map(|(p, _)| p.is_kept()));
+            Err(InstallError {
+                code: Code::VerifyFailed,
+                detail: "test".into(),
+            })
+        })
+        .unwrap();
+        settled(&i);
+        assert_eq!(
+            rx.recv().unwrap(),
+            Ok(true),
+            "the same folder is approved under the lock"
+        );
+        let kept = dir.join("1.0.0").join(&exe);
+        i.start_with(&named, move |_, replan| {
+            std::fs::write(&kept, "changed after the plan").unwrap();
+            let _ = tx.send(replan().map(|(p, _)| p.is_kept()));
+            Err(InstallError {
+                code: Code::NotOffered,
+                detail: "version".into(),
+            })
+        })
+        .unwrap();
+        settled(&i);
+        // Bytes that are no longer the ones its install recorded: nothing is approved.
+        let refused = rx.recv().unwrap().unwrap_err();
+        assert_eq!(
+            (refused.code, refused.detail.as_str()),
+            (Code::NotOffered, "version")
+        );
+        // A version the machine does not keep is not offered.
+        let e = i
+            .plan_result(&v1::AgentInstallPlan {
+                name: "fake-agent".into(),
+                version: "1.0.5".into(),
+            })
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::AgentInstallNotOffered);
     }
 
     #[test]

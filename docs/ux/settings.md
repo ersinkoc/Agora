@@ -14,8 +14,9 @@
   machine) and **Install** or **Update** where it helps. That opens the machine's own plan (agent, publisher, version, from where, where
   it goes, how the download is checked) with **Not now** focused; the window signs only a plan whose hash it computed itself from the
   fields shown, and says how the install ended (`settings-agent-install-*.png`). Where the list names a version below the one installed
-  (the publisher withdrew a release), **Go back to X** opens the same plan marked as going back (`settings-agent-go-back-*.png`). Not built
-  yet: going back to an older version the machine keeps but the list no longer names, saved defaults per agent.
+  (the publisher withdrew a release), **Go back to X** opens the same plan marked as going back (`settings-agent-go-back-*.png`). Where the
+  list's entry allows a range, **Go back to X** also offers the newest version the machine keeps from an earlier install, switched back
+  to with no download (`settings-agent-go-back-kept-*.png`; ADR-0142 Amendment A). Not built yet: saved defaults per agent.
 - **Shared with agents** (ADR-0122, owner only): MCP servers every agent gets at its start, on every machine that trusts the device
   that published them. In the web window today: Settings → Shared with agents (`#/device/shared`) lists each server (its program or
   address, every project or one) with what each machine refused, in words; **Add a server** and **Change** open a form (a program
