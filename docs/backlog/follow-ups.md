@@ -72,6 +72,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   node ↔ hub over the network) shows the same p50 36.4 / p95 36.6 ms, so the leg is hub ↔ node. Next: timestamps on one key at the hub
   (key in, forwarded), the node (socket in, PTY write, PTY read, echo out) and the hub again (echo in, sent), on a throw-away build,
   to name the timer or buffer; a fix is a hot-path change with a benchmark. On Windows the same constant shows on one machine too.
+- **Plugin frames in WebKitGTK** (t-318, 2026-12-01): in the Linux desktop app (WebKitGTK 2.52.6) the plugin frame's own script is refused
+  under the hub's frame policy, so no plugin runs there. `script-src 'self'` of a sandboxed, opaque-origin frame matches nothing in this
+  engine; written with the frame's own origin next to it (`script-src 'self' <origin> blob:`, the same in `style-src`), it runs and the
+  gesture proof passes (docs/ux/plugins.md, Tests). Fix in the hub's `PLUGIN_FRAME_CSP` (`crates/agora-hub/src/web.rs`): add the
+  page's own origin, which the hub knows from the request's checked Host, beside `'self'`. Security-relevant (ADR-0114's frame policy):
+  review before push, and keep `scripts/hub-headers.mjs` and the e2e scripts in step with it.
 - **Durable node handoff writes**: the node writes, syncs and prunes records while it holds the broker mutex. Measured 2026-11-30 on
   blackview (NVMe, load average 4, three runs of 1024 inserts of 30 KiB records): an insert (file and folder synced) takes 6-8 ms at
   p50 and p99 under 10 ms, but its worst was 0.35-1.1 s (a sync stall), during which every mesh call on that node waits; pruning a

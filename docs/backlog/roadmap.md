@@ -269,7 +269,9 @@ frame with grants and safe mode (#1218, #1236, #1238), and its evidence audit (#
     Activation lasted about 5 s in both engines (2026-11-28, Playwright's builds). WKWebView on macOS, in the desktop app itself:
     passed, 3 runs of 3, about 5.1 s (2026-11-30, t-317; how in [plugins](../ux/plugins.md#tests)). WebView2 on Windows, in the
     desktop app itself over the DevTools protocol: passed in 14 runs of 16, 5.07–5.10 s (2026-12-01, t-560; two early runs failed one
-    check, not seen again). Not yet run in WebKitGTK on Linux: until it is, an engine where it fails answers `no-gesture` (B3).
+    check, not seen again). WebKitGTK on Linux, in the desktop app itself (2026-12-01, t-318): the gesture facts hold (15 of 15,
+    3 runs of 3, 5.05–5.09 s) only once the frame's own origin is written next to `'self'`; under the hub's frame policy as it is, the
+    frame's script is refused and no plugin runs there at all (follow-ups "Plugin frames in WebKitGTK").
   - [x] P1 UI actions: open a pane, focus an agent, prepare a prompt the person reads and sends: `pane.open`, `agent.focus` and
     `prompt.prepare` (build steps 2 and 3; [plugins](../ux/plugins.md#actions-adr-0114-amendment-b-p1), T82)
   - [x] P2 palette commands and keybindings declared by a plugin (the safe-mode key stays unbindable): `commands` in the manifest with
