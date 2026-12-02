@@ -20,6 +20,16 @@ use prost::Message;
 pub const CAPABILITY: &str = "hub.record";
 /// The record this node took, in its data folder (protobuf, owner-only, written whole).
 pub const FILE: &str = "hub-record";
+/// ADR-0086 step 3: the record this node followed before a takeover's (kept when the takeover's record moved the pin): the old hub's
+/// addresses, which the proof-only notify ([`crate::hub_notify`]) dials.
+pub const BEFORE_FILE: &str = "hub-record.before";
+
+/// The record this node followed before the takeover it follows now, if it kept one.
+pub fn read_before(dir: &Path) -> Option<HubRecord> {
+    let bytes =
+        agora_platform::read_small_regular_file_no_follow(&dir.join(BEFORE_FILE), MAX_FILE).ok()?;
+    HubRecord::decode(bytes.as_slice()).ok()
+}
 /// The last offer this node refused because another record of the same pair, or a record of another Agora, was offered
 /// (`<code> <epoch> <serial> <signer> <at ms>`): what `agora status` shows the owner. Other refusals (stale, untrusted, malformed) are
 /// in the node's log and its device-trust log only.
@@ -82,8 +92,12 @@ pub fn read_file(path: &Path) -> Option<HubRecord> {
     HubRecord::decode(bytes.as_slice()).ok()
 }
 
-/// ADR-0086 step 3: keeps `r` as this node's record (written whole, durable, owner-only), for `agora node follow` after its checks.
+/// ADR-0086 step 3: keeps `r` as this node's record (written whole, durable, owner-only), for `agora node follow` after its checks; a
+/// record kept before it is kept as the one before when `r` moves the pin (its addresses, for the proof-only notify).
 pub fn keep(dir: &Path, r: &HubRecord) -> std::io::Result<()> {
+    if let Some(k) = read(dir).filter(|k| k.epoch < r.epoch) {
+        agora_platform::write_private_durable(&dir.join(BEFORE_FILE), &k.encode_to_vec())?;
+    }
     agora_platform::write_private_durable(&dir.join(FILE), &r.encode_to_vec())
 }
 
@@ -283,6 +297,13 @@ pub fn offer(
             (true, Some(pin)) => Some(pin),
             (false, _) => None,
         };
+        // A takeover's record: the one before is kept for its addresses (the proof-only notify dials them).
+        if let (true, Some(k)) = (new_ca, &kept) {
+            let _ = agora_platform::write_private_durable(
+                &place.dir.join(BEFORE_FILE),
+                &k.encode_to_vec(),
+            );
+        }
         // Durable: a torn file would read as no record and drop the epoch this node states (the fencing) to 0.
         agora_platform::write_private_durable(&place.dir.join(FILE), &r.encode_to_vec())
             .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "hub-record"))?;
@@ -741,6 +762,8 @@ mod tests {
         );
         assert_eq!(read(&d), Some(takeover.clone()));
         assert_eq!(*pins.0.lock().unwrap(), [(new_ca.0.clone(), 2)]);
+        // The record before is kept for the old hub's addresses (the proof-only notify).
+        assert_eq!(read_before(&d), Some(first.clone()));
         // Its addresses are dialled first; the link's own (the old hub's) last.
         assert_eq!(
             dial_urls("wss://old.local:7443", Some(&d)),

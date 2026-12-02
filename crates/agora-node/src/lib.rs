@@ -36,6 +36,7 @@ pub mod holder;
 pub mod holder_link;
 pub mod holder_note;
 pub mod hub_find;
+pub mod hub_notify;
 pub mod hub_record;
 pub mod launch_options;
 pub mod lease_renewal;

@@ -1027,6 +1027,30 @@ impl CertSource for Renewer {
         ));
         Ok(())
     }
+
+    fn previous_ca(&self, epoch: u64) -> Option<(String, std::time::SystemTime)> {
+        let _guard = (self.hold)().ok()?;
+        let name = format!("ca.pem.before-{epoch}");
+        let at = std::fs::metadata(self.dir.join(&name))
+            .ok()?
+            .modified()
+            .ok()?;
+        Some((read(&self.dir, &name)?, at))
+    }
+
+    fn drop_previous_ca(&self, epoch: u64) {
+        if let Ok(_guard) = (self.hold)() {
+            if self
+                .ops
+                .remove(&self.dir.join(format!("ca.pem.before-{epoch}")))
+                .is_ok()
+            {
+                self.log(format!(
+                    "link: the certificate authority before hub epoch {epoch} is no longer kept"
+                ));
+            }
+        }
+    }
 }
 
 /// A running timer. Dropping it stops the thread.

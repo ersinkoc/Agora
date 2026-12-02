@@ -177,6 +177,13 @@ pub trait CertSource: Send + Sync {
     fn pin_ca(&self, _ca_pem: &str, _epoch: u64) -> std::io::Result<()> {
         Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
     }
+    /// ADR-0086 step 3: the CA pinned before epoch `epoch`'s takeover (`ca.pem.before-<epoch>`) and when it was set aside: read **only**
+    /// by the proof-only notify ([`crate::hub_notify`]), never by a dial that serves. `None`: there is none.
+    fn previous_ca(&self, _epoch: u64) -> Option<(String, std::time::SystemTime)> {
+        None
+    }
+    /// ADR-0086 step 3: deletes `ca.pem.before-<epoch>` (its window ended, or the old hub answered).
+    fn drop_previous_ca(&self, _epoch: u64) {}
 }
 
 /// Everything needed to dial the hub. PEM texts, as written at enrollment.
@@ -2624,6 +2631,23 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                     note(crate::link_state::LinkState::Connecting);
                     // ADR-0086 step 3: since when the hub has not taken a connection, and when this node next looks for where its
                     // Agora's hub serves now (`hub_find`).
+                    // ADR-0086 step 3: the proof-only notify of the old hub (`hub_notify`), on its own task, once a minute at most
+                    // (each address once an hour), for as long as the link runs.
+                    {
+                        let (link, stop) = (link.clone(), Arc::clone(&stop));
+                        tokio::spawn(async move {
+                            let mut last = std::collections::HashMap::new();
+                            while !stop.load(Ordering::Acquire) {
+                                crate::hub_notify::pass(&link, &mut last).await;
+                                for _ in 0..600 {
+                                    if stop.load(Ordering::Acquire) {
+                                        return;
+                                    }
+                                    tokio::time::sleep(Duration::from_millis(100)).await;
+                                }
+                            }
+                        });
+                    }
                     let mut down_since: Option<std::time::Instant> = None;
                     let mut look_at: Option<std::time::Instant> = None;
                     let mut look_every = crate::hub_find::LOOK_AFTER;
@@ -3201,6 +3225,50 @@ mod tests {
         // On epoch 1 a hub without its record (restored) is still served.
         let ((_, (_, next)), _) = run("restored", 1, 0);
         assert_eq!(next, Some(kinds::RESUME));
+    }
+
+    /// ADR-0086 step 3: the serving dial never trusts the CA set aside at a takeover. With the new CA pinned, the old hub (its server
+    /// certificate of the CA before) is not reached at all; only the proof-only notify, with its own connector, reaches it.
+    #[test]
+    fn the_serving_dial_never_trusts_the_ca_before_a_takeover() {
+        use crate::hub_notify::tests::{leaf, old_hub, test_ca};
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let (old, new) = (test_ca("old"), test_ca("new"));
+            let (cert, key) = leaf(&old, false);
+            let (url, hub) = old_hub(&old, Some(2), None);
+            let link = HubLink {
+                shared: None,
+                mesh_out: None,
+                url: url.clone(),
+                ca_pem: new.pem.clone(),
+                cert_pem: cert.clone(),
+                key_pem: key.clone(),
+                commands: None,
+                grants: None,
+                mesh: None,
+                devices: None,
+                state_dir: None,
+                certs: None,
+                spawner: None,
+            };
+            assert!(dial_hub(&link, &url).await.is_err());
+            // The same old hub, through the proof-only notify (which trusts the CA before): reached.
+            let (url2, hub2) = old_hub(&old, Some(2), None);
+            let r = agora_protocol::v1::HubRecord {
+                epoch: 2,
+                ..Default::default()
+            };
+            assert_eq!(
+                crate::hub_notify::notify_once(&url2, &old.pem, &cert, &key, &r).await,
+                crate::hub_notify::Outcome::Answered
+            );
+            hub.abort();
+            let _ = hub2.await;
+        });
     }
 
     /// What the fake hub does once the handshake is over.

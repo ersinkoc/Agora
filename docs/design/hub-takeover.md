@@ -235,6 +235,31 @@ until the person opens the new one (ADR-0086 section 5, stated there).
   trusted, the gated `GET`) and offers it to itself (`hub_record::offer`). A record taken is dialled at once. Over IPv6 the machine
   does not ask yet (follow-up).
 
+**How the old hub learns** (agreed with agent-113 while planning P2/P3).
+
+A machine that follows epoch E pins only the new CA, so its serving dial can never reach the old hub. The proof-only connection
+(`hub_notify`) is the one place the CA set aside at the takeover (`ca.pem.before-E`) is read:
+- **What it dials.** The addresses of the record before E (`hub-record.before`, kept when the takeover's record moved the pin) and
+  the link's own URL. It uses a connector of its own, and the certificate names are checked as usual.
+- **What it does there.** It sends its `Hello` with the record, reads at most one frame within 5 s, and closes. No `Resume`, no
+  event and no command go over it, and nothing it hears is kept (not even the epoch reached). An old hub that lies about its epoch
+  gains nothing.
+- **How often.** Each address at most once an hour, whether or not the machine reaches the new hub (the new hub's own machine, NB,
+  is the first to tell the old one), until the old hub says `hub.superseded` or refuses the certificate, or 90 days pass.
+- **When it stops.** It stops for good once the old hub closes with `hub.superseded`, or refuses the machine's certificate. That
+  refusal is what an old hub does once the machine renewed at the new hub.
+- **When the CA before goes.** `ca.pem.before-E` is deleted 90 days after it was set aside (logged), the same span the new hub takes
+  the old certificates for.
+
+The old hub learns in one of three ways:
+- **NB's notify.** The new hub's own machine follows E with `agora node follow` right after the takeover, then tells the old hub.
+- **A followed machine's notify.** Any machine that followed E (offered by the new hub, or found by FIND) tells it the same way.
+- **The old hub's own step-down.** Once any of these reaches it, it offers the record to the epoch-1 machines still on it.
+
+The window, stated plainly: a machine can reach the old hub with its old certificate only until it renews at the new hub (at once
+on its first connection there). After that the old hub refuses its certificate, and only machines that have not renewed, or the
+owner by hand, can tell it.
+
 ## 4. Partition tests (real processes, `agora-fake-agent`, Linux; a TCP proxy in the harness cuts links)
 
 Every test asserts that the fake agent's pid and its output sequence never break, and that no node waits on a hub.
