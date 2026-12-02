@@ -183,8 +183,10 @@ The node saves each accepted receipt before acknowledging the webhook. A private
 repeats by delivery ID or verified body digest. The digest also covers replay with a different
 delivery header, which GitHub leaves outside the body MAC. Pending records survive a restart and
 are retained when the node event log cannot accept them. When the inbox is full, new receipts are
-refused so a capacity failure cannot silently drop acknowledged work. Successfully forwarded
-records eventually leave the deduplication window. The poll remains authoritative for current lists.
+refused so a capacity failure cannot silently drop acknowledged work. The bounded journal
+durably writes one receipt slot at a time. It reuses only slots whose receipts were forwarded
+and are past the deduplication window. Nodes upgrading from the old inbox publish a durable
+migration marker only after saving every old receipt and its forwarding state. The poll remains authoritative for current lists.
 Neither intake nor its receipts grant authority to write to GitHub or control an agent.
 
 ## Implementation status: approvals (T1, T4)

@@ -3,16 +3,13 @@
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-
-use prost::Message;
-use serde::{Deserialize, Serialize};
 
 use crate::daemon::EventSink;
 
@@ -24,6 +21,9 @@ use ring::{digest, hmac};
 use serde_json::Value;
 
 use super::Binding;
+
+mod journal;
+use journal::Inbox;
 
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 
@@ -217,99 +217,6 @@ const HEADER_WINDOW: Duration = Duration::from_millis(750);
 const REQUEST_WINDOW: Duration = Duration::from_secs(5);
 const MAX_CONNECTIONS: usize = 4;
 const ACCEPT_POLL: Duration = Duration::from_millis(25);
-const MAX_RECEIPTS: usize = 2048;
-const RETENTION_MS: u64 = 30 * 24 * 60 * 60 * 1000;
-const MAX_INBOX_BYTES: u64 = 8 * 1024 * 1024;
-
-#[derive(Clone, Deserialize, Serialize)]
-struct Entry {
-    receipt: Vec<u8>,
-    forwarded: bool,
-}
-
-struct Inbox {
-    path: PathBuf,
-    entries: Vec<Entry>,
-}
-
-impl Inbox {
-    fn open(data: &Path) -> io::Result<Self> {
-        let path = data.join("github-webhook-inbox.json");
-        let entries =
-            match agora_platform::read_small_regular_file_no_follow(&path, MAX_INBOX_BYTES) {
-                Ok(bytes) => {
-                    serde_json::from_slice::<Vec<Entry>>(&bytes).map_err(io::Error::other)?
-                }
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
-                Err(error) => return Err(error),
-            };
-        if entries.len() > MAX_RECEIPTS || entries.iter().any(|entry| entry.decode().is_err()) {
-            return Err(io::Error::from(io::ErrorKind::InvalidData));
-        }
-        Ok(Self { path, entries })
-    }
-
-    fn save(&mut self, next: Vec<Entry>) -> io::Result<()> {
-        let bytes = serde_json::to_vec(&next).map_err(io::Error::other)?;
-        if bytes.len() as u64 > MAX_INBOX_BYTES {
-            return Err(io::Error::from(io::ErrorKind::StorageFull));
-        }
-        agora_platform::write_private_durable(&self.path, &bytes)?;
-        self.entries = next;
-        Ok(())
-    }
-
-    fn enqueue(&mut self, delivery: GitHubDeliveryObserved, now: u64) -> io::Result<()> {
-        let mut next = Vec::with_capacity(self.entries.len().saturating_add(1));
-        for entry in &self.entries {
-            let previous = entry.decode()?;
-            if previous.repository_id == delivery.repository_id
-                && previous.installation_id == delivery.installation_id
-                && (previous.delivery_id == delivery.delivery_id
-                    || previous.body_sha256 == delivery.body_sha256)
-            {
-                return Ok(());
-            }
-            if !entry.forwarded
-                || previous
-                    .fact
-                    .as_ref()
-                    .is_some_and(|fact| now.saturating_sub(fact.received_at_ms) <= RETENTION_MS)
-            {
-                next.push(entry.clone());
-            }
-        }
-        if next.len() >= MAX_RECEIPTS {
-            return Err(io::Error::from(io::ErrorKind::StorageFull));
-        }
-        next.push(Entry {
-            receipt: delivery.encode_to_vec(),
-            forwarded: false,
-        });
-        self.save(next)
-    }
-
-    fn forward_one(
-        &mut self,
-        forward: impl FnOnce(GitHubDeliveryObserved) -> io::Result<()>,
-    ) -> io::Result<bool> {
-        let Some(index) = self.entries.iter().position(|entry| !entry.forwarded) else {
-            return Ok(false);
-        };
-        forward(self.entries[index].decode()?)?;
-        let mut next = self.entries.clone();
-        next[index].forwarded = true;
-        self.save(next)?;
-        Ok(true)
-    }
-}
-
-impl Entry {
-    fn decode(&self) -> io::Result<GitHubDeliveryObserved> {
-        GitHubDeliveryObserved::decode(self.receipt.as_slice()).map_err(io::Error::other)
-    }
-}
-
 pub(super) fn start(
     data: &Path,
     port: u16,
@@ -630,6 +537,7 @@ fn parse_header(bytes: &[u8], host: &str) -> Result<Option<Request>, &'static st
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use journal::{write_legacy_fixture, MAX_RECEIPTS, RETENTION_MS};
     use serde_json::json;
 
     const DELIVERY: &str = "01234567-89ab-cdef-0123-456789abcdef";
@@ -771,6 +679,108 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "local durable write measurement"]
+    fn webhook_inbox_at_capacity_measurement() {
+        let dir = std::env::temp_dir().join(format!("agora-webhook-bench-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let receipt = |index: usize, received_at_ms| GitHubDeliveryObserved {
+            project_id: "id:github.com/example-organization/example-repository".into(),
+            repository_id: 14,
+            installation_id: 25,
+            delivery_id: format!("01234567-89ab-cdef-0123-{index:012x}"),
+            body_sha256: digest::digest(&digest::SHA256, &index.to_le_bytes())
+                .as_ref()
+                .to_vec(),
+            fact: Some(GitHubDeliveryFact {
+                received_at_ms,
+                actor_login: "fixture-bot[bot]".into(),
+                subject: Some(if index.is_multiple_of(2) {
+                    Subject::Item(GitHubItemDelivery {
+                        kind: Kind::Issue.into(),
+                        number: 7,
+                        action: Action::Opened.into(),
+                    })
+                } else {
+                    Subject::Push(GitHubPushDelivery {
+                        full_ref: "refs/heads/fixture/example-repository/measurement".into(),
+                        object_id: SHA.into(),
+                    })
+                }),
+            }),
+        };
+        let fixtures = (0..MAX_RECEIPTS).map(|index| (receipt(index, index as u64 + 1), true));
+        let file_bytes = write_legacy_fixture(&dir, fixtures).unwrap();
+        let mut inbox = Inbox::open(&dir).unwrap();
+        let mut enqueues = Vec::new();
+        let mut cycles = Vec::new();
+        let start = Instant::now();
+        for index in 0..80 {
+            let at = start + Duration::from_millis(index as u64 * 5);
+            thread::sleep(at.saturating_duration_since(Instant::now()));
+            let now = RETENTION_MS + index as u64 + 2;
+            let delivery = receipt(MAX_RECEIPTS + index, now);
+            let one = Instant::now();
+            inbox.enqueue(delivery, now).unwrap();
+            enqueues.push(one.elapsed());
+            assert!(inbox.forward_one(|_| Ok(())).unwrap());
+            cycles.push(one.elapsed());
+            assert_eq!(inbox.len(), MAX_RECEIPTS);
+        }
+        let elapsed = start.elapsed();
+        enqueues.sort();
+        cycles.sort();
+        eprintln!(
+            "2048 receipts, {file_bytes} initial bytes, 80 deliveries, offered 200/s, completed {:.1}/s; enqueue p50/p95 {:.2?}/{:.2?}; enqueue+forward p50/p95 {:.2?}/{:.2?}",
+            80.0 / elapsed.as_secs_f64(), enqueues[40], enqueues[75], cycles[40], cycles[75],
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn webhook_inbox_migration_keeps_pending_and_forwarded_receipts() {
+        let dir =
+            std::env::temp_dir().join(format!("agora-webhook-migrate-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let key = key();
+        let raw = serde_json::to_vec(&issue()).unwrap();
+        let pending = verify(
+            &[binding()],
+            17,
+            &key,
+            &headers(&key, "issues", &raw),
+            &raw,
+            10,
+        )
+        .unwrap()
+        .unwrap();
+        let mut delivered = pending.clone();
+        delivered.delivery_id = "01234567-89ab-cdef-0123-456789abcdee".into();
+        delivered.body_sha256 = vec![0; 32];
+        write_legacy_fixture(
+            &dir,
+            [(pending.clone(), false), (delivered.clone(), true)].into_iter(),
+        )
+        .unwrap();
+
+        let mut inbox = Inbox::open(&dir).unwrap();
+        assert_eq!(inbox.len(), 2);
+        inbox.enqueue(delivered, 11).unwrap();
+        assert_eq!(inbox.len(), 2);
+        assert!(inbox
+            .forward_one(|receipt| {
+                assert_eq!(receipt, pending);
+                Ok(())
+            })
+            .unwrap());
+        drop(inbox);
+        let mut inbox = Inbox::open(&dir).unwrap();
+        assert!(!inbox
+            .forward_one(|_| panic!("forwarded before restart"))
+            .unwrap());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn webhook_inbox_recovers_and_deduplicates_before_forwarding() {
         let dir = std::env::temp_dir().join(format!("agora-webhook-inbox-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
@@ -856,7 +866,7 @@ mod tests {
             let mut response = String::new();
             fast.read_to_string(&mut response).unwrap();
             assert!(response.starts_with("HTTP/1.1 204 "), "{response}");
-            assert_eq!(Inbox::open(&dir).unwrap().entries.len(), 1);
+            assert_eq!(Inbox::open(&dir).unwrap().len(), 1);
             drop(slow);
 
             let mut headers_only = connect();
