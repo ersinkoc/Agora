@@ -857,6 +857,68 @@ fn doctor_notes_a_holder_that_speaks_only_link_version_1() {
 }
 
 #[test]
+fn trust_alternates_requires_the_node_and_declines_a_related_agent() {
+    if !supported() {
+        return;
+    }
+    let s = setup("trust-alt");
+    let clone = s.home.join("reference");
+    git(
+        &s.repo,
+        &[
+            "clone",
+            "--quiet",
+            "--no-local",
+            "--reference",
+            s.repo.to_str().unwrap(),
+            s.repo.to_str().unwrap(),
+            clone.to_str().unwrap(),
+        ],
+    );
+    let path = clone.to_str().unwrap();
+    let register = ["node", "trust-alternates", path];
+    let (code, _, err) = cli(&s, &register);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("Could not list agents"), "{err}");
+
+    let launch = serde_json::to_string(&[
+        fake_agent(),
+        "--probe-directory".into(),
+        "fixture-probe.json".into(),
+    ])
+    .unwrap();
+    let manifest = format!(
+        r#"kind = "example"
+display_name = "Example"
+version = "1"
+min_engine = 1
+[process]
+launch = {launch}
+"#
+    );
+    std::fs::write(s.home.join("manifests/example.toml"), manifest).unwrap();
+    let _node = start_node(&s);
+    let (code, out, err) = cli(&s, &register);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("Trusted the recorded Git alternates"), "{out}");
+    assert!(cli(&s, &["doctor"]).1.contains("Git alternates registered"));
+
+    let (code, out, err) = cli(
+        &s,
+        &["agent", "start", "example", "--cwd", path, "--worktree"],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    let (code, _, err) = cli(&s, &register);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("An agent is using"), "{err}");
+    assert_eq!(cli(&s, &["agent", "stop", "agent-1"]).0, 0);
+
+    let (code, _, err) = cli(&s, &["node", "trust-alternates", path, "--untrust"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(!cli(&s, &["doctor"]).1.contains("Git alternates registered"));
+}
+
+#[test]
 fn doctor_reports_agents_and_exits_zero_on_a_healthy_machine() {
     let s = setup("doctor");
     let (code, out, err) = cli(&s, &["doctor"]);

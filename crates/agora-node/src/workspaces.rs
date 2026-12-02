@@ -243,6 +243,9 @@ impl Record {
                 record["alternates"] = json!({ "local": storage(local), "http": storage(http) });
             }
         }
+        if let Some(trusted_record) = &self.links.trusted_record {
+            record["trusted_alternates"] = json!(trusted_record);
+        }
         Some(record)
     }
 
@@ -275,6 +278,9 @@ impl Record {
                 commondir: bytes("commondir")?,
                 gitdir: bytes("gitdir")?,
                 alternates,
+                trusted_record: v
+                    .get("trusted_alternates")
+                    .map(|value| value.as_str().unwrap_or_default().to_owned()),
             },
             checkout: path("checkout")?,
             branch: text("branch")?.to_owned(),
@@ -1588,6 +1594,7 @@ mod tests {
                     local: Some(b"alternate fixtures\n".to_vec()),
                     http: None,
                 },
+                trusted_record: Some("example".to_owned()),
             },
             checkout: "/r".into(),
             branch: "agent/x".into(),

@@ -74,3 +74,17 @@ agora tui
 ```
 
 In `agora tui`, `t` lists the theme. A file that cannot be used is listed as "can't be used", with every reason below it.
+
+## Git checkouts that share object storage
+
+Some checkouts made with `git clone --reference` or `git clone --shared` borrow objects from another local Git directory. To enable the changes view and worktree creation for such a checkout, use the machine that runs the node:
+
+```sh
+agora node trust-alternates /path/to/checkout
+```
+
+Run it for a checkout whose reference stores you have verified, before starting or resuming agents there. Keep the checkout and its reference stores idle until the command finishes. The node must be running. Use the same `--data` and `--socket` arguments as the node if it uses custom paths. Registration is refused while the node knows of an agent in the checkout, a related worktree, or a reference store. This command supports absolute paths to direct local object stores. HTTP, chained alternates, and redirected object directories are refused.
+
+The node keeps the record privately on that machine. If the files or their reference directories change, Git stops answering for that checkout and its derived worktrees. Verify the new settings before registering them again. To remove the record, run `agora node trust-alternates /path/to/checkout --untrust`. Run `agora doctor` to see registered checkouts.
+
+This protection relies on confinement. An unconfined agent runs as your account and can change that account's files, including the registry.

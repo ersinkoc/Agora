@@ -9,6 +9,7 @@ use std::sync::{Mutex, PoisonError};
 
 use agora_core::{ProjectId, Worktree, WorktreeError};
 
+pub mod trusted_alternates;
 mod utf16;
 use agora_protocol::{Error, ErrorCode};
 
@@ -253,6 +254,7 @@ struct Made {
     gitdir: Vec<u8>,
     project: Option<ProjectId>,
     alternates: Alternates,
+    trusted_record: Option<String>,
 }
 
 /// Every worktree this node made and has not removed. Its `.git` file and everything it names can be rewritten by the agent working
@@ -289,6 +291,14 @@ fn record_made(work: &Path, checkout: Option<&Path>) {
         return;
     }
     let alternates = Alternates::read(&common);
+    let trusted_record = if checkout.is_some()
+        && matches!(alternates, Alternates::Recorded { local: Some(_), .. })
+    {
+        // A worktree created from a registered checkout must keep that registration.
+        Some(trusted_for_common(&common).unwrap_or_default())
+    } else {
+        None
+    };
     // Keep the source checkout's project before any agent runs here.
     let project = checkout.and_then(|checkout| discover_checkout(checkout).ok().map(|c| c.project));
     let mut list = made();
@@ -302,6 +312,7 @@ fn record_made(work: &Path, checkout: Option<&Path>) {
         gitdir,
         project,
         alternates,
+        trusted_record,
     });
 }
 
@@ -317,6 +328,7 @@ pub struct MadeLinks {
     pub commondir: Vec<u8>,
     pub gitdir: Vec<u8>,
     pub(crate) alternates: Alternates,
+    pub(crate) trusted_record: Option<String>,
 }
 
 impl MadeLinks {
@@ -343,6 +355,7 @@ pub fn made_links(work: &Path) -> Option<MadeLinks> {
         commondir: m.commondir.clone(),
         gitdir: m.gitdir.clone(),
         alternates: m.alternates.clone(),
+        trusted_record: m.trusted_record.clone(),
     })
 }
 
@@ -366,6 +379,7 @@ pub fn adopt_made(links: &MadeLinks) -> bool {
         gitdir: links.gitdir.clone(),
         project: None,
         alternates: links.alternates.clone(),
+        trusted_record: links.trusted_record.clone(),
     });
     true
 }
@@ -393,7 +407,7 @@ fn made_dirs(dir: &Path) -> Option<Made> {
 /// verified by [`crate::sandbox::git_dirs`] (then an agent may have built them, so what they hold is checked too, [`dirs_contained`]).
 #[derive(Clone, PartialEq, Eq)]
 enum Found {
-    Made(Alternates),
+    Made(Alternates, Option<String>),
     OnDisk,
 }
 
@@ -406,7 +420,12 @@ enum Pin {
     Dirs(PathBuf, PathBuf, PathBuf, Found),
     /// Git directory, checkout root and filesystem identity of the Git directory. G019 pins the
     /// work tree to the folder holding `.git` so repository config cannot relocate it with `core.worktree`.
-    Plain(PathBuf, PathBuf, agora_platform::DirectoryIdentity),
+    Plain(
+        PathBuf,
+        PathBuf,
+        agora_platform::DirectoryIdentity,
+        Option<trusted_alternates::Baseline>,
+    ),
 }
 
 /// A node-made worktree keeps the folders recorded in [`MADE`]. For other selections, check the
@@ -415,10 +434,15 @@ enum Pin {
 /// object and ref reads. [`pin_at`] checks the layout before giving Git explicit paths.
 fn pin(dir: &Path) -> Pin {
     if let Some(m) = made_dirs(dir) {
-        if !m.alternates.still_holds(&m.common) {
+        if !made_alternates_hold(&m.common, &m.alternates, m.trusted_record.as_deref()) {
             return Pin::Moved;
         }
-        return Pin::Dirs(m.admin, m.common, m.work, Found::Made(m.alternates));
+        return Pin::Dirs(
+            m.admin,
+            m.common,
+            m.work,
+            Found::Made(m.alternates, m.trusted_record),
+        );
     }
     let plain = agora_platform::canonicalize_plain;
     let Ok(dir) = plain(dir) else {
@@ -450,7 +474,11 @@ fn enclosing_pin(dir: &Path, home: Option<&Path>, temp: Option<&Path>) -> Pin {
         let dotgit = ancestor.join(".git");
         match std::fs::symlink_metadata(&dotgit) {
             Ok(meta) => return pin_at(ancestor, &dotgit, &meta),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if !matches!(trusted_alternates::verified(ancestor), Ok(None)) {
+                    return Pin::Moved;
+                }
+            }
             Err(_) => return Pin::Refused,
         }
     }
@@ -463,6 +491,12 @@ fn enclosing_pin(dir: &Path, home: Option<&Path>, temp: Option<&Path>) -> Pin {
 /// submodule and separate Git directory layouts whose Git data lives outside the checkout.
 /// [`self_contained`] rejects external storage through `commondir`, alternates or links.
 fn pin_at(work: &Path, dotgit: &Path, meta: &std::fs::Metadata) -> Pin {
+    let Ok(trusted) = trusted_alternates::verified(work) else {
+        return Pin::Moved;
+    };
+    if trusted.is_some() && !meta.is_dir() {
+        return Pin::Moved;
+    }
     if is_link(meta) {
         return Pin::Refused;
     }
@@ -490,8 +524,8 @@ fn pin_at(work: &Path, dotgit: &Path, meta: &std::fs::Metadata) -> Pin {
     let Ok(identity) = agora_platform::directory_identity(&git_dir) else {
         return Pin::Refused;
     };
-    if self_contained(&git_dir) {
-        Pin::Plain(git_dir, work.to_path_buf(), identity)
+    if trusted.is_some() || self_contained(&git_dir) {
+        Pin::Plain(git_dir, work.to_path_buf(), identity, trusted)
     } else {
         Pin::Refused
     }
@@ -655,6 +689,26 @@ pub(crate) fn read_link_file(path: &Path) -> std::io::Result<Vec<u8>> {
     agora_platform::read_small_regular_file_no_follow(path, LINK_FILE_MAX)
 }
 
+fn trusted_for_common(common: &Path) -> Option<String> {
+    let checkout = common.parent()?;
+    if checkout.join(".git") != common {
+        return None;
+    }
+    trusted_alternates::verified(checkout)
+        .ok()
+        .flatten()?
+        .fingerprint()
+}
+
+fn made_alternates_hold(
+    common: &Path,
+    snapshot: &Alternates,
+    trusted_record: Option<&str>,
+) -> bool {
+    snapshot.still_holds(common)
+        && trusted_record.is_none_or(|record| trusted_for_common(common).as_deref() == Some(record))
+}
+
 /// A stored pin is checked both before starting Git and after collecting its output.
 fn verify_pin(pinned: &Pin, dir: &Path) -> Result<(), GitError> {
     let holds = match pinned {
@@ -663,15 +717,15 @@ fn verify_pin(pinned: &Pin, dir: &Path) -> Result<(), GitError> {
         Pin::Dirs(admin, common, _, found) => {
             links_hold(admin, common)
                 && match found {
-                    Found::Made(alternates) => {
+                    Found::Made(alternates, trusted_record) => {
                         admin_links_free(admin)
                             && links_free(common)
-                            && alternates.still_holds(common)
+                            && made_alternates_hold(common, alternates, trusted_record.as_deref())
                     }
                     Found::OnDisk => dirs_contained(admin, common),
                 }
         }
-        Pin::Plain(_, work, _) => {
+        Pin::Plain(_, work, _, _) => {
             let dotgit = work.join(".git");
             agora_platform::canonicalize_plain(dir).is_ok_and(|dir| dir.starts_with(work))
                 && std::fs::symlink_metadata(&dotgit)
@@ -749,6 +803,8 @@ fn plain_hardened(dir: &Path, pinned: Pin) -> GitCommand {
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env_remove("GIT_CONFIG_COUNT")
+        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
+        .env_remove("GIT_OBJECT_DIRECTORY")
         .env_remove("GIT_DIR")
         .env_remove("GIT_COMMON_DIR")
         .env_remove("GIT_WORK_TREE");
@@ -759,7 +815,7 @@ fn plain_hardened(dir: &Path, pinned: Pin) -> GitCommand {
                 .env("GIT_COMMON_DIR", common)
                 .env("GIT_WORK_TREE", work);
         }
-        Pin::Plain(git_dir, work, _) => {
+        Pin::Plain(git_dir, work, _, _) => {
             // GIT_COMMON_DIR too: a `commondir` written and taken away again while the command runs (between the two checks) then
             // cannot bring another repository's config or objects; git still reads refs through it (see [`links_hold`]).
             c.env("GIT_DIR", git_dir)
@@ -2123,6 +2179,84 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use super::*;
+
+    #[test]
+    fn owner_reference_clone_reports_its_own_changes() {
+        let source = Repo::new(None);
+        let clone = source.dir.join("reference");
+        assert!(raw_git()
+            .args(["clone", "--quiet", "--no-local", "--reference"])
+            .arg(&source.dir)
+            .arg(&source.dir)
+            .arg(&clone)
+            .status()
+            .expect("reference clone")
+            .success());
+
+        let data = source.dir.join("data");
+        fs::create_dir(&data).expect("data directory");
+        trusted_alternates::set_test_data(&data);
+        let shared = source.dir.join("shared");
+        assert!(raw_git()
+            .args(["clone", "--quiet", "--shared"])
+            .arg(&source.dir)
+            .arg(&shared)
+            .status()
+            .expect("shared clone")
+            .success());
+        trusted_alternates::Baseline::capture(&shared)
+            .expect("shared clone settings")
+            .save(&data)
+            .expect("shared clone record");
+        assert!(status(&shared).is_ok());
+
+        let baseline = trusted_alternates::Baseline::capture(&clone).expect("reference settings");
+        baseline.save(&data).expect("private record");
+        let work = source.wt("w1");
+        create_worktree(&clone, &work, "registered", None)
+            .expect("worktree from registered checkout");
+        let links = made_links(&work).expect("recorded derived worktree");
+        assert!(links.trusted_record.is_some());
+        assert!(status(&work).is_ok());
+        forget_made_worktree(&work);
+        assert!(adopt_made(&links));
+        assert!(status(&work).is_ok());
+
+        fs::write(clone.join("a.txt"), "owner change\n").expect("local change");
+        assert!(diff(&clone, None)
+            .expect("owner checkout diff")
+            .contains("+owner change"));
+
+        let original = pin(&clone);
+        let extra = clone.join(".git/objects/info/http-alternates");
+        fs::write(&extra, []).expect("empty alternate");
+        assert!(matches!(pin(&clone), Pin::Moved));
+        assert!(matches!(
+            verify_pin(&original, &clone),
+            Err(GitError::LinksMoved(_))
+        ));
+        fs::remove_file(extra).expect("restore absence");
+
+        let source_objects = source.dir.join(".git/objects");
+        let saved_objects = source.dir.join("original-objects");
+        fs::rename(&source_objects, &saved_objects).expect("move ordinary object store");
+        fs::create_dir(&source_objects).expect("replacement directory");
+        assert!(matches!(pin(&clone), Pin::Moved));
+        assert!(matches!(pin(&work), Pin::Moved));
+        fs::remove_dir(&source_objects).expect("remove empty replacement");
+        fs::rename(saved_objects, source_objects).expect("restore ordinary object store");
+
+        let git_dir = clone.join(".git");
+        let saved_git_dir = clone.join("original-git");
+        fs::rename(&git_dir, &saved_git_dir).expect("move ordinary Git directory");
+        assert!(matches!(pin(&clone), Pin::Moved));
+        fs::rename(saved_git_dir, git_dir).expect("restore ordinary Git directory");
+
+        trusted_alternates::revoke(&data, &clone).expect("revoke");
+        assert!(matches!(pin(&clone), Pin::Refused));
+        assert!(matches!(pin(&work), Pin::Moved));
+        forget_made_worktree(&work);
+    }
 
     #[test]
     fn made_worktree_rejects_an_added_empty_alternates_file() {
@@ -3591,6 +3725,7 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
             gitdir: Vec::new(),
             project: None,
             alternates: Alternates::Legacy,
+            trusted_record: None,
         };
         made().extend([entry(&outer, "outer"), entry(&inner, "inner")]);
         let found = made_dirs(&inner.join("deep")).map(|m| m.admin);

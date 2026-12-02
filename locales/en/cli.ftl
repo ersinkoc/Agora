@@ -8,6 +8,7 @@ cli-usage =
       agora down [--agents]
       agora service install|remove|status
       agora node run [--socket PATH] [--manifests DIR] [--project PATH]... [--data DIR] [--worktrees DIR] [--resume auto]
+      agora node trust-alternates PATH [--untrust] [--data DIR] [--socket PATH]
       agora agent start KIND [--cwd PATH] [--worktree] [--project NAME] [--name NAME] [--setting ID=VALUE]... [--accept-project-id-change] [--socket PATH]
       agora project init [--cwd PATH] [--socket PATH]
       agora agent stop AGENT_ID [--socket PATH]
@@ -1056,3 +1057,12 @@ cli-workspaces-clean-dry-summary = { $removed } would be removed, { $kept } woul
 
 cli-hub-task-parent-notices-enabled = Parent agents will receive task acceptance notices for the shared board of { $project }.
 cli-hub-task-review-enabled = Review will be used for the shared board of { $project }.
+
+cli-alternates-node-required = Could not list agents on the local node. Start the node and try again.
+cli-alternates-invalid = This checkout does not have supported direct local Git alternates.
+cli-alternates-agent-in-use = An agent is using the checkout, a related worktree, or one of its Git object stores.
+cli-alternates-write-failed = Could not update the node's trusted Git alternates.
+cli-alternates-trusted = Trusted the recorded Git alternates for { $path }.
+cli-alternates-untrusted = Removed the checkout's trusted Git alternates.
+doctor-trusted-alternates = Git alternates registered for { $detail }.
+doctor-trusted-alternates-unreadable = The node's trusted Git alternates registry could not be read.

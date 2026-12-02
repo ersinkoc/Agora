@@ -170,6 +170,7 @@ impl HostKeyboard {
 mod accountcmd;
 mod adaptercmd;
 mod agentcmd;
+mod alternatescmd;
 mod certs;
 mod explaincmd;
 mod frontdoor;
@@ -394,6 +395,7 @@ pub(crate) struct Opts {
     /// ADR-0064: `agora workspaces clean [--older-than AGE] [--dry-run]`.
     older_than: Option<String>,
     dry_run: bool,
+    untrust: bool,
     positional: Vec<String>,
 }
 
@@ -411,6 +413,7 @@ fn parse(args: &[String]) -> Option<Opts> {
             "--socket" => o.socket = Some(it.next()?.into()),
             "--manifests" => o.manifests = Some(it.next()?.into()),
             "--data" => o.data = Some(it.next()?.into()),
+            "--untrust" => o.untrust = true,
             "--cwd" => o.cwd = Some(it.next()?.clone()),
             "--worktree" => o.separate_worktree = true,
             "--again" => o.again = true,
@@ -701,6 +704,7 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         ["node", "enroll"] => Box::new(hubcli::node_enroll),
         ["node", "trust"] => Box::new(trustcli::node_trust),
         ["node", "untrust"] => Box::new(trustcli::node_untrust),
+        ["node", "trust-alternates"] => Box::new(alternatescmd::trust),
         ["node", "secret"] => Box::new(secretcmd::secret),
         ["node", "account"] => Box::new(accountcmd::account),
         ["node", "github"] => Box::new(githubcmd::github),
@@ -805,6 +809,7 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
         manifests_dir: o.manifests.clone().unwrap_or_else(|| h.join("manifests")),
         agora_home: agora_adapters::package::agora_home(),
     });
+    checks.extend(alternatescmd::doctor(o));
     // Certificates last 90 days and renew themselves (ADR-0085): the days left, and what a refused renewal needs.
     checks.extend(certs::checks_now(&hubcli::link_dir(), &hubcli::hub_dir(o)));
     // ADR-0067 rung 3: how the hub is reached from outside this machine, and whether the screen password protects it.
@@ -834,6 +839,8 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
             ("protected-path-reachable", _) => key!("doctor-protected-path-reachable"),
             ("git", Status::Ok) => key!("doctor-git"),
             ("git", _) => key!("doctor-git-missing"),
+            ("trusted-alternates", Status::Ok) => key!("doctor-trusted-alternates"),
+            ("trusted-alternates", _) => key!("doctor-trusted-alternates-unreadable"),
             ("data-dir", Status::Ok) => key!("doctor-data-dir"),
             ("data-dir", _) => key!("doctor-data-dir-unwritable"),
             ("node", Status::Ok) => key!("doctor-node"),
@@ -1048,6 +1055,7 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
     if let Some(parent) = cfg.socket.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
+    agora_node::git::trusted_alternates::configure(&cfg.data_dir);
     // ADR-0079: agents start through the terminal holder where there is one, so they outlive this node.
     let node = match Node::start_with_holder(&cfg, hold::setup_for_node(&h)) {
         Ok(n) => n,

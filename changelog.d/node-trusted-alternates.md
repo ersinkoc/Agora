@@ -1,0 +1,1 @@
+- An owner can register local Git object stores so reference and shared clones work in the changes view and can create worktrees.

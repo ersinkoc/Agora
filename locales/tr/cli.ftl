@@ -8,6 +8,7 @@ cli-usage =
       agora down [--agents]
       agora service install|remove|status
       agora node run [--socket YOL] [--manifests DİZİN] [--project YOL]... [--data DİZİN] [--worktrees DİZİN] [--resume auto]
+      agora node trust-alternates PATH [--untrust] [--data DIR] [--socket PATH]
       agora agent start TÜR [--cwd YOL] [--worktree] [--project AD] [--name AD] [--setting KİMLİK=DEĞER]... [--accept-project-id-change] [--socket YOL]
       agora project init [--cwd YOL] [--socket YOL]
       agora agent stop AJAN_KİMLİĞİ [--socket YOL]
@@ -1035,3 +1036,12 @@ cli-workspaces-clean-dry-summary = { $removed } silinecekti, { $kept } bırakıl
 
 cli-hub-task-parent-notices-enabled = { $project } ortak panosunda üst ajanlara görev kabul bildirimi gönderilecek.
 cli-hub-task-review-enabled = { $project } projesinin ortak panosunda İnceleme kullanılacak.
+
+cli-alternates-node-required = Yerel düğümdeki ajanlar listelenemedi. Düğümü başlatıp yeniden deneyin.
+cli-alternates-invalid = Bu çalışma kopyasında desteklenen doğrudan yerel Git nesne depoları yok.
+cli-alternates-agent-in-use = Bir ajan bu çalışma kopyasını, ilişkili bir çalışma ağacını veya Git nesne depolarından birini kullanıyor.
+cli-alternates-write-failed = Düğümün güvenilen Git nesne depoları güncellenemedi.
+cli-alternates-trusted = { $path } için kaydedilen Git nesne depolarına güvenildi.
+cli-alternates-untrusted = Çalışma kopyasının güvenilen Git nesne depoları kaydı kaldırıldı.
+doctor-trusted-alternates = { $detail } için Git nesne depoları kayıtlı.
+doctor-trusted-alternates-unreadable = Düğümün güvenilen Git nesne depoları kaydı okunamadı.

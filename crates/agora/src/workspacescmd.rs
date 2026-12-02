@@ -62,7 +62,7 @@ fn age_token(ms: u64) -> String {
 
 /// A path git ignores in a workspace, as the terminal may show it: control, invisible and direction-changing characters written as
 /// visible escapes (a file name is anyone's text).
-fn shown(p: &str) -> String {
+pub(crate) fn shown(p: &str) -> String {
     p.chars()
         .map(|c| {
             if c.is_control() || agora_core::text::is_hidden(c) {
@@ -104,7 +104,7 @@ fn line(w: &Listed, now_ms: u64) -> String {
 }
 
 /// What the node says runs where, when it runs. `Ok(None)`: no node listens; `Err`: one does and could not be asked.
-fn node_agents(socket: &Path) -> Result<Option<v1::AgentListResult>, ()> {
+pub(crate) fn node_agents(socket: &Path) -> Result<Option<v1::AgentListResult>, ()> {
     let mut c = match Client::connect(socket) {
         Ok(c) => c,
         Err(e)
@@ -150,6 +150,7 @@ fn users(data: &Path, socket: &Path) -> Users {
 /// `agora workspaces`.
 pub(crate) fn list(say: &Say, o: &Opts) -> ExitCode {
     let (data, worktrees) = paths(o);
+    agora_node::git::trusted_alternates::configure(&data);
     let w = Workspaces::at(&data, &worktrees);
     if agora_node::ledger::read_entries(&data).is_err() {
         say.err(key!("cli-workspaces-ledger-unreadable"), &[]);
@@ -204,6 +205,7 @@ pub(crate) fn clean(say: &Say, o: &Opts) -> ExitCode {
         say.err(key!("cli-workspaces-node-unasked"), &[]);
         return ExitCode::from(1);
     }
+    agora_node::git::trusted_alternates::configure(&data);
     let w = Workspaces::at(&data, &worktrees);
     let how = Clean {
         by_node: false,

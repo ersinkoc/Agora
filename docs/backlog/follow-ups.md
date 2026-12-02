@@ -190,8 +190,6 @@ signed manifest from 0.3.50 on; `agora hub ssh install`'s remote step does not y
     worktree `git_dirs` cannot verify (a moved worktree with a stale back-pointer), or a Git folder with links inside (an old `repo`
     layout) is no longer read by the node at all: no changes, no log or status, and it cannot be added as a project
     (`discover_checkout` says it is not a repository). Allowing a verified superproject path for submodules would bring that case back.
-    A plain checkout made with `git clone --reference` or `--shared` also loses Git views and worktree creation. One option is
-    to record the owner’s existing alternates before any agent runs and require them to match that baseline.
 
 ## Windows (**win**)
 

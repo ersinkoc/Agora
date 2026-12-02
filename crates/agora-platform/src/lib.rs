@@ -933,6 +933,11 @@ pub fn canonicalize_plain(path: &std::path::Path) -> io::Result<std::path::PathB
 pub struct DirectoryIdentity(u64, u128);
 
 impl DirectoryIdentity {
+    /// A machine-local spelling for persisting an identity and comparing it after a restart.
+    pub fn record_key(self) -> String {
+        format!("{:016x}{:032x}", self.0, self.1)
+    }
+
     /// Whether both directories belong to the same filesystem.
     pub fn same_volume(self, other: Self) -> bool {
         self.0 == other.0
