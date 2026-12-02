@@ -152,3 +152,33 @@ export function officeActivity(buildings: readonly OfficeBuilding[], messages: r
 }
 
 export const taskColumns = ['open', 'claimed', 'review', 'done'] as const;
+
+/** How many agents need you, work, and do neither (idle, finished, unknown), for a label that says it at a glance. */
+export interface StateCounts { needsYou: number; working: number; resting: number; total: number }
+
+export function stateCounts(agents: readonly OfficeAgent[]): StateCounts {
+  const counts = { needsYou: 0, working: 0, resting: 0, total: agents.length };
+  for (const agent of agents) {
+    if (agent.state === 'needs-you') counts.needsYou++;
+    else if (agent.state === 'working') counts.working++;
+    else counts.resting++;
+  }
+  return counts;
+}
+
+export function buildingCounts(building: OfficeBuilding): StateCounts {
+  return stateCounts(building.floors.flatMap((floor) => floor.agents));
+}
+
+/** What an agent's desk label says it is doing: the task it took on the project board, else (a chat agent) the first line of what it
+ *  last said. A terminal's bottom line changes with every spinner frame, so a terminal agent gets none. At most `max` characters. */
+export function agentDoing(
+  agent: Pick<OfficeAgent, 'id'>, tasks: readonly BoardTaskModel[], tile?: Pick<AgentTileModel, 'terminal' | 'preview'>, max = 44,
+): string | undefined {
+  const local = agent.id.split('/').at(-1);
+  const task = tasks.find((entry) => entry.status === 'claimed' && (entry.ownerId === agent.id || entry.ownerId === local));
+  const line = task?.title.trim() || (tile && tile.terminal === false
+    ? tile.preview.split('\n').map((part) => part.trim()).find((part) => part.length > 0) : undefined);
+  if (!line) return undefined;
+  return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
+}

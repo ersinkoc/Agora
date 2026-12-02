@@ -57,6 +57,14 @@ A panel this client does not know is kept and shown as a placeholder; it never f
 
 Select the map icon at the top right of the window's title bar to see the office over the whole window (**Back to the window** or Esc returns), or open **Map → 3D Office** in a pane. Machines are buildings, projects are floors, and each
 running agent gets a desk. Choose a building, floor or agent from the scene or the directory.
+**How to read the office** under the title explains the pictures and the state colours.
+
+Each building's label counts its agents that need you, that work, and that do neither, with the state shapes the rest of the window
+uses; an offline machine's label says **Offline** and how many agents it had. A floor's label counts the same for its project. Each
+floor's light strips, along its open front and under its windows, turn amber when an agent there needs you and take the working
+colour while one works, so the campus shows where you are needed without a label. At a desk, the line under an agent's name says
+its state and what it is doing: what it asks you, the board task it took, or the first line of what a chat agent last said, else
+how long it has been in that state. Agents with nothing to do take a break in the garden.
 Drag to orbit, scroll or pinch to zoom, or right-drag to pan. With the scene focused, arrow keys
 also pan. Use **Full screen** to explore the campus at the size of your screen. Open an agent from its desk to use its normal controls and answer requests.
 

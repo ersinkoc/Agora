@@ -2852,6 +2852,43 @@ office-recalls = Returning to work
 office-recall-returning = Coming in from the garden
 office-recall-to-board = Walking to the board
 office-recall-board = At the project board
+office-tally-needs-you = { $count ->
+    [one] One agent needs you
+   *[other] { $count } agents need you
+}
+office-tally-working = { $count ->
+    [one] One agent is working
+   *[other] { $count } agents are working
+}
+office-tally-idle = { $count ->
+    [one] One agent is not working
+   *[other] { $count } agents are not working
+}
+office-offline-agents = { $count ->
+    [0] Offline
+    [one] Offline · one agent
+   *[other] Offline · { $count } agents
+}
+office-asks-run = wants to run a command
+office-asks-edit = wants to change a file
+office-asks-read = wants to read a file
+office-asks-fetch = wants to open a web address
+office-asks-delete = wants to delete something
+office-asks-start = wants to start another agent
+office-asks-skip = wants to stop asking you
+office-asks-other = asks your permission
+office-legend = How to read the office
+office-legend-building = A building
+office-legend-building-means = One of your machines
+office-legend-floor = A floor
+office-legend-floor-means = A project open on that machine
+office-legend-desk = A desk
+office-legend-desk-means = An agent working on that project
+office-legend-lights = Floor lights
+office-legend-lights-means = Amber when an agent on that floor needs you, the working colour while one works
+office-legend-garden = The garden
+office-legend-garden-means = Agents with nothing to do take a break here
+office-legend-offline = Offline machine
 office-walk-enter = Walk inside
 office-walk-exit = Leave walk
 office-walk-reset = Return to entrance

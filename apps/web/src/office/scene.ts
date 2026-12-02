@@ -11,7 +11,7 @@ import { WalkControls, type WalkInput } from './walk';
 import { BASE_FLOOR_Y, FLOOR_D, FLOOR_W, deskPosition, floorObstacles } from './floorPlan';
 import { gardenPosition, gardenRoutes, moveInGarden, placeInGarden, placeOnBoardWalk, projectTrip, type GardenPosition, type GardenRoutes } from './garden';
 import { RECALL_LIMIT, RecallTrail, type RecallCue } from './recall';
-import { Blocks, LEVEL_H, capsule, desk, officeFloor, officePalette, paper, pet, roomInterior, tube } from './scenery';
+import { Blocks, LEVEL_H, capsule, desk, floorSignal, officeFloor, officePalette, paper, pet, roomInterior, tube, type FloorSignal } from './scenery';
 import { avatar } from './avatar';
 import type { AvatarPose } from './avatarMotion';
 import { ContactShadows, contactSurfaces, overGardenDeck, type ContactSurfaces } from './contactShadows';
@@ -99,10 +99,13 @@ export class OfficeScene {
   private atHome = true;
   private plan = false;
   private labels = new Map<string, Vector3>();
-  // Each label's width and height once it was first shown (placeLabels), until the next rebuild.
-  private labelSizes = new WeakMap<HTMLElement, [number, number]>();
+  // Each label's width and height once it was first shown (placeLabels), until the next rebuild or until what it says changes: a label
+  // whose words follow the agents' states (its `data-sig`) is measured again when they change, which a repaint does not rebuild (t-635).
+  private labelSizes = new WeakMap<HTMLElement, [number, number, string]>();
   private agentLabels = new Map<string, Vector3>();
   private figures = new Map<string, Figure>();
+  // Each drawn floor's light strips: the signal they show now and how to paint them again (a change of state rebuilds nothing, t-635).
+  private floorStrips = new Map<string, { signal: FloorSignal; paint: (signal: FloorSignal) => void }>();
   private recallTrail = new RecallTrail();
   private recallCues: RecallCue[] = [];
   private nextCues: RecallCue[] = [];
@@ -246,6 +249,12 @@ export class OfficeScene {
   private restate(buildings: readonly OfficeBuilding[]) {
     for (const building of buildings) {
       for (const floor of building.floors) {
+        const strips = this.floorStrips.get(officeKey(building.id, floor.id));
+        const signal = building.online ? floorSignal(floor.agents) : 'calm';
+        if (strips && strips.signal !== signal) {
+          strips.signal = signal;
+          strips.paint(signal);
+        }
         for (const agent of floor.agents) {
           const figure = this.figures.get(agent.id);
           if (!figure) continue;
@@ -286,6 +295,7 @@ export class OfficeScene {
     this.labelSizes = new WeakMap();
     this.agentLabels.clear();
     this.figures.clear();
+    this.floorStrips.clear();
     this.buildingPorts.clear();
     this.boardPorts.clear();
     this.agentPorts.clear();
@@ -347,7 +357,8 @@ export class OfficeScene {
       levels.forEach((floor, level) => {
         const origin = base.clone().add(new Vector3(0, BASE_FLOOR_Y + level * LEVEL_H, -level * 0.9));
         const desks = floor ? desksOf(floor) : [];
-        officeFloor(b, p, origin, floor, desks.length, building.online, showFloor, style.facade);
+        const paintStrips = officeFloor(b, p, origin, floor, desks.length, building.online, showFloor, style.facade);
+        if (floor) this.floorStrips.set(officeKey(building.id, floor.id), { signal: building.online ? floorSignal(floor.agents) : 'calm', paint: paintStrips });
         this.addTarget({ machine: building.id, floor: active ? floor?.id : undefined }, origin,
           new Vector3(FLOOR_W, 0.65, FLOOR_D), -0.02);
         if (!floor) return;
@@ -442,8 +453,15 @@ export class OfficeScene {
       for (const box of this.campusFrames) this.frame.union(box);
     } else {
       for (const origin of origins) {
+        if (showFloor) {
+          // One floor: its room only (the desks, the board and the lounge), so the desks and their labels are large enough to read;
+          // the garden and the street stay in reach by orbiting or zooming out.
+          this.frame.expandByPoint(new Vector3(origin.x - 6.1, 0, origin.z - 5.0 - (tallest / LEVEL_H) * 0.9));
+          this.frame.expandByPoint(new Vector3(origin.x + 6.1, tallest + 1.6, origin.z + 5.4));
+          continue;
+        }
         this.frame.expandByPoint(new Vector3(origin.x - 7.8, 0, origin.z - 5.2 - (tallest / LEVEL_H) * 0.9));
-        this.frame.expandByPoint(new Vector3(origin.x + 8.5, tallest + (showFloor ? 2.8 : 3.9), origin.z + 9.12));
+        this.frame.expandByPoint(new Vector3(origin.x + 8.5, tallest + 3.9, origin.z + 9.12));
       }
       if (!showFloor) {
         this.frame.expandByPoint(new Vector3(-12.2, 0, courtZ + 2.7));
@@ -667,13 +685,14 @@ export class OfficeScene {
     const view = this.view;
     const right = new Vector3(0, 1, 0);
     if (this.plan) view.set(0, 1, 0.005);
-    else if (picked) view.set(1.05, 0.82, -0.54).applyAxisAngle(right, picked.rotation.y);
+    // An agent up close: from higher and a little farther, so its screen and desk read and the plants beside it stay below the view.
+    else if (picked) view.set(0.92, 1.12, -0.5).applyAxisAngle(right, picked.rotation.y);
     else view.set(0.64, 1.05, 1.16);
     view.normalize();
     right.cross(view).normalize();
     const up = new Vector3().crossVectors(view, right);
     const vertical = Math.tan(this.camera.fov * Math.PI / 360) * 0.79;
-    let distance = picked ? 5.2 : 10;
+    let distance = picked ? 6.3 : 10;
     if (this.repositoryVisible && this.campusFrames.length) {
       ({ target, distance } = fitCampus(this.campusFrames, target, view, right, up, vertical * this.camera.aspect, vertical));
     } else if (!picked && !this.frame.isEmpty()) {
@@ -953,8 +972,9 @@ export class OfficeScene {
       if (inside) shown.push({ element, x: (this.point.x + 1) * this.width / 2, y: (1 - this.point.y) * this.height / 2, w: 0, h: 0 });
     }
     for (const label of shown) {
+      const sig = label.element.dataset.sig ?? '';
       let size = this.labelSizes.get(label.element);
-      if (!size) { size = [label.element.offsetWidth, label.element.offsetHeight]; this.labelSizes.set(label.element, size); }
+      if (!size || size[2] !== sig) { size = [label.element.offsetWidth, label.element.offsetHeight, sig]; this.labelSizes.set(label.element, size); }
       [label.w, label.h] = size;
     }
     // t-634 F1: on a full floor the desk labels overlapped. Nearest to the bottom first; a label that would cover one already placed

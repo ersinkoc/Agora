@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BoardView } from '../components/BoardView';
 import { Icon } from '../components/Icon';
-import { StateBadge } from '../components/StateBadge';
+import { askKind } from '../components/ApprovalRequest';
+import { Mark, StateBadge } from '../components/StateBadge';
 import { t } from '../i18n';
 import type { PanelSources, PanelState } from '../layout/panels';
 import { visible } from '../net/hidden';
-import { officeActivity, officePlan, taskColumns, type OfficeActivity, type OfficeSelection } from './model';
+import { agoShort } from '../net/time';
+import { agentDoing, buildingCounts, officeActivity, officePlan, stateCounts, taskColumns, type OfficeActivity, type OfficeSelection, type StateCounts } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey, type WalkTarget } from './scene';
 import { officePlaces } from './directory';
 import { PlaceSearch } from './PlaceSearch';
@@ -19,6 +21,36 @@ import type { RecallCue } from './recall';
 import './office.css';
 
 type OfficeState = Pick<PanelState, 'fleet' | 'machines' | 'approvals' | 'boards' | 'messages' | 'link' | 'locations'>;
+
+// How many agents in a place need you, work, or rest, as the state shapes of the rest of the window (visual-language.md); none of a zero.
+function Tally({ counts }: { counts: StateCounts }) {
+  const parts = [['needs-you', counts.needsYou], ['working', counts.working], ['idle', counts.resting]] as const;
+  return <span className="office-tally">
+    {parts.filter(([, count]) => count > 0).map(([state, count]) => (
+      <span key={state} className={`state state--${state}`} title={t(`office-tally-${state}`, { count })}>
+        <Mark state={state} /><span aria-hidden="true">{count}</span><span className="sr-only">{t(`office-tally-${state}`, { count })}</span>
+      </span>
+    ))}
+  </span>;
+}
+
+// What each picture means, and what each state looks like: the office's legend.
+function Legend() {
+  return <details className="office-legend">
+    <summary>{t('office-legend')}</summary>
+    <dl>
+      <div><dt>{t('office-legend-building')}</dt><dd>{t('office-legend-building-means')}</dd></div>
+      <div><dt>{t('office-legend-floor')}</dt><dd>{t('office-legend-floor-means')}</dd></div>
+      <div><dt>{t('office-legend-desk')}</dt><dd>{t('office-legend-desk-means')}</dd></div>
+      <div><dt>{t('office-legend-lights')}</dt><dd>{t('office-legend-lights-means')}</dd></div>
+      <div><dt>{t('office-legend-garden')}</dt><dd>{t('office-legend-garden-means')}</dd></div>
+    </dl>
+    <ul className="office-legend-states">
+      {(['needs-you', 'working', 'idle'] as const).map((state) => <li key={state} className={`state state--${state}`}><Mark state={state} />{t(`state-${state}`)}</li>)}
+      <li className="office-legend-offline"><span className="office-dot" data-online="false" aria-hidden="true" />{t('office-legend-offline')}</li>
+    </ul>
+  </details>;
+}
 
 export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: { state: OfficeState; onOpen: (agentId: string) => void; loadHistory?: PanelSources['loadHistory']; onBoardNavigate?: () => void }) {
   const { fleet, machines, approvals, boards, messages, link, locations } = state;
@@ -46,6 +78,7 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
   const [paused, setPaused] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
   const shell = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const labels = useRef<HTMLDivElement>(null);
@@ -116,6 +149,18 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
   const hasBuildings = buildings.length > 0;
   const recent = (agent ? messages.filter((message) => message.fromId === agent.id || message.toId === agent.id) : messages).slice(0, 3);
   const spoken = agent && recent.find((message) => message.fromId === agent.id && !message.via)?.body.split('\n')[0];
+  const asking = useMemo(() => new Map(approvals.map((approval) => [approval.agentId, approval])), [approvals]);
+  const tiles = useMemo(() => new Map(fleet.map((entry) => [entry.id, entry])), [fleet]);
+  // The line under an agent's name at its desk: what it asks you, else what it does, else how long it has been in its state (from a
+  // minute on, so the line changes at most once a minute).
+  const doing = (id: string, state: string) => {
+    const ask = state === 'needs-you' ? asking.get(id) : undefined;
+    if (ask) return t(`office-asks-${askKind(ask)}`);
+    const tile = tiles.get(id);
+    const what = floor ? agentDoing({ id }, floor.tasks, tile) : undefined;
+    if (what) return what;
+    return tile?.since && now - tile.since >= 60_000 ? agoShort(tile.since, now) : undefined;
+  };
 
   const openBoard = useCallback(async (id: string, trigger: HTMLElement) => {
     if (shell.current === document.fullscreenElement) {
@@ -142,6 +187,15 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
   const leaveWalk = useCallback(() => setWalkKey(undefined), []);
 
   useEffect(() => { if (routeKey && !route) setRouteKey(undefined); }, [routeKey, route]);
+
+  // A floor's desk labels say how long each agent has been in its state: read the clock again twice a minute while one is shown.
+  const showsFloor = !!picked?.floor;
+  useEffect(() => {
+    if (!showsFloor) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, [showsFloor]);
 
   useEffect(() => {
     const changed = () => setFullscreen(document.fullscreenElement === shell.current);
@@ -216,19 +270,22 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
                 </button>
                 {sceneBuildings.slice(0, CAMPUS_LIMIT).map((entry) => {
                   if (entry.id === investigationTarget?.machine) return null;
-                  const waiting = pane === 'campus' ? overview.attentionByMachine.get(entry.id) ?? 0 : 0;
-                  return <button key={entry.id} type="button" className="office-tag" data-point={officeKey(entry.id)} hidden
+                  const counts = buildingCounts(entry);
+                  return <button key={entry.id} type="button" className="office-tag office-building-tag" data-point={officeKey(entry.id)} hidden
+                    data-online={entry.online} data-sig={JSON.stringify([entry.online, counts])}
                     onClick={() => visit({ machine: entry.id, floor: scopedCampus ? entry.floors[0]?.id : undefined })}>
                     <span className="office-dot" data-online={entry.online} aria-hidden="true" />
-                    {visible(entry.name)}
-                    {waiting > 0 && <span className="office-campus-alert" data-state="needs-you" aria-label={t('office-waiting', { count: waiting })}
-                      title={t('office-waiting', { count: waiting })}><Icon name="bell" />{waiting}</span>}
+                    <span className="office-tag-name">{visible(entry.name)}</span>
+                    {entry.online ? <Tally counts={counts} />
+                      : <small className="office-tag-note">{t('office-offline-agents', { count: counts.total })}</small>}
                   </button>;
                 })}
               </>}
               {!unavailable && !walking && !route && building && !floor && building.floors.slice(0, FLOOR_LIMIT).map((entry) => (
-                <button key={entry.id} type="button" className="office-tag" data-point={officeKey(building.id, entry.id)} hidden onClick={() => selectFloor(entry.id)}>
-                  <Icon name="folder" />{visible(entry.name || t('office-workspace'))}
+                <button key={entry.id} type="button" className="office-tag" data-point={officeKey(building.id, entry.id)} hidden onClick={() => selectFloor(entry.id)}
+                  data-sig={JSON.stringify(stateCounts(entry.agents))}>
+                  <Icon name="folder" /><span className="office-tag-name">{visible(entry.name || t('office-workspace'))}</span>
+                  {building.online ? <Tally counts={stateCounts(entry.agents)} /> : <small className="office-tag-note">{t('machine-offline')}</small>}
                 </button>
               ))}
               {!unavailable && !walking && !route && recalling.map((cue) => (
@@ -239,14 +296,16 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
                 </button>
               ))}
               {!unavailable && !walking && !route && building && floor && (agent ? [agent] : floor.agents.slice(0, DESK_LIMIT))
-                .filter((entry) => !recalling.some((cue) => cue.id === entry.id)).map((entry) => (
-                <button key={entry.id} type="button" className="office-tag office-agent-tag" data-state={building.online ? entry.state : 'unknown'}
-                  data-point={officeKey(building.id, floor.id, entry.id)} hidden
-                  onClick={() => agent ? onOpen(entry.id) : selectAgent(entry.id)}>
-                  <span className="office-dot" aria-hidden="true" />
-                  <span>{visible(entry.name)}{agent && <small>{t(`state-${building.online ? entry.state : 'unknown'}`)}</small>}</span>
-                </button>
-              ))}
+                .filter((entry) => !recalling.some((cue) => cue.id === entry.id)).map((entry) => {
+                  const state = building.online ? entry.state : 'unknown';
+                  const what = building.online ? doing(entry.id, entry.state) : undefined;
+                  return <button key={entry.id} type="button" className="office-tag office-agent-tag" data-state={state}
+                    data-point={officeKey(building.id, floor.id, entry.id)} data-sig={JSON.stringify([state, what])} hidden
+                    onClick={() => agent ? onOpen(entry.id) : selectAgent(entry.id)}>
+                    <Mark state={state} />
+                    <span>{visible(entry.name)}<small>{t(`state-${state}`)}{what && <> · <span dir="auto">{visible(what)}</span></>}</small></span>
+                  </button>;
+                })}
               {!unavailable && !walking && !route && building && floor && agent && spoken && !recalling.some((cue) => cue.id === agent.id) && <span className="office-speech-anchor" data-point={officeKey(building.id, floor.id, agent.id)} hidden aria-hidden="true">
                 <span className="office-speech">{visible(spoken).slice(0, 72)}</span>
               </span>}
@@ -258,6 +317,7 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
             <h2>{t('office-title')}</h2>
             {scopedCampus && <strong dir="auto" className="office-campus-scope">{visible(project.name)}</strong>}
             <p>{t('office-count', { count: sceneBuildings.length, agents: total })}</p>
+            {!unavailable && <Legend />}
           </div>
           {!unavailable && (building || route) && <nav className="office-breadcrumb" aria-label={t('office-breadcrumb')}>
             {route ? <>

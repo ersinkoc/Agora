@@ -1,6 +1,6 @@
 import { Color, Group, InstancedMesh, Matrix4, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { Blocks, desk, type officePalette } from './scenery';
+import { Blocks, desk, floorSignal, officeFloor, type officePalette } from './scenery';
 import { avatar } from './avatar';
 import type { OfficeAgent } from './model';
 
@@ -92,6 +92,56 @@ describe('a change of state is painted in place', () => {
     const paint = desk(b, palette, new Vector3(), agent('working'), false, false);
     b.flush(g);
     const snap = () => batches(g).map((m) => Array.from({ length: m.count }, (_, i) => colorAt(m, i)));
+    const before = snap();
+    paint('needs-you');
+    expect(snap()).toEqual(before);
+  });
+});
+
+// The Office's legibility pass (2026-12-02): a floor's light strips say its most urgent state, seen from the campus. They are painted
+// in place as the agents' states change, as the desks are (t-635): one instance colour per strip, nothing rebuilt.
+describe("a floor's light strips follow its agents' states", () => {
+  // officeFloor reads many palette entries; every one not named here is one neutral colour.
+  const full = new Proxy({ ...palette, daylight: false } as Record<string | symbol, unknown>, {
+    get: (target, key) => (key in target ? target[key] : tone('#101010')),
+  }) as unknown as ReturnType<typeof officePalette>;
+  const floor = (states: OfficeAgent['state'][]) => ({ id: 'f', name: 'f', agents: states.map((state, i) => ({ ...agent(state), id: `a${i}` })), tasks: [] });
+  const count = (g: Group, hex: string) => batches(g).reduce((n, m) => n + Array.from({ length: m.count }, (_, i) => colorAt(m, i)).filter((c) => c === hex).length, 0);
+
+  it('says needs you before working, and working before the rest', () => {
+    expect(floorSignal(floor(['idle', 'working', 'needs-you']).agents)).toBe('needs-you');
+    expect(floorSignal(floor(['idle', 'working', 'finished']).agents)).toBe('working');
+    expect(floorSignal(floor(['idle', 'finished', 'unknown']).agents)).toBe('calm');
+    expect(floorSignal([])).toBe('calm');
+  });
+
+  it('paints the front strip and the window strips again, and nothing else', () => {
+    const b = new Blocks();
+    const g = new Group();
+    const paint = officeFloor(b, full, new Vector3(), floor(['working', 'needs-you']), 2, true, false, tone('#445566'));
+    b.flush(g);
+    const strips = count(g, 'ff8800');
+    // One strip along the open front and one under each of the eleven window bays.
+    expect(strips).toBe(12);
+    // The project board's "in progress" column is drawn in the working colour too: counted apart from the strips.
+    const board = count(g, '0000ff');
+    const others = batches(g).map((m) => Array.from({ length: m.count }, (_, i) => colorAt(m, i)).filter((c) => c !== 'ff8800' && c !== '0000ff'));
+    paint('working');
+    expect([count(g, 'ff8800'), count(g, '0000ff')]).toEqual([0, board + 12]);
+    paint('calm');
+    expect([count(g, 'ff8800'), count(g, '0000ff')]).toEqual([0, board]);
+    paint('needs-you');
+    expect([count(g, 'ff8800'), count(g, '0000ff')]).toEqual([12, board]);
+    expect(batches(g).map((m) => Array.from({ length: m.count }, (_, i) => colorAt(m, i)).filter((c) => c !== 'ff8800' && c !== '0000ff'))).toEqual(others);
+  });
+
+  it('an offline floor keeps its grey strips whatever its agents do', () => {
+    const b = new Blocks();
+    const g = new Group();
+    const paint = officeFloor(b, full, new Vector3(), floor(['needs-you']), 1, false, false, tone('#445566'));
+    b.flush(g);
+    const snap = () => batches(g).map((m) => Array.from({ length: m.count }, (_, i) => colorAt(m, i)));
+    expect(count(g, 'ff8800')).toBe(0);
     const before = snap();
     paint('needs-you');
     expect(snap()).toEqual(before);

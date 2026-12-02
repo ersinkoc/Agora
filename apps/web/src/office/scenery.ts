@@ -234,16 +234,33 @@ export function plants(b: Blocks, p: Palette, x: number, y: number, z: number, s
   });
 }
 
-export function officeFloor(b: Blocks, p: Palette, origin: Vector3, floor: OfficeFloor | undefined, deskCount: number, online: boolean, selected: boolean, facade: Color) {
+/** What a floor's light strips say: amber when an agent there needs you, the working colour while one works, else the building's own. */
+export type FloorSignal = 'needs-you' | 'working' | 'calm';
+export function floorSignal(agents: readonly OfficeAgent[]): FloorSignal {
+  if (agents.some((agent) => agent.state === 'needs-you')) return 'needs-you';
+  return agents.some((agent) => agent.state === 'working') ? 'working' : 'calm';
+}
+
+/** A floor; what it returns paints its light strips again in place when the [`floorSignal`] of its agents changes (an offline floor
+ *  keeps its grey). */
+export function officeFloor(b: Blocks, p: Palette, origin: Vector3, floor: OfficeFloor | undefined, deskCount: number, online: boolean, selected: boolean, facade: Color): (signal: FloorSignal) => void {
   const { x, y, z } = origin;
-  const strip = online ? facade.clone().lerp(p.accent, 0.39) : p.states.idle;
+  const calm = online ? facade.clone().lerp(p.accent, 0.39) : p.states.idle;
+  const signalColor = (signal: FloorSignal) => signal === 'calm' || !online ? calm : p.states[signal];
+  const signal = floor && online ? floorSignal(floor.agents) : 'calm';
+  const strip = signalColor(signal);
+  const strips: Slot[] = [];
   const block = (dx: number, dy: number, dz: number, w: number, h: number, d: number, color: Color, glow = false) =>
     b.add(x + dx, y + dy, z + dz, w, h, d, color, glow);
+  const stripBlock = (dx: number, dy: number, dz: number, w: number, h: number, d: number, color: Color) =>
+    strips.push(b.addSlot(x + dx, y + dy, z + dz, w, h, d, color, online));
   block(0, -0.245, 0, FLOOR_W, 0.49, FLOOR_D, p.line);
   block(0, -0.045, 0, FLOOR_W + 0.08, 0.11, FLOOR_D + 0.07, facade);
   block(0, 0.014, 0, FLOOR_W - 0.19, 0.045, FLOOR_D - 0.18, p.stone);
   block(0, -0.196, 5.075, 12.35, 0.115, 0.061, p.stone);
-  block(0, -0.276, 5.099, 11.46, 0.035, 0.043, selected ? p.porcelain : strip, online);
+  if (selected) block(0, -0.276, 5.099, 11.46, 0.035, 0.043, p.porcelain, online);
+  // Thick enough to read from the campus: the floor's state at a glance.
+  else stripBlock(0, -0.25, 5.11, 11.46, 0.15, 0.08, strip);
   for (const near of [-1, 1]) {
     block(near * 5.95, -0.23, 5.10, 0.30, 0.53, 0.16, p.muted);
     block(near * 6.09, 0.48, near < 0 ? -0.3 : 0.25, 0.13, 0.1, near < 0 ? 8.31 : 9.41, p.muted);
@@ -259,7 +276,7 @@ export function officeFloor(b: Blocks, p: Palette, origin: Vector3, floor: Offic
   for (let bay = -5; bay <= 5; bay++) {
     const bx = bay * 1.07;
     block(bx, 1.43, -4.852, 0.91, 1.19, 0.052, facade.clone().lerp(online ? p.litGlass : p.lane, 0.56));
-    block(bx, 1.05, -4.814, 0.86, 0.075, 0.042, strip, online);
+    stripBlock(bx, 1.05, -4.814, 0.86, 0.11, 0.042, strip);
     block(bx + 0.477, 1.42, -4.786, 0.073, 1.47, 0.112, facade);
     if (selected) {
       block(bx, 1.69, -4.817, 0.84, 0.021, 0.028, p.stone);
@@ -369,6 +386,11 @@ export function officeFloor(b: Blocks, p: Palette, origin: Vector3, floor: Offic
   }
   plants(b, p, x + 5.57, y + 0.09, z + 2.91, 0.83);
   plants(b, p, x - 5.53, y + 0.08, z + 4.32, 0.72);
+  return (next) => {
+    if (!online) return;
+    const color = signalColor(next);
+    for (const slot of strips) b.paint(slot, color);
+  };
 }
 
 /** The cutaway closes overhead only when the visitor is inside it. */

@@ -2701,6 +2701,43 @@ office-recalls = İşe dönen ajanlar
 office-recall-returning = Bahçeden dönüyor
 office-recall-to-board = Görev panosuna gidiyor
 office-recall-board = Görev panosunda
+office-tally-needs-you = { $count ->
+    [one] Bir ajan seni bekliyor
+   *[other] { $count } ajan seni bekliyor
+}
+office-tally-working = { $count ->
+    [one] Bir ajan çalışıyor
+   *[other] { $count } ajan çalışıyor
+}
+office-tally-idle = { $count ->
+    [one] Bir ajan çalışmıyor
+   *[other] { $count } ajan çalışmıyor
+}
+office-offline-agents = { $count ->
+    [0] Çevrimdışı
+    [one] Çevrimdışı · bir ajan
+   *[other] Çevrimdışı · { $count } ajan
+}
+office-asks-run = bir komut çalıştırmak istiyor
+office-asks-edit = bir dosyayı değiştirmek istiyor
+office-asks-read = bir dosyayı okumak istiyor
+office-asks-fetch = bir web adresini açmak istiyor
+office-asks-delete = bir şey silmek istiyor
+office-asks-start = başka bir ajan başlatmak istiyor
+office-asks-skip = sana sormayı bırakmak istiyor
+office-asks-other = iznini istiyor
+office-legend = Ofis nasıl okunur
+office-legend-building = Bina
+office-legend-building-means = Makinelerinden biri
+office-legend-floor = Kat
+office-legend-floor-means = O makinede açık bir proje
+office-legend-desk = Masa
+office-legend-desk-means = O projede çalışan bir ajan
+office-legend-lights = Kat ışıkları
+office-legend-lights-means = O katta seni bekleyen bir ajan varsa amber, çalışan varsa çalışma rengi
+office-legend-garden = Bahçe
+office-legend-garden-means = İşi olmayan ajanlar burada mola verir
+office-legend-offline = Çevrimdışı makine
 office-walk-enter = İçeride yürü
 office-walk-exit = Yürüyüşten çık
 office-walk-reset = Girişe dön

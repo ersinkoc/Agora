@@ -3,7 +3,7 @@ import { agora } from '../gen/agora.js';
 import type { AgentTileModel } from '../model';
 import { boards, fromSnapshot } from '../net/view';
 import type { ApprovalModel, BoardModel, BoardTaskModel, MachineModel, MessageModel } from '../net/view';
-import { officeActivity, officePlan } from './model';
+import { agentDoing, buildingCounts, officeActivity, officePlan, stateCounts } from './model';
 
 const machine = (id: string, name = id, online = true): MachineModel =>
   ({ id, name, online, os: 'linux', agentsRunning: 0, lastSeenMs: 1 });
@@ -64,5 +64,37 @@ describe('Office projection', () => {
     ]);
     const plan = officePlan([machine('a'), machine('b')], [agent('a/1'), agent('a/2'), agent('b/1'), agent('b/2', { projectId: 'else' })], [shared], []);
     expect(officeActivity(plan, [], [shared]).map((event) => [event.kind, event.to])).toEqual([['task', 'a/1'], ['task', 'a/2'], ['task', 'a/2']]);
+  });
+});
+
+// The Office's legibility pass (2026-12-02): every place says what its agents are doing, and every desk what its agent does.
+describe('what a place and a desk say', () => {
+  const someone = (state: AgentTileModel['state']) => ({ id: `x/${state}`, name: state, state });
+
+  it('counts the agents that need you, that work, and the rest', () => {
+    const agents = (['needs-you', 'working', 'working', 'idle', 'finished', 'unknown'] as const).map(someone);
+    expect(stateCounts(agents)).toEqual({ needsYou: 1, working: 2, resting: 3, total: 6 });
+    expect(stateCounts([])).toEqual({ needsYou: 0, working: 0, resting: 0, total: 0 });
+    const building = { id: 'b', name: 'b', online: true, floors: [
+      { id: 'f1', name: 'f1', agents: [someone('working')], tasks: [] },
+      { id: 'f2', name: 'f2', agents: [someone('needs-you'), someone('idle')], tasks: [] },
+    ] };
+    expect(buildingCounts(building)).toEqual({ needsYou: 1, working: 1, resting: 1, total: 3 });
+  });
+
+  it("says the task the agent took, else a chat agent's first line, never a terminal's", () => {
+    const task = (overrides: Partial<BoardTaskModel>): BoardTaskModel => ({ id: 't', title: 'Fix the login', status: 'claimed', owner: 'x', ownerId: 'n/a1', ...overrides });
+    const chat = { terminal: false, preview: '\n  Running the test suite\nsecond line' };
+    expect(agentDoing({ id: 'n/a1' }, [task({})], chat)).toBe('Fix the login');
+    // A task in review or done is not what it does now, nor one another agent took.
+    expect(agentDoing({ id: 'n/a1' }, [task({ status: 'review' }), task({ ownerId: 'n/a2' })], chat)).toBe('Running the test suite');
+    // The board may name the agent by its local id.
+    expect(agentDoing({ id: 'n/a1' }, [task({ ownerId: 'a1' })])).toBe('Fix the login');
+    expect(agentDoing({ id: 'n/a1' }, [], { terminal: true, preview: '* Reading src/auth.rs… (esc to interrupt)' })).toBeUndefined();
+    expect(agentDoing({ id: 'n/a1' }, [], { terminal: false, preview: '' })).toBeUndefined();
+    expect(agentDoing({ id: 'n/a1' }, [])).toBeUndefined();
+    const long = agentDoing({ id: 'n/a1' }, [task({ title: 'x'.repeat(80) })]);
+    expect(long).toHaveLength(44);
+    expect(long?.endsWith('…')).toBe(true);
   });
 });

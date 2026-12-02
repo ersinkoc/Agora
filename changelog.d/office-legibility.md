@@ -1,0 +1,1 @@
+- The 3D Office says what it shows: building and floor labels count the agents that need you, work, or rest, an offline machine says so, floor lights turn amber where an agent needs you, desk labels say what each agent is doing, a legend explains the pictures, and a floor and an agent up close are framed so their labels can be read (ADR-0129).
