@@ -101,7 +101,8 @@ configured Host, GitHub headers and original request bytes with a Content-Length
 a body up to 1 MiB. Buffer request bodies at the proxy before forwarding them, for example with
 nginx `proxy_request_buffering on;`. Slow bodies can keep all four node workers busy and delay
 deliveries waiting in the kernel backlog. Keep the loopback port private. Restart the node after
-changing opt-in settings or rotating the secret. See the [nginx proxy module documentation](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_request_buffering).
+changing opt-in settings or rotating the secret. The setting is described in nginx's proxy module
+documentation (`proxy_request_buffering`).
 
 The node acknowledges a verified delivery once its receipt is saved. Its private inbox retains
 up to 2,048 receipts and keeps forwarded receipts for 30 days to recognize retries. If delivery
