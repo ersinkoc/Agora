@@ -38,7 +38,7 @@ export interface MyDevice { id: string; name: string; fingerprint: string; lastU
 // password is set, so adding a passkey needs it (ADR-0067).
 // Every section is a settings card (an icon, a title, one line and its state, then setting rows); a side index on a wide screen, a row
 // of links above the content on a narrow one. Removing another device asks first, in a dialog whose safe answer comes first.
-export function DevicePage({ device, onBack, onTheme, section, onAddPasskey, passkeyNeedsPassword = false, security, sessions, fingerprint, machines, trustedOn, others, asked, onAsk, onRemove, loadKinds, installs, installsFinished, shared, now: fixedNow, base = '#/device' }: {
+export function DevicePage({ device, onBack, onTheme, section, onAddPasskey, passkeyNeedsPassword = false, security, sessions, fingerprint, machines, trustedOn, others, asked, onAsk, removed = false, onStartAgain, onRemove, loadKinds, installs, installsFinished, shared, now: fixedNow, base = '#/device' }: {
   device: Device | undefined;
   onBack: () => void;
   // Opens the theme editor in the window (ADR-0068).
@@ -58,6 +58,9 @@ export function DevicePage({ device, onBack, onTheme, section, onAddPasskey, pas
   others?: readonly MyDevice[];
   asked?: boolean;
   onAsk?: () => Promise<boolean>;
+  /** This browser's device was removed by the owner: asking fails for good; it may start again with a new key (audit F493). */
+  removed?: boolean;
+  onStartAgain?: () => Promise<boolean>;
   onRemove?: (id: string) => Promise<boolean>;
   // What a machine can start (Settings → Agents); without it (no live hub) the section is not offered.
   loadKinds?: (node: string) => Promise<KindChoice[]>;
@@ -75,6 +78,7 @@ export function DevicePage({ device, onBack, onTheme, section, onAddPasskey, pas
   const [passkeyNotice, setPasskeyNotice] = useState<string | undefined>();
   const [password, setPassword] = useState('');
   const [ask, setAsk] = useState<'asked' | 'failed' | undefined>();
+  const [again, setAgain] = useState<'busy' | 'failed' | undefined>();
   const [askBusy, setAskBusy] = useState(false);
   const askBusyRef = useRef(false);
   const askGen = useRef(0);
@@ -193,7 +197,17 @@ export function DevicePage({ device, onBack, onTheme, section, onAddPasskey, pas
               <SettingsCard id="device" icon="monitor" title={t('settings-device')} description={t('device-desc')} end={trustPill}>
                 <SettingRow label={t('device-name')}>{() => <span className="set-value mono">{device.id}</span>}</SettingRow>
                 {fingerprint && <SettingRow label={t('device-fingerprint')} hint={t('device-fingerprint-hint')}>{() => <span className="set-print mono">{fingerprint}</span>}</SettingRow>}
-                {onAsk && missing.length > 0 && (
+                {removed && onStartAgain && (
+                  <SettingRow label={t('device-removed-title')} hint={t('device-removed-hint')}>
+                    {() => <Button variant="primary" disabled={again === 'busy'} onClick={() => {
+                      if (again === 'busy') return;
+                      setAgain('busy');
+                      void onStartAgain().then((ok) => setAgain(ok ? undefined : 'failed'), () => setAgain('failed'));
+                    }}>{t('device-start-again')}</Button>}
+                  </SettingRow>
+                )}
+                {removed && onStartAgain && again === 'failed' && <SettingsBlock><p role="alert" className="m-0 text-danger">{t('device-start-again-failed')}</p></SettingsBlock>}
+                {!removed && onAsk && missing.length > 0 && (
                   <SettingRow label={t('device-add-title')} hint={t('device-add-intro', { fingerprint: fingerprint ?? '' })}>
                     {() => <Button variant="primary" disabled={askBusy} onClick={() => {
                       if (askBusyRef.current) return;
@@ -209,9 +223,9 @@ export function DevicePage({ device, onBack, onTheme, section, onAddPasskey, pas
                     }}>{t('device-ask')}</Button>}
                   </SettingRow>
                 )}
-                {onAsk && missing.length > 0 && (ask === 'asked' || (asked && ask === undefined)) && <SettingsBlock><p role="status" className="m-0">{t('device-asked', { fingerprint: fingerprint ?? '' })}</p></SettingsBlock>}
-                {onAsk && missing.length > 0 && ask === 'failed' && <SettingsBlock><p role="alert" className="m-0 text-danger">{t('device-ask-failed')}</p></SettingsBlock>}
-                {(missing.length > 0 || !machines?.length) && (
+                {!removed && onAsk && missing.length > 0 && (ask === 'asked' || (asked && ask === undefined)) && <SettingsBlock><p role="status" className="m-0">{t('device-asked', { fingerprint: fingerprint ?? '' })}</p></SettingsBlock>}
+                {!removed && onAsk && missing.length > 0 && ask === 'failed' && <SettingsBlock><p role="alert" className="m-0 text-danger">{t('device-ask-failed')}</p></SettingsBlock>}
+                {!removed && (missing.length > 0 || !machines?.length) && (
                   <SettingsBlock>
                     <p className="muted m-0">{t('device-command-intro')}</p>
                     <p className="mono codebox m-0">agora node trust {device.id} {device.publicKeyHex}</p>

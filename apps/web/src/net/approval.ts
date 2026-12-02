@@ -210,6 +210,16 @@ export async function thisDevice(store: KeyStore, subtle: SubtleCrypto = crypto.
   return p;
 }
 
+/** A new key and device id for this browser, saved in place of the old one: for a browser whose device the owner removed (a removed id
+ *  is never registered again, audit F493). The new device is a new browser to the hub and the machines: it waits for approval. */
+export async function newDevice(store: KeyStore, subtle: SubtleCrypto = crypto.subtle): Promise<Device> {
+  const keys = await subtle.generateKey(ALGORITHM, false, ['sign', 'verify']);
+  const saved = { id: `web-${toHex(crypto.getRandomValues(new Uint8Array(8)))}`, keys };
+  await store.save(saved);
+  const raw = new Uint8Array(await subtle.exportKey('raw', keys.publicKey));
+  return { id: saved.id, keys, publicKeyHex: toHex(raw) };
+}
+
 // WebCrypto returns the 64-byte r||s form the node verifies.
 export async function signApproval(
   device: Device,

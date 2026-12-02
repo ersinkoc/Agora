@@ -136,6 +136,29 @@ describe('Appearance, This device and Passkey', () => {
     expect(host.querySelector('#settings-device [role="status"]')?.textContent).toContain('91c2-9a46');
   });
 
+  // Audit F493: a removed browser's key is never approved again; the page says so and offers a new key in place of asking.
+  it('offers a removed browser a new key instead of asking for approval', async () => {
+    const device = { id: 'web-me', publicKeyHex: '04ab', keys: undefined as unknown as CryptoKeyPair };
+    let ok = false;
+    const onStartAgain = vi.fn(async () => ok);
+    const onAsk = vi.fn(async () => true);
+    render(page({ device, fingerprint: '91c2-9a46', trustedOn: [], onAsk, removed: true, onStartAgain }));
+    expect(byName('button', 'Ask another device to approve')).toBeUndefined();
+    // Nor the command that would trust the old key on a machine.
+    expect(host.querySelector('#settings-device')?.textContent).not.toContain('agora node trust');
+    const again = byName('button', t('device-start-again'))!;
+    expect(host.querySelector('#settings-device')?.textContent).toContain(t('device-removed-title'));
+    click(again);
+    await flush();
+    expect(onStartAgain).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('#settings-device [role="alert"]')?.textContent).toBe(t('device-start-again-failed'));
+    ok = true;
+    click(again);
+    await flush();
+    expect(host.querySelector('#settings-device [role="alert"]')).toBeNull();
+    expect(onAsk).not.toHaveBeenCalled();
+  });
+
   it('adds a passkey from the head of its card and says how it went', async () => {
     const onAddPasskey = vi.fn(async () => ({ ok: true as const }));
     render(page({ onAddPasskey }));

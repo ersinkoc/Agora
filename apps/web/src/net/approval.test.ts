@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { ROLE_REFUSAL } from './startRefusal';
 import { t } from '../i18n';
-import { approvalFailureKey, signApproval, signedMessage, thisDevice, toHex, type KeyStore } from './approval';
+import { approvalFailureKey, signApproval, signedMessage, thisDevice, newDevice, toHex, type KeyStore } from './approval';
 
 function memoryStore(): KeyStore {
   let saved: Awaited<ReturnType<KeyStore['load']>>;
@@ -59,5 +59,19 @@ describe('why an answer did not go through', () => {
     expect(approvalFailureKey(ROLE_REFUSAL)).toBe('approval-role');
     expect(t('approval-role')).toContain('Your role');
     expect(t('approval-role')).not.toContain('device');
+  });
+});
+
+describe('a removed browser starts again (audit F493)', () => {
+  it('makes and saves a new key and id, which the next visit reads back', async () => {
+    const store = memoryStore();
+    const first = await thisDevice(store);
+    const fresh = await newDevice(store);
+    expect(fresh.id).not.toBe(first.id);
+    expect(fresh.id).toMatch(/^web-[0-9a-f]{16}$/);
+    expect(fresh.publicKeyHex).not.toBe(first.publicKeyHex);
+    const again = await thisDevice(store);
+    expect(again.publicKeyHex).toBe(fresh.publicKeyHex);
+    expect(again.id).toBe(fresh.id);
   });
 });

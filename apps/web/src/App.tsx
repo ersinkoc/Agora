@@ -29,7 +29,7 @@ import { StartAgent, readyName, type KindChoice } from './components/StartAgent'
 import { defaultPreset, presetStore, type ReadyPreset } from './readyAgent/presets';
 import { leftTyped, notSent, readyStarted, settleInstruction, takeDue, type FirstMessage } from './readyAgent/instruction';
 import { quotaObs, approvalList, boards, costByProject, projectChoices, projectChannels, projectLocations, recentMessages, machines, machinesOnline, shown, tiles, type ApprovalModel, type View } from './net/view';
-import { approvalFailureKey, indexedDbStore, remoteStartFailureKey, NO_REMOTE_GRANT, signApproval, signRemoteStart, signStart, thisDevice, type Device, type RemoteGrantChoice } from './net/approval';
+import { approvalFailureKey, indexedDbStore, remoteStartFailureKey, NO_REMOTE_GRANT, signApproval, signRemoteStart, signStart, thisDevice, newDevice, type Device, type RemoteGrantChoice } from './net/approval';
 import { answerFields, answerPlan } from './net/always';
 import type { StartChoice } from './components/StartApproval';
 import { forgetSkipAnswer, forgetSkipCapable, isSkipCapable, recordSkipAnswer, signSkip, SKIP_ACTION } from './net/skipApproval';
@@ -490,6 +490,14 @@ export function App() {
     trustedOn: trustedBy(live?.trusted, d.deviceId ?? ''), waiting: num(d.approvalAskedMs) > 0, removed: num(d.revokedMs) > 0,
   }));
   const asked = num(mine.find((d) => d.deviceId === device?.id)?.approvalAskedMs) > 0;
+  // This browser's device was removed by the owner: it can never be registered again (audit F493), so it may start again with a new key,
+  // which then waits for approval like any new browser.
+  const removedHere = !!device && num(mine.find((d) => d.deviceId === device.id)?.revokedMs) > 0;
+  const startAgain = useCallback(async (): Promise<boolean> => {
+    const store = indexedDbStore();
+    if (!store) return false;
+    try { setDevice(await newDevice(store)); return true; } catch { return false; }
+  }, []);
   // ADR-0114 step 3: the plugins installed on the hub and this person's grants, read once this window is connected (again after a sign-in).
   useEffect(() => {
     if (!api) { void pluginStore.attachHub(undefined); return; }
@@ -926,7 +934,7 @@ export function App() {
         pairing={pairing.ui} onStart={hub && api && live && changes ? (node) => { toWindow(); openStart(node); } : undefined} onNewTerminal={hub && api && live && changes ? (node) => { toWindow(); openStart(node, true); } : undefined} /> : hash === '#/audit' && hub ? <AuditPage load={(who) => loadAudit(hub.token, who)} onBack={() => go('#/')} /> : isSettingsHash(hash) ? <DevicePage section={settingsSectionOf(hash)} device={device} onBack={() => go('#/')} onTheme={editTheme} onAddPasskey={hub && passkeysSupported() ? (password) => addPasskey(hub.token, undefined, password) : undefined} passkeyNeedsPassword={info.passwordRequired}
           fingerprint={device ? prints.get(device.id) : undefined} machines={live ? machines(live) : undefined} trustedOn={trustedOn} others={hub ? others : undefined}
           loadKinds={hub && api && live ? loadKinds : undefined} installs={hub && changes && ownsMachines(role) ? installActions : undefined} installsFinished={live?.installsFinished}
-          shared={sharedSource ? { source: sharedSource, projects: sharedProjects, canSign: true } : undefined} asked={asked} onAsk={hub && api ? askApproval : undefined} onRemove={hub && api && changes ? removeDevice : undefined}
+          shared={sharedSource ? { source: sharedSource, projects: sharedProjects, canSign: true } : undefined} asked={asked} onAsk={hub && api ? askApproval : undefined} removed={removedHere} onStartAgain={hub && api ? startAgain : undefined} onRemove={hub && api && changes ? removeDevice : undefined}
           security={hub ? <ScreenPasswordSettings passwordSet={info.passwordSet} idle={idle} onIdle={(m) => { setIdleMinutes(m); setIdle(m); }}
             onSet={async (password, current) => { const r = await setPassword(hub.token, password, current); void refreshInfo(); return r; }} /> : undefined}
           sessions={hub ? <SignedInSettings load={loadSessions} end={endOwn} /> : undefined} /> : hash === '#/theme' && phone ? <PhoneTheme onBack={() => go('#/')} />
