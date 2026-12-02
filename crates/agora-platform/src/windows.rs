@@ -2092,18 +2092,9 @@ fn move_file(from: &Path, to: &Path, flags: u32) -> io::Result<()> {
     Err(os_error(unsafe { GetLastError() }))
 }
 
-/// A listener on `127.0.0.1:port` that no other socket can share while it is open (threat model T27). Windows lets a socket with
-/// `SO_REUSEADDR` bind beside one that did not ask for exclusivity, and the standard library and tokio never ask; so the socket is
-/// made here with `SO_EXCLUSIVEADDRUSE` set before `bind`, the way the standard library makes its own (overlapped, not inherited
-/// by child processes), and handed over as a standard listener.
-pub(crate) fn bind_loopback_exclusive(port: u16) -> io::Result<std::net::TcpListener> {
-    use std::os::windows::io::FromRawSocket;
-    use windows_sys::Win32::Networking::WinSock::{
-        bind, closesocket, listen, setsockopt, WSAGetLastError, WSASocketW, WSAStartup, AF_INET,
-        INADDR_LOOPBACK, INVALID_SOCKET, IN_ADDR, IN_ADDR_0, IPPROTO_TCP, SOCKADDR, SOCKADDR_IN,
-        SOCK_STREAM, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, WSADATA, WSA_FLAG_NO_HANDLE_INHERIT,
-        WSA_FLAG_OVERLAPPED,
-    };
+/// Winsock started for this process (once): the sockets made here with `WSASocketW` need it before the standard library has made one.
+fn winsock_started() -> io::Result<()> {
+    use windows_sys::Win32::Networking::WinSock::{WSAStartup, WSADATA};
     static STARTED: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
     // Winsock counts its starts; the standard library starts it too, and neither ever stops it while the process runs.
     let started = *STARTED.get_or_init(|| {
@@ -2114,6 +2105,22 @@ pub(crate) fn bind_loopback_exclusive(port: u16) -> io::Result<std::net::TcpList
     if started != 0 {
         return Err(io::Error::from_raw_os_error(started));
     }
+    Ok(())
+}
+
+/// A listener on `127.0.0.1:port` that no other socket can share while it is open (threat model T27). Windows lets a socket with
+/// `SO_REUSEADDR` bind beside one that did not ask for exclusivity, and the standard library and tokio never ask; so the socket is
+/// made here with `SO_EXCLUSIVEADDRUSE` set before `bind`, the way the standard library makes its own (overlapped, not inherited
+/// by child processes), and handed over as a standard listener.
+pub(crate) fn bind_loopback_exclusive(port: u16) -> io::Result<std::net::TcpListener> {
+    use std::os::windows::io::FromRawSocket;
+    use windows_sys::Win32::Networking::WinSock::{
+        bind, closesocket, listen, setsockopt, WSAGetLastError, WSASocketW, AF_INET,
+        INADDR_LOOPBACK, INVALID_SOCKET, IN_ADDR, IN_ADDR_0, IPPROTO_TCP, SOCKADDR, SOCKADDR_IN,
+        SOCK_STREAM, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, WSA_FLAG_NO_HANDLE_INHERIT,
+        WSA_FLAG_OVERLAPPED,
+    };
+    winsock_started()?;
     let last = || io::Error::from_raw_os_error(unsafe { WSAGetLastError() });
     // SAFETY: no protocol info is passed; the flags are the ones the standard library uses for its own sockets.
     let s = unsafe {
@@ -3349,9 +3356,77 @@ mod stop_request_tests {
     }
 }
 
-/// Not on Windows yet (M7.5 step 3, white's part: `WSASocketW` and `IPV6_V6ONLY` before `bind`); IPv6 discovery stays off there.
-pub(crate) fn bind_udp_v6only(
-    _addr: std::net::SocketAddrV6,
-) -> std::io::Result<std::net::UdpSocket> {
-    Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+/// A UDP socket bound to `addr` that carries IPv6 only (`IPV6_V6ONLY` set before the bind; Windows' default, set anyway so it never
+/// depends on one), so a port an IPv4 socket of this process already holds can be bound for IPv6 too (M7.5 step 3, the IPv6
+/// discovery socket beside the IPv4 one). Made the way the standard library makes its own sockets (overlapped, not inherited by child
+/// processes) and handed over as a standard `UdpSocket`.
+pub(crate) fn bind_udp_v6only(addr: std::net::SocketAddrV6) -> io::Result<std::net::UdpSocket> {
+    use std::os::windows::io::FromRawSocket;
+    use windows_sys::Win32::Networking::WinSock::{
+        bind, closesocket, setsockopt, WSAGetLastError, WSASocketW, AF_INET6, IN6_ADDR, IN6_ADDR_0,
+        INVALID_SOCKET, IPPROTO_IPV6, IPPROTO_UDP, IPV6_V6ONLY, SOCKADDR, SOCKADDR_IN6,
+        SOCKADDR_IN6_0, SOCK_DGRAM, WSA_FLAG_NO_HANDLE_INHERIT, WSA_FLAG_OVERLAPPED,
+    };
+    winsock_started()?;
+    let last = || io::Error::from_raw_os_error(unsafe { WSAGetLastError() });
+    // SAFETY: no protocol info is passed; the flags are the ones the standard library uses for its own sockets.
+    let s = unsafe {
+        WSASocketW(
+            i32::from(AF_INET6),
+            SOCK_DGRAM,
+            IPPROTO_UDP,
+            null(),
+            0,
+            WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT,
+        )
+    };
+    if s == INVALID_SOCKET {
+        return Err(last());
+    }
+    // From here the socket is closed on every error path.
+    let fail = |e: io::Error| {
+        // SAFETY: `s` is a socket this function made and has not handed out.
+        unsafe { closesocket(s) };
+        Err(e)
+    };
+    let on: i32 = 1;
+    // SAFETY: an int option of the size given, on the socket just made.
+    if unsafe {
+        setsockopt(
+            s,
+            IPPROTO_IPV6,
+            IPV6_V6ONLY,
+            (&on as *const i32).cast(),
+            std::mem::size_of::<i32>() as i32,
+        )
+    } != 0
+    {
+        return fail(last());
+    }
+    let sa = SOCKADDR_IN6 {
+        sin6_family: AF_INET6,
+        sin6_port: addr.port().to_be(),
+        sin6_flowinfo: addr.flowinfo(),
+        sin6_addr: IN6_ADDR {
+            u: IN6_ADDR_0 {
+                Byte: addr.ip().octets(),
+            },
+        },
+        Anonymous: SOCKADDR_IN6_0 {
+            sin6_scope_id: addr.scope_id(),
+        },
+    };
+    // SAFETY: a SOCKADDR_IN6 of the length given, alive for the call.
+    if unsafe {
+        bind(
+            s,
+            (&sa as *const SOCKADDR_IN6).cast::<SOCKADDR>(),
+            std::mem::size_of::<SOCKADDR_IN6>() as i32,
+        )
+    } != 0
+    {
+        return fail(last());
+    }
+    // SAFETY: a valid, bound socket this function owns; the `UdpSocket` takes it over and closes it when dropped.
+    Ok(unsafe { std::net::UdpSocket::from_raw_socket(s as u64) })
 }

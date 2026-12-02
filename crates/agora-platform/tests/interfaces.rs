@@ -43,7 +43,7 @@ fn the_machines_addresses_are_listed_or_the_refusal_says_why() {
     }
 }
 
-/// M7.5: an IPv6-only UDP socket binds a port an IPv4 socket of this process already holds (on Unix; not built on Windows yet).
+/// M7.5: an IPv6-only UDP socket binds a port an IPv4 socket of this process already holds (Unix and Windows).
 #[test]
 fn an_ipv6_only_socket_shares_a_port_with_an_ipv4_one() {
     let v4 = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
@@ -58,10 +58,12 @@ fn an_ipv6_only_socket_shares_a_port_with_an_ipv4_one() {
             assert_eq!(v6.local_addr().unwrap().port(), port);
             assert!(v6.local_addr().unwrap().is_ipv6());
         }
-        Err(e) if e.kind() == std::io::ErrorKind::Unsupported && !cfg!(unix) => {}
-        // A machine without IPv6 at all cannot make the socket: said, not failed.
+        Err(e) if e.kind() == std::io::ErrorKind::Unsupported && !cfg!(any(unix, windows)) => {}
+        // A machine without IPv6 at all cannot make the socket (EAFNOSUPPORT 97 on Linux, WSAEAFNOSUPPORT 10047 on Windows): said,
+        // not failed.
         Err(e)
-            if e.raw_os_error() == Some(97) || e.kind() == std::io::ErrorKind::AddrNotAvailable =>
+            if matches!(e.raw_os_error(), Some(97 | 10047))
+                || e.kind() == std::io::ErrorKind::AddrNotAvailable =>
         {
             println!("no IPv6 here: {e}")
         }
