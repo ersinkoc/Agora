@@ -270,6 +270,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- `apps/web/src/themes/import/convert.test.ts` "never throws on random or mutated input ... (fuzz)": failed once in the full web suite on
+  blackview (2026-12-02, M3.10 step 3, at 5.4 s, load average 23 from other sessions' builds) and passed 25/25 when run alone right
+  after. Most likely vitest's 5 s default timeout under load; not proven. Read the failure line on the next red run (a timeout or an
+  assertion) before raising the limit.
+
 - `scripts/e2e-plugin-gesture.mjs --engine webkit` on macOS (Playwright WebKit, mac/agent-40, 2026-12-01, on the frame-origin
   policy of 8083277c): 1 of 3 runs had timing misses, which the script before 8083277c shows too; the sandbox checks passed 45/45.
 - `scripts/e2e-plugin-gesture.mjs` in Chrome on macOS (Chrome 158.0.8127.89, macOS 27.2.1, main c60bd079, mac/agent-40, t-649,

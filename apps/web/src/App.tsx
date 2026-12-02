@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { approvalName } from './net/approvalText';
 import { CommandPalette, type PaletteItem } from './components/CommandPalette';
 import { useAgentNamesVersion, withOwnNames } from './net/agentNames';
-import { demoAgents, demoApprovals, demoList, demoMachines, demoPreviewActions, demoPreviewState, demoProjects, demoQuota } from './fixtures';
+import { demoAccounts, demoAgents, demoApprovals, demoList, demoMachines, demoPreviewActions, demoPreviewState, demoProjects, demoQuota } from './fixtures';
 import { QuotaProvider } from './components/Quota';
 import { demoDiff, demoFiles } from './demoWorkspace';
 import { chooseLanguage, getLanguage, subscribeLanguage, t } from './i18n';
@@ -64,6 +64,7 @@ import { GiveContext, GiveDialog, type GiveApi } from './components/GiveTask';
 import { plain } from './components/boardColumns';
 import { failure, type ActionResult } from './net/refusal';
 import { refusalCode, startRefusalKey } from './net/startRefusal';
+import { accountRefusal, accountsOf, rememberAccounts, setAccountResolver, type AccountRow } from './net/accounts';
 import { useUsageReport } from './net/useUsage';
 import { noticeRows, personalRows, readNoticeSettings, saveNoticeChannel, useProjectNotices, usePersonalNotices } from './net/notices';
 import { BoardNoticesContext, type BoardNoticesApi } from './components/BoardNotices';
@@ -200,8 +201,22 @@ export function App() {
       // ADR-0066: the kind's launch settings (model, effort) and what each takes.
       settings: (k.settings ?? []).map((st) => ({ id: st.id ?? '', label: st.label ?? '', values: st.values ?? [], defaultValue: st.defaultValue ?? '' })),
       options: (k.launchOptions ?? []).filter((o) => usableId(o.id ?? '')).map((o) => ({ id: o.id ?? '', label: o.label ?? '', skipsPermissions: !!o.skipsPermissions })),
+      // ADR-0134 decision 4 (M3.10): the kind can start in one of the machine's accounts.
+      accounts: !!k.accounts,
     }));
   }, [api]);
+  // ADR-0134 decision 4 (M3.10): a machine's accounts for a kind, signed by this device (the machine answers its owner only). The owner's
+  // window only: a member's or viewer's has no account row and names no account.
+  const loadAccounts = useMemo(() => (api && device && ownsMachines(role) ? async (node: string, kind: string): Promise<AccountRow[]> => {
+    const authorization = await signDirectory(device, node, 'accounts', '', kind);
+    const ok = await api.command(node, { agentAccounts: { kind, authorization } });
+    const rows = accountsOf(kind, ok.agentAccounts?.accounts);
+    rememberAccounts(node, rows);
+    return rows;
+  } : undefined), [api, device, role]);
+  useEffect(() => { setAccountResolver(loadAccounts); return () => setAccountResolver(undefined); }, [loadAccounts]);
+  // The development page's demo agents: a Codex agent on `build` runs under the demo account, named as a real window would name it.
+  useEffect(() => { if (!hub && import.meta.env.DEV) rememberAccounts('build', demoAccounts); }, [hub]);
   const inspectDirectory = useCallback(async (node: string, path: string, createProjectId: boolean): Promise<DirectoryInfo> => {
     if (!api || !device) throw { code: 'approval.signature_invalid' };
     const authorization = await signDirectory(device, node, 'inspect', path, '', '', createProjectId);
@@ -269,12 +284,14 @@ export function App() {
   } : undefined), [api, device]);
   // The ordinary start command (ADR-0052, ADR-0059, ADR-0066), signed by this device: the new agent's id on its machine, or the refusal's
   // locale key. "Start an agent" and "Start a new agent for this task" (ADR-0095 step 3) both start through this and nothing else.
-  const launchAgent = useCallback(async (node: string, info: DirectoryInfo, kind: string, separateWorktree: boolean, acceptIdentityChange: boolean, launch: { ids: string[]; confirmed: string[]; settings: [string, string][] }): Promise<{ agentId: string } | { failure: string }> => {
+  const launchAgent = useCallback(async (node: string, info: DirectoryInfo, kind: string, separateWorktree: boolean, acceptIdentityChange: boolean, launch: { ids: string[]; confirmed: string[]; settings: [string, string][]; account?: string }): Promise<{ agentId: string } | { failure: string }> => {
     try {
       if (!api || !device) return { failure: 'approval-not-trusted' };
       // ADR-0059: the device signs the chosen launch options too, so the hub can neither add nor remove one.
-      const authorization = await signDirectory(device, node, 'launch', info.path, kind, info.projectId, separateWorktree, acceptIdentityChange, launch.ids, launch.confirmed, launch.settings);
-      const ok = await api.command(node, { agentLaunch: { path: info.path, projectId: info.projectId, kind, separateWorktree, acceptIdentityChange, authorization, launchOptions: launch.ids, confirmedLaunchOptions: launch.confirmed, ...launchSettingsField(launch.settings) } });
+      // ADR-0134 decision 4: and the account it chose (`directory-action-v5`), so the hub can neither add, swap nor drop it.
+      const account = launch.account ?? '';
+      const authorization = await signDirectory(device, node, 'launch', info.path, kind, info.projectId, separateWorktree, acceptIdentityChange, launch.ids, launch.confirmed, launch.settings, account);
+      const ok = await api.command(node, { agentLaunch: { path: info.path, projectId: info.projectId, kind, separateWorktree, acceptIdentityChange, authorization, launchOptions: launch.ids, confirmedLaunchOptions: launch.confirmed, ...launchSettingsField(launch.settings), ...(account ? { accountId: account } : {}) } });
       const id = ok.agentLaunch?.agentId ?? '';
       if (id) rememberStarted(`${node}/${id}`, launch.settings);
       return { agentId: id };
@@ -286,12 +303,14 @@ export function App() {
       if (code === 'agent.option_unconfirmed') return { failure: 'start-option-unconfirmed' };
       if (code === 'agent.option_invalid') return { failure: 'start-option-invalid' };
       if (code === 'agent.setting_unknown' || code === 'agent.setting_invalid') return { failure: 'start-setting-refused' };
+      if (code === 'protocol.capability_missing' && launch.account) return { failure: 'start-account-unsupported' };
+      if (code === 'agent.account_unavailable') return { failure: accountRefusal(e) };
       if (code === 'protocol.capability_missing' && launch.settings.length > 0) return { failure: 'start-settings-unsupported' };
       if (code === 'protocol.capability_missing' && launch.ids.length > 0) return { failure: 'start-options-unsupported' };
       return { failure: startRefusalKey(code) };
     }
   }, [api, device, live, role, changes]);
-  const startAgent = useCallback(async (node: string, info: DirectoryInfo, kind: string, separateWorktree: boolean, acceptIdentityChange: boolean, launch: { ids: string[]; confirmed: string[]; settings: [string, string][] }, first?: FirstMessage): Promise<string | undefined> => {
+  const startAgent = useCallback(async (node: string, info: DirectoryInfo, kind: string, separateWorktree: boolean, acceptIdentityChange: boolean, launch: { ids: string[]; confirmed: string[]; settings: [string, string][]; account?: string }, first?: FirstMessage): Promise<string | undefined> => {
     const r = await launchAgent(node, info, kind, separateWorktree, acceptIdentityChange, launch);
     // t-606 (t-621 F4): the start window steps aside for the sign-in card (shown again even if put off before).
     if ('failure' in r && r.failure === SIGN_IN_CARD) { setSignInLater(new Set()); setStarting(false); return undefined; }
@@ -646,10 +665,10 @@ export function App() {
       start: {
         projects: projectChoices(live), machines: list, trust: device ? { id: device.id, key: device.publicKeyHex } : undefined,
         askApproval: device ? { can: (node) => canBeApprovedOn(live.trusted, node, mine, device.id), ask: askApproval } : undefined,
-        loadKinds, inspect: inspectDirectory, list: listDirectory, launch: launchAgent,
+        loadKinds, loadAccounts, inspect: inspectDirectory, list: listDirectory, launch: launchAgent,
       },
     };
-  }, [hub, api, live, changes, agents, device, mine, askApproval, loadKinds, inspectDirectory, listDirectory, launchAgent]);
+  }, [hub, api, live, changes, agents, device, mine, askApproval, loadKinds, loadAccounts, inspectDirectory, listDirectory, launchAgent]);
   const giving = useGiveAsk();
   // What was heard of machines that do not take tasks belongs to one connection, and to a machine until it goes offline (an update restarts it).
   useEffect(() => { if (link === 'live') forgetGiveSupport(); }, [link]);
@@ -908,9 +927,10 @@ export function App() {
   const untrustedOn = hub && device && live?.trusted ? (node: string) => { const ids = live.trusted?.get(node); return !!ids && !ids.includes(device.id); } : undefined;
   const addAgent = () => { setStarting(false); go('#/device/agents'); };
   const startWindow = !hub && import.meta.env.DEV && starting ? <StartAgent initialNode={starting.node} initialKind={starting.kind} ready={starting.ready} onAddAgent={addAgent} projects={demoProjects} machines={demoMachines}
-    loadKinds={async () => [{ kind: 'claude-code', name: 'Claude Code', installed: true, level: 3 }, { kind: 'codex', name: 'Codex', installed: true, level: 2 }, { kind: 'shell', name: 'Shell', installed: true, level: 1 }, { kind: 'gemini', name: 'Gemini CLI', installed: false, level: 2 }]}
+    loadKinds={async () => [{ kind: 'claude-code', name: 'Claude Code', installed: true, level: 3 }, { kind: 'codex', name: 'Codex', installed: true, level: 2, accounts: true }, { kind: 'shell', name: 'Shell', installed: true, level: 1 }, { kind: 'gemini', name: 'Gemini CLI', installed: false, level: 2 }]}
+    loadAccounts={async (node) => { rememberAccounts(node, demoAccounts); return demoAccounts; }}
     list={async (_n, path) => demoList(path)} inspect={async (_n, path) => ({ path, projectId: 'demo', gitRoot: path, branch: 'main', portable: false })} onStart={async () => { setStarting(false); return undefined; }} onClose={() => setStarting(false)} /> : starting && live ? <StartAgent initialNode={starting ? starting.node : undefined} initialKind={starting ? starting.kind : undefined} ready={starting ? starting.ready : undefined} onAddAgent={addAgent} trust={device ? { id: device.id, key: device.publicKeyHex } : undefined}
-    askApproval={device ? { can: (node) => canBeApprovedOn(live.trusted, node, mine, device.id), ask: askApproval } : undefined} projects={projectChoices(live)} machines={machines(live)} inspect={inspectDirectory} list={listDirectory} loadKinds={loadKinds} onStart={startAgent} onClose={() => setStarting(false)} /> : undefined;
+    askApproval={device ? { can: (node) => canBeApprovedOn(live.trusted, node, mine, device.id), ask: askApproval } : undefined} projects={projectChoices(live)} machines={machines(live)} inspect={inspectDirectory} list={listDirectory} loadKinds={loadKinds} loadAccounts={loadAccounts} onStart={startAgent} onClose={() => setStarting(false)} /> : undefined;
 
   // Served by the hub (a production build) and not signed in: ask for the code. Development keeps the demo data.
   if (!hub && !import.meta.env.DEV && hash !== '#/gallery' && hash !== '#/demo' && !settingsDemo) {

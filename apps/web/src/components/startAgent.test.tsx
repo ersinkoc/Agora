@@ -422,3 +422,74 @@ describe('StartAgent', () => {
     expect(await shown(new CommandError('node.offline', { node_id: 'n1' }))).toBe(t('start-browse-failed'));
   });
 });
+
+describe('the start window, the account (ADR-0134 decision 4, M3.10)', () => {
+  const WORK = 'acct-0123456789abcdef', HOME = 'acct-fedcba9876543210';
+  const withAccounts: KindChoice[] = [{ kind: 'codex', name: 'Codex', installed: true, level: 2, accounts: true }, { kind: 'claude', name: 'Claude Code', installed: true, level: 3 }];
+  const rows = [
+    { id: WORK, label: 'Work', status: 'ready' as const, chosen: true },
+    { id: HOME, label: 'Home', status: 'needs-login' as const, chosen: false },
+  ];
+  const select = () => win().querySelector('select[aria-label="Account"]') as HTMLSelectElement | null;
+  const pick = (value: string) => act(() => { const s = select()!; s.value = value; s.dispatchEvent(new Event('change', { bubbles: true })); });
+
+  it('lists the machine\'s accounts for a kind that takes them, starts with the machine\'s choice by default and sends nothing for it', async () => {
+    const loadAccounts = vi.fn(async () => rows);
+    const onStart = await open({ loadKinds: async () => withAccounts, loadAccounts });
+    expect(loadAccounts).toHaveBeenCalledWith('n1', 'codex');
+    expect([...select()!.options].map((o) => [o.value, o.textContent])).toEqual([
+      ['', "This machine's choice (Work)"], [WORK, 'Work · signed in'], [HOME, 'Home · needs sign-in'], ['none', "The tool's own sign-in"],
+    ]);
+    click(button('Start'));
+    await flush();
+    expect(onStart.mock.calls[0]![5]).not.toHaveProperty('account');
+  });
+
+  it('sends the account chosen, or none, and says when it may need a sign-in', async () => {
+    const onStart = await open({ loadKinds: async () => withAccounts, loadAccounts: async () => rows });
+    pick(HOME);
+    expect(win().querySelector('[data-start-account-login]')?.textContent).toContain(`agora node account login ${HOME}`);
+    click(button('Start'));
+    await flush();
+    expect(onStart.mock.calls[0]![5].account).toBe(HOME);
+    pick('none');
+    expect(win().querySelector('[data-start-account-login]')).toBeNull();
+    click(button('Start'));
+    await flush();
+    expect(onStart.mock.calls[1]![5].account).toBe('none');
+  });
+
+  it('offers "the tool\'s own sign-in" once when the machine chose no account, as its default', async () => {
+    await open({ loadKinds: async () => withAccounts, loadAccounts: async () => rows.map((r) => ({ ...r, chosen: false })) });
+    expect([...select()!.options].map((o) => o.value)).toEqual(['', WORK, HOME]);
+    expect(select()!.options[0]!.textContent).toBe("The tool's own sign-in");
+  });
+
+  it('has no account row for a kind that cannot take one, for a window that may not list them, or when the machine has none', async () => {
+    const loadAccounts = vi.fn(async () => rows);
+    await open({ loadKinds: async () => withAccounts, loadAccounts });
+    click(card('Claude Code'));
+    await flush();
+    expect(win().querySelector('[data-start-account]')).toBeNull();
+    act(() => root.unmount()); root = createRoot(host);
+    await open({ loadKinds: async () => withAccounts });
+    expect(win().querySelector('[data-start-account]')).toBeNull();
+    act(() => root.unmount()); root = createRoot(host);
+    await open({ loadKinds: async () => withAccounts, loadAccounts: async () => [] });
+    expect(win().querySelector('[data-start-account]')).toBeNull();
+  });
+
+  it('says when the accounts could not be listed, starts with the machine\'s choice, and looks again on request', async () => {
+    let fail = true;
+    const loadAccounts = vi.fn(async () => { if (fail) throw new Error('refused'); return rows; });
+    const onStart = await open({ loadKinds: async () => withAccounts, loadAccounts });
+    expect(win().querySelector('[data-start-account="failed"]')?.textContent).toContain('could not be listed');
+    fail = false;
+    click(button('Look again'));
+    await flush();
+    expect(select()).not.toBeNull();
+    click(button('Start'));
+    await flush();
+    expect(onStart.mock.calls[0]![5]).not.toHaveProperty('account');
+  });
+});

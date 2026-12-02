@@ -1,13 +1,19 @@
 import type { PairingUi } from './components/Pairing';
+import type { AccountRow } from './net/accounts';
 import type { Workspace } from './net/workspaces';
 import type { AgentTileModel } from './model';
 import type { MachineModel } from './net/view';
 import type { QuotaObs } from './net/quota';
 
 // Demo data for the gallery and the first Home screen until the hub connection feeds the store.
+// ADR-0134 decision 4 (M3.10): the demo machine's accounts for Codex, for the start window's Account row and an agent's pane.
+export const demoAccounts: AccountRow[] = [
+  { id: 'acct-0123456789abcdef', label: 'Work plan', status: 'ready', chosen: true },
+  { id: 'acct-fedcba9876543210', label: 'Personal', status: 'needs-login', chosen: false },
+];
 export const demoAgents: AgentTileModel[] = [
   { id: 'a1', workspaceRef: { node: 'laptop', id: 'login-fix' }, name: 'claude · amber', model: 'opus', effort: 'high', provider: 'anthropic', accent: 'var(--agent-amber)', machineId: 'laptop', machine: 'Laptop', workspace: 'login-fix', shared: true, state: 'needs-you', since: Date.now() - 8 * 60_000, reportedBy: 'agent', project: 'login-fix', projectId: 'demo-login', filesChanged: 4, preview: '> Allow editing src/auth.rs?\n  1. Yes   2. No' },
-  { id: 'a2', workspaceRef: { node: 'build', id: 'api-tests' }, name: 'codex · teal', model: 'gpt-6', effort: 'medium', provider: 'openai', accent: 'var(--agent-teal)', machineId: 'build', machine: 'Build server', workspace: 'api-tests', project: 'api-tests', projectId: 'demo-api-tests', state: 'working', preview: 'Running 128 tests…', skipsPermissions: true },
+  { id: 'a2', account: 'acct-0123456789abcdef', workspaceRef: { node: 'build', id: 'api-tests' }, name: 'codex · teal', model: 'gpt-6', effort: 'medium', provider: 'openai', accent: 'var(--agent-teal)', machineId: 'build', machine: 'Build server', workspace: 'api-tests', project: 'api-tests', projectId: 'demo-api-tests', state: 'working', preview: 'Running 128 tests…', skipsPermissions: true },
   { id: 'a3', name: 'claude · violet', model: 'sonnet', provider: 'anthropic', accent: 'var(--agent-violet)', machine: 'Laptop', machineId: 'laptop', workspace: 'docs', project: 'docs', projectId: 'demo-docs', state: 'finished', preview: 'Done. 3 files changed.', confinement: 'worktree' },
   { id: 'a4', name: 'wrongstack · rose', accent: 'var(--agent-rose)', machine: 'Windows PC', machineId: 'winpc', workspace: 'ui-polish', project: 'ui-polish', projectId: 'demo-ui', state: 'idle', preview: '$' },
   // ADR-0094: a Shell where the person started Claude Code by hand; the machine found it from the program in front of the terminal.

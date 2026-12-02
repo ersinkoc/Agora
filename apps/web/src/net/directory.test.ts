@@ -112,6 +112,31 @@ it('signs chosen launch settings in the order sent (ADR-0066, directory-action-v
   expect(await verify(directoryMessage('node', 'launch', '/selected', 'codex', 'id:p', false, false, a.nonce, a.expiresAtMs))).toBe(false);
 });
 
+it('signs a chosen account after the rest of the launch (ADR-0134 decision 4, directory-action-v5)', async () => {
+  const { launchMessageV5, launchMessageV4 } = await import('./directory');
+  const { readFileSync } = await import('node:fs');
+  const vectors = JSON.parse(readFileSync('../../schema/fixtures/signing/directory-action-v5.json', 'utf8')) as { cases: { name: string; node: string; path: string; kind: string; project: string; separate: boolean; identity_change: boolean; options: string[]; confirmed: string[]; settings: [string, string][]; account: string; nonce: string; expires: number; hex: string }[] };
+  const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  expect(vectors.cases.length).toBeGreaterThanOrEqual(7);
+  for (const c of vectors.cases) expect(hex(launchMessageV5(c.node, c.path, c.kind, c.project, c.separate, c.identity_change, c.options, c.confirmed, c.settings, c.account, c.nonce, c.expires)), c.name).toBe(c.hex);
+  const device = await thisDevice({ load: async () => undefined, save: async () => {} });
+  const account = 'acct-0123456789abcdef';
+  const a = await signDirectory(device, 'node', 'launch', '/selected', 'codex', 'id:p', false, false, [], [], [['model', 'gpt-6.1-sol']], account);
+  const verify = (m: Uint8Array) => crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, device.keys.publicKey, a.signature as BufferSource, m as BufferSource);
+  expect(await verify(launchMessageV5('node', '/selected', 'codex', 'id:p', false, false, [], [], [['model', 'gpt-6.1-sol']], account, a.nonce, a.expiresAtMs))).toBe(true);
+  // Not valid for another account, `none`, other settings, or without the account (v4).
+  expect(await verify(launchMessageV5('node', '/selected', 'codex', 'id:p', false, false, [], [], [['model', 'gpt-6.1-sol']], 'acct-fedcba9876543210', a.nonce, a.expiresAtMs))).toBe(false);
+  expect(await verify(launchMessageV5('node', '/selected', 'codex', 'id:p', false, false, [], [], [['model', 'gpt-6.1-sol']], 'none', a.nonce, a.expiresAtMs))).toBe(false);
+  expect(await verify(launchMessageV5('node', '/selected', 'codex', 'id:p', false, false, [], [], [['model', 'gpt-6.1-terra']], account, a.nonce, a.expiresAtMs))).toBe(false);
+  expect(await verify(launchMessageV4('node', '/selected', 'codex', 'id:p', false, false, [], [], [['model', 'gpt-6.1-sol']], a.nonce, a.expiresAtMs))).toBe(false);
+  // No account: signed exactly as before (v1 here).
+  const plain = await signDirectory(device, 'node', 'launch', '/selected', 'codex', 'id:p');
+  expect(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, device.keys.publicKey, plain.signature as BufferSource, directoryMessage('node', 'launch', '/selected', 'codex', 'id:p', false, false, plain.nonce, plain.expiresAtMs) as BufferSource)).toBe(true);
+  // The list of accounts is the directory operation `accounts` for the kind.
+  const list = await signDirectory(device, 'node', 'accounts', '', 'codex');
+  expect(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, device.keys.publicKey, list.signature as BufferSource, directoryMessage('node', 'accounts', '', 'codex', '', false, false, list.nonce, list.expiresAtMs) as BufferSource)).toBe(true);
+});
+
 it('signs a workspace clean-up over its exact paths and flags (ADR-0064 decision 3, workspaces-clean-v1)', async () => {
   const { workspacesCleanMessage, signWorkspacesClean } = await import('./directory');
   const { readFileSync } = await import('node:fs');

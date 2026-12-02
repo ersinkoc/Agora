@@ -3021,3 +3021,24 @@ sign-in-terminal-runs = Ajanın kendi programını o makinede bir terminalde şu
 sign-in-terminal-runs-vars = Ajanın kendi programını o makinede bir terminalde şunlarla çalıştırır: { $args } ({ $vars } ayarlanır)
 sign-in-running-terminal = Ajanın oturum açması { $machine } üzerinde bu terminalde sürüyor. İstediklerini izleyin; iyi biterse ajan başlar.
 sign-in-terminal-label = { $agent } oturum açması
+
+## ADR-0134 decision 4 (M3.10): which of a machine's accounts an agent starts with
+start-account = Hesap
+start-account-loading = Bu makinenin hesaplarına bakılıyor…
+start-account-failed = Bu makinenin hesapları listelenemedi. Ajan bu makinenin seçimiyle başlar.
+start-account-refresh = Yeniden bak
+start-account-machine = Bu makinenin seçimi ({ $label })
+start-account-own = Aracın kendi girişi
+start-account-item = { $label } · { $state }
+start-account-status-ready = giriş yapılmış
+start-account-status-needs-login = giriş gerekiyor
+start-account-status-unknown = denetlenmedi
+start-account-status-unavailable = denetlenemiyor
+start-account-needs-login = { $label } için önce giriş yapmak gerekebilir. Bu makinede şunu çalıştırın:
+start-account-unsupported = Bu makine, seçilen bir hesapla ajan başlatmak için fazla eski. Onu güncelleyin ya da bu makinenin seçimini bırakın.
+start-account-missing = O hesap artık bu makinede yok. Yeniden bakın ve başka birini seçin.
+start-account-no-isolation = Bu ajan bu makinede hesapları ayrı tutamıyor, bu yüzden yalnızca bu makinenin seçimiyle başlar.
+start-account-confined = Bu makinede ajanlar kısıtlı çalışıyor ve bu hesap burada kısıtlı bir ajana verilemiyor.
+start-account-refused = Ajan o hesapla başlatılmadı. Onun yerine başka hiçbir şey kullanılmadı.
+agent-account = Hesap: { $label }
+agent-account-unnamed = Bu makinenin bir hesabı

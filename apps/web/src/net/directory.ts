@@ -19,10 +19,18 @@ export function launchMessage(node: string, path: string, kind: string, project:
 export function launchMessageV4(node: string, path: string, kind: string, project: string, separate: boolean, identityChange: boolean, launchOptions: readonly string[], confirmed: readonly string[], settings: readonly (readonly [string, string])[], nonce: string, expires: number): Uint8Array {
   return new TextEncoder().encode(['directory-action-v4', node, 'launch', path, kind, project, separate ? '1' : '0', identityChange ? '1' : '0', signedList(launchOptions), signedList(confirmed), signedPairs(settings), nonce, String(expires)].join('\0'));
 }
-export async function signDirectory(device: Device, node: string, operation: 'inspect' | 'launch' | 'list' | 'resume' | 'workspaces', path: string, kind = '', project = '', option = false, identityChange = false, launchOptions: readonly string[] = [], confirmed: readonly string[] = [], settings: readonly (readonly [string, string])[] = []) {
+/** ADR-0134 decision 4 (M3.10): a launch that chose an account (an id or `none`) signs it after the `directory-action-v4` fields
+ * (`directory-action-v5`; vectors in schema/fixtures/signing/directory-action-v5.json, shared with the node and the terminal client). */
+export function launchMessageV5(node: string, path: string, kind: string, project: string, separate: boolean, identityChange: boolean, launchOptions: readonly string[], confirmed: readonly string[], settings: readonly (readonly [string, string])[], account: string, nonce: string, expires: number): Uint8Array {
+  return new TextEncoder().encode(['directory-action-v5', node, 'launch', path, kind, project, separate ? '1' : '0', identityChange ? '1' : '0', signedList(launchOptions), signedList(confirmed), signedPairs(settings), account, nonce, String(expires)].join('\0'));
+}
+/** `operation` `accounts` (ADR-0134 decision 4): the list of a node's accounts for `kind`, with an empty path and project. */
+export async function signDirectory(device: Device, node: string, operation: 'inspect' | 'launch' | 'list' | 'resume' | 'workspaces' | 'accounts', path: string, kind = '', project = '', option = false, identityChange = false, launchOptions: readonly string[] = [], confirmed: readonly string[] = [], settings: readonly (readonly [string, string])[] = [], account = '') {
   const nonce = toHex(crypto.getRandomValues(new Uint8Array(16)));
   const expiresAtMs = Date.now() + 120_000;
-  const message = operation === 'launch' && settings.length > 0
+  const message = operation === 'launch' && account !== ''
+    ? launchMessageV5(node, path, kind, project, option, identityChange, launchOptions, confirmed, settings, account, nonce, expiresAtMs)
+    : operation === 'launch' && settings.length > 0
     ? launchMessageV4(node, path, kind, project, option, identityChange, launchOptions, confirmed, settings, nonce, expiresAtMs)
     : operation === 'launch' && (launchOptions.length > 0 || confirmed.length > 0)
     ? launchMessage(node, path, kind, project, option, identityChange, launchOptions, confirmed, nonce, expiresAtMs)

@@ -122,8 +122,10 @@ moved under it.
 
 ## Built: decision 4, choosing an account from the window (M3.10, 2026-12-02)
 
-Steps 1 (schema, f5620d92c) and 2 (node and hub) are built; the web window is step 3. The protocol is in `docs/specs/protocol.md`,
-"Agent accounts from the window"; the threat model row is T101.
+Steps 1 (schema, f5620d92c), 2 (node and hub, 3797c66d1) and 3 (the web window) are built. The protocol is in
+`docs/specs/protocol.md`, "Agent accounts from the window"; the threat model row is T101; the window's part is in
+`docs/ux/main-window.md` (the start window's **Account** row and the pane's account chip). The terminal client has no start picker yet,
+so it only signs `directory-action-v5` against the shared vectors.
 - An owner window lists a kind's accounts (`AgentAccounts`, signed for the kind; id, label, status, the kind's choice; never a folder)
   and chooses one on launch (`AgentLaunch.account_id`: an id, `none`, or empty as before), signed over `directory-action-v5`. A
   device the node limits to some projects may do neither, and the hub refuses a member's launch that names an account.

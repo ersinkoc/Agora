@@ -1,4 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog';
+import type { AccountRow } from '../net/accounts';
 import { SIGN_IN_CARD } from '../net/signIn';
 import { matchesModelPick, modelPicks } from '../net/fleet';
 import { modelWords } from './ModelChip';
@@ -25,9 +26,11 @@ export interface StartForTask {
   trust?: { id: string; key: string };
   askApproval?: { can: (node: string) => boolean; ask: () => Promise<boolean> };
   loadKinds: (node: string) => Promise<KindChoice[]>;
+  // ADR-0134 decision 4 (M3.10): the owner's window only.
+  loadAccounts?: (node: string, kind: string) => Promise<AccountRow[]>;
   inspect: (node: string, path: string, createIdentity: boolean) => Promise<DirectoryInfo>;
   list?: (node: string, path: string) => Promise<DirectoryListing>;
-  launch: (node: string, info: DirectoryInfo, kind: string, separate: boolean, acceptIdentityChange: boolean, launch: { ids: string[]; confirmed: string[]; settings: [string, string][] }) => Promise<{ agentId: string } | { failure: string }>;
+  launch: (node: string, info: DirectoryInfo, kind: string, separate: boolean, acceptIdentityChange: boolean, launch: { ids: string[]; confirmed: string[]; settings: [string, string][]; account?: string }) => Promise<{ agentId: string } | { failure: string }>;
 }
 
 // ADR-0095 step 2: "Give to an agent". Present only in a window signed in to a hub; the board's cards and the command palette read it to
@@ -287,7 +290,7 @@ export function GiveDialog({ task, give, onClose }: { task: GiveTask; give: Give
   if (step.at === 'start' && starter) {
     const ready = step.ready;
     const projects = starter.projects.filter((p) => p.projectId === task.projectId && offersGive(p.node));
-    return <StartAgent projects={projects} machines={starter.machines.filter((m) => offersGive(m.id))} trust={starter.trust} askApproval={starter.askApproval} loadKinds={starter.loadKinds} inspect={starter.inspect} list={starter.list}
+    return <StartAgent projects={projects} machines={starter.machines.filter((m) => offersGive(m.id))} trust={starter.trust} askApproval={starter.askApproval} loadKinds={starter.loadKinds} loadAccounts={starter.loadAccounts} inspect={starter.inspect} list={starter.list}
       forTask={{ projectId: task.projectId, project: plain(task.project, FULL), title: plain(task.title, TITLE_MAX) || t('board-task-untitled') }}
       ready={ready} onAddAgent={addAgent}
       onStart={async (node, info, kind, separate, acceptIdentityChange, launch, first) => {

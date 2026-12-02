@@ -3172,3 +3172,24 @@ sign-in-terminal-runs = Runs the agent's own program in a terminal on that machi
 sign-in-terminal-runs-vars = Runs the agent's own program in a terminal on that machine, with: { $args } (and sets { $vars })
 sign-in-running-terminal = The agent's sign-in runs in this terminal on { $machine }. Follow what it asks; the agent starts when it ends well.
 sign-in-terminal-label = Sign-in of { $agent }
+
+## ADR-0134 decision 4 (M3.10): which of a machine's accounts an agent starts with
+start-account = Account
+start-account-loading = Looking at this machine's accounts…
+start-account-failed = This machine's accounts could not be listed. The agent starts with this machine's choice.
+start-account-refresh = Look again
+start-account-machine = This machine's choice ({ $label })
+start-account-own = The tool's own sign-in
+start-account-item = { $label } · { $state }
+start-account-status-ready = signed in
+start-account-status-needs-login = needs sign-in
+start-account-status-unknown = not checked
+start-account-status-unavailable = cannot be checked
+start-account-needs-login = { $label } may need to be signed in first. On this machine, run:
+start-account-unsupported = This machine is too old to start an agent with a chosen account. Update it, or keep this machine's choice.
+start-account-missing = That account is not on this machine any more. Look again and choose another.
+start-account-no-isolation = This agent cannot keep accounts apart on this machine, so it starts only with this machine's choice.
+start-account-confined = Agents are confined on this machine, and this account cannot be given to a confined agent here.
+start-account-refused = The agent was not started with that account. Nothing else was used instead.
+agent-account = Account: { $label }
+agent-account-unnamed = An account of this machine

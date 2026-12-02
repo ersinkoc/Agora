@@ -81,6 +81,8 @@ export const confinesMoreOnRestart = (now: Confinement | undefined, next: Confin
   const rank = (c: Confinement | undefined) => (c === 'worktree-offline' ? 2 : c === 'worktree' ? 1 : 0);
   return !!now && !!next && rank(next) > rank(now);
 };
+/** ADR-0134 decision 4: an agent's account id as a machine gives it (`acct-` and 16 lowercase hex); anything else is no account. */
+const accountField = (id: string | null | undefined) => (id && /^acct-[0-9a-f]{16}$/.test(id) ? { account: id } : {});
 const confinementFields = (now: string | null | undefined, next: string | null | undefined) => {
   const c = confinementOf(now);
   const r = confinementOf(next);
@@ -102,6 +104,8 @@ export interface AgentV {
   // t-577 (ADR-0047): how its run is confined, and the stricter level a new start would get now (only when it differs).
   confinement?: Confinement;
   confinementOnRestart?: Confinement;
+  // ADR-0134 decision 4 (M3.10): the machine's account its run started with (an opaque id; the owner's window only gets it).
+  account?: string;
   hidden?: boolean; // ADR-0073: still running when its machine was forgotten; shown again only if still running when it comes back
   // ADR-0101: the "always" answers its process holds (`AgentAlwaysAllowed`; the snapshot names actions only), newest last, at most 16.
   alwaysAllowed?: { id: string; action: string }[];
@@ -337,6 +341,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
       ...(a.interrupted ? { interrupted: { resumable: !!a.resumable, atMs: num(a.interruptedAtMs), folder: a.folder ?? '', stillRunning: !!a.stillRunning }, sinceMs: num(a.interruptedAtMs) } : {}),
       skipsPermissions: !!a.skipsPermissions,
       ...confinementFields(a.confinement, a.confinementOnRestart),
+      ...accountField(a.accountId),
       // #902: how a closed agent ended (`AgentSnapshot.exit_code`), so a reloaded window still shows one that failed as failed.
       ...(!a.running && a.exitCode !== undefined && a.exitCode !== null ? { exitCode: a.exitCode } : {}),
       ...(a.running && a.alwaysAllowed?.length ? { alwaysAllowed: a.alwaysAllowed.slice(-ALWAYS_LIST_MAX).map((action) => ({ id: '', action })) } : {}),
@@ -630,6 +635,7 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
         parentId: b.parentAgentId ? q(b.parentAgentId) : remoteParent(b.parentNodeId, b.parentNodeAgentId),
         skipsPermissions: !!b.skipsPermissions,
         ...confinementFields(b.confinement, b.confinementOnRestart),
+        ...accountField(b.accountId),
         ...(session ? { session } : {}),
         ...(b.launchSettings?.length ? { launchSettings: b.launchSettings.slice(0, 8).map((s: { id?: string | null; value?: string | null }) => ({ id: s.id ?? '', value: s.value ?? '' })) } : {}),
         ...(b.sharedItems?.length ? { sharedItems: sharedItemsOfStart(b.sharedItems) } : {}),
@@ -969,6 +975,7 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       skipsPermissions: !!a.skipsPermissions,
       ...(a.confinement ? { confinement: a.confinement } : {}),
       ...(a.confinementOnRestart ? { confinementOnRestart: a.confinementOnRestart } : {}),
+      ...(a.account ? { account: a.account } : {}),
       ...me,
       provider: providerOf(shownKind ? kindProvider?.(a.nodeId, shownKind) : undefined, me.model),
       ...(a.running && a.alwaysAllowed?.length ? { alwaysAllowed: a.alwaysAllowed.map((h) => h.action) } : {}),
