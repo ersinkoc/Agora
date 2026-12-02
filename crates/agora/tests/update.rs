@@ -102,8 +102,9 @@ fn sign(file: &Path, key: &Path) -> Vec<u8> {
 
 /// ADR-0019 Amendment A: a release's manifest as `scripts/release-manifest.mjs` writes it, naming `program` for this target.
 fn manifest(version: &str, triple: &str, name: &str, program: &[u8]) -> Vec<u8> {
+    let channel = agora_protocol::release::channel_of(version);
     format!(
-        "{{\"format\":1,\"version\":\"{version}\",\"channel\":\"stable\",\"published_ms\":1,\"targets\":[{{\"target\":\"{triple}\",\"file\":\"{name}\",\"size\":{},\"sha256\":\"{}\"}}]}}\n",
+        "{{\"format\":1,\"version\":\"{version}\",\"channel\":\"{channel}\",\"published_ms\":1,\"targets\":[{{\"target\":\"{triple}\",\"file\":\"{name}\",\"size\":{},\"sha256\":\"{}\"}}]}}\n",
         program.len(),
         sha256_hex(program)
     )

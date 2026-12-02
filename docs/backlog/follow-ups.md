@@ -8,6 +8,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Default release key for SSH installs** (t-746, **decision**). Without a configured pin, `agora hub ssh install` has no trusted
+  release key. `agora update` falls back to the built-in release key. Decide whether SSH installs should use that same default and
+  when to allow `--unsigned`.
+- **Legacy SSH install signature coverage** (t-746). Add an SSH install fixture using a real companion signature for a release older
+  than 0.3.50. Updater fixtures cover companion signatures.
+- **Trust in the existing remote binary during SSH install** (t-746). The installer skips the download when the existing remote
+  binary reports the requested version via `--version`. Decide whether to verify it against the release manifest before reuse.
+
 - **Looking at a TUI agent asks "Allow typing…?" before anything is typed** (mac, 2026-12-01, real hub): a window signed in from
   another machine (no grant yet) opened claude-code's tab on blackview and the grant question for **typing** came up at once, in Chrome
   and in WebKit, with no key pressed. Cause, reproduced on a throw-away stack: a TUI that turns on focus reporting (`CSI ?1004h`; Claude

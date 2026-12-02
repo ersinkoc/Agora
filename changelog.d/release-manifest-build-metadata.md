@@ -1,0 +1,1 @@
+- Apply the signed release manifest requirement to versions from 0.3.50 with build metadata such as `0.3.50+local`.

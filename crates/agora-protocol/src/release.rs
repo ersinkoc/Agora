@@ -14,9 +14,9 @@ pub const MAX_PROGRAM_BYTES: u64 = 200 * 1024 * 1024;
 /// ADR-0019 Amendment A: the first release published with a signed `agora-manifest.json`. From it on a release without one is refused.
 const FIRST_MANIFEST_RELEASE: &str = "0.3.50";
 
-/// Whether `version` (`X.Y.Z` or `X.Y.Z-preview.N`) is one published with a signed manifest.
+/// Whether the version falls in the signed manifest era, ignoring prerelease and build metadata suffixes.
 pub fn requires_manifest(version: &str) -> bool {
-    let core = version.split('-').next().unwrap_or(version);
+    let core = version.split(['-', '+']).next().unwrap_or(version);
     core == FIRST_MANIFEST_RELEASE || newer_dotted(core, FIRST_MANIFEST_RELEASE)
 }
 
@@ -96,10 +96,18 @@ mod tests {
 
     #[test]
     fn manifest_requirement_starts_at_the_first_manifest_release() {
-        for version in ["0.3.49", "0.3.49-preview.1", "release"] {
+        for version in ["0.3.49", "0.3.49-preview.1", "0.3.49+local", "release"] {
             assert!(!requires_manifest(version), "{version}");
         }
-        for version in ["0.3.50", "0.3.50-preview.1", "0.3.51", "1.0.0"] {
+        for version in [
+            "0.3.50",
+            "0.3.50-preview.1",
+            "0.3.50+local",
+            "0.3.50-preview.1+local",
+            "0.3.51",
+            "1.0.0",
+            "1.0.0+local",
+        ] {
             assert!(requires_manifest(version), "{version}");
         }
     }
