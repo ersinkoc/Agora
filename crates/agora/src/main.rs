@@ -703,6 +703,7 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         ["hub", "restore"] => Box::new(hubcli::hub_restore),
         // ADR-0086 step 1: the hub's state, to move it.
         ["hub", "export"] => Box::new(hubcli::hub_export),
+        ["hub", "record"] => Box::new(hubcli::hub_record),
         ["hub", "import"] => Box::new(hubcli::hub_import),
         ["node", "enroll"] => Box::new(hubcli::node_enroll),
         ["node", "trust"] => Box::new(trustcli::node_trust),

@@ -1214,7 +1214,9 @@ node with no record, a refused record or no hub keeps its agents running.
   sign-in. A new CA fingerprint gets a plain warning, and its fingerprint is marked as changed: signing it tells every machine to
   follow a hub with that certificate. A new epoch is said to start a new chain of records. The window signs only a fingerprint of
   exactly 64 lowercase hex digits; any other it shows as it came and refuses. Screens: `docs/ux/screens/hub-record-{dark,light}.png`,
-  `hub-record-ca-changed-{dark,light}.png`.
+  `hub-record-ca-changed-{dark,light}.png`. On the hub machine, `agora hub record` prints the record in force (epoch, record, the
+  owner's device that confirmed it, the name, each address, the CA fingerprint as `agora hub fingerprint` prints it), or that there is
+  none yet, and a machine's claim of a newer epoch when one was written (`hub.newer_epoch_claim`).
   `HubRecordPublish` (170, the owner only) hands the signed record to the hub, which checks it as a node would against the owner's
   devices it knows, keeps it (`settings`), records `HubRecordPublished` (`Event` 116, producer `hub`) and offers it to the nodes:
   `HubRecordOffer` (171, hub to node, capability `hub.record`) on each connection and on each publish; the node answers empty or one of the

@@ -46,6 +46,7 @@ cli-usage =
       agora hub backup [DOSYA] [--keep N] [--hub-dir DİZİN]
       agora hub restore DOSYA [--hub-dir DİZİN]
       agora hub export DOSYA [--hub-dir DİZİN]
+      agora hub record [--hub-dir DİZİN]
       agora hub import DOSYA [--replace] [--hub-dir DİZİN]
       agora hub machines [forget AD | forget --old] [--refuse-return] [--yes] [--hub-dir DİZİN]
       agora hub devices [forget CİHAZ_ID] [--hub-dir DİZİN]
@@ -351,6 +352,13 @@ cli-hub-import-newer = { $path } daha yeni bir Agora'dan geliyor (veritabanı s�
 cli-hub-failed = Hub komutu başarısız oldu: { $reason }
 cli-hub-not-here = Bu makine hub çalıştırmıyor ({ $dir } yok), bu yüzden burada gösterecek bir şey yok. Bu komutu hub'ı çalıştıran makinede çalıştırın ya da pencereyi açın.
 cli-hub-fingerprint = Hub sertifika yetkilisinin (CA) parmak izi (SHA-256): { $fingerprint }
+# ADR-0086 adım 2: `agora hub record`, bu hub'da yürürlükteki hub kaydı.
+cli-hub-record = Hub kaydı: dönem { $epoch }, kayıt { $serial }; sahibin { $device } cihazıyla onaylandı.
+cli-hub-record-name =   ad: { $name }
+cli-hub-record-address =   adres: { $address }
+cli-hub-record-fingerprint =   CA parmak izi (SHA-256): { $fingerprint }
+cli-hub-record-none = Henüz hub kaydı yok. Sahibin penceresi açıkken birini onaylamasını ister; o zamana kadar makineler bu hub'ı yalnızca katıldıkları adreste bulur.
+cli-hub-record-newer-claim = { $node } makinesi daha yeni bir hub'ı izlediğini söylüyor (dönem { $epoch }). Bu hub bunu doğrulayamaz; bir şey yapmadan önce o makineye bakın.
 cli-hub-user-added = { $id } kullanıcısı { $role } rolüyle eklendi. Giriş kodu: { $code } (10 dakika geçerli). Hub adresini açıp kodu girsin; yenisi için `agora hub user login { $id }` çalıştırın.
 cli-hub-user-none = Henüz ekip üyesi yok. `agora hub user add AD --role member` ile ekleyin.
 cli-hub-fleet-solo = Ajanlar bu hub'ın her makinesini ve ajanını görür: onu sizden başka kimse kullanmıyor. Kişi eklediğinizde bunları yalnızca `agora hub fleet on` çalıştırırsanız görürler.

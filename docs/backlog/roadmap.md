@@ -246,8 +246,8 @@ checkpoint and retention decision.
 - [ ] **M3.8 Direct client ↔ node terminal path** (ADR-0023): measured against the relay first; built only if the budget needs it
 - [ ] **M3.9 Any machine can be the hub** (ADR-0086, staged)
   - [x] export and import (`agora hub export` / `import`, fc346e308, 2026-12-02: the state only, never the keys)
-  - [ ] the signed hub record (**schema**). Built on 2026-12-02: schema 79b2ae99d, hub e7b7d7fec, node 36b1fb35a and 274559f35, the
-    owner's card in the web window. Left: `agora hub record` on the hub machine (prints the record in force and whether it is signed).
+  - [x] the signed hub record (**schema**), 2026-12-02: schema 79b2ae99d, hub e7b7d7fec, node 36b1fb35a and 274559f35, the owner's card
+    in the web window 25f5cc661, and `agora hub record` on the hub machine.
   - [ ] manual takeover with partition tests; continuous replication with a drill; automatic takeover (3+ machines)
 - [ ] **M3.10 Agent login and accounts**. [ADR-0134](../adr/0134-agent-accounts-are-configured-on-the-node.md)
   (Accepted) starts with node-local account management (built 2026-11-30: `agora node account`). Built since: a confined agent's own

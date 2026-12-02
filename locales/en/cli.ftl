@@ -46,6 +46,7 @@ cli-usage =
       agora hub backup [FILE] [--keep N] [--hub-dir DIR]
       agora hub restore FILE [--hub-dir DIR]
       agora hub export FILE [--hub-dir DIR]
+      agora hub record [--hub-dir DIR]
       agora hub import FILE [--replace] [--hub-dir DIR]
       agora hub machines [forget NAME | forget --old] [--refuse-return] [--yes] [--hub-dir DIR]
       agora hub devices [forget DEVICE_ID] [--hub-dir DIR]
@@ -363,6 +364,13 @@ cli-hub-import-newer = { $path } comes from a newer Agora (its database version 
 cli-hub-failed = The hub command failed: { $reason }
 cli-hub-not-here = This machine does not run the hub (there is no { $dir }), so there is nothing to show here. Run this command on the machine that runs the hub, or open the window.
 cli-hub-fingerprint = The hub CA fingerprint (SHA-256): { $fingerprint }
+# ADR-0086 step 2: `agora hub record`, the hub record in force on this hub.
+cli-hub-record = Hub record: epoch { $epoch }, record { $serial }, confirmed by the owner's device { $device }.
+cli-hub-record-name =   name: { $name }
+cli-hub-record-address =   address: { $address }
+cli-hub-record-fingerprint =   CA fingerprint (SHA-256): { $fingerprint }
+cli-hub-record-none = No hub record yet. The owner's window asks to confirm one when it is open; until then machines find this hub only at the address they joined.
+cli-hub-record-newer-claim = Machine { $node } says it follows a newer hub (epoch { $epoch }). This hub cannot check that; look at that machine before acting.
 cli-hub-user-added = Added { $id } as { $role }. Their sign-in code: { $code } (valid for 10 minutes). Have them open the hub's address and enter it; `agora hub user login { $id }` makes another.
 cli-hub-user-none = No team members yet. Add one with `agora hub user add NAME --role member`.
 cli-hub-fleet-solo = Agents see every machine and agent of this hub: nobody but you uses it. Once you add people, they see them only if you run `agora hub fleet on`.

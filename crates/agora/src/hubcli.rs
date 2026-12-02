@@ -2445,6 +2445,90 @@ pub fn hub_restore(say: &Say, o: &Opts) -> ExitCode {
 /// ADR-0086 step 1: the largest file `agora hub import` takes (the event log is the only large part of a hub's database).
 const MAX_IMPORT_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 
+/// `agora hub record [--hub-dir DIR]` (ADR-0086 step 2): the hub record in force on this hub, as the hub keeps it in its log (only one
+/// the hub checked against the owner's devices is ever kept), and a machine's claim of a newer epoch when one was made. Read from the
+/// hub's database (the view rebuilt as the hub rebuilds it); safe while the hub runs. The words of the record are shown cleaned of
+/// control and hidden characters, the CA fingerprint as `agora hub fingerprint` prints it.
+pub fn hub_record(say: &Say, o: &Opts) -> ExitCode {
+    use agora_hub::store::EventStore;
+    let db = hub_dir(o).join("hub.db");
+    if !db.is_file() {
+        return not_here(say, o);
+    }
+    let read = SqliteStore::open(&db).and_then(|store| {
+        let (view, _) = agora_hub::projection::View::rebuild(&store)?;
+        let claim = store.setting(agora_hub::hub_record::NEWER_EPOCH_CLAIM_KEY)?;
+        Ok((view.hub_record, claim))
+    });
+    let (record, claim) = match read {
+        Ok(read) => read,
+        Err(e) => {
+            say.err(
+                key!("cli-hub-not-here"),
+                &[("dir", format!("{} ({e})", hub_dir(o).display()).into())],
+            );
+            return ExitCode::from(1);
+        }
+    };
+    let shown = |s: &str| agora_node::device_trust::shown(s, 255);
+    match record {
+        None => say.out(key!("cli-hub-record-none"), &[]),
+        Some(r) => {
+            say.out(
+                key!("cli-hub-record"),
+                &[
+                    ("epoch", (r.epoch as i64).into()),
+                    ("serial", (r.serial as i64).into()),
+                    ("device", shown(&r.signer_device_id).into()),
+                ],
+            );
+            say.out(
+                key!("cli-hub-record-name"),
+                &[("name", shown(&r.hub_name).into())],
+            );
+            for a in &r.addresses {
+                say.out(
+                    key!("cli-hub-record-address"),
+                    &[("address", shown(a).into())],
+                );
+            }
+            say.out(
+                key!("cli-hub-record-fingerprint"),
+                &[("fingerprint", fingerprint_text(&r.ca_fingerprint).into())],
+            );
+        }
+    }
+    // `<epoch> <node>`, as the hub writes it (`Hub::note_superseded`).
+    if let Some((epoch, node)) = claim
+        .as_deref()
+        .and_then(|c| std::str::from_utf8(c).ok())
+        .and_then(|c| c.split_once(' '))
+        .and_then(|(e, n)| Some((e.parse::<u64>().ok()?, n)))
+    {
+        say.out(
+            key!("cli-hub-record-newer-claim"),
+            &[
+                ("node", shown(node).into()),
+                ("epoch", (epoch as i64).into()),
+            ],
+        );
+    }
+    ExitCode::SUCCESS
+}
+
+/// A SHA-256 in lowercase hex as `agora hub fingerprint` prints it (uppercase pairs joined by `:`); anything else cleaned and as it is.
+fn fingerprint_text(hex: &str) -> String {
+    if hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        hex.as_bytes()
+            .chunks(2)
+            .map(|p| String::from_utf8_lossy(p).to_uppercase())
+            .collect::<Vec<_>>()
+            .join(":")
+    } else {
+        agora_node::device_trust::shown(hex, 255)
+    }
+}
+
 /// `agora hub export FILE [--hub-dir DIR]` (ADR-0086 section 2, step 1): this hub's state, to move it to another disk or machine. Made
 /// from the hub's database only ([`agora_hub::store::SqliteStore::export_to`]: the named tables, the one-time codes emptied and gone
 /// from the file), never from the hub folder, so `ca.key`, `token` and the other files there cannot enter it. Safe while the hub runs.
