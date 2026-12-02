@@ -252,6 +252,44 @@ fn a_fake_linked_worktree_whose_shared_folder_links_elsewhere_does_not_show_anot
     );
 }
 
+/// Review of t-688: a worktree the node made, whose own agent may write the shared folder's `objects` and `refs`: alternates naming
+/// another repository's objects and its branch ref linked to that repository's must not make the node's diff show it.
+#[test]
+fn a_node_made_worktree_whose_branch_ref_links_elsewhere_does_not_show_another_repository() {
+    let b = base("made");
+    let private = repo(&b, "private", "plan.txt", "PRIVATEPLAN\n");
+    let m = repo(&b, "main", "a.txt", "x\n");
+    let wt = b.join("wt");
+    agora_node::git::create_worktree(&m, &wt, "agent", None).unwrap();
+    std::fs::write(wt.join("a.txt"), "MINE\n").unwrap();
+    let before = agora_node::git::diff(&wt, None).unwrap();
+    assert!(
+        before.contains("+MINE") && !before.contains("PRIVATEPLAN"),
+        "{before}"
+    );
+    // The agent, writing only what a confined agent may write in the shared folder (objects/, refs/).
+    let shared = m.join(".git");
+    std::fs::write(
+        shared.join("objects/info/alternates"),
+        format!("{}\n", private.join(".git/objects").display()),
+    )
+    .unwrap();
+    // A folder link under refs/heads (a junction on Windows, which any user may make) to the other repository's branches, and the
+    // worktree's own HEAD (in its admin folder, which it may write) naming a branch through it.
+    agora_platform::link_dir(
+        &private.join(".git/refs/heads"),
+        &shared.join("refs/heads/x"),
+    )
+    .unwrap();
+    std::fs::write(shared.join("worktrees/wt/HEAD"), "ref: refs/heads/x/main\n").unwrap();
+    let after = agora_node::git::diff(&wt, None);
+    let _ = std::fs::remove_dir_all(&b);
+    assert!(
+        !after.as_ref().is_ok_and(|d| d.contains("PRIVATEPLAN")),
+        "the node's diff showed another repository: {after:?}"
+    );
+}
+
 #[test]
 fn a_folder_inside_a_repository_still_shows_its_own_changes() {
     let b = base("inside");

@@ -190,9 +190,9 @@ signed manifest from 0.3.50 on; `agora hub ssh install`'s remote step does not y
   - A change undone between the check before a command and the one after it (t-688 checks both) is not seen: a `.git`, `objects` or
     `refs` swapped for a link and back, or an alternates file written and removed, timed by the agent (inotify on its own `.git`).
     Closing it needs the Git folder held open (fd-based pinning) or git itself refusing links in its folder; record the decision.
-  - The shared Git folder of a worktree the node made (`Found::Made`) is not checked for links or alternates: another agent working in
-    the main checkout can add them. Checking it would refuse checkouts made with `git clone --reference`/`--shared` (alternates):
-    decide which.
+  - The shared Git folder of a worktree the node made (`Found::Made`) is checked for links (t-688 review) but not for alternates, which
+    its agent may add (`objects/` is writable to it): with another repository's object ids it could still name them. Recording the
+    alternates when the worktree is made and refusing any change would close it and keep `git clone --reference` checkouts working.
   - A submodule's gitlink: with `diff.submodule` in the repository config, the node's diff resolves `sub/.git` to an outside
     repository and prints that repository's HEAD hash (only the hash). Passing `--submodule=short` would make that deliberate.
   - What a refused folder loses: a folder whose `.git` names a Git folder outside it (a submodule, a separate git dir), a linked

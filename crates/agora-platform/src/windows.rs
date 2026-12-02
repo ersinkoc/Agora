@@ -373,10 +373,30 @@ pub(crate) fn directory_identity(path: &Path) -> io::Result<crate::DirectoryIden
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)?;
     let info = file_info(&dir)?;
-    if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0
-        || info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
-    {
+    if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
         return Err(io::ErrorKind::NotADirectory.into());
+    }
+    // A link (a symbolic link or a junction: a name-surrogate reparse point) is not a folder here; another reparse point (a OneDrive
+    // placeholder, a deduplicated folder) is the folder itself.
+    if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        use windows_sys::Win32::Storage::FileSystem::{
+            FileAttributeTagInfo, FILE_ATTRIBUTE_TAG_INFO,
+        };
+        // SAFETY: an all-zero structure is a valid out-buffer.
+        let mut tag: FILE_ATTRIBUTE_TAG_INFO = unsafe { std::mem::zeroed() };
+        // SAFETY: the live directory handle and the out-buffer both remain valid for the call.
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                dir.as_raw_handle() as HANDLE,
+                FileAttributeTagInfo,
+                (&mut tag as *mut FILE_ATTRIBUTE_TAG_INFO).cast(),
+                std::mem::size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+            )
+        };
+        // IsReparseTagNameSurrogate: bit 29 of the tag. No answer counts as a link.
+        if ok == 0 || tag.ReparseTag & 0x2000_0000 != 0 {
+            return Err(io::ErrorKind::NotADirectory.into());
+        }
     }
     // SAFETY: the live directory handle and the out-buffer both remain valid for the call.
     let mut id = FILE_ID_INFO::default();

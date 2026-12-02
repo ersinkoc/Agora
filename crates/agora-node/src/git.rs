@@ -440,14 +440,16 @@ fn is_link(meta: &std::fs::Metadata) -> bool {
 /// A linked worktree's Git folders found on disk ([`Found::OnDisk`]) take nothing from elsewhere: the admin folder and its `HEAD` and
 /// `index` are no links, and the shared folder passes [`self_contained`].
 fn dirs_contained(admin: &Path, common: &Path) -> bool {
+    admin_links_free(admin) && self_contained(common)
+}
+
+/// A worktree's admin folder, its `HEAD` and its `index` are no links.
+fn admin_links_free(admin: &Path) -> bool {
     let not_link = |p: &Path| match std::fs::symlink_metadata(p) {
         Ok(meta) => !is_link(&meta),
         Err(e) => e.kind() == std::io::ErrorKind::NotFound,
     };
-    not_link(admin)
-        && not_link(&admin.join("HEAD"))
-        && not_link(&admin.join("index"))
-        && self_contained(common)
+    not_link(admin) && not_link(&admin.join("HEAD")) && not_link(&admin.join("index"))
 }
 
 /// The Git folder a `.git` file names (`gitdir: <path>`, a relative path taken from the file's folder), plain; read once with
@@ -469,20 +471,28 @@ fn gitfile_target(dotgit: &Path) -> Option<PathBuf> {
 /// and the node's diff would print that repository's files. At most [`MAX_REF_ENTRIES`] entries of `refs/` are looked at; more is refused.
 /// A checkout whose `.git` entries are links (an old `repo` tool layout) is refused too.
 fn self_contained(git_dir: &Path) -> bool {
+    let absent = |p: &Path| {
+        std::fs::symlink_metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    };
+    no_commondir(git_dir)
+        && absent(&git_dir.join("objects/info/alternates"))
+        && absent(&git_dir.join("objects/info/http-alternates"))
+        && links_free(git_dir)
+}
+
+/// The part of [`self_contained`] every pinned Git folder must pass, a node-made worktree's shared folder included (review of t-688:
+/// its own confined agent may write `objects` and `refs` there, and a ref linked into another repository makes HEAD name that
+/// repository's commit): no link at the folder, `HEAD`, `index`, `config`, `packed-refs`, `objects` (and its first level) or anywhere
+/// in `refs/`. A legitimate clone never has one. Alternates are not refused here: `git clone --reference`/`--shared` makes them.
+fn links_free(git_dir: &Path) -> bool {
     let link_or_error = |p: &Path| match std::fs::symlink_metadata(p) {
         Ok(meta) => is_link(&meta),
         Err(error) => error.kind() != std::io::ErrorKind::NotFound,
     };
-    let absent = |p: &Path| {
-        std::fs::symlink_metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-    };
     if link_or_error(git_dir)
-        || !no_commondir(git_dir)
         || ["HEAD", "index", "config", "packed-refs", "objects", "refs"]
             .iter()
             .any(|n| link_or_error(&git_dir.join(n)))
-        || !absent(&git_dir.join("objects/info/alternates"))
-        || !absent(&git_dir.join("objects/info/http-alternates"))
     {
         return false;
     }
@@ -571,7 +581,12 @@ fn verify_pin(pinned: &Pin, dir: &Path) -> Result<(), GitError> {
     let holds = match pinned {
         Pin::Refused => return Err(GitError::NotARepository(dir.to_path_buf())),
         Pin::Dirs(admin, common, _, found) => {
-            links_hold(admin, common) && (*found == Found::Made || dirs_contained(admin, common))
+            links_hold(admin, common)
+                && match found {
+                    // Made by the node: its shared folder may hold alternates of a `--reference` clone, never links.
+                    Found::Made => admin_links_free(admin) && links_free(common),
+                    Found::OnDisk => dirs_contained(admin, common),
+                }
         }
         Pin::Plain(_, work, _) => {
             let dotgit = work.join(".git");

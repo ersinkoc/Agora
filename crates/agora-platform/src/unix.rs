@@ -27,7 +27,9 @@ pub(crate) fn is_public_directory(meta: &std::fs::Metadata) -> bool {
     let me = unsafe { libc::geteuid() };
     // Another user's folder that everyone may write (/tmp, /var/tmp, a shared drop folder). A mount that reports every folder as
     // writable by all (WSL's /mnt/c, vboxsf, FAT with umask=000) shows the user's own folders that way and is not public.
-    meta.is_dir() && meta.permissions().mode() & 0o002 != 0 && meta.uid() != me
+    // A sticky one (/var/tmp, /dev/shm) is public whoever owns it: a node run as root owns them too.
+    let mode = meta.permissions().mode();
+    meta.is_dir() && mode & 0o002 != 0 && (meta.uid() != me || mode & 0o1000 != 0)
 }
 
 pub(crate) const NULL_DEVICE: &str = "/dev/null";
