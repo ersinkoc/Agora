@@ -327,12 +327,20 @@ fn made_dirs(dir: &Path) -> Option<Made> {
         .cloned()
 }
 
+/// How a linked worktree's Git folders were found: recorded when the node made the worktree, or read from the folder's `.git` file and
+/// verified by [`crate::sandbox::git_dirs`] (then an agent may have built them, so what they hold is checked too, [`dirs_contained`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Found {
+    Made,
+    OnDisk,
+}
+
 /// Where the node's Git command looks for its repository.
 #[derive(Clone, PartialEq, Eq)]
 enum Pin {
     Refused,
     /// `(GIT_DIR, GIT_COMMON_DIR, GIT_WORK_TREE)` of a linked worktree.
-    Dirs(PathBuf, PathBuf, PathBuf),
+    Dirs(PathBuf, PathBuf, PathBuf, Found),
     /// Git directory, checkout root and filesystem identity of the Git directory. G019 pins the
     /// work tree to the folder holding `.git` so repository config cannot relocate it with `core.worktree`.
     Plain(PathBuf, PathBuf, agora_platform::DirectoryIdentity),
@@ -344,7 +352,7 @@ enum Pin {
 /// object and ref reads. [`pin_at`] checks the layout before giving Git explicit paths.
 fn pin(dir: &Path) -> Pin {
     if let Some(m) = made_dirs(dir) {
-        return Pin::Dirs(m.admin, m.common, m.work);
+        return Pin::Dirs(m.admin, m.common, m.work, Found::Made);
     }
     let plain = agora_platform::canonicalize_plain;
     let Ok(dir) = plain(dir) else {
@@ -360,13 +368,11 @@ fn enclosing_pin(dir: &Path, home: Option<&Path>, temp: Option<&Path>) -> Pin {
         return Pin::Refused;
     };
     for ancestor in dir.ancestors() {
-        if ancestor.parent().is_none() {
-            break;
-        }
-        // A directly selected checkout may be at a ceiling. Nested folders do
-        // not inherit repositories from the home or shared temporary directory.
+        // A directly selected checkout may be at a ceiling, the root of a drive or share included. Nested folders do not inherit a
+        // repository from the filesystem root, the home or shared temporary folder, another volume or a folder other users can write.
         if ancestor != dir
-            && (Some(ancestor) == home
+            && (ancestor.parent().is_none()
+                || Some(ancestor) == home
                 || Some(ancestor) == temp
                 || !agora_platform::directory_identity(ancestor)
                     .is_ok_and(|identity| start.same_volume(identity))
@@ -399,7 +405,12 @@ fn pin_at(work: &Path, dotgit: &Path, meta: &std::fs::Metadata) -> Pin {
         if let Some((Ok(admin), Ok(common))) =
             crate::sandbox::git_dirs(work).map(|(admin, common)| (plain(&admin), plain(&common)))
         {
-            return Pin::Dirs(admin, common, work.to_path_buf());
+            // A layout an agent can build inside its own folder (review of t-688): its shared folder's `objects` or `refs` may be links
+            // into another repository, which git_dirs' checks follow. Its contents must be its own, as for a plain repository.
+            if !dirs_contained(&admin, &common) {
+                return Pin::Refused;
+            }
+            return Pin::Dirs(admin, common, work.to_path_buf(), Found::OnDisk);
         }
         let Some(git_dir) = gitfile_target(dotgit).filter(|path| path.starts_with(work)) else {
             return Pin::Refused;
@@ -420,8 +431,23 @@ fn pin_at(work: &Path, dotgit: &Path, meta: &std::fs::Metadata) -> Pin {
     }
 }
 
+/// A link: a symbolic link, or on Windows a name-surrogate reparse point (a symbolic link or a junction; std reports both as links). Other
+/// reparse points (OneDrive placeholders, deduplicated files) are not links and are read as what they are.
 fn is_link(meta: &std::fs::Metadata) -> bool {
-    meta.file_type().is_symlink() || agora_platform::is_reparse_point(meta)
+    meta.file_type().is_symlink()
+}
+
+/// A linked worktree's Git folders found on disk ([`Found::OnDisk`]) take nothing from elsewhere: the admin folder and its `HEAD` and
+/// `index` are no links, and the shared folder passes [`self_contained`].
+fn dirs_contained(admin: &Path, common: &Path) -> bool {
+    let not_link = |p: &Path| match std::fs::symlink_metadata(p) {
+        Ok(meta) => !is_link(&meta),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    };
+    not_link(admin)
+        && not_link(&admin.join("HEAD"))
+        && not_link(&admin.join("index"))
+        && self_contained(common)
 }
 
 /// The Git folder a `.git` file names (`gitdir: <path>`, a relative path taken from the file's folder), plain; read once with
@@ -461,11 +487,9 @@ fn self_contained(git_dir: &Path) -> bool {
         return false;
     }
     let objects_ok = match std::fs::read_dir(git_dir.join("objects")) {
-        Ok(mut entries) => entries.all(|entry| {
-            entry.is_ok_and(|entry| {
-                std::fs::symlink_metadata(entry.path()).is_ok_and(|meta| !is_link(&meta))
-            })
-        }),
+        // The entry's own type (from the directory listing, no extra call per entry; a link is a link there too).
+        Ok(mut entries) => entries
+            .all(|entry| entry.is_ok_and(|entry| entry.file_type().is_ok_and(|t| !t.is_symlink()))),
         Err(e) => e.kind() == std::io::ErrorKind::NotFound,
     };
     objects_ok && refs_without_links(&git_dir.join("refs"))
@@ -487,13 +511,13 @@ fn refs_without_links(refs: &Path) -> bool {
         for entry in entries {
             seen += 1;
             let Ok(entry) = entry else { return false };
-            let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
+            let Ok(t) = entry.file_type() else {
                 return false;
             };
-            if seen > MAX_REF_ENTRIES || is_link(&meta) {
+            if seen > MAX_REF_ENTRIES || t.is_symlink() {
                 return false;
             }
-            if meta.is_dir() {
+            if t.is_dir() {
                 stack.push(entry.path());
             }
         }
@@ -546,7 +570,9 @@ pub(crate) fn read_link_file(path: &Path) -> std::io::Result<Vec<u8>> {
 fn verify_pin(pinned: &Pin, dir: &Path) -> Result<(), GitError> {
     let holds = match pinned {
         Pin::Refused => return Err(GitError::NotARepository(dir.to_path_buf())),
-        Pin::Dirs(admin, common, _) => links_hold(admin, common),
+        Pin::Dirs(admin, common, _, found) => {
+            links_hold(admin, common) && (*found == Found::Made || dirs_contained(admin, common))
+        }
         Pin::Plain(_, work, _) => {
             let dotgit = work.join(".git");
             agora_platform::canonicalize_plain(dir).is_ok_and(|dir| dir.starts_with(work))
@@ -630,13 +656,17 @@ fn plain_hardened(dir: &Path, pinned: Pin) -> GitCommand {
         .env_remove("GIT_WORK_TREE");
     match &pinned {
         Pin::Refused => {}
-        Pin::Dirs(admin, common, work) => {
+        Pin::Dirs(admin, common, work, _) => {
             c.env("GIT_DIR", admin)
                 .env("GIT_COMMON_DIR", common)
                 .env("GIT_WORK_TREE", work);
         }
         Pin::Plain(git_dir, work, _) => {
-            c.env("GIT_DIR", git_dir).env("GIT_WORK_TREE", work);
+            // GIT_COMMON_DIR too: a `commondir` written and taken away again while the command runs (between the two checks) then
+            // cannot bring another repository's config or objects; git still reads refs through it (see [`links_hold`]).
+            c.env("GIT_DIR", git_dir)
+                .env("GIT_COMMON_DIR", git_dir)
+                .env("GIT_WORK_TREE", work);
         }
     }
     GitCommand {

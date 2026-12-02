@@ -22,8 +22,12 @@ pub(crate) fn directory_identity(path: &std::path::Path) -> io::Result<crate::Di
 }
 
 pub(crate) fn is_public_directory(meta: &std::fs::Metadata) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    meta.is_dir() && meta.permissions().mode() & 0o002 != 0
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    // SAFETY: plain call, no arguments.
+    let me = unsafe { libc::geteuid() };
+    // Another user's folder that everyone may write (/tmp, /var/tmp, a shared drop folder). A mount that reports every folder as
+    // writable by all (WSL's /mnt/c, vboxsf, FAT with umask=000) shows the user's own folders that way and is not public.
+    meta.is_dir() && meta.permissions().mode() & 0o002 != 0 && meta.uid() != me
 }
 
 pub(crate) const NULL_DEVICE: &str = "/dev/null";

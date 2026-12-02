@@ -389,7 +389,12 @@ pub(crate) fn directory_identity(path: &Path) -> io::Result<crate::DirectoryIden
         )
     };
     if ok == 0 {
-        return Err(io::Error::last_os_error());
+        // FAT, exFAT and some network shares do not answer FileIdInfo: the volume serial and 64-bit file index of the handle's basic
+        // information then stand for it (unique on such a volume while the folder exists).
+        return Ok(crate::DirectoryIdentity(
+            u64::from(info.dwVolumeSerialNumber),
+            (u128::from(info.nFileIndexHigh) << 32) | u128::from(info.nFileIndexLow),
+        ));
     }
     Ok(crate::DirectoryIdentity(
         id.VolumeSerialNumber,

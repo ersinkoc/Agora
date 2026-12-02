@@ -219,6 +219,39 @@ fn a_nested_folder_does_not_follow_the_enclosing_repositorys_worktree_setting() 
     );
 }
 
+/// Review of t-688: a linked-worktree layout the agent builds inside its own folder, whose back-pointer checks out but whose shared
+/// folder's `objects` and `refs` are links into another repository, must not show that repository.
+#[test]
+fn a_fake_linked_worktree_whose_shared_folder_links_elsewhere_does_not_show_another_repository() {
+    let b = base("fake-worktree");
+    let private = repo(&b, "private", "plan.txt", "PRIVATEPLAN\n");
+    let a = b.join("agent");
+    std::fs::create_dir_all(&a).unwrap();
+    // The agent, inside its own folder: a shared Git folder `x/.git` of its own, then its objects and refs swapped for links.
+    let x = repo(&a, "x", "seed.txt", "x\n");
+    let common = x.join(".git");
+    let admin = common.join("worktrees/w");
+    std::fs::create_dir_all(&admin).unwrap();
+    std::fs::write(admin.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    std::fs::write(admin.join("commondir"), "../..\n").unwrap();
+    std::fs::write(
+        admin.join("gitdir"),
+        format!("{}\n", a.join(".git").display()),
+    )
+    .unwrap();
+    std::fs::write(a.join(".git"), format!("gitdir: {}\n", admin.display())).unwrap();
+    for n in ["objects", "refs"] {
+        std::fs::remove_dir_all(common.join(n)).unwrap();
+        agora_platform::link_dir(&private.join(".git").join(n), &common.join(n)).unwrap();
+    }
+    let after = agora_node::git::diff(&a, None);
+    let _ = std::fs::remove_dir_all(&b);
+    assert!(
+        !after.as_ref().is_ok_and(|d| d.contains("PRIVATEPLAN")),
+        "the node's diff showed another repository: {after:?}"
+    );
+}
+
 #[test]
 fn a_folder_inside_a_repository_still_shows_its_own_changes() {
     let b = base("inside");

@@ -956,7 +956,7 @@ pub fn directory_identity(path: &std::path::Path) -> io::Result<DirectoryIdentit
     }
 }
 
-/// Whether an ancestor directory is writable by everyone on Unix (such as the system temp directory).
+/// Whether an ancestor directory is another user's that everyone may write, on Unix (such as the system temp directory).
 pub fn is_public_directory(meta: &std::fs::Metadata) -> bool {
     #[cfg(unix)]
     {
