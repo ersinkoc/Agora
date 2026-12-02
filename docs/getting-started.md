@@ -104,7 +104,9 @@ window again.
   started by launchd it does not get Terminal's, so allow `agora` when macOS asks, or in System Settings > Privacy & Security > Local
   Network; until then its log says `No route to host` and `agora status` says the node is not connected (and why), not "connected". macOS asks
   again after every `agora update` (the new program is another binary to it; measured with unsigned builds), and `agora update` says so
-  when a login service is set up; after you allow it, restart the node once more (the running process keeps failing until then). Removing it ends the supervisor and the node, but not your agents: each runs in its own
+  when a login service is set up; after you allow it, restart the node once more (the running process keeps failing until then). If it still fails with the switch on, macOS kept a
+  stale decision for an earlier program: remove every `agora` entry from that list, restart the Mac, and allow it once more when asked
+  (turning the switch off and on does not clear it; measured 2026-12-02). Removing it ends the supervisor and the node, but not your agents: each runs in its own
   terminal session, which launchd does not end (as when the node is started by `agora`). On every system a service already set up is
   not registered again by `install` (after moving Agora or for another `PATH`: run `agora service remove`, then `install`). On Linux,
   `install` does rewrite a unit Agora wrote when a newer Agora would write it differently (such as the node's `KillMode=process`, which
