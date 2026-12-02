@@ -348,10 +348,12 @@ Items already in M2 and M3 are not repeated here.
 - [ ] **M7.7 ACP authenticate** (ADR-0092 steps 2 and 3, **human** to verify): the states in the window; the registry update job.
   Done 2026-12-01 (t-591): the update job as a reviewed script (step 3) and `agent.sign_in_required` with the methods (step 2's slice);
   choosing a method in the window waits on a **decision** ([the plan](../design/acp-authenticate.md)); real agents stay **human**
-- [ ] **M7.8 Live update** (ADR-0019, ADR-0075; G4): the hub hands out signed node binaries after approval; stable and preview channels
-  (M2.7 is the handoff). Being built as t-601 (ADR-0019 Amendment A): the signed release manifest, the verify path,
-  `agora hub releases`, `ReleaseList`, `ReleaseFetch`, `NodeUpdate` on the node, the swap and the supervisor's restart and put-back
-  are built; t-645: the window (one machine, then the fleet, the hub's own machine last) and `update.auto` are built too.
+- [x] **M7.8 Live update** (ADR-0019, ADR-0075; G4): the hub hands out signed node binaries after approval; stable and preview channels
+  (M2.7 is the handoff). Built as t-601 (ADR-0019 Amendment A): the signed release manifest, the verify path,
+  `agora hub releases`, `ReleaseList`, `ReleaseFetch`, `NodeUpdate` on the node, the swap and the supervisor's restart and put-back;
+  t-645: the window (one machine, then the fleet, the hub's own machine last) and `update.auto`. Rehearsed green on Linux, macOS and
+  Windows on 2026-12-02 (`scripts/e2e-node-update.mjs`, [review](../reviews/2026-12-02-node-update-rehearsal.md)); the first real
+  update of each OS from a published release is in follow-ups.
 - [ ] **M7.9 Install channels** (G7, **decision**): a signature-checking install script, a Homebrew tap, a preview channel
 - [x] **M7.10 Terminal repaint leftovers** (ADR-0100): origin mode and scroll region restored
 - [ ] **M7.11 QUIC and the direct path** (ADR-0011, ADR-0023): measured first (M3.8)
