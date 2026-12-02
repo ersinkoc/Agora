@@ -241,8 +241,9 @@ until the person opens the new one (ADR-0086 section 5, stated there).
 
 A machine that follows epoch E pins only the new CA, so its serving dial can never reach the old hub. The proof-only connection
 (`hub_notify`) is the one place the CA set aside at the takeover (`ca.pem.before-E`) is read:
-- **What it dials.** The addresses of the record before E (`hub-record.before`, kept when the takeover's record moved the pin) and
-  the link's own URL. It uses a connector of its own, and the certificate names are checked as usual.
+- **What it dials.** The addresses of the record before E (`hub-record.before`, kept when the takeover's record moved the pin), the
+  link folder's own address from before the takeover (`url.before-E`, the address the machine most surely reached the old hub on,
+  kept across a restart), and the link's URL. It uses a connector of its own, and the certificate names are checked as usual.
 - **What it does there.** It sends its `Hello` with the record, reads at most one frame within 5 s, and closes. No `Resume`, no
   event and no command go over it, and nothing it hears is kept (not even the epoch reached). An old hub that lies about its epoch
   gains nothing.

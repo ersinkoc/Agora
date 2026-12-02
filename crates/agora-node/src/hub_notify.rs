@@ -160,13 +160,20 @@ pub async fn notify_once(
     outcome
 }
 
-/// The addresses the proof-only notify dials: the record before the takeover's, then the link's own URL (each once).
-pub fn targets(link_url: &str, before: Option<&HubRecord>) -> Vec<String> {
+/// The addresses the proof-only notify dials: the record before the takeover's, then the link folder's own address from before it
+/// (`url.before-<epoch>`, kept across a restart), then the link's URL this process started with (each once).
+pub fn targets(
+    link_url: &str,
+    before: Option<&HubRecord>,
+    previous_url: Option<&str>,
+) -> Vec<String> {
     let mut out: Vec<String> = before
         .map(|r| r.addresses.iter().map(|a| format!("wss://{a}")).collect())
         .unwrap_or_default();
-    if link_url.starts_with("wss://") && !out.iter().any(|u| u == link_url) {
-        out.push(link_url.to_string());
+    for url in previous_url.into_iter().chain(std::iter::once(link_url)) {
+        if url.starts_with("wss://") && !out.iter().any(|u| u == url) {
+            out.push(url.to_string());
+        }
     }
     out
 }
@@ -212,6 +219,14 @@ pub async fn pass(
         return;
     }
     let before = crate::hub_record::read_before(dir);
+    let previous_url = {
+        let c = Arc::clone(certs);
+        let epoch = record.epoch;
+        tokio::task::spawn_blocking(move || c.previous_url(epoch))
+            .await
+            .ok()
+            .flatten()
+    };
     let (cert_pem, key_pem) = {
         let c = Arc::clone(certs);
         tokio::task::spawn_blocking(move || c.current())
@@ -220,7 +235,7 @@ pub async fn pass(
             .flatten()
             .unwrap_or_else(|| (link.cert_pem.clone(), link.key_pem.clone()))
     };
-    for url in targets(&link.url, before.as_ref()) {
+    for url in targets(&link.url, before.as_ref(), previous_url.as_deref()) {
         if last.get(&url).is_some_and(|t| t.elapsed() < EVERY) {
             continue;
         }
@@ -429,11 +444,25 @@ pub(crate) mod tests {
         let mut before = record(1);
         before.addresses = vec!["blackview.local:7443".into(), "192.168.1.20:7443".into()];
         assert_eq!(
-            targets("wss://blackview.local:7443", Some(&before)),
+            targets("wss://blackview.local:7443", Some(&before), None),
             ["wss://blackview.local:7443", "wss://192.168.1.20:7443"]
         );
-        assert_eq!(targets("wss://old:1", None), ["wss://old:1"]);
-        assert!(targets("ws://test:1", None).is_empty());
+        assert_eq!(targets("wss://old:1", None, None), ["wss://old:1"]);
+        assert!(targets("ws://test:1", None, None).is_empty());
+        // After a restart the link's URL is the new hub's: the folder's address from before the takeover is still dialled.
+        assert_eq!(
+            targets(
+                "wss://mac.local:7443",
+                Some(&before),
+                Some("wss://10.0.0.5:7443")
+            ),
+            [
+                "wss://blackview.local:7443",
+                "wss://192.168.1.20:7443",
+                "wss://10.0.0.5:7443",
+                "wss://mac.local:7443"
+            ]
+        );
     }
 
     /// A link folder for the notify's lifetime tests: the CA before (set aside at `at`), and whether it was dropped.

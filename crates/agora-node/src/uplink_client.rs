@@ -185,6 +185,11 @@ pub trait CertSource: Send + Sync {
     }
     /// ADR-0086 step 3: deletes `ca.pem.before-<epoch>` (its window ended, or the old hub answered).
     fn drop_previous_ca(&self, _epoch: u64) {}
+    /// ADR-0086 step 3: the link folder's own address before epoch `epoch`'s takeover (`url.before-<epoch>`): the address this node
+    /// most surely reached the old hub on, which the proof-only notify dials too, also after a restart.
+    fn previous_url(&self, _epoch: u64) -> Option<String> {
+        None
+    }
 }
 
 /// Everything needed to dial the hub. PEM texts, as written at enrollment.

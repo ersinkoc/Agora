@@ -1050,6 +1050,11 @@ impl CertSource for Renewer {
         Some((read(&self.dir, &name)?, at))
     }
 
+    fn previous_url(&self, epoch: u64) -> Option<String> {
+        let _guard = (self.hold)().ok()?;
+        read(&self.dir, &format!("url.before-{epoch}")).map(|u| u.trim().to_string())
+    }
+
     fn drop_previous_ca(&self, epoch: u64) {
         if let Ok(_guard) = (self.hold)() {
             if self
@@ -1352,6 +1357,7 @@ mod tests {
             .unwrap();
         assert_eq!(read_file(&j.dir, "url"), "wss://mac.local:7443");
         assert_eq!(read_file(&j.dir, "url.before-2"), "wss://localhost:1");
+        assert_eq!(r.previous_url(2).as_deref(), Some("wss://localhost:1"));
         assert_eq!(read_file(&j.dir, "ca.pem"), new_ca.pem);
         assert_eq!(read_file(&j.dir, "ca.pem.before-2"), j.ca.pem);
         assert_eq!(r.current_ca(), Some(new_ca.pem.clone()));
