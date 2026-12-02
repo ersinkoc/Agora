@@ -2,7 +2,7 @@
 //! durable slot. A forwarded slot past retention can be reused.
 
 use std::{
-    io,
+    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -17,7 +17,9 @@ const MAX_SLOT_BYTES: u64 = MAX_INBOX_BYTES / MAX_RECEIPTS as u64;
 const DIRECT: &str = "github-webhook-inbox-v1";
 const READY: &str = "github-webhook-inbox-v1.ready";
 const LEGACY: &str = "github-webhook-inbox.json";
+const ARCHIVE: &str = "github-webhook-inbox.json.migrated";
 const VERSION: &[u8] = b"1\n";
+const MIGRATED: &[u8] = b"1 migrated\n";
 const HEADER_BYTES: usize = 9;
 
 #[derive(Deserialize)]
@@ -86,15 +88,59 @@ fn slot_path(dir: &Path, index: usize) -> PathBuf {
     dir.join(format!("{index:04}.receipt"))
 }
 
-fn migrate(data: &Path, dir: &Path, ready: &Path) -> io::Result<()> {
-    let entries = match agora_platform::read_small_regular_file_no_follow(
+fn remove_temporaries(dir: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let base = name
+            .to_str()
+            .and_then(agora_platform::split_temporary)
+            .and_then(|(base, _)| base.strip_suffix(".receipt"));
+        if base.is_some_and(|index| {
+            index.len() == 4
+                && index.bytes().all(|byte| byte.is_ascii_digit())
+                && index
+                    .parse::<usize>()
+                    .is_ok_and(|index| index < MAX_RECEIPTS)
+        }) {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+fn archive_legacy(data: &Path, migrated: bool) -> io::Result<()> {
+    let legacy = data.join(LEGACY);
+    match fs::symlink_metadata(&legacy) {
+        Ok(meta) if !meta.is_file() || meta.file_type().is_symlink() || !migrated => {
+            crate::log_line!("github.webhook_legacy_inbox_reappeared");
+            return Err(invalid());
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    }
+    let archive = data.join(ARCHIVE);
+    if let Err(error) = agora_platform::rename_no_replace(&legacy, &archive) {
+        if error.kind() == io::ErrorKind::AlreadyExists {
+            crate::log_line!("github.webhook_legacy_inbox_reappeared");
+        }
+        return Err(error);
+    }
+    agora_platform::sync_parent_dir(&archive);
+    Ok(())
+}
+
+fn migrate(data: &Path, dir: &Path, ready: &Path) -> io::Result<bool> {
+    let (entries, migrated) = match agora_platform::read_small_regular_file_no_follow(
         &data.join(LEGACY),
         MAX_INBOX_BYTES,
     ) {
-        Ok(bytes) => {
-            serde_json::from_slice::<Vec<LegacyEntry>>(&bytes).map_err(io::Error::other)?
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+        Ok(bytes) => (
+            serde_json::from_slice::<Vec<LegacyEntry>>(&bytes).map_err(io::Error::other)?,
+            true,
+        ),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (Vec::new(), false),
         Err(error) => return Err(error),
     };
     if entries.len() > MAX_RECEIPTS {
@@ -111,7 +157,9 @@ fn migrate(data: &Path, dir: &Path, ready: &Path) -> io::Result<()> {
     }
     // The old snapshot remains a migration source until every slot is durable.
     // Publishing the marker in the data directory also syncs the new directory's name.
-    agora_platform::write_private_durable(ready, VERSION)
+    let marker = if migrated { MIGRATED } else { VERSION };
+    agora_platform::write_private_durable(ready, marker)?;
+    Ok(migrated)
 }
 
 pub(super) struct Inbox {
@@ -124,13 +172,15 @@ impl Inbox {
     pub(super) fn open(data: &Path) -> io::Result<Self> {
         let dir = data.join(DIRECT);
         agora_platform::ensure_private_dir(&dir)?;
+        remove_temporaries(&dir)?;
         let ready = data.join(READY);
-        match agora_platform::read_small_regular_file_no_follow(&ready, 16) {
-            Ok(bytes) if bytes == VERSION => {}
+        let migrated = match agora_platform::read_small_regular_file_no_follow(&ready, 16) {
+            Ok(bytes) if bytes == VERSION => false,
+            Ok(bytes) if bytes == MIGRATED => true,
             Ok(_) => return Err(invalid()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => migrate(data, &dir, &ready)?,
             Err(error) => return Err(error),
-        }
+        };
         let mut slots = Vec::new();
         let mut sequences = std::collections::BTreeSet::new();
         for index in 0..MAX_RECEIPTS {
@@ -138,7 +188,10 @@ impl Inbox {
                 Ok(slot) if slots.len() == index && sequences.insert(slot.sequence) => {
                     slots.push(slot);
                 }
-                Ok(_) => return Err(invalid()),
+                Ok(_) => {
+                    crate::log_line!("github.webhook_inbox_damaged: slot {index}");
+                    return Err(invalid());
+                }
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error),
             }
@@ -147,6 +200,7 @@ impl Inbox {
             .last()
             .map_or(Some(0), |seq| seq.checked_add(1))
             .ok_or_else(invalid)?;
+        archive_legacy(data, migrated)?;
         Ok(Self {
             dir,
             slots,
@@ -223,4 +277,158 @@ pub(super) fn write_legacy_fixture(
     let bytes = serde_json::to_vec(&entries).map_err(io::Error::other)?;
     agora_platform::write_private_durable(&data.join(LEGACY), &bytes)?;
     Ok(bytes.len())
+}
+
+#[cfg(test)]
+fn fixture(index: usize) -> GitHubDeliveryObserved {
+    GitHubDeliveryObserved {
+        repository_id: 14,
+        installation_id: 25,
+        delivery_id: format!("fixture-{index}"),
+        body_sha256: index.to_le_bytes().to_vec(),
+        fact: Some(agora_protocol::v1::GitHubDeliveryFact {
+            received_at_ms: 1,
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+impl Inbox {
+    pub(super) fn full_of_pending_fixtures(data: &Path) -> Self {
+        let mut inbox = Self::open(data).unwrap();
+        // Exercise capacity without issuing 2,048 durable writes in the unit test.
+        inbox.slots.extend((0..MAX_RECEIPTS).map(|index| Slot {
+            sequence: index as u64,
+            receipt: fixture(index),
+            forwarded: false,
+        }));
+        inbox.next_sequence = MAX_RECEIPTS as u64;
+        inbox
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn test_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "agora-webhook-journal-{}-{name}",
+            std::process::id()
+        ));
+        fs::create_dir(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn webhook_journal_reuses_only_expired_forwarded_slots() {
+        let data = test_dir("retention");
+        let mut inbox = Inbox::full_of_pending_fixtures(&data);
+        let arriving = fixture(MAX_RECEIPTS);
+        let now = RETENTION_MS + 2;
+        assert_eq!(
+            inbox.enqueue(arriving.clone(), now).unwrap_err().kind(),
+            io::ErrorKind::StorageFull
+        );
+        assert_eq!(inbox.slots[0].receipt, fixture(0));
+        assert!(inbox.forward_one(|_| Ok(())).unwrap());
+        assert_eq!(
+            inbox
+                .enqueue(arriving.clone(), RETENTION_MS)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::StorageFull
+        );
+        inbox.enqueue(arriving.clone(), now).unwrap();
+        assert_eq!(inbox.len(), MAX_RECEIPTS);
+        assert_eq!(inbox.slots[1].receipt, fixture(1));
+        let replaced = Slot::read(&slot_path(&inbox.dir, 0)).unwrap();
+        assert_eq!(replaced.receipt, arriving);
+        assert!(!replaced.forwarded);
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn webhook_journal_resumes_migration_and_archives_the_source() {
+        let data = test_dir("interrupted");
+        write_legacy_fixture(&data, [(fixture(0), false), (fixture(1), true)].into_iter()).unwrap();
+        let dir = data.join(DIRECT);
+        agora_platform::ensure_private_dir(&dir).unwrap();
+        let partial = Slot {
+            sequence: 0,
+            receipt: fixture(0),
+            forwarded: false,
+        };
+        partial.persist(&slot_path(&dir, 0), false).unwrap();
+        let temp = dir.join("0001.receipt.tmp-999-1");
+        fs::write(&temp, b"partial temporary").unwrap();
+        assert!(!data.join(READY).exists());
+        let inbox = Inbox::open(&data).unwrap();
+        assert!(!temp.exists());
+        assert!(data.join(ARCHIVE).exists());
+        assert!(!data.join(LEGACY).exists());
+        // Also recover when the ready marker survived but archiving had not happened.
+        fs::rename(data.join(ARCHIVE), data.join(LEGACY)).unwrap();
+        drop(inbox);
+        let mut inbox = Inbox::open(&data).unwrap();
+        assert!(data.join(ARCHIVE).exists());
+        assert!(!data.join(LEGACY).exists());
+        assert!(inbox
+            .forward_one(|receipt| {
+                assert_eq!(receipt, fixture(0));
+                Ok(())
+            })
+            .unwrap());
+        assert!(!inbox.forward_one(|_| panic!("already forwarded")).unwrap());
+
+        write_legacy_fixture(&data, [(fixture(2), false)].into_iter()).unwrap();
+        assert!(Inbox::open(&data).is_err());
+        assert!(data.join(LEGACY).exists());
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn webhook_journal_replays_when_the_forwarding_mark_was_not_saved() {
+        let data = test_dir("unmarked");
+        let mut inbox = Inbox::open(&data).unwrap();
+        inbox.enqueue(fixture(0), 1).unwrap();
+        // Interrupt the mark after the sink has accepted the receipt.
+        inbox.dir = data.join("unavailable");
+        let mut forwarded = Vec::new();
+        assert!(inbox
+            .forward_one(|receipt| {
+                forwarded.push(receipt);
+                Ok(())
+            })
+            .is_err());
+        drop(inbox);
+        let mut inbox = Inbox::open(&data).unwrap();
+        assert!(inbox
+            .forward_one(|receipt| {
+                forwarded.push(receipt);
+                Ok(())
+            })
+            .unwrap());
+        assert_eq!(forwarded, [fixture(0), fixture(0)]);
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn webhook_journal_refuses_a_gap_and_preserves_later_slots() {
+        let data = test_dir("gap");
+        let mut inbox = Inbox::open(&data).unwrap();
+        inbox.enqueue(fixture(0), 1).unwrap();
+        inbox.enqueue(fixture(1), 1).unwrap();
+        fs::remove_file(slot_path(&inbox.dir, 0)).unwrap();
+        assert!(Inbox::open(&data).is_err());
+        assert_eq!(
+            Slot::read(&slot_path(&inbox.dir, 1)).unwrap().receipt,
+            fixture(1)
+        );
+        fs::remove_dir_all(data).unwrap();
+    }
 }

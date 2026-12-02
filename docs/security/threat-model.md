@@ -171,9 +171,11 @@ and the hub audits each admitted request and the first repeated rate-limit refus
 
 The node listens on IPv4 loopback only after the operator enables a binding and configures a port
 and Host. The deployment's HTTPS proxy on the tracking machine supplies the external endpoint.
-The receiver handles up to four concurrent connections. Headers have a 750 ms deadline and the
-whole request has a five-second deadline. It rejects ambiguous framing and checks the configured
-Host. Excess connections close without an acknowledgment. The App-specific secret is separate from the App key and
+The receiver handles up to four concurrent connections and leaves further sockets in the kernel
+backlog while all workers are busy. Both deadlines start at accept. Headers have 750 ms and the
+whole request has five seconds. The HTTPS proxy should buffer request bodies before forwarding
+them (nginx `proxy_request_buffering on`), since slow bodies can occupy all four workers and
+delay queued deliveries. The receiver rejects ambiguous framing and checks the configured Host. The App-specific secret is separate from the App key and
 loaded from an owner-only file on the node. Constant-time HMAC-SHA-256 verification covers the
 original request bytes before JSON decoding. The verified body's numeric repository and installation
 must match exactly one enabled binding for that App. The receipt contains a typed fact and digest.
@@ -186,7 +188,9 @@ are retained when the node event log cannot accept them. When the inbox is full,
 refused so a capacity failure cannot silently drop acknowledged work. The bounded journal
 durably writes one receipt slot at a time. It reuses only slots whose receipts were forwarded
 and are past the deduplication window. Nodes upgrading from the old inbox publish a durable
-migration marker only after saving every old receipt and its forwarding state. The poll remains authoritative for current lists.
+migration marker only after saving every old receipt and its forwarding state, then archive the
+old journal. Startup removes stale slot temporaries. A numbering gap is logged as damage and
+disables webhook intake to preserve the remaining receipts. The poll remains authoritative for current lists.
 Neither intake nor its receipts grant authority to write to GitHub or control an agent.
 
 ## Implementation status: approvals (T1, T4)

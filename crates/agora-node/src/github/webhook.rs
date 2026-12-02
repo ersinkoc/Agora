@@ -292,8 +292,16 @@ impl Receiver {
                 false
             };
 
+            // Leave queued connections in the kernel backlog until a worker is free.
+            if clients.len() == MAX_CONNECTIONS {
+                if !forwarded {
+                    thread::sleep(ACCEPT_POLL);
+                }
+                continue;
+            }
+
             match listener.accept() {
-                Ok((stream, _)) if clients.len() < MAX_CONNECTIONS => {
+                Ok((stream, _)) => {
                     let accepted = Instant::now();
                     let receiver = Arc::clone(self);
                     match thread::Builder::new()
@@ -304,14 +312,15 @@ impl Receiver {
                         Err(_) => crate::log_line!("github.webhook_client_spawn_failed"),
                     }
                 }
-                // Retryable connection failure. Keep the accept loop free of client I/O.
-                Ok(_) => {}
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                     if !forwarded {
                         thread::sleep(ACCEPT_POLL);
                     }
                 }
-                Err(_) => break,
+                Err(error) => {
+                    crate::log_line!("github.webhook_accept_failed: {error}");
+                    thread::sleep(Duration::from_millis(250));
+                }
             }
         }
         for client in clients {
@@ -828,23 +837,11 @@ mod tests {
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
         let sink = EventSink::open(&dir.join("events"), "fixture").unwrap();
-        let receiver = Arc::new(Receiver {
-            bindings: vec![binding()],
-            host: "hooks.example.test".into(),
-            keys: BTreeMap::from([(17, key())]),
-            inbox: Mutex::new(Inbox::open(&dir).unwrap()),
-        });
+        let receiver = Arc::new(test_receiver(Inbox::open(&dir).unwrap()));
         let stop = AtomicBool::new(false);
         thread::scope(|scope| {
             let worker = scope.spawn(|| receiver.serve(&listener, &sink, &stop));
-            // Stop the receiver even if an assertion fails, so the scoped join can finish.
-            struct Stop<'a>(&'a AtomicBool);
-            impl Drop for Stop<'_> {
-                fn drop(&mut self) {
-                    self.0.store(true, Ordering::Release);
-                }
-            }
-            let guard = Stop(&stop);
+            let guard = StopOnDrop(&stop);
             let connect = || {
                 let stream = TcpStream::connect(address).unwrap();
                 stream
@@ -866,7 +863,7 @@ mod tests {
             let mut response = String::new();
             fast.read_to_string(&mut response).unwrap();
             assert!(response.starts_with("HTTP/1.1 204 "), "{response}");
-            assert_eq!(Inbox::open(&dir).unwrap().len(), 1);
+            assert_eq!(receiver.inbox.lock().unwrap().len(), 1);
             drop(slow);
 
             let mut headers_only = connect();
@@ -879,6 +876,97 @@ mod tests {
             drop(guard);
             worker.join().unwrap();
         });
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn signed_issue_request(number: u32) -> (String, Vec<u8>) {
+        let mut payload = issue();
+        payload["issue"]["number"] = number.into();
+        let body = serde_json::to_vec(&payload).unwrap();
+        let signed = headers(&key(), "issues", &body);
+        let header = format!(
+            "POST /github/webhook/17 HTTP/1.1\r\nHost: hooks.example.test\r\nContent-Length: {}\r\nX-GitHub-Event: {}\r\nX-GitHub-Delivery: 01234567-89ab-cdef-0123-{number:012x}\r\nX-Hub-Signature-256: {}\r\n\r\n",
+            body.len(), signed.event, signed.signature,
+        );
+        (header, body)
+    }
+
+    fn test_receiver(inbox: Inbox) -> Receiver {
+        Receiver {
+            bindings: vec![binding()],
+            host: "hooks.example.test".into(),
+            keys: BTreeMap::from([(17, key())]),
+            inbox: Mutex::new(inbox),
+        }
+    }
+
+    struct StopOnDrop<'a>(&'a AtomicBool);
+
+    impl Drop for StopOnDrop<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+
+    #[test]
+    fn webhook_queues_a_fifth_delivery_when_four_workers_are_busy() {
+        let dir = std::env::temp_dir().join(format!("agora-webhook-burst-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let sink = EventSink::open(&dir.join("events"), "fixture").unwrap();
+        let receiver = Arc::new(test_receiver(Inbox::open(&dir).unwrap()));
+        let stop = AtomicBool::new(false);
+        thread::scope(|scope| {
+            let worker = scope.spawn(|| receiver.serve(&listener, &sink, &stop));
+            let guard = StopOnDrop(&stop);
+            let mut in_flight = Vec::new();
+            for number in 1..=MAX_CONNECTIONS as u32 + 1 {
+                let mut stream = TcpStream::connect(address).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let (header, body) = signed_issue_request(number);
+                stream.write_all(header.as_bytes()).unwrap();
+                in_flight.push((stream, body));
+            }
+            // Let the receiver see the complete headers while all bodies are still pending.
+            thread::sleep(ACCEPT_POLL * 6);
+            for (stream, body) in &mut in_flight {
+                stream.write_all(body).unwrap();
+            }
+            for (mut stream, _) in in_flight {
+                let mut response = String::new();
+                stream.read_to_string(&mut response).unwrap();
+                assert!(response.starts_with("HTTP/1.1 204 "), "{response}");
+            }
+            drop(guard);
+            worker.join().unwrap();
+        });
+        assert_eq!(Inbox::open(&dir).unwrap().len(), MAX_CONNECTIONS + 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn webhook_full_inbox_returns_service_unavailable() {
+        let dir = std::env::temp_dir().join(format!("agora-webhook-full-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let receiver = test_receiver(Inbox::full_of_pending_fixtures(&dir));
+        let (header, body) = signed_issue_request(1);
+        stream.write_all(header.as_bytes()).unwrap();
+        stream.write_all(&body).unwrap();
+        let (accepted, _) = listener.accept().unwrap();
+        receiver.handle(accepted, Instant::now());
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 503 "), "{response}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

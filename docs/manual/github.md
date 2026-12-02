@@ -98,13 +98,19 @@ Point the App's webhook URL at `https://hooks.example.com/github/webhook/APP_ID`
 secret in GitHub App settings. Subscribe to pull request, issue and push events. Terminate HTTPS
 on the tracking machine's reverse proxy, forward this path to `127.0.0.1:9737`, and pass the
 configured Host, GitHub headers and original request bytes with a Content-Length. The node accepts
-a body up to 1 MiB. Keep the loopback port private. Restart the node after changing opt-in settings
-or rotating the secret.
+a body up to 1 MiB. Buffer request bodies at the proxy before forwarding them, for example with
+nginx `proxy_request_buffering on;`. Slow bodies can keep all four node workers busy and delay
+deliveries waiting in the kernel backlog. Keep the loopback port private. Restart the node after
+changing opt-in settings or rotating the secret. See the [nginx proxy module documentation](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_request_buffering).
 
 The node acknowledges a verified delivery once its receipt is saved. Its private inbox retains
 up to 2,048 receipts and keeps forwarded receipts for 30 days to recognize retries. If delivery
 fails, GitHub's delivery log can be used to send it again. The periodic GitHub check maintains the
-current lists even when a delivery is missed.
+current lists even when a delivery is missed. After upgrading to the slot journal, the node
+archives the old snapshot as `github-webhook-inbox.json.migrated`. Downgrading the receiver
+is unsupported. If an older binary recreates the old journal, the upgraded receiver refuses
+to start so both copies are preserved. A damaged slot sequence also disables webhook intake
+and leaves the journal files in place.
 
 The project's **Recent GitHub deliveries** section shows verified item activity and confirmed
 pushes. Each confirmed push names the full ref and exact object GitHub reported. The Office's
