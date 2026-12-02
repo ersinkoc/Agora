@@ -42,7 +42,7 @@ pub(super) fn github_report_reply(
     let (Some(run), Some(link)) = (connection_run, remote) else {
         return Some(unavailable());
     };
-    if runs.reporting_run(conn.agent()) != Ok(run) {
+    if runs.github_reporting_run(conn.agent()) != Ok(run) {
         return Some(unavailable());
     }
     let (tx, rx) = std::sync::mpsc::channel();

@@ -7,14 +7,26 @@ mod server_tests {
 
     #[test]
     fn github_report_attests_the_live_run_without_a_local_fallback() {
-        struct Run(Mutex<[u8; 16]>);
+        struct Run {
+            id: Mutex<[u8; 16]>,
+            contention: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+        }
         impl TakeNextGate for Run {
             fn run(&self, _: &AgentId) -> Result<[u8; 16], &'static str> {
                 Err("skips_permissions")
             }
             fn reporting_run(&self, agent: &AgentId) -> Result<[u8; 16], &'static str> {
                 assert_eq!(agent.as_str(), "a1");
-                Ok(*self.0.lock().unwrap())
+                match self.id.try_lock() {
+                    Ok(id) => Ok(*id),
+                    Err(std::sync::TryLockError::WouldBlock) => {
+                        if let Some(sent) = self.contention.lock().unwrap().take() {
+                            sent.send(()).unwrap();
+                        }
+                        Err("supervisor_busy")
+                    }
+                    Err(std::sync::TryLockError::Poisoned(err)) => Ok(*err.into_inner()),
+                }
             }
         }
         struct Link(AtomicBool);
@@ -70,16 +82,33 @@ mod server_tests {
         let link = Arc::new(Link(AtomicBool::new(true)));
         server.set_remote(link.clone());
         assert_eq!(report(&mut client)["error"]["code"], "board.unavailable");
-        let run = Arc::new(Run(Mutex::new([7; 16])));
+        let run = Arc::new(Run {
+            id: Mutex::new([7; 16]),
+            contention: Mutex::new(None),
+        });
         server.set_take_next_gate(run.clone());
         assert_eq!(report(&mut client)["error"]["code"], "board.unavailable");
         drop(client);
         let mut client = Client::new(&sock);
         assert_eq!(report(&mut client)["ok"], true);
+        let (sent, seen) = std::sync::mpsc::channel();
+        *run.contention.lock().unwrap() = Some(sent);
+        let held = run.id.lock().unwrap();
+        std::thread::scope(|scope| {
+            let pending = scope.spawn(|| report(&mut client));
+            seen.recv_timeout(Duration::from_secs(2)).unwrap();
+            drop(held);
+            assert_eq!(pending.join().unwrap()["ok"], true);
+        });
+        // A permanently busy supervisor still produces a bounded failure.
+        {
+            let _held = run.id.lock().unwrap();
+            assert_eq!(report(&mut client)["error"]["code"], "board.unavailable");
+        }
         link.0.store(false, Ordering::Release);
         assert_eq!(report(&mut client)["error"]["code"], "board.unavailable");
         link.0.store(true, Ordering::Release);
-        *run.0.lock().unwrap() = [8; 16];
+        *run.id.lock().unwrap() = [8; 16];
         assert_eq!(report(&mut client)["error"]["code"], "board.unavailable");
         drop(client);
         drop(server);

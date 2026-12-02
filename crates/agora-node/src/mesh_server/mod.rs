@@ -249,6 +249,21 @@ impl TakeNext {
         gate.reporting_run(agent)
     }
 
+    fn github_reporting_run(&self, agent: &AgentId) -> Result<[u8; 16], &'static str> {
+        let deadline = Instant::now() + Duration::from_millis(250);
+        loop {
+            let run = self.reporting_run(agent);
+            if run != Err("supervisor_busy") {
+                return run;
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return run;
+            }
+            std::thread::sleep(remaining.min(Duration::from_millis(10)));
+        }
+    }
+
     fn bind_github_reporting_run(&self, agent: &AgentId, stop: &AtomicBool) -> Option<[u8; 16]> {
         // The MCP bridge can connect before its launch releases the supervisor. If the
         // launch fails instead, unregister sets stop before waiting on this connection.
