@@ -265,6 +265,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - `scripts/e2e-plugin-gesture.mjs --engine webkit` on macOS (Playwright WebKit, mac/agent-40, 2026-12-01, on the frame-origin
   policy of 8083277c): 1 of 3 runs had timing misses, which the script before 8083277c shows too; the sandbox checks passed 45/45.
+- `scripts/e2e-plugin-gesture.mjs` in Chrome on macOS (Chrome 158.0.8127.89, macOS 27.2.1, main c60bd079, mac/agent-40, t-649,
+  2026-12-02): `FAIL a click elsewhere gives the window activation while the frame is inert and unfocused (so the window checks both)`
+  in 2 of 2 runs (the full sweep, then once alone); its other checks passed. The same script with `--engine webkit` passed 1 of 1 there.
+  Not looked into yet; WebView2 showed the same check failing in its first two runs after the app started (ADR-0114 entry above).
 
 - `crates/agora-node/tests/agent_spawn.rs:639` `a_decision_as_the_request_is_made_finds_it_and_frees_the_caller`: "the start did not
   reach the approval queue: Timeout" (its 30 s wait on `pause_next_filing`) once on Ubuntu CI (run on 0fbbe5ab, a test-only change in
