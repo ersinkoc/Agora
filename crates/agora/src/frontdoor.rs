@@ -1367,6 +1367,25 @@ fn hub_record_refused_line(say: &Say, data: &std::path::Path) -> Option<String> 
     })
 }
 
+/// ADR-0086 step 3: a machine that follows a takeover's epoch and has not reached that hub yet (no handshake with it since): so a
+/// machine left behind is seen, with the hub it looks for.
+fn hub_record_stranded_line(say: &Say, data: &std::path::Path) -> Option<String> {
+    let r = agora_node::hub_record::read(data)?;
+    if r.epoch < 2 || agora_node::hub_record::connected(data).is_some_and(|e| e >= r.epoch) {
+        return None;
+    }
+    Some(say.text(
+        key!("status-hub-record-not-reached"),
+        &[
+            ("epoch", (r.epoch as i64).into()),
+            (
+                "name",
+                agora_node::device_trust::shown(&r.hub_name, 64).into(),
+            ),
+        ],
+    ))
+}
+
 /// `agora status`'s line about the hub record this machine keeps (ADR-0086 step 2), or nothing without one.
 fn hub_record_line(say: &Say, data: &std::path::Path) -> Option<String> {
     let r = agora_node::hub_record::read(data)?;
@@ -1524,6 +1543,9 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
                     detail_text(&line);
                 }
                 if let Some(line) = hub_record_refused_line(say, &data) {
+                    detail_text(&line);
+                }
+                if let Some(line) = hub_record_stranded_line(say, &data) {
                     detail_text(&line);
                 }
                 // ADR-0093: a holder from before 0.3.27 cannot keep structured agents across a node restart.
@@ -1741,6 +1763,31 @@ mod tests {
             signer_device_id: "web-1\u{1b}[2J".into(),
             ..Default::default()
         };
+        std::fs::write(data.join(agora_node::hub_record::FILE), r.encode_to_vec()).unwrap();
+        // Epoch 1: never "not reached" (no takeover to follow).
+        assert_eq!(hub_record_stranded_line(&say(), &data), None);
+        // A takeover's epoch not reached yet: said, with the hub's name cleaned; reached: not said.
+        let followed = agora_protocol::v1::HubRecord {
+            epoch: 2,
+            hub_name: "mac\u{202e}".into(),
+            ..Default::default()
+        };
+        std::fs::write(
+            data.join(agora_node::hub_record::FILE),
+            followed.encode_to_vec(),
+        )
+        .unwrap();
+        let stranded = hub_record_stranded_line(&say(), &data).unwrap();
+        assert!(
+            stranded.contains("epoch 2")
+                && stranded.contains("(mac)")
+                && !stranded.contains('\u{202e}'),
+            "{stranded}"
+        );
+        agora_node::hub_record::note_connected(&data, 1);
+        assert!(hub_record_stranded_line(&say(), &data).is_some());
+        agora_node::hub_record::note_connected(&data, 2);
+        assert_eq!(hub_record_stranded_line(&say(), &data), None);
         std::fs::write(data.join(agora_node::hub_record::FILE), r.encode_to_vec()).unwrap();
         let line = hub_record_line(&say(), &data).unwrap();
         assert!(

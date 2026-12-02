@@ -47,6 +47,7 @@ cli-usage =
       agora hub restore DOSYA [--hub-dir DİZİN]
       agora hub export DOSYA [--hub-dir DİZİN]
       agora hub record [--hub-dir DİZİN]
+      agora node follow DOSYA [--yes --fingerprint FP]
       agora hub import DOSYA [--replace] [--hub-dir DİZİN]
       agora hub machines [forget AD | forget --old] [--refuse-return] [--yes] [--hub-dir DİZİN]
       agora hub devices [forget CİHAZ_ID] [--hub-dir DİZİN]
@@ -359,6 +360,20 @@ cli-hub-record-address =   adres: { $address }
 cli-hub-record-fingerprint =   CA parmak izi (SHA-256): { $fingerprint }
 cli-hub-record-none = Henüz hub kaydı yok. Sahibin penceresi açıkken birini onaylamasını ister; o zamana kadar makineler bu hub'ı yalnızca katıldıkları adreste bulur.
 cli-hub-record-newer-claim = { $node } makinesi daha yeni bir hub'ı izlediğini söylüyor (dönem { $epoch }). Bu hub bunu doğrulayamaz; bir şey yapmadan önce o makineye bakın.
+# ADR-0086 adım 3: `agora node follow DOSYA`, makine bir devralmanın yaptığı hub'ı izler.
+cli-follow-not-a-record = { $path } bir hub kaydı dosyası değil ("agora hub takeover" komutunun yazdığı dosya). Hiçbir şey değişmedi.
+cli-follow-not-joined = Bu makine bir Agora'ya katılmamış (burada bağlantı yok), izlenecek bir hub yok. Hiçbir şey değişmedi.
+cli-follow-already = Bu makine o kaydı zaten izliyor (dönem { $epoch }). Hiçbir şey değişmedi.
+cli-follow-offer = "{ $old }" yerine "{ $name }" hub'ını (dönem { $epoch }) izle:
+cli-follow-address =   adres: { $address }
+cli-follow-fingerprint =   sertifika parmak izi (SHA-256): { $fingerprint }
+    Yeni hub'ın makinesinde "agora hub fingerprint" komutunun yazdığıyla karşılaştırın.
+cli-follow-question = Aynılar mı, ve bu makine onu izlesin mi? [e/H]
+cli-follow-declined = Hiçbir şey değişmedi.
+cli-follow-not-asked = Hiçbir şey değişmedi: bu etkileşimli bir terminal değil. Yukarıdaki parmak izini yeni hub'ınkiyle karşılaştırdıktan sonra şunu çalıştırın: { $command }
+cli-follow-unmatched = { $fingerprint } parmak izi bu kaydın değil. Hiçbir şey değişmedi.
+cli-follow-failed = Kayıt burada saklanamadı. Hiçbir şey izlenmedi; yeniden deneyin.
+cli-follow-done = Bu makine artık "{ $name }" hub'ını (dönem { $epoch }) izliyor. Çalışan node bir sonraki denemesinde ona bağlanır; bağlandığını "agora status" söyler.
 cli-hub-user-added = { $id } kullanıcısı { $role } rolüyle eklendi. Giriş kodu: { $code } (10 dakika geçerli). Hub adresini açıp kodu girsin; yenisi için `agora hub user login { $id }` çalıştırın.
 cli-hub-user-none = Henüz ekip üyesi yok. `agora hub user add AD --role member` ile ekleyin.
 cli-hub-fleet-solo = Ajanlar bu hub'ın her makinesini ve ajanını görür: onu sizden başka kimse kullanmıyor. Kişi eklediğinizde bunları yalnızca `agora hub fleet on` çalıştırırsanız görürler.
@@ -668,6 +683,7 @@ status-update-auto-off-unreadable = update.auto bir şey yapmıyor: node'un ilke
 status-hub-record = hub kaydı: dönem { $epoch }, kayıt { $serial }, cihazınız { $device } tarafından onaylandı
 status-hub-record-conflict = çelişen bir hub kaydı reddedildi: dönem { $epoch }, kayıt { $serial } için başka bir kayıt, cihaz { $device } ({ $when }); bu makine elindekini tuttu
 status-hub-record-other-group = başka bir Agora'nın hub kaydı reddedildi (dönem { $epoch }, kayıt { $serial }, cihaz { $device }, { $when })
+status-hub-record-not-reached = { $epoch }. dönemin hub'ını ({ $name }) izliyor, henüz ulaşılamadı: bu makine önceki hub'ı reddediyor ve bunu denemeyi sürdürüyor
 status-update-auto-last-done = kendi yaptığı son güncelleme: { $version }, { $hours ->
     [0] bir saatten kısa süre önce
    *[other] { $hours } sa önce

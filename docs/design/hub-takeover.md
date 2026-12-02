@@ -90,17 +90,24 @@ when:
 
 The same epoch with another CA is still refused.
 
-**Pinning.** The node adds the new CA to `link/ca.pem`, which becomes a bundle (the connector already loads every certificate in it).
-It keeps the record, then dials the record's addresses first. On its first connection to the new hub it renews its client
-certificate through ADR-0085's `RenewRequest`. Only after the renewal succeeded does it drop the old CA from the bundle (atomic
-write, as today).
+**Pinning** (agreed with agent-113 while building the node step: the node never needs the old CA as a trust anchor once it follows,
+since B issues from the new CA, the node's old client certificate is B's to check, and A is refused by the epoch floor):
+- the order is: verify the record, keep it (durable), write `link/ca.pem` as **the new CA alone** (atomic, under the link folder's
+  guard), then dial. The CA before is kept as `link/ca.pem.before-<E>` for diagnostics only and **is never read for trust**;
+- a crash between keeping the record and pinning its CA is finished before the next dial (`hub_record::reconcile`): the kept record
+  is checked again (the owner's device trusted here now, the signature, the CA hashing to its fingerprint) and only then pinned. So
+  the folder never pins a CA without the record that names it;
+- the node dials the record's addresses first after a takeover (the link's own URL, the old hub's, last);
+- the certificate the old CA issued is renewed at once through ADR-0085's `RenewRequest` (`cert_renew::issued_by`), not when a
+  third of its life is left; the new hub takes it meanwhile only as a known (serial, key) pair.
 
-**The old CA stays in the bundle only until that renewal, and only for the record's own addresses** (change 4):
-- while it is there, the node accepts it only when dialing an address of its current record;
-- the node refuses **any** hub whose `Welcome.hub_epoch` is below the epoch it follows, whatever CA the hub presented. It closes the
-  link and writes `hub.superseded`-style link state naming the epoch.
+**The epoch floor** (change 4): after a takeover (a followed epoch of 2 or more), the node refuses **any** hub whose
+`Welcome.hub_epoch` is below the epoch it follows, whatever certificate the hub presented, with `hub.superseded` in its link state.
+So a returning or compromised A, still holding the old CA, never gets the node back. On epoch 1 a hub without its record (one
+restored from an older backup) is still served, so a restore does not strand every machine.
 
-So a returning or compromised A, still holding the old CA, never gets the node back, even before its renewal.
+**A node left behind is visible.** Until its first handshake with a hub at the epoch it follows, `agora status` says "following the
+hub of epoch E (name), not reached yet".
 
 **How it learns the record:**
 
@@ -125,8 +132,17 @@ iii. **Fetching the record** (change 3, gated the same way). The node fetches th
 
    Only someone holding the group id can read the internal addresses and the group id. The record then still authenticates
    itself: the node checks the owner's signature before pinning anything, then dials properly, with the CA pinned.
-iv. **Off the LAN, or no discovery**: `agora node follow FILE` takes the record file from step 1. The same checks apply, then the
-   node pins and dials.
+iv. **Off the LAN, or no discovery**: `agora node follow FILE` takes the record file from step 1. The same checks apply (one of the
+   owner's own devices trusted here signed it). Then the person at the machine confirms:
+   - the terminal shows the old hub, the new one, its addresses and its CA fingerprint in the `agora hub fingerprint` form, with
+     "compare it with what `agora hub fingerprint` prints on the new hub's machine";
+   - the answer goes through the same terminal-only reader as `agora join` (typed-ahead input discarded, a too-fast answer ignored);
+   - a script names the fingerprint with `--yes --fingerprint FP`, and a mismatch is refused;
+   - with no terminal and no `--fingerprint`, nothing changes and the command to run is printed.
+
+   A machine with **no record kept** is offered a takeover's record over the hub connection: refused (`hub.record_other_group`), since
+   nothing anchors the new CA to its group. Only `agora node follow`, with the person's confirmation in place of that anchor, takes
+   it.
 
 **Clients.** `agora panel` and the TUI on a machine with a node point the forwarder at the node's current hub. Through step 2's
 record they already do; this step re-reads the link after a follow. A browser pointed straight at the old address sees nothing
@@ -171,8 +187,8 @@ Every test asserts that the fake agent's pid and its output sequence never break
   (the bounded window) until N (epoch 2), which reaches A through the proxy, presents the record. A then steps down, offers the
   record to N2, and N2 follows B. A's `superseded-2.db` exists, and `agora hub record` on A says so.
 
-  Change 4: before N's renewal on B, with the old CA still in N's bundle, N is pointed at A (A restarted, not yet stepped down,
-  answering `Welcome.hub_epoch` 1). N refuses A and stays on B.
+  Change 4: before N's renewal on B, N is pointed at A (A restarted, not yet stepped down, answering `Welcome.hub_epoch` 1). N
+  refuses A and stays on B.
 - **P3, cut instead of kill.** The proxy cuts A↔B and A↔N; take over on B. N follows B, while N2 (reaching only A) stays on A, and
   both hubs serve: asserted. A board edit is made on A meanwhile. Heal the proxy: B's notify reaches A, A steps down, N2 follows B.
   The edit is in `superseded-2.db` and not on B.
@@ -221,7 +237,8 @@ No change to `HubRecord` or to the signed bytes.
 ## 7. Build order (each one commit; the node, hub and discovery ones reviewed before main)
 
 1. The schema (with your OK).
-2. Node: the epoch-bump rule, the CA bundle, renewal, then dropping the old pin; `agora node follow`.
+2. Node: the epoch-bump rule, the new CA pinned alone (with `reconcile`), the epoch floor, renewal at once, the status line,
+   `agora node follow`.
 3. Hub: the takeover variant of publish, old-CA serial acceptance, `Hello.hub_record` and stepping down, the `GET` record endpoint.
 4. `agora hub takeover`.
 5. Discovery `AGORA-FIND1`, hub side and node side.

@@ -39,6 +39,26 @@ pub fn due(cert_pem: &str, now: i64) -> Option<bool> {
     Some(to - now <= (to - from) / RENEW_AT_FRACTION)
 }
 
+/// ADR-0086 step 3: whether `cert_pem` (the first certificate in it) was issued by one of the CAs in `ca_pem`, by its signature.
+/// `None` when either cannot be read. A takeover pins a new CA; a certificate of the CA before is then renewed at once, not when a
+/// third of its life is left.
+pub fn issued_by(cert_pem: &str, ca_pem: &str) -> Option<bool> {
+    let der = CertificateDer::pem_slice_iter(cert_pem.as_bytes())
+        .next()?
+        .ok()?;
+    let (_, cert) = x509_parser::parse_x509_certificate(der.as_ref()).ok()?;
+    let cas: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(ca_pem.as_bytes())
+        .filter_map(Result::ok)
+        .collect();
+    if cas.is_empty() {
+        return None;
+    }
+    Some(cas.iter().any(|ca| {
+        x509_parser::parse_x509_certificate(ca.as_ref())
+            .is_ok_and(|(_, ca)| cert.verify_signature(Some(ca.public_key())).is_ok())
+    }))
+}
+
 /// The fresh key and request of a renewal that has been started and not yet answered. Kept in one private file until the answer
 /// is stored, so the same request can be sent again after a crash or a lost answer (the hub answers a request it already answered with
 /// the same certificate, ADR-0085).

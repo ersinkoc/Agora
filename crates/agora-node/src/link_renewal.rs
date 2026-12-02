@@ -33,7 +33,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::cert_renew::{
-    check_renewed, due, fingerprint, pair_matches, subject_name, validity, Pending, Refusal,
+    check_renewed, due, fingerprint, issued_by, pair_matches, subject_name, validity, Pending,
+    Refusal,
 };
 use crate::uplink_client::{CertSource, HubLink, LinkError, RenewError};
 
@@ -728,7 +729,10 @@ impl Renewer {
                 }
             }
         }
-        if snap.pending.is_none() && due(&snap.link.cert_pem, now) != Some(true) {
+        // ADR-0086 step 3: a certificate the pinned CA did not issue (a takeover moved the pin) is renewed at once: the new hub takes
+        // the old one only as a known (serial, key) pair, for a while.
+        let foreign = issued_by(&snap.link.cert_pem, &snap.link.ca_pem) == Some(false);
+        if snap.pending.is_none() && !foreign && due(&snap.link.cert_pem, now) != Some(true) {
             return (Outcome::Idle, self.timing.check_every);
         }
         if !self.hub_offers.load(Ordering::Acquire) {
@@ -1001,6 +1005,28 @@ impl CertSource for Renewer {
             let _ = self.ops.remove(&self.dir.join(PREVIOUS));
         }
     }
+
+    fn current_ca(&self) -> Option<String> {
+        let _guard = (self.hold)().ok()?;
+        read(&self.dir, "ca.pem")
+    }
+
+    fn pin_ca(&self, ca_pem: &str, epoch: u64) -> io::Result<()> {
+        let _guard = (self.hold)()?;
+        // The CA before, for diagnostics only: never read for trust (docs/design/hub-takeover.md).
+        if let Some(before) = read(&self.dir, "ca.pem") {
+            self.ops.write(
+                &self.dir.join(format!("ca.pem.before-{epoch}")),
+                before.as_bytes(),
+            )?;
+        }
+        self.ops
+            .write(&self.dir.join("ca.pem"), ca_pem.as_bytes())?;
+        self.log(format!(
+            "link: following hub epoch {epoch}: its certificate authority is now the one pinned"
+        ));
+        Ok(())
+    }
 }
 
 /// A running timer. Dropping it stops the thread.
@@ -1258,6 +1284,48 @@ mod tests {
         assert_eq!(read_file(&j.dir, "key.pem"), j.key);
         assert!(same_pair(&j.dir));
         assert!(!j.dir.join(PREVIOUS).exists());
+    }
+
+    /// ADR-0086 step 3: a takeover's record pins the new hub's CA alone (the one before kept as `ca.pem.before-<epoch>`), the next
+    /// dial trusts it, and the certificate the old CA issued is renewed at once (not when a third of its life is left), from the new
+    /// hub, whose certificate must chain to the new CA.
+    #[test]
+    fn a_moved_pin_renews_the_old_cas_certificate_at_once() {
+        use crate::uplink_client::CertSource;
+        let j = joined("pinmove");
+        let new_ca = ca();
+        assert_eq!(issued_by(&j.cert, &j.ca.pem), Some(true));
+        assert_eq!(issued_by(&j.cert, &new_ca.pem), Some(false));
+        assert_eq!(issued_by(&j.cert, "no pem"), None);
+        let asked = Arc::new(AtomicU32::new(0));
+        let answer = Ca {
+            key: KeyPair::from_pem(&new_ca.key.serialize_pem()).unwrap(),
+            pem: new_ca.pem.clone(),
+            params: new_ca.params.clone(),
+        };
+        let r = renewer(
+            &j,
+            0,
+            counting(&asked, answering(answer, "m", 90 * DAY)),
+            Arc::new(Real),
+        );
+        // Not due, the pin unmoved: nothing asked.
+        assert_eq!(r.tick().0, Outcome::Idle);
+        assert_eq!(asked.load(Ordering::Relaxed), 0);
+        r.pin_ca(&new_ca.pem, 2).unwrap();
+        assert_eq!(read_file(&j.dir, "ca.pem"), new_ca.pem);
+        assert_eq!(read_file(&j.dir, "ca.pem.before-2"), j.ca.pem);
+        assert_eq!(r.current_ca(), Some(new_ca.pem.clone()));
+        // The certificate in use is the old CA's: renewed now, and the new one chains to the pinned CA.
+        assert_eq!(r.tick().0, Outcome::Renewed);
+        assert_eq!(asked.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            issued_by(&read_file(&j.dir, "cert.pem"), &new_ca.pem),
+            Some(true)
+        );
+        assert!(same_pair(&j.dir));
+        assert_eq!(r.tick().0, Outcome::Idle);
+        let _ = std::fs::remove_dir_all(&j.dir);
     }
 
     #[test]

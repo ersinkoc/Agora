@@ -70,6 +70,8 @@ pub struct Uplink {
     late_answers: u64,
     /// ADR-0086 step 2: the epoch of the hub record this node keeps, stated in its `Hello` (0: none).
     known_hub_epoch: u64,
+    /// ADR-0086 step 3: the record itself, sent with the epoch: the proof a hub behind steps down on.
+    hub_record: Option<agora_protocol::v1::HubRecord>,
 }
 
 impl Uplink {
@@ -84,12 +86,19 @@ impl Uplink {
             resynced_from: None,
             late_answers: 0,
             known_hub_epoch: 0,
+            hub_record: None,
         }
     }
 
     /// ADR-0086 step 2: the epoch of the hub record this node keeps, for its `Hello`.
     pub fn with_known_hub_epoch(mut self, epoch: u64) -> Self {
         self.known_hub_epoch = epoch;
+        self
+    }
+
+    /// ADR-0086 step 3: the hub record this node keeps, sent in its `Hello`.
+    pub fn with_hub_record(mut self, record: Option<agora_protocol::v1::HubRecord>) -> Self {
+        self.hub_record = record;
         self
     }
 
@@ -106,8 +115,8 @@ impl Uplink {
             locale: None,
             // ADR-0086 step 2: a hub behind this epoch refuses the connection (`hub.superseded`) instead of serving it.
             known_hub_epoch: self.known_hub_epoch,
-            // ADR-0086 step 3: the proof a hub behind steps down on; sent once the node's side of step 3 is built.
-            hub_record: None,
+            // ADR-0086 step 3: the proof a hub behind steps down on.
+            hub_record: self.hub_record.clone(),
         })
     }
 

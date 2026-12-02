@@ -173,6 +173,7 @@ mod agentcmd;
 mod alternatescmd;
 mod certs;
 mod explaincmd;
+mod followcmd;
 mod frontdoor;
 mod githubcmd;
 mod hold;
@@ -707,6 +708,7 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         ["hub", "import"] => Box::new(hubcli::hub_import),
         ["node", "enroll"] => Box::new(hubcli::node_enroll),
         ["node", "trust"] => Box::new(trustcli::node_trust),
+        ["node", "follow"] => Box::new(followcmd::node_follow),
         ["node", "untrust"] => Box::new(trustcli::node_untrust),
         ["node", "trust-alternates"] => Box::new(alternatescmd::trust),
         ["node", "secret"] => Box::new(secretcmd::secret),

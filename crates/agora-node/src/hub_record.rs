@@ -2,6 +2,12 @@
 //! when one of the owner's own devices it trusts now signed it ([`crate::device_trust::DeviceTrust::owner_signer`]), it names a CA this
 //! node pins, it is of this node's group, and it is newer than the one kept. It is kept in the node's data folder, states its epoch in
 //! the node's `Hello` (fencing), and gives the node more addresses to dial its hub at. Nothing here is on an agent's path.
+//!
+//! ADR-0086 step 3 (`docs/design/hub-takeover.md`): a record of a higher epoch than the kept one may name another CA (a takeover made
+//! a new one). The node then pins that CA alone in its link folder (the one before is kept as `ca.pem.before-<epoch>`, which is never
+//! read for trust), dials the record's addresses first, and refuses any hub whose `Welcome.hub_epoch` is below the epoch it follows.
+//! The order is: verify the record, keep it (durable), pin its CA (atomic), then dial; a crash between keeping and pinning is finished
+//! by [`reconcile`] before the next dial, so the link folder never pins a CA without the record that names it.
 
 use std::path::{Path, PathBuf};
 
@@ -23,11 +29,21 @@ const MAX_FILE: u64 = 64 * 1024;
 const MAX_NAME: usize = 64;
 const MAX_ADDRESS: usize = 255;
 
-/// Where the record is kept, and the CA (or CAs) this node pinned when it joined.
-#[derive(Debug, Clone)]
+/// Where the record is kept, the CA (or CAs) this node pins now, and (ADR-0086 step 3) the link folder that can pin another one.
+#[derive(Clone)]
 pub struct Place {
     pub dir: PathBuf,
     pub ca_pem: String,
+    pub pin: Option<std::sync::Arc<dyn crate::uplink_client::CertSource>>,
+}
+
+impl std::fmt::Debug for Place {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Place")
+            .field("dir", &self.dir)
+            .field("pin", &self.pin.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -59,6 +75,18 @@ pub fn read(dir: &Path) -> Option<HubRecord> {
     HubRecord::decode(bytes.as_slice()).ok()
 }
 
+/// ADR-0086 step 3: a record file handed to this machine (`agora node follow FILE`): `None` when it is not one (too large, a link,
+/// not a record).
+pub fn read_file(path: &Path) -> Option<HubRecord> {
+    let bytes = agora_platform::read_small_regular_file_no_follow(path, MAX_FILE).ok()?;
+    HubRecord::decode(bytes.as_slice()).ok()
+}
+
+/// ADR-0086 step 3: keeps `r` as this node's record (written whole, durable, owner-only), for `agora node follow` after its checks.
+pub fn keep(dir: &Path, r: &HubRecord) -> std::io::Result<()> {
+    agora_platform::write_private_durable(&dir.join(FILE), &r.encode_to_vec())
+}
+
 /// The epoch of the record this node keeps (0: none): what its `Hello` states.
 pub fn epoch(dir: &Path) -> u64 {
     read(dir).map_or(0, |r| r.epoch)
@@ -79,8 +107,9 @@ fn is_group_id(s: &str) -> bool {
 /// What [`check`] decided.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Taken {
-    /// Newer than the one kept (or the first): keep it. `gap`: it does not chain to the one kept (this node missed one).
-    New { gap: bool },
+    /// Newer than the one kept (or the first): keep it. `gap`: it does not chain to the one kept (this node missed one). `new_ca`: it
+    /// is a takeover's (a higher epoch) and names a CA this node does not pin yet, which it pins once the record is kept.
+    New { gap: bool, new_ca: bool },
     /// The one kept, offered again.
     Same,
 }
@@ -89,10 +118,11 @@ fn invalid(field: &str) -> Error {
     Error::new(ErrorCode::HubRecordInvalid).with("field", field)
 }
 
-/// Checks an offered record as docs/specs/protocol.md "The hub record" says: its shape; its CA, which must be one this node pins (no
-/// other CA until ADR-0086 step 3); its group, which must be the kept record's; its signer, one of the owner's own devices trusted
-/// here now, not limited, not revoked, with a signature over its bytes; and its order after the kept one (same pair and same hash:
-/// nothing new; another hash: a conflict; lower: stale).
+/// Checks an offered record as docs/specs/protocol.md "The hub record" says: its shape; its CA, which must be one this node pins,
+/// except (ADR-0086 step 3) in a record of a higher epoch than the kept one, of the kept one's group; its group, which must be the kept
+/// record's; its signer, one of the owner's own devices trusted here now, not limited, not revoked, with a signature over its bytes;
+/// and its order after the kept one (same pair and same hash: nothing new; another hash: a conflict; lower: stale). With no record
+/// kept nothing anchors a new CA to this node's group: a first record must name a pinned CA (`agora node follow` asks the person).
 pub fn check(
     r: &HubRecord,
     kept: Option<&HubRecord>,
@@ -128,11 +158,14 @@ pub fn check(
     if r.signature.len() != 64 {
         return Err(invalid("signature"));
     }
-    // Bound to what this node joined: a CA it pins. The first record taken fixes the group; later ones must be of it.
-    if !fingerprints(pinned_ca_pem).contains(&r.ca_fingerprint) {
+    // Bound to what this node joined: a CA it pins. The first record taken fixes the group; later ones must be of it. A takeover's
+    // record (a higher epoch, of the kept record's group) may name a new CA: the owner's signature moves the pin.
+    if kept.is_some_and(|k| k.group_id != r.group_id) {
         return Err(Error::new(ErrorCode::HubRecordOtherGroup));
     }
-    if kept.is_some_and(|k| k.group_id != r.group_id) {
+    let pinned = fingerprints(pinned_ca_pem).contains(&r.ca_fingerprint);
+    let takeover = kept.is_some_and(|k| r.epoch > k.epoch);
+    if !pinned && !takeover {
         return Err(Error::new(ErrorCode::HubRecordOtherGroup));
     }
     let untrusted =
@@ -144,7 +177,10 @@ pub fn check(
         return Err(untrusted());
     }
     let Some(k) = kept else {
-        return Ok(Taken::New { gap: false });
+        return Ok(Taken::New {
+            gap: false,
+            new_ca: false,
+        });
     };
     let at = |code: ErrorCode| {
         Error::new(code)
@@ -163,7 +199,29 @@ pub fn check(
     }
     Ok(Taken::New {
         gap: r.previous_record_hash != record_hash(k),
+        new_ca: !pinned,
     })
+}
+
+/// ADR-0086 step 3, `agora node follow FILE`: checks a record handed to this machine by hand, as [`check`] does, except that with no
+/// record kept a CA this machine does not pin is not refused: the person at the machine confirms its fingerprint (the caller asks)
+/// where a kept record would anchor it. Its shape, its signer (one of the owner's own devices trusted here now) and its signature are
+/// checked all the same.
+pub fn check_follow(
+    r: &HubRecord,
+    kept: Option<&HubRecord>,
+    pinned_ca_pem: &str,
+    devices: &crate::device_trust::DeviceTrust,
+    now_ms: u64,
+) -> Result<Taken, Error> {
+    if kept.is_none() && !fingerprints(pinned_ca_pem).contains(&r.ca_fingerprint) {
+        check(r, None, &r.ca_cert_pem, devices, now_ms)?;
+        return Ok(Taken::New {
+            gap: true,
+            new_ca: true,
+        });
+    }
+    check(r, kept, pinned_ca_pem, devices, now_ms)
 }
 
 /// One record checked and taken at a time on this node.
@@ -216,7 +274,15 @@ pub fn offer(
         }
     }
     let taken = taken?;
-    if let Taken::New { gap } = taken {
+    if let Taken::New { gap, new_ca } = taken {
+        // A new CA can only be followed where the link folder can pin it; refused before anything is kept.
+        let pin = match (new_ca, &place.pin) {
+            (true, None) => {
+                return Err(Error::new(ErrorCode::Internal).with("incident_id", "hub-record-pin"))
+            }
+            (true, Some(pin)) => Some(pin),
+            (false, _) => None,
+        };
         // Durable: a torn file would read as no record and drop the epoch this node states (the fencing) to 0.
         agora_platform::write_private_durable(&place.dir.join(FILE), &r.encode_to_vec())
             .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "hub-record"))?;
@@ -226,8 +292,68 @@ pub fn offer(
             r.serial,
             if gap { " (after a gap)" } else { "" }
         );
+        // Then the pin: a crash between the two is finished by `reconcile` before the next dial.
+        if let Some(pin) = pin {
+            pin.pin_ca(&r.ca_cert_pem, r.epoch).map_err(|_| {
+                Error::new(ErrorCode::Internal).with("incident_id", "hub-record-pin")
+            })?;
+            crate::log_line!(
+                "hub record: following epoch {} at a new certificate authority",
+                r.epoch
+            );
+        }
     }
     Ok(taken)
+}
+
+/// ADR-0086 step 3: before a dial, finishes a follow that stopped between keeping a takeover's record and pinning its CA (a crash, a
+/// full disk). The kept record is checked again (its signer one of the owner's own devices trusted here now, the signature over its
+/// bytes, its CA certificate hashing to its fingerprint) before its CA is pinned; a record that no longer passes pins nothing.
+/// Returns the CA pinned, when it pinned one.
+pub fn reconcile(
+    dir: &Path,
+    pinned_ca_pem: &str,
+    devices: &crate::device_trust::DeviceTrust,
+    pin: &dyn crate::uplink_client::CertSource,
+    now_ms: u64,
+) -> Option<String> {
+    let _one = TAKING.lock().unwrap_or_else(|p| p.into_inner());
+    let r = read(dir)?;
+    if r.epoch < 2 || fingerprints(pinned_ca_pem).contains(&r.ca_fingerprint) {
+        return None;
+    }
+    if fingerprints(&r.ca_cert_pem).first() != Some(&r.ca_fingerprint) {
+        return None;
+    }
+    let key = devices.owner_signer(&r.signer_device_id, now_ms).ok()?;
+    if !crate::device_trust::verifies(&key, &signed_message(&r), &r.signature) {
+        return None;
+    }
+    pin.pin_ca(&r.ca_cert_pem, r.epoch).ok()?;
+    crate::log_line!(
+        "hub record: finished following epoch {} (its certificate authority pinned)",
+        r.epoch
+    );
+    Some(r.ca_cert_pem)
+}
+
+/// ADR-0086 step 3: the epoch of the hub this node last completed a handshake with (`Welcome.hub_epoch`), in its data folder, so
+/// `agora status` can say a node follows an epoch it has not reached yet.
+pub const CONNECTED_FILE: &str = "hub-record-connected";
+
+/// Notes the epoch of the hub this node just reached (written only when it changed).
+pub fn note_connected(dir: &Path, epoch: u64) {
+    if connected(dir) != Some(epoch) {
+        let _ =
+            agora_platform::write_private(&dir.join(CONNECTED_FILE), epoch.to_string().as_bytes());
+    }
+}
+
+/// The epoch of the hub this node last reached, when known.
+pub fn connected(dir: &Path) -> Option<u64> {
+    let bytes =
+        agora_platform::read_small_regular_file_no_follow(&dir.join(CONNECTED_FILE), 32).ok()?;
+    String::from_utf8(bytes).ok()?.trim().parse().ok()
 }
 
 /// The last conflicting or other-Agora offer this node refused: `(code, epoch, serial, signer, at ms)`.
@@ -245,19 +371,28 @@ pub fn last_refused(dir: &Path) -> Option<(String, u64, u64, String, u64)> {
 }
 
 /// The URLs a node dials its hub at, in order: the link's own, then each address of the record it keeps (`wss://host:port`), each
-/// once. Every one is still checked against the pinned CA and the certificate's names, as the link's own is.
+/// once; after a takeover (a record of epoch 2 or more) the record's addresses first, since the link's own is the old hub's. Every one
+/// is still checked against the pinned CA and the certificate's names, as the link's own is.
 pub fn dial_urls(link_url: &str, dir: Option<&Path>) -> Vec<String> {
-    let mut out = vec![link_url.to_string()];
     if !link_url.starts_with("wss://") {
-        return out;
+        return vec![link_url.to_string()];
     }
-    if let Some(r) = dir.and_then(read) {
+    let record = dir.and_then(read);
+    let mut out = Vec::new();
+    let takeover = record.as_ref().is_some_and(|r| r.epoch >= 2);
+    if !takeover {
+        out.push(link_url.to_string());
+    }
+    if let Some(r) = &record {
         for a in r.addresses.iter().take(MAX_ADDRESSES) {
             let url = format!("wss://{a}");
             if !out.contains(&url) {
                 out.push(url);
             }
         }
+    }
+    if takeover && !out.iter().any(|u| u == link_url) {
+        out.push(link_url.to_string());
     }
     out
 }
@@ -334,6 +469,7 @@ mod tests {
         let place = Place {
             dir: d.clone(),
             ca_pem: pinned.0.clone(),
+            pin: None,
         };
         let now = crate::grants::now_ms();
         let code = |r: Result<Taken, Error>| r.unwrap_err().code;
@@ -358,7 +494,10 @@ mod tests {
         // The owner's own device, the pinned CA: kept.
         assert_eq!(
             offer(&place, &devices, &first, now),
-            Ok(Taken::New { gap: false })
+            Ok(Taken::New {
+                gap: false,
+                new_ca: false
+            })
         );
         assert_eq!(read(&d), Some(first.clone()));
         assert_eq!(epoch(&d), 1);
@@ -371,7 +510,10 @@ mod tests {
         );
         assert_eq!(
             offer(&place, &devices, &second, now),
-            Ok(Taken::New { gap: false })
+            Ok(Taken::New {
+                gap: false,
+                new_ca: false
+            })
         );
         let stale = offer(&place, &devices, &first, now).unwrap_err();
         assert_eq!(stale.code, ErrorCode::HubRecordStale);
@@ -412,7 +554,10 @@ mod tests {
         );
         assert_eq!(
             offer(&place, &devices, &fourth, now),
-            Ok(Taken::New { gap: true })
+            Ok(Taken::New {
+                gap: true,
+                new_ca: false
+            })
         );
         // Malformed: a PEM that is not its fingerprint's, a short signature, an address with a path, too many addresses.
         let mut pem = record(&pinned, 1, 5, &record_hash(&fourth));
@@ -497,6 +642,133 @@ mod tests {
         // A file that is not a record is no record.
         std::fs::write(d.join(FILE), b"not a record \xff\xff").unwrap();
         assert_eq!(dial_urls("wss://hub.local:7443", Some(&d)).len(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A link folder that keeps what was pinned, for the tests of a takeover.
+    #[derive(Default)]
+    struct Pins(std::sync::Mutex<Vec<(String, u64)>>);
+
+    impl crate::uplink_client::CertSource for Pins {
+        fn current(&self) -> Option<(String, String)> {
+            None
+        }
+        fn welcomed(&self, _capabilities: &[String]) {}
+        fn accepted(&self, _cert_pem: &str) {}
+        fn current_ca(&self) -> Option<String> {
+            self.0.lock().unwrap().last().map(|(pem, _)| pem.clone())
+        }
+        fn pin_ca(&self, ca_pem: &str, epoch: u64) -> std::io::Result<()> {
+            self.0.lock().unwrap().push((ca_pem.to_string(), epoch));
+            Ok(())
+        }
+    }
+
+    /// ADR-0086 step 3: a record of a higher epoch, of the kept one's group, signed by the owner's own device, may name a new CA: the
+    /// node keeps it, then pins that CA (only where the link folder can, else nothing is kept). A new CA is refused at the same epoch,
+    /// in a first record (nothing anchors it), and from another group; after a crash between keeping and pinning, `reconcile` pins
+    /// it, but only for a record that still passes; and the record's addresses are dialled before the old hub's link.
+    #[test]
+    fn a_takeovers_record_moves_the_pin_only_from_a_kept_record_and_a_higher_epoch() {
+        let d = dir("takeover");
+        let file = d.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        let (mine, theirs) = (key(), key());
+        crate::device_trust::confirm(&file, "web-mine", mine.public_key().as_ref(), true).unwrap();
+        crate::device_trust::confirm(&file, "web-eda", theirs.public_key().as_ref(), false)
+            .unwrap();
+        let devices = crate::device_trust::DeviceTrust::new("laptop", &file);
+        let (old_ca, new_ca) = (ca(), ca());
+        let pins = std::sync::Arc::new(Pins::default());
+        let pin: std::sync::Arc<dyn crate::uplink_client::CertSource> = pins.clone();
+        let place = Place {
+            dir: d.clone(),
+            ca_pem: old_ca.0.clone(),
+            pin: Some(pin),
+        };
+        let now = crate::grants::now_ms();
+        let code = |r: Result<Taken, Error>| r.unwrap_err().code;
+        // No record kept: a new CA is another installation's, whatever the epoch.
+        let early = sign(&mine, record(&new_ca, 2, 1, ""), "web-mine");
+        assert_eq!(
+            code(offer(&place, &devices, &early, now)),
+            ErrorCode::HubRecordOtherGroup
+        );
+        let first = sign(&mine, record(&old_ca, 1, 1, ""), "web-mine");
+        offer(&place, &devices, &first, now).unwrap();
+        // The same epoch with a new CA: refused (only a takeover moves the pin).
+        let same = sign(
+            &mine,
+            record(&new_ca, 1, 2, &record_hash(&first)),
+            "web-mine",
+        );
+        assert_eq!(
+            code(offer(&place, &devices, &same, now)),
+            ErrorCode::HubRecordOtherGroup
+        );
+        // Another person's device cannot move it.
+        let forged = sign(
+            &theirs,
+            record(&new_ca, 2, 1, &record_hash(&first)),
+            "web-eda",
+        );
+        assert_eq!(
+            code(offer(&place, &devices, &forged, now)),
+            ErrorCode::HubRecordUntrusted
+        );
+        // Where the link folder cannot pin, nothing is kept.
+        let takeover = sign(
+            &mine,
+            record(&new_ca, 2, 1, &record_hash(&first)),
+            "web-mine",
+        );
+        let nowhere = Place {
+            pin: None,
+            ..place.clone()
+        };
+        assert_eq!(
+            code(offer(&nowhere, &devices, &takeover, now)),
+            ErrorCode::Internal
+        );
+        assert_eq!(read(&d), Some(first.clone()));
+        assert!(pins.0.lock().unwrap().is_empty());
+        // The owner's takeover: kept, then the new CA pinned alone, at its epoch.
+        assert_eq!(
+            offer(&place, &devices, &takeover, now),
+            Ok(Taken::New {
+                gap: false,
+                new_ca: true
+            })
+        );
+        assert_eq!(read(&d), Some(takeover.clone()));
+        assert_eq!(*pins.0.lock().unwrap(), [(new_ca.0.clone(), 2)]);
+        // Its addresses are dialled first; the link's own (the old hub's) last.
+        assert_eq!(
+            dial_urls("wss://old.local:7443", Some(&d)),
+            [
+                "wss://hub.local:7443",
+                "wss://192.168.1.20:7443",
+                "wss://old.local:7443"
+            ]
+        );
+        // A crash between keeping and pinning: reconcile pins the kept record's CA, once; nothing when it is pinned already.
+        pins.0.lock().unwrap().clear();
+        assert_eq!(
+            reconcile(&d, &old_ca.0, &devices, pins.as_ref(), now),
+            Some(new_ca.0.clone())
+        );
+        assert_eq!(*pins.0.lock().unwrap(), [(new_ca.0.clone(), 2)]);
+        assert_eq!(reconcile(&d, &new_ca.0, &devices, pins.as_ref(), now), None);
+        // A kept record that no longer passes (its signature broken on disk) pins nothing.
+        let mut broken = takeover.clone();
+        broken.signature[0] ^= 1;
+        agora_platform::write_private_durable(&d.join(FILE), &broken.encode_to_vec()).unwrap();
+        pins.0.lock().unwrap().clear();
+        assert_eq!(reconcile(&d, &old_ca.0, &devices, pins.as_ref(), now), None);
+        assert!(pins.0.lock().unwrap().is_empty());
+        // The epoch this node last reached, for `agora status`.
+        assert_eq!(connected(&d), None);
+        note_connected(&d, 2);
+        assert_eq!(connected(&d), Some(2));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

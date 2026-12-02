@@ -167,6 +167,16 @@ pub trait CertSource: Send + Sync {
     fn welcomed(&self, capabilities: &[String]);
     /// The hub took a connection made with this certificate.
     fn accepted(&self, cert_pem: &str);
+    /// ADR-0086 step 3: the CA (or CAs) the link folder pins now, when it can be read: a takeover's record moves the pin while the
+    /// node runs, and the next dial trusts what it moved to. `None`: the CA the link was started with.
+    fn current_ca(&self) -> Option<String> {
+        None
+    }
+    /// ADR-0086 step 3: pins `ca_pem` alone in the link folder (written whole), keeping the one before as `ca.pem.before-<epoch>`,
+    /// which is never read for trust. Only after the takeover's record that names this CA was verified and kept.
+    fn pin_ca(&self, _ca_pem: &str, _epoch: u64) -> std::io::Result<()> {
+        Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+    }
 }
 
 /// Everything needed to dial the hub. PEM texts, as written at enrollment.
@@ -936,6 +946,7 @@ async fn run_once_noting(
                 link.state_dir.as_ref().map(|dir| crate::hub_record::Place {
                     dir: dir.clone(),
                     ca_pem: link.ca_pem.clone(),
+                    pin: link.certs.clone(),
                 }),
             )
             .await
@@ -1159,11 +1170,14 @@ where
     if record.is_some() {
         capabilities.push(crate::hub_record::CAPABILITY);
     }
-    let known_hub_epoch = record
+    let kept = record
         .as_ref()
-        .map_or(0, |p| crate::hub_record::epoch(&p.dir));
+        .and_then(|p| crate::hub_record::read(&p.dir));
+    let known_hub_epoch = kept.as_ref().map_or(0, |r| r.epoch);
+    // ADR-0086 step 3: the record itself goes with the epoch, so a hub behind can check it and step down (proof, not a claim).
     let mut up = Uplink::new(Arc::clone(sink), env!("CARGO_PKG_VERSION"), &capabilities)
-        .with_known_hub_epoch(known_hub_epoch);
+        .with_known_hub_epoch(known_hub_epoch)
+        .with_hub_record(kept);
     conn.send(&frame(
         STREAM_CONTROL,
         kinds::HELLO,
@@ -1178,6 +1192,19 @@ where
     )
     .map_err(|_| LinkError::Transport("bad welcome".into()))?;
     up.on_welcome(&welcome)?;
+    // ADR-0086 step 3: after a takeover (epoch 2 or more) a hub behind the epoch this node follows is never served, whatever
+    // certificate it presented (the old hub, back or still running on the other side of a partition). Before any takeover a hub
+    // without its record (restored from an older backup) is still served: refusing it would strand every node on epoch 1.
+    if known_hub_epoch >= 2 && welcome.hub_epoch < known_hub_epoch {
+        crate::log_line!(
+            "link: refused a hub behind: it is at epoch {}, this node follows epoch {known_hub_epoch}",
+            welcome.hub_epoch
+        );
+        return Err(LinkError::Refused(ErrorCode::HubSuperseded.as_str().into()));
+    }
+    if let Some(p) = &record {
+        crate::hub_record::note_connected(&p.dir, welcome.hub_epoch);
+    }
     if let (Some(out), Some(spawner), true) = (
         mesh_out,
         spawner.as_ref(),
@@ -2581,20 +2608,41 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                         let accepted = AtomicBool::new(false);
                         // A renewed certificate is used from this dial on (ADR-0085). Read off the runtime's thread: the files wait
                         // for the link folder's guard.
+                        // ADR-0086 step 3: so is a CA a takeover's record pinned, and a follow a crash left half done is finished
+                        // first (`hub_record::reconcile`).
                         let dialled = match link.certs.clone() {
                             Some(source) => {
-                                let now = tokio::task::spawn_blocking(move || source.current())
-                                    .await
-                                    .ok()
-                                    .flatten();
-                                match now {
-                                    Some((cert_pem, key_pem)) => HubLink {
-                                        cert_pem,
-                                        key_pem,
-                                        ..link.clone()
-                                    },
-                                    None => link.clone(),
+                                let (state_dir, devices) =
+                                    (link.state_dir.clone(), link.devices.clone());
+                                let started_ca = link.ca_pem.clone();
+                                let now = tokio::task::spawn_blocking(move || {
+                                    let mut ca = source.current_ca();
+                                    if let (Some(dir), Some(devices)) = (&state_dir, &devices) {
+                                        let pinned = ca.clone().unwrap_or(started_ca);
+                                        if let Some(moved) = crate::hub_record::reconcile(
+                                            dir,
+                                            &pinned,
+                                            devices,
+                                            source.as_ref(),
+                                            crate::grants::now_ms(),
+                                        ) {
+                                            ca = Some(moved);
+                                        }
+                                    }
+                                    (source.current(), ca)
+                                })
+                                .await
+                                .ok();
+                                let (pair, ca) = now.unwrap_or((None, None));
+                                let mut l = link.clone();
+                                if let Some((cert_pem, key_pem)) = pair {
+                                    l.cert_pem = cert_pem;
+                                    l.key_pem = key_pem;
                                 }
+                                if let Some(ca_pem) = ca {
+                                    l.ca_pem = ca_pem;
+                                }
+                                l
                             }
                             None => link.clone(),
                         };
@@ -2989,6 +3037,108 @@ mod tests {
             assert!(split_url(invalid).is_err(), "{invalid}");
         }
         println!("FIX VERIFIED");
+    }
+
+    /// ADR-0086 step 3: a node that follows epoch 2 sends its record in its `Hello` and refuses a hub that answers with a lower epoch
+    /// (the old hub), whatever certificate it had; a node on epoch 1 still talks to a hub without a record (one restored from an older
+    /// backup), so a restore does not strand every machine.
+    #[test]
+    fn a_node_that_followed_a_takeover_refuses_a_hub_behind_it() {
+        use agora_protocol::v1::HubRecord;
+        let run = |name: &str, kept_epoch: u64, hub_epoch: u64| {
+            let dir =
+                std::env::temp_dir().join(format!("agora-floor-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let sink = Arc::new(EventSink::open(&dir, "n1").unwrap());
+            let kept = HubRecord {
+                group_id: "0123456789abcdef0123456789abcdef".into(),
+                epoch: kept_epoch,
+                serial: 1,
+                ..Default::default()
+            };
+            agora_platform::write_private_durable(
+                &dir.join(crate::hub_record::FILE),
+                &kept.encode_to_vec(),
+            )
+            .unwrap();
+            let devices = Arc::new(crate::device_trust::DeviceTrust::new(
+                "n1",
+                &dir.join(crate::approvals::TRUSTED_DEVICES_FILE),
+            ));
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let r = rt.block_on(async {
+                let (node_io, hub_io) = tokio::io::duplex(64 * 1024);
+                let hub = tokio::spawn(async move {
+                    let mut c = ws::accept(hub_io).await.unwrap();
+                    let hello = c.recv().await.unwrap().unwrap();
+                    let hello =
+                        agora_protocol::v1::Hello::decode(hello.payload.as_slice()).unwrap();
+                    let welcome = Welcome {
+                        chosen_generation: 1,
+                        hub_epoch,
+                        ..Default::default()
+                    };
+                    let w = frame(STREAM_CONTROL, kinds::WELCOME, welcome.encode_to_vec());
+                    c.send(&w).await.unwrap();
+                    // A node that goes on asks to resume; the fake hub then closes.
+                    let next = c.recv().await.ok().flatten().map(|f| f.kind);
+                    (hello, next)
+                });
+                let conn = ws::connect(node_io, "ws://hub/").await.unwrap();
+                let stop = AtomicBool::new(false);
+                let none = AtomicBool::new(false);
+                let place = crate::hub_record::Place {
+                    dir: dir.clone(),
+                    ca_pem: String::new(),
+                    pin: None,
+                };
+                let talk = converse(
+                    conn,
+                    &sink,
+                    &stop,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    FAST,
+                    Some(devices),
+                    &none,
+                    None,
+                    false,
+                    Some(place),
+                );
+                let r = tokio::time::timeout(Duration::from_secs(5), talk)
+                    .await
+                    .unwrap();
+                (r, hub.await.unwrap())
+            });
+            let connected = crate::hub_record::connected(&dir);
+            let _ = std::fs::remove_dir_all(&dir);
+            (r, connected)
+        };
+        // Following epoch 2, a hub at epoch 1 is refused before anything is resumed, and the record went in the Hello.
+        let ((r, (hello, next)), connected) = run("behind", 2, 1);
+        assert!(
+            matches!(&r, Err(LinkError::Refused(c)) if c == "hub.superseded"),
+            "{r:?}"
+        );
+        assert_eq!(hello.known_hub_epoch, 2);
+        assert_eq!(hello.hub_record.map(|h| h.epoch), Some(2));
+        assert_ne!(next, Some(kinds::RESUME));
+        assert_eq!(connected, None);
+        // The hub it follows: resumed, and the epoch reached is noted for `agora status`.
+        let ((_, (_, next)), connected) = run("same", 2, 2);
+        assert_eq!(next, Some(kinds::RESUME));
+        assert_eq!(connected, Some(2));
+        // On epoch 1 a hub without its record (restored) is still served.
+        let ((_, (_, next)), _) = run("restored", 1, 0);
+        assert_eq!(next, Some(kinds::RESUME));
     }
 
     /// What the fake hub does once the handshake is over.

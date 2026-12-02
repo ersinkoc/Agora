@@ -1257,9 +1257,11 @@ says, and the new fields are absent or ignored.
 
   `known_hub_epoch` alone stays a claim (step 2).
 - **A machine follows a takeover.** A record of a higher epoch may name a CA the machine does not pin yet:
-  - the machine adds that CA to its pinned bundle, then renews its certificate there (`RenewRequest`, ADR-0085);
-  - after the renewal it drops the old CA. Until then it keeps the old CA only for the record's own addresses;
-  - it refuses any hub whose `Welcome.hub_epoch` is below the epoch it follows, whatever certificate that hub presents.
+  - the machine keeps the record, then pins that CA alone in its link folder (the one before kept as `ca.pem.before-<epoch>`, never
+    read for trust), dials the record's addresses first, and renews its certificate there at once (`RenewRequest`, ADR-0085);
+  - it refuses any hub whose `Welcome.hub_epoch` is below the epoch it follows (2 or more), whatever certificate that hub presents;
+  - a machine with no record kept refuses such a record (`hub.record_other_group`); `agora node follow FILE` takes it after the
+    person at the machine confirms the new hub's CA fingerprint (or names it with `--yes --fingerprint`).
 - **The new hub and the old CA.** For 90 days after a takeover, the new hub accepts a client certificate of the previous CA only when
   all of these hold:
   - its serial is in the imported `devices` table, not revoked;

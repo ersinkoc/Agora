@@ -47,6 +47,7 @@ cli-usage =
       agora hub restore FILE [--hub-dir DIR]
       agora hub export FILE [--hub-dir DIR]
       agora hub record [--hub-dir DIR]
+      agora node follow FILE [--yes --fingerprint FP]
       agora hub import FILE [--replace] [--hub-dir DIR]
       agora hub machines [forget NAME | forget --old] [--refuse-return] [--yes] [--hub-dir DIR]
       agora hub devices [forget DEVICE_ID] [--hub-dir DIR]
@@ -371,6 +372,20 @@ cli-hub-record-address =   address: { $address }
 cli-hub-record-fingerprint =   CA fingerprint (SHA-256): { $fingerprint }
 cli-hub-record-none = No hub record yet. The owner's window asks to confirm one when it is open; until then machines find this hub only at the address they joined.
 cli-hub-record-newer-claim = Machine { $node } says it follows a newer hub (epoch { $epoch }). This hub cannot check that; look at that machine before acting.
+# ADR-0086 step 3: `agora node follow FILE`, a machine follows the hub a takeover made.
+cli-follow-not-a-record = { $path } is not a hub record file (the one "agora hub takeover" wrote). Nothing was changed.
+cli-follow-not-joined = This machine has not joined an Agora (no link here), so there is no hub to follow from. Nothing was changed.
+cli-follow-already = This machine already follows that record (epoch { $epoch }). Nothing was changed.
+cli-follow-offer = Follow the hub "{ $name }" (epoch { $epoch }) instead of "{ $old }":
+cli-follow-address =   address: { $address }
+cli-follow-fingerprint =   certificate fingerprint (SHA-256): { $fingerprint }
+    Compare it with what "agora hub fingerprint" prints on the new hub's machine.
+cli-follow-question = Are they the same, and do you want this machine to follow it? [y/N]
+cli-follow-declined = Nothing was changed.
+cli-follow-not-asked = Nothing was changed: this is not an interactive terminal. After comparing the fingerprint above with the new hub's, run: { $command }
+cli-follow-unmatched = The fingerprint { $fingerprint } is not this record's. Nothing was changed.
+cli-follow-failed = The record could not be kept here. Nothing was followed; try again.
+cli-follow-done = This machine now follows "{ $name }" (epoch { $epoch }). A running node connects to it on its next try; "agora status" says when it has.
 cli-hub-user-added = Added { $id } as { $role }. Their sign-in code: { $code } (valid for 10 minutes). Have them open the hub's address and enter it; `agora hub user login { $id }` makes another.
 cli-hub-user-none = No team members yet. Add one with `agora hub user add NAME --role member`.
 cli-hub-fleet-solo = Agents see every machine and agent of this hub: nobody but you uses it. Once you add people, they see them only if you run `agora hub fleet on`.
@@ -680,6 +695,7 @@ status-update-auto-off-unreadable = update.auto does nothing: the node's policy 
 status-hub-record = hub record: epoch { $epoch }, record { $serial }, confirmed by your device { $device }
 status-hub-record-conflict = refused a conflicting hub record: another record of epoch { $epoch }, record { $serial }, from device { $device } ({ $when }); this machine kept the one it had
 status-hub-record-other-group = refused a hub record of another Agora (epoch { $epoch }, record { $serial }, from device { $device }, { $when })
+status-hub-record-not-reached = following the hub of epoch { $epoch } ({ $name }), not reached yet: this machine refuses the hub before it and keeps trying this one
 status-update-auto-last-done = last update by itself: { $version }, { $hours ->
     [0] less than an hour ago
    *[other] { $hours } h ago
