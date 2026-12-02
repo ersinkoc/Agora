@@ -433,7 +433,13 @@ fn ask(
                 None,
                 &agora_node::pairing_client::Timeouts::default(),
             ) {
-                Ok(_) => {
+                Ok(joined) => {
+                    // ADR-0065 decision 5 (M7.5): the owner's devices, trusted in the same step if the owner says so here.
+                    let _ = crate::joincmd::offer_devices(
+                        say,
+                        &crate::Opts::default(),
+                        &joined.devices,
+                    );
                     // A machine that only runs a node: the rest of the front door starts it and keeps it running.
                     let mut m = Machine::joined(home);
                     m.ui = ui;

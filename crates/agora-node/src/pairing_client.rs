@@ -105,6 +105,9 @@ pub struct Verified {
     pub ca_fingerprint: String,
     /// The name that was dialled (the host part of the address), for the link folder.
     pub host: String,
+    /// ADR-0065 decision 5 (M7.5): the devices the hub listed in its approved result, candidates only (the owner at this machine
+    /// says which ones it trusts, against their fingerprints).
+    pub devices: Vec<agora_protocol::v1::DeviceInfo>,
 }
 
 // ---- the arithmetic ----
@@ -254,9 +257,13 @@ impl Exchange {
         ))
     }
 
-    /// Step 5: the owner's answer. Once; a second answer, or one before the reveal, ends the session. A Deny is `Denied`; an approval
-    /// that carries no certificate or no CA is `Unexpected` (nothing to keep).
-    pub fn result(&mut self, r: &PairResult) -> Result<(String, String), PairError> {
+    /// Step 5: the owner's answer. Once; a second answer, or one before the reveal, ends the session. A Deny is `Denied` (whatever
+    /// else it carries, devices included, is not looked at); an approval that carries no certificate or no CA is `Unexpected`
+    /// (nothing to keep). With the devices the approval lists.
+    pub fn result(
+        &mut self,
+        r: &PairResult,
+    ) -> Result<(String, String, Vec<agora_protocol::v1::DeviceInfo>), PairError> {
         if self.phase != Phase::Revealed {
             return self.broken();
         }
@@ -267,7 +274,7 @@ impl Exchange {
         if r.cert_pem.is_empty() || r.ca_pem.is_empty() {
             return Err(PairError::Unexpected);
         }
-        Ok((r.cert_pem.clone(), r.ca_pem.clone()))
+        Ok((r.cert_pem.clone(), r.ca_pem.clone(), r.devices.clone()))
     }
 
     fn broken<T>(&mut self) -> Result<T, PairError> {
@@ -822,7 +829,7 @@ async fn run(
         command_ok::Result::PairResult(r) => r,
         _ => return Err(PairError::Unexpected),
     };
-    let (cert_pem, ca_pem) = ex.result(&result)?;
+    let (cert_pem, ca_pem, devices) = ex.result(&result)?;
     let now = i64::try_from(UnixTime::now().as_secs()).unwrap_or(i64::MAX);
     let (ca_pem, ca_fingerprint) = check_delivery(
         &Delivery {
@@ -845,6 +852,7 @@ async fn run(
         ca_pem,
         ca_fingerprint,
         host,
+        devices,
     })
 }
 
@@ -939,6 +947,15 @@ mod tests {
             approved: true,
             cert_pem: "cert".into(),
             ca_pem: "ca".into(),
+            devices: Vec::new(),
+        }
+    }
+
+    fn device(id: &str) -> agora_protocol::v1::DeviceInfo {
+        agora_protocol::v1::DeviceInfo {
+            device_id: id.into(),
+            public_key: vec![4, 1, 2, 3],
+            ..Default::default()
         }
     }
 
@@ -1053,9 +1070,36 @@ mod tests {
         e.challenge(&challenge(), "csr").unwrap();
         assert_eq!(
             e.result(&approved()).unwrap(),
-            ("cert".to_string(), "ca".to_string())
+            ("cert".to_string(), "ca".to_string(), Vec::new())
         );
         assert_eq!(e.result(&approved()).unwrap_err(), PairError::Unexpected);
+    }
+
+    /// ADR-0065 decision 5 (M7.5): an approval brings the devices it lists; a result that is not an approval gives none, whatever it
+    /// carries (the machine does not rely on the hub not sending them).
+    #[test]
+    fn only_an_approval_brings_devices_to_offer() {
+        let go = |r: &PairResult| {
+            let mut e = exchange();
+            e.request("a", "b", "c").unwrap();
+            e.challenge(&challenge(), "csr").unwrap();
+            e.result(r)
+        };
+        let mut with = approved();
+        with.devices = vec![device("browser-1"), device("phone")];
+        assert_eq!(go(&with).unwrap().2.len(), 2);
+        let denied = PairResult {
+            approved: false,
+            devices: vec![device("browser-1")],
+            ..approved()
+        };
+        assert_eq!(go(&denied).unwrap_err(), PairError::Denied);
+        let empty = PairResult {
+            cert_pem: String::new(),
+            devices: vec![device("browser-1")],
+            ..approved()
+        };
+        assert_eq!(go(&empty).unwrap_err(), PairError::Unexpected);
     }
 
     #[test]

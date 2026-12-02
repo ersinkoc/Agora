@@ -359,9 +359,14 @@ and `frontdoor.rs` (choice 3). Tests: `crates/agora/tests/pair_node.rs` (the cli
 - **How `agora pair` reaches the hub.** The switch and the cards are memory of the running hub, so these commands connect to it as the owner with the client token in
   `<hub dir>/token` (the same path as `agora tui` on the hub's machine) over the TLS the hub already serves; `agora_tui::client::Session` now keeps the
   `PAIR_REQUESTED` and `PAIR_DECIDED` frames it receives (at most 64) for `take_pair_notes`, and exposes `command_info` (the error parameters).
-- **Not in this step:** the owner's devices trusted in the same step (item 7 above). `PairResult` has no field for a device list, so the machine would have nothing to
-  verify; it needs a schema addition and its own pull request. `agora join` says nothing about devices, and `agora node trust --from-hub` still works afterwards.
-  Also not built here: the push notice and the browser path. (Provisioning the certificate's names and discovery were built next: section 15.)
+- **The owner's devices in the same step (M7.5, ADR-0065 decision 5, built later):** an approved `PairResult` carries the registered
+  devices (`devices`, field 4, the same list and rule as `EnrollResponse.devices`, ADR-0061), and `agora join` offers them right after the
+  join exactly as `agora node enroll` does (`trustcli::offer`: each with its fingerprint, asked once on this terminal; from a script the
+  ready `agora node trust --from-hub --yes --fingerprint ...` command is printed and nothing is trusted; `--yes --fingerprint FP` trusts
+  exactly those; other people's devices only with `--include-others`). `--yes` without a fingerprint is refused before the hub is asked.
+  `--replace` means the link here and never replaces a device's key. The machine looks at `devices` only in an approved result, whatever a
+  denied or empty one carries. The front door's join (choice 3) offers them the same way. Also not built here: the browser path.
+  (Provisioning the certificate's names and discovery were built next: section 15.)
 
 ## 14. The owner's cards in the web window and the terminal client, as built (choices the design left open)
 Web: `apps/web/src/net/pairing.ts` (pure: the notices, the state, the rules), `usePairing.ts` (the connection), `components/PairRequest.tsx` (the card),

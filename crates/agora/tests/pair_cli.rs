@@ -1293,3 +1293,79 @@ fn a_newer_certificate_of_the_same_hub_saved_while_the_join_waited_is_kept() {
     assert_eq!(read(&link, "cert.pem"), read(&newer, "cert.pem"), "{text}");
     assert_eq!(read(&link, "key.pem"), read(&newer, "key.pem"), "{text}");
 }
+
+/// A device registered on the hub, as a browser registers itself at sign-in (ADR-0061), with its proof of possession.
+fn register_device(hub: &Hub, user: &str, id: &str) -> String {
+    use ring::rand::SystemRandom;
+    use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+    let rng = SystemRandom::new();
+    let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
+    let key =
+        EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng).unwrap();
+    let public = key.public_key().as_ref().to_vec();
+    let at = agora_hub::server::now_ms();
+    let name = format!("Browser {id}");
+    let message = agora_node::device_trust::register_message(id, &name, &public, at);
+    let registration = agora_protocol::v1::DeviceRegister {
+        device_id: id.into(),
+        name,
+        public_key: public.clone(),
+        signed_at_ms: at,
+        signature: key.sign(&rng, &message).unwrap().as_ref().to_vec(),
+    };
+    let store = SqliteStore::open(&hub.dir.join("hub.db")).unwrap();
+    agora_hub::devices::Devices::new(&store)
+        .register(user, &registration, at)
+        .unwrap();
+    agora_node::device_trust::fingerprint(&public)
+}
+
+/// ADR-0065 decision 5 (M7.5): the owner's devices are offered on the machine in the same step as the join, against their
+/// fingerprints, as after `agora node enroll`: from a script nothing is trusted without `--yes` and the fingerprints it covers (the
+/// ready command is printed), with them exactly those are; `--yes` without a fingerprint is refused before the hub is asked.
+#[test]
+fn a_machine_that_joins_is_offered_the_owners_devices_and_trusts_only_the_ones_named() {
+    let root = tmp("devices");
+    let hub = hub(&root);
+    let owner_home = root.join("owner");
+    std::fs::create_dir_all(&owner_home).unwrap();
+    let fp = register_device(&hub, "owner", "web-mine");
+    let address = format!("localhost:{}", hub.port);
+
+    // `--yes` names what it covers: without a fingerprint it is refused before anything happens.
+    let early = root.join("early");
+    let (ok, text) = join(&early, &address, &["--id", "early", "--yes"]).finish();
+    assert!(!ok, "{text}");
+    nothing_stored(&early);
+
+    let joins = |name: &str, extra: &[&str]| {
+        let machine = root.join(name);
+        let mut owner = hub.open(&owner_home);
+        let mut args = vec!["--id", name];
+        args.extend_from_slice(extra);
+        let mut m = join(&machine, &address, &args);
+        m.wait_for("Number ");
+        owner.wait_for("wants to join");
+        owner.answer("y\r");
+        let (ok, text) = m.finish();
+        assert!(ok, "{text}");
+        let _ = owner.finish();
+        let trusted = std::fs::read_to_string(machine.join("data").join("trusted-devices"))
+            .unwrap_or_default();
+        (text, trusted)
+    };
+
+    // From a script (no terminal): listed with its fingerprint, the ready command printed, nothing trusted.
+    let (text, trusted) = joins("script", &[]);
+    assert!(
+        text.contains(&fp) && text.contains("agora node trust --from-hub --yes"),
+        "{text}"
+    );
+    assert!(!trusted.contains("web-mine"), "{trusted}");
+
+    // With `--yes` and its fingerprint: trusted in the same step. (Other people's devices, offered only with `--include-others`,
+    // go through the same `trustcli::offer` as at enrollment, tested in `device_trust.rs`.)
+    let (text, trusted) = joins("named", &["--yes", "--fingerprint", &fp]);
+    assert!(text.contains(&fp), "{text}");
+    assert!(trusted.contains("web-mine"), "{trusted}");
+}

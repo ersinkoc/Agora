@@ -214,6 +214,8 @@ fn project_metadata_matches_additive_fixtures() {
         ("update-auto", "Event", "online"),
         ("update-auto", "Event", "progress"),
         ("update-auto", "Snapshot", "node"),
+        // ADR-0065 decision 5 (M7.5): the owner's devices in an approved pairing result.
+        ("pair-devices", "CommandResponse", "result"),
     ] {
         let path = dir().join("..").join(folder);
         let name = format!("agora.v1.{ty}");

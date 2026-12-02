@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package agora.v1;
 
+import "agora/v1/devices.proto";
+
 // ADR-0065 (docs/specs/pairing.md): find a hub, compare a number, connected. Capability `pairing.v1`.
 //
 // Carriage: the machine's `PairRequest` and `PairReveal` are `CommandRequest` arms and `PairChallenge`, `PairResult` and
@@ -72,6 +74,10 @@ message PairResult {
   bool approved = 1;
   string cert_pem = 2;
   string ca_pem = 3;
+  // ADR-0065 decision 5 (M7.5): the registered devices, candidates only, as `EnrollResponse.devices` (ADR-0061), set only in an
+  // approved result, so the owner at the machine can say which ones it trusts. Old hubs send none; a machine ignores any in a result
+  // that is not approved.
+  repeated DeviceInfo devices = 4;
 }
 
 // ---- owner, from an owner window (anyone else: `auth.forbidden`) ----

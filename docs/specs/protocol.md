@@ -1108,7 +1108,8 @@ and means "speaks these messages"; a hub that cannot pair (it does not know its 
   `PairDeny` (98), all from an owner window to the hub; `PairRequest` (99: `commitment`, `node_name`, `os`, `version`) and `PairReveal`
   (100: `pair_id`, `nonce_n`, `csr_pem`) from a machine, accepted only on a pairing connection (like `enroll`). `pair_id` is 16 bytes.
 - **Results** (`CommandOk` fields): `PairChallenge` (23: `pair_id`, `nonce_h`), `PairResult` (24: `approved`, `cert_pem`, `ca_pem`; the
-  last two are empty unless approved), `PairStatusResult` (25: `open`, `closes_at_ms`, `pending`).
+  last two are empty unless approved; `devices` (4, M7.5), the registered devices as `EnrollResponse.devices`, candidates only, set only in
+  an approved result and ignored by a machine in any other), `PairStatusResult` (25: `open`, `closes_at_ms`, `pending`).
 - **Standalone** (not in the command or event oneofs): `PairRequested` (`pair_id`, `kind`, `name`, `os`, `address`, `number` as six digits,
   `expires_ms`) and `PairDecided` (`pair_id`, `outcome`) are what a window renders as a card; they are memory-only state of a session and
   never events in the event store (the number is never logged). `HubAnnouncement` is the UDP discovery reply; the request is 128 raw bytes,

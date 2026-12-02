@@ -55,3 +55,7 @@ M7.5 step 1 of 3 (the push notice), 2026-12-02: the hub's notifier sends what `P
 the hub, the requests in between counted into it) to the owner's ntfy and webhook targets, with a count and the hub's page only, never the
 number, the address or the name a request gave (`docs/specs/pairing.md` section 14). Next: the owner's devices trusted in the same step
 (`PairResult.devices`), then discovery over IPv6 (`HubAnnouncement.addresses`, `AGORA-DISCO2`).
+
+M7.5 step 2 of 3 (the owner's devices in the same step), 2026-12-02: an approved `PairResult` carries the registered devices (`devices`,
+field 4, as `EnrollResponse.devices`), and `agora join` and the front door's join offer them on the machine, fingerprints shown, exactly as
+`agora node enroll` does; a machine ignores devices in a result that is not an approval (`docs/specs/pairing.md` section 13).

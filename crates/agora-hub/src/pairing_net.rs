@@ -430,6 +430,11 @@ where
                                 approved: true,
                                 cert_pem: cert.cert_pem,
                                 ca_pem: ca.cert_pem().to_string(),
+                                // ADR-0065 decision 5 (M7.5): candidates only, as at enrollment (ADR-0061); the owner at the
+                                // machine says which ones it trusts.
+                                devices: crate::devices::Devices::new(hub.store())
+                                    .list_for_node(&issue.node_id)
+                                    .unwrap_or_default(),
                             }),
                         ),
                     )

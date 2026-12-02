@@ -1,0 +1,11 @@
+{
+  "requestId": "pair-reveal",
+  "ok": { "pairResult": {
+    "approved": true,
+    "certPem": "-----BEGIN CERTIFICATE-----",
+    "caPem": "-----BEGIN CERTIFICATE-----",
+    "devices": [
+      { "deviceId": "browser-1", "name": "Firefox on laptop", "publicKey": "BAECAw==", "createdMs": "1700000000000", "userId": "owner" }
+    ]
+  } }
+}

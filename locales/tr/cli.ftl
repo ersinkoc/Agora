@@ -49,7 +49,7 @@ cli-usage =
       agora hub devices [forget CİHAZ_ID] [--hub-dir DİZİN]
       agora hub releases add SÜRÜM [--channel stable|preview] [--release-url URL] [--release-key DOSYA] | list | remove SÜRÜM [--hub-dir DİZİN]
       agora pair open [--minutes N] | close | status [--hub-dir DIR]
-      agora join [ADDRESS] [--id NAME] [--replace]
+      agora join [ADDRESS] [--id NAME] [--yes --fingerprint FP]... [--include-others] [--replace]
       agora node enroll --hub URL --ca FILE|- --code CODE|- --id NAME [--yes --fingerprint PARMAK_İZİ]... [--include-others] [--replace]
       agora panel
       agora node trust CİHAZ_ID AÇIK_ANAHTAR_HEX [--data DİZİN]

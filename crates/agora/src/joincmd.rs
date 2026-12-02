@@ -15,9 +15,32 @@ use agora_node::pairing_client::{pair, split_address, PairError, Timeouts, Wante
 use crate::hubcli::{hold_link, link_dir};
 use crate::{Opts, Say};
 
-/// A machine that joined: the id the hub knows it by.
+/// A machine that joined: the id the hub knows it by, and the devices the hub listed with its approval (ADR-0065 decision 5).
 pub(crate) struct Joined {
     pub id: String,
+    pub devices: Vec<agora_protocol::v1::DeviceInfo>,
+}
+
+/// ADR-0065 decision 5 (M7.5): the owner is at this machine now; the devices the hub listed can be trusted here in the same step, as
+/// after `agora node enroll` (`trustcli::offer`: fingerprints shown, asked on this terminal, `--yes --fingerprint` for a script, other
+/// people's only with `--include-others`). `--replace` here means the link; it never replaces a device's key, which takes
+/// `agora node trust --from-hub --replace`. Nothing is asked when the hub listed none (an older hub).
+pub(crate) fn offer_devices(
+    say: &Say,
+    o: &Opts,
+    devices: &[agora_protocol::v1::DeviceInfo],
+) -> ExitCode {
+    if devices.is_empty() {
+        return ExitCode::SUCCESS;
+    }
+    let t = Opts {
+        yes: o.yes,
+        fingerprints: o.fingerprints.clone(),
+        include_others: o.include_others,
+        data: o.data.clone(),
+        ..Opts::default()
+    };
+    crate::trustcli::offer(say, &t, devices)
 }
 
 /// How a join ended without joining. The sentence was already printed.
@@ -164,9 +187,15 @@ fn find_hub(say: &Say) -> Result<(String, [u8; 32]), Stop> {
     }
 }
 
-/// `agora join [ADDRESS] [--id NAME] [--replace]`. Without an address, hubs that are open for new machines are looked for on the local
+/// `agora join [ADDRESS] [--id NAME] [--yes --fingerprint FP]... [--include-others] [--replace]`. Without an address, hubs that are open for new machines are looked for on the local
 /// network (docs/specs/pairing.md section 3): what is found is only an address to try, and the whole pairing exchange follows.
 pub fn join(say: &Say, o: &Opts, address: Option<&str>) -> ExitCode {
+    // The device options (`--yes` with the fingerprints it covers, `--include-others` only with them), checked before anything is
+    // asked of the hub, as `agora node enroll` does: a join must not end with its devices refused after the owner approved it.
+    if o.yes != !o.fingerprints.is_empty() || (o.include_others && !o.yes) {
+        say.err(key!("cli-bad-arguments"), &[]);
+        return ExitCode::from(2);
+    }
     let found;
     let mut expected_ca = None;
     let address = match address {
@@ -206,7 +235,7 @@ pub fn join(say: &Say, o: &Opts, address: Option<&str>) -> ExitCode {
                 }
             }
             say.out(key!("join-start"), &[("id", joined.id.into())]);
-            ExitCode::SUCCESS
+            offer_devices(say, o, &joined.devices)
         }
         Err(stop) => stop.code(),
     }
@@ -322,7 +351,10 @@ pub(crate) fn run(
                     ("fingerprint", fingerprint.into()),
                 ],
             );
-            Ok(Joined { id })
+            Ok(Joined {
+                id,
+                devices: v.devices,
+            })
         }
         Err(e) => {
             say_failure(say, &e, &dial, &host);
