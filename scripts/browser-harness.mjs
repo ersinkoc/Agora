@@ -22,6 +22,17 @@ export const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
 // The explorer, the tab bar and the empty view each have a "Start an agent" button (#332), some only an icon with a label
 // and not all of them shown at once; any visible one opens the same window.
+// ADR-0086 step 2: confirms the owner's hub record card when it shows (within a few seconds of the window connecting), else puts it off.
+export async function settleHubRecord(page, wait = 10000) {
+  const card = page.getByRole('dialog', { name: "Confirm your Agora's address" });
+  try { await card.waitFor({ timeout: wait }); } catch { return; }
+  await card.getByRole('button', { name: 'Confirm', exact: true }).click();
+  try { await card.waitFor({ state: 'detached', timeout: 15000 }); } catch {
+    await card.getByRole('button', { name: 'Not now', exact: true }).click().catch(() => {});
+    await card.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
+  }
+}
+
 export const openStart = (page, name = 'Start an agent') => page.getByRole('button', { name, exact: true }).locator('visible=true').first().click();
 
 // A port nobody listens on now. Each run takes its own (AGORA_TEST_PORT names one instead), so a run started right after another never
@@ -146,6 +157,10 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     const trust = (await page.locator('.codebox').innerText()).trim().split(/\s+/);
     run(['node', 'trust', trust[3], trust[4]]);
     await page.goto(`${origin}/#/`);
+    // ADR-0086 step 2: the owner's window asks to confirm the hub's address (a card with the dialog role, floating over the window)
+    // once the hub has a draft. Confirm it as an owner would, so the card never comes back (a reload included); if it cannot be
+    // confirmed here, put it off for the session.
+    await settleHubRecord(page);
     // The start window is a modal dialog (#332): the folder is filled in from the project, the agent is a radio chip.
     const start = async (label) => {
       // A failure names the step and what the window showed, not only the timeout.
