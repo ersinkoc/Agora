@@ -1,0 +1,1 @@
+- The GitHub webhook receiver can accept several deliveries at once and closes connections that take too long to send headers.

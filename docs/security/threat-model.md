@@ -171,8 +171,9 @@ and the hub audits each admitted request and the first repeated rate-limit refus
 
 The node listens on IPv4 loopback only after the operator enables a binding and configures a port
 and Host. The deployment's HTTPS proxy on the tracking machine supplies the external endpoint.
-The receiver bounds header and body sizes and time spent reading a request. It rejects ambiguous
-framing and checks the configured Host. The App-specific secret is separate from the App key and
+The receiver handles up to four concurrent connections. Headers have a 750 ms deadline and the
+whole request has a five-second deadline. It rejects ambiguous framing and checks the configured
+Host. Excess connections close without an acknowledgment. The App-specific secret is separate from the App key and
 loaded from an owner-only file on the node. Constant-time HMAC-SHA-256 verification covers the
 original request bytes before JSON decoding. The verified body's numeric repository and installation
 must match exactly one enabled binding for that App. The receipt contains a typed fact and digest.

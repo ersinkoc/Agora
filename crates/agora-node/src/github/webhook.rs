@@ -6,7 +6,7 @@ use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc,
+    Arc, Mutex,
 };
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -213,7 +213,10 @@ fn valid_ref(value: &str) -> bool {
 }
 
 const MAX_HEADERS_BYTES: usize = 8192;
+const HEADER_WINDOW: Duration = Duration::from_millis(750);
 const REQUEST_WINDOW: Duration = Duration::from_secs(5);
+const MAX_CONNECTIONS: usize = 4;
+const ACCEPT_POLL: Duration = Duration::from_millis(25);
 const MAX_RECEIPTS: usize = 2048;
 const RETENTION_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 const MAX_INBOX_BYTES: u64 = 8 * 1024 * 1024;
@@ -336,82 +339,142 @@ pub(super) fn start(
     }
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
     listener.set_nonblocking(true)?;
-    let mut inbox = Inbox::open(data)?;
+    let receiver = Arc::new(Receiver {
+        bindings,
+        host,
+        keys,
+        inbox: Mutex::new(Inbox::open(data)?),
+    });
     let worker = thread::Builder::new()
         .name("agora-github-webhook".into())
-        .spawn(move || {
-            let mut next_forward = Instant::now();
-            while !stop.load(Ordering::Acquire) {
-                let forwarded = if Instant::now() >= next_forward {
-                    match inbox.forward_one(|receipt| {
-                        if !bindings.iter().any(|binding| {
-                            binding.webhook
-                                && agora_core::fold_project_id(&binding.project_id)
-                                    == receipt.project_id
-                                && binding.repository_id == receipt.repository_id
-                                && binding.installation_id == receipt.installation_id
-                        }) {
-                            return Ok(());
-                        }
-                        let is_item = matches!(
-                            receipt.fact.as_ref().and_then(|fact| fact.subject.as_ref()),
-                            Some(Subject::Item(_))
-                        );
-                        let project = receipt.project_id.clone();
-                        sink.github_delivery(receipt)?;
-                        if is_item {
-                            sink.github_delivery_refresh(project);
-                        }
-                        Ok(())
-                    }) {
-                        Ok(forwarded) => forwarded,
-                        Err(_) => {
-                            crate::log_line!("github.webhook_forward_failed");
-                            next_forward = Instant::now() + Duration::from_secs(5);
-                            false
-                        }
-                    }
+        .spawn(move || receiver.serve(&listener, &sink, &stop))?;
+    Ok(Some(worker))
+}
+
+struct Receiver {
+    bindings: Vec<Binding>,
+    host: String,
+    keys: BTreeMap<u64, hmac::Key>,
+    inbox: Mutex<Inbox>,
+}
+
+impl Receiver {
+    fn serve(self: &Arc<Self>, listener: &TcpListener, sink: &EventSink, stop: &AtomicBool) {
+        let mut next_forward = Instant::now();
+        let mut clients: Vec<JoinHandle<()>> = Vec::with_capacity(MAX_CONNECTIONS);
+        while !stop.load(Ordering::Acquire) {
+            let mut index = 0;
+            while index < clients.len() {
+                if clients[index].is_finished() {
+                    let _ = clients.swap_remove(index).join();
                 } else {
-                    false
-                };
-                match listener.accept() {
-                    Ok((mut stream, _)) => {
-                        let status =
-                            match request(&mut stream, &host) {
-                                Ok((app_id, headers, body)) => {
-                                    let now = crate::daemon::now_ms();
-                                    match keys.get(&app_id).ok_or(Rejected::Signature).and_then(
-                                        |key| verify(&bindings, app_id, key, &headers, &body, now),
-                                    ) {
-                                        Ok(Some(delivery)) => match inbox.enqueue(delivery, now) {
-                                            Ok(()) => "204 No Content",
-                                            Err(_) => "503 Service Unavailable",
-                                        },
-                                        Ok(None) => "204 No Content",
-                                        Err(Rejected::TooLarge) => "413 Content Too Large",
-                                        Err(Rejected::Signature) => "401 Unauthorized",
-                                        Err(Rejected::Binding) => "403 Forbidden",
-                                        Err(Rejected::Malformed) => "400 Bad Request",
-                                    }
-                                }
-                                Err(status) => status,
-                            };
-                        let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
-                        let _ = write!(
-                            stream,
-                            "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
-                        );
-                    }
-                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                        if !forwarded {
-                            thread::sleep(Duration::from_millis(100));
-                        }
-                    }
-                    Err(_) => return,
+                    index += 1;
                 }
             }
-        })?;
-    Ok(Some(worker))
+
+            let forwarded = if Instant::now() >= next_forward {
+                match self.forward_one(sink) {
+                    Ok(forwarded) => forwarded,
+                    Err(_) => {
+                        crate::log_line!("github.webhook_forward_failed");
+                        next_forward = Instant::now() + Duration::from_secs(5);
+                        false
+                    }
+                }
+            } else {
+                false
+            };
+
+            match listener.accept() {
+                Ok((stream, _)) if clients.len() < MAX_CONNECTIONS => {
+                    let accepted = Instant::now();
+                    let receiver = Arc::clone(self);
+                    match thread::Builder::new()
+                        .name("agora-github-webhook-client".into())
+                        .spawn(move || receiver.handle(stream, accepted))
+                    {
+                        Ok(client) => clients.push(client),
+                        Err(_) => crate::log_line!("github.webhook_client_spawn_failed"),
+                    }
+                }
+                // Retryable connection failure. Keep the accept loop free of client I/O.
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    if !forwarded {
+                        thread::sleep(ACCEPT_POLL);
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        for client in clients {
+            let _ = client.join();
+        }
+    }
+
+    fn forward_one(&self, sink: &EventSink) -> io::Result<bool> {
+        self.inbox
+            .lock()
+            .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?
+            .forward_one(|receipt| {
+                if !self.bindings.iter().any(|binding| {
+                    binding.webhook
+                        && agora_core::fold_project_id(&binding.project_id) == receipt.project_id
+                        && binding.repository_id == receipt.repository_id
+                        && binding.installation_id == receipt.installation_id
+                }) {
+                    return Ok(());
+                }
+                let is_item = matches!(
+                    receipt.fact.as_ref().and_then(|fact| fact.subject.as_ref()),
+                    Some(Subject::Item(_))
+                );
+                let project = receipt.project_id.clone();
+                sink.github_delivery(receipt)?;
+                if is_item {
+                    sink.github_delivery_refresh(project);
+                }
+                Ok(())
+            })
+    }
+
+    fn handle(&self, mut stream: TcpStream, accepted: Instant) {
+        let status = match request(&mut stream, &self.host, accepted) {
+            Ok((app_id, headers, body)) => {
+                let now = crate::daemon::now_ms();
+                match self
+                    .keys
+                    .get(&app_id)
+                    .ok_or(Rejected::Signature)
+                    .and_then(|key| verify(&self.bindings, app_id, key, &headers, &body, now))
+                {
+                    Ok(Some(delivery)) => {
+                        let durable = self
+                            .inbox
+                            .lock()
+                            .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))
+                            .and_then(|mut inbox| inbox.enqueue(delivery, now));
+                        if durable.is_ok() {
+                            "204 No Content"
+                        } else {
+                            "503 Service Unavailable"
+                        }
+                    }
+                    Ok(None) => "204 No Content",
+                    Err(Rejected::TooLarge) => "413 Content Too Large",
+                    Err(Rejected::Signature) => "401 Unauthorized",
+                    Err(Rejected::Binding) => "403 Forbidden",
+                    Err(Rejected::Malformed) => "400 Bad Request",
+                }
+            }
+            Err(status) => status,
+        };
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
+        let _ = write!(
+            stream,
+            "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+        );
+    }
 }
 
 struct Request {
@@ -421,9 +484,14 @@ struct Request {
     header_bytes: usize,
 }
 
-fn request(stream: &mut TcpStream, host: &str) -> Result<(u64, Headers, Vec<u8>), &'static str> {
+fn request(
+    stream: &mut TcpStream,
+    host: &str,
+    accepted: Instant,
+) -> Result<(u64, Headers, Vec<u8>), &'static str> {
     let bad = "400 Bad Request";
-    let deadline = Instant::now() + REQUEST_WINDOW;
+    let header_deadline = accepted + HEADER_WINDOW;
+    let deadline = accepted + REQUEST_WINDOW;
     let mut buf = vec![0; MAX_HEADERS_BYTES];
     let mut filled = 0;
     let header = loop {
@@ -433,7 +501,7 @@ fn request(stream: &mut TcpStream, host: &str) -> Result<(u64, Headers, Vec<u8>)
         if filled == buf.len() {
             return Err("431 Request Header Fields Too Large");
         }
-        filled += read_before(stream, &mut buf[filled..], deadline)?;
+        filled += read_before(stream, &mut buf[filled..], header_deadline)?;
     };
     buf.truncate(filled);
     let mut body = buf.split_off(header.header_bytes);
@@ -738,6 +806,69 @@ mod tests {
         drop(inbox);
         let mut inbox = Inbox::open(&dir).unwrap();
         assert!(!inbox.forward_one(|_| panic!("already forwarded")).unwrap());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn webhook_slow_connection_does_not_delay_a_delivery() {
+        let dir =
+            std::env::temp_dir().join(format!("agora-webhook-concurrent-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let sink = EventSink::open(&dir.join("events"), "fixture").unwrap();
+        let receiver = Arc::new(Receiver {
+            bindings: vec![binding()],
+            host: "hooks.example.test".into(),
+            keys: BTreeMap::from([(17, key())]),
+            inbox: Mutex::new(Inbox::open(&dir).unwrap()),
+        });
+        let stop = AtomicBool::new(false);
+        thread::scope(|scope| {
+            let worker = scope.spawn(|| receiver.serve(&listener, &sink, &stop));
+            // Stop the receiver even if an assertion fails, so the scoped join can finish.
+            struct Stop<'a>(&'a AtomicBool);
+            impl Drop for Stop<'_> {
+                fn drop(&mut self) {
+                    self.0.store(true, Ordering::Release);
+                }
+            }
+            let guard = Stop(&stop);
+            let connect = || {
+                let stream = TcpStream::connect(address).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
+                stream
+            };
+            let raw = serde_json::to_vec(&issue()).unwrap();
+            let headers = headers(&key(), "issues", &raw);
+            let header = format!(
+                "POST /github/webhook/17 HTTP/1.1\r\nHost: hooks.example.test\r\nContent-Length: {}\r\nX-GitHub-Event: {}\r\nX-GitHub-Delivery: {}\r\nX-Hub-Signature-256: {}\r\n\r\n",
+                raw.len(), headers.event, headers.delivery_id, headers.signature,
+            );
+            let mut slow = connect();
+            slow.write_all(header.as_bytes()).unwrap();
+            let mut fast = connect();
+            fast.write_all(header.as_bytes()).unwrap();
+            fast.write_all(&raw).unwrap();
+            let mut response = String::new();
+            fast.read_to_string(&mut response).unwrap();
+            assert!(response.starts_with("HTTP/1.1 204 "), "{response}");
+            assert_eq!(Inbox::open(&dir).unwrap().entries.len(), 1);
+            drop(slow);
+
+            let mut headers_only = connect();
+            headers_only
+                .write_all(b"POST /github/webhook/17 HTTP/1.1\r\n")
+                .unwrap();
+            response.clear();
+            headers_only.read_to_string(&mut response).unwrap();
+            assert!(response.starts_with("HTTP/1.1 408 "), "{response}");
+            drop(guard);
+            worker.join().unwrap();
+        });
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -22,9 +22,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   of about ten, Control+Alt+Shift+S then did not open safe mode (`at /#/demo`, frame not stopped, `__keys` empty before the key). The
   script now judges "keeps the keyboard" over a second of samples; it passed 5 of 5 in Chrome and 3 of 3 in WebKit after that. If it
   comes back, count a steal on the key itself as well (a key reaching an inert frame).
-- **GitHub webhook connection latency** (ADR-0144, t-653). The loopback listener serves one connection at a time.
-  A slow client can occupy its five-second read window and delay subsequent deliveries. The GitHub poll can recover the current
-  lists. A missed push still needs provider evidence. Consider a shorter header deadline or bounded concurrency.
 - **GitHub webhook journal writes** (ADR-0144, t-653). The receiver rewrites the bounded inbox durably for each accepted and each
   forwarded receipt. Measure the write cost on a busy repository before choosing a cheaper journal layout.
 - **`--data` given some other wrong folder** (t-621, narrowed by t-673): `agora node trust|untrust|enroll` now refuse the Agora home given
