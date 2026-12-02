@@ -66,7 +66,7 @@ along the open front and under the windows pulse gently in amber when an agent t
 **Pause motion** or reduced motion enabled. Floors where agents are working take the working colour. At a desk, the line under
 an agent's name shows its state and what it is doing, such as a request, the board task it took, or the first line of its latest chat
 message. Otherwise it shows how long the agent has been in that state. Agents with nothing to do take a break in the garden,
-and their desk label says so. The **Hub** is where your machines meet
+and their desk label says so. On a floor, the board wall's label names the project board and counts its Backlog, In progress, Review and Done tasks in the colours of the wall's columns (the wall draws at most four cards a column); click it to open the board. The **Hub** is where your machines meet
 (messages between machines go through it), and the **GitHub** building holds your projects' pull requests and issues.
 Drag to orbit, scroll or pinch to zoom, or right-drag to pan. With the scene focused, arrow keys
 also pan. Use **Full screen** to explore the campus at the size of your screen. Open an agent from its desk to use its normal controls and answer requests.

@@ -7,7 +7,7 @@ import { t } from '../i18n';
 import type { PanelSources, PanelState } from '../layout/panels';
 import { visible } from '../net/hidden';
 import { agoShort } from '../net/time';
-import { agentDoing, buildingCounts, officeActivity, officePlan, onBreak, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeSelection, type StateCounts } from './model';
+import { agentDoing, buildingCounts, officeActivity, officePlan, onBreak, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeFloor, type OfficeSelection, type StateCounts } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey, type WalkTarget } from './scene';
 import { officePlaces } from './directory';
 import { PlaceSearch } from './PlaceSearch';
@@ -23,6 +23,19 @@ import './office.css';
 type OfficeState = Pick<PanelState, 'fleet' | 'machines' | 'approvals' | 'boards' | 'messages' | 'link' | 'locations'>;
 
 // How many agents in a place need you, work, or rest, as the state shapes of the rest of the window (visual-language.md); none of a zero.
+/** The floor's board wall, named, with the count of each column the wall draws (it shows at most four cards a column). */
+function BoardTag({ point, tasks, onOpen }: { point: string; tasks: OfficeFloor["tasks"]; onOpen?: (trigger: HTMLElement) => void }) {
+  const counts = taskColumns.map((status) => [status, tasks.filter((task) => task.status === status).length] as const);
+  const label = counts.map(([status, n]) => `${t(`office-task-${status}`)} ${n}`).join(', ');
+  return <button type="button" className="office-tag office-board-tag" data-point={point} hidden data-sig={JSON.stringify(counts)}
+    disabled={!onOpen} aria-label={`${t('office-board')}: ${label}`} onClick={(event) => onOpen?.(event.currentTarget)}>
+    <Icon name="board" /><span className="office-tag-name">{t('office-board')}</span>
+    <span className="office-board-counts" aria-hidden="true">
+      {counts.map(([status, n]) => <span key={status} data-status={status} title={t(`office-task-${status}`)}>{n}</span>)}
+    </span>
+  </button>;
+}
+
 function Tally({ counts }: { counts: StateCounts }) {
   const parts = [['needs-you', counts.needsYou], ['working', counts.working], ['idle', counts.resting]] as const;
   return <span className="office-tally">
@@ -310,6 +323,9 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
                     <span>{visible(entry.name)}<small>{t(`state-${state}`)}{what && <> · <span dir="auto">{visible(what)}</span></>}</small></span>
                   </button>;
                 })}
+              {!unavailable && !walking && !route && building && floor && !agent && floor.hasBoard && floor.tasks.length > 0
+                && <BoardTag point={boardKey(building.id, floor.id)} tasks={floor.tasks}
+                  onOpen={taskBoard ? (trigger) => void openBoard(taskBoard.projectId, trigger) : undefined} />}
               {!unavailable && !walking && !route && building && floor && agent && spoken && !recalling.some((cue) => cue.id === agent.id) && <span className="office-speech-anchor" data-point={officeKey(building.id, floor.id, agent.id)} hidden aria-hidden="true">
                 <span className="office-speech">{visible(spoken).slice(0, 72)}</span>
               </span>}

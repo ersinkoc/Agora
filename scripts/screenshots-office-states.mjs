@@ -20,13 +20,29 @@ try {
     'kind = ' + JSON.stringify(kind), 'display_name = ' + JSON.stringify(kind), 'version = "1"', 'min_engine = 1',
     '[adapter]', 'command = ' + JSON.stringify([agent, '--adapter']), '',
   ].join('\n'));
+  // A structured fake agent that puts tasks on the project's board, so the floor's board wall and its counts have something to show.
+  writeFileSync(join(home, 'manifests', 'board-keeper.toml'), [
+    'kind = "board-keeper"', 'display_name = "board-keeper"', 'version = "1"', 'min_engine = 1',
+    '[structured]', 'acp = { argv = ' + JSON.stringify([agent, '--acp']) + ' }', '',
+  ].join('\n'));
   const studio = await addNode({ id: 'studio', project: proj, hostname: 'Studio' });
   const render = await addNode({ id: 'render', project: proj, hostname: 'Render' });
   const workshop = await addNode({ id: 'workshop', project: proj, hostname: 'Workshop' });
   const start = (nodeRun, kind) => (nodeRun(['agent', 'start', kind, '--cwd', proj]).match(/agent-\d+/) ?? [])[0];
   const say = (nodeRun, id, text) => { try { nodeRun(['agent', 'prompt', id, text]); } catch { /* reported by the screenshots */ } };
   const ids = kinds.map((kind) => start(run, kind));
+  const keeper = start(run, 'board-keeper');
   await sleep(2500);
+  const titles = ['Fix the login redirect', 'Add the usage chart', 'Update the install guide', 'Profile the diff view', 'Tidy the settings page', 'Write the release notes'];
+  const made = [];
+  for (const title of titles) {
+    try { made.push(run(['agent', 'prompt', keeper, `mcp task_create ${JSON.stringify({ title })}`, '--wait', '--timeout', '20'])); } catch { /* the wall shows what was made */ }
+  }
+  await sleep(1500);
+  const taskIds = made.join('\n').match(/t-\d+/g) ?? [];
+  const ask = (text) => { try { run(['agent', 'prompt', keeper, text, '--wait', '--timeout', '20']); } catch { /* the wall shows what was done */ } };
+  for (const id of taskIds.slice(0, 3)) ask(`mcp task_claim ${JSON.stringify({ task_id: id })}`);
+  if (taskIds[0]) ask(`mcp task_complete ${JSON.stringify({ task_id: taskIds[0], summary: 'done' })}`);
   say(run, ids[0], 'ask');
   say(run, ids[1], 'hold:Running the test suite');
   say(run, ids[2], 'hold:Editing src/session.rs');
