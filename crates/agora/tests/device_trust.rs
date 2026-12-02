@@ -760,3 +760,50 @@ fn enrolling_shows_the_registered_devices_and_trusts_only_the_ones_the_owner_nam
     assert_eq!(trusted(&file), ["web-mine"]);
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// Review of f3c716f75: `agora node trust` on a machine whose trusted-devices file cannot be read whole (a link, longer than the cap,
+/// not text) fails and changes nothing, rather than writing a file that holds only the new device.
+#[cfg(unix)]
+#[test]
+fn trusting_a_device_never_rewrites_a_trust_file_it_cannot_read_whole() {
+    let cases: [(&str, fn(&Path)); 3] = [
+        ("link", |p| {
+            let target = p.with_file_name("elsewhere");
+            std::fs::write(&target, "web-x 00\n").unwrap();
+            std::os::unix::fs::symlink(&target, p).unwrap();
+        }),
+        ("long", |p| {
+            std::fs::write(p, vec![b'#'; 4 * 1024 * 1024 + 1]).unwrap()
+        }),
+        ("not-text", |p| {
+            std::fs::write(p, b"web-1 \xff\xfe\n").unwrap()
+        }),
+    ];
+    for (name, make) in cases {
+        let home = std::env::temp_dir().join(format!(
+            "agora-trust-unreadable-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&home);
+        let data = home.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let file = data.join(agora_node::approvals::TRUSTED_DEVICES_FILE);
+        make(&file);
+        let before = std::fs::read(&file).ok();
+        let data_arg = data.to_string_lossy().into_owned();
+        let (ok, out, err) = agora(
+            &home,
+            &[
+                "node",
+                "trust",
+                "web-new",
+                &Key::new().hex(),
+                "--data",
+                &data_arg,
+            ],
+        );
+        assert!(!ok, "{name}: {out}{err}");
+        assert_eq!(std::fs::read(&file).ok(), before, "{name}: changed");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+}

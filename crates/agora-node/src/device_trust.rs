@@ -201,9 +201,57 @@ pub fn parse_line(line: &str) -> Option<Option<Entry>> {
 /// Every device the file lists (the last line wins for an id written twice) and how many lines were skipped. A file that is not
 /// there or cannot be read as text lists nothing here; which of the two it is, only the caller who reads the file can tell.
 pub fn read_entries(path: &Path) -> (Vec<Entry>, usize) {
-    std::fs::read_to_string(path)
+    read_text(path)
         .map(|text| parse_entries(&text))
         .unwrap_or_default()
+}
+
+/// The longest trusted-devices or owners file read (far more than any number of devices a person has).
+const MAX_TRUST_FILE: u64 = 4 * 1024 * 1024;
+
+/// The text of a file of this machine's trust: a regular file read without following a link and no longer than [`MAX_TRUST_FILE`].
+/// Missing: `None`. A link, anything that is not a regular file, one too long or not text: `None` too, and the node's log says why
+/// (defence in depth: the data folder is the owner's alone). Never the file a link points at.
+/// The old text of a trust file about to be rewritten: empty only when there is no file. Anything else that cannot be read whole as
+/// text of this machine's own (a link, not a regular file, too long, not text, an error) refuses the write: rewriting from nothing
+/// would drop every other device in it (review of f3c716f75). The error names the file; the node's log says so too.
+fn read_text_for_write(path: &Path) -> std::io::Result<String> {
+    let refuse = |why: String| {
+        crate::log_line!("trusted devices: {} not rewritten ({why})", path.display());
+        std::io::Error::other(format!(
+            "{} cannot be read whole ({why}); nothing was changed",
+            path.display()
+        ))
+    };
+    match agora_platform::read_small_regular_file_no_follow(path, MAX_TRUST_FILE) {
+        Ok(bytes) => String::from_utf8(bytes).map_err(|_| refuse("not text".into())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(refuse(e.to_string())),
+    }
+}
+
+fn read_text(path: &Path) -> Option<String> {
+    match agora_platform::read_small_regular_file_no_follow(path, MAX_TRUST_FILE) {
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(text) => Some(text),
+            Err(_) => {
+                crate::log_line!(
+                    "trusted devices: {} is not text; read as empty",
+                    path.display()
+                );
+                None
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            crate::log_line!(
+                "trusted devices: {} not read ({}); read as empty",
+                path.display(),
+                e
+            );
+            None
+        }
+    }
 }
 
 /// [`read_entries`] for the text of a file that was read.
@@ -331,7 +379,7 @@ impl Drop for FileLock {
 /// Writes `entries` back: every line of the file that is not a device (comments, blank lines, lines it skipped) is kept as it was,
 /// and devices keep their order. Written beside the file and renamed over it, owner-only from the start.
 fn write_entries(path: &Path, entries: &[Entry]) -> std::io::Result<()> {
-    let old = std::fs::read_to_string(path).unwrap_or_default();
+    let old = read_text_for_write(path)?;
     let mut written: Vec<&str> = Vec::new();
     let mut out = String::new();
     for l in old.lines() {
@@ -379,9 +427,11 @@ fn owners_path(file: &Path) -> std::path::PathBuf {
 }
 
 fn read_owners(file: &Path) -> Vec<(String, Vec<u8>)> {
-    std::fs::read_to_string(owners_path(file))
-        .unwrap_or_default()
-        .lines()
+    parse_owners(&read_text(&owners_path(file)).unwrap_or_default())
+}
+
+fn parse_owners(text: &str) -> Vec<(String, Vec<u8>)> {
+    text.lines()
         .filter_map(|l| {
             let (id, key) = l.trim().split_once(' ')?;
             let key = from_hex(key.trim()).filter(|k| valid_device_id(id) && valid_key(k))?;
@@ -392,14 +442,15 @@ fn read_owners(file: &Path) -> Vec<(String, Vec<u8>)> {
 
 /// Marks (`owner`) or unmarks `id` with `key` in the owners file, written whole and owner-only. The caller holds the file's lock.
 fn set_owner(file: &Path, id: &str, key: &[u8], owner: bool) -> std::io::Result<()> {
-    let mut list: Vec<(String, Vec<u8>)> = read_owners(file)
+    // Rewritten whole, so read whole first: an owners file that cannot be read is never replaced by one holding a single mark.
+    let path = owners_path(file);
+    let mut list: Vec<(String, Vec<u8>)> = parse_owners(&read_text_for_write(&path)?)
         .into_iter()
         .filter(|(i, _)| i != id)
         .collect();
     if owner {
         list.push((id.to_string(), key.to_vec()));
     }
-    let path = owners_path(file);
     if list.is_empty() && !path.exists() {
         return Ok(());
     }
@@ -447,6 +498,9 @@ fn confirm_at(
         return Err("the key is not an uncompressed P-256 point (65 bytes)".into());
     }
     let _lock = FileLock::take(file).map_err(|e| e.to_string())?;
+    // Both files are rewritten whole: each must read whole first, or nothing is changed (review of f3c716f75).
+    read_text_for_write(file).map_err(|e| e.to_string())?;
+    read_text_for_write(&owners_path(file)).map_err(|e| e.to_string())?;
     let (mut entries, _) = read_entries(file);
     let replaced = entries.iter().any(|e| e.id == id && e.key != key);
     // A new key under the id ends what the old key endorsed.
@@ -496,6 +550,8 @@ pub fn untrust(file: &Path, id: &str, now_ms: u64) -> Result<bool, String> {
         return Err("the device id may contain only letters, digits, '.', '_' and '-'".into());
     }
     let _lock = FileLock::take(file).map_err(|e| e.to_string())?;
+    read_text_for_write(file).map_err(|e| e.to_string())?;
+    read_text_for_write(&owners_path(file)).map_err(|e| e.to_string())?;
     let (entries, _) = read_entries(file);
     let was = entries.iter().any(|e| e.id == id);
     // Remembered before it is removed (as `revoke` does): a failure in between never leaves it gone but not remembered, which an
@@ -2071,5 +2127,90 @@ mod tests {
             .unwrap()
             .contains("web-a"));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Review of 36b1fb35a: the trusted-devices file and the owners file are read only as regular files of this machine's own: a link
+    /// in their place (to a file that would trust a device and mark it) reads as nothing, never as what it points at.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_place_of_a_trust_file_trusts_and_marks_nothing() {
+        let d = dir("links");
+        let elsewhere = dir("links-target");
+        let k = Key::new();
+        // A real pair of files elsewhere, which a link would lead to.
+        let real = elsewhere.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        confirm(&real, "web-1", &k.public(), true).unwrap();
+        assert_eq!(read_entries(&real).0.len(), 1);
+        let file = d.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        std::os::unix::fs::symlink(&real, &file).unwrap();
+        assert!(
+            read_entries(&file).0.is_empty(),
+            "followed the trusted-devices link"
+        );
+        // The trusted-devices file is a real one here, the owners file a link.
+        std::fs::remove_file(&file).unwrap();
+        std::fs::copy(&real, &file).unwrap();
+        std::os::unix::fs::symlink(elsewhere.join(OWNERS_FILE), d.join(OWNERS_FILE)).unwrap();
+        let entry = read_entries(&file).0.into_iter().next().unwrap();
+        assert!(!is_owner(&file, &entry), "followed the owners link");
+        assert_eq!(
+            DeviceTrust::new("laptop", &file).owner_signer("web-1", crate::grants::now_ms()),
+            Err("not_owner")
+        );
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&elsewhere);
+    }
+
+    /// Review of f3c716f75: a trust file that cannot be read whole (a link, longer than the cap, not text) is never rewritten from
+    /// nothing: confirming or untrusting a device fails, and both files stay byte for byte as they were.
+    #[cfg(unix)]
+    #[test]
+    fn a_trust_file_that_cannot_be_read_whole_is_never_rewritten() {
+        let k = Key::new();
+        let bad_cases: [(&str, fn(&Path)); 3] = [
+            ("link", |p| {
+                let target = p.with_file_name("elsewhere");
+                std::fs::write(&target, "web-x 00\n").unwrap();
+                std::os::unix::fs::symlink(&target, p).unwrap();
+            }),
+            ("long", |p| {
+                std::fs::write(p, vec![b'#'; (MAX_TRUST_FILE + 1) as usize]).unwrap();
+            }),
+            ("not-text", |p| {
+                std::fs::write(p, b"web-1 \xff\xfe\n").unwrap();
+            }),
+        ];
+        for (name, make) in bad_cases {
+            for owners_side in [false, true] {
+                let d = dir(&format!("unreadable-{name}-{owners_side}"));
+                let file = d.join(crate::approvals::TRUSTED_DEVICES_FILE);
+                confirm(&file, "web-keep", &k.public(), true).unwrap();
+                let target = if owners_side {
+                    d.join(OWNERS_FILE)
+                } else {
+                    file.clone()
+                };
+                std::fs::remove_file(&target).unwrap();
+                make(&target);
+                let before = (
+                    std::fs::read(&file).ok(),
+                    std::fs::read(d.join(OWNERS_FILE)).ok(),
+                );
+                assert!(
+                    confirm(&file, "web-new", &Key::new().public(), true).is_err(),
+                    "{name} {owners_side}"
+                );
+                assert!(
+                    untrust(&file, "web-keep", crate::grants::now_ms()).is_err(),
+                    "{name} {owners_side}"
+                );
+                let after = (
+                    std::fs::read(&file).ok(),
+                    std::fs::read(d.join(OWNERS_FILE)).ok(),
+                );
+                assert_eq!(before, after, "{name} {owners_side}: changed");
+                let _ = std::fs::remove_dir_all(&d);
+            }
+        }
     }
 }
