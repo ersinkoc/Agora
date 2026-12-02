@@ -96,7 +96,7 @@ a standby whose `pos` the hub does not know.
 
 ## 4. The table feed
 
-The other tables are small and mutable, so they are not log-shipped (ADR-0086 section 2, option A). Every **30 s**, and **at once**
+The other tables are small and mutable, so they are not log-shipped (ADR-0086 section 2, option A). Every **30 s** (section 10's measurements propose **5 s**), and **at once**
 after a security-relevant change made in the hub process (a revocation, an endorsement, an enrolment, a user, role or grant change, a
 device registration or removal), the hub computes a **digest per table** (SHA-256 over its rows in primary-key order) and sends the
 tables whose digest changed since the standby's last acknowledged one, each as its rows, chunked. Changes made by other processes are
@@ -170,7 +170,7 @@ and fails above:
 - **node-produced events lost: 0** (every `seq` each machine produced is on B's board, or still in that machine's buffer and arrives);
 - **revocations lost: 0** (the revoked device is refused by B);
 - **hub-produced events lost ≤ 5 s** (A's `hub.db` is read after the kill, WAL included, and compared with B's by `pos` and time);
-- **table changes lost ≤ 30 s** (the last board edit and the last user change on A against B);
+- **table changes lost ≤ 30 s** (5 s if section 10's proposal is taken) (the last board edit and the last user change on A against B);
 - **RTO ≤ 60 s** from the takeover command to a window on B seeing every machine, with **no agent stopped** (the key assertion of
   step 3, again);
 - the old hub, restarted, steps down on N1's proof and serves nobody.
@@ -187,6 +187,42 @@ On blackview, with the drill's load and with a hub of the size blackview's own r
 and bytes per round, a machine's buffer growth while acknowledgements wait for the standby, the extra CPU and memory on the hub per
 standby, `standby.db` size against `hub.db`, and the snapshot's time for that size. Budgets (ADR-0022): replication runs off the node
 loop and the store's lock; no allocation per terminal frame (terminal bytes are never stored, so never replicated).
+
+**Measured (2026-12-03, before any replication code).** Two sources: blackview's live hub, read only (a read-only SQLite connection
+and SQLite's online backup into a private copy; the service was not touched), and `crates/agora-hub/tests/replication_measure.rs`
+(release build, blackview, on that copy as it is and with its events and audit rows made ten times as many).
+
+| | blackview's hub (21.5 days of history) | ten times that |
+|---|---|---|
+| `hub.db` | 45.9 MB (+4.3 MB WAL): `audit` 25.2 MB, `events` 17.3 MB, the rest under 0.3 MB | 397 MB |
+| Rows | 126,275 events (avg 102 bytes, max 32 KB); 288,754 audit rows; every other exported table under 25 rows | 1.26 M events, 2.89 M audit rows |
+| Load, last 24 h | 14,784 events (peak hour 1,318, peak minute 66, peak second 30); 27,110 audit rows (75 % `TerminalInput`) | |
+| First copy (`export_to` + `verify`) | 0.48 s + 0.12 s, 45 MB | 3.99 s + 1.15 s, 393 MB |
+| Catch-up read (`events_after`, pages of 1000) | 2.6 M events/s | 2.6 M events/s |
+| Apply, one transaction per event | 12,100 events/s | 12,300 events/s |
+| Feed digests, every table but `events` and `audit` | under 1 ms | under 1 ms |
+| Feed digest of `audit` whole | 227 ms | 2,181 ms |
+
+What they say:
+- **The stream has room to spare.** A standby applies at least 12,000 events a second one transaction each (a batch per frame is
+  faster), against a peak of 30 a second and a mean of 0.17: the lag is the network and the batching, not the work. A machine's
+  buffer holds at most the lag times its rate while acknowledgements wait for the standby: a few events at blackview's peak.
+- **`audit` must go by its tail** (section 4): digesting it whole every round costs 0.2 s now and 2.2 s at ten times the history,
+  and it grows fastest. Without it, a round costs under 1 ms.
+- **The first copy takes seconds**: under a second for blackview's hub, about 5 s at ten times, plus the transfer (about 1 s and 8 s
+  at 50 MB/s).
+- **The copy grows with the hub**: about 2 MB a day on blackview (0.75 GB a year), most of it audit rows of terminal input; nothing
+  trims the log or the audit today. That is the hub's own growth (a standby only mirrors it), noted as a follow-up for the audit.
+
+**Proposed numbers for ADR-0086 section 2**, in Amendment B (Proposed) so the maintainer decides them with decisions 1 and 4; the
+Accepted section stays as it is until then:
+- RPO: node-produced events 0; revocations, device removals and approval decisions 0 while a standby is attached (2 s wait), as the
+  ADR says; other hub-produced events at most **5 s** (expected under 1 s; the drill fails above 5 s); the small tables at most **5 s**
+  instead of 30 s: a feed round costs under a millisecond once `audit` goes by its tail, so it runs every 5 s, and at once after a
+  security change.
+- First copy (a new standby, or one past its detach): under 10 s for a hub ten times blackview's.
+- RTO (manual): unchanged at about 60 s until the drill measures it.
+- Detach after 60 s without an acknowledgement: unchanged.
 
 ## 11. Decisions
 

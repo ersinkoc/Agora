@@ -340,11 +340,20 @@ The maintainer decides; until then step 4 builds nothing that depends on it (its
 2. Section 9, open question 7 (an audit hash chain, answered "yes, before step 4"): it is built **first**, as its own change, before
    any replication code, so a takeover row links the chain across the epoch and step 4's drill checks it. Its exact shape (the fields
    covered, and how the one allowed change of a row's outcome from `sent` is covered) is decided in that change, reviewed before main.
+3. Section 2's numbers, from step 4's measurements (`docs/design/hub-replication.md` section 10: blackview's live hub read only, 46 MB
+   after 21.5 days, peak 30 events a second; a standby applies 12,000 a second; a feed round costs under 1 ms once `audit` goes by its
+   tail): RPO for node-produced events **0**, and for revocations, device removals and approval decisions **0** while a standby is
+   attached (2 s wait), unchanged; other hub-produced events at most **5 s**, unchanged (expected under 1 s); the small tables at most
+   **5 s** instead of 30 s (the feed runs every 5 s, and at once after a security change); a new standby's first copy under **10 s** for
+   a hub ten times blackview's; RTO (manual) about **60 s** and detach after **60 s**, unchanged until step 4's drill measures them.
 
 **Why.** A new certificate usage would add a second enrolment, renewal and revocation path for a machine that is already enrolled,
 with nothing gained: what authorises a standby is the owner's decision, and the grant carries that decision signed by the owner, not by
 the hub. Revoking the machine still ends everything at once. The chain first makes "continuity across an epoch" something the drill can
 prove rather than claim.
+
+The numbers (change 3) follow from what was measured; the feed can run every 5 s because, without the audit, a round is a few
+small tables.
 
 **What stays.** A standby exists only by the owner's **explicit** grant, never silently and never by default (section 1, open question
 6); the grant is visible on the machine's card, audited, and withdrawable at any time; no CA key and no secret reaches a standby

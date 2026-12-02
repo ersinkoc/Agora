@@ -8,6 +8,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Audit retention: routine rows are kept forever** (t-815 measurements, 2026-12-03, **decision**). On blackview's hub, 21.5 days
+  held 288,754 audit rows (25 MB) against 126,275 events (17 MB); of the last day's 27,110 audit rows, 75 % were `TerminalInput`. Such
+  a row holds no typed content (checked by agent-113 and agent-86: only `at_ms`, who, session handle, the action name, node, outcome,
+  project, agent and the device columns; `Target::for_command` maps it to its terminal only). Nothing trims the audit or the event log,
+  so `hub.db`, every export and step 4's standby copy (which carries the audit in full) grow about 2 MB a day together (0.75 GB a
+  year). Decide: trim routine rows by age, or roll input up into one row per terminal and minute. The audit is append-only by trigger
+  (ADR-0049) and step 4 builds a hash chain over it first (ADR-0086 Amendment B), so either way is a decision of its own.
 - **No cap on a board's tasks** (gmktec/agent-2's G020 (b) recheck, 2026-12-03). The broker limits task creation to 30 a minute but keeps
   every task (nothing prunes or archives them), and the terminal client keeps at most 4096 tasks and leases that overflow the snapshot
   (`MAX_OVERFLOW_ITEMS`). One agent can reach a board of about 6000 maximum-title tasks in roughly 3.5 hours, after which the terminal
