@@ -178,6 +178,9 @@ enum Standing {
     New,
     /// The id is trusted here with another key: trusting this one would replace it.
     Replaces,
+    /// ADR-0086 step 2: one of the owner's own devices already trusted here with this key, without the owner mark (a line written
+    /// before the mark): a yes marks it, so it may sign the hub's record.
+    Unmarked,
 }
 
 /// The registered devices worth asking about: not revoked, well formed, registered by the holder of the key (proof of possession,
@@ -201,7 +204,11 @@ fn candidates(
             continue;
         }
         match trusted.iter().find(|t| t.id == d.device_id) {
-            Some(t) if t.key == d.public_key && t.expires_ms.is_none() => {}
+            Some(t) if t.key == d.public_key && t.expires_ms.is_none() => {
+                if owners(d) && !device_trust::is_owner(file, t) {
+                    out.push((d.clone(), Standing::Unmarked));
+                }
+            }
             Some(t) if t.key != d.public_key => out.push((d.clone(), Standing::Replaces)),
             _ => out.push((d.clone(), Standing::New)),
         }
@@ -245,6 +252,9 @@ fn device_lines(say: &Say, d: &DeviceInfo, standing: Standing) -> Vec<String> {
             key!("cli-devices-replaces"),
             &[("id", d.device_id.clone().into())],
         ));
+    }
+    if standing == Standing::Unmarked {
+        lines.push(say.text(key!("cli-devices-mark-owner"), &[]));
     }
     // Fluent wraps arguments in isolation marks; nothing invisible reaches the terminal.
     lines
@@ -304,7 +314,9 @@ pub fn offer(say: &Say, o: &Opts, devices: &[DeviceInfo]) -> ExitCode {
         }
     }
     let mut code = ExitCode::SUCCESS;
-    let allowed = |(_, standing): &&(DeviceInfo, Standing)| o.replace || *standing == Standing::New;
+    let allowed = |(_, standing): &&(DeviceInfo, Standing)| {
+        o.replace || matches!(*standing, Standing::New | Standing::Unmarked)
+    };
     let chosen: Vec<&(DeviceInfo, Standing)> = if o.yes {
         let pool: Vec<&(DeviceInfo, Standing)> = mine
             .iter()
@@ -376,7 +388,8 @@ pub fn offer(say: &Say, o: &Opts, devices: &[DeviceInfo]) -> ExitCode {
             code = ExitCode::from(1);
             continue;
         }
-        match device_trust::confirm(&file, &d.device_id, &d.public_key) {
+        // ADR-0086 step 2: the owner's own devices are marked as the owner's; another person's (`--include-others`) never are.
+        match device_trust::confirm(&file, &d.device_id, &d.public_key, owners(d)) {
             Ok(overridden) => {
                 say.out(
                     key!("cli-devices-trusted"),
@@ -479,7 +492,7 @@ mod tests {
         let (swap, _) = signed("web-3", "Edge", "owner");
         let (other_key_holder, other_key) = signed("web-3", "Edge", "owner");
         drop(other_key_holder);
-        device_trust::confirm(&file, "web-3", &other_key).unwrap();
+        device_trust::confirm(&file, "web-3", &other_key, true).unwrap();
         let (list, unproven) = candidates(&file, &[good.clone(), forged, swap]);
         assert_eq!(
             unproven

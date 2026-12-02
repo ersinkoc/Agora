@@ -1281,7 +1281,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("trusted-devices");
-        agora_node::device_trust::confirm(&file, &me.id, &me.public_key()).unwrap();
+        agora_node::device_trust::confirm(&file, &me.id, &me.public_key(), true).unwrap();
         let target = agora_protocol::v1::DeviceInfo {
             device_id: other.id.clone(),
             name: "Phone".into(),

@@ -136,7 +136,7 @@ fn property_random_endorse_renew_revoke_expire_narrow() {
         let d = dir(&format!("s{seed}"));
         let file = d.join("trusted-devices");
         for c in ["o", "m1", "m2"] {
-            device_trust::confirm(&file, c, &keys[c].public()).unwrap();
+            device_trust::confirm(&file, c, &keys[c].public(), true).unwrap();
         }
         let mut p: Pol = BTreeMap::new();
         p.insert("m1".into(), set(&["a", "b"]));

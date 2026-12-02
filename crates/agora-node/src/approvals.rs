@@ -1059,7 +1059,8 @@ pub fn trust_device(
     key_hex: &str,
 ) -> Result<Vec<String>, String> {
     let key = crate::device_trust::from_hex(key_hex).ok_or("the key is not hexadecimal")?;
-    crate::device_trust::confirm(path, device_id, &key)
+    // ADR-0086 step 2: added by hand on the machine, so one of the owner's own devices.
+    crate::device_trust::confirm(path, device_id, &key, true)
 }
 
 impl Verifier for P256Verifier {

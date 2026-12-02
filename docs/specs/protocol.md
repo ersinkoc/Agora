@@ -1176,9 +1176,12 @@ node with no record, a refused record or no hub keeps its agents running.
   `schema/fixtures/signing/hub-record-v1.json`.
 - **Who signs: one of the owner's own devices**, never the hub (its CA key is on the hub; a record the hub could sign would let a
   stolen hub machine or a copied database claim to be the hub). At the node the signer must, at the moment the record arrives:
-  be in the node's trusted-devices file **as the owner's** (a node marks an entry as the owner's when it trusts a device the hub lists as
-  the owner's, or one the person at the machine adds by hand, or one an owner's device endorses; a device of another person trusted with
-  `--include-others` is not, and an entry written before this marker is not until the owner marks it with `agora node trust --from-hub`),
+  be in the node's trusted-devices file **as the owner's**: marked in `trusted-devices.owners` beside it (`<id> <key>`, counted only while
+  the file trusts that id with that key; never a word on the device's line, which an older program would skip, so a put-back or a
+  downgrade keeps every device). A node marks a device it trusts from the hub's list of the owner's devices with the person's yes at the
+  machine, or one added by hand there; never another person's device trusted with `--include-others`, and never through an endorsement
+  (its signed bytes name no person, so the node cannot tell the owner's new browser from another person's); a device trusted before the
+  mark, or approved from another device, is marked by `agora node trust --from-hub`,
   not limited to some projects (ADR-0049), below the endorsement depth limit (as an endorser), and **not revoked at all**: a revocation
   of the signer refuses every record that arrives after it, whatever `issued_at_ms` says (a revoked device could otherwise backdate one).
   A record already kept stays in force when its signer is revoked later (it grants nothing by itself; the pinned CA still decides who can

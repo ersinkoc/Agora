@@ -289,9 +289,12 @@ with agent-113 under the maintainer's approval of 2026-12-02, within this ADR's 
   allow a day for certificates). Replay and rollback are stopped by the order and the pinned CA.
 - **Revocation does not read the record's time.** A record arriving from a signer that is revoked now is refused whatever it says it was
   signed at (a revoked device could backdate one); a record already kept stays in force (it grants nothing by itself).
-- **Only the owner's own devices sign.** Nodes mark trusted entries as the owner's (from the hub's list of the owner's devices with the
-  person's confirmation at the machine, by hand at the machine, or endorsed by an owner's device); another person's device trusted with
-  `--include-others`, a project-limited device, or an entry written before the marker (until the owner marks it) cannot.
+- **Only the owner's own devices sign.** Nodes mark the owner's devices in `trusted-devices.owners` beside the trusted-devices file
+  (never on its lines: an older program skips a line with a word it does not know, so a put-back after a failed update or a downgrade
+  would cost trust; review of 4de32d64c): from the hub's list of the owner's devices with the person's confirmation at the machine, or
+  by hand at the machine. Not through an endorsement, whose signed bytes name no person. Another person's device trusted with
+  `--include-others`, a project-limited device, or a device not marked (until the owner marks it with `agora node trust --from-hub`)
+  cannot.
 - **The first record is signed only from an explicit card** in the owner's window, never by a window on its own.
 
 ## Amendment (2026-11-17): the Windows measurements

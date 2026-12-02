@@ -306,6 +306,7 @@ cli-devices-line =   { $name } ({ $id }) · kayıt { $when }
 cli-devices-line-user =   { $name } ({ $id }) · { $user } kişisinin · kayıt { $when }
 cli-devices-fingerprint =     parmak izi { $fingerprint }
 cli-devices-replaces =     Bu makine { $id } cihazına başka bir anahtarla zaten güveniyor: buna güvenmek onu değiştirir (yalnızca --replace ile).
+cli-devices-mark-owner =   Burada zaten güvenilir. Evet derseniz kendi cihazlarınızdan biri olarak işaretlenir; böylece Agora'nızın adresini bu makine için onaylayabilir.
 cli-devices-unproven = Hub { $id } cihazını kendi imzası olmadan (anahtarın elde tutulduğunun kanıtı) listeliyor; önerilmiyor.
 cli-devices-others = Bu hub'daki başka kişilerin cihazları ({ $count }); yalnızca --include-others ve parmak izleriyle güvenilir:
 cli-devices-others-need-flag = Hiçbir cihaza güvenilmedi: bu cihazlar hub sahibinin değil. Birine güvenmek için --yes --include-others --fingerprint PARMAK_İZİ verin.

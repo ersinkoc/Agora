@@ -92,8 +92,8 @@ fn r4_limited_device_cannot_squat_an_expired_unlimited_device() {
     let d = dir("squat");
     let file = d.join("trusted-devices");
     let (o, m, x) = (Key::new(), Key::new(), Key::new());
-    device_trust::confirm(&file, "owner", &o.public()).unwrap();
-    device_trust::confirm(&file, "m", &m.public()).unwrap();
+    device_trust::confirm(&file, "owner", &o.public(), true).unwrap();
+    device_trust::confirm(&file, "m", &m.public(), true).unwrap();
     let p = pol(&[("m", &["web"])]);
     let t = DeviceTrust::new("laptop", &file);
     t.set_policy_limits(p.clone());
@@ -144,8 +144,8 @@ fn r4_another_endorser_is_refused_whatever_expiry_it_asks() {
     let d = dir("shorter");
     let file = d.join("trusted-devices");
     let (o, other, x) = (Key::new(), Key::new(), Key::new());
-    device_trust::confirm(&file, "owner", &o.public()).unwrap();
-    device_trust::confirm(&file, "other", &other.public()).unwrap();
+    device_trust::confirm(&file, "owner", &o.public(), true).unwrap();
+    device_trust::confirm(&file, "other", &other.public(), true).unwrap();
     let t = DeviceTrust::new("laptop", &file);
     let now = agora_node::grants::now_ms();
     t.endorse(&e_ttl(&o, "owner", "x", &x.public(), now, 30 * DAY), now)
@@ -201,8 +201,8 @@ fn r4_orphan_and_confirmed() {
     let d = dir("orphan");
     let file = d.join("trusted-devices");
     let (m, x, o) = (Key::new(), Key::new(), Key::new());
-    device_trust::confirm(&file, "m", &m.public()).unwrap();
-    device_trust::confirm(&file, "owner", &o.public()).unwrap();
+    device_trust::confirm(&file, "m", &m.public(), true).unwrap();
+    device_trust::confirm(&file, "owner", &o.public(), true).unwrap();
     let now = agora_node::grants::now_ms();
     let far = now + DAY;
     let mut text = std::fs::read_to_string(&file).unwrap();

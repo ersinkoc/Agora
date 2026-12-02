@@ -81,8 +81,8 @@ fn c1_an_equal_peer_cannot_take_over_a_live_device_inside_the_skew_window() {
     let d = dir("c1");
     let f = d.join("trusted-devices");
     let (m2, m3, p) = (Key::new(), Key::new(), Key::new());
-    device_trust::confirm(&f, "m2", &m2.public()).unwrap();
-    device_trust::confirm(&f, "m3", &m3.public()).unwrap();
+    device_trust::confirm(&f, "m2", &m2.public(), true).unwrap();
+    device_trust::confirm(&f, "m3", &m3.public(), true).unwrap();
     let t = DeviceTrust::new("n", &f);
     t.set_policy_limits(pol(&[("m2", &["a"]), ("m3", &["a"])]));
     let now = agora_node::grants::now_ms();
@@ -121,8 +121,8 @@ fn c2_equal_peers_do_not_flip_flop_after_expiry() {
     let d = dir("c2");
     let f = d.join("trusted-devices");
     let (m2, m3, p) = (Key::new(), Key::new(), Key::new());
-    device_trust::confirm(&f, "m2", &m2.public()).unwrap();
-    device_trust::confirm(&f, "m3", &m3.public()).unwrap();
+    device_trust::confirm(&f, "m2", &m2.public(), true).unwrap();
+    device_trust::confirm(&f, "m3", &m3.public(), true).unwrap();
     let t = DeviceTrust::new("n", &f);
     t.set_policy_limits(pol(&[("m2", &["a"]), ("m3", &["a"])]));
     let now = agora_node::grants::now_ms();
@@ -146,8 +146,8 @@ fn c3_wider_limited_takeover_widens_the_device_and_adds_no_revoke_power() {
     let d = dir("c3");
     let f = d.join("trusted-devices");
     let (m1, m2, p, q) = (Key::new(), Key::new(), Key::new(), Key::new());
-    device_trust::confirm(&f, "m1", &m1.public()).unwrap();
-    device_trust::confirm(&f, "m2", &m2.public()).unwrap();
+    device_trust::confirm(&f, "m1", &m1.public(), true).unwrap();
+    device_trust::confirm(&f, "m2", &m2.public(), true).unwrap();
     let pl = pol(&[("m1", &["a", "b"]), ("m2", &["a"])]);
     let t = DeviceTrust::new("n", &f);
     t.set_policy_limits(pl.clone());
@@ -191,7 +191,7 @@ fn c4_endorsements_signed_before_their_endorser_was_revoked_stay_refused() {
     let d = dir("c4");
     let f = d.join("trusted-devices");
     let (o, v, x) = (Key::new(), Key::new(), Key::new());
-    device_trust::confirm(&f, "o", &o.public()).unwrap();
+    device_trust::confirm(&f, "o", &o.public(), true).unwrap();
     let t = DeviceTrust::new("n", &f);
     let now = agora_node::grants::now_ms();
     t.endorse(&end(&o, "o", "v", &v.public(), now, 10 * DAY), now)

@@ -364,16 +364,82 @@ fn now() -> u64 {
     crate::grants::now_ms()
 }
 
+/// ADR-0086 step 2: beside the trusted-devices file, the owner's own devices among them, one `<id> <key hex>` per line. Kept apart so
+/// the trusted-devices lines stay exactly as every earlier program reads them (one that meets a word it does not know skips the line
+/// and stops trusting the device: a put-back or a downgrade would cost trust). An older program ignores this file. A line counts only
+/// while the trusted-devices file holds that id with that same key.
+pub const OWNERS_FILE: &str = "trusted-devices.owners";
+
+fn owners_path(file: &Path) -> std::path::PathBuf {
+    let name = file
+        .file_name()
+        .map(|n| format!("{}.owners", n.to_string_lossy()))
+        .unwrap_or_else(|| OWNERS_FILE.to_string());
+    file.with_file_name(name)
+}
+
+fn read_owners(file: &Path) -> Vec<(String, Vec<u8>)> {
+    std::fs::read_to_string(owners_path(file))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| {
+            let (id, key) = l.trim().split_once(' ')?;
+            let key = from_hex(key.trim()).filter(|k| valid_device_id(id) && valid_key(k))?;
+            Some((id.to_string(), key))
+        })
+        .collect()
+}
+
+/// Marks (`owner`) or unmarks `id` with `key` in the owners file, written whole and owner-only. The caller holds the file's lock.
+fn set_owner(file: &Path, id: &str, key: &[u8], owner: bool) -> std::io::Result<()> {
+    let mut list: Vec<(String, Vec<u8>)> = read_owners(file)
+        .into_iter()
+        .filter(|(i, _)| i != id)
+        .collect();
+    if owner {
+        list.push((id.to_string(), key.to_vec()));
+    }
+    let path = owners_path(file);
+    if list.is_empty() && !path.exists() {
+        return Ok(());
+    }
+    let text: String = list
+        .iter()
+        .map(|(i, k)| format!("{i} {}\n", hex(k)))
+        .collect();
+    agora_platform::write_private(&path, text.as_bytes())
+}
+
+/// ADR-0086 step 2: whether `entry` is one of the owner's own devices: listed in the owners file with the key it is trusted with now
+/// (a key changed since, or a device gone, gives no mark).
+pub fn is_owner(file: &Path, entry: &Entry) -> bool {
+    read_owners(file)
+        .iter()
+        .any(|(id, key)| *id == entry.id && *key == entry.key)
+}
+
 /// The owner on the machine trusts `id` with `key`, with no end, from now (`agora node trust`, and a yes at enrollment or
 /// `--from-hub`). It replaces a key already trusted under `id` (what `agora node trust ID KEY` has always done; the hub-fed paths ask
 /// first, see `--replace`). The revocations of it this machine received dated at or after now are overridden (ADR-0081): sent
 /// again, they leave this trust alone. Returns the devices that signed them (sorted, each once); empty when there were none. A
 /// remembered revocation of it stays remembered: endorsements of it and by it signed at or before that revocation stay refused.
-pub fn confirm(file: &Path, id: &str, key: &[u8]) -> Result<Vec<String>, String> {
-    confirm_at(file, id, key, now())
+///
+/// `owner` (ADR-0086 step 2): it is one of the owner's own devices (one the hub lists as the owner's, or one added by hand here), so it
+/// may sign a hub record; another person's device trusted with `--include-others` is not. The mark is kept in [`OWNERS_FILE`], never on
+/// the device's line. Confirming the same key again sets the mark as given (how a device trusted before the mark is marked). An
+/// endorsed device is never marked by its endorsement: its signed bytes name no person, so this machine cannot tell an owner's new
+/// device from another person's the owner's device endorsed.
+pub fn confirm(file: &Path, id: &str, key: &[u8], owner: bool) -> Result<Vec<String>, String> {
+    confirm_at(file, id, key, owner, now())
 }
 
-fn confirm_at(file: &Path, id: &str, key: &[u8], now_ms: u64) -> Result<Vec<String>, String> {
+fn confirm_at(
+    file: &Path,
+    id: &str,
+    key: &[u8],
+    owner: bool,
+    now_ms: u64,
+) -> Result<Vec<String>, String> {
     if !valid_device_id(id) {
         return Err("the device id may contain only letters, digits, '.', '_' and '-'".into());
     }
@@ -414,6 +480,9 @@ fn confirm_at(file: &Path, id: &str, key: &[u8], now_ms: u64) -> Result<Vec<Stri
         write_ahead(&path, &list).map_err(|e| e.to_string())?;
     }
     write_entries(file, &entries).map_err(|e| e.to_string())?;
+    // ADR-0086 step 2: the mark beside the file (never on its lines: an older program skips a line with a word it does not know, and
+    // a put-back after a failed update must not cost a device's trust). Written after the trust, under the same lock.
+    set_owner(file, id, key, owner).map_err(|e| e.to_string())?;
     revokers.sort();
     revokers.dedup();
     Ok(revokers)
@@ -436,6 +505,8 @@ pub fn untrust(file: &Path, id: &str, now_ms: u64) -> Result<bool, String> {
     if was {
         write_entries(file, &without(&entries, id)).map_err(|e| e.to_string())?;
     }
+    // ADR-0086 step 2: its owner mark goes with it.
+    set_owner(file, id, &[], false).map_err(|e| e.to_string())?;
     audit(
         &file.with_file_name(AUDIT_FILE),
         now_ms,
@@ -789,6 +860,37 @@ impl DeviceTrust {
 
     fn io(_: std::io::Error) -> Error {
         Error::new(ErrorCode::Internal).with("incident_id", "trusted-devices")
+    }
+
+    /// ADR-0086 step 2: the key of `id` when it may sign a hub record now: trusted here and alive, one of the owner's own devices (marked
+    /// in [`OWNERS_FILE`] with the key it is trusted with), not limited to some projects (by an endorser or the policy file), within the endorsement depth an endorser may
+    /// have, and never revoked here (whatever a record says about when it was signed: a revoked device could backdate one). `Err`
+    /// says which: `unknown`, `not_owner`, `limited`, `depth` or `revoked`.
+    pub fn owner_signer(&self, id: &str, now_ms: u64) -> Result<Vec<u8>, &'static str> {
+        let _g = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        let (entries, _) = read_entries(&self.file);
+        if read_revocations(&self.revocations())
+            .iter()
+            .any(|(d, _)| d == id)
+        {
+            return Err("revoked");
+        }
+        let Some(e) = entries
+            .iter()
+            .find(|e| e.id == id && alive(&entries, e, now_ms))
+        else {
+            return Err("unknown");
+        };
+        if !is_owner(&self.file, e) {
+            return Err("not_owner");
+        }
+        if self.limits_of(&entries, id).is_some() {
+            return Err("limited");
+        }
+        if depth(&entries, e).is_none_or(|d| d >= MAX_DEPTH) {
+            return Err("depth");
+        }
+        Ok(e.key.clone())
     }
 
     /// Applies an endorsement the hub carried, after checking everything ADR-0061 asks (docs/specs/protocol.md "Devices").
@@ -1258,7 +1360,7 @@ mod tests {
         let d = dir("endorse");
         let file = d.join(crate::approvals::TRUSTED_DEVICES_FILE);
         let (old, new, stranger) = (Key::new(), Key::new(), Key::new());
-        confirm(&file, "web-old", &old.public()).unwrap();
+        confirm(&file, "web-old", &old.public(), true).unwrap();
         let t = DeviceTrust::new("laptop", &file);
         let now = crate::grants::now_ms();
         let code = |r: Result<Endorsed, Error>| r.unwrap_err().code;
@@ -1346,7 +1448,7 @@ mod tests {
         let d = dir("chain");
         let file = d.join(crate::approvals::TRUSTED_DEVICES_FILE);
         let (a, b, c) = (Key::new(), Key::new(), Key::new());
-        confirm(&file, "a", &a.public()).unwrap();
+        confirm(&file, "a", &a.public(), true).unwrap();
         let t = DeviceTrust::new("laptop", &file);
         let now = crate::grants::now_ms();
         t.endorse(&a.endorse("a", "b", &b.public(), &[], now, 10 * DAY), now)
@@ -1377,7 +1479,7 @@ mod tests {
         let d = dir("revoke");
         let file = d.join(crate::approvals::TRUSTED_DEVICES_FILE);
         let (old, new, stranger) = (Key::new(), Key::new(), Key::new());
-        confirm(&file, "web-old", &old.public()).unwrap();
+        confirm(&file, "web-old", &old.public(), true).unwrap();
         let t = DeviceTrust::new("laptop", &file);
         let now = crate::grants::now_ms();
         let e = old.endorse("web-old", "web-new", &new.public(), &[], now, DAY);
@@ -1423,7 +1525,7 @@ mod tests {
             ErrorCode::DeviceUntrusted
         );
         // Trusting it again on the machine trusts it again (what was remembered stays: ADR-0081).
-        confirm(&file, "web-old", &old.public()).unwrap();
+        confirm(&file, "web-old", &old.public(), true).unwrap();
         assert_eq!(t.trusted_ids(now + 9), ["web-old"]);
         let _ = std::fs::remove_dir_all(d);
     }
@@ -1446,7 +1548,7 @@ mod tests {
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[1].expires_ms, Some(5));
         // Changing one device keeps every other line (and the comment) as it was, owner-only.
-        confirm(&file, "web-9", &k.public()).unwrap();
+        confirm(&file, "web-9", &k.public(), true).unwrap();
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.starts_with("# mine\nphone "));
         assert!(text
@@ -1485,7 +1587,7 @@ mod tests {
         let d = dir("replay");
         let file = d.join(crate::approvals::TRUSTED_DEVICES_FILE);
         let (old, new) = (Key::new(), Key::new());
-        confirm(&file, "web-old", &old.public()).unwrap();
+        confirm(&file, "web-old", &old.public(), true).unwrap();
         let t = DeviceTrust::new("laptop", &file);
         let now = crate::grants::now_ms();
         t.endorse(
@@ -1516,7 +1618,7 @@ mod tests {
         while crate::grants::now_ms() <= now + 6 {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        confirm(&file, "web-new", &new.public()).unwrap();
+        confirm(&file, "web-new", &new.public(), true).unwrap();
         assert!(!t
             .revoke(
                 &old.revoke("web-old", "web-new", now + 4),
@@ -1537,8 +1639,8 @@ mod tests {
         let file = d.join(crate::approvals::TRUSTED_DEVICES_FILE);
         let keys = [Key::new(), Key::new(), Key::new()];
         let now = crate::grants::now_ms();
-        confirm_at(&file, "web-old", &keys[0].public(), now - 2).unwrap();
-        confirm_at(&file, "web-two", &keys[1].public(), now - 1).unwrap();
+        confirm_at(&file, "web-old", &keys[0].public(), true, now - 2).unwrap();
+        confirm_at(&file, "web-two", &keys[1].public(), true, now - 1).unwrap();
         let t = DeviceTrust::new("laptop", &file);
         t.endorse(
             &keys[0].endorse("web-old", "web-new", &keys[2].public(), &[], now, DAY),
@@ -1556,7 +1658,7 @@ mod tests {
         let r = old.revoke("web-old", "web-new", now + 4 * MIN);
         assert!(t.revoke(&r, now).unwrap());
         assert_eq!(
-            confirm_at(&file, "web-new", &new.public(), now + MIN).unwrap(),
+            confirm_at(&file, "web-new", &new.public(), true, now + MIN).unwrap(),
             ["web-old"]
         );
         assert!(!t.revoke(&r, now + 2 * MIN).unwrap(), "the replay");
@@ -1595,7 +1697,7 @@ mod tests {
         let (d, file, [old, two, new], t, now) = three("ahead-only-seen");
         let r = old.revoke("web-old", "web-new", now + 4 * MIN);
         assert!(t.revoke(&r, now).unwrap());
-        confirm_at(&file, "web-new", &new.public(), now + MIN).unwrap();
+        confirm_at(&file, "web-new", &new.public(), true, now + MIN).unwrap();
         // Another device revokes it at the same instant: another decision.
         assert!(t
             .revoke(
@@ -1605,7 +1707,7 @@ mod tests {
             .unwrap());
         // The owner trusts it again: both received revocations are overridden.
         assert_eq!(
-            confirm_at(&file, "web-new", &new.public(), now + 3 * MIN).unwrap(),
+            confirm_at(&file, "web-new", &new.public(), true, now + 3 * MIN).unwrap(),
             ["web-old", "web-two"]
         );
         // One signed before that re-trust that reaches the machine only after it (it was offline): the owner did not override it.
@@ -1613,7 +1715,7 @@ mod tests {
         assert!(t.revoke(&unseen, now + 3 * MIN + 1).unwrap());
         // Confirming again recomputes from the new start: what is dated before it is the date rule's, and overrides nothing.
         assert!(
-            confirm_at(&file, "web-new", &new.public(), now + 4 * MIN + 1)
+            confirm_at(&file, "web-new", &new.public(), true, now + 4 * MIN + 1)
                 .unwrap()
                 .is_empty()
         );
@@ -1645,12 +1747,12 @@ mod tests {
             assert!(!t.revoke(&filler, now).unwrap());
         }
         assert_eq!(read_ahead(&path).len(), MAX_REVOCATIONS);
-        assert!(confirm_at(&file, "web-new", &new.public(), now + MIN)
+        assert!(confirm_at(&file, "web-new", &new.public(), true, now + MIN)
             .unwrap()
             .is_empty());
         assert!(t.revoke(&r, now + 2 * MIN).unwrap());
         // Stale (a downgrade and upgrade) and unreadable lines override nothing, and are dropped.
-        confirm_at(&file, "web-new", &new.public(), now + 2 * MIN).unwrap();
+        confirm_at(&file, "web-new", &new.public(), true, now + 2 * MIN).unwrap();
         let at = now + 4 * MIN;
         std::fs::write(
             &path,
@@ -1676,7 +1778,7 @@ mod tests {
         assert!(t
             .revoke(&old.revoke("web-old", "web-two", now + 1), now + 1)
             .unwrap());
-        confirm_at(&file, "web-two", &two.public(), now + 2).unwrap();
+        confirm_at(&file, "web-two", &two.public(), true, now + 2).unwrap();
         assert_eq!(
             t.endorse(&kept, now + 3).unwrap_err().code,
             ErrorCode::DeviceRevoked
@@ -1697,7 +1799,7 @@ mod tests {
         let d = dir("untrust-fails");
         let file = d.join(crate::approvals::TRUSTED_DEVICES_FILE);
         let (old, new) = (Key::new(), Key::new());
-        confirm(&file, "web-old", &old.public()).unwrap();
+        confirm(&file, "web-old", &old.public(), true).unwrap();
         let t = DeviceTrust::new("laptop", &file);
         let now = crate::grants::now_ms();
         let e = old.endorse("web-old", "web-new", &new.public(), &[], now, DAY);
@@ -1724,7 +1826,7 @@ mod tests {
         let d = dir("log");
         let file = d.join(crate::approvals::TRUSTED_DEVICES_FILE);
         let old = Key::new();
-        confirm(&file, "web-old", &old.public()).unwrap();
+        confirm(&file, "web-old", &old.public(), true).unwrap();
         let t = DeviceTrust::new("laptop", &file);
         let now = crate::grants::now_ms();
         let evil = "x\n2 untrust web-old by=owner ok";
@@ -1762,7 +1864,7 @@ mod tests {
         let d = dir("cascade");
         let file = d.join(crate::approvals::TRUSTED_DEVICES_FILE);
         let (a, b, c, x) = (Key::new(), Key::new(), Key::new(), Key::new());
-        confirm(&file, "a", &a.public()).unwrap();
+        confirm(&file, "a", &a.public(), true).unwrap();
         let t = DeviceTrust::new("laptop", &file);
         let now = crate::grants::now_ms();
         t.endorse(&a.endorse("a", "b", &b.public(), &[], now, 10 * DAY), now)
@@ -1826,7 +1928,7 @@ mod tests {
         let k = Key::new();
         let held = FileLock::take(&file).unwrap();
         let (f2, key) = (file.clone(), k.public());
-        let other = std::thread::spawn(move || confirm(&f2, "web-1", &key));
+        let other = std::thread::spawn(move || confirm(&f2, "web-1", &key, true));
         std::thread::sleep(std::time::Duration::from_millis(200));
         assert!(read_entries(&file).0.is_empty(), "it waited");
         drop(held);
@@ -1876,5 +1978,98 @@ mod tests {
             d.public_key = Key::new().public();
             assert!(!registration_verifies(&d), "nor put another key under it");
         }
+    }
+
+    /// ADR-0086 step 2: each way a device becomes one of the owner's own devices (by hand, or from the hub's list of the owner's devices
+    /// with a yes), and each way it cannot sign a hub record: never marked (a device trusted before the mark), another person's, one
+    /// endorsed by the owner's device (an endorsement names no person), limited by the policy file, revoked (also when the revocation came
+    /// after a record says it was signed), unknown.
+    #[test]
+    fn only_the_owners_own_devices_may_sign_a_hub_record() {
+        let d = dir("owner-signer");
+        let file = d.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        let now = crate::grants::now_ms();
+        let keys: Vec<Key> = (0..8).map(|_| Key::new()).collect();
+        confirm(&file, "web-mine", &keys[0].public(), true).unwrap();
+        confirm(&file, "web-eda", &keys[1].public(), false).unwrap();
+        // Trusted before the mark existed: in the file, not in the owners file.
+        confirm(&file, "web-old", &keys[2].public(), false).unwrap();
+        let t = DeviceTrust::new("laptop", &file);
+        assert_eq!(t.owner_signer("web-mine", now), Ok(keys[0].public()));
+        assert_eq!(t.owner_signer("web-eda", now), Err("not_owner"));
+        assert_eq!(t.owner_signer("web-old", now), Err("not_owner"));
+        assert_eq!(t.owner_signer("web-none", now), Err("unknown"));
+        // Confirming the same key again with the mark marks it.
+        confirm(&file, "web-old", &keys[2].public(), true).unwrap();
+        assert_eq!(t.owner_signer("web-old", now), Ok(keys[2].public()));
+        // Endorsed by the owner's device or by another person's: never marked by the endorsement.
+        let by_mine = keys[0].endorse("web-mine", "web-new", &keys[3].public(), &[], now, DAY);
+        t.endorse(&by_mine, now).unwrap();
+        assert_eq!(t.owner_signer("web-new", now), Err("not_owner"));
+        let by_eda = keys[1].endorse("web-eda", "web-eda2", &keys[4].public(), &[], now, DAY);
+        t.endorse(&by_eda, now).unwrap();
+        assert_eq!(t.owner_signer("web-eda2", now), Err("not_owner"));
+        // Limited by the policy file to some projects.
+        t.set_policy_limits([("web-mine".to_string(), ["p".to_string()].into())].into());
+        assert_eq!(t.owner_signer("web-mine", now), Err("limited"));
+        t.set_policy_limits(Default::default());
+        assert_eq!(t.owner_signer("web-mine", now), Ok(keys[0].public()));
+        // Revoked: refused whatever a record says about when it was signed, also for a revocation dated after that.
+        confirm(&file, "web-rev", &keys[5].public(), true).unwrap();
+        let revoked = keys[0].revoke("web-mine", "web-rev", now + 1000);
+        t.revoke(&revoked, now).unwrap();
+        assert_eq!(t.owner_signer("web-rev", now), Err("revoked"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// ADR-0086 step 2, review of 4de32d64c: the mark never changes the trusted-devices lines, so an older program (one that skips a line
+    /// with a word it does not know) keeps every device after a put-back or a downgrade; a mark whose device is gone, or whose key
+    /// changed, counts for nothing; untrusting a device removes its mark.
+    #[test]
+    fn the_owner_mark_lives_beside_the_trusted_devices_lines() {
+        let d = dir("owner-file");
+        let file = d.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        let (a, b, c) = (Key::new(), Key::new(), Key::new());
+        confirm(&file, "web-a", &a.public(), true).unwrap();
+        confirm(&file, "web-b", &b.public(), true).unwrap();
+        // Every line is in the format earlier programs read: `<id> <key> since=<ms>`, nothing else.
+        let text = std::fs::read_to_string(&file).unwrap();
+        for line in text.lines().filter(|l| !l.trim().is_empty()) {
+            assert!(matches!(parse_line(line), Some(Some(_))), "{line}");
+            let words: Vec<&str> = line.split_whitespace().collect();
+            assert_eq!(words.len(), 3, "{line}");
+            assert!(words[2].starts_with("since="), "{line}");
+        }
+        let fixture = format!("web-a {} since=1700000000000", hex(&a.public()));
+        assert_eq!(
+            parse_line(&fixture).flatten().map(|e| (e.id, e.key)),
+            Some(("web-a".to_string(), a.public()))
+        );
+        let owners = std::fs::read_to_string(d.join(OWNERS_FILE)).unwrap();
+        assert!(owners.contains(&format!("web-a {}", hex(&a.public()))));
+        let entry = |id: &str| {
+            read_entries(&file)
+                .0
+                .into_iter()
+                .find(|e| e.id == id)
+                .unwrap()
+        };
+        assert!(is_owner(&file, &entry("web-a")));
+        // The key changed (replaced by hand without the mark): the old mark does not carry over.
+        confirm_at(&file, "web-b", &c.public(), false, crate::grants::now_ms()).unwrap();
+        assert!(!is_owner(&file, &entry("web-b")));
+        // A mark left for a key the file no longer trusts under that id counts for nothing.
+        std::fs::write(
+            d.join(OWNERS_FILE),
+            format!("web-a {}\nweb-b {}\n", hex(&a.public()), hex(&b.public())),
+        )
+        .unwrap();
+        assert!(!is_owner(&file, &entry("web-b")));
+        // Untrusted: gone from the owners file too.
+        untrust(&file, "web-a", crate::grants::now_ms()).unwrap();
+        assert!(!std::fs::read_to_string(d.join(OWNERS_FILE))
+            .unwrap()
+            .contains("web-a"));
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

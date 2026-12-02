@@ -84,14 +84,14 @@ fn a_demotion_reaches_the_devices_endorsed_before() {
     let d = dir("demote");
     let file = d.join("trusted-devices");
     let u = Key::new();
-    device_trust::confirm(&file, "u", &u.public()).unwrap();
+    device_trust::confirm(&file, "u", &u.public(), true).unwrap();
     let now = agora_node::grants::now_ms();
     let t = DeviceTrust::new("laptop", &file);
     t.endorse(&e_ttl(&u, "u", "k", &Key::new().public(), now, DAY), now)
         .unwrap();
     // also a narrowing case: w {web,api} endorses j, then is narrowed to {web}
     let w = Key::new();
-    device_trust::confirm(&file, "w", &w.public()).unwrap();
+    device_trust::confirm(&file, "w", &w.public(), true).unwrap();
     t.set_policy_limits(pol(&[("w", &["web", "api"])]));
     t.endorse(&e_ttl(&w, "w", "j", &Key::new().public(), now, DAY), now)
         .unwrap();
@@ -127,7 +127,7 @@ fn an_empty_intersection_stays_limited_through_a_chain_and_a_restart() {
     let d = dir("empty");
     let file = d.join("trusted-devices");
     let m = Key::new();
-    device_trust::confirm(&file, "m", &m.public()).unwrap();
+    device_trust::confirm(&file, "m", &m.public(), true).unwrap();
     let p = pol(&[("m", &["web"]), ("x", &["api"])]);
     let t = DeviceTrust::new("laptop", &file);
     t.set_policy_limits(p.clone());
@@ -157,9 +157,9 @@ fn another_endorser_cannot_renew_but_an_expired_entry_can_be_endorsed_afresh() {
     let d = dir("other");
     let file = d.join("trusted-devices");
     let (a, b, o) = (Key::new(), Key::new(), Key::new());
-    device_trust::confirm(&file, "a", &a.public()).unwrap();
-    device_trust::confirm(&file, "b", &b.public()).unwrap();
-    device_trust::confirm(&file, "owner", &o.public()).unwrap();
+    device_trust::confirm(&file, "a", &a.public(), true).unwrap();
+    device_trust::confirm(&file, "b", &b.public(), true).unwrap();
+    device_trust::confirm(&file, "owner", &o.public(), true).unwrap();
     let t = DeviceTrust::new("laptop", &file);
     t.set_policy_limits(pol(&[("a", &["web"]), ("b", &["web"])]));
     let now = agora_node::grants::now_ms();
@@ -193,7 +193,7 @@ fn a_revoked_endorser_cannot_renew() {
     let d = dir("revoked");
     let file = d.join("trusted-devices");
     let (o, a) = (Key::new(), Key::new());
-    device_trust::confirm(&file, "owner", &o.public()).unwrap();
+    device_trust::confirm(&file, "owner", &o.public(), true).unwrap();
     let t = DeviceTrust::new("laptop", &file);
     let now = agora_node::grants::now_ms();
     t.endorse(&e_ttl(&o, "owner", "a", &a.public(), now, 10 * DAY), now)

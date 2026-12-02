@@ -101,6 +101,14 @@ fn agora(home: &Path, args: &[&str]) -> (bool, String, String) {
     )
 }
 
+/// ADR-0086 step 2: whether the trusted-devices file marks `id` as one of the owner's own devices.
+fn marked(file: &Path, id: &str) -> bool {
+    agora_node::device_trust::read_entries(file)
+        .0
+        .iter()
+        .any(|e| e.id == id && agora_node::device_trust::is_owner(file, e))
+}
+
 fn trusted(file: &Path) -> Vec<String> {
     let mut ids: Vec<String> = agora_node::device_trust::read_entries(file)
         .0
@@ -312,6 +320,43 @@ fn the_hub_offers_devices_the_owner_decides_and_endorsements_and_revocations_are
     );
     assert!(ok, "{out}{err}");
     assert!(trusted(&file).contains(&"web-eda".to_string()));
+    // ADR-0086 step 2: the owner's devices trusted from the hub's list are marked as the owner's; another person's is not.
+    assert!(marked(&file, "web-new") && marked(&file, "web-old"));
+    assert!(!marked(&file, "web-eda"));
+    // A line written before the mark: offered again as one of the owner's, and marked by a yes with its fingerprint.
+    let owners = file.with_file_name(agora_node::device_trust::OWNERS_FILE);
+    let kept: String = std::fs::read_to_string(&owners)
+        .unwrap()
+        .lines()
+        .filter(|l| !l.starts_with("web-old "))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    std::fs::write(&owners, kept).unwrap();
+    assert!(!marked(&file, "web-old"));
+    let (_, out, _) = agora(&home, &["node", "trust", "--from-hub", "--data", data_arg]);
+    assert!(
+        out.contains(&fingerprint(&old.public())),
+        "offered for the mark: {out}"
+    );
+    let (ok, out, err) = agora(
+        &home,
+        &[
+            "node",
+            "trust",
+            "--from-hub",
+            "--yes",
+            "--fingerprint",
+            &fingerprint(&old.public()),
+            "--data",
+            data_arg,
+        ],
+    );
+    assert!(ok, "{out}{err}");
+    assert!(marked(&file, "web-old"));
+    assert!(
+        !marked(&file, "web-eda"),
+        "another person's device is never marked"
+    );
     agora(&home, &["node", "untrust", "web-eda", "--data", data_arg]);
 
     // An id the machine trusts with another key: the hub's key replaces it only with --replace.

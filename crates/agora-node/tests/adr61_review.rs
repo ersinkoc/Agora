@@ -60,7 +60,7 @@ fn a_limited_device_can_only_endorse_a_device_limited_the_same_way() {
     let d = dir("limits");
     let file = d.join("trusted-devices");
     let member = Key::new();
-    device_trust::confirm(&file, "member-web", &member.public()).unwrap();
+    device_trust::confirm(&file, "member-web", &member.public(), true).unwrap();
     let limits = agora_node::limits::DeviceLimits::new(policy("member-web", "web"));
     limits.follow_trust_file(&file);
     assert!(!limits.allows_scope("member-web", "node"));
@@ -100,8 +100,8 @@ fn a_limited_device_cannot_revoke_a_wider_device() {
     let d = dir("limited-revoke");
     let file = d.join("trusted-devices");
     let (owner, member, fresh) = (Key::new(), Key::new(), Key::new());
-    device_trust::confirm(&file, "owner", &owner.public()).unwrap();
-    device_trust::confirm(&file, "member-web", &member.public()).unwrap();
+    device_trust::confirm(&file, "owner", &owner.public(), true).unwrap();
+    device_trust::confirm(&file, "member-web", &member.public(), true).unwrap();
     let t = DeviceTrust::new("laptop", &file);
     t.set_policy_limits(policy("member-web", "web"));
     let now = agora_node::grants::now_ms();
@@ -143,8 +143,8 @@ fn a_prompt_revocation_wins_over_a_future_dated_endorsement() {
     let d = dir("since");
     let file = d.join("trusted-devices");
     let (owner, rogue, x) = (Key::new(), Key::new(), Key::new());
-    device_trust::confirm(&file, "owner", &owner.public()).unwrap();
-    device_trust::confirm(&file, "rogue", &rogue.public()).unwrap();
+    device_trust::confirm(&file, "owner", &owner.public(), true).unwrap();
+    device_trust::confirm(&file, "rogue", &rogue.public(), true).unwrap();
     let t = DeviceTrust::new("laptop", &file);
     let now = agora_node::grants::now_ms();
     t.endorse(
@@ -169,7 +169,7 @@ fn a_far_future_revocation_is_refused() {
     let d = dir("future-rev");
     let file = d.join("trusted-devices");
     let a = Key::new();
-    device_trust::confirm(&file, "a", &a.public()).unwrap();
+    device_trust::confirm(&file, "a", &a.public(), true).unwrap();
     let t = DeviceTrust::new("laptop", &file);
     let now = agora_node::grants::now_ms();
     let mut r = DeviceRevocation {
@@ -222,7 +222,7 @@ fn an_id_the_policy_names_widely_does_not_widen_an_inherited_limit() {
     let d = dir("collide");
     let file = d.join("trusted-devices");
     let m = Key::new();
-    device_trust::confirm(&file, "m-web", &m.public()).unwrap();
+    device_trust::confirm(&file, "m-web", &m.public(), true).unwrap();
     let policy: BTreeMap<String, BTreeSet<String>> = BTreeMap::from([
         ("m-web".into(), BTreeSet::from(["web".into()])),
         (
@@ -255,8 +255,8 @@ fn a_limited_device_cannot_take_over_a_wider_device_by_endorsing_it_again() {
     let d = dir("downgrade");
     let file = d.join("trusted-devices");
     let (owner, m, e) = (Key::new(), Key::new(), Key::new());
-    device_trust::confirm(&file, "owner", &owner.public()).unwrap();
-    device_trust::confirm(&file, "m-web", &m.public()).unwrap();
+    device_trust::confirm(&file, "owner", &owner.public(), true).unwrap();
+    device_trust::confirm(&file, "m-web", &m.public(), true).unwrap();
     let policy: BTreeMap<String, BTreeSet<String>> =
         BTreeMap::from([("m-web".into(), BTreeSet::from(["web".into()]))]);
     let t = DeviceTrust::new("laptop", &file);
@@ -314,7 +314,7 @@ fn a_project_name_the_file_cannot_hold_is_refused() {
     let d = dir("spaces");
     let file = d.join("trusted-devices");
     let m = Key::new();
-    device_trust::confirm(&file, "m", &m.public()).unwrap();
+    device_trust::confirm(&file, "m", &m.public(), true).unwrap();
     let t = DeviceTrust::new("laptop", &file);
     t.set_policy_limits(BTreeMap::from([(
         "m".into(),

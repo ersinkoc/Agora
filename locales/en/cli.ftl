@@ -318,6 +318,7 @@ cli-devices-line =   { $name } ({ $id }) · registered { $when }
 cli-devices-line-user =   { $name } ({ $id }) · of { $user } · registered { $when }
 cli-devices-fingerprint =     fingerprint { $fingerprint }
 cli-devices-replaces =     This machine already trusts { $id } with another key: trusting this one replaces it (only with --replace).
+cli-devices-mark-owner =   Already trusted here. A yes marks it as one of your own devices, so it can confirm your Agora's address for this machine.
 cli-devices-unproven = The hub lists { $id } without its own signature (proof that its key is held); it is not offered.
 cli-devices-others = Devices of other people on this hub ({ $count }), trusted only with --include-others and their fingerprints:
 cli-devices-others-need-flag = Nothing was trusted: these devices are not the hub owner's. To trust one, pass --yes --include-others --fingerprint FP.

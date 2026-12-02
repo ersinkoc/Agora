@@ -73,7 +73,7 @@ fn a1_its_own_endorser_renews_it_after_expiry_without_the_timing_rule() {
     let d = dir("a1");
     let file = d.join("trusted-devices");
     let (o, x) = (Key::new(), Key::new());
-    device_trust::confirm(&file, "owner", &o.public()).unwrap();
+    device_trust::confirm(&file, "owner", &o.public(), true).unwrap();
     let t = DeviceTrust::new("laptop", &file);
     let now = agora_node::grants::now_ms();
     t.endorse(&e_ttl(&o, "owner", "x", &x.public(), now, DAY), now)
@@ -98,8 +98,8 @@ fn a2_a_narrower_device_never_takes_an_orphan_from_a_wider_endorser() {
     let d = dir("a2");
     let file = d.join("trusted-devices");
     let (o, f, e, x, m) = (Key::new(), Key::new(), Key::new(), Key::new(), Key::new());
-    device_trust::confirm(&file, "owner", &o.public()).unwrap();
-    device_trust::confirm(&file, "m", &m.public()).unwrap();
+    device_trust::confirm(&file, "owner", &o.public(), true).unwrap();
+    device_trust::confirm(&file, "m", &m.public(), true).unwrap();
     let p = pol(&[("m", &["web"])]);
     let t = DeviceTrust::new("laptop", &file);
     t.set_policy_limits(p.clone());
@@ -145,8 +145,8 @@ fn a3_an_orphan_is_not_taken_with_an_endorsement_signed_before_it_ran_out() {
     let d = dir("a3");
     let file = d.join("trusted-devices");
     let (o, e, x, m) = (Key::new(), Key::new(), Key::new(), Key::new());
-    device_trust::confirm(&file, "owner", &o.public()).unwrap();
-    device_trust::confirm(&file, "m", &m.public()).unwrap();
+    device_trust::confirm(&file, "owner", &o.public(), true).unwrap();
+    device_trust::confirm(&file, "m", &m.public(), true).unwrap();
     let p = pol(&[("m", &["web"])]);
     let t = DeviceTrust::new("laptop", &file);
     t.set_policy_limits(p.clone());
