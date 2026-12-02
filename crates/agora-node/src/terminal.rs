@@ -444,6 +444,8 @@ pub struct TerminalHandle {
     /// ADR-0117: how many writes of input reached the process (a person's keys, a paste, a typed prompt), so detection can tell that
     /// someone answered a blocked agent.
     inputs: Arc<InputCount>,
+    /// Writes that must not hold their caller (a typed prompt, a paste), in order, on a thread of their own ([`InputHandle::then`]).
+    line: Arc<InputLine>,
     /// ADR-0118 decision 2: the token this process was given to report its own state with (`AGORA_REPORT_TOKEN`), when it was.
     report_token: Option<String>,
 }
@@ -478,6 +480,107 @@ impl InputCount {
 pub struct InputHandle {
     control: PtyControl,
     inputs: Arc<InputCount>,
+    line: Arc<InputLine>,
+}
+
+/// A terminal's writes that must not hold their caller, run in the order given on one thread at a time. A write into a terminal waits
+/// until its program reads, and a terminal's input queue is small (about 1 KiB on macOS), so a typed prompt or a paste into a program
+/// that is not reading would hold a shared thread (the node's tick, a window's call) until it does or ends. Each write runs on a thread
+/// started when the line was idle, which ends once the line is empty again; one write after another, so two prompts never mix and a
+/// prompt's Enter never lands inside the next one's text. Bounded: at most [`LINE_JOBS`] writes, or [`LINE_BYTES`] of them, not yet
+/// done (the one being written counts), so a program that never reads cannot make a window or an agent that keeps sending grow the
+/// node's memory; a write that does not fit is refused at once ([`LineError::Full`]). A single write into an idle line always fits.
+#[derive(Default)]
+pub struct InputLine {
+    state: Mutex<LineState>,
+}
+
+/// The most writes an input line holds not yet done ([`InputLine`]); the `limit` of `agent.queue_full` for a line that is full.
+pub const LINE_JOBS: usize = 16;
+/// The most bytes of writes an input line holds not yet done ([`InputLine`]).
+pub const LINE_BYTES: usize = 256 * 1024;
+
+/// Why [`InputHandle::then`] queued nothing.
+#[derive(Debug)]
+pub enum LineError {
+    /// The line already holds [`LINE_JOBS`] writes or [`LINE_BYTES`] not yet done.
+    Full,
+    /// No thread could be started for it.
+    NoThread(io::Error),
+}
+
+#[derive(Default)]
+struct LineState {
+    running: bool,
+    /// Writes not yet done: the queued ones and the one being written.
+    held: usize,
+    /// Their bytes.
+    bytes: usize,
+    jobs: std::collections::VecDeque<(usize, LineJob)>,
+}
+
+type LineJob = Box<dyn FnOnce() + Send>;
+
+impl InputLine {
+    fn state(&self) -> MutexGuard<'_, LineState> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Queues `job` of `bytes`; starts the line's thread when none runs. `Err` (with nothing queued) when the line is full or that
+    /// thread cannot be started.
+    fn push(self: &Arc<Self>, bytes: usize, job: LineJob) -> Result<(), LineError> {
+        let mut st = self.state();
+        if st.held >= LINE_JOBS || (st.held > 0 && st.bytes.saturating_add(bytes) > LINE_BYTES) {
+            return Err(LineError::Full);
+        }
+        st.held += 1;
+        st.bytes = st.bytes.saturating_add(bytes);
+        st.jobs.push_back((bytes, job));
+        if st.running {
+            return Ok(());
+        }
+        // Started with the lock held: the line was idle, so the queue holds only this job, and the new thread waits for the lock.
+        let line = Arc::clone(self);
+        match std::thread::Builder::new()
+            .name("agora-input-line".into())
+            .spawn(move || line.drain())
+        {
+            Ok(_) => {
+                st.running = true;
+                Ok(())
+            }
+            Err(e) => {
+                *st = LineState::default();
+                Err(LineError::NoThread(e))
+            }
+        }
+    }
+
+    fn drain(&self) {
+        // The bytes of the write just done, given back with the next look at the queue.
+        let mut finished: Option<usize> = None;
+        loop {
+            let (bytes, job) = {
+                let mut st = self.state();
+                if let Some(b) = finished.take() {
+                    st.held = st.held.saturating_sub(1);
+                    st.bytes = st.bytes.saturating_sub(b);
+                }
+                match st.jobs.pop_front() {
+                    Some(next) => next,
+                    None => {
+                        st.running = false;
+                        return;
+                    }
+                }
+            };
+            // A job that panicked must not leave the line marked running with nobody draining it.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+            finished = Some(bytes);
+        }
+    }
 }
 
 impl InputHandle {
@@ -486,6 +589,18 @@ impl InputHandle {
         self.control.write_input(bytes)?;
         self.inputs.note();
         Ok(())
+    }
+
+    /// Runs `job`, a write of about `bytes`, with this handle on the terminal's input line ([`InputLine`]): after every write queued
+    /// before it, on a thread of its own, so the caller never waits for the program to read. `Err` (nothing queued) when the line is
+    /// full or no thread could be started.
+    pub fn then(
+        &self,
+        bytes: usize,
+        job: impl FnOnce(&InputHandle) + Send + 'static,
+    ) -> Result<(), LineError> {
+        let handle = self.clone();
+        self.line.push(bytes, Box::new(move || job(&handle)))
     }
 
     /// Resize the process's terminal (see [`PtyControl::resize`]); not input.
@@ -538,6 +653,7 @@ impl TerminalHandle {
             launch_file: None,
             scoped_at: None,
             inputs: Arc::default(),
+            line: Arc::default(),
             report_token: None,
         })
     }
@@ -641,6 +757,7 @@ impl TerminalHandle {
         Ok(InputHandle {
             control: self.control()?.clone(),
             inputs: Arc::clone(&self.inputs),
+            line: Arc::clone(&self.line),
         })
     }
 
@@ -912,6 +1029,68 @@ fn run(mut pty: Box<dyn Pty>, inner: &Inner) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Agora-ac's review of 06f588351: a terminal's input line holds at most [`LINE_JOBS`] writes or [`LINE_BYTES`] not yet done (the
+    /// one being written counts); one more is refused at once with nothing queued, the writes run in order, and once they are done the
+    /// line takes writes again. A single write into an idle line fits whatever its size.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn an_input_line_is_bounded_runs_in_order_and_takes_writes_again_when_done() {
+        let line = Arc::new(InputLine::default());
+        let (gate_tx, gate_rx) = std::sync::mpsc::channel::<()>();
+        let (ran_tx, ran_rx) = std::sync::mpsc::channel::<usize>();
+        // The first write waits for the gate, as a write into a program that does not read does.
+        let ran = ran_tx.clone();
+        line.push(
+            1,
+            Box::new(move || {
+                let _ = gate_rx.recv();
+                let _ = ran.send(0);
+            }),
+        )
+        .unwrap();
+        for n in 1..LINE_JOBS {
+            let ran = ran_tx.clone();
+            line.push(
+                1,
+                Box::new(move || {
+                    let _ = ran.send(n);
+                }),
+            )
+            .unwrap();
+        }
+        assert!(
+            matches!(line.push(1, Box::new(|| {})), Err(LineError::Full)),
+            "one write too many"
+        );
+        gate_tx.send(()).unwrap();
+        let order: Vec<usize> = (0..LINE_JOBS)
+            .map(|_| ran_rx.recv_timeout(Duration::from_secs(10)).unwrap())
+            .collect();
+        assert_eq!(order, (0..LINE_JOBS).collect::<Vec<_>>(), "in order");
+        // Done (the thread gives each back before it looks for the next): it takes writes again, bytes as well as count.
+        let end = Instant::now() + Duration::from_secs(10);
+        while line.state().running {
+            assert!(Instant::now() < end, "the line never went idle");
+            std::thread::yield_now();
+        }
+        let st = line.state();
+        assert_eq!((st.held, st.bytes), (0, 0));
+        drop(st);
+        let (gate_tx, gate_rx) = std::sync::mpsc::channel::<()>();
+        line.push(
+            LINE_BYTES * 2,
+            Box::new(move || {
+                let _ = gate_rx.recv();
+            }),
+        )
+        .unwrap();
+        assert!(
+            matches!(line.push(1, Box::new(|| {})), Err(LineError::Full)),
+            "past the bytes"
+        );
+        gate_tx.send(()).unwrap();
+    }
 
     fn inner(term: AlacrittyTerminal) -> Arc<Inner> {
         Arc::new(Inner {
@@ -1333,6 +1512,7 @@ mod tests {
             launch_file: None,
             scoped_at: None,
             inputs: Arc::default(),
+            line: Arc::default(),
             report_token: None,
         };
         let (tx, rx) = std::sync::mpsc::channel();
@@ -1374,6 +1554,7 @@ mod tests {
             launch_file: None,
             scoped_at: None,
             inputs: Arc::default(),
+            line: Arc::default(),
             report_token: None,
         };
         let inner = &handle.inner;

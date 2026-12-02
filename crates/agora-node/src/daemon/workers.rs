@@ -521,15 +521,15 @@ pub(super) fn deliver_held(
         }
         _ => return false,
     };
+    // On the terminal's input line: never on the tick, and after any prompt queued before it. A full line takes nothing, and the
+    // task is given back as for a paste that cannot start.
     let (mesh, h) = (Arc::clone(mesh), h.clone());
-    std::thread::Builder::new()
-        .name("agora-dispatch-paste".into())
-        .spawn(move || {
-            if crate::task_dispatch::paste_prompt(&c, &h.prompt).is_err() {
-                mesh.give_back(&h.given);
-            }
-        })
-        .is_ok()
+    c.then(h.prompt.len(), move |c| {
+        if crate::task_dispatch::paste_prompt(c, &h.prompt).is_err() {
+            mesh.give_back(&h.given);
+        }
+    })
+    .is_ok()
 }
 
 /// The node's agent kinds: the built-in manifests, then every `*.toml` in `dir` (a file there replaces the built-in kind of the same

@@ -103,6 +103,8 @@ struct Prompt {
     text: String,
     since: Instant,
     typed: Option<Instant>,
+    /// Set once the typed text was written (on the terminal's input line, never on the tick): Enter waits for it.
+    written: Option<Arc<AtomicBool>>,
     agreed: Agreed,
 }
 
@@ -227,8 +229,10 @@ impl StartupRefusal {
 /// helper's first prompt follows ([`prompt_step`]), now: typed only when [`LOOKS`] fresh looks show its empty input box and an idle
 /// state, entered only when [`LOOKS`] more show exactly the text in the box and nothing else. `Ok(())` once Enter was sent. A look that
 /// is not ready ends it at once (nothing typed, `NotReady`); typed text that does not show within the rule's settle time gets no Enter
-/// (`Typed`). Takes about half a second; the supervisor's lock is held only for each look and write. `typing` is called just before
-/// the text is typed (never for a prompt refused before that). Calls [`Supervisor::startup_done`] whatever the outcome.
+/// (`Typed`). Takes about half a second; the supervisor's lock is held only for each look. The text and its Enter are written on the
+/// terminal's input line, so a program that shows its box but does not read never holds the caller: text not written within the settle
+/// time is `Typed` too. `typing` is called just before the text is typed (never for a prompt refused before that). Calls
+/// [`Supervisor::startup_done`] whatever the outcome.
 pub fn deliver_at_startup(
     supervisor: &Mutex<Supervisor>,
     agent: &AgentId,
@@ -258,10 +262,20 @@ pub fn deliver_at_startup(
         }
         // As a helper's first prompt is typed: a line break would be Enter mid-prompt.
         let control = input().ok_or(StartupRefusal::Gone)?;
-        typing();
+        let written = Arc::new(AtomicBool::new(false));
+        let (line_text, done) = (text.replace(['\n', '\t'], " "), Arc::clone(&written));
+        // A full line takes nothing: not typed, so it may be sent again (`NotReady`).
         control
-            .write_input(text.replace(['\n', '\t'], " ").as_bytes())
-            .map_err(|_| StartupRefusal::Gone)?;
+            .then(line_text.len(), move |c| {
+                if c.write_input(line_text.as_bytes()).is_ok() {
+                    done.store(true, Ordering::Release);
+                }
+            })
+            .map_err(|e| match e {
+                crate::terminal::LineError::Full => StartupRefusal::NotReady,
+                crate::terminal::LineError::NoThread(_) => StartupRefusal::Gone,
+            })?;
+        typing();
         let typed = Instant::now();
         loop {
             std::thread::sleep(LOOK_EVERY);
@@ -272,13 +286,28 @@ pub fn deliver_at_startup(
                 &mut agreed,
             ) {
                 Step::Wait => {}
+                // The box shows the text while its write may still be on its way; Enter only after it ended, and a write that never
+                // ends within the settle time leaves the text for the person, as text that never showed does.
+                Step::Enter if !written.load(Ordering::Acquire) => {
+                    if typed.elapsed() >= TYPE_SETTLE {
+                        return Err(StartupRefusal::Typed);
+                    }
+                }
                 Step::Enter => break,
                 Step::Drop => return Err(StartupRefusal::Gone),
                 Step::GiveUp | Step::Type => return Err(StartupRefusal::Typed),
             }
         }
         let control = input().ok_or(StartupRefusal::Gone)?;
-        control.write_input(b"\r").map_err(|_| StartupRefusal::Gone)
+        // A full line takes no Enter: the text stays in the box for the person (`Typed`).
+        control
+            .then(1, |c| {
+                let _ = c.write_input(b"\r");
+            })
+            .map_err(|e| match e {
+                crate::terminal::LineError::Full => StartupRefusal::Typed,
+                crate::terminal::LineError::NoThread(_) => StartupRefusal::Gone,
+            })
     })();
     sup().startup_done(agent, outcome.is_ok());
     outcome
@@ -989,6 +1018,7 @@ impl Spawner {
                 text: r.prompt.clone(),
                 since: Instant::now(),
                 typed: None,
+                written: None,
                 agreed: Agreed::default(),
             });
         }
@@ -1156,10 +1186,14 @@ impl Spawner {
         out
     }
 
-    /// Types each new helper's first prompt when a fresh look at its screen allows it (see [`prompt_step`]). Called on the node's tick.
+    /// Types each new helper's first prompt when a fresh look at its screen allows it (see [`prompt_step`]). Called on the node's tick,
+    /// which never waits for a helper: the text and its Enter are written on the terminal's input line, and a chat helper's request is
+    /// made on a thread of its own. A helper that does not read its input (macOS's input queue takes about 1 KiB, and a first prompt
+    /// may be 16 KiB) would otherwise hold the supervision of every agent. Enter waits until the text was written; text that did not
+    /// show in time is given up, as before.
     pub fn tick(&self) {
         self.remote_tick();
-        let mut type_now: Vec<(AgentId, String)> = Vec::new();
+        let mut type_now: Vec<(AgentId, String, Option<Arc<AtomicBool>>)> = Vec::new();
         let mut enter_now: Vec<AgentId> = Vec::new();
         let mut gave_up: Vec<(AgentId, String, AgentId)> = Vec::new();
         {
@@ -1179,12 +1213,28 @@ impl Spawner {
                     },
                     Some(v) => Seen::Reported(v.state),
                 };
-                match prompt_step(
+                let step = match prompt_step(
                     seen,
                     p.typed.map(|t| t.elapsed()),
                     p.since.elapsed(),
                     &mut p.agreed,
                 ) {
+                    // The box shows the text while its write may still be on its way; Enter only after it ended, and a write that
+                    // never ends within the settle time is given up, as text that never showed is.
+                    Step::Enter
+                        if p.written
+                            .as_ref()
+                            .is_some_and(|w| !w.load(Ordering::Acquire)) =>
+                    {
+                        if p.typed.is_some_and(|t| t.elapsed() >= TYPE_SETTLE) {
+                            Step::GiveUp
+                        } else {
+                            Step::Wait
+                        }
+                    }
+                    step => step,
+                };
+                match step {
                     Step::Wait => true,
                     Step::Drop => false,
                     Step::GiveUp => {
@@ -1196,49 +1246,74 @@ impl Spawner {
                         false
                     }
                     Step::Type => {
-                        type_now.push((p.agent.clone(), p.text.clone()));
                         // A terminal gets Enter on a later tick, after another look; a chat agent takes the whole request at once.
                         if matches!(seen, Seen::Screen(_)) {
+                            let written = Arc::new(AtomicBool::new(false));
+                            type_now.push((
+                                p.agent.clone(),
+                                p.text.clone(),
+                                Some(Arc::clone(&written)),
+                            ));
                             p.typed = Some(Instant::now());
+                            p.written = Some(written);
                             return true;
                         }
+                        type_now.push((p.agent.clone(), p.text.clone(), None));
                         false
                     }
                 }
             });
         }
-        for (agent, text) in type_now {
+        for (agent, text, written) in type_now {
             let sup = self.sup();
             match sup.terminal(&agent).and_then(|t| t.input_handle().ok()) {
                 Some(control) => {
                     drop(sup);
                     // In a terminal a line break would be Enter mid-prompt: it is typed as a space, so the prompt goes as one request.
-                    let _ = control.write_input(text.replace(['\n', '\t'], " ").as_bytes());
+                    // A line that is full or cannot start leaves the text unwritten: it is not deliverable, never shows, and is
+                    // given up.
+                    let _ = control.then(text.len(), move |c| {
+                        if c.write_input(text.replace(['\n', '\t'], " ").as_bytes())
+                            .is_ok()
+                        {
+                            if let Some(w) = written {
+                                w.store(true, Ordering::Release);
+                            }
+                        }
+                    });
                 }
-                None if {
-                    // The adapter's answer is waited for after the lock is let go.
+                None => {
+                    // The adapter's answer is waited for after the lock is let go, on a thread of its own (up to the node's wait for
+                    // an adapter, which the tick must not spend).
                     let call = sup.prepare_prompt(&agent, &text, false);
                     drop(sup);
-                    match call.and_then(crate::supervisor::AdapterCall::run) {
-                        Ok(()) => true,
+                    let call = match call {
+                        Ok(call) => call,
                         Err(e) => {
-                            // #1150: nobody is answered with this error, so the node's log says it (never the prompt's text).
                             crate::supervisor::log_call_failure("prompt", &agent, &e);
-                            false
+                            continue;
                         }
+                    };
+                    let chat = Arc::clone(&self.chat);
+                    let started = std::thread::Builder::new()
+                        .name("agora-helper-prompt".into())
+                        .spawn(move || match call.run() {
+                            Ok(()) => chat.push(
+                                &agent,
+                                v1::ChatRole::User,
+                                v1::ChatKind::Text,
+                                text,
+                                String::new(),
+                                crate::daemon::now_ms(),
+                            ),
+                            // #1150: nobody is answered with this error, so the node's log says it (never the prompt's text).
+                            Err(e) => crate::supervisor::log_call_failure("prompt", &agent, &e),
+                        });
+                    if started.is_err() {
+                        // Operational log, not UI text.
+                        crate::log_line!("helper prompt: no thread could be started; the first prompt is not sent");
                     }
-                } =>
-                {
-                    self.chat.push(
-                        &agent,
-                        v1::ChatRole::User,
-                        v1::ChatKind::Text,
-                        text,
-                        String::new(),
-                        crate::daemon::now_ms(),
-                    );
                 }
-                None => {}
             }
         }
         for agent in enter_now {
@@ -1247,7 +1322,9 @@ impl Spawner {
                 .terminal(&agent)
                 .and_then(|t| t.input_handle().ok());
             if let Some(control) = control {
-                let _ = control.write_input(b"\r");
+                let _ = control.then(1, |c| {
+                    let _ = c.write_input(b"\r");
+                });
             }
         }
         // Not typed (or typed but not sent): the user finds it on the helper's screen; the log says why.
@@ -1645,6 +1722,146 @@ mod tests {
             s.reserve(&caller).is_ok(),
             "the withdrawn start gave its mark back"
         );
+    }
+
+    /// The follow-up "Long prompts written on a shared thread" (review of 94d663035): a helper's first prompt (up to 16 KiB) was
+    /// written on the node's supervision tick, so one helper not reading its input held the supervision of every agent (macOS's input
+    /// queue takes about 1 KiB). Here the helper shows its empty box and never reads, and its input queue is already full; every tick
+    /// still returns at once: the text goes on the terminal's input line, Enter never follows unwritten text, and the prompt is given
+    /// up as text that never showed is.
+    #[test]
+    fn a_helper_that_does_not_read_never_holds_the_tick() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let on_path = |p: &str| {
+            std::env::var_os("PATH").is_some_and(|path| {
+                std::env::split_paths(&path)
+                    .any(|d| d.join(p).is_file() || d.join(format!("{p}.exe")).is_file())
+            })
+        };
+        if !on_path("sh") || !on_path("git") {
+            crate::log_line!("skipped: no `sh` or `git` on PATH");
+            return;
+        }
+        use crate::supervisor::{NodeLimits, RestartPolicy, StartRequest, SupervisorConfig};
+        let dir = std::env::temp_dir().join(format!("agora-spawn-deaf-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let repo = dir.join("proj");
+        std::fs::create_dir_all(&repo).unwrap();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["commit", "-q", "--allow-empty", "-m", "init"][..],
+        ] {
+            let ok = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(args)
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@example.com")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@example.com")
+                .status()
+                .is_ok_and(|s| s.success());
+            assert!(ok, "git {args:?}");
+        }
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: agora_core::NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: crate::terminal::TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        // Shows an empty, idle box and never reads its input (nor echoes it, so the box stays on screen).
+        sup.register(
+            agora_adapters::Manifest::parse(concat!(
+                "kind = \"deaf\"\ndisplay_name = \"D\"\nversion = \"1\"\nmin_engine = 1\n",
+                "[process]\nlaunch = [\"sh\", \"-c\", \"stty -echo; printf 'ready> '; exec sleep 600\"]\n",
+                "[[rules]]\nid = \"box\"\nstate = \"idle\"\npriority = 100\nregion = \"bottom_non_empty_lines(4)\"\n",
+                "all = [{ contains = \"ready>\" }]\n",
+                "[[ready]]\nid = \"empty_box\"\nstate = \"idle\"\npriority = 100\nregion = \"bottom_non_empty_lines(4)\"\n",
+                "all = [{ contains = \"ready>\" }]\n",
+            ))
+            .unwrap(),
+        );
+        let id = sup
+            .start(
+                &StartRequest {
+                    kind: "deaf".into(),
+                    checkout: repo,
+                    worktree_root: dir.join("worktrees"),
+                    name: "deaf".into(),
+                    base: None,
+                },
+                Instant::now(),
+            )
+            .unwrap();
+        // Its box shown (so echo is off) before its input queue is filled.
+        let end = Instant::now() + Duration::from_secs(10);
+        while !sup.screen_check(&id, "").is_some_and(|c| c.ready) {
+            assert!(Instant::now() < end, "the box never showed");
+            std::thread::sleep(LOOK_EVERY);
+        }
+        let control = sup.terminal(&id).unwrap().input_handle().unwrap();
+        let sup = Arc::new(Mutex::new(sup));
+        let stop = |sup: &Mutex<Supervisor>| {
+            let _ = sup.lock().unwrap_or_else(|e| e.into_inner()).stop(&id);
+        };
+        // Its input queue full: lines, so even a terminal in line mode keeps them (about 270 KiB, past every system's buffer).
+        let big = format!("{}\n", "x".repeat(99)).repeat(2700);
+        let filler = std::thread::spawn(move || control.write_input(big.as_bytes()));
+        let s = Arc::new(Spawner::new(
+            "n",
+            &dir,
+            Arc::clone(&sup),
+            Arc::new(NodeApprovals::new("n", Box::new(crate::approvals::DenyAll))),
+            None,
+            Arc::new(crate::chat::ChatBoard::default()),
+        ));
+        s.st().prompts.push(Prompt {
+            agent: id.clone(),
+            parent: AgentId::new("agent-parent"),
+            kind: "deaf".into(),
+            text: "look at the tests".into(),
+            since: Instant::now(),
+            typed: None,
+            written: None,
+            agreed: Agreed::default(),
+        });
+        let mut typed = false;
+        let end = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < end {
+            // On a thread of its own, so a tick that waits for the helper fails the test instead of holding it for 600 s.
+            let (tx, rx) = std::sync::mpsc::channel();
+            let ticking = Arc::clone(&s);
+            std::thread::spawn(move || {
+                let at = Instant::now();
+                ticking.tick();
+                let _ = tx.send(at.elapsed());
+            });
+            let Ok(took) = rx.recv_timeout(Duration::from_secs(5)) else {
+                stop(&sup);
+                panic!("the tick waited on a helper that does not read");
+            };
+            assert!(took < Duration::from_secs(2), "a tick took {took:?}");
+            let st = s.st();
+            if let Some(p) = st.prompts.first() {
+                if let Some(w) = &p.written {
+                    typed = true;
+                    assert!(!w.load(Ordering::Acquire), "written into a full queue");
+                }
+            } else {
+                break;
+            }
+            drop(st);
+            std::thread::sleep(LOOK_EVERY);
+        }
+        let left = s.st().prompts.len();
+        stop(&sup);
+        // Not joined: on Linux a write blocked on a full queue may never return after the program ends (follow-ups).
+        drop(filler);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(typed, "the prompt was never typed");
+        assert_eq!(left, 0, "the unwritten prompt was given up");
     }
 
     #[test]

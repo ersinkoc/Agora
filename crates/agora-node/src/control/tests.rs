@@ -29,7 +29,7 @@ mod resolve_tests {
 mod idempotency_tests {
     use super::*;
 
-    fn git(dir: &Path, args: &[&str]) {
+    pub(super) fn git(dir: &Path, args: &[&str]) {
         let ok = std::process::Command::new("git")
             .arg("-C")
             .arg(dir)
@@ -44,13 +44,13 @@ mod idempotency_tests {
     }
 
     /// Whether `sh` (the test agent) can be found on `PATH`, as in `crates/agora/tests/cli.rs`.
-    fn sh_on_path() -> bool {
+    pub(super) fn sh_on_path() -> bool {
         std::env::var_os("PATH").is_some_and(|p| {
             std::env::split_paths(&p).any(|d| d.join("sh").is_file() || d.join("sh.exe").is_file())
         })
     }
 
-    fn agent_of(r: io::Result<Result<v1::CommandOk, v1::ErrorInfo>>) -> String {
+    pub(super) fn agent_of(r: io::Result<Result<v1::CommandOk, v1::ErrorInfo>>) -> String {
         match r {
             Ok(Ok(v1::CommandOk {
                 result: Some(v1::command_ok::Result::AgentStart(s)),
@@ -948,5 +948,120 @@ mod answer_size_tests {
         assert!(is_git_dir(".GIT. ./HEAD"));
         assert!(!is_git_dir(".github/workflows/ci.yml"));
         assert!(!is_git_dir(".gitignore"));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod prompt_line_tests {
+    use super::idempotency_tests::{agent_of, git, sh_on_path};
+    use super::*;
+
+    /// `lines` lines of 100 bytes: even a terminal in line mode keeps them (Linux drops the excess of one endless line rather than
+    /// wait). 2000 of them (200 KB) are past Linux's 4 KiB line buffer and 64 KiB of pty buffers and macOS's 1 KiB.
+    fn lines(lines: usize) -> String {
+        format!("{}\n", "x".repeat(99)).repeat(lines)
+    }
+
+    /// The follow-up "Long prompts written on a shared thread" (review of 94d663035): a start's prompt and a person's prompt for a
+    /// terminal agent were written on the window's call, which waited until the program read them. Now both go on the terminal's input
+    /// line: into a program that never reads, the start call and a prompt call each answer at once, and the node still answers. The
+    /// line is bounded (agora-ac's review of 06f588351): once it holds 256 KiB not yet taken, the next prompt is refused at once
+    /// (`agent.queue_full`), with nothing queued.
+    #[test]
+    fn a_prompt_into_a_program_that_does_not_read_never_holds_the_start_or_the_prompt_call() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        if !sh_on_path() {
+            crate::log_line!("skipped: no `sh` on PATH (on Windows, add Git's usr\\bin to PATH)");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-ctl-deaf-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let repo = dir.join("proj");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        let mut sup = Supervisor::new(crate::supervisor::SupervisorConfig {
+            node: agora_core::NodeId::new("n"),
+            restart: crate::supervisor::RestartPolicy::default(),
+            terminal: crate::terminal::TerminalOptions::default(),
+            limits: crate::supervisor::NodeLimits::default(),
+        });
+        // Shows a prompt and never reads its input.
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"deaf\"\ndisplay_name = \"D\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\", \"-c\", \"printf 'ready> '; exec sleep 600\"]\n",
+            )
+            .unwrap(),
+        );
+        let ctx = Arc::new(ControlContext::new(
+            Arc::new(Mutex::new(sup)),
+            vec![ProjectEntry {
+                id: "p".into(),
+                name: "proj".into(),
+                root: repo,
+            }],
+            dir.join("worktrees"),
+            "n".into(),
+            None,
+            None,
+            None,
+            Arc::new(crate::chat::ChatBoard::new()),
+        ));
+        let sock = dir.join("c.sock");
+        let server = ControlServer::start(&sock, Arc::clone(&ctx)).unwrap();
+        let stop_all = || {
+            let ids: Vec<AgentId> = ctx.sup().list().into_iter().map(|v| v.id).collect();
+            for id in ids {
+                let _ = ctx.sup().stop(&id);
+            }
+        };
+        // Each call on a thread of its own, so a call that waits for the program fails the test instead of holding it for 600 s.
+        let call = |cmd: Cmd| {
+            let sock = sock.clone();
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let at = Instant::now();
+                let r = Client::connect(&sock).and_then(|mut c| c.call(cmd));
+                let _ = tx.send((at.elapsed(), r));
+            });
+            rx.recv_timeout(Duration::from_secs(20))
+        };
+        let Ok((_, started)) = call(Cmd::AgentStart(v1::AgentStart {
+            kind: "deaf".into(),
+            prompt: lines(2000),
+            ..Default::default()
+        })) else {
+            stop_all();
+            panic!("the start call waited on a program that does not read");
+        };
+        let id = agent_of(started);
+        let prompt = |text: String| {
+            let Ok((took, answer)) = call(Cmd::AgentPrompt(v1::AgentPrompt {
+                agent_id: id.clone(),
+                text,
+            })) else {
+                stop_all();
+                panic!("a prompt call waited on a program that does not read");
+            };
+            assert!(took < Duration::from_secs(5), "a prompt took {took:?}");
+            answer.unwrap()
+        };
+        // 200 KB held by the start, 40 KB more fit; 40 KB after that would pass 256 KiB.
+        assert!(prompt(lines(400)).is_ok());
+        let full = prompt(lines(400)).unwrap_err();
+        assert_eq!(full.code, "agent.queue_full", "{full:?}");
+        // The node is not held either: it lists its agents at once.
+        let Ok((took, listed)) = call(Cmd::AgentList(v1::AgentList::default())) else {
+            stop_all();
+            panic!("the node stopped answering");
+        };
+        assert!(matches!(listed, Ok(Ok(_))), "{listed:?}");
+        assert!(took < Duration::from_secs(5), "the list took {took:?}");
+        stop_all();
+        drop(server);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

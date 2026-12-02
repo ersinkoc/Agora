@@ -535,7 +535,13 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
             }
             if !a.prompt.is_empty() {
                 if let Some(control) = prompt_term {
-                    let _ = crate::task_dispatch::type_prompt(&control, &a.prompt);
+                    // On the terminal's input line, so a program that does not read yet never holds the start call (as a dispatch
+                    // paste); an agent that ended before reading it shows as ended, as before. A new terminal's line is empty, so it
+                    // is never full here.
+                    let prompt = a.prompt.clone();
+                    let _ = control.then(prompt.len(), move |c| {
+                        let _ = crate::task_dispatch::type_prompt(c, &prompt);
+                    });
                 } else if !has_terminal {
                     let _ = submit_to_adapter(ctx, ctx.sup(), &id, &a.prompt, |_| {});
                 }
@@ -678,12 +684,23 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                     Error::new(ErrorCode::AgentNotFound).with("agent_id", a.agent_id.as_str())
                 })?;
             // The write happens after the supervisor lock is let go (seen with WrongStack: text and Enter must be two writes), and so
-            // does the word to the mesh that a person typed.
+            // does the word to the mesh that a person typed. It runs on the terminal's input line, after any prompt or paste before
+            // it: a program that is not reading would otherwise hold this call until it reads (macOS's input queue takes about
+            // 1 KiB). The call answers once it is queued; a program that ends first shows as ended. A line already full (a program
+            // that does not read, sent to again and again) refuses it at once with nothing queued.
             drop(sup);
+            let text = a.text.clone();
+            control
+                .then(text.len(), move |c| {
+                    let _ = crate::task_dispatch::type_prompt(c, &text);
+                })
+                .map_err(|e| match e {
+                    crate::terminal::LineError::Full => line_full(),
+                    crate::terminal::LineError::NoThread(_) => {
+                        Error::new(ErrorCode::AgentNotFound).with("agent_id", a.agent_id.as_str())
+                    }
+                })?;
             person_input(ctx, &id);
-            crate::task_dispatch::type_prompt(&control, &a.text).map_err(|_| {
-                Error::new(ErrorCode::AgentNotFound).with("agent_id", a.agent_id.as_str())
-            })?;
             Ok(ok_empty())
         }
         // ADR-0058: the user's own switch; the supervisor refuses a terminal agent, an adapter without the switch and an id the
@@ -1528,6 +1545,14 @@ pub(super) fn agent_worktree(ctx: &ControlContext, worktree_id: &str) -> Result<
         return Err(invalid("worktree_id"));
     }
     Ok(wt)
+}
+
+/// `agent.queue_full` for a terminal whose input line holds as much as it takes ([`crate::terminal::InputLine`]): nothing was queued.
+pub(super) fn line_full() -> Error {
+    Error::new(ErrorCode::AgentQueueFull).with(
+        "limit",
+        i64::try_from(crate::terminal::LINE_JOBS).unwrap_or(i64::MAX),
+    )
 }
 
 /// A person wrote to the agent (typed into its terminal or prompted it): its mesh connections' `inbox_wait` calls end at once
