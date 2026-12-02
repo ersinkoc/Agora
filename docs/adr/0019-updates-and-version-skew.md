@@ -152,6 +152,13 @@ version in `run/node.version` within 60 s: "started on this machine" (control so
 (on macOS an ad hoc signed build may need the Local Network permission again, which `agora status` names). The program Windows moves
 aside (`.old`, `.old-<pid>-<n>`) is removed when the supervisor starts. `update.auto` is read and not used yet; step 5 is next.
 
+Fixed (2026-12-02, t-645): the stages a node says. While it updates: `downloading`, `restarting`, `refused` (a swap that fails leaves
+the old program running and says `refused` with its code). Before the swap the node writes its own `<data>/update-pending` (`version
+sha256 person|policy`, whole and durable, never through a link); the node that starts next reads it once (a small regular file, no link
+followed) and says `done` when it runs that release, `put_back` when `update-failed` holds exactly that version and SHA-256, and nothing
+otherwise. So a put-back is said only by a program put back that has this (updates made from the first release after 0.3.50 on); a window counts a node back
+online on the new version, with no refusal or put-back said, as done, and a put-back said later still stops a whole-fleet update.
+
 Built (2026-12-02, t-645): step 5. One machine from its menu, then the whole fleet one machine at a time (decision 8), each at its own
 signed decision; `NodeOnline` names the node's `release_target` and `update_channel`, kept in `NodeSnapshot`. For decision 9 the hub
 marks the node of its own home: `NodeSnapshot.hub_local` (field 22), set by the hub alone and only in the owner's unscoped snapshot,

@@ -43,8 +43,10 @@ export function MachineUpdate({ machine, offer, hubVersion, hubMachine, actions,
   const progress = since.current !== undefined && machine.update && machine.update.version === offer.version && machine.update.atMs > since.current
     ? machine.update
     : undefined;
-  const updated = machine.build === offer.version;
   const refused = progress?.stage === 'refused' || progress?.stage === 'put_back';
+  // Back on the new version, online, with no refusal or put-back said for this send: done (a done word is not needed, an older
+  // program never says it). A put-back said later still wins: the machine runs the previous version again.
+  const updated = machine.online && machine.build === offer.version && !refused;
   // Before it is sent the offer must still fit the live machine: online, taking updates, and older than the offer.
   const stale = !sent && (!updatable(machine) || compareVersions(machine.build ?? '', offer.version) >= 0);
   const send = async () => {
@@ -64,12 +66,12 @@ export function MachineUpdate({ machine, offer, hubVersion, hubMachine, actions,
     }
   };
   const failureText = (code: string) => updateFailureText(code, offer, hubVersion);
-  const stageText = updated
-    ? t('machine-update-done', { version: offer.version })
-    : progress?.stage === 'put_back'
-      ? t('machine-update-put-back', { version: offer.version })
-      : progress?.stage === 'refused'
-        ? failureText(progress.code)
+  const stageText = progress?.stage === 'put_back'
+    ? t('machine-update-put-back', { version: offer.version })
+    : progress?.stage === 'refused'
+      ? failureText(progress.code)
+      : updated
+        ? t('machine-update-done', { version: offer.version })
         : t(`machine-update-stage-${(progress?.stage ?? 'sent').replace('_', '-')}`);
   // Away while it restarts is expected; before that, the machine went out of reach with the update asked.
   const away = sent && !machine.online && !updated && !refused && progress?.stage !== 'restarting';

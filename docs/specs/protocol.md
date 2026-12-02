@@ -1844,7 +1844,10 @@ Otherwise a window keeps the mark of its last snapshot (connected, resuming afte
 until its next one; the mark only orders the fleet update and words the dialog, it never decides what is updated.
 The window takes that machine last in a whole-fleet update and says it shares the hub's home.
 `NodeUpdateProgress` (Event 114: `node_id`, `version`, `stage` one of `downloading`, `verifying`, `restarting`, `done`, `refused`,
-`put_back`, `code`, `at_ms`) says how it goes; a member's scope never gets it. Errors: the eleven `update.*` codes (error-codes.md).
+`put_back`, `code`, `at_ms`) says how it goes; a member's scope never gets it. The node says `downloading`, `restarting` and `refused`
+while it updates; the node that starts next says `done` (it runs the release handed over) or `put_back` (its supervisor put the previous
+program back and recorded the release as failed), read once from the node's own `<data>/update-pending`, written just before the swap;
+a put-back is said only by a program put back that has this, and a window takes a node back online on the new version as done. Errors: the eleven `update.*` codes (error-codes.md).
 What a node checks and when it applies one: ADR-0019 Amendment A.
 
 ## Helpers on another machine (ADR-0119)

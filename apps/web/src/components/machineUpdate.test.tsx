@@ -130,4 +130,16 @@ describe('updating a machine', () => {
     at(undefined);
     expect(text()).toContain('If this machine also runs your Agora');
   });
+
+  it('is done once back on the new version without a done word, and says a put-back said after that', async () => {
+    const a = actions(async () => {});
+    show(machine(), a);
+    await act(async () => { button(/^Update to/)!.click(); });
+    await settle();
+    show(machine({ build: '0.3.50', update: { version: '0.3.50', stage: 'restarting', code: '', atMs: 2 } }), a);
+    expect(text()).toContain('The machine runs 0.3.50 now.');
+    show(machine({ build: '0.3.50', update: { version: '0.3.50', stage: 'put_back', code: '', atMs: 3 } }), a);
+    expect(text()).not.toContain('The machine runs 0.3.50 now.');
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('went back to the version it ran');
+  });
 });

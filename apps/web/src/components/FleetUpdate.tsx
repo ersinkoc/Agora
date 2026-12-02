@@ -1,7 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
-import { alreadyThere, fits, fleetOrder, follow, stopAfter, type FleetStep } from '../net/fleetUpdate';
+import { alreadyThere, fits, fleetOrder, follow, stopAfter, wentBack, type FleetStep } from '../net/fleetUpdate';
 import type { UpdateActions, UpdateOffer } from '../net/nodeUpdate';
 import type { MachineModel } from '../net/view';
 import { Icon } from './Icon';
@@ -40,13 +40,22 @@ export function FleetUpdate({ machines, entries, hubVersion, hubMachine, actions
   const live = (id: string) => machines.find((m) => m.id === id);
   const usable = steps.filter((s) => chosen.has(s.machine.id) && fits(live(s.machine.id), s.offer));
 
-  // Asks the machine at `from` (or the next one that still needs it), unless the run was stopped.
+  // A machine counted done that went back (a put-back said later, or the previous version again): it fails there, and no machine
+  // after it is asked. The list with it marked, or undefined.
+  const back = (list: FleetStep[]): FleetStep[] | undefined => {
+    const at = list.findIndex((s) => wentBack(s, liveRef.current.find((m) => m.id === s.machine.id)));
+    return at < 0 ? undefined : stopAfter(list.map((s, j) => (j === at ? { ...s, state: 'failed', code: 'put_back' } : s)), at);
+  };
+
+  // Asks the machine at `from` (or the next one that still needs it), unless the run was stopped or a machine done went back.
   const run = async (from: number) => {
     for (let i = from; i < stepsRef.current.length; i++) {
       const list = stepsRef.current;
       const step = list[i];
       if (!step || step.state !== 'waiting') continue;
       if (stoppingRef.current) { end(stopAfter(list, i - 1)); return; }
+      const wentBackList = back(list);
+      if (wentBackList) { end(wentBackList); return; }
       const now = liveRef.current.find((m) => m.id === step.machine.id);
       if (alreadyThere(now, step.offer)) { commit(list.map((s, j) => (j === i ? { ...s, state: 'skipped' } : s))); continue; }
       if (!fits(now, step.offer)) { end(stopAfter(list.map((s, j) => (j === i ? { ...s, state: 'failed', code: 'stale' } : s)), i)); return; }
@@ -67,6 +76,14 @@ export function FleetUpdate({ machines, entries, hubVersion, hubMachine, actions
   // Follows the machine being updated; once it is done, the next one is asked; a failure stops the rest.
   useEffect(() => {
     if (phase !== 'running') return;
+    // A machine done that goes back while another is updated: the one in hand finishes on its machine, nothing after it is asked.
+    const marked = back(stepsRef.current);
+    if (marked) {
+      stoppingRef.current = true;
+      setStopping(true);
+      if (marked.some((s) => s.state === 'updating' || s.state === 'sending')) commit(marked);
+      else { end(marked); return; }
+    }
     const list = stepsRef.current;
     const i = list.findIndex((s) => s.state === 'updating');
     const step = list[i];

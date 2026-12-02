@@ -93,4 +93,23 @@ describe('updating the whole fleet', () => {
     expect(text()).toContain('a did not update');
     expect(text().match(/Not asked\./g)).toHaveLength(2);
   });
+
+  it('a machine counted done that is put back later stops the rest at it, also while the next one is updated', async () => {
+    const update = vi.fn(async (_node: string) => {});
+    show(ids.map((id) => m(id)), update);
+    await act(async () => { button(/^Update 3 machines/)!.click(); });
+    await settle();
+    // a is back on the new version without a done word (an older program): b is asked.
+    show([m('a', { build: '0.3.50', update: { version: '0.3.50', stage: 'restarting', code: '', atMs: 3 } }), m('b'), m('c')], update);
+    await settle();
+    expect(update.mock.calls.map((c) => c[0])).toEqual(['a', 'b']);
+    // While b updates, a says its new program did not stay up: b finishes on its machine, c is never asked.
+    show([m('a', { update: { version: '0.3.50', stage: 'put_back', code: '', atMs: 9 } }), m('b'), m('c')], update);
+    await settle();
+    show([m('a', { update: { version: '0.3.50', stage: 'put_back', code: '', atMs: 9 } }), done('b', 12), m('c')], update);
+    await settle();
+    expect(update.mock.calls.map((c) => c[0])).toEqual(['a', 'b']);
+    expect(text()).toContain('a did not update, so the machines after it were not asked.');
+    expect(text()).toContain('went back to the version it ran');
+  });
 });

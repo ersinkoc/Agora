@@ -159,8 +159,10 @@ node would refuse for its size (a manifest over 64 KiB, a program over 200 MiB) 
 have an offer. The dialog lists them as they were when it opened (name and id, version now and new, the agents that keep running), the
 hub's version, and each one chosen (a box per machine; one that no longer fits cannot be chosen); **Cancel** is first and focused. Then
 one machine at a time: its decision is signed when its turn comes (one decision names one machine), and the next is asked only after the
-machine said done for this send and is back on the new version (a window that
-connected again has lost what the machine said, so there the new version, online, with nothing said since, is enough); a dot and a line per machine say where each stands. A machine already
+machine is back, online, on the new version with no refusal or put-back said for this send (a done word is not needed: an older
+program never says it, and a window that connected again has lost what the machine said); a dot and a line per machine say where each
+stands. A machine counted done that says later that its update was put back (its new program did not stay up), or runs an older
+version again, fails there: no machine after it is asked, while the one in hand finishes on its machine. A machine already
 on the version by then is skipped; one that no longer fits when its turn comes (offline, no longer taking updates), a refusal, or a
 put-back stops the rest, which read "Not asked", and the dialog says which machine and why. **Stop after this machine** never stops a
 machine in the middle; the dialog closes only once nothing is being updated. The hub's own machine goes last and says what that does to

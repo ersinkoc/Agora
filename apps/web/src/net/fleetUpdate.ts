@@ -1,9 +1,9 @@
 // ADR-0019 Amendment A decision 8 (t-645 step 3): the whole fleet, one machine at a time. Each machine gets its own signed decision,
 // signed only when its turn comes (a decision names one node and lives 5 minutes); the next machine is asked only after the previous one
-// said `done` for this send and runs the new version (after the window connected again: runs it, nothing said since); the first
-// failure or put-back stops the rest. The hub's own machine goes last.
+// is back on the new version with no refusal or put-back said for this send; the first failure or put-back stops the rest, also a
+// put-back a machine counted done says later (its new program did not stay up). The hub's own machine goes last.
 // This file is the plain part: what a step is, whether a machine still fits its offer, and what the live machine says about a step.
-import { compareVersions, updatable, type UpdateOffer } from './nodeUpdate';
+import { compareVersions, updatable, versionShape, type UpdateOffer } from './nodeUpdate';
 import type { MachineModel } from './view';
 
 export type FleetStepState = 'waiting' | 'sending' | 'updating' | 'done' | 'skipped' | 'failed' | 'not_sent';
@@ -42,10 +42,18 @@ export function follow(step: FleetStep, live: MachineModel | undefined): FleetSt
   const word = live.update && live.update.version === step.offer.version && live.update.atMs > (step.since ?? 0) ? live.update : undefined;
   if (word?.stage === 'refused') return { ...step, state: 'failed', stage: word.stage, code: word.code || 'update.failed' };
   if (word?.stage === 'put_back') return { ...step, state: 'failed', stage: word.stage, code: 'put_back' };
-  // Done once the machine is back, online, on the new version, and said done for this send. A window that connected again has lost
-  // the machine's words (the hub's snapshot does not keep them), so with no word after this send the new version, online, is enough.
-  if ((!word || word.stage === 'done') && live.online && live.build === step.offer.version) return { ...step, state: 'done', stage: 'done' };
+  // Done once the machine is back, online, on the new version, with no refusal or put-back said for this send. A done word is not
+  // needed: an older program never says it, and a window that connected again has lost the machine's words (the snapshot keeps none).
+  if (live.online && live.build === step.offer.version) return { ...step, state: 'done', stage: 'done' };
   return word && word.stage !== step.stage ? { ...step, stage: word.stage } : step;
+}
+
+/** Whether a machine already counted done went back: it said its update was put back after this send (the new program did not stay
+ *  up), or it runs another version again. A machine that is only away is not. */
+export function wentBack(step: FleetStep, live: MachineModel | undefined): boolean {
+  if (step.state !== 'done' || !live) return false;
+  const word = live.update && live.update.version === step.offer.version && live.update.atMs > (step.since ?? 0) ? live.update : undefined;
+  return word?.stage === 'put_back' || (live.online && versionShape(live.build ?? '') && compareVersions(live.build ?? '', step.offer.version) < 0);
 }
 
 /** When the run stops at the step `at` (a failure, or the person stopped it), the ones after it that waited are never sent. */

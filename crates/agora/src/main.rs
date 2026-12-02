@@ -1094,6 +1094,8 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
     let run_dir = h.join("run");
     let _ =
         agora_node::updates::write_started(&run_dir, env!("CARGO_PKG_VERSION"), std::process::id());
+    // ...and how the update the previous node handed over went (done, or put back by the supervisor).
+    node.updates.report_previous();
     // Under a supervisor that restarts into an update (it names the program it runs), the node can put a release in place and hand
     // over: a clean stop, then the end with EXIT_UPDATE.
     let update_exit = Arc::new(AtomicBool::new(false));

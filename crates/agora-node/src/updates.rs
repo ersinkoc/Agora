@@ -435,6 +435,57 @@ pub fn record_failed(data_dir: &Path, version: &str, sha256: &str) -> std::io::R
     agora_platform::write_private(&path, text.as_bytes())
 }
 
+/// `<data>/update-pending`: the release this node is about to hand over to its supervisor (`version sha256 person|policy`), written
+/// before the swap by the node itself (so any supervisor will do) and read once by the node that starts next: the new release says it
+/// is done, the program put back says the release was put back (ADR-0019 Amendment A; the supervisor's own notes stay local).
+pub const PENDING_FILE: &str = "update-pending";
+
+/// Records the release about to be put in place, and whether this node's policy asked for it (`update.auto`) or a person did.
+pub fn record_pending(
+    data_dir: &Path,
+    version: &str,
+    sha256: &str,
+    by_policy: bool,
+) -> std::io::Result<()> {
+    let by = if by_policy { "policy" } else { "person" };
+    // Whole and on disk before the swap (beside it and renamed over it, never through a link).
+    agora_platform::write_private_durable(
+        &data_dir.join(PENDING_FILE),
+        format!("{version} {sha256} {by}\n").as_bytes(),
+    )
+}
+
+/// How the update the previous node handed over went, read once by this node (`current` is its version) and forgotten: `done` when
+/// it runs that release, `put_back` when that release was recorded as failed meanwhile (the supervisor put the previous program back),
+/// nothing otherwise (it ended before the swap, another release failed, or the file is garbled): never a guess. With whether the
+/// policy asked for it.
+pub fn previous_outcome(data_dir: &Path, current: &str) -> Option<(String, &'static str, bool)> {
+    let path = data_dir.join(PENDING_FILE);
+    // A small regular file of this node's own, never through a link; read once, whatever it holds.
+    let bytes = agora_platform::read_small_regular_file_no_follow(&path, 4096);
+    let _ = std::fs::remove_file(&path);
+    let bytes = bytes.ok()?;
+    let text = std::str::from_utf8(&bytes).ok()?;
+    let mut words = text.split_whitespace();
+    let (version, sha256, by) = (words.next()?, words.next()?, words.next()?);
+    let whole = words.next().is_none()
+        && agora_protocol::release::version_shape(version)
+        && sha256.len() == 64
+        && sha256.bytes().all(|b| b.is_ascii_hexdigit())
+        && matches!(by, "person" | "policy");
+    if !whole {
+        return None;
+    }
+    let stage = if version == current {
+        "done"
+    } else if failed_before(data_dir, version, sha256) {
+        "put_back"
+    } else {
+        return None;
+    };
+    Some((version.to_string(), stage, by == "policy"))
+}
+
 /// A node's updates from its hub: the checks a `NodeUpdate` passes before anything is fetched, the fetch on a thread of its own, its
 /// progress as `NodeUpdateProgress` events, one at a time.
 pub struct Updates {
@@ -513,6 +564,15 @@ impl Updates {
         self.target = Some(target.to_string());
         self.supervisor = supervisor;
         self
+    }
+
+    /// Says how the update the previous node handed over went (`done` or `put_back`, [`previous_outcome`]), once this node is up on
+    /// the machine; the event waits in the buffer until the hub is reached.
+    pub fn report_previous(&self) {
+        if let Some((version, stage, _by_policy)) = previous_outcome(&self.data_dir, &self.current)
+        {
+            progress(self.events.as_deref(), &self.node_id, &version, stage, "");
+        }
     }
 
     /// `NodeUpdate`, from the hub or the local socket alike: a person's signed decision ([`crate::grants::Grants::node_update_action`],
@@ -637,10 +697,14 @@ fn fetch_and_apply(
     let staging = fresh_staging(data_dir)?;
     let result = fetch_release(source, &key, wanted, &staging).and_then(|(file, target)| {
         say("restarting", "");
+        // Read by the node that starts next, to say whether this release started or was put back.
+        record_pending(data_dir, &wanted.version, &target.sha256, false)
+            .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "update.pending"))?;
         apply.apply(&file, &target, &wanted.version)
     });
     if result.is_err() {
         let _ = std::fs::remove_dir_all(&staging);
+        let _ = std::fs::remove_file(data_dir.join(PENDING_FILE));
     }
     result
 }
@@ -1317,5 +1381,149 @@ mod tests {
             1
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0019 Amendment A (review of t-645 step 3): the node that starts next says how the update its predecessor handed over went.
+    #[test]
+    fn the_next_node_says_whether_the_handed_over_release_is_done_or_was_put_back_and_nothing_else()
+    {
+        let data = staging("pending");
+        let sha = "a".repeat(64);
+        let outcome = |current: &str| previous_outcome(&data, current);
+        // The new release started: done, said once.
+        record_pending(&data, "0.3.50", &sha, false).unwrap();
+        assert_eq!(outcome("0.3.50"), Some(("0.3.50".into(), "done", false)));
+        assert!(!data.join(PENDING_FILE).exists());
+        assert_eq!(outcome("0.3.50"), None);
+        // The supervisor put the previous program back and recorded exactly that release: put back, by the policy here.
+        record_pending(&data, "0.3.51", &sha, true).unwrap();
+        record_failed(&data, "0.3.51", &sha).unwrap();
+        assert_eq!(outcome("0.3.50"), Some(("0.3.51".into(), "put_back", true)));
+        // Another binary of that version failed, or none did (it ended before the swap): nothing, and the record is gone.
+        record_pending(&data, "0.3.51", &"b".repeat(64), false).unwrap();
+        assert_eq!(outcome("0.3.50"), None);
+        record_pending(&data, "0.3.52", &sha, false).unwrap();
+        assert_eq!(outcome("0.3.50"), None);
+        assert!(!data.join(PENDING_FILE).exists());
+        // A garbled record says nothing and is removed.
+        for garbled in [
+            "",
+            "0.3.50",
+            "0.3.50 xyz person",
+            "../0.3.50 aaaa person",
+            "0.3.50 aa person extra",
+        ] {
+            std::fs::write(data.join(PENDING_FILE), garbled).unwrap();
+            assert_eq!(outcome("0.3.50"), None, "{garbled:?}");
+            assert!(!data.join(PENDING_FILE).exists());
+        }
+        std::fs::write(data.join(PENDING_FILE), format!("0.3.50 {sha} someone")).unwrap();
+        assert_eq!(outcome("0.3.50"), None);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// The record is written only once the release passed every check, just before the swap, and removed when the swap fails.
+    #[test]
+    fn the_pending_record_is_there_for_the_swap_and_gone_when_the_swap_fails() {
+        struct Sees(PathBuf, Mutex<Option<bool>>, bool);
+        impl Apply for Sees {
+            fn apply(&self, _: &Path, _: &release::Target, _: &str) -> Result<(), Error> {
+                *self.1.lock().unwrap() = Some(self.0.join(PENDING_FILE).exists());
+                if self.2 {
+                    Err(Error::new(ErrorCode::Internal).with("incident_id", "update.swap"))
+                } else {
+                    Ok(())
+                }
+            }
+        }
+        for fails in [false, true] {
+            let key = Key::new();
+            let hub = Hub::new(&key, &program());
+            let w = wanted(&hub);
+            let home = staging(if fails { "pending-fail" } else { "pending-ok" });
+            let data = home.join("data");
+            std::fs::create_dir_all(&data).unwrap();
+            std::fs::write(home.join("release-key"), key.public_text()).unwrap();
+            let sees = Sees(data.clone(), Mutex::default(), fails);
+            let said = Mutex::new(Vec::new());
+            let say = |stage: &str, code: &str| {
+                said.lock()
+                    .unwrap()
+                    .push((stage.to_string(), code.to_string()))
+            };
+            let got = fetch_and_apply(&hub, &sees, &home.join("release-key"), &w, &data, &say);
+            assert_eq!(*sees.1.lock().unwrap(), Some(true), "fails: {fails}");
+            assert_eq!(got.is_err(), fails);
+            assert_eq!(data.join(PENDING_FILE).exists(), !fails);
+            if !fails {
+                assert_eq!(
+                    previous_outcome(&data, VERSION),
+                    Some((VERSION.into(), "done", false))
+                );
+            }
+            let _ = std::fs::remove_dir_all(&home);
+        }
+        // A release that does not check out never gets a record.
+        let key = Key::new();
+        let mut hub = Hub::new(&key, &program());
+        hub.flip = Some(10);
+        let w = wanted(&hub);
+        let home = staging("pending-bad");
+        let data = home.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(home.join("release-key"), key.public_text()).unwrap();
+        let sees = Sees(data.clone(), Mutex::default(), false);
+        assert!(fetch_and_apply(
+            &hub,
+            &sees,
+            &home.join("release-key"),
+            &w,
+            &data,
+            &|_, _| {}
+        )
+        .is_err());
+        assert_eq!(*sees.1.lock().unwrap(), None);
+        assert!(!data.join(PENDING_FILE).exists());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// The node that starts says it in its buffer, after anything a window saw before the update, until the hub is reached.
+    #[test]
+    fn the_done_word_waits_in_the_buffer_with_a_time_after_the_update() {
+        let home = staging("pending-sink");
+        let data = home.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let sink =
+            Arc::new(crate::daemon::EventSink::open(&home.join("events"), "node-a").unwrap());
+        let before = crate::grants::now_ms();
+        record_pending(&data, VERSION, &"a".repeat(64), false).unwrap();
+        let u = Updates::new(
+            "node-a",
+            grants(&device()),
+            &data,
+            false,
+            Some(Arc::clone(&sink)),
+        )
+        .with_versions(VERSION, TARGET, true);
+        u.report_previous();
+        let said: Vec<_> = sink
+            .events_after(0)
+            .into_iter()
+            .filter_map(|e| match e.body {
+                Some(v1::event::Body::NodeUpdateProgress(p)) => Some(p),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(said.len(), 1);
+        assert_eq!(
+            (
+                said[0].version.as_str(),
+                said[0].stage.as_str(),
+                said[0].node_id.as_str()
+            ),
+            (VERSION, "done", "node-a")
+        );
+        assert!(said[0].at_ms >= before);
+        let _ = std::fs::remove_dir_all(&home);
     }
 }
