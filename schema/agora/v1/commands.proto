@@ -188,6 +188,12 @@ message CommandRequest {
     AgentAccounts agent_accounts = 167;
     // ADR-0089 decision 5: reads only the saved earlier session; requires chat.history.earlier.v1.
     ChatEarlierHistory chat_earlier_history = 168;
+    // ADR-0086 step 2 (M3.9): the hub's next record, unsigned, for the owner's window to sign (owner only, client -> hub).
+    HubRecordDraft hub_record_draft = 169;
+    // The owner's signed record, to keep and to give to the nodes (owner only, client -> hub).
+    HubRecordPublish hub_record_publish = 170;
+    // The current record, to a node with the capability `hub.record` (hub -> node), on connecting and on each publish.
+    HubRecordOffer hub_record_offer = 171;
   }
 }
 
@@ -288,6 +294,8 @@ message CommandOk {
     ChatHistoryResult chat_history = 73;
     // ADR-0134 decision 4 (M3.10).
     AgentAccountsResult agent_accounts = 74;
+    // ADR-0086 step 2 (M3.9).
+    HubRecordDraftResult hub_record_draft = 75;
   }
 }
 
@@ -1639,4 +1647,18 @@ message AgentSignInAuthorization {    // the shape of AgentInstallAuthorization
 // ends comes as `AgentSignInEnded`.
 message AgentSignInAccepted {
   string terminal_id = 1;
+}
+
+// ADR-0086 step 2 (M3.9): the hub record (devices.proto `HubRecord`) as the hub would publish it next.
+message HubRecordDraft {}
+// The record with every field but `signer_device_id` and `signature`: this hub's group, the next (epoch, serial), its name, the addresses
+// it serves on, its CA and the current record's hash.
+message HubRecordDraftResult {
+  HubRecord record = 1;
+}
+message HubRecordPublish {
+  HubRecord record = 1;
+}
+message HubRecordOffer {
+  HubRecord record = 1;
 }

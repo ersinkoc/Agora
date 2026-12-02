@@ -607,6 +607,8 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         // ADR-0070, ADR-0073, ADR-0053: presence, forgetting a machine and forgetting an agent (named by its hub-wide key, which
         // holds its node) are the hub's own facts.
         Body::NodeLink(_) => return Err("node_link"),
+        // ADR-0086 step 2: the hub record is the hub's own fact (signed by the owner, kept by the hub).
+        Body::HubRecordPublished(_) => return Err("hub_record_published"),
         Body::NodeCapabilitiesChanged(_) => return Err("node_capabilities_changed"),
         Body::TaskHandoffDeliveryChanged(_) => return Err("task_handoff_delivery_changed"),
         Body::TaskReviewChanged(_) => return Err("task_review_changed"),
@@ -1589,6 +1591,8 @@ impl View {
             // t-606: a pending sign-in of the producer's machine, as it announced it; ended by its outcome or the node's next start.
             // ADR-0019 Amendment A (t-601): the view keeps nothing of an update's progress yet (hub delivery step).
             Body::NodeUpdateProgress(_) => {}
+            // ADR-0086 step 2: kept by the hub's settings, not by the view (the hub step).
+            Body::HubRecordPublished(_) => {}
             Body::AgentSignInRequired(e) => {
                 let id = e.agent_id.as_str();
                 if !id.is_empty() && !id.contains('/') && id.len() <= 64 && e.methods.len() <= 8 {

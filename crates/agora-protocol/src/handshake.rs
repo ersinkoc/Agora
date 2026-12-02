@@ -115,6 +115,8 @@ pub fn negotiate(
         server_time_ms: now_ms,
         // ADR-0106: a hub fills it in for a client connection, from the person's access; a node's stays unspecified.
         person_role: crate::v1::PersonRole::Unspecified as i32,
+        // ADR-0086 step 2: a hub fills it in from the record in force; a node's stays 0.
+        hub_epoch: 0,
     })
 }
 
@@ -169,6 +171,7 @@ mod tests {
             capabilities: caps.iter().map(|s| s.to_string()).collect(),
             build: "test".into(),
             locale: None,
+            known_hub_epoch: 0,
         }
     }
 

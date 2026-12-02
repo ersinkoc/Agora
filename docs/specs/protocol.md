@@ -1156,6 +1156,56 @@ or when a device it already trusts signs an **endorsement** of it. The hub only 
 Shared vectors for the four signed messages and the fingerprint, checked by the node, the terminal client and the web window:
 `schema/fixtures/signing/device-trust-v1.json`.
 
+### The hub record (ADR-0086 step 2, M3.9)
+
+All additions; nothing published changed. One hub, epoch 1: no takeover yet (ADR-0086 step 3). Nothing here is on an agent's path: a
+node with no record, a refused record or no hub keeps its agents running.
+- **The record** (`HubRecord`, devices.proto): `group_id` (32 lowercase hex, made once by the hub at its first start, kept in its
+  `settings`, so `agora hub export` carries it), `epoch` (1 for the first hub, one more when another machine with another CA becomes
+  the hub), `serial` (one more for each record of the same hub within an epoch), `hub_name`, `addresses` (`host:port`, at most 8, each a
+  name in the hub's server certificate, in the order a node tries them), `ca_fingerprint` (SHA-256 of the CA certificate's DER, 64
+  lowercase hex), `ca_cert_pem` (must hash to the fingerprint), `previous_record_hash` (empty for the first), `issued_at_ms`,
+  `signer_device_id`, `signature` (ES256, 64 bytes). Records are ordered by `(epoch, serial)` only. **A record does not expire**: it is
+  in force until a newer one, and an expiry would cut a machine off its hub while the owner is away. **`issued_at_ms` is shown only**:
+  no check reads it (order, not time, decides; a future-skew check would refuse a valid record from a device whose clock runs ahead, as
+  ADR-0085 Amendment A had to allow for certificates).
+- **Signed bytes** (`agora-hub-record-v1`, `agora_protocol::hub_record::signed_message`): the domain, one NUL byte, then `F(group_id)
+  F(epoch) F(serial) F(hub_name) F(count of addresses)`, `F(address)` each in order, `F(ca_fingerprint) F(previous_record_hash)
+  F(issued_at_ms) F(signer_device_id)`, where `F(x)` is the decimal byte length of `x`, `:`, then `x`, and numbers are canonical
+  decimals. The PEM and the signature are not signed. **The record's hash** is SHA-256 of these bytes. Vectors:
+  `schema/fixtures/signing/hub-record-v1.json`.
+- **Who signs: one of the owner's own devices**, never the hub (its CA key is on the hub; a record the hub could sign would let a
+  stolen hub machine or a copied database claim to be the hub). At the node the signer must, at the moment the record arrives:
+  be in the node's trusted-devices file **as the owner's** (a node marks an entry as the owner's when it trusts a device the hub lists as
+  the owner's, or one the person at the machine adds by hand, or one an owner's device endorses; a device of another person trusted with
+  `--include-others` is not, and an entry written before this marker is not until the owner marks it with `agora node trust --from-hub`),
+  not limited to some projects (ADR-0049), below the endorsement depth limit (as an endorser), and **not revoked at all**: a revocation
+  of the signer refuses every record that arrives after it, whatever `issued_at_ms` says (a revoked device could otherwise backdate one).
+  A record already kept stays in force when its signer is revoked later (it grants nothing by itself; the pinned CA still decides who can
+  serve), but nothing new from that signer is taken.
+- **Bound to what the machine joined:** the first record a node accepts must name the CA it pinned when it joined
+  (`hub.record_other_group` otherwise); that fixes the group, and every later record must carry the same `group_id`. Until ADR-0086 step 3,
+  every record must name a CA the node already pins.
+- **Order:** a record not newer than the kept one is refused (`hub.record_stale`, with the kept pair): a replay or a rollback changes
+  nothing. The same `(epoch, serial)` with the same hash is nothing new; with another hash it is a conflict (`hub.record_conflict`): both
+  are refused, the kept one stays, and the owner is told. A newer record whose `previous_record_hash` is not the kept one's hash is taken
+  when it passes every other check (a machine that missed one is not stuck), and the node notes the gap.
+- **Commands.** `HubRecordDraft` (`CommandRequest` 169, the owner's window to the hub) answers `HubRecordDraftResult` (`CommandOk` 75):
+  the record the hub would publish next, unsigned (its group, the next `(epoch, serial)`, its name, its addresses, its CA, the current
+  hash). The owner's window shows it once as a card and signs it only when the owner confirms; nothing signs a record by itself.
+  `HubRecordPublish` (170, the owner only) hands the signed record to the hub, which checks it as a node would against the owner's
+  devices it knows, keeps it (`settings`), records `HubRecordPublished` (`Event` 116, producer `hub`) and offers it to the nodes:
+  `HubRecordOffer` (171, hub to node, capability `hub.record`) on each connection and on each publish; the node answers empty or one of the
+  codes above, which the hub writes to its audit trail.
+- **Who sees it.** The record (its addresses are internal facts) is in the owner's full snapshot (`Snapshot.hub_record`, 16) and its
+  events only; members, viewers and scoped windows never get it.
+- **The node keeps** the record it accepted in its link folder (owner-only, written whole), across restarts, and dials the link's
+  address first, then the record's other addresses in order, each still checked against the pinned CA and the certificate's names.
+- **Fencing.** `Hello.known_hub_epoch` (6): the highest epoch the sender accepted (0: none); `Welcome.hub_epoch` (6): the hub's own (0:
+  none). A hub told of a higher epoch than its own refuses that connection with `hub.superseded {epoch}`, writes it to its audit trail
+  and its log, and says it in the owner's window: it never drops a node without saying why. With one hub at epoch 1 this does not happen
+  in use; it is there for ADR-0086 step 3.
+
 ### Pairing (ADR-0065)
 
 The hub answers these messages (`schema/agora/v1/pairing.proto`, `docs/specs/pairing.md` is the design and section 12 says how the hub core

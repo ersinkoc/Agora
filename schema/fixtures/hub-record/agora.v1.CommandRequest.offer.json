@@ -1,0 +1,5 @@
+{
+  "requestId": "hub-record-offer",
+  "targetNode": "laptop",
+  "hubRecordOffer": { "record": { "groupId": "0123456789abcdef0123456789abcdef", "epoch": "1", "serial": "1", "hubName": "blackview", "addresses": ["blackview.local:7443", "192.168.1.20:7443"], "caFingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", "caCertPem": "-----BEGIN CERTIFICATE-----", "issuedAtMs": "1700000000000", "signerDeviceId": "browser-1", "signature": "AQID" } }
+}

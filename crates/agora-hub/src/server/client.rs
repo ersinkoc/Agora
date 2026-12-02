@@ -79,6 +79,8 @@ pub(super) fn snapshot_for_client_marked(
     let shown = view.shown();
     let view: &View = &shown;
     let mut snapshot = v1::Snapshot {
+        // ADR-0086 step 2: the owner's only; filled once the hub keeps a record.
+        hub_record: None,
         // t-606: the pending sign-ins, the owner's only (signing an agent in acts for the machine's account).
         sign_ins: if owner {
             view.sign_ins

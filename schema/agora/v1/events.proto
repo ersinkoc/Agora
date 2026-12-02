@@ -3,6 +3,7 @@ syntax = "proto3";
 package agora.v1;
 
 import "agora/v1/common.proto";
+import "agora/v1/devices.proto";
 import "agora/v1/github.proto";
 import "agora/v1/preview.proto";
 import "agora/v1/release.proto";
@@ -98,6 +99,8 @@ message Event {
     // ADR-0019 Amendment A (t-601): how a node's update goes, recorded by the node.
     NodeUpdateProgress node_update_progress = 114;
     GitHubDeliveryObserved github_delivery_observed = 115; // ADR-0144, hub projection only.
+    // ADR-0086 step 2 (M3.9): the owner published a hub record (producer `hub`); the owner's full windows only.
+    HubRecordPublished hub_record_published = 116;
     // ADR-0095, capability `task.dispatch`: a person gave a task to an agent (the audit record of `TaskDispatch`).
     TaskDispatched task_dispatched = 68;
     // ADR-0057: the node refused an agent's `agent_start` before any approval was asked (limits, folder, kind).
@@ -706,4 +709,9 @@ enum SignInOutcome {
   SIGN_IN_OUTCOME_FAILED = 2;          // the method failed (the sign-in program did not exit 0, the agent refused) or the start then failed
   SIGN_IN_OUTCOME_EXPIRED = 3;         // nobody signed it in in time, or newer pending sign-ins pushed it out
   SIGN_IN_OUTCOME_STILL_REQUIRED = 4;  // signed in, yet the agent asked again: a new `AgentSignInRequired` follows (one start per choice)
+}
+
+// ADR-0086 step 2 (M3.9): the hub record now in force. Sent to the owner's full window only (its addresses are internal facts).
+message HubRecordPublished {
+  HubRecord record = 1;
 }

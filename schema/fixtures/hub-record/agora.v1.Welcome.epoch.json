@@ -1,0 +1,7 @@
+{
+  "chosenGeneration": 1,
+  "capabilities": ["hub.record"],
+  "peerId": "laptop",
+  "serverTimeMs": "1700000000000",
+  "hubEpoch": "1"
+}

@@ -95,6 +95,8 @@ impl Uplink {
             capabilities: self.capabilities.clone(),
             build: self.build.clone(),
             locale: None,
+            // ADR-0086 step 2: said once the node keeps a hub record.
+            known_hub_epoch: 0,
         })
     }
 

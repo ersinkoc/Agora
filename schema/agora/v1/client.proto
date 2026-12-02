@@ -3,6 +3,7 @@ syntax = "proto3";
 package agora.v1;
 
 import "agora/v1/common.proto";
+import "agora/v1/devices.proto";
 import "agora/v1/events.proto";
 import "agora/v1/share.proto";
 
@@ -209,6 +210,8 @@ message Snapshot {
   repeated string review_enabled_project_ids = 14; // ADR-0125.
   // ADR-0092 decision 4, option A (t-606): the pending sign-ins, the owner's only (empty for anyone else).
   repeated SignInSnapshot sign_ins = 15;
+  // ADR-0086 step 2 (M3.9): the hub record now in force; in the owner's full snapshot only.
+  HubRecord hub_record = 16;
 }
 
 // A pending sign-in as the hub keeps it: the node's announcement, and the terminal a running TERMINAL method uses (empty: none).

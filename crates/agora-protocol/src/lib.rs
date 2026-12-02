@@ -10,6 +10,7 @@ pub mod error;
 pub mod frame;
 pub mod github_action;
 pub mod handshake;
+pub mod hub_record;
 pub mod jsonrpc;
 pub mod node_update;
 pub mod release;

@@ -196,6 +196,14 @@ pub enum ErrorCode {
     UpdateFailedBefore,
     UpdateNotAvailable,
     UpdateChannel,
+    // ADR-0086 step 2 (M3.9): a hub record that is malformed, not signed by one of the owner's devices this machine trusts now, not newer
+    // than the one kept, a second record of the same (epoch, serial), of another installation; and a hub behind a newer epoch.
+    HubRecordInvalid,
+    HubRecordUntrusted,
+    HubRecordStale,
+    HubRecordConflict,
+    HubRecordOtherGroup,
+    HubSuperseded,
     Internal,
     /// A code this build does not know (sent by a newer peer).
     Unknown(String),
@@ -360,6 +368,12 @@ impl ErrorCode {
         ErrorCode::UpdateFailedBefore,
         ErrorCode::UpdateNotAvailable,
         ErrorCode::UpdateChannel,
+        ErrorCode::HubRecordInvalid,
+        ErrorCode::HubRecordUntrusted,
+        ErrorCode::HubRecordStale,
+        ErrorCode::HubRecordConflict,
+        ErrorCode::HubRecordOtherGroup,
+        ErrorCode::HubSuperseded,
         ErrorCode::Internal,
     ];
 
@@ -521,6 +535,12 @@ impl ErrorCode {
             ErrorCode::UpdateFailedBefore => "update.failed_before",
             ErrorCode::UpdateNotAvailable => "update.not_available",
             ErrorCode::UpdateChannel => "update.channel",
+            ErrorCode::HubRecordInvalid => "hub.record_invalid",
+            ErrorCode::HubRecordUntrusted => "hub.record_untrusted",
+            ErrorCode::HubRecordStale => "hub.record_stale",
+            ErrorCode::HubRecordConflict => "hub.record_conflict",
+            ErrorCode::HubRecordOtherGroup => "hub.record_other_group",
+            ErrorCode::HubSuperseded => "hub.superseded",
             ErrorCode::Internal => "internal",
             ErrorCode::Unknown(s) => s,
         }
@@ -692,6 +712,13 @@ impl ErrorCode {
             ErrorCode::UpdateFailedBefore => &["version"],
             ErrorCode::UpdateNotAvailable => &["version"],
             ErrorCode::UpdateChannel => &["channel"],
+            // ADR-0086 step 2 (M3.9).
+            ErrorCode::HubRecordInvalid => &["field"],
+            ErrorCode::HubRecordUntrusted => &["device_id"],
+            ErrorCode::HubRecordStale => &["epoch", "serial"],
+            ErrorCode::HubRecordConflict => &["epoch", "serial"],
+            ErrorCode::HubRecordOtherGroup => &[],
+            ErrorCode::HubSuperseded => &["epoch"],
             ErrorCode::Internal => &["incident_id"],
             ErrorCode::Unknown(_) => &[],
         }

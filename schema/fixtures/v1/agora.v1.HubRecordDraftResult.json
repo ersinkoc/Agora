@@ -1,0 +1,17 @@
+{
+  "record": {
+    "groupId": "x",
+    "epoch": "1",
+    "serial": "1",
+    "hubName": "x",
+    "addresses": [
+      "x"
+    ],
+    "caFingerprint": "x",
+    "caCertPem": "x",
+    "previousRecordHash": "x",
+    "issuedAtMs": "1",
+    "signerDeviceId": "x",
+    "signature": "AQID"
+  }
+}

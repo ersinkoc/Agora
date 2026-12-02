@@ -204,6 +204,12 @@ update-holder_incompatible = This update was not installed: it could not take ov
 update-failed_before = Version { $version } failed on this machine before and was put back, so it is not installed again.
 update-not_available = The hub does not have version { $version }.
 update-channel = This update is not from the { $channel } channel this machine follows.
+hub-record_invalid = That hub record is not well formed ({ $field }). Nothing was changed.
+hub-record_untrusted = That hub record is not signed by one of the owner's own devices this machine trusts ({ $device_id }). Nothing was changed.
+hub-record_stale = That hub record is older than the one this machine keeps (epoch { $epoch }, record { $serial }). Nothing was changed.
+hub-record_conflict = Two different hub records claim epoch { $epoch }, record { $serial }. This machine keeps the one it had until the owner publishes a newer one.
+hub-record_other_group = That hub record is for another Agora, not the one this machine joined. Nothing was changed.
+hub-superseded = This hub is no longer the one in charge: a machine has accepted epoch { $epoch } from another hub. Nothing was served on this connection.
 internal = Something went wrong. Reference: { $incident_id }.
 
 chat-history_unavailable = The earlier saved conversation is unavailable.

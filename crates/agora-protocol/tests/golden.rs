@@ -229,6 +229,14 @@ fn project_metadata_matches_additive_fixtures() {
         ("agent-accounts", "Event", "started"),
         // ADR-0134 decision 4 (M3.10, step 2): the account in an owner's snapshot.
         ("agent-accounts", "Snapshot", "agent"),
+        // ADR-0086 step 2 (M3.9): the hub record asked for, published, offered and kept; the epochs of the handshake.
+        ("hub-record", "CommandRequest", "draft"),
+        ("hub-record", "CommandRequest", "publish"),
+        ("hub-record", "CommandRequest", "offer"),
+        ("hub-record", "Event", "published"),
+        ("hub-record", "Snapshot", "record"),
+        ("hub-record", "Hello", "epoch"),
+        ("hub-record", "Welcome", "epoch"),
     ] {
         let path = dir().join("..").join(folder);
         let name = format!("agora.v1.{ty}");
@@ -250,6 +258,8 @@ fn project_metadata_matches_additive_fixtures() {
             "HubAnnouncement" => {
                 v1::HubAnnouncement::decode(bytes.as_slice()).map(|a| a.encode_to_vec())
             }
+            "Hello" => v1::Hello::decode(bytes.as_slice()).map(|h| h.encode_to_vec()),
+            "Welcome" => v1::Welcome::decode(bytes.as_slice()).map(|w| w.encode_to_vec()),
             "CommandResponse" => {
                 v1::CommandResponse::decode(bytes.as_slice()).map(|r| r.encode_to_vec())
             }

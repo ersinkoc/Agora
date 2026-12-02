@@ -279,6 +279,21 @@ newer than the program, larger than 64 GiB, a hub answering from the folder, or 
 database is kept as `hub.db.before-import-<UTC date-time>`). It never touches the CA: step 1 is the same hub moved with its `ca.pem` and
 `ca.key` carried by hand (`docs/design/backup-restore.md`); into another CA every machine joins again, and rotation is step 3.
 
+Step 2 (the signed hub record), being built (M3.9; schema first): `docs/specs/protocol.md` "The hub record", threat model T102. Decided
+with agent-113 under the maintainer's approval of 2026-12-02, within this ADR's section 4:
+- **`serial` beside `epoch`.** The epoch counts takeovers (fencing compares it); the serial counts records of the same hub (its
+  addresses or name changed), so an address change is not a takeover. Order is `(epoch, serial)`. `previous_epoch` is not carried: the
+  previous record's hash links the chain.
+- **No expiry, and `issued_at_ms` for display only.** Order, not time, decides; an expiry would cut machines off their hub while the
+  owner is away, and a future-skew check would refuse a valid record from a device whose clock runs ahead (ADR-0085 Amendment A had to
+  allow a day for certificates). Replay and rollback are stopped by the order and the pinned CA.
+- **Revocation does not read the record's time.** A record arriving from a signer that is revoked now is refused whatever it says it was
+  signed at (a revoked device could backdate one); a record already kept stays in force (it grants nothing by itself).
+- **Only the owner's own devices sign.** Nodes mark trusted entries as the owner's (from the hub's list of the owner's devices with the
+  person's confirmation at the machine, by hand at the machine, or endorsed by an owner's device); another person's device trusted with
+  `--include-others`, a project-limited device, or an entry written before the marker (until the owner marks it) cannot.
+- **The first record is signed only from an explicit card** in the owner's window, never by a window on its own.
+
 ## Amendment (2026-11-17): the Windows measurements
 After the first text, the Windows developer measured on a real Windows 11 machine (release 0.3.16, hub started non-elevated as a logon task would, 39 minutes) and reviewed section 8.
 Four changes, applied in place above and listed here so the history is visible:

@@ -203,6 +203,12 @@ update-holder_incompatible = Bu güncelleme kurulmadı: bu makinede çalışmaya
 update-failed_before = { $version } sürümü bu makinede daha önce başarısız oldu ve geri alındı, bu yüzden yeniden kurulmuyor.
 update-not_available = Hub'da { $version } sürümü yok.
 update-channel = Bu güncelleme bu makinenin izlediği { $channel } kanalından değil.
+hub-record_invalid = Bu hub kaydı düzgün biçimde değil ({ $field }). Hiçbir şey değişmedi.
+hub-record_untrusted = Bu hub kaydı, bu makinenin güvendiği sahip cihazlarından biri tarafından imzalanmamış ({ $device_id }). Hiçbir şey değişmedi.
+hub-record_stale = Bu hub kaydı, bu makinenin tuttuğundan eski (dönem { $epoch }, kayıt { $serial }). Hiçbir şey değişmedi.
+hub-record_conflict = İki farklı hub kaydı dönem { $epoch }, kayıt { $serial } olduğunu söylüyor. Bu makine, sahip daha yeni bir kayıt yayımlayana kadar elindekini tutar.
+hub-record_other_group = Bu hub kaydı başka bir Agora'ya ait, bu makinenin katıldığına değil. Hiçbir şey değişmedi.
+hub-superseded = Bu hub artık yetkili hub değil: bir makine başka bir hub'dan dönem { $epoch } kabul etti. Bu bağlantıda hiçbir şey sunulmadı.
 internal = Bir şeyler ters gitti. Olay numarası: { $incident_id }.
 
 chat-history_unavailable = Önceki kayıtlı konuşma kullanılamıyor.

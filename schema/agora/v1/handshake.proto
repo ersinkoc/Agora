@@ -32,6 +32,9 @@ message Hello {
   string build = 4;
   // BCP 47 locale tag the client prefers; absent for nodes.
   optional string locale = 5;
+  // ADR-0086 step 2 (M3.9): the highest hub epoch the sender accepted a record for (0: none). A hub whose own epoch is lower refuses
+  // the connection with `hub.superseded` and says so.
+  uint64 known_hub_epoch = 6;
 }
 
 // Reply to Hello with the agreed parameters.
@@ -44,6 +47,8 @@ message Welcome {
   uint64 server_time_ms = 4;
   // ADR-0106: the role of the person this client connection signed in as, when the connection opened. Unspecified for a node.
   PersonRole person_role = 5;
+  // ADR-0086 step 2 (M3.9): the hub's own epoch (0 without a record).
+  uint64 hub_epoch = 6;
 }
 
 // Sent by a reconnecting node or client after Welcome.

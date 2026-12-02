@@ -103,3 +103,31 @@ message DeviceAskApproval {
   uint64 signed_at_ms = 2;
   bytes signature = 3;
 }
+
+// ADR-0086 step 2 (M3.9): which hub is the authoritative one, signed by one of the owner's own devices (never by the hub, whose CA key
+// is on the hub). Ordered by (epoch, serial); signed over `agora-hub-record-v1` (docs/specs/protocol.md "The hub record"). A node follows
+// a record only when its signer is one of the owner's devices it trusts now, unlimited and not revoked, and the first one it accepts
+// names the CA it pinned at enrolment.
+message HubRecord {
+  // 32 lowercase hex: made once by the hub at its first start; a record of another group is never followed.
+  string group_id = 1;
+  // The takeover counter: 1 for the first hub, one more each time another machine (another CA) becomes the hub.
+  uint64 epoch = 2;
+  // One more for each record of the same hub within an epoch (its addresses or name changed).
+  uint64 serial = 3;
+  // The hub's name as its owner sees it (plain text, at most 64 characters).
+  string hub_name = 4;
+  // `host:port` the hub serves on, in the order a node tries them; at most 8, each a name in the hub's server certificate.
+  repeated string addresses = 5;
+  // SHA-256 of the hub CA certificate's DER, 64 lowercase hex.
+  string ca_fingerprint = 6;
+  // The CA certificate (public, PEM); its fingerprint must be `ca_fingerprint`. Not signed as text: the fingerprint is.
+  string ca_cert_pem = 7;
+  // SHA-256 (64 lowercase hex) of the previous record's signed bytes; empty for the first.
+  string previous_record_hash = 8;
+  // Milliseconds since the Unix epoch on the signer's clock. Shown only: the order decides, never the time.
+  uint64 issued_at_ms = 9;
+  string signer_device_id = 10;
+  // ES256, fixed 64 bytes (r || s), over the record's signed bytes.
+  bytes signature = 11;
+}

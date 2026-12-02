@@ -166,6 +166,12 @@ or a local response timeout has a localized retry message.
 | `update.failed_before` | `version` | ADR-0019 Amendment A: this release failed on this node before (it was put back) and is not applied again |
 | `update.not_available` | `version` | ADR-0019 Amendment A: the hub keeps no such release |
 | `update.channel` | `channel` | ADR-0019 Amendment A: the release is not of the node's channel |
+| `hub.record_invalid` | `field` | ADR-0086 step 2: a hub record is malformed (`field` names what: a field over its limit, a fingerprint or hash that is not 64 lowercase hex, a CA certificate that does not parse, is not a CA or does not hash to the fingerprint, more than 8 addresses, an address the hub's certificate does not name, a signature that is not 64 bytes) |
+| `hub.record_untrusted` | `device_id` | ADR-0086 step 2: its signer is not one of the owner's own devices that this machine trusts now: unknown, another person's (trusted with `--include-others`), limited to some projects, too deep in endorsements, or revoked (whenever the record says it was signed), or the signature does not verify |
+| `hub.record_stale` | `epoch`, `serial` | ADR-0086 step 2: the record is not newer than the one this machine keeps (`epoch`, `serial` are the kept one's): a replay or a rollback |
+| `hub.record_conflict` | `epoch`, `serial` | ADR-0086 step 2: another record of the same epoch and serial is kept; both are refused and the kept one stays until the owner publishes a newer one |
+| `hub.record_other_group` | | ADR-0086 step 2: the record is of another installation (another `group_id`), or a first record names a CA other than the one this machine pinned when it joined |
+| `hub.superseded` | `epoch` | ADR-0086 step 2: the peer has accepted a record of a newer epoch than this hub's (`epoch`, the peer's); the hub refuses the connection and records it, so the owner sees that this hub is no longer the authoritative one |
 | `internal` | `incident_id` | Unexpected failure; details only in logs |
 
 ### Command-line codes (ADR-0067 rung 3)

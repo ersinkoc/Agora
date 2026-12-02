@@ -140,6 +140,7 @@ mod hub_tests {
 
     fn hello() -> Hello {
         Hello {
+            known_hub_epoch: 0,
             role: Role::Node as i32,
             protocol_generations: vec![1],
             capabilities: vec![],

@@ -137,6 +137,7 @@ async fn node(
     });
     let mut c = dial(addr, None).await;
     let hello = v1::Hello {
+        known_hub_epoch: 0,
         role: v1::Role::Node as i32,
         protocol_generations: vec![1],
         capabilities: capabilities.iter().map(|c| (*c).to_string()).collect(),
