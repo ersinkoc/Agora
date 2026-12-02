@@ -9,7 +9,24 @@ no override). No release was cut and nothing of this machine's own Agora was tou
 `~/.cache` (`TMPDIR`), removed at the end, with no process left (checked after each run).
 
 **Result: green, 14 of 14 checks, in each of five runs.** Three were timed: 78 s, 78 s and 75 s (the update by policy waits for the
-node's first look, a minute after its start). Windows and macOS: not run yet (white and mac run the same two commands).
+node's first look, a minute after its start). Windows: green as well (WHITE, below). macOS: not run yet.
+
+## Windows (WHITE)
+
+Machine: WHITE, Windows 11 Pro 26H2 (build 26300.10075, x86_64), Node v26.13.0, Chromium 156.0.8078.4 (Playwright's chromium-1248),
+Git for Windows' `ssh-keygen`. Debug builds of `main` at 6fb490a54 from a plain clone: the nodes start on 0.3.50, the hub and the good
+release are 0.3.52 from `scripts/e2e-node-update-build.sh` (run in Git Bash). The rehearsal ran through `Win32_Process.Create`, outside
+the job of the tool that started it, which ends every process on close and allows no break-away, so the node's agent keeper ran as on
+a real machine. `TEMP`/`TMP` pointed at a folder outside the system temp (on Windows `os.tmpdir()` reads those, not `TMPDIR`). Nothing
+of the machine's own node (`white`, 0.3.50) or home was touched; the temporary folder was empty and no process of the rehearsal was
+left after each run.
+
+**Result: green, 14 of 14 checks, in each of two runs: 76 s and 74 s.** The Windows points held: the bad release is `whoami.exe`,
+which ends at once, and the supervisor put 0.3.50 back and recorded `0.3.51 <SHA-256>` in `update-failed`; the programs keep their
+`.exe` names through each swap (`<home>\bin\agora.exe`, checked by version after each); `COMPUTERNAME` and `HOSTNAME` are set per
+node (`rehearsal-alpha`, `rehearsal-beta`), though the script's pick of a machine by that name in the start dialog is not a hard check;
+and each fake agent answered after the put-back, the update from the window and the update by policy, so the agent keeper held it
+across every restart of its node. No fix was needed.
 
 ## What it does (`scripts/e2e-node-update.mjs`)
 
