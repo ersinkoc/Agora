@@ -65,13 +65,15 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   started-with list in its pane, skills for Claude Code (a plugin folder per agent, shared from the window's form), and
   [ADR-0133](../adr/0133-shared-mcp-servers-can-restart-within-an-agent-run.md)'s restarts and URL bridge (its server stream and session end
   too, 2026-11-29), and a held run's bindings taken back after a node restart (2026-11-29); left: skills for other kinds (a real check per kind).
-- [ ] **M8.5 Agents never stop, also through updates**: the Windows holder (M2.6, done 2026-11-30); the node's exec handoff (M2.7, closed 2026-11-30: the holder is the one mechanism); the hub
+- [x] **M8.5 Agents never stop, also through updates**: the Windows holder (M2.6, done 2026-11-30); the node's exec handoff (M2.7, closed 2026-11-30: the holder is the one mechanism); the hub
   hands out signed node builds after approval (M7.8); a whole-fleet update from the window that keeps every agent and its state
   Recovery (the maintainer, 2026-11-27): a whole-machine power loss (hub, node, supervisors, holder and agents killed at once) brings
   everything back by itself with `resume = "auto"`, a terminal and a structured agent each in its own session: proven by
   `crates/agora/tests/front_door.rs` `a_power_loss_takes_hub_node_and_agents_at_once_and_all_come_back_by_themselves` (it fails with
   `resume = "ask"`). Each terminal agent now runs in a systemd scope of its own on Linux (`agora_platform::in_own_scope`), so memory pressure ends
-  that agent, never the node, the holder and the others. Left: the hub's signed node builds (M7.8) and a whole-fleet update from the window
+  that agent, never the node, the holder and the others. The hub's signed node builds and the whole-fleet update from the window are
+  built (M7.8, 2026-12-02); the rehearsal (`scripts/e2e-node-update.mjs`) showed the agents answering after every swap and put-back on
+  Linux, macOS and Windows. The first real update from a published release is in follow-ups.
 - [ ] **M8.6 Everything about every agent is visible**: provider, model and effort per agent in the snapshot (ADR-0123 Accepted 2026-11-27, schema with it); plan limits
   for Claude Code (ADR-0091 step 4, **decision**) and the other tools; each agent's folder and worktree, and the machine's workspaces,
   sizes and free disk in the window (M3.7's schema part). Built: ADR-0123 in the window end to end (snapshot, pane, tile,
