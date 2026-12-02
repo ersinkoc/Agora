@@ -381,18 +381,28 @@ No repro on gmktec-ubuntu either (2026-11-30): the resync tests 36 times, 6 at a
   `agora-node` + `agora` runs on WHITE (Windows, 2026-11-28, the M2.6 link version 3 branch, 6 jobs; 11.4 s against 7.8 s alone), then 3 of
   3 alone and passing in the next full run. Not looked into yet.
 
-- `crates/agora-tui/tests/history_replay.rs:166` `a_fresh_pane_holds_the_replayed_history_and_a_resize_refeed_does_not_repeat_it`: once on
-  CI macos (run 46143422617, ea6982e5, a web-only commit; 6e01c433's macos passed): after the resize to 60x7 the screen still lacked
-  "probe redrawn" (the redraw had not arrived when it was read). Prove whether the test reads before the refeed lands before widening
-  any wait. Again on macOS CI (run on 2806c410, a scripts-only commit). **Cause found** (mac/agent-40, 2026-12-02, reproduced on a Mac:
-  with the probe's loop at `sleep 0.45` to `0.55`, 5 of 36 runs fail at :166 in the CI shape, the node's history ending in `probe redrawn` and the
-  pane's not): not a short wait but a gap in the pane. The node's emulator moves the screen into the history when it is cleared whole
-  (ED 2, the probe's redraw `\033[H\033[2J`). When the pane meets a size it subscribes again and takes the node's screen as a repaint,
-  clearing its own without moving it to the history (by design), and asks no history because it has its own. If the program's redraw
-  lands at the node before that new subscription, the pane never sees the clear, so the line the node moved into its history is missing
-  from the pane's (one row per such redraw; with the screen and the cursor equal on both sides). Waiting for the redraw before
-  following makes the gap certain (40 of 40 fail), so the fix belongs in the pane or the subscription (for example, the new subscription
-  hands the history lines the node added since the pane's last frame), not in the test (**decision**, ADR-0100).
+- **Terminal history can lose a row on resize re-subscription** (ADR-0100, t-682 and t-689, parked 2026-12-02).
+  The PTY probe in `crates/agora-tui/tests/history_replay.rs` clears the display with ED 2 on SIGWINCH. The node moves the old
+  screen into history. If the TUI re-subscribes after that clear, it reads the new repaint with zero history and misses the raw
+  clear that would add the row locally. On macOS, the probe's `sleep 0.45`–`0.55` reproduced the gap in 5 of 36 runs.
+  On Linux at `5bdcabbb`, `sleep 0.50` with numbered redraws and a wait for the node's second redraw *before* feeding the pane
+  reproduced it twice. The node's history ended in `probe redrawn 1` and the pane's ended in `probe ready`.
+
+  Keeping the stream fixes the missed raw clear but can leave a shell's screen, cursor, and history out of sync. The node's
+  repaint positions each row independently, losing soft wraps. A real shell's three-row logical line present at the 60-column
+  repaint disagreed at 90 and 45 columns. A screen-only refresh after draining fixes the visible screen and cursor but retains
+  the differing history. Draining first also leaves a gap. In 40 of 40 gated trials on Linux an ED 2 written after a quiet
+  drain was queued on the old stream but missed by the pane. The clear was visible at the node 97–138 µs after drain, and
+  the direct local snapshot returned at 204–279 µs. Those intervals exclude the relay and are observations, not timing bounds.
+
+  Carrying wraps only within the repaint is insufficient. At 10×5, feed `hard line\r\n0123456789abcdefghijABCDEFGHIJklmnopqrstKLMNOPQRSTend`.
+  The newest history row contains `0123456789` and continues onto the screen. The kind 4 replay in
+  `crates/agora-node/src/history.rs` restores the text but ends without that wrap. Even a contiguous autowrap repaint that
+  restores all live rows and the cursor leaves `0123456789` separate when widened to 20. The node joins it to `abcdefghij`.
+  With scroll margins 1–3 on a five-row screen, writing `0123456789X` from column 1 of row 5 gives Alacritty a wrap on row 5
+  with no following row. Chromium xterm marks row 5 as a continuation of row 4 for the same bytes. Capture side is
+  `Repaint::capture` in `crates/agora-node/src/terminal.rs`. Revisit in an ADR-0100 amendment for stream position and replay,
+  wrap-preserving history at the kind 4/live boundary, and the cross-emulator limit.
 
 - `preview::a_connection_carries_bytes_both_ways_unchanged_and_reaches_only_its_port` (tests/preview.rs:570, `accepted == probed + 1`):
   failed once in CI on ubuntu-latest at a7cb134f (reported by the Windows session, 2026-11-27); later runs on main passed. The count of
