@@ -16,9 +16,13 @@ const REPLIES: readonly RegExp[] = [
   /^\x1b\[\?[\d;]*c$/,
   /^\x1b\[>[\d;]*c$/,
   /^\x1bP!\|[0-9A-Fa-f]*\x1b\\$/,
-  // Device status: OK (`0n`), and the cursor position report (`row;col R`) unless it reads as a modified F3 (`1;2R` … `1;16R`).
+  // Device status: OK (`0n`); the cursor position report (`row;col R`) unless it reads as a modified F3 (`1;2R` … `1;16R`), and
+  // the extended one (`?row;col[;page] R`), which no key makes.
   /^\x1b\[0n$/,
-  /^\x1b\[\??(?!1;(?:[2-9]|1[0-6])R$)\d+;\d+R$/,
+  /^\x1b\[(?!1;(?:[2-9]|1[0-6])R$)\d+;\d+R$/,
+  /^\x1b\[\?\d+;\d+(?:;\d+)?R$/,
+  // The progressive keyboard flags (`CSI ? flags u`), which the window answers itself (keys.ts); crossterm asks at start.
+  /^\x1b\[\?\d+u$/,
   // Mode reports (DECRQM answers, `…$y`), window size and position reports (`CSI 4|8|3 ; … t`).
   /^\x1b\[\??\d+;\d+\$y$/,
   /^\x1b\[[348];\d+;\d+t$/,
@@ -27,4 +31,7 @@ const REPLIES: readonly RegExp[] = [
   // Status string answers (DECRQSS, `DCS 0|1 $ r … ST`) and the terminal's name (XTVERSION, `DCS > | … ST`).
   /^\x1bP[01]\$r[^\x1b]*\x1b\\$/,
   /^\x1bP>\|[^\x1b]*\x1b\\$/,
+  // The pointer moving over the pane with no button held, under any-motion tracking (DECSET 1003, SGR): the person only looked, as
+  // with the focus reports; a press, a release, a drag or the wheel still asks.
+  /^\x1b\[<(?:35|39|43|47|51|55|59|63);\d+;\d+M$/,
 ];

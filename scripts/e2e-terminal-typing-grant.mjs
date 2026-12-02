@@ -83,6 +83,9 @@ try {
   const dialog = page.getByRole('dialog').filter({ hasText: /Allow typing/ });
   await page.locator('.xterm-helper-textarea').waitFor({ state: 'attached' });
   await until(() => refused(/\x1b\[\??[\d;]+c/) && refused(/\x1b\[\d+;\d+R/) && refused(/\x1b\[[IO]/));
+  // At least one more round of the program's questions (every 0.5 s), so a dialog the page would open a little late is seen.
+  const seen = responses.length;
+  await until(() => responses.length >= seen + 2);
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.equal(await dialog.count(), 0, 'a focus, DA or CPR refusal opened the typing grant dialog');
   console.log('Automatic focus, DA and CPR replies were refused without a dialog.');
