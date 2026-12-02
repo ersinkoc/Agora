@@ -190,6 +190,18 @@ signed manifest from 0.3.50 on; `agora hub ssh install`'s remote step does not y
   expiry (60 s), so a retry inside that window gets `update.busy`. Needs a congested link and heals itself; a fix would end the stream
   when no credit comes before the node's own answer wait.
 
+- **The node's git in agent folders, what G019 left** (review of G019, 2026-12-02):
+  - A folder with no `.git` of its own is not pinned: git finds the repository above it. When that parent repository is another
+    agent's selected folder, that agent can set its `core.worktree` (or a `commondir`, or a `gitdir:` file) and the node's diff for the
+    nested folder shows a file from elsewhere. Fix: find the enclosing `.git` ourselves and pin it by the same rules.
+  - A race: `pin` looks before git runs, and a plain pin is not checked again after (`moved_links` needs `GIT_COMMON_DIR`). An agent
+    swapping `.git` for a link, or adding a `commondir`, between the two can make one answer show another repository. Fix: check the
+    same things again after the run and drop the answer when they changed.
+  - What a refused folder loses: a folder whose `.git` names a Git folder outside it (a submodule, a separate git dir), a linked
+    worktree `git_dirs` cannot verify (a moved worktree with a stale back-pointer), or a Git folder with links inside (an old `repo`
+    layout) is no longer read by the node at all: no changes, no log or status, and it cannot be added as a project
+    (`discover_checkout` says it is not a repository). Allowing a verified superproject path for submodules would bring that case back.
+
 ## Windows (**win**)
 
 - **`/dev/shm` is shared between confined agents** (G014 review nit, agora-86): the Linux device list keeps `/dev/shm` writable, as every

@@ -103,6 +103,79 @@ fn a_commondir_in_the_agents_git_folder_does_not_show_another_repository() {
 }
 
 #[test]
+fn a_git_file_naming_another_repository_does_not_show_it() {
+    let b = base("gitfile");
+    let private = repo(&b, "private", "plan.txt", "PRIVATEPLAN\n");
+    // The agent's folder holds a Git folder of its own under another name, and a `.git` file naming it: its changes show.
+    let r = repo(&b, "repo", "a.txt", "x\n");
+    std::fs::rename(r.join(".git"), r.join(".realgit")).unwrap();
+    std::fs::write(r.join(".git"), "gitdir: .realgit\n").unwrap();
+    std::fs::write(r.join("a.txt"), "MINE\n").unwrap();
+    let before = agora_node::git::diff(&r, None).unwrap();
+    assert!(
+        before.contains("+MINE") && !before.contains("PRIVATEPLAN"),
+        "{before}"
+    );
+    // The agent, inside its own folder only: its `.git` file now names the person's other repository (no read of it needed).
+    std::fs::write(
+        r.join(".git"),
+        format!("gitdir: {}\n", private.join(".git").display()),
+    )
+    .unwrap();
+    let after = agora_node::git::diff(&r, None);
+    let _ = std::fs::remove_dir_all(&b);
+    assert!(
+        !after.as_ref().is_ok_and(|d| d.contains("PRIVATEPLAN")),
+        "the node's diff showed another repository: {after:?}"
+    );
+}
+
+#[test]
+fn links_or_alternates_inside_the_agents_git_folder_do_not_show_another_repository() {
+    // Each way the agent's own Git folder can take another repository's objects and refs, made inside the agent's folder only.
+    for case in ["objects-and-refs", "alternates-and-packed-refs"] {
+        let b = base(case);
+        let private = repo(&b, "private", "plan.txt", "PRIVATEPLAN\n");
+        let r = repo(&b, "repo", "a.txt", "x\n");
+        std::fs::write(r.join("a.txt"), "MINE\n").unwrap();
+        let before = agora_node::git::diff(&r, None).unwrap();
+        assert!(
+            before.contains("+MINE") && !before.contains("PRIVATEPLAN"),
+            "{before}"
+        );
+        let (own, theirs) = (r.join(".git"), private.join(".git"));
+        match case {
+            "objects-and-refs" => {
+                for n in ["objects", "refs"] {
+                    std::fs::remove_dir_all(own.join(n)).unwrap();
+                    link_dir(&theirs.join(n), &own.join(n));
+                }
+            }
+            _ => {
+                std::fs::write(
+                    own.join("objects/info/alternates"),
+                    format!("{}\n", theirs.join("objects").display()),
+                )
+                .unwrap();
+                let head = git(&private, &["rev-parse", "HEAD"]);
+                std::fs::write(own.join("refs/heads/main"), format!("{head}\n")).unwrap();
+            }
+        }
+        let after = agora_node::git::diff(&r, None);
+        let _ = std::fs::remove_dir_all(&b);
+        assert!(
+            !after.as_ref().is_ok_and(|d| d.contains("PRIVATEPLAN")),
+            "{case}: the node's diff showed another repository: {after:?}"
+        );
+    }
+}
+
+/// A link to the folder `to` at `at` (a symlink on Unix, a junction or directory link on Windows).
+fn link_dir(to: &Path, at: &Path) {
+    agora_platform::link_dir(to, at).unwrap();
+}
+
+#[test]
 fn a_folder_inside_a_repository_still_shows_its_own_changes() {
     let b = base("inside");
     let r = repo(&b, "repo", "web/a.txt", "x\n");

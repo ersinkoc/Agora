@@ -342,9 +342,10 @@ enum Pin {
 /// `.git` of its own, that repository, pinned (G019): an agent can write it when it is the agent's own (a selected folder that is a plain
 /// repository, or a `.git` it made in a selected folder), and `core.worktree` in its config would move the work tree, or a `commondir`
 /// in its Git folder the objects and refs, to another place of the person's, whose files the node's diff would then show. A linked
-/// worktree is pinned to the folders [`crate::sandbox::git_dirs`] verifies; any other `.git` file (a submodule's, a separate git dir) to
-/// the folder it names, with `dir` as its work tree; a `.git` folder to itself, with `dir` as its work tree; a `.git` that is a link, or
-/// a Git folder with a `commondir` that was not verified, is refused. A folder with no `.git` of its own is left to git: what git finds
+/// worktree is pinned to the folders [`crate::sandbox::git_dirs`] verifies; any other `.git` file to the folder it names when that is
+/// inside `dir`, with `dir` as its work tree (one outside, a submodule's or a separate git dir included, is refused); a `.git` folder to
+/// itself, with `dir` as its work tree; a `.git` that is a link, or a Git folder that takes anything from elsewhere ([`self_contained`]:
+/// a `commondir`, alternates, a link inside it), is refused. A folder with no `.git` of its own is left to git: what git finds
 /// above it lies outside the folder, where the agent cannot write.
 fn pin(dir: &Path) -> Pin {
     if let Some(m) = made_dirs(dir) {
@@ -368,12 +369,17 @@ fn pin(dir: &Path) -> Pin {
         {
             return Pin::Dirs(admin, common, work);
         }
+        // Only a Git folder inside `dir` itself: one elsewhere (another repository of the person's, named by a `gitdir:` the agent
+        // wrote) would show that repository's tracked files as removed, with their whole text. A submodule or a separate git dir
+        // outside the folder is refused too (its changes are not shown).
         return match gitfile_target(&dotgit) {
-            Some(git_dir) if no_commondir(&git_dir) => Pin::Plain(git_dir, work),
+            Some(git_dir) if git_dir.starts_with(&work) && self_contained(&git_dir) => {
+                Pin::Plain(git_dir, work)
+            }
             _ => Pin::Refused,
         };
     }
-    if meta.is_dir() && no_commondir(&dotgit) {
+    if meta.is_dir() && self_contained(&dotgit) {
         Pin::Plain(work.join(".git"), work)
     } else {
         Pin::Refused
@@ -391,6 +397,59 @@ fn gitfile_target(dotgit: &Path) -> Option<PathBuf> {
         dotgit.parent()?.join(named)
     };
     agora_platform::canonicalize_plain(&named).ok()
+}
+
+/// Whether a plain Git folder an agent may have written takes nothing from elsewhere (G019): no `commondir`, no `objects/info/alternates`
+/// or `http-alternates`, and no link (or Windows reparse point) at `HEAD`, `index`, `config`, `packed-refs`, `objects`, its first level
+/// (`pack`, `info`, the fan-out folders) or anywhere in `refs/`. Through any of them git would read another repository's objects and refs
+/// and the node's diff would print that repository's files. At most [`MAX_REF_ENTRIES`] entries of `refs/` are looked at; more is refused.
+/// A checkout whose `.git` entries are links (an old `repo` tool layout) is refused too.
+fn self_contained(git_dir: &Path) -> bool {
+    let link = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink());
+    let there = |p: &Path| std::fs::symlink_metadata(p).is_ok();
+    if !no_commondir(git_dir)
+        || ["HEAD", "index", "config", "packed-refs", "objects", "refs"]
+            .iter()
+            .any(|n| link(&git_dir.join(n)))
+        || there(&git_dir.join("objects/info/alternates"))
+        || there(&git_dir.join("objects/info/http-alternates"))
+    {
+        return false;
+    }
+    let objects_ok = match std::fs::read_dir(git_dir.join("objects")) {
+        Ok(entries) => entries
+            .flatten()
+            .all(|e| e.file_type().is_ok_and(|t| !t.is_symlink())),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    };
+    objects_ok && refs_without_links(&git_dir.join("refs"))
+}
+
+/// The most entries of `refs/` [`self_contained`] looks at.
+const MAX_REF_ENTRIES: usize = 4096;
+
+/// Whether no entry anywhere below `refs` is a link, looking at no more than [`MAX_REF_ENTRIES`] (more is `false`).
+fn refs_without_links(refs: &Path) -> bool {
+    let mut stack = vec![refs.to_path_buf()];
+    let mut seen = 0usize;
+    while let Some(dir) = stack.pop() {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return false,
+        };
+        for e in entries.flatten() {
+            seen += 1;
+            let Ok(t) = e.file_type() else { return false };
+            if seen > MAX_REF_ENTRIES || t.is_symlink() {
+                return false;
+            }
+            if t.is_dir() {
+                stack.push(e.path());
+            }
+        }
+    }
+    true
 }
 
 /// Whether `git_dir` has no `commondir` (which would take its objects, refs and config from another folder); anything but "not there"
