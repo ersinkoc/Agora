@@ -22,7 +22,7 @@ pub enum GitError {
     Unmerged(String),
     InvalidBranch(String),
     /// The Git folders no longer match the pin (T8b). Reject the result if a linked worktree's `commondir`
-    /// changed, or if a plain checkout's Git directory was replaced or no longer passes the layout checks.
+    /// or alternates changed, or if a plain checkout's Git directory was replaced or no longer passes the layout checks.
     LinksMoved(PathBuf),
     /// git itself failed; `stderr` is for logs, never for users.
     Command {
@@ -184,9 +184,64 @@ fn config_env_supported() -> bool {
     })
 }
 
+/// Object-store settings recorded before an agent runs in its worktree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Alternates {
+    /// Registry entries written before this check retain their original behavior.
+    Legacy,
+    /// An unreadable or unsupported layout cannot be used as a baseline.
+    Unreadable,
+    Recorded {
+        local: Option<Vec<u8>>,
+        http: Option<Vec<u8>>,
+    },
+}
+
+impl Alternates {
+    fn read(common: &Path) -> Self {
+        fn files(common: &Path) -> std::io::Result<Alternates> {
+            for dir in [
+                common.to_path_buf(),
+                common.join("objects"),
+                common.join("objects/info"),
+            ] {
+                match std::fs::symlink_metadata(dir) {
+                    Ok(meta) if meta.is_dir() && !is_link(&meta) => {}
+                    Ok(_) => return Ok(Alternates::Unreadable),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        return Ok(Alternates::Recorded {
+                            local: None,
+                            http: None,
+                        });
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            let read = |name| match read_link_file(&common.join("objects/info").join(name)) {
+                Ok(content) => Ok(Some(content)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(error) => Err(error),
+            };
+            Ok(Alternates::Recorded {
+                local: read("alternates")?,
+                http: read("http-alternates")?,
+            })
+        }
+        files(common).unwrap_or(Self::Unreadable)
+    }
+
+    fn still_holds(&self, common: &Path) -> bool {
+        match self {
+            Self::Legacy => true,
+            Self::Unreadable => false,
+            Self::Recorded { .. } => Self::read(common) == *self,
+        }
+    }
+}
+
 /// One worktree this node made, recorded by [`create_worktree`] as soon as `git worktree add` returns, before any agent runs there:
 /// its Git folders (plain canonical spellings), what git wrote into the admin folder's `commondir` and `gitdir`, and the project of
-/// the checkout it was made from.
+/// the checkout it was made from. Also records the shared folder's alternates files.
 #[derive(Clone)]
 struct Made {
     work: PathBuf,
@@ -197,6 +252,7 @@ struct Made {
     commondir: Vec<u8>,
     gitdir: Vec<u8>,
     project: Option<ProjectId>,
+    alternates: Alternates,
 }
 
 /// Every worktree this node made and has not removed. Its `.git` file and everything it names can be rewritten by the agent working
@@ -205,9 +261,8 @@ struct Made {
 /// pinned to these folders ([`plain_hardened`]), but git still reads branch refs through the admin folder's `commondir`, which the
 /// agent can also rewrite: every command checks that it still names the recorded shared folder ([`links_hold`]), and removal puts
 /// back the recorded `.git`, `commondir` and `gitdir` first. The project comes from here too, not from the worktree's HEAD, which
-/// the agent can move. A node that restarts starts with none of these and falls back to [`crate::sandbox::git_dirs`] (with the
-/// same `commondir` check) and the identity git computes; an agent the holder kept is taken up in the project its ledger entry
-/// recorded.
+/// the agent can move. The workspace registry restores valid recorded pins after a restart. Worktrees without a record use
+/// [`crate::sandbox::git_dirs`] and the identity Git computes; the ledger retains the project for an agent kept by the holder.
 static MADE: Mutex<Vec<Made>> = Mutex::new(Vec::new());
 
 fn made() -> std::sync::MutexGuard<'static, Vec<Made>> {
@@ -216,7 +271,7 @@ fn made() -> std::sync::MutexGuard<'static, Vec<Made>> {
 }
 
 /// Records `work`'s Git folders, links and project (see [`MADE`]); nothing when they do not check out.
-fn record_made(work: &Path, project: Option<ProjectId>) {
+fn record_made(work: &Path, checkout: Option<&Path>) {
     let plain = agora_platform::canonicalize_plain;
     let Some((Ok(work), Ok(admin), Ok(common))) = crate::sandbox::git_dirs(work)
         .map(|(admin, common)| (plain(work), plain(&admin), plain(&common)))
@@ -233,6 +288,9 @@ fn record_made(work: &Path, project: Option<ProjectId>) {
     if !links_hold(&admin, &common) {
         return;
     }
+    let alternates = Alternates::read(&common);
+    // Keep the source checkout's project before any agent runs here.
+    let project = checkout.and_then(|checkout| discover_checkout(checkout).ok().map(|c| c.project));
     let mut list = made();
     list.retain(|m| m.work != work);
     list.push(Made {
@@ -243,12 +301,13 @@ fn record_made(work: &Path, project: Option<ProjectId>) {
         commondir,
         gitdir,
         project,
+        alternates,
     });
 }
 
-/// What the node recorded of a worktree it made ([`MADE`]): its Git folders and the three link files as git wrote them. ADR-0064 keeps
-/// it on disk (`crate::workspaces`) so that a node that restarts (or `agora workspaces`) checks and removes the worktree against what git
-/// said when it was made, never against what its `.git` file says now.
+/// What the node recorded of a worktree it made ([`MADE`]): its Git folders, link files and shared alternate object-store settings.
+/// ADR-0064 keeps the record on disk (`crate::workspaces`) so a restarted node or `agora workspaces` can verify it against the state
+/// captured at creation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MadeLinks {
     pub work: PathBuf,
@@ -257,6 +316,7 @@ pub struct MadeLinks {
     pub dotgit: Vec<u8>,
     pub commondir: Vec<u8>,
     pub gitdir: Vec<u8>,
+    pub(crate) alternates: Alternates,
 }
 
 impl MadeLinks {
@@ -282,6 +342,7 @@ pub fn made_links(work: &Path) -> Option<MadeLinks> {
         dotgit: m.dotgit.clone(),
         commondir: m.commondir.clone(),
         gitdir: m.gitdir.clone(),
+        alternates: m.alternates.clone(),
     })
 }
 
@@ -304,6 +365,7 @@ pub fn adopt_made(links: &MadeLinks) -> bool {
         commondir: links.commondir.clone(),
         gitdir: links.gitdir.clone(),
         project: None,
+        alternates: links.alternates.clone(),
     });
     true
 }
@@ -329,9 +391,9 @@ fn made_dirs(dir: &Path) -> Option<Made> {
 
 /// How a linked worktree's Git folders were found: recorded when the node made the worktree, or read from the folder's `.git` file and
 /// verified by [`crate::sandbox::git_dirs`] (then an agent may have built them, so what they hold is checked too, [`dirs_contained`]).
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum Found {
-    Made,
+    Made(Alternates),
     OnDisk,
 }
 
@@ -339,6 +401,7 @@ enum Found {
 #[derive(Clone, PartialEq, Eq)]
 enum Pin {
     Refused,
+    Moved,
     /// `(GIT_DIR, GIT_COMMON_DIR, GIT_WORK_TREE)` of a linked worktree.
     Dirs(PathBuf, PathBuf, PathBuf, Found),
     /// Git directory, checkout root and filesystem identity of the Git directory. G019 pins the
@@ -352,7 +415,10 @@ enum Pin {
 /// object and ref reads. [`pin_at`] checks the layout before giving Git explicit paths.
 fn pin(dir: &Path) -> Pin {
     if let Some(m) = made_dirs(dir) {
-        return Pin::Dirs(m.admin, m.common, m.work, Found::Made);
+        if !m.alternates.still_holds(&m.common) {
+            return Pin::Moved;
+        }
+        return Pin::Dirs(m.admin, m.common, m.work, Found::Made(m.alternates));
     }
     let plain = agora_platform::canonicalize_plain;
     let Ok(dir) = plain(dir) else {
@@ -593,11 +659,15 @@ pub(crate) fn read_link_file(path: &Path) -> std::io::Result<Vec<u8>> {
 fn verify_pin(pinned: &Pin, dir: &Path) -> Result<(), GitError> {
     let holds = match pinned {
         Pin::Refused => return Err(GitError::NotARepository(dir.to_path_buf())),
+        Pin::Moved => false,
         Pin::Dirs(admin, common, _, found) => {
             links_hold(admin, common)
                 && match found {
-                    // Made by the node: its shared folder may hold alternates of a `--reference` clone, never links.
-                    Found::Made => admin_links_free(admin) && links_free(common),
+                    Found::Made(alternates) => {
+                        admin_links_free(admin)
+                            && links_free(common)
+                            && alternates.still_holds(common)
+                    }
                     Found::OnDisk => dirs_contained(admin, common),
                 }
         }
@@ -683,7 +753,7 @@ fn plain_hardened(dir: &Path, pinned: Pin) -> GitCommand {
         .env_remove("GIT_COMMON_DIR")
         .env_remove("GIT_WORK_TREE");
     match &pinned {
-        Pin::Refused => {}
+        Pin::Refused | Pin::Moved => {}
         Pin::Dirs(admin, common, work, _) => {
             c.env("GIT_DIR", admin)
                 .env("GIT_COMMON_DIR", common)
@@ -852,9 +922,7 @@ pub fn create_worktree(
         args.push(base);
     }
     git(checkout, &args)?;
-    // The checkout's project, asked once the worktree exists and before any agent runs in it: what a start records for its agent.
-    let project = discover_checkout(checkout).ok().map(|c| c.project);
-    record_made(Path::new(path.as_ref()), project);
+    record_made(Path::new(path.as_ref()), Some(checkout));
     Ok(())
 }
 
@@ -2055,6 +2123,86 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use super::*;
+
+    #[test]
+    fn made_worktree_rejects_an_added_empty_alternates_file() {
+        let repo = Repo::new(None);
+        let work = repo.wt("w1");
+        create_worktree(&repo.dir, &work, "alternates", None).expect("worktree");
+        let original = pin(&work);
+        assert!(verify_pin(&original, &work).is_ok());
+        let registry = repo.dir.join("data");
+        let worktree_root = work.parent().expect("worktree root");
+        let workspaces =
+            crate::workspaces::Workspaces::open(&registry, worktree_root).expect("registry");
+        assert!(workspaces.record_made(&work, &repo.dir, "alternates", 1));
+
+        let info = repo.dir.join(".git/objects/info");
+        fs::create_dir_all(&info).expect("objects info");
+        for name in ["alternates", "http-alternates"] {
+            let file = info.join(name);
+            // Empty files test the presence boundary without supplying another object store.
+            fs::write(&file, []).expect("empty alternate");
+            for candidate in [&original, &pin(&work)] {
+                assert!(matches!(
+                    verify_pin(candidate, &work),
+                    Err(GitError::LinksMoved(_))
+                ));
+            }
+            forget_made_worktree(&work);
+            crate::workspaces::Workspaces::open(&registry, worktree_root).expect("reopen registry");
+            assert!(matches!(pin(&work), Pin::Moved));
+            fs::remove_file(file).expect("restore absence");
+        }
+        assert!(verify_pin(&original, &work).is_ok());
+        forget_made_worktree(&work);
+    }
+
+    #[test]
+    fn made_worktree_keeps_its_recorded_reference_clone_alternates() {
+        let source = Repo::new(None);
+        let clone = source.dir.join("reference");
+        assert!(raw_git()
+            .args(["clone", "--quiet", "--no-local", "--reference"])
+            .arg(&source.dir)
+            .arg(&source.dir)
+            .arg(&clone)
+            .status()
+            .expect("reference clone")
+            .success());
+
+        // The general plain checkout policy rejects alternates. Prepare an ordinary
+        // reference checkout with Git to exercise the recorded linked-worktree path.
+        let work = source.wt("w1");
+        assert!(raw_git()
+            .arg("-C")
+            .arg(&clone)
+            .args(["worktree", "add", "--quiet", "-b", "fixture"])
+            .arg(&work)
+            .status()
+            .expect("worktree")
+            .success());
+        record_made(&work, None);
+        let links = made_links(&work).expect("recorded links");
+        assert!(matches!(
+            links.alternates,
+            Alternates::Recorded {
+                local: Some(_),
+                http: None
+            }
+        ));
+
+        fs::write(work.join("a.txt"), "reference clone change\n").expect("local change");
+        assert!(diff(&work, None)
+            .expect("diff")
+            .contains("+reference clone change"));
+        forget_made_worktree(&work);
+        assert!(adopt_made(&links));
+        assert!(diff(&work, None)
+            .expect("diff after adoption")
+            .contains("+reference clone change"));
+        forget_made_worktree(&work);
+    }
 
     #[test]
     fn g019_nested_local_checkout_selects_the_plain_pin() {
@@ -3442,6 +3590,7 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
             commondir: Vec::new(),
             gitdir: Vec::new(),
             project: None,
+            alternates: Alternates::Legacy,
         };
         made().extend([entry(&outer, "outer"), entry(&inner, "inner")]);
         let found = made_dirs(&inner.join("deep")).map(|m| m.admin);

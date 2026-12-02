@@ -33,7 +33,7 @@ use std::sync::Mutex;
 
 use serde_json::{json, Value};
 
-use crate::git::{self, Keeps, MadeLinks};
+use crate::git::{self, Alternates, Keeps, MadeLinks};
 
 /// The registry's folder in the node's data folder.
 pub const DIR: &str = "workspaces";
@@ -220,7 +220,7 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
 impl Record {
     fn to_json(&self) -> Option<Value> {
         let s = |p: &Path| p.to_str().map(str::to_owned);
-        Some(json!({
+        let mut record = json!({
             "path": s(&self.links.work)?,
             "admin": s(&self.links.admin)?,
             "common": s(&self.links.common)?,
@@ -234,7 +234,16 @@ impl Record {
             "size_bytes": self.size_bytes,
             "size_truncated": self.size_truncated,
             "build_output_removed": self.build_output_removed,
-        }))
+        });
+        match &self.links.alternates {
+            Alternates::Legacy => {}
+            Alternates::Unreadable => record["alternates"] = Value::Null,
+            Alternates::Recorded { local, http } => {
+                let storage = |bytes: &Option<Vec<u8>>| bytes.as_deref().map(hex);
+                record["alternates"] = json!({ "local": storage(local), "http": storage(http) });
+            }
+        }
+        Some(record)
     }
 
     fn from_json(v: &Value) -> Option<Self> {
@@ -243,6 +252,20 @@ impl Record {
         let bytes = |k: &str| text(k).and_then(unhex);
         let number = |k: &str| v.get(k).and_then(Value::as_u64).unwrap_or(0);
         let flag = |k: &str| v.get(k).and_then(Value::as_bool).unwrap_or(false);
+        let alternates = match v.get("alternates") {
+            None => Alternates::Legacy,
+            Some(Value::Null) => Alternates::Unreadable,
+            Some(value) => {
+                let read = |key| match value.get(key)? {
+                    Value::Null => Some(None),
+                    text => Some(Some(unhex(text.as_str()?)?)),
+                };
+                match (read("local"), read("http")) {
+                    (Some(local), Some(http)) => Alternates::Recorded { local, http },
+                    _ => Alternates::Unreadable,
+                }
+            }
+        };
         Some(Self {
             links: MadeLinks {
                 work: path("path")?,
@@ -251,6 +274,7 @@ impl Record {
                 dotgit: bytes("dotgit")?,
                 commondir: bytes("commondir")?,
                 gitdir: bytes("gitdir")?,
+                alternates,
             },
             checkout: path("checkout")?,
             branch: text("branch")?.to_owned(),
@@ -567,7 +591,14 @@ impl Workspaces {
     pub fn open(data_dir: &Path, worktree_root: &Path) -> io::Result<Self> {
         let dir = data_dir.join(DIR);
         agora_platform::ensure_private_dir(&dir)?;
-        Ok(Self::at(data_dir, worktree_root))
+        let workspaces = Self::at(data_dir, worktree_root);
+        // Restore snapshots before the daemon answers Git requests for kept agents.
+        for record in workspaces.records() {
+            if record.links.alternates != Alternates::Legacy {
+                let _ = workspaces.in_place(&record);
+            }
+        }
+        Ok(workspaces)
     }
 
     /// The registry in `data_dir` as it is, creating nothing (`agora workspaces`).
@@ -1553,6 +1584,10 @@ mod tests {
                 dotgit: b"gitdir: /r/.git/worktrees/x\n".to_vec(),
                 commondir: b"../..\n".to_vec(),
                 gitdir: b"/w/x/.git\n".to_vec(),
+                alternates: Alternates::Recorded {
+                    local: Some(b"alternate fixtures\n".to_vec()),
+                    http: None,
+                },
             },
             checkout: "/r".into(),
             branch: "agent/x".into(),
@@ -1562,7 +1597,23 @@ mod tests {
             size_truncated: true,
             build_output_removed: true,
         };
-        assert_eq!(Record::from_json(&r.to_json().unwrap()), Some(r));
+        let mut encoded = r.to_json().unwrap();
+        assert_eq!(Record::from_json(&encoded), Some(r));
+        encoded["alternates"] = Value::Null;
+        assert_eq!(
+            Record::from_json(&encoded).unwrap().links.alternates,
+            Alternates::Unreadable
+        );
+        encoded["alternates"] = json!({ "local": "not hex" });
+        assert_eq!(
+            Record::from_json(&encoded).unwrap().links.alternates,
+            Alternates::Unreadable
+        );
+        encoded.as_object_mut().unwrap().remove("alternates");
+        assert_eq!(
+            Record::from_json(&encoded).unwrap().links.alternates,
+            Alternates::Legacy
+        );
         assert_eq!(unhex("0g"), None);
         assert_eq!(unhex("abc"), None);
     }
