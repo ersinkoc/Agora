@@ -661,6 +661,39 @@ impl Drop for Responder {
 
 // ---- the finder ----
 
+/// What a search found, and whether the system refused every query it tried to send (macOS's Local Network privacy, a firewall):
+/// then finding nothing says nothing about the network, and the person is told what to allow.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Search {
+    pub found: Vec<Found>,
+    /// The system refused every query this search sent (and it found nothing).
+    pub refused: bool,
+    /// It had a query to send at all (an interface to ask).
+    pub asked: bool,
+}
+
+/// Counts the sends of a search and the ones `privacy` says the system refused.
+#[derive(Default)]
+struct Sends {
+    tried: usize,
+    refused: usize,
+}
+
+impl Sends {
+    fn note(&mut self, r: io::Result<usize>, privacy: &dyn Fn(&io::Error) -> bool) {
+        self.tried += 1;
+        if let Err(e) = r {
+            if privacy(&e) {
+                self.refused += 1;
+            }
+        }
+    }
+
+    fn all_refused(&self) -> bool {
+        self.tried > 0 && self.refused == self.tried
+    }
+}
+
 /// Asks from every local address (with the targets it should ask: its own network's broadcast address and the limited broadcast
 /// address) and collects answers for `wait`. A socket is bound to each local address (the port is chosen by the system) so that a
 /// query leaves from the interface it is meant for, and is allowed to broadcast. The same query (one search, one set of random bytes)
@@ -671,7 +704,9 @@ pub fn find(
     queries: &[(Ipv4Addr, Vec<SocketAddr>)],
     wait: Duration,
     random: [u8; 16],
-) -> Vec<Found> {
+    privacy: &dyn Fn(&io::Error) -> bool,
+) -> Search {
+    let mut sends = Sends::default();
     let sockets: Vec<(UdpSocket, &[SocketAddr])> = queries
         .iter()
         .filter_map(|(ip, targets)| {
@@ -690,7 +725,7 @@ pub fn find(
         if last_send.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
             for (s, targets) in &sockets {
                 for t in *targets {
-                    let _ = s.send_to(&q, t);
+                    sends.note(s.send_to(&q, t), privacy);
                 }
             }
             last_send = Some(Instant::now());
@@ -717,7 +752,11 @@ pub fn find(
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    found
+    Search {
+        refused: found.is_empty() && sends.all_refused(),
+        asked: sends.tried > 0,
+        found,
+    }
 }
 
 /// Two answers from one hub: the same CA, name and port.
@@ -725,26 +764,47 @@ fn same_hub(a: &Found, b: &Found) -> bool {
     (&a.ca_fingerprint, &a.name, a.addr.port()) == (&b.ca_fingerprint, &b.name, b.addr.port())
 }
 
-/// One interface to ask over IPv6: its index (the scope of the query and of the replies heard on it) and its own addresses with
-/// their prefix lengths (link-local ones left out), against which an announced address must be on this link.
+/// One interface to ask over IPv6: its index (the scope of the query and of the replies heard on it), its link-local address (the
+/// query leaves from it, so a hub sees the link-local source with this scope it answers, whatever address the system would prefer for a
+/// multicast destination: on Windows a routable one; review of a7b5a1521 on WHITE), and its own addresses with their prefix lengths
+/// (link-local ones left out), against which an announced address must be on this link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Iface6 {
     pub index: u32,
+    pub link_local: Option<Ipv6Addr>,
     pub prefixes: Vec<(Ipv6Addr, u8)>,
 }
 
-/// M7.5: asks [`GROUP6`] on each interface in `ifaces` (an `AGORA-DISCO2` request to `port`, the same one every half second for
-/// `wait`) and collects the hubs that answer with an address on the link the reply came in on ([`on_link`]); a reply with none is not
-/// offered. Only the query is sent, as [`find`] does.
-pub fn find6(ifaces: &[Iface6], port: u16, wait: Duration, random: [u8; 16]) -> Vec<Found> {
-    if ifaces.is_empty() {
-        return Vec::new();
-    }
-    let Ok(socket) = UdpSocket::bind(SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0))) else {
-        return Vec::new();
-    };
-    if socket.set_nonblocking(true).is_err() {
-        return Vec::new();
+/// The interfaces [`find6`] asks: those with a link-local address to ask from (one without is skipped: its query would leave from
+/// another address, which a hub does not answer).
+pub fn askable(ifaces: &[Iface6]) -> Vec<(u32, Ipv6Addr)> {
+    ifaces
+        .iter()
+        .filter_map(|i| i.link_local.map(|ll| (i.index, ll)))
+        .collect()
+}
+
+/// M7.5: asks [`GROUP6`] on each interface in `ifaces` that has a link-local address, from a socket bound to it (an `AGORA-DISCO2`
+/// request to `port`, the same one every half second for `wait`), and collects the hubs that answer with an address on the link the
+/// reply came in on ([`on_link`]); a reply with none is not offered. Only the query is sent, as [`find`] does.
+pub fn find6(
+    ifaces: &[Iface6],
+    port: u16,
+    wait: Duration,
+    random: [u8; 16],
+    privacy: &dyn Fn(&io::Error) -> bool,
+) -> Search {
+    let mut sends = Sends::default();
+    let sockets: Vec<(UdpSocket, u32)> = askable(ifaces)
+        .into_iter()
+        .filter_map(|(index, ll)| {
+            let s = UdpSocket::bind(SocketAddr::V6(SocketAddrV6::new(ll, 0, 0, index))).ok()?;
+            s.set_nonblocking(true).ok()?;
+            Some((s, index))
+        })
+        .collect();
+    if sockets.is_empty() {
+        return Search::default();
     }
     let q = request2(random);
     let start = Instant::now();
@@ -753,46 +813,64 @@ pub fn find6(ifaces: &[Iface6], port: u16, wait: Duration, random: [u8; 16]) -> 
     let mut buf = [0u8; 2048];
     'listen: while start.elapsed() < wait {
         if last_send.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
-            for i in ifaces {
-                let _ = socket.send_to(&q, SocketAddrV6::new(GROUP6, port, 0, i.index));
+            for (s, index) in &sockets {
+                sends.note(
+                    s.send_to(&q, SocketAddrV6::new(GROUP6, port, 0, *index)),
+                    privacy,
+                );
             }
             last_send = Some(Instant::now());
         }
-        for _ in 0..READS_PER_PASS {
-            if start.elapsed() >= wait {
-                break 'listen;
-            }
-            let Ok((n, src)) = socket.recv_from(&mut buf) else {
-                break;
-            };
-            let SocketAddr::V6(src6) = src else { continue };
-            let Some(iface) = ifaces.iter().find(|i| i.index == src6.scope_id()) else {
-                continue;
-            };
-            let Some((mut f, addresses)) = parse_announcement2(&buf[..n], src.ip()) else {
-                continue;
-            };
-            let Some(at) = on_link(&addresses, &iface.prefixes) else {
-                continue;
-            };
-            f.addr = SocketAddr::new(IpAddr::V6(at), f.addr.port());
-            if found.len() < MAX_FOUND && !found.iter().any(|g| same_hub(g, &f)) {
-                found.push(f);
+        for (s, _) in &sockets {
+            for _ in 0..READS_PER_PASS {
+                if start.elapsed() >= wait {
+                    break 'listen;
+                }
+                let Ok((n, src)) = s.recv_from(&mut buf) else {
+                    break;
+                };
+                let SocketAddr::V6(src6) = src else { continue };
+                let Some(iface) = ifaces.iter().find(|i| i.index == src6.scope_id()) else {
+                    continue;
+                };
+                let Some((mut f, addresses)) = parse_announcement2(&buf[..n], src.ip()) else {
+                    continue;
+                };
+                let Some(at) = on_link(&addresses, &iface.prefixes) else {
+                    continue;
+                };
+                f.addr = SocketAddr::new(IpAddr::V6(at), f.addr.port());
+                if found.len() < MAX_FOUND && !found.iter().any(|g| same_hub(g, &f)) {
+                    found.push(f);
+                }
             }
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    found
+    Search {
+        refused: found.is_empty() && sends.all_refused(),
+        asked: sends.tried > 0,
+        found,
+    }
 }
 
-/// The hubs of two searches, each hub once (the first one seen keeps its address), at most [`MAX_FOUND`].
-pub fn merge(mut a: Vec<Found>, b: Vec<Found>) -> Vec<Found> {
-    for f in b {
-        if a.len() < MAX_FOUND && !a.iter().any(|g| same_hub(g, &f)) {
-            a.push(f);
+/// The hubs of two searches, each hub once (the first one seen keeps its address), at most [`MAX_FOUND`]; refused only when both
+/// searches were (one that could send says what the network holds).
+pub fn merge(a: Search, b: Search) -> Search {
+    // Refused when every search that asked was refused (one with nothing to ask, no IPv6 interface say, says nothing either way).
+    let refused = (a.asked || b.asked) && (a.refused || !a.asked) && (b.refused || !b.asked);
+    let asked = a.asked || b.asked;
+    let mut found = a.found;
+    for f in b.found {
+        if found.len() < MAX_FOUND && !found.iter().any(|g| same_hub(g, &f)) {
+            found.push(f);
         }
     }
-    a
+    Search {
+        refused: refused && found.is_empty(),
+        asked,
+        found,
+    }
 }
 
 /// The directed broadcast address of `ip/prefix_len` (`192.168.1.255` for `192.168.1.20/24`), or `None` for a prefix with no room for
@@ -1033,7 +1111,9 @@ mod tests {
             &[(Ipv4Addr::LOCALHOST, vec![at])],
             Duration::from_millis(1_000),
             [9; 16],
-        );
+            &|_| false,
+        )
+        .found;
         let took = started.elapsed();
         flooder.join().unwrap();
         assert!(found.len() <= MAX_FOUND, "{}", found.len());
@@ -1123,7 +1203,9 @@ mod tests {
             &[(Ipv4Addr::LOCALHOST, vec![at])],
             Duration::from_millis(900),
             [3; 16],
-        );
+            &|_| false,
+        )
+        .found;
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].name, "testhub");
         assert_eq!(found[0].addr, SocketAddr::from(([127, 0, 0, 1], 7443)));
@@ -1135,7 +1217,9 @@ mod tests {
             &[(Ipv4Addr::LOCALHOST, vec![at])],
             Duration::from_millis(700),
             [4; 16],
-        );
+            &|_| false,
+        )
+        .found;
         assert!(found.is_empty(), "{found:?}");
         UdpSocket::bind(at).unwrap();
         // And it opens again.
@@ -1251,7 +1335,9 @@ mod tests {
                 &[(Ipv4Addr::LOCALHOST, vec![at, at])],
                 Duration::from_millis(700),
                 [seed; 16],
-            );
+                &|_| false,
+            )
+            .found;
             assert_eq!(found.len(), 1, "search {seed}: {found:?}");
         }
         // A fourth search inside the window is the budget at work; the second part asks a hub of its own.
@@ -1276,7 +1362,9 @@ mod tests {
             &[(Ipv4Addr::LOCALHOST, vec![at, late_at])],
             Duration::from_millis(1_500),
             [42; 16],
-        );
+            &|_| false,
+        )
+        .found;
         fake.join().unwrap();
         let names: Vec<&str> = found.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(found.len(), 2, "{names:?}");
@@ -1429,5 +1517,67 @@ mod tests {
         );
         // The same address on another interface is another source.
         assert!(l.allow_scoped(a, 2, Some([9; 16]), 40));
+    }
+
+    /// Review of a7b5a1521 on WHITE: an interface without a link-local address is not asked (its query would leave from another
+    /// address, which a hub does not answer); one with is asked from it.
+    #[test]
+    fn only_an_interface_with_a_link_local_address_is_asked_and_from_it() {
+        let with = Iface6 {
+            index: 3,
+            link_local: Some(v6("fe80::5")),
+            prefixes: vec![(v6("2001:db8:1::5"), 64)],
+        };
+        let without = Iface6 {
+            index: 11,
+            link_local: None,
+            prefixes: vec![(v6("fd7a:115c::5"), 128)],
+        };
+        assert_eq!(
+            askable(&[with.clone(), without.clone()]),
+            vec![(3, v6("fe80::5"))]
+        );
+        assert!(askable(std::slice::from_ref(&without)).is_empty());
+        assert!(
+            find6(&[without], 0, Duration::from_millis(50), [1; 16], &|_| {
+                false
+            })
+            .found
+            .is_empty()
+        );
+    }
+
+    /// mac/agent-40 on 9586a7ba6: a search whose every send the system refused says so; one with any send that went, or one that
+    /// found a hub, does not.
+    #[test]
+    fn a_search_whose_every_send_was_refused_says_so() {
+        let refused = |e: &io::Error| e.kind() == io::ErrorKind::PermissionDenied;
+        let no = || Err::<usize, _>(io::Error::from(io::ErrorKind::PermissionDenied));
+        let other = || Err::<usize, _>(io::Error::from(io::ErrorKind::NetworkUnreachable));
+        let mut s = Sends::default();
+        assert!(!s.all_refused(), "nothing sent");
+        s.note(no(), &refused);
+        s.note(no(), &refused);
+        assert!(s.all_refused());
+        s.note(Ok(512), &refused);
+        assert!(!s.all_refused());
+        let mut t = Sends::default();
+        t.note(other(), &refused);
+        assert!(!t.all_refused(), "a down network is not a refusal");
+        let refused_search = || Search {
+            found: Vec::new(),
+            refused: true,
+            asked: true,
+        };
+        let went = Search {
+            found: Vec::new(),
+            refused: false,
+            asked: true,
+        };
+        assert!(merge(refused_search(), refused_search()).refused);
+        // A search with nothing to ask hides nothing; one whose sends went says the network was asked.
+        assert!(merge(refused_search(), Search::default()).refused);
+        assert!(!merge(refused_search(), went).refused);
+        assert!(!merge(Search::default(), Search::default()).refused);
     }
 }

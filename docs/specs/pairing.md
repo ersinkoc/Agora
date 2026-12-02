@@ -466,7 +466,11 @@ Tests: unit tests in the first three files, `crates/agora/tests/pair_node.rs` (a
   past its three seconds (tested with a flood). It ignores anything that is not a well-formed `HubAnnouncement` of at most 128 bytes with accepts-pairing, a
   port, a 32-byte fingerprint and a name and version of plain text (no control, bidirectional or zero-width characters).
 - **IPv6 (M7.5, ADR-0065 decision 4).** A finder asks the link-local group **`ff02::7446`** on each interface that is up, not loopback, with an IPv6 address
-  and an index (`agora_platform::InterfaceAddr::index`), at the same time as the IPv4 search, and lists each hub once across both. The responder, while open,
+  and an index (`agora_platform::InterfaceAddr::index`), at the same time as the IPv4 search, and lists each hub once across both. Each query
+  leaves from a socket bound to that interface's own link-local address, so the hub sees the link-local source it answers whatever address the
+  system would choose for a multicast destination (Windows picks a routable one); an interface without a link-local address is not asked.
+  When the system refuses every query a search sends (`agora_platform::send_refused_by_privacy`: macOS's Local Network privacy answers
+  `EHOSTUNREACH`, a firewall `EPERM`), `agora join` says so (on macOS with the System Settings path) instead of "no hub answered". The responder, while open,
   has a second socket on `[::]:7446` that carries IPv6 only (`agora_platform::bind_udp_v6only`, `IPV6_V6ONLY` set before the bind, so it never takes the
   IPv4 path) and joins the group on each such interface; an interface the system will not join is skipped quietly (the switch opens all the same, and
   `Responder::listening6` says which interfaces listen), and with none only IPv4 answers. Closing the switch drops the memberships with the socket.

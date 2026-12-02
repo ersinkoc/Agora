@@ -86,8 +86,8 @@ fn queries() -> Vec<(std::net::Ipv4Addr, Vec<std::net::SocketAddr>)> {
 }
 
 /// ADR-0065 decision 4 (M7.5): the interfaces to ask over IPv6 (and the hub's responder listens on): up, not loopback, with an IPv6
-/// address and an index, each once, with their own addresses other than link-local ones (what an announced address must share a
-/// prefix with).
+/// address and an index, each once, with their link-local address (the finder asks from it) and their other addresses (what an
+/// announced address must share a prefix with).
 pub(crate) fn ipv6_interfaces(
     list: &[agora_platform::InterfaceAddr],
 ) -> Vec<agora_hub::discovery::Iface6> {
@@ -100,12 +100,16 @@ pub(crate) fn ipv6_interfaces(
             None => {
                 out.push(agora_hub::discovery::Iface6 {
                     index: a.index,
+                    link_local: None,
                     prefixes: Vec::new(),
                 });
                 out.len() - 1
             }
         };
-        if (ip.segments()[0] & 0xffc0) != 0xfe80 && !ip.is_multicast() {
+        if (ip.segments()[0] & 0xffc0) == 0xfe80 {
+            // The query leaves from it (the first one the system lists).
+            out[i].link_local.get_or_insert(ip);
+        } else if !ip.is_multicast() {
             out[i].prefixes.push((ip, a.prefix_len));
         }
     }
@@ -161,16 +165,29 @@ fn find_hub(say: &Say) -> Result<(String, [u8; 32]), Stop> {
     let ifaces6 = agora_platform::interface_addresses()
         .map(|l| ipv6_interfaces(&l))
         .unwrap_or_default();
+    let privacy = |e: &std::io::Error| agora_platform::send_refused_by_privacy(e);
     let six = std::thread::spawn(move || {
         agora_hub::discovery::find6(
             &ifaces6,
             agora_hub::discovery::DISCOVERY_PORT,
             SEARCH,
             random,
+            &|e: &std::io::Error| agora_platform::send_refused_by_privacy(e),
         )
     });
-    let four = agora_hub::discovery::find(&queries(), SEARCH, random);
-    let mut found = agora_hub::discovery::merge(four, six.join().unwrap_or_default());
+    let four = agora_hub::discovery::find(&queries(), SEARCH, random, &privacy);
+    let search = agora_hub::discovery::merge(four, six.join().unwrap_or_default());
+    // The system refused every query (macOS's Local Network privacy, a firewall): finding nothing says nothing about the network.
+    if search.refused {
+        let key = if agora_platform::NETWORK_SEND_NEEDS_PERMISSION {
+            key!("join-search-refused-macos")
+        } else {
+            key!("join-search-refused")
+        };
+        say.err(key, &[]);
+        return Err(Stop::Failed);
+    }
+    let mut found = search.found;
     found.sort_by(|a, b| (&a.name, a.addr).cmp(&(&b.name, b.addr)));
     if found.is_empty() {
         say.err(key!("join-none-found"), &[]);

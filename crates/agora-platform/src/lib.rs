@@ -3172,6 +3172,29 @@ pub const SERVICES_SUPPORTED: bool = cfg!(any(windows, target_os = "linux", targ
 /// itself (Linux: a systemd user manager runs from boot only with `loginctl enable-linger`). The caller says so after installing.
 pub const SERVICES_NEED_LINGER_FOR_BOOT: bool = cfg!(target_os = "linux");
 
+/// True where sending to the local network needs a per-program permission the person gives (macOS: System Settings > Privacy & Security >
+/// Local Network): what a refused send is then told as ([`send_refused_by_privacy`]).
+pub const NETWORK_SEND_NEEDS_PERMISSION: bool = cfg!(target_os = "macos");
+
+/// Whether a send to the local network failed because the system refused it (macOS's Local Network privacy answers `EHOSTUNREACH` to
+/// every multicast and broadcast send of a program it has not allowed; a firewall rule answers `EPERM`), not because the network is
+/// down. Discovery says so instead of finding nothing.
+pub fn send_refused_by_privacy(e: &io::Error) -> bool {
+    #[cfg(unix)]
+    {
+        unix::send_refused_by_privacy(e)
+    }
+    #[cfg(windows)]
+    {
+        windows::send_refused_by_privacy(e)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = e;
+        false
+    }
+}
+
 /// True where a program replaced by an update must be allowed onto the local network again before a login service can reach a hub
 /// on another machine (macOS: Privacy & Security > Local Network keeps the permission per binary; measured with 0.3.12 → 0.3.13,
 /// unsigned builds). The caller says so after an update when a service is registered.

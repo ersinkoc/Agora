@@ -2212,3 +2212,11 @@ mod identity_tests {
         assert!(!process_still_running(&id));
     }
 }
+
+/// See `crate::send_refused_by_privacy`: `EHOSTUNREACH` (macOS Local Network privacy) or `EPERM` (a firewall rule).
+pub(crate) fn send_refused_by_privacy(e: &io::Error) -> bool {
+    matches!(
+        e.raw_os_error(),
+        Some(libc::EHOSTUNREACH) | Some(libc::EPERM)
+    )
+}

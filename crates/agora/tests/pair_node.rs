@@ -1249,13 +1249,28 @@ fn the_finder_finds_an_open_hub_over_ipv6_on_this_link() {
     let routable = |ip: &Ipv6Addr| {
         (ip.segments()[0] & 0xffc0) != 0xfe80 && !ip.is_loopback() && !ip.is_multicast()
     };
-    let Some((index, addr, prefix)) = list.iter().find_map(|a| match a.ip {
-        IpAddr::V6(ip) if a.up && !a.loopback && a.index > 0 && routable(&ip) && !a.transient => {
-            Some((a.index, ip, a.prefix_len))
+    // A LAN link: an interface with a link-local address (the finder asks from it) and a routable prefix shorter than /128 (a /128
+    // is a VPN's host route, no link; review of a7b5a1521 on WHITE).
+    let link_local = |index: u32| {
+        list.iter().find_map(|a| match a.ip {
+            IpAddr::V6(ip) if a.index == index && (ip.segments()[0] & 0xffc0) == 0xfe80 => Some(ip),
+            _ => None,
+        })
+    };
+    let Some((index, addr, prefix, ll)) = list.iter().find_map(|a| match a.ip {
+        IpAddr::V6(ip)
+            if a.up
+                && !a.loopback
+                && a.index > 0
+                && routable(&ip)
+                && !a.transient
+                && a.prefix_len < 128 =>
+        {
+            link_local(a.index).map(|ll| (a.index, ip, a.prefix_len, ll))
         }
         _ => None,
     }) else {
-        println!("skipped: no interface with a routable IPv6 address");
+        println!("skipped: no interface with a link-local address and a routable IPv6 prefix shorter than /128");
         return;
     };
     let responder = Responder::new(Config {
@@ -1288,15 +1303,34 @@ fn the_finder_finds_an_open_hub_over_ipv6_on_this_link() {
         return;
     }
     let port = responder.bound().unwrap().port();
+    // macOS's Local Network privacy refuses every multicast send of a program it has not allowed (mac/agent-40 on 9586a7ba6): said, not
+    // failed, as a group that cannot be joined is.
+    let probe = std::net::UdpSocket::bind(SocketAddr::V6(SocketAddrV6::new(ll, 0, 0, index)))
+        .and_then(|s| {
+            s.send_to(
+                b"probe",
+                SocketAddrV6::new(agora_hub::discovery::GROUP6, port, 0, index),
+            )
+        });
+    if let Err(e) = probe {
+        if agora_platform::send_refused_by_privacy(&e) {
+            println!("skipped: this machine refuses multicast sends from this program ({e}); allow it on the local network");
+            responder.sync(false).unwrap();
+            return;
+        }
+    }
     let found = find6(
         &[Iface6 {
             index,
+            link_local: Some(ll),
             prefixes: vec![(addr, prefix)],
         }],
         port,
         std::time::Duration::from_secs(2),
         [3; 16],
-    );
+        &|e| agora_platform::send_refused_by_privacy(e),
+    )
+    .found;
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].addr, SocketAddr::new(IpAddr::V6(addr), 7443));
     assert_eq!(found[0].name, "hub6");
@@ -1305,12 +1339,15 @@ fn the_finder_finds_an_open_hub_over_ipv6_on_this_link() {
     let found = find6(
         &[Iface6 {
             index,
+            link_local: Some(ll),
             prefixes: vec![(elsewhere, 64)],
         }],
         port,
         std::time::Duration::from_millis(600),
         [4; 16],
-    );
+        &|e| agora_platform::send_refused_by_privacy(e),
+    )
+    .found;
     assert!(found.is_empty(), "{found:?}");
     responder.sync(false).unwrap();
     assert!(

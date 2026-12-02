@@ -3430,3 +3430,8 @@ pub(crate) fn bind_udp_v6only(addr: std::net::SocketAddrV6) -> io::Result<std::n
     // SAFETY: a valid, bound socket this function owns; the `UdpSocket` takes it over and closes it when dropped.
     Ok(unsafe { std::net::UdpSocket::from_raw_socket(s as u64) })
 }
+
+/// See `crate::send_refused_by_privacy`: `WSAEACCES` (10013, the firewall or a policy refused it) or `WSAEHOSTUNREACH` (10065).
+pub(crate) fn send_refused_by_privacy(e: &std::io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(10013) | Some(10065))
+}
