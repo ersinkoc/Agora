@@ -250,6 +250,153 @@ pub(crate) fn release_command(
     })
 }
 
+/// ADR-0086 step 2 (M3.9): the hub record commands a window sends, answered here; `None` for any other command. Drafting and publishing
+/// are the owner's, from a full (unscoped) window; a window never offers a record to a machine (only the hub does).
+pub(crate) fn hub_record_command(
+    hub: &Hub,
+    who: &crate::users::Access,
+    req: &v1::CommandRequest,
+) -> Option<v1::CommandResponse> {
+    use command_request::Command as C;
+    let action = match &req.command {
+        Some(C::HubRecordDraft(_)) => "hub.record_draft",
+        Some(C::HubRecordPublish(_)) => "hub.record_publish",
+        Some(C::HubRecordOffer(_)) => "hub.record_offer",
+        _ => return None,
+    };
+    let owner = who.role == crate::users::Role::Owner && who.projects.is_none();
+    let result =
+        if !req.target_node.is_empty() && !matches!(req.command, Some(C::HubRecordOffer(_))) {
+            Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "target_node"))
+        } else if matches!(req.command, Some(C::HubRecordOffer(_))) || !owner {
+            Err(Error::new(ErrorCode::AuthForbidden).with("action", command_name(req).as_str()))
+        } else {
+            match &req.command {
+                Some(C::HubRecordDraft(_)) => hub_record_draft(hub),
+                Some(C::HubRecordPublish(p)) => hub_record_publish(hub, who, p.record.as_ref()),
+                _ => return None,
+            }
+        };
+    if !matches!(req.command, Some(C::HubRecordDraft(_))) {
+        let outcome = match &result {
+            Ok(_) => "ok",
+            Err(e) => e.code.as_str(),
+        };
+        audit(hub, who, action, "", outcome);
+    }
+    Some(match result {
+        Ok(ok) => v1::CommandResponse {
+            request_id: req.request_id.clone(),
+            result: Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(ok),
+            })),
+        },
+        Err(e) => error_response(&req.request_id, &e),
+    })
+}
+
+fn record_unavailable() -> Error {
+    Error::new(ErrorCode::ProtocolCapabilityMissing).with("capability", "hub.record")
+}
+
+fn hub_record_draft(hub: &Hub) -> Result<command_ok::Result, Error> {
+    let facts = hub.record_facts().ok_or_else(record_unavailable)?;
+    let group = hub
+        .group_id()
+        .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "hub-record"))?;
+    let current = hub.hub_record();
+    let record = crate::hub_record::draft(&group, &facts, current.as_ref(), now_ms())
+        .ok_or_else(|| Error::new(ErrorCode::HubRecordInvalid).with("field", "ca_cert_pem"))?;
+    Ok(command_ok::Result::HubRecordDraft(
+        v1::HubRecordDraftResult {
+            record: Some(record),
+        },
+    ))
+}
+
+fn hub_record_publish(
+    hub: &Hub,
+    who: &crate::users::Access,
+    record: Option<&v1::HubRecord>,
+) -> Result<command_ok::Result, Error> {
+    let record = record
+        .ok_or_else(|| Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "record"))?;
+    let facts = hub.record_facts().ok_or_else(record_unavailable)?;
+    let internal = |_| Error::new(ErrorCode::Internal).with("incident_id", "hub-record");
+    let group = hub.group_id().map_err(internal)?;
+    // The signer: one of the publishing owner's own devices, not revoked.
+    let key = crate::devices::Devices::new(hub.store())
+        .list_for(&who.user)?
+        .into_iter()
+        .find(|d| d.device_id == record.signer_device_id && d.revoked_ms == 0)
+        .map(|d| d.public_key);
+    let current = hub.hub_record();
+    match crate::hub_record::check_publish(
+        record,
+        &group,
+        &facts,
+        current.as_ref(),
+        key.as_deref(),
+    )? {
+        crate::hub_record::Publish::Same => {}
+        crate::hub_record::Publish::New => {
+            hub.publish_hub_record(record.clone(), now_ms())
+                .map_err(internal)?;
+            offer_hub_record(hub, None);
+        }
+    }
+    Ok(command_ok::Result::Empty(v1::Empty {}))
+}
+
+/// ADR-0086 step 2: the record in force to the nodes that take one (`hub.record`): every one, or only `node` (just connected). Each answer
+/// is read off the connection; a refusal is written to the audit trail with its code, so it is never silent.
+pub(super) fn offer_hub_record(hub: &Hub, node: Option<&str>) {
+    let Some(record) = hub.hub_record() else {
+        return;
+    };
+    let nodes: Vec<String> = match node {
+        Some(n) => vec![n.to_string()],
+        None => hub.router().nodes_with(HUB_RECORD_CAPABILITY),
+    };
+    for node in nodes {
+        let req = v1::CommandRequest {
+            request_id: String::new(),
+            idempotency_key: String::new(),
+            target_node: String::new(),
+            command: Some(command_request::Command::HubRecordOffer(
+                v1::HubRecordOffer {
+                    record: Some(record.clone()),
+                },
+            )),
+        };
+        let Ok(answer) = hub.router().send(&node, req) else {
+            continue;
+        };
+        let store = hub.shared_store();
+        let at = format!(
+            "hub.record_offer[epoch={},serial={}]",
+            record.epoch, record.serial
+        );
+        tokio::spawn(async move {
+            let outcome = match tokio::time::timeout(Duration::from_secs(30), answer).await {
+                Ok(Ok(v1::CommandResponse {
+                    result: Some(command_response::Result::Ok(_)),
+                    ..
+                })) => return,
+                Ok(Ok(v1::CommandResponse {
+                    result: Some(command_response::Result::Err(e)),
+                    ..
+                })) => e.code,
+                _ => "no_answer".to_string(),
+            };
+            let _ = crate::audit::Audit::new(&store).record(now_ms(), "hub", &at, &node, &outcome);
+        });
+    }
+}
+
+/// ADR-0086 step 2: the capability of a node that keeps a hub record and of a hub that offers one.
+pub const HUB_RECORD_CAPABILITY: &str = "hub.record";
+
 /// The releases the hub keeps of `channel`, newest first, with the hub's own version (a window never offers a machine a newer one than
 /// the hub's, ADR-0019 Amendment A decision 9). `channel` is `stable` or `preview`, or empty (every channel) when `any_channel`: the
 /// owner's window may ask for all; a node asks only for its own. A hub that keeps no releases folder does not offer `hub.releases.v1`.

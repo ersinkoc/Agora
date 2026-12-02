@@ -171,7 +171,7 @@ or a local response timeout has a localized retry message.
 | `hub.record_stale` | `epoch`, `serial` | ADR-0086 step 2: the record is not newer than the one this machine keeps (`epoch`, `serial` are the kept one's): a replay or a rollback |
 | `hub.record_conflict` | `epoch`, `serial` | ADR-0086 step 2: another record of the same epoch and serial is kept; both are refused and the kept one stays until the owner publishes a newer one |
 | `hub.record_other_group` | | ADR-0086 step 2: the record is of another installation (another `group_id`), or a first record names a CA other than the one this machine pinned when it joined |
-| `hub.superseded` | `epoch` | ADR-0086 step 2: the peer has accepted a record of a newer epoch than this hub's (`epoch`, the peer's); the hub refuses the connection and records it, so the owner sees that this hub is no longer the authoritative one |
+| `hub.superseded` | `epoch` | ADR-0086 step 2: the machine says it follows a record of a newer epoch than this hub's (`epoch`, the machine's); the hub refuses that connection and records the claim as the machine's (`hub.newer_epoch_claimed`), which it cannot check |
 | `internal` | `incident_id` | Unexpected failure; details only in logs |
 
 ### Command-line codes (ADR-0067 rung 3)

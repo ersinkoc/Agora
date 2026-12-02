@@ -79,8 +79,8 @@ pub(super) fn snapshot_for_client_marked(
     let shown = view.shown();
     let view: &View = &shown;
     let mut snapshot = v1::Snapshot {
-        // ADR-0086 step 2: the owner's only; filled once the hub keeps a record.
-        hub_record: None,
+        // ADR-0086 step 2: the owner's only (a member's or scoped window's cut never holds it: `Scope::filter_view`).
+        hub_record: if owner { view.hub_record.clone() } else { None },
         // t-606: the pending sign-ins, the owner's only (signing an agent in acts for the machine's account).
         sign_ins: if owner {
             view.sign_ins
@@ -490,7 +490,12 @@ where
     conn.send(&frame(
         STREAM_CONTROL,
         kinds::WELCOME,
-        client_welcome(&current, now_ms()).encode_to_vec(),
+        v1::Welcome {
+            // ADR-0086 step 2: the hub's epoch, for every window (a number, nothing of the record itself).
+            hub_epoch: hub.hub_epoch(),
+            ..client_welcome(&current, now_ms())
+        }
+        .encode_to_vec(),
     ))
     .await?;
     // A member or viewer gets a snapshot cut to their projects, whatever position they ask from (a replay from the log would be

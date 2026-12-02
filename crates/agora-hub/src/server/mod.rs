@@ -54,6 +54,7 @@ use node::*;
 pub use node::{serve_node, serve_node_while, serve_node_within};
 use node_calls::*;
 pub(crate) use node_calls::{board_notice, MAX_BOARD_RESULT};
+pub use settings::HUB_RECORD_CAPABILITY;
 use settings::*;
 pub(crate) use settings::{
     error_response, personal_notices_command, plugin_command, settings_command,

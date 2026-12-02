@@ -1196,14 +1196,21 @@ node with no record, a refused record or no hub keeps its agents running.
   `HubRecordPublish` (170, the owner only) hands the signed record to the hub, which checks it as a node would against the owner's
   devices it knows, keeps it (`settings`), records `HubRecordPublished` (`Event` 116, producer `hub`) and offers it to the nodes:
   `HubRecordOffer` (171, hub to node, capability `hub.record`) on each connection and on each publish; the node answers empty or one of the
-  codes above, which the hub writes to its audit trail.
+  codes above, and a refusal (or no answer within 30 s) is written to the hub's audit trail as `hub.record_offer[epoch=E,serial=S]`
+  with the machine and the code. A window's own `HubRecordOffer` is refused (`auth.forbidden`). The record names, in the certificate's
+  order, the names a machine on another host can dial with the hub's port: never `localhost`, a loopback, unspecified or link-local
+  address; an IPv6 address in brackets.
 - **Who sees it.** The record (its addresses are internal facts) is in the owner's full snapshot (`Snapshot.hub_record`, 16) and its
   events only; members, viewers and scoped windows never get it.
 - **The node keeps** the record it accepted in its link folder (owner-only, written whole), across restarts, and dials the link's
   address first, then the record's other addresses in order, each still checked against the pinned CA and the certificate's names.
 - **Fencing.** `Hello.known_hub_epoch` (6): the highest epoch the sender accepted (0: none); `Welcome.hub_epoch` (6): the hub's own (0:
-  none). A hub told of a higher epoch than its own refuses that connection with `hub.superseded {epoch}`, writes it to its audit trail
-  and its log, and says it in the owner's window: it never drops a node without saying why. With one hub at epoch 1 this does not happen
+  none). A hub told of a higher epoch than its own refuses that connection with `hub.superseded {epoch}` (the node reads the code as the
+  connection closes) and writes it to its log. It is that machine's claim, which the hub cannot check, so it is kept as one: the audit
+  trail gets `hub.newer_epoch_claimed[epoch=N]` naming the machine, and the settings `hub.newer_epoch_claim` (`<epoch> <machine>`), each
+  only when the machine or the epoch differs from the last one written (a machine that keeps dialling writes one row). Whatever shows it
+  says "machine <name> says it follows a newer hub (epoch N)", never that this hub is superseded. A node is never dropped without saying
+  why. Windows send no `Hello`, so only machines fence. With one hub at epoch 1 this does not happen
   in use; it is there for ADR-0086 step 3.
 
 ### Pairing (ADR-0065)

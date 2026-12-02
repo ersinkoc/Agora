@@ -95,6 +95,12 @@ where
             .await?;
         return Ok(());
     }
+    // ADR-0086 step 2 (M3.9): the hub record, the owner's to draft and publish; a window never offers one to a machine.
+    if let Some(resp) = hub_record_command(hub, who, &req) {
+        conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
+            .await?;
+        return Ok(());
+    }
     // ADR-0113 decision 6 (step 4): each person's own settings value, answered by the hub for owner, member and viewer alike.
     if let Some(resp) = settings_command(hub, who, &req) {
         conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
@@ -723,6 +729,9 @@ where
     if hub.shadows_local_task(&d.event) {
         return Ok(());
     }
+    if !owner_window && owner_window_only(&d.event) {
+        return Ok(());
+    }
     // ADR-0115: a window gets an older node's project id folded, as the snapshot has it.
     let shown = crate::scope::redact_startup(&d.event, owner)
         .or_else(|| crate::projection::fold_event(&d.event));
@@ -782,4 +791,9 @@ where
     ))
     .await?;
     Ok(())
+}
+
+/// ADR-0086 step 2: what only the owner's full window gets of the stream: the hub record, which names internal addresses.
+pub(super) fn owner_window_only(event: &v1::Event) -> bool {
+    matches!(event.body, Some(v1::event::Body::HubRecordPublished(_)))
 }

@@ -944,6 +944,408 @@ mod event_writer_tests {
         assert_eq!(asked, ["p"]);
         assert!(left_over.is_empty(), "{left_over:?}");
     }
+
+    /// ADR-0086 step 2: a hub record of epoch 1, kept by the hub (checked elsewhere; here only what the connection does with it).
+    fn keep_record(hub: &Hub) -> v1::HubRecord {
+        let r = v1::HubRecord {
+            group_id: "0123456789abcdef0123456789abcdef".into(),
+            epoch: 1,
+            serial: 1,
+            hub_name: "hub".into(),
+            addresses: vec!["hub.local:7443".into()],
+            ..Default::default()
+        };
+        hub.publish_hub_record(r.clone(), 1).unwrap();
+        r
+    }
+
+    /// ADR-0086 step 2: a machine that keeps a hub record is offered the one in force as it connects; the `Welcome` says the hub's epoch.
+    #[tokio::test]
+    async fn a_node_that_keeps_a_record_is_offered_it_on_connecting() {
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let record = keep_record(&hub);
+        let (mut node, link) = open_link(&hub, "n1", &[HUB_RECORD_CAPABILITY]).await;
+        let offered = loop {
+            let f = recv(&mut node).await;
+            if f.stream_id != STREAM_COMMANDS {
+                continue;
+            }
+            let req = v1::CommandRequest::decode(f.payload.as_slice()).unwrap();
+            if let Some(command_request::Command::HubRecordOffer(o)) = req.command {
+                break o.record;
+            }
+        };
+        assert_eq!(offered, Some(record));
+        drop(node);
+        let _ = link.await;
+        // A node without the capability is never sent one.
+        let (mut plain, plain_link) = open_link(&hub, "n2", &[]).await;
+        ping(&mut plain).await;
+        drop(plain);
+        let _ = plain_link.await;
+    }
+
+    /// ADR-0086 step 2: a machine that accepted a newer epoch than this hub's is refused with `hub.superseded`, written to the audit trail
+    /// and the hub's settings; one at the hub's epoch is welcomed with it.
+    #[tokio::test]
+    async fn a_hub_behind_a_newer_epoch_refuses_the_node_and_says_so() {
+        use crate::store::EventStore as _;
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        keep_record(&hub);
+        let connect_with = |epoch: u64| {
+            let hub = Arc::clone(&hub);
+            async move {
+                let (client, server) = tokio::io::duplex(8192);
+                let serving = Arc::clone(&hub);
+                let link = tokio::spawn(async move {
+                    let (conn, _) = agora_protocol::ws::accept_with_token(server).await.unwrap();
+                    serve_node(conn, "n1", &serving, &support()).await
+                });
+                let mut node = agora_protocol::ws::connect(client, "ws://localhost/")
+                    .await
+                    .unwrap();
+                let hello = v1::Hello {
+                    known_hub_epoch: epoch,
+                    ..hello()
+                };
+                node.send(&frame(STREAM_CONTROL, kinds::HELLO, hello.encode_to_vec()))
+                    .await
+                    .unwrap();
+                (node, link)
+            }
+        };
+        let (mut node, link) = connect_with(1).await;
+        let welcome = recv(&mut node).await;
+        assert_eq!(welcome.kind, kinds::WELCOME);
+        assert_eq!(
+            v1::Welcome::decode(welcome.payload.as_slice())
+                .unwrap()
+                .hub_epoch,
+            1
+        );
+        drop(node);
+        let _ = link.await;
+        let (mut node, link) = connect_with(2).await;
+        // No `Welcome`: the connection is closed with the code (read to its end so the close completes).
+        let closed = tokio::time::timeout(Duration::from_secs(5), async {
+            while let Ok(Some(f)) = node.recv().await {
+                assert_ne!(f.kind, kinds::WELCOME, "a superseded hub welcomed the node");
+            }
+        })
+        .await;
+        assert!(closed.is_ok(), "the connection was not closed");
+        drop(node);
+        let ended = tokio::time::timeout(Duration::from_secs(5), link)
+            .await
+            .unwrap()
+            .unwrap();
+        match ended {
+            Err(ServeError::Protocol(e)) => {
+                assert_eq!(e.code, ErrorCode::HubSuperseded);
+                assert_eq!(e.params.get("epoch"), Some(&"2".into()));
+            }
+            other => panic!("not refused: {other:?}"),
+        }
+        assert_eq!(
+            hub.store()
+                .setting(crate::hub_record::NEWER_EPOCH_CLAIM_KEY)
+                .unwrap()
+                .as_deref(),
+            Some(&b"2 n1"[..])
+        );
+        let claimed = |hub: &Hub| {
+            crate::audit::Audit::new(hub.store())
+                .list(0, None, 1000)
+                .unwrap()
+                .into_iter()
+                .filter(|r| r.action.starts_with("hub.newer_epoch_claimed"))
+                .map(|r| (r.action, r.node))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            claimed(&hub),
+            [(
+                "hub.newer_epoch_claimed[epoch=2]".to_string(),
+                "n1".to_string()
+            )]
+        );
+        // A machine that keeps dialling with the same claim writes nothing more; another epoch or another machine does.
+        for _ in 0..100 {
+            hub.note_superseded("n1", 2, 9);
+        }
+        assert_eq!(claimed(&hub).len(), 1);
+        hub.note_superseded("n1", 3, 9);
+        hub.note_superseded("n2", 3, 9);
+        assert_eq!(claimed(&hub).len(), 3);
+        assert_eq!(
+            hub.store()
+                .setting(crate::hub_record::NEWER_EPOCH_CLAIM_KEY)
+                .unwrap()
+                .as_deref(),
+            Some(&b"3 n2"[..])
+        );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod hub_record_tests {
+    use super::*;
+    use crate::devices::tests::Key;
+    use crate::scope::Scope;
+    use crate::users::{Access, Role};
+
+    fn owner() -> Access {
+        Access {
+            role: Role::Owner,
+            user: "owner".into(),
+            projects: None,
+            session: String::new(),
+        }
+    }
+
+    fn command(c: command_request::Command) -> v1::CommandRequest {
+        v1::CommandRequest {
+            request_id: "r".into(),
+            command: Some(c),
+            ..Default::default()
+        }
+    }
+
+    fn answer(
+        hub: &Hub,
+        who: &Access,
+        c: command_request::Command,
+    ) -> Result<v1::CommandOk, v1::ErrorInfo> {
+        match hub_record_command(hub, who, &command(c))
+            .unwrap()
+            .result
+            .unwrap()
+        {
+            command_response::Result::Ok(ok) => Ok(ok),
+            command_response::Result::Err(e) => Err(e),
+        }
+    }
+
+    fn signed(key: &Key, device: &str, mut r: v1::HubRecord) -> v1::HubRecord {
+        r.signer_device_id = device.into();
+        r.signature = key.sign(&agora_protocol::hub_record::signed_message(&r));
+        r
+    }
+
+    fn hub() -> Hub {
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        let ca = crate::ca::Ca::generate("test hub").unwrap();
+        let pem = ca.cert_pem().to_string();
+        hub.set_record_facts(Box::new(move || {
+            Some(crate::hub_record::Facts {
+                name: "blackview".into(),
+                addresses: vec!["blackview.local:7443".into(), "192.168.1.20:7443".into()],
+                ca_pem: pem.clone(),
+            })
+        }));
+        hub
+    }
+
+    fn draft(hub: &Hub) -> v1::HubRecord {
+        let Ok(v1::CommandOk {
+            result: Some(command_ok::Result::HubRecordDraft(d)),
+        }) = answer(
+            hub,
+            &owner(),
+            command_request::Command::HubRecordDraft(v1::HubRecordDraft {}),
+        )
+        else {
+            panic!("no draft")
+        };
+        d.record.unwrap()
+    }
+
+    /// ADR-0086 step 2: only the owner's full window drafts and publishes; the record is signed by one of the owner's own devices, not
+    /// revoked, and offered to the nodes that keep one; a resend changes nothing; a window never offers one.
+    #[tokio::test]
+    async fn the_owner_publishes_a_record_signed_by_one_of_their_devices_and_nodes_are_offered_it()
+    {
+        use crate::router::ToNode;
+        let hub = hub();
+        let (_reg, mut routed) = hub
+            .router()
+            .register_with_capabilities("n1", vec![HUB_RECORD_CAPABILITY.into()]);
+        let devices = crate::devices::Devices::new(hub.store());
+        let mine = Key::new();
+        devices
+            .register("owner", &mine.register("browser-1", "Laptop", 1), 1)
+            .unwrap();
+        let theirs = Key::new();
+        devices
+            .register("eda", &theirs.register("browser-9", "Eda", 1), 1)
+            .unwrap();
+        // Members, viewers and a scoped owner window may not; a request aimed at a machine is refused; a window never offers one.
+        for who in [
+            Access {
+                role: Role::Member,
+                ..owner()
+            },
+            Access {
+                role: Role::Viewer,
+                ..owner()
+            },
+            Access {
+                projects: Some(["n1/p".to_string()].into()),
+                ..owner()
+            },
+        ] {
+            let e = answer(
+                &hub,
+                &who,
+                command_request::Command::HubRecordDraft(v1::HubRecordDraft {}),
+            )
+            .unwrap_err();
+            assert_eq!(e.code, "auth.forbidden");
+        }
+        let aimed = v1::CommandRequest {
+            target_node: "n1".into(),
+            ..command(command_request::Command::HubRecordDraft(
+                v1::HubRecordDraft {},
+            ))
+        };
+        assert!(matches!(
+            hub_record_command(&hub, &owner(), &aimed).unwrap().result,
+            Some(command_response::Result::Err(e)) if e.code == "protocol.invalid_message"
+        ));
+        let d = draft(&hub);
+        assert_eq!((d.epoch, d.serial), (1, 1));
+        assert_eq!(d.group_id, hub.group_id().unwrap());
+        assert!(d.signature.is_empty() && d.signer_device_id.is_empty());
+        let offer = command_request::Command::HubRecordOffer(v1::HubRecordOffer {
+            record: Some(signed(&mine, "browser-1", d.clone())),
+        });
+        assert_eq!(
+            answer(&hub, &owner(), offer).unwrap_err().code,
+            "auth.forbidden"
+        );
+        // Signed by another person's device, or by a device the owner does not have: untrusted; nothing kept or offered.
+        for r in [
+            signed(&theirs, "browser-9", d.clone()),
+            signed(&mine, "browser-2", d.clone()),
+        ] {
+            let e = answer(
+                &hub,
+                &owner(),
+                command_request::Command::HubRecordPublish(v1::HubRecordPublish {
+                    record: Some(r),
+                }),
+            )
+            .unwrap_err();
+            assert_eq!(e.code, "hub.record_untrusted");
+        }
+        assert!(hub.hub_record().is_none());
+        assert!(routed.try_recv().is_err());
+        // The owner's own device: kept, and offered to the node that keeps records.
+        let first = signed(&mine, "browser-1", d);
+        answer(
+            &hub,
+            &owner(),
+            command_request::Command::HubRecordPublish(v1::HubRecordPublish {
+                record: Some(first.clone()),
+            }),
+        )
+        .unwrap();
+        assert_eq!(hub.hub_record(), Some(first.clone()));
+        assert_eq!(hub.hub_epoch(), 1);
+        let Some(ToNode::Command { request, .. }) = routed.recv().await else {
+            panic!("no offer")
+        };
+        assert!(
+            matches!(request.command, Some(command_request::Command::HubRecordOffer(o)) if o.record == Some(first.clone()))
+        );
+        // The same record again: nothing new, nothing offered.
+        answer(
+            &hub,
+            &owner(),
+            command_request::Command::HubRecordPublish(v1::HubRecordPublish {
+                record: Some(first.clone()),
+            }),
+        )
+        .unwrap();
+        assert!(routed.try_recv().is_err());
+        // The next draft chains to it; once the device is revoked nothing new from it is taken.
+        let next = draft(&hub);
+        assert_eq!((next.epoch, next.serial), (1, 2));
+        assert_eq!(
+            next.previous_record_hash,
+            crate::hub_record::record_hash(&first)
+        );
+        hub.store()
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE user_devices SET revoked_ms = 5 WHERE device_id = 'browser-1'",
+                [],
+            )
+            .unwrap();
+        let e = answer(
+            &hub,
+            &owner(),
+            command_request::Command::HubRecordPublish(v1::HubRecordPublish {
+                record: Some(signed(&mine, "browser-1", next)),
+            }),
+        )
+        .unwrap_err();
+        assert_eq!(e.code, "hub.record_untrusted");
+        assert_eq!(hub.hub_record(), Some(first));
+        // The publishes were written to the audit trail.
+        let rows = crate::audit::Audit::new(hub.store())
+            .list(0, None, 100)
+            .unwrap();
+        assert!(rows
+            .iter()
+            .any(|r| r.action == "hub.record_publish" && r.outcome == "ok"));
+        assert!(rows
+            .iter()
+            .any(|r| r.action == "hub.record_publish" && r.outcome == "hub.record_untrusted"));
+    }
+
+    /// ADR-0086 step 2: the record names internal addresses: it is in the owner's full snapshot and stream only; a viewer's snapshot, a
+    /// member's or scoped window's cut and every non-owner stream leave it out. A rebuilt view holds it again.
+    #[test]
+    fn the_record_reaches_the_owners_full_window_only() {
+        let hub = hub();
+        let r = v1::HubRecord {
+            group_id: "0123456789abcdef0123456789abcdef".into(),
+            epoch: 1,
+            serial: 1,
+            addresses: vec!["192.168.1.20:7443".into()],
+            ..Default::default()
+        };
+        hub.publish_hub_record(r.clone(), 1).unwrap();
+        let (view, pos) = hub.view();
+        assert_eq!(
+            snapshot_for_client(&view, pos, true).hub_record,
+            Some(r.clone())
+        );
+        assert_eq!(snapshot_for_client(&view, pos, false).hub_record, None);
+        let scope = Scope::from_view(["n1/p".into()].into(), &view);
+        assert_eq!(snapshot_of(&scope.filter_view(&view), pos).hub_record, None);
+        let published = v1::Event {
+            producer_id: crate::ca::RESERVED_HUB_ID.into(),
+            body: Some(v1::event::Body::HubRecordPublished(
+                v1::HubRecordPublished {
+                    record: Some(r.clone()),
+                },
+            )),
+            ..Default::default()
+        };
+        assert!(owner_window_only(&published));
+        let mut member = Scope::from_view(["n1/p".into()].into(), &view);
+        assert!(!member.admit(&published));
+        // A node cannot write one (it is the hub's own fact).
+        assert!(crate::projection::named_node(published.body.as_ref().unwrap()).is_err());
+        // Rebuilt from the log.
+        let mut rebuilt = crate::projection::View::default();
+        rebuilt.apply(&published);
+        assert_eq!(rebuilt.hub_record, Some(r));
+    }
 }
 
 #[cfg(test)]

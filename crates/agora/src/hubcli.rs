@@ -84,6 +84,8 @@ const HUB_CAPABILITIES: &[&str] = &[
     "agent.launch_settings",
     // ADR-0134 decision 4 (M3.10)
     "agent.accounts",
+    // ADR-0086 step 2 (M3.9): the hub offers its record to nodes that keep one.
+    agora_hub::server::HUB_RECORD_CAPABILITY,
     // ADR-0061: the hub carries endorsements and revocations to nodes that verify them (`device.trust`), and answers a node's
     // `DeviceList` on a connection of its own (`device.list`).
     "device.trust",
@@ -383,6 +385,21 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
                 .pairing()
                 .provision_names(Arc::clone(&leaf) as Arc<dyn agora_hub::leaf::Provision>);
             let _discovery = start_discovery(&state, &leaf, addr.port());
+            // ADR-0086 step 2: what the hub's record names: this machine's name, the names in its certificate a machine can dial
+            // (not `localhost`, not a loopback or link-local address) with the port it listens on, and its CA. Read again at each
+            // draft, so a certificate made again at `pair open` is followed. The group id is made now if this hub has none.
+            if let Some(ca_pem) = state.ca.as_ref().map(|c| c.cert_pem().to_string()) {
+                let record_leaf = Arc::clone(&leaf);
+                let port = addr.port();
+                state.hub.set_record_facts(Box::new(move || {
+                    Some(agora_hub::hub_record::Facts {
+                        name: agora_platform::hostname().unwrap_or_else(|| "agora".to_string()),
+                        addresses: record_addresses(&record_leaf.names(), port),
+                        ca_pem: ca_pem.clone(),
+                    })
+                }));
+            }
+            let _ = state.hub.group_id();
             // Where this hub really listens (a port of its own, or `:0`), for a client on this machine that only has the folder
             // (`agora tui --hub-dir`). Best effort: a client without it falls back to the default address, as before.
             let _ =
@@ -419,6 +436,33 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// ADR-0086 step 2: the `host:port` a hub record names, from its certificate's names in their order: a name or an address a machine on
+/// another host can dial, so not `localhost`, a loopback, unspecified or link-local address (a link-local IPv6 one needs a zone a
+/// certificate cannot hold); an IPv6 address in brackets. At most 8.
+fn record_addresses(names: &[String], port: u16) -> Vec<String> {
+    use std::net::IpAddr;
+    names
+        .iter()
+        .filter_map(|n| match n.parse::<IpAddr>() {
+            Ok(IpAddr::V4(ip)) if ip.is_loopback() || ip.is_unspecified() || ip.is_link_local() => {
+                None
+            }
+            Ok(IpAddr::V6(ip))
+                if ip.is_loopback()
+                    || ip.is_unspecified()
+                    || (ip.segments()[0] & 0xffc0) == 0xfe80 =>
+            {
+                None
+            }
+            Ok(IpAddr::V4(ip)) => Some(format!("{ip}:{port}")),
+            Ok(IpAddr::V6(ip)) => Some(format!("[{ip}]:{port}")),
+            Err(_) if n.is_empty() || n.eq_ignore_ascii_case("localhost") => None,
+            Err(_) => Some(format!("{n}:{port}")),
+        })
+        .take(agora_protocol::hub_record::MAX_ADDRESSES)
+        .collect()
 }
 
 /// The hub's server certificate and the means to make it again with other names (docs/specs/pairing.md section 5b).
@@ -4068,5 +4112,40 @@ mod password_commit_tests {
         assert!(SignIn::new(&store, Arc::new(Lockout::new())).check(&fresh, server::now_ms()));
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod record_address_tests {
+    /// ADR-0086 step 2: the record names what another machine can dial, in the certificate's order, with the port; never `localhost`,
+    /// a loopback, unspecified or link-local address; an IPv6 address in brackets; at most 8.
+    #[test]
+    fn a_record_names_the_dialable_names_of_the_certificate() {
+        let names: Vec<String> = [
+            "blackview.local",
+            "localhost",
+            "LOCALHOST",
+            "127.0.0.1",
+            "::1",
+            "0.0.0.0",
+            "169.254.3.4",
+            "fe80::1",
+            "192.168.1.20",
+            "2001:db8::7",
+            "",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(
+            super::record_addresses(&names, 7443),
+            [
+                "blackview.local:7443",
+                "192.168.1.20:7443",
+                "[2001:db8::7]:7443"
+            ]
+        );
+        let many: Vec<String> = (0..12).map(|i| format!("h{i}.lan")).collect();
+        assert_eq!(super::record_addresses(&many, 1).len(), 8);
     }
 }

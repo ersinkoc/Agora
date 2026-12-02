@@ -209,7 +209,7 @@ hub-record_untrusted = That hub record is not signed by one of the owner's own d
 hub-record_stale = That hub record is older than the one this machine keeps (epoch { $epoch }, record { $serial }). Nothing was changed.
 hub-record_conflict = Two different hub records claim epoch { $epoch }, record { $serial }. This machine keeps the one it had until the owner publishes a newer one.
 hub-record_other_group = That hub record is for another Agora, not the one this machine joined. Nothing was changed.
-hub-superseded = This hub is no longer the one in charge: a machine has accepted epoch { $epoch } from another hub. Nothing was served on this connection.
+hub-superseded = That hub is behind: this machine follows a newer hub (epoch { $epoch }), so the hub served nothing on this connection.
 internal = Something went wrong. Reference: { $incident_id }.
 
 chat-history_unavailable = The earlier saved conversation is unavailable.

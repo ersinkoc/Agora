@@ -1,0 +1,425 @@
+//! ADR-0086 step 2 (M3.9): the hub record at the hub. The hub never signs one (the owner's device does); it makes the draft its owner
+//! signs, checks a signed record against this hub's own facts and the owner's devices it knows, and keeps the one in force as an event
+//! of its log (`HubRecordPublished`), so a rebuilt view, an export and the owner's snapshot all hold it. Nodes decide for themselves
+//! (docs/specs/protocol.md "The hub record").
+
+use agora_protocol::hub_record::{signed_message, MAX_ADDRESSES};
+use agora_protocol::v1::HubRecord;
+use agora_protocol::{Error, ErrorCode};
+
+/// `settings` key of this installation's group id (32 lowercase hex), made once.
+pub const GROUP_KEY: &str = "hub.group_id";
+/// `settings` key the hub writes when a machine said it follows a newer epoch than this hub's (`hub.superseded`): `<epoch> <node>`. One
+/// machine's claim, which the hub cannot check: shown as "machine <node> says it follows a newer hub (epoch N)", never as this hub being
+/// superseded.
+pub const NEWER_EPOCH_CLAIM_KEY: &str = "hub.newer_epoch_claim";
+/// Longest hub name and address.
+pub const MAX_NAME: usize = 64;
+pub const MAX_ADDRESS: usize = 255;
+
+/// What the hub knows of itself for a record: its name, the `host:port` it serves on (names in its certificate, nodes try them in this
+/// order) and its CA certificate. Given by the program that runs the hub (`agora hub run`), which holds the listener and the leaf.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Facts {
+    pub name: String,
+    pub addresses: Vec<String>,
+    pub ca_pem: String,
+}
+
+/// Lowercase hex of `bytes`.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// SHA-256 of a record's signed bytes, lowercase hex: what the next record names as `previous_record_hash`.
+pub fn record_hash(r: &HubRecord) -> String {
+    hex(ring::digest::digest(&ring::digest::SHA256, &signed_message(r)).as_ref())
+}
+
+/// SHA-256 of the DER of the first certificate in `pem`, lowercase hex; `None` when it does not parse.
+pub fn ca_fingerprint(pem: &str) -> Option<String> {
+    let (_, der) = x509_parser::pem::parse_x509_pem(pem.as_bytes()).ok()?;
+    Some(hex(ring::digest::digest(
+        &ring::digest::SHA256,
+        &der.contents,
+    )
+    .as_ref()))
+}
+
+/// Whether `s` is 64 lowercase hex.
+fn is_hash(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Whether `s` is a group id: 32 lowercase hex.
+pub fn is_group_id(s: &str) -> bool {
+    s.len() == 32
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// A new group id: 16 random bytes as hex.
+pub fn new_group_id() -> Option<String> {
+    use ring::rand::SecureRandom;
+    let mut b = [0u8; 16];
+    ring::rand::SystemRandom::new().fill(&mut b).ok()?;
+    Some(hex(&b))
+}
+
+/// The record this hub would publish next, unsigned: its group, the next `(epoch, serial)` (`(1, 1)` first; ADR-0086 step 2 never
+/// starts another epoch), its name and addresses, its CA and the current record's hash. `issued_at_ms` is the hub's clock, which the
+/// signer may replace (it is shown only).
+pub fn draft(
+    group_id: &str,
+    facts: &Facts,
+    current: Option<&HubRecord>,
+    now_ms: u64,
+) -> Option<HubRecord> {
+    let ca_fingerprint = ca_fingerprint(&facts.ca_pem)?;
+    let (epoch, serial, previous_record_hash) = match current {
+        None => (1, 1, String::new()),
+        Some(c) => (c.epoch, c.serial.saturating_add(1), record_hash(c)),
+    };
+    Some(HubRecord {
+        group_id: group_id.to_string(),
+        epoch,
+        serial,
+        hub_name: facts.name.chars().take(MAX_NAME).collect(),
+        addresses: facts
+            .addresses
+            .iter()
+            .filter(|a| !a.is_empty() && a.len() <= MAX_ADDRESS)
+            .take(MAX_ADDRESSES)
+            .cloned()
+            .collect(),
+        ca_fingerprint,
+        ca_cert_pem: facts.ca_pem.clone(),
+        previous_record_hash,
+        issued_at_ms: now_ms,
+        signer_device_id: String::new(),
+        signature: Vec::new(),
+    })
+}
+
+/// What [`check_publish`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Publish {
+    /// A newer record: keep it and offer it to the nodes.
+    New,
+    /// The record in force, sent again: nothing changes.
+    Same,
+}
+
+fn invalid(field: &str) -> Error {
+    Error::new(ErrorCode::HubRecordInvalid).with("field", field)
+}
+
+/// Checks a record the owner's window signed, as a node would and against this hub's own facts: its shape, this hub's group, CA and
+/// addresses, the order after the record in force (this hub never starts another epoch in ADR-0086 step 2), the chain, and a signature
+/// by `signer_key` (the publishing owner's own device, not revoked, looked up by the caller; `None` when it is not one).
+pub fn check_publish(
+    r: &HubRecord,
+    group_id: &str,
+    facts: &Facts,
+    current: Option<&HubRecord>,
+    signer_key: Option<&[u8]>,
+) -> Result<Publish, Error> {
+    if !is_group_id(&r.group_id) {
+        return Err(invalid("group_id"));
+    }
+    if r.hub_name.chars().count() > MAX_NAME || r.hub_name.chars().any(char::is_control) {
+        return Err(invalid("hub_name"));
+    }
+    if r.addresses.len() > MAX_ADDRESSES
+        || r.addresses
+            .iter()
+            .any(|a| a.is_empty() || a.len() > MAX_ADDRESS || a.chars().any(char::is_control))
+    {
+        return Err(invalid("addresses"));
+    }
+    if !is_hash(&r.ca_fingerprint) {
+        return Err(invalid("ca_fingerprint"));
+    }
+    if ca_fingerprint(&r.ca_cert_pem).as_deref() != Some(r.ca_fingerprint.as_str()) {
+        return Err(invalid("ca_cert_pem"));
+    }
+    if !(r.previous_record_hash.is_empty() || is_hash(&r.previous_record_hash)) {
+        return Err(invalid("previous_record_hash"));
+    }
+    if r.signature.len() != 64 {
+        return Err(invalid("signature"));
+    }
+    if r.group_id != group_id {
+        return Err(Error::new(ErrorCode::HubRecordOtherGroup));
+    }
+    // This hub's own: its CA, and only addresses it serves on (names in its certificate).
+    if ca_fingerprint(&facts.ca_pem).as_deref() != Some(r.ca_fingerprint.as_str()) {
+        return Err(invalid("ca_fingerprint"));
+    }
+    if r.addresses.iter().any(|a| !facts.addresses.contains(a)) {
+        return Err(invalid("addresses"));
+    }
+    let Some(key) = signer_key else {
+        return Err(Error::new(ErrorCode::HubRecordUntrusted)
+            .with("device_id", r.signer_device_id.as_str()));
+    };
+    if !crate::devices::verifies(key, &signed_message(r), &r.signature) {
+        return Err(Error::new(ErrorCode::HubRecordUntrusted)
+            .with("device_id", r.signer_device_id.as_str()));
+    }
+    match current {
+        None => {
+            if (r.epoch, r.serial) != (1, 1) || !r.previous_record_hash.is_empty() {
+                return Err(invalid("epoch"));
+            }
+            Ok(Publish::New)
+        }
+        Some(c) => {
+            let kept = (c.epoch, c.serial);
+            let at = |e: ErrorCode| {
+                Error::new(e)
+                    .with("epoch", c.epoch.to_string().as_str())
+                    .with("serial", c.serial.to_string().as_str())
+            };
+            if (r.epoch, r.serial) == kept {
+                return if record_hash(r) == record_hash(c) {
+                    Ok(Publish::Same)
+                } else {
+                    Err(at(ErrorCode::HubRecordConflict))
+                };
+            }
+            if (r.epoch, r.serial) < kept {
+                return Err(at(ErrorCode::HubRecordStale));
+            }
+            // ADR-0086 step 2: the same hub, so the same epoch; another epoch is a takeover (step 3).
+            if r.epoch != c.epoch {
+                return Err(invalid("epoch"));
+            }
+            if r.previous_record_hash != record_hash(c) {
+                return Err(invalid("previous_record_hash"));
+            }
+            Ok(Publish::New)
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+
+    fn key() -> EcdsaKeyPair {
+        let rng = ring::rand::SystemRandom::new();
+        let pk = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
+        EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pk.as_ref(), &rng).unwrap()
+    }
+
+    fn sign(k: &EcdsaKeyPair, mut r: HubRecord, device: &str) -> HubRecord {
+        r.signer_device_id = device.into();
+        r.signature = k
+            .sign(&ring::rand::SystemRandom::new(), &signed_message(&r))
+            .unwrap()
+            .as_ref()
+            .to_vec();
+        r
+    }
+
+    fn facts() -> Facts {
+        let ca = crate::ca::Ca::generate("test hub").unwrap();
+        Facts {
+            name: "blackview".into(),
+            addresses: vec!["blackview.local:7443".into(), "192.168.1.20:7443".into()],
+            ca_pem: ca.cert_pem().to_string(),
+        }
+    }
+
+    /// The vectors' hashes (`schema/fixtures/signing/hub-record-v1.json`), which the protocol crate does not compute.
+    #[test]
+    fn the_shared_vectors_hashes_match() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../schema/fixtures/signing/hub-record-v1.json");
+        let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        for c in doc["cases"].as_array().unwrap() {
+            let s = |k: &str| c[k].as_str().unwrap().to_string();
+            let r = HubRecord {
+                group_id: s("group_id"),
+                epoch: c["epoch"].as_u64().unwrap(),
+                serial: c["serial"].as_u64().unwrap(),
+                hub_name: s("hub_name"),
+                addresses: c["addresses"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|a| a.as_str().unwrap().to_string())
+                    .collect(),
+                ca_fingerprint: s("ca_fingerprint"),
+                previous_record_hash: s("previous_record_hash"),
+                issued_at_ms: c["issued_at_ms"].as_u64().unwrap(),
+                signer_device_id: s("signer_device_id"),
+                ..Default::default()
+            };
+            assert_eq!(record_hash(&r), s("hash"), "{}", s("name"));
+        }
+    }
+
+    /// The first record, the next serial, a resend, and every refusal: another group, another CA or address, a bad signature or an
+    /// unknown signer, a replay, a conflict, a new epoch, a broken chain, a malformed field.
+    #[test]
+    fn a_published_record_is_checked_against_this_hub_and_the_one_in_force() {
+        let f = facts();
+        let group = new_group_id().unwrap();
+        let k = key();
+        let pk = k.public_key().as_ref().to_vec();
+        let first = sign(&k, draft(&group, &f, None, 5).unwrap(), "browser-1");
+        assert_eq!((first.epoch, first.serial), (1, 1));
+        assert_eq!(
+            check_publish(&first, &group, &f, None, Some(&pk)),
+            Ok(Publish::New)
+        );
+        assert_eq!(
+            check_publish(&first, &group, &f, Some(&first), Some(&pk)),
+            Ok(Publish::Same)
+        );
+        let code = |r: Result<Publish, Error>| r.unwrap_err().code;
+        // Unknown signer (not the owner's, or revoked: the caller found no key) and a signature over other bytes.
+        assert_eq!(
+            code(check_publish(&first, &group, &f, None, None)),
+            ErrorCode::HubRecordUntrusted
+        );
+        let other = key();
+        assert_eq!(
+            code(check_publish(
+                &first,
+                &group,
+                &f,
+                None,
+                Some(other.public_key().as_ref())
+            )),
+            ErrorCode::HubRecordUntrusted
+        );
+        let mut changed = first.clone();
+        changed.addresses.reverse();
+        assert_eq!(
+            code(check_publish(&changed, &group, &f, None, Some(&pk))),
+            ErrorCode::HubRecordUntrusted
+        );
+        // Another installation, another CA, an address this hub does not serve on.
+        let elsewhere = new_group_id().unwrap();
+        assert_eq!(
+            code(check_publish(&first, &elsewhere, &f, None, Some(&pk))),
+            ErrorCode::HubRecordOtherGroup
+        );
+        let mut other_ca = f.clone();
+        other_ca.ca_pem = crate::ca::Ca::generate("another")
+            .unwrap()
+            .cert_pem()
+            .to_string();
+        assert_eq!(
+            code(check_publish(&first, &group, &other_ca, None, Some(&pk))),
+            ErrorCode::HubRecordInvalid
+        );
+        let mut far = f.clone();
+        far.addresses.push("attacker.example:7443".into());
+        let bad = sign(&k, draft(&group, &far, None, 5).unwrap(), "browser-1");
+        assert_eq!(
+            code(check_publish(&bad, &group, &f, None, Some(&pk))),
+            ErrorCode::HubRecordInvalid
+        );
+        // The next serial chains to the first; a replay of the first is stale; another record of the same pair is a conflict.
+        let mut moved = f.clone();
+        moved.addresses = vec!["192.168.1.21:7443".into()];
+        let second = sign(
+            &k,
+            draft(&group, &moved, Some(&first), 9).unwrap(),
+            "browser-1",
+        );
+        assert_eq!((second.epoch, second.serial), (1, 2));
+        assert_eq!(second.previous_record_hash, record_hash(&first));
+        assert_eq!(
+            check_publish(&second, &group, &moved, Some(&first), Some(&pk)),
+            Ok(Publish::New)
+        );
+        let stale = check_publish(&first, &group, &f, Some(&second), Some(&pk)).unwrap_err();
+        assert_eq!(stale.code, ErrorCode::HubRecordStale);
+        assert_eq!(stale.params.get("serial"), Some(&"2".into()));
+        let mut twin = draft(&group, &f, Some(&first), 9).unwrap();
+        twin.hub_name = "other name".into();
+        let twin = sign(&k, twin, "browser-1");
+        assert_eq!(
+            code(check_publish(&twin, &group, &f, Some(&second), Some(&pk))),
+            ErrorCode::HubRecordConflict
+        );
+        // A new epoch is a takeover (step 3); a broken chain; a first record that is not (1, 1).
+        let mut takeover = draft(&group, &f, Some(&second), 9).unwrap();
+        takeover.epoch = 2;
+        takeover.serial = 1;
+        let takeover = sign(&k, takeover, "browser-1");
+        assert_eq!(
+            code(check_publish(
+                &takeover,
+                &group,
+                &f,
+                Some(&second),
+                Some(&pk)
+            )),
+            ErrorCode::HubRecordInvalid
+        );
+        let mut unchained = draft(&group, &f, Some(&second), 9).unwrap();
+        unchained.previous_record_hash = record_hash(&first);
+        let unchained = sign(&k, unchained, "browser-1");
+        assert_eq!(
+            code(check_publish(
+                &unchained,
+                &group,
+                &f,
+                Some(&second),
+                Some(&pk)
+            )),
+            ErrorCode::HubRecordInvalid
+        );
+        let mut late = draft(&group, &f, None, 5).unwrap();
+        late.serial = 4;
+        let late = sign(&k, late, "browser-1");
+        assert_eq!(
+            code(check_publish(&late, &group, &f, None, Some(&pk))),
+            ErrorCode::HubRecordInvalid
+        );
+        // Malformed: a PEM that does not hash to the fingerprint, a short signature, too many addresses, a control character.
+        let mut pem = first.clone();
+        pem.ca_cert_pem = other_ca.ca_pem.clone();
+        assert_eq!(
+            code(check_publish(&pem, &group, &f, None, Some(&pk))),
+            ErrorCode::HubRecordInvalid
+        );
+        let mut short = first.clone();
+        short.signature.truncate(10);
+        assert_eq!(
+            code(check_publish(&short, &group, &f, None, Some(&pk))),
+            ErrorCode::HubRecordInvalid
+        );
+        let mut many = first.clone();
+        many.addresses = (0..9).map(|i| format!("h{i}:1")).collect();
+        assert_eq!(
+            code(check_publish(&many, &group, &f, None, Some(&pk))),
+            ErrorCode::HubRecordInvalid
+        );
+        let mut ctl = first.clone();
+        ctl.hub_name = "a\u{1b}[2J".into();
+        assert_eq!(
+            code(check_publish(&ctl, &group, &f, None, Some(&pk))),
+            ErrorCode::HubRecordInvalid
+        );
+    }
+
+    #[test]
+    fn a_group_id_is_32_lowercase_hex_and_new_each_time() {
+        let a = new_group_id().unwrap();
+        assert!(is_group_id(&a));
+        assert_ne!(a, new_group_id().unwrap());
+        assert!(!is_group_id(&a.to_uppercase()));
+        assert!(!is_group_id("short"));
+    }
+}

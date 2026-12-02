@@ -26,6 +26,7 @@ mod github;
 mod handoff;
 pub mod helpers;
 pub mod hub;
+pub mod hub_record;
 pub mod leaf;
 pub mod metrics;
 pub mod metrics_token;

@@ -208,7 +208,7 @@ hub-record_untrusted = Bu hub kaydı, bu makinenin güvendiği sahip cihazların
 hub-record_stale = Bu hub kaydı, bu makinenin tuttuğundan eski (dönem { $epoch }, kayıt { $serial }). Hiçbir şey değişmedi.
 hub-record_conflict = İki farklı hub kaydı dönem { $epoch }, kayıt { $serial } olduğunu söylüyor. Bu makine, sahip daha yeni bir kayıt yayımlayana kadar elindekini tutar.
 hub-record_other_group = Bu hub kaydı başka bir Agora'ya ait, bu makinenin katıldığına değil. Hiçbir şey değişmedi.
-hub-superseded = Bu hub artık yetkili hub değil: bir makine başka bir hub'dan dönem { $epoch } kabul etti. Bu bağlantıda hiçbir şey sunulmadı.
+hub-superseded = O hub geride: bu makine daha yeni bir hub'ı izliyor (dönem { $epoch }), bu yüzden hub bu bağlantıda hiçbir şey sunmadı.
 internal = Bir şeyler ters gitti. Olay numarası: { $incident_id }.
 
 chat-history_unavailable = Önceki kayıtlı konuşma kullanılamıyor.

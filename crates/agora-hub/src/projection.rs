@@ -333,6 +333,9 @@ pub struct View {
     pub checkouts: BTreeMap<String, (String, String, String)>,
     pub worktrees: BTreeMap<String, WorktreeView>,
     pub agents: BTreeMap<String, AgentView>,
+    /// ADR-0086 step 2: the hub record in force (the hub's last `HubRecordPublished`). The owner's full snapshot only; a member's cut
+    /// never copies it.
+    pub hub_record: Option<agora_protocol::v1::HubRecord>,
     /// t-606: the pending sign-ins, keyed `<node>/<agent>`: the node's announcement, as it said it (at most
     /// [`SIGN_INS_PER_NODE`] per node). The owner's only ([`Self::sign_ins`] is read for an owner's snapshot alone).
     pub(crate) sign_ins: BTreeMap<String, agora_protocol::v1::AgentSignInRequired>,
@@ -1591,8 +1594,12 @@ impl View {
             // t-606: a pending sign-in of the producer's machine, as it announced it; ended by its outcome or the node's next start.
             // ADR-0019 Amendment A (t-601): the view keeps nothing of an update's progress yet (hub delivery step).
             Body::NodeUpdateProgress(_) => {}
-            // ADR-0086 step 2: kept by the hub's settings, not by the view (the hub step).
-            Body::HubRecordPublished(_) => {}
+            // ADR-0086 step 2: the record in force; only the hub writes it (`named_node`).
+            Body::HubRecordPublished(e) => {
+                if producer == crate::ca::RESERVED_HUB_ID {
+                    self.hub_record = e.record.clone();
+                }
+            }
             Body::AgentSignInRequired(e) => {
                 let id = e.agent_id.as_str();
                 if !id.is_empty() && !id.contains('/') && id.len() <= 64 && e.methods.len() <= 8 {

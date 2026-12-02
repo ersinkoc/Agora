@@ -110,7 +110,18 @@ where
             };
             let hello =
                 v1::Hello::decode(hello_frame.payload.as_slice()).map_err(|_| invalid("hello"))?;
-            let welcome = session.hello(&hello, now_ms())?;
+            // ADR-0086 step 2: a machine that accepted a newer epoch than this hub's is not served by it. Written down and refused
+            // with a code (logged by the caller), never dropped without a word.
+            let own_epoch = hub.hub_epoch();
+            if hello.known_hub_epoch > own_epoch {
+                hub.note_superseded(node_id, hello.known_hub_epoch, now_ms());
+                return Err(ServeError::Protocol(
+                    Error::new(ErrorCode::HubSuperseded)
+                        .with("epoch", hello.known_hub_epoch.to_string().as_str()),
+                ));
+            }
+            let mut welcome = session.hello(&hello, now_ms())?;
+            welcome.hub_epoch = own_epoch;
             conn.send(&frame(
                 STREAM_CONTROL,
                 kinds::WELCOME,
@@ -142,6 +153,11 @@ where
     // ADR-0070: the connection is open, so the hub records the node online (a first connect or a reconnect alike: nothing the node
     // runs is reset) and, when it ends, offline with why. Both come from this certificate-authenticated connection only.
     let verifies_devices = welcome.capabilities.iter().any(|c| c == "device.trust");
+    // ADR-0086 step 2: a node that keeps a hub record gets the one in force on each connection.
+    let takes_record = welcome
+        .capabilities
+        .iter()
+        .any(|c| c == HUB_RECORD_CAPABILITY);
     let subtasks_agreed = welcome
         .capabilities
         .iter()
@@ -156,6 +172,9 @@ where
     // ADR-0061: a node that verifies endorsements gets every one it may have missed while it was away, and every revocation.
     if verifies_devices {
         give_device_changes(hub, node_id);
+    }
+    if takes_record {
+        offer_hub_record(hub, Some(node_id));
     }
     // ADR-0108: the forgets owed to it, oldest first (a node without `agent.forget.local` is never sent one; they wait).
     give_forgets(hub, node_id, hub.forgets().pending(node_id));

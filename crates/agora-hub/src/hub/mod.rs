@@ -224,9 +224,15 @@ fn one_certificate_serial(bytes: &[u8]) -> Option<String> {
         .flatten()
 }
 
+/// ADR-0086 step 2: the hub's own facts for its record (name, the addresses it serves on, its CA), read when a record is drafted or
+/// checked; `None` while the listener is not up.
+pub type RecordFactsSource = Box<dyn Fn() -> Option<crate::hub_record::Facts> + Send + Sync>;
+
 pub struct Hub {
     /// ADR-0019 Amendment A decision 9: reads the node id and certificate the node of the hub's own home enrolled with (set once at start).
     local_node: std::sync::OnceLock<LocalNodeSource>,
+    /// ADR-0086 step 2: set once by the program that runs the hub.
+    record_facts: std::sync::OnceLock<RecordFactsSource>,
     /// The node last marked in an owner's snapshot and the log position at which this hub process saw it change, if it did (the outer
     /// `None` until the first owner subscribes).
     local_mark: Mutex<Option<(Option<String>, Option<u64>)>>,
@@ -469,6 +475,7 @@ impl Hub {
             router,
             releases: std::sync::OnceLock::new(),
             local_node: std::sync::OnceLock::new(),
+            record_facts: std::sync::OnceLock::new(),
             local_mark: Mutex::new(None),
             release_fetches: Arc::default(),
             inner: Mutex::new(Inner {
@@ -807,6 +814,86 @@ impl Hub {
             .get(&crate::projection::qualified(node, agent))
             .map(|a| a.project_id.clone())
             .unwrap_or_default()
+    }
+
+    /// ADR-0086 step 2: where the hub reads its own facts for a record. Set once; a later call changes nothing.
+    pub fn set_record_facts(&self, source: RecordFactsSource) {
+        let _ = self.record_facts.set(source);
+    }
+
+    /// ADR-0086 step 2: this hub's name, addresses and CA now; `None` before they are known.
+    pub fn record_facts(&self) -> Option<crate::hub_record::Facts> {
+        (self.record_facts.get()?)()
+    }
+
+    /// ADR-0086 step 2: this installation's group id, made once (at the first start, or the first time it is needed) and kept in its
+    /// settings, so an export carries it.
+    pub fn group_id(&self) -> Result<String, StoreError> {
+        if let Some(v) = self.store.setting(crate::hub_record::GROUP_KEY)? {
+            if let Ok(s) = String::from_utf8(v) {
+                if crate::hub_record::is_group_id(&s) {
+                    return Ok(s);
+                }
+            }
+        }
+        let id = crate::hub_record::new_group_id()
+            .ok_or_else(|| StoreError("no randomness for a group id".into()))?;
+        self.store
+            .set_setting(crate::hub_record::GROUP_KEY, id.as_bytes())?;
+        Ok(id)
+    }
+
+    /// ADR-0086 step 2: the hub record in force (from the log: the last `HubRecordPublished`).
+    pub fn hub_record(&self) -> Option<agora_protocol::v1::HubRecord> {
+        self.lock().view.hub_record.clone()
+    }
+
+    /// ADR-0086 step 2: the epoch of the record in force, 0 without one.
+    pub fn hub_epoch(&self) -> u64 {
+        self.lock().view.hub_record.as_ref().map_or(0, |r| r.epoch)
+    }
+
+    /// ADR-0086 step 2: keeps `record` (already checked) as the one in force: an event of this hub, so the owner's windows see it and a
+    /// rebuilt view and an export hold it.
+    pub fn publish_hub_record(
+        &self,
+        record: agora_protocol::v1::HubRecord,
+        now_ms: u64,
+    ) -> Result<(), StoreError> {
+        let mut g = self.lock();
+        self.emit(
+            &mut g,
+            Body::HubRecordPublished(agora_protocol::v1::HubRecordPublished {
+                record: Some(record),
+            }),
+            now_ms,
+        )
+    }
+
+    /// ADR-0086 step 2: machine `peer` said it follows a newer epoch than this hub's. That is its claim, which the hub cannot check, so it
+    /// is written as such (settings `hub.newer_epoch_claim`, `<epoch> <node>`, and an audit row `hub.newer_epoch_claimed[epoch=N]`
+    /// naming the machine), and only when the machine or the epoch differs from the last one written: a machine that keeps dialling
+    /// writes one row, not one per try. The connection is refused by the caller.
+    pub fn note_superseded(&self, peer: &str, epoch: u64, now_ms: u64) {
+        let claim = format!("{epoch} {peer}");
+        let last = self
+            .store
+            .setting(crate::hub_record::NEWER_EPOCH_CLAIM_KEY)
+            .ok()
+            .flatten();
+        if last.as_deref() == Some(claim.as_bytes()) {
+            return;
+        }
+        let _ = self
+            .store
+            .set_setting(crate::hub_record::NEWER_EPOCH_CLAIM_KEY, claim.as_bytes());
+        let _ = crate::audit::Audit::new(&self.store).record(
+            now_ms,
+            "hub",
+            &format!("hub.newer_epoch_claimed[epoch={epoch}]"),
+            peer,
+            "refused",
+        );
     }
 
     /// ADR-0019 Amendment A decision 9: where the hub finds the node of its own home. The hub's command gives a reader of
