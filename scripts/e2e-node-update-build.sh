@@ -1,0 +1,26 @@
+#!/usr/bin/env sh
+# Builds what scripts/e2e-node-update.mjs needs (t-645 step 5): this checkout's `agora` and `agora-fake-agent` (the version the nodes
+# start on), the web assets, and the same code stamped two patch versions higher (the good release, and the hub that keeps it), from a
+# plain clone of HEAD in a temporary folder with a target folder of its own, both removed afterwards except the built program.
+# Prints the line to run the rehearsal with. Run from the repository root (Git Bash on Windows):
+#   scripts/e2e-node-update-build.sh [<where to put the newer program>]
+set -eu
+root=$(pwd)
+ext=""
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ext=".exe" ;; esac
+out=${1:-"$root/target/e2e-node-update"}
+mkdir -p "$out"
+cargo build -p agora --bin agora -p agora-fake-agent
+(cd apps/web && npm run build >/dev/null)
+current=$(sed -n 's/^version = "\([0-9]*\.[0-9]*\.[0-9]*\)"$/\1/p' Cargo.toml | head -n 1)
+newer=$(echo "$current" | awk -F. '{ printf "%d.%d.%d", $1, $2, $3 + 2 }')
+work=$(mktemp -d "${TMPDIR:-/tmp}/agora-e2e-build.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+git clone --quiet --no-hardlinks "$root" "$work/src"
+# The workspace version only (its first line of that form), with awk: the same on GNU and BSD systems.
+awk -v cur="version = \"$current\"" -v new="version = \"$newer\"" '!done && $0 == cur { print new; done = 1; next } { print }' \
+  "$work/src/Cargo.toml" > "$work/Cargo.toml"
+mv "$work/Cargo.toml" "$work/src/Cargo.toml"
+(cd "$work/src" && CARGO_TARGET_DIR="$work/target" cargo build -p agora --bin agora)
+cp "$work/target/debug/agora$ext" "$out/agora-$newer$ext"
+echo "AGORA_NEW_BINARY=$out/agora-$newer$ext PW_DIR=<dir with playwright-core> node scripts/e2e-node-update.mjs"

@@ -1013,11 +1013,27 @@ pub fn choose_by_policy(
     Choice::Nothing
 }
 
-/// A random wait of up to [`AUTO_JITTER_MAX`].
+/// Lowers [`AUTO_JITTER_MAX`] for a rehearsal (`scripts/e2e-node-update.mjs`): seconds, never more than the default.
+pub const AUTO_JITTER_ENV: &str = "AGORA_UPDATE_AUTO_JITTER_MAX_SECS";
+
+/// The most `update.auto` waits at random before asking for a release: [`AUTO_JITTER_MAX`], or less when [`AUTO_JITTER_ENV`] says so.
+pub fn jitter_max(env: Option<&str>) -> Duration {
+    let most = AUTO_JITTER_MAX.as_secs();
+    Duration::from_secs(
+        env.and_then(|v| v.trim().parse::<u64>().ok())
+            .map_or(most, |s| s.min(most)),
+    )
+}
+
+/// A random wait of up to [`jitter_max`] (at least none).
 fn random_jitter() -> Duration {
+    let most = jitter_max(std::env::var(AUTO_JITTER_ENV).ok().as_deref()).as_secs();
+    if most == 0 {
+        return Duration::ZERO;
+    }
     let mut b = [0u8; 4];
     let _ = ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut b);
-    Duration::from_secs(u64::from(u32::from_le_bytes(b)) % AUTO_JITTER_MAX.as_secs().max(1))
+    Duration::from_secs(u64::from(u32::from_le_bytes(b)) % (most + 1))
 }
 
 /// Says how an update goes (`NodeUpdateProgress`, Event 114).
@@ -2169,5 +2185,14 @@ mod tests {
             assert!(!seen.lock().unwrap().fetched);
             let _ = std::fs::remove_dir_all(&home);
         }
+    }
+
+    #[test]
+    fn a_rehearsal_can_only_shorten_the_random_wait() {
+        assert_eq!(jitter_max(None), AUTO_JITTER_MAX);
+        assert_eq!(jitter_max(Some("5")), Duration::from_secs(5));
+        assert_eq!(jitter_max(Some("0")), Duration::ZERO);
+        assert_eq!(jitter_max(Some("99999")), AUTO_JITTER_MAX);
+        assert_eq!(jitter_max(Some("soon")), AUTO_JITTER_MAX);
     }
 }

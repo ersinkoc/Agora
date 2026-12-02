@@ -1,0 +1,254 @@
+// Rehearsal of updating machines from their hub (ADR-0019 Amendment A, t-645 step 5), on disposable state only: a test release key,
+// two releases signed with it (a bad one whose program ends at once, and a good one: this code stamped newer), a hub of its own that
+// keeps them (`agora hub releases add`), two nodes under `agora supervise node`, each running from its own copy of the program, each
+// with a fake agent that must survive every update. Driven through the real paths: the window (a person's signed decision), the hub,
+// the node's supervisor, its policy file and `agora status`.
+//   (b) the bad release, from the window: the supervisor puts the program back, the window says so, update-failed holds the pair;
+//   (a) the good release, from the window: done, the machine runs it;
+//   (c) a second machine with `update.auto = stable` takes the good release by itself (its soak passed: the manifest says it was
+//       published two hours ago; the random wait shortened with AGORA_UPDATE_AUTO_JITTER_MAX_SECS): done by policy, then the words
+//       of `agora status` and the machine's card.
+// Never touches this machine's own hub, node or home: everything lives in a temporary folder (set TMPDIR to keep it off /tmp).
+//
+//   cargo build -p agora --bin agora -p agora-fake-agent && (cd apps/web && npm run build)
+//   AGORA_NEW_BINARY=<this code built with the workspace version raised, e.g. 0.3.52> \
+//   PW_DIR=<dir with node_modules/playwright-core> [CHROME=<chromium>] node scripts/e2e-node-update.mjs
+// Needs ssh-keygen and curl. AGORA_TEST_BINARY overrides target/debug/agora (the version the nodes start on).
+import { spawn, execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { connect, createServer } from 'node:net';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const win = process.platform === 'win32';
+const ext = win ? '.exe' : '';
+const BASE = process.env.AGORA_TEST_BINARY ?? join(root, `target/debug/agora${ext}`);
+const FAKE = join(dirname(BASE), `agora-fake-agent${ext}`);
+const NEW = process.env.AGORA_NEW_BINARY;
+const WEB = join(root, 'apps/web/dist');
+const results = [];
+const check = (ok, message) => { if (!ok) throw new Error(`FAIL: ${message}`); results.push(message); console.log(`PASS: ${message}`); };
+const step = (what) => console.log(`\n== ${what}`);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (what, test, ms = 60000, every = 500) => {
+  const end = Date.now() + ms;
+  for (;;) {
+    const got = await test();
+    if (got) return got;
+    if (Date.now() > end) throw new Error(`timed out: ${what}`);
+    await sleep(every);
+  }
+};
+const version = (bin) => execFileSync(bin, ['--version']).toString().match(/(\d+)\.(\d+)\.(\d+)/);
+const target = { 'linux-x64': 'x86_64-unknown-linux-gnu', 'linux-arm64': 'aarch64-unknown-linux-gnu', 'darwin-x64': 'x86_64-apple-darwin',
+  'darwin-arm64': 'aarch64-apple-darwin', 'win32-x64': 'x86_64-pc-windows-msvc' }[`${process.platform}-${process.arch}`];
+const freePort = () => new Promise((ok, no) => { const s = createServer(); s.once('error', no); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); }); });
+const listening = (port) => new Promise((ok) => { const s = connect(port, '127.0.0.1'); s.once('connect', () => { s.destroy(); ok(true); }); s.once('error', () => { s.destroy(); ok(false); }); });
+const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
+
+if (!NEW || !existsSync(NEW)) throw new Error('AGORA_NEW_BINARY: this code built with the workspace version raised (two patch versions above the nodes)');
+if (!target) throw new Error(`no release target for ${process.platform}-${process.arch}`);
+for (const f of [BASE, FAKE, join(WEB, 'index.html')]) if (!existsSync(f)) throw new Error(`missing ${f}: build first`);
+const [, ma, mi, pa] = version(BASE).map(Number);
+const newV = version(NEW)[0];
+const badV = `${ma}.${mi}.${pa + 1}`;
+const baseV = `${ma}.${mi}.${pa}`;
+if (newV !== `${ma}.${mi}.${pa + 2}`) throw new Error(`AGORA_NEW_BINARY is ${newV}; it must be ${ma}.${mi}.${pa + 2} (the nodes run ${baseV})`);
+
+const work = mkdtempSync(join(tmpdir(), 'agu-')); // short: Unix socket paths are limited to about 100 bytes
+const children = [];
+const homes = [];
+let browser;
+const cleanUp = async () => {
+  await browser?.close().catch(() => {});
+  // Each node's supervisor, node and agent keeper, and the agents: as `agora down --agents` stops them on a real machine.
+  for (const h of homes) { try { execFileSync(join(h, 'bin', `agora${ext}`), ['down', '--agents'], { env: { ...process.env, AGORA_HOME: h }, stdio: 'ignore', timeout: 60000 }); } catch { /* reported below */ } }
+  for (const c of children.reverse()) if (c.exitCode === null && c.signalCode === null) c.kill();
+  await sleep(1000);
+  try { rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }); } catch (e) { console.log(`left ${work}: ${e.code}`); }
+};
+process.once('SIGINT', () => { void cleanUp().then(() => process.exit(130)); });
+
+try {
+  step(`setup: nodes on ${baseV}, a bad ${badV}, a good ${newV}, target ${target}, in ${work}`);
+  // A test release key, pinned by the hub and by each node in place of the program's own.
+  const keyDir = join(work, 'key');
+  mkdirSync(keyDir);
+  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'agora-rehearsal', '-f', join(keyDir, 'release')]);
+  const pub = join(keyDir, 'release.pub');
+  // A release as the release workflow publishes it: the program, its manifest (keys in this order) and the manifest's signature.
+  const rel = join(work, 'rel');
+  const publish = (v, program) => {
+    const dir = join(rel, `v${v}`);
+    mkdirSync(dir, { recursive: true });
+    const file = `agora-${target}${ext}`;
+    copyFileSync(program, join(dir, file));
+    const manifest = `${JSON.stringify({ format: 1, version: v, channel: 'stable', published_ms: Date.now() - 2 * 3600 * 1000,
+      targets: [{ target, file, size: statSync(join(dir, file)).size, sha256: sha256(join(dir, file)) }] })}\n`;
+    writeFileSync(join(dir, 'agora-manifest.json'), manifest);
+    execFileSync('ssh-keygen', ['-Y', 'sign', '-q', '-f', join(keyDir, 'release'), '-n', 'agora-release-manifest', join(dir, 'agora-manifest.json')]);
+    return sha256(join(dir, file));
+  };
+  // The bad release: a program that ends at once, so its node never says it started.
+  const quick = win ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'whoami.exe') : ['/usr/bin/true', '/bin/true'].find((p) => existsSync(p));
+  const badSha = publish(badV, quick);
+  publish(newV, NEW);
+
+  // The hub, on the newer version (it never offers a release newer than itself), with the test key and only the bad release so far.
+  const port = await freePort();
+  const hubHome = join(work, 'h');
+  const hubDir = join(work, 'hub');
+  mkdirSync(hubHome);
+  mkdirSync(hubDir, { recursive: true });
+  copyFileSync(pub, join(hubDir, 'release-key'));
+  const hubEnv = { ...process.env, AGORA_HOME: hubHome, AGORA_LANG: 'en' };
+  const hub = (args) => execFileSync(NEW, args, { env: hubEnv }).toString();
+  const hubProc = spawn(NEW, ['hub', 'run', '--listen', `127.0.0.1:${port}`, '--hub-dir', hubDir, '--web', WEB], { env: hubEnv, stdio: 'ignore' });
+  children.push(hubProc);
+  await until('the hub listens', () => listening(port), 60000);
+  await sleep(1000);
+  const releasesUrl = pathToFileURL(rel).href;
+  hub(['hub', 'releases', 'add', badV, '--release-url', releasesUrl, '--hub-dir', hubDir]);
+  check(hub(['hub', 'releases', 'list', '--hub-dir', hubDir]).includes(badV), `the hub keeps ${badV}, checked under the test key`);
+
+  // A node: its own home, program copy, project, manifests, pinned key and policy; enrolled; run by `agora supervise node`.
+  const addNode = async (id, policy = '') => {
+    const home = join(work, `n-${id}`);
+    homes.push(home);
+    mkdirSync(join(home, 'bin'), { recursive: true });
+    mkdirSync(join(home, 'manifests'));
+    mkdirSync(join(home, 'data'));
+    const program = join(home, 'bin', `agora${ext}`);
+    copyFileSync(BASE, program);
+    chmodSync(program, 0o755);
+    copyFileSync(pub, join(home, 'release-key'));
+    if (policy) writeFileSync(join(home, 'data', 'policy'), policy);
+    writeFileSync(join(home, 'manifests/fake.toml'), `kind = "fake-adapter"\ndisplay_name = "Fake chat agent"\nversion = "1"\nmin_engine = 1\n[adapter]\ncommand = [${JSON.stringify(FAKE)}, "--adapter"]\n`);
+    const proj = join(work, `p-${id}`);
+    mkdirSync(proj);
+    const env = { ...process.env, AGORA_HOME: home, AGORA_LANG: 'en', HOSTNAME: `rehearsal-${id}`, COMPUTERNAME: `rehearsal-${id}`,
+      AGORA_UPDATE_AUTO_JITTER_MAX_SECS: '5', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' };
+    for (const a of [['init', '-q', '-b', 'main'], ['commit', '-q', '--allow-empty', '-m', 'init']]) execFileSync('git', ['-C', proj, ...a], { env });
+    writeFileSync(join(home, 'machine.toml'), `roles = ["node"]\nui = "none"\nnode_projects = [${JSON.stringify(proj)}]\n`);
+    const run = (args) => execFileSync(program, args, { env }).toString();
+    const code = hub(['hub', 'code', '--hub-dir', hubDir]).match(/[A-Z0-9]{4}-[A-Z0-9]{4}/)[0];
+    run(['node', 'enroll', '--hub', `wss://localhost:${port}`, '--ca', join(hubDir, 'ca.pem'), '--code', code, '--id', id]);
+    children.push(spawn(program, ['supervise', 'node'], { env, stdio: 'ignore' }));
+    await until(`node ${id} is up`, () => existsSync(join(home, 'run', 'node.version')), 60000);
+    return { id, home, env, run, proj };
+  };
+  const a = await addNode('alpha');
+
+  // The window: the owner signed in, this browser's device trusted by the node.
+  const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
+  browser = await pw.chromium.launch({ executablePath: process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`, args: ['--no-sandbox'] });
+  const page = await (await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 } })).newPage();
+  page.setDefaultTimeout(20000);
+  const origin = `https://localhost:${port}`;
+  await page.goto(`${origin}/`);
+  await page.fill('input', hub(['hub', 'login', '--hub-dir', hubDir]).match(/app: (\S+) \(/)[1]);
+  await page.click('button[type=submit]');
+  await page.waitForSelector('text=Start an agent', { timeout: 20000 });
+  await page.goto(`${origin}/#/device`);
+  await page.waitForSelector('.codebox');
+  const trust = (await page.locator('.codebox').innerText()).trim().split(/\s+/);
+  const trustOn = (n) => n.run(['node', 'trust', trust[3], trust[4]]);
+  trustOn(a);
+
+  // A fake agent on a machine, and proof it answers (it runs in the agent keeper, which outlives the node).
+  const startAgent = async (n) => {
+    await page.goto(`${origin}/#/`);
+    await page.getByRole('button', { name: 'Start an agent', exact: true }).locator('visible=true').first().click();
+    const dialog = page.getByRole('dialog');
+    await dialog.waitFor();
+    await dialog.getByRole('radio', { name: new RegExp(`rehearsal-${n.id}`) }).click().catch(() => {});
+    await dialog.getByLabel('Working folder', { exact: true }).fill(n.proj);
+    await dialog.getByRole('button', { name: 'Use this folder', exact: true }).click();
+    await dialog.getByRole('radio', { name: 'Fake chat agent', exact: true }).click({ timeout: 60000 });
+    await dialog.getByRole('button', { name: 'Start', exact: true }).click();
+    await page.waitForURL(/#\/agent\//, { timeout: 90000 });
+    return decodeURIComponent(new URL(page.url()).hash.slice('#/agent/'.length));
+  };
+  let said = 0;
+  const answers = async (agent, n) => {
+    said += 1;
+    const word = `ping-${said}`;
+    await page.goto(`${origin}/#/agent/${encodeURIComponent(agent)}`);
+    const box = page.locator('form textarea');
+    await box.waitFor({ timeout: 60000 });
+    await box.fill(word);
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    // The fake agent says the prompt back: the word twice in the conversation (the person's bubble and the agent's answer).
+    await page.waitForFunction((w) => (document.querySelector('[aria-label="Conversation"]')?.textContent ?? '').split(w).length > 2, word, { timeout: 60000 });
+    return `${n.id}'s agent ${agent} answers`;
+  };
+  const agentA = await startAgent(a);
+  check(!!(await answers(agentA, a)), `a fake agent runs on ${a.id}`);
+
+  // From a machine's menu, "Update to X", then its dialog until `done` (its words) or the timeout.
+  const machinesPage = async () => {
+    await page.goto(`${origin}/#/machines`);
+    await page.keyboard.press('Escape');
+  };
+  const updateFromWindow = async (n, v, until_text) => {
+    await machinesPage();
+    const card = page.locator(`#machine-${n.id}`);
+    await card.waitFor();
+    const more = card.locator('button[aria-haspopup="menu"]');
+    const item = page.getByRole('menuitem', { name: `Update to ${v}` });
+    await until(`"Update to ${v}" offered for ${n.id}`, async () => {
+      await more.click();
+      if (await item.count()) return true;
+      await page.keyboard.press('Escape');
+      return false;
+    }, 60000, 1000);
+    await item.click();
+    const dialog = page.getByRole('alertdialog');
+    await dialog.getByRole('button', { name: `Update to ${v}` }).click();
+    await dialog.getByText(until_text).waitFor({ timeout: 180000 });
+    const text = (await dialog.innerText()).replace(/\s+/g, ' ');
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    return text;
+  };
+
+  step(`(b) ${a.id}: the bad release ${badV}, from the window`);
+  const putBack = await updateFromWindow(a, badV, 'went back to the version it ran');
+  check(putBack.includes(`${badV} did not start on the machine`), `the window says ${badV} was put back on ${a.id}`);
+  const failed = readFileSync(join(a.home, 'data', 'update-failed'), 'utf8');
+  check(failed.split('\n').some((l) => l.trim() === `${badV} ${badSha}`), `update-failed on ${a.id} holds ${badV} with its SHA-256`);
+  check(version(join(a.home, 'bin', `agora${ext}`))[0] === baseV, `${a.id}'s program is ${baseV} again`);
+  check(!!(await answers(agentA, a)), `${a.id}'s agent survived the put-back`);
+
+  step(`(a) ${a.id}: the good release ${newV}, from the window`);
+  hub(['hub', 'releases', 'add', newV, '--release-url', releasesUrl, '--hub-dir', hubDir]);
+  const done = await updateFromWindow(a, newV, `The machine runs ${newV} now.`);
+  check(done.includes(`The machine runs ${newV} now.`), `the window says ${a.id} runs ${newV}`);
+  check(version(join(a.home, 'bin', `agora${ext}`))[0] === newV, `${a.id}'s program is ${newV}`);
+  check(!!(await answers(agentA, a)), `${a.id}'s agent survived the update`);
+
+  step(`(c) a second machine with update.auto = stable takes ${newV} by itself`);
+  const b = await addNode('beta', 'update.auto = stable\n');
+  trustOn(b);
+  const agentB = await startAgent(b);
+  check(!!(await answers(agentB, b)), `a fake agent runs on ${b.id}`);
+  // Its first look is a minute after its start, then a random wait of at most 5 s, the download, the swap and its restart.
+  await until(`${b.id} runs ${newV} by itself`, () => version(join(b.home, 'bin', `agora${ext}`))[0] === newV
+    && existsSync(join(b.home, 'data', 'update-auto-last')), 240000, 2000);
+  const status = execFileSync(join(b.home, 'bin', `agora${ext}`), ['status'], { env: b.env }).toString();
+  check(status.includes('updates itself from its hub (update.auto = stable)'), `agora status on ${b.id}: it updates itself`);
+  check(status.includes(`last update by itself: ${newV}`), `agora status on ${b.id}: its last update by itself is ${newV}`);
+  await machinesPage();
+  await until(`${b.id}'s card says it updated itself`, async () => ((await page.locator(`#machine-${b.id} [data-self-update]`).textContent().catch(() => '')) ?? '').includes(`Updated itself to ${newV}.`), 60000, 1000);
+  check(true, `${b.id}'s card says "Updated itself to ${newV}."`);
+  check(!!(await answers(agentB, b)), `${b.id}'s agent survived its update by itself`);
+  console.log(`\nALL PASSED (${results.length} checks)`);
+} catch (e) {
+  console.error(e.message);
+  process.exitCode = 1;
+} finally {
+  await cleanUp();
+}

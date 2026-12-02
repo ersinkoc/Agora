@@ -173,6 +173,13 @@ for once per process (a refusal is said once; a failure to reach the hub lets it
 Known limit: a release whose download fails its check (size or SHA-256) is remembered only for that process, so after each node restart
 it is downloaded and refused once more. `update.auto` does not follow the whole-fleet order (decision 8, the hub's machine last): the
 hub's own machine may update itself before the others, which is harmless, since the hub keeps running and the cap stays at its version.
+
+Rehearsed (2026-12-02, t-645 step 5, Linux; Windows and macOS to follow): `scripts/e2e-node-update.mjs` on disposable state, with a test
+release key, a bad and a good release, a hub of its own and two supervised nodes with fake agents: a put-back from the window, an
+update from the window and an update by `update.auto`, each agent surviving
+([the record](../reviews/2026-12-02-node-update-rehearsal.md)). The random wait before a policy update can be lowered for such a run
+with `AGORA_UPDATE_AUTO_JITTER_MAX_SECS`, a rehearsal-only setting that can only shorten the wait (never raise it); the soak is never
+shortened in code.
 Schema (additive): `NodeOnline.update_auto` (9, `off | stable | preview`) and `update_auto_off` (10, `channel | supervisor |
 unreadable`, empty when it acts or is off), kept in `NodeSnapshot` (23, 24; other words are kept as nothing); `NodeUpdateProgress.
 by_policy` (6), also on the next node's `done` or `put_back` (the pending record says `policy`). The node writes `<data>/update-auto`
