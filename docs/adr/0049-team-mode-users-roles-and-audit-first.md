@@ -74,3 +74,40 @@ is allowed.
    (#1044). A viewer's folder commands are refused as before, granted project or not.
 6. This is the hub's check. The node stays the authority (decision 3): a member's device that the node's policy limits to some
    projects is checked there again by the node's own records.
+
+## Amendment B (2026-12-02): a member sees and works on the shared board of their project
+
+Status: **Proposed**. Written by agent-113 after the maintainer asked for a professional Kanban that stays clean with many agents and
+machines (2026-12-02). It waits for the maintainer's decision.
+
+**Context.** A member sees only the projects they were granted, as `MACHINE/PROJECT` pairs. The shared board of a project on two or
+more machines is hidden from them. `scope.rs` says why: "the shared board spans machines, so no single grant covers it". So in a team,
+only the owner sees the board, and a member cannot give, follow or review work on their own project.
+
+**Proposal.**
+1. **Who sees the board.** A member sees the shared board of project P when they hold a grant for P on at least one machine. A viewer
+   with such a grant sees it read-only.
+2. **What they see.** Every task of P: title, status, subtasks, dependencies, review state. A task's owner, its task-time context
+   (machine, branch, workspace, conversation) and its held paths are shown only when the owning agent runs on a machine where the member
+   holds P. Otherwise the card says "an agent on another machine", with no name, path or branch. Reports (`TaskReviewRead`) follow the
+   same rule.
+3. **What they can do.**
+   - Give an open task only to an agent they can see. This is the existing `TaskDispatch` check, now with the board's project.
+   - Accept or return a report only for a task whose owner they can see, or one the owner allows members to decide. Proposed: the owner
+     only, until a person asks for more.
+   - Mark a task for idle pickup: owner only.
+   - Board settings: owner only.
+4. **Events.** The hub's scope follows a board event when the member holds the board's project on some machine. It redacts the owner
+   and context fields as in point 2. `TaskPickupEligible`, `TaskPickedUp`, `ProjectNoticesChanged` and GitHub events stay owner-only.
+5. **No schema change.** The redaction blanks existing fields. A member's window already shows "unknown owner" for an empty owner.
+
+**Open questions.**
+1. Is a grant on one machine enough to see the whole board, or must the member hold P on every machine of the board?
+2. May members accept or return reports?
+
+**Verification (when built).**
+- A member granted P on machine A sees P's board. Tasks owned by agents on A show their owner and context. Tasks owned on B show
+  "an agent on another machine".
+- No event, snapshot or report leaks B's agent name, path or branch.
+- A viewer sees the board but cannot act on it.
+- A member without P sees nothing of it.
