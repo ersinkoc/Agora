@@ -164,3 +164,4 @@ Date: YYYY-MM-DD
 | 0146 | Attribute unconfirmed GitHub reviews and comments | Proposed |
 | 0147 | An idle agent is told when messages wait for it | Proposed |
 | 0148 | People shape the board, and an agent can give a task back | Proposed |
+| 0149 | Show the default subscription account on its machine | Proposed |
