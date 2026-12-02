@@ -1718,6 +1718,32 @@ machine-away-agents = { $count ->
 machine-away-explain = { $name } üzerinde çalışmaya devam ederler. Yaptıkları, makine yeniden bağlandığında burada görünür.
 machine-not-back = Geri gelmeyecek mi?
 machine-clean-up = Çalışma alanlarını temizle
+fleet-update-open = Makineleri güncelle…
+fleet-update-title = { $count ->
+    [one] 1 makineyi güncelle
+   *[other] { $count } makineyi güncelle
+}
+fleet-update-explain = Her seferinde bir makine. Her biri sürümü kendisi denetler; bir sonrakine ancak önceki yeni sürümünü çalıştırınca sorulur. Güncellenmeyen ilk makine kalanları durdurur.
+fleet-update-agora-version = Agora'nız { $version } çalıştırıyor, bu yüzden hiçbir makineye bundan yeni bir sürüm önerilmez.
+fleet-update-row-ready = Hazır.
+fleet-update-row-waiting = Sırasını bekliyor.
+fleet-update-row-skipped = Zaten { $version } ya da daha yenisini çalıştırıyor.
+fleet-update-row-stale = Artık uymuyor: çevrimdışı, artık güncelleme almıyor ya da bu sürümü zaten çalıştırıyor.
+fleet-update-row-not-sent = Sorulmadı.
+fleet-update-row-agora = Agora'nızı çalıştırıyor, bu yüzden en son güncellenir: Agora'nız çalışmaya devam eder ve bir sonraki açılışında { $version } ile başlar.
+fleet-update-agora-note = Bu makinelerden biri Agora'nızı da çalıştırıyorsa ikisi aynı programı kullanır: Agora'nız çalışmaya devam eder ve bir sonraki açılışında o makinenin yeni sürümüyle başlar.
+fleet-update-confirm = { $count ->
+    [one] 1 makineyi güncelle
+   *[other] { $count } makineyi güncelle
+}
+fleet-update-stop = Bu makineden sonra dur
+fleet-update-stopping = Bu makineden sonra duracak
+fleet-update-ended-done = { $count ->
+    [one] Makine yeni sürümünü çalıştırıyor.
+   *[other] { $count } makinenin hepsi yeni sürümünü çalıştırıyor.
+}
+fleet-update-ended-failed = { $name } güncellenmedi, bu yüzden ondan sonrakilere sorulmadı.
+fleet-update-ended-stopped = Durduruldu. Sonraki makinelere sorulmadı.
 machine-update-menu = { $version } sürümüne güncelle
 machine-update-title = { $name } makinesini { $version } sürümüne güncelle
 machine-update-explain = Makine sürümü kullanmadan önce kendisi denetler: yayın anahtarının imzası, dosyanın boyutu ve parmak izi.
@@ -1732,22 +1758,22 @@ machine-update-agents-keep = { $count ->
     [one] 1 ajanı çalışmaya devam eder.
    *[other] { $count } ajanı çalışmaya devam eder.
 }
-machine-update-restarts = Makine node'unu yeniden başlatır; yeni sürüm ajanları yeniden üstlenir. Yeni sürüm başlamazsa makine şu an çalıştırdığı sürüme geri döner.
-machine-update-hub-note = Hub da bu makinede çalışıyorsa ikisi aynı programı kullanır: hub çalışmaya devam eder ve bir sonraki açılışında { $version } ile başlar.
+machine-update-restarts = Makine üzerindeki Agora'yı yeniden başlatır; yeni sürüm ajanları yeniden üstlenir. Yeni sürüm başlamazsa makine şu an çalıştırdığı sürüme geri döner.
+machine-update-hub-note = Agora'nız da bu makinede çalışıyorsa ikisi aynı programı kullanır: Agora'nız çalışmaya devam eder ve bir sonraki açılışında { $version } ile başlar.
 machine-update-away = Makineye şu an ulaşılamıyor; geri geldiğinde güncelleme hakkında söylediği burada görünür.
 machine-update-stale = Bu pencere açıldığından beri makine değişti (çevrimdışı, artık güncelleme almıyor ya da bu sürümü veya daha yenisini çalıştırıyor). Kapatıp menüsünden yeniden açın.
 machine-update-cancel = Vazgeç
 machine-update-close = Kapat
 machine-update-confirm = { $version } sürümüne güncelle
 machine-update-stage-sent = İstendi. Makine güncellemeyi denetliyor.
-machine-update-stage-downloading = Sürüm hub'dan indiriliyor…
+machine-update-stage-downloading = Yeni sürüm Agora'nızdan indiriliyor…
 machine-update-stage-verifying = Sürüm denetleniyor…
-machine-update-stage-restarting = Node yeni sürümle yeniden başlatılıyor…
+machine-update-stage-restarting = Makinedeki Agora yeni sürümle yeniden başlatılıyor…
 machine-update-stage-done = Güncellendi.
 machine-update-done = Makine artık { $version } çalıştırıyor.
 machine-update-put-back = { $version } makinede başlamadı, bu yüzden makine çalıştırdığı sürüme geri döndü. Bu sürüm orada bir daha uygulanmaz.
-machine-update-err-not-available = Hub { $version } sürümünü artık tutmuyor (ya da indirmesi yarıda kaldı). Hub'ın makinesinde `agora hub releases add { $version }` ile yeniden ekleyin, sonra tekrar deneyin.
-machine-update-err-hub-older = Hub { $from } çalıştırıyor, { $version } sürümünden eski: önce hub'ı güncelleyin.
+machine-update-err-not-available = Agora'nız { $version } sürümünü artık tutmuyor (ya da indirmesi yarıda kaldı). Agora'nızı çalıştıran makinede `agora hub releases add { $version }` ile yeniden ekleyin, sonra tekrar deneyin.
+machine-update-err-hub-older = Agora'nız { $from } çalıştırıyor, { $version } sürümünden eski: önce onu güncelleyin.
 machine-update-err-needs-approval = Makine, güvendiği bir cihazın imzaladığı bir karar istiyor.
 machine-update-err-not-newer = Makine zaten bu sürümü ya da daha yenisini çalıştırıyor.
 machine-update-err-signature = Sürüm ya da karar makinede denetimi geçmedi; hiçbir şey değişmedi.
@@ -1759,7 +1785,7 @@ machine-update-err-holder-incompatible = Yeni sürüm çalışan ajanları üstl
 machine-update-err-failed-before = Bu sürüm makinede daha önce başarısız oldu, bu yüzden yeniden uygulanmaz.
 machine-update-err-channel = Makine başka bir kanalı izliyor.
 machine-update-err-limited = Bu cihaz bazı projelerle sınırlı, bu yüzden bir makineyi güncelleyemez.
-machine-update-err-capability = Makine hub'dan güncelleme almıyor.
+machine-update-err-capability = Makine Agora'nızdan güncelleme almıyor.
 machine-update-err-offline = Makine bağlı değil.
 machine-update-err-other = Güncelleme gerçekleşmedi. Daha sonra yeniden deneyin.
 workspaces-title = { $name } üzerindeki çalışma alanlarını temizle

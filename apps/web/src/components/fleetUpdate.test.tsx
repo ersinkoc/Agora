@@ -1,0 +1,96 @@
+// @vitest-environment jsdom
+// ADR-0019 Amendment A decision 8 (t-645 step 3): the whole-fleet dialog on its own.
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setLanguage } from '../i18n';
+import type { UpdateActions, UpdateOffer } from '../net/nodeUpdate';
+import type { MachineModel } from '../net/view';
+import { FleetUpdate } from './FleetUpdate';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let host: HTMLDivElement;
+let root: Root;
+beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; });
+
+const settle = async () => { await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
+const text = () => document.body.textContent?.replace(/[⁨⁩]/g, '') ?? '';
+const button = (name: RegExp) => [...document.querySelectorAll('button')].find((b) => name.test(b.textContent ?? '')) as HTMLButtonElement | undefined;
+const offer: UpdateOffer = { version: '0.3.50', channel: 'stable', target: 't', manifestSha256: 'c'.repeat(64), binarySha256: 'd'.repeat(64), size: 3 };
+const m = (id: string, over: Partial<MachineModel> = {}): MachineModel => ({
+  id, name: id, os: 'linux', online: true, agentsRunning: 1, lastSeenMs: 0, build: '0.3.49', takesUpdates: true, releaseTarget: 't',
+  updateChannel: 'stable', ...over,
+});
+const done = (id: string, atMs: number) => m(id, { build: '0.3.50', update: { version: '0.3.50', stage: 'done', code: '', atMs } });
+const ids = ['a', 'b', 'c'];
+const entries = ids.map((id) => ({ machine: m(id), offer }));
+const show = (machines: MachineModel[], update: UpdateActions['update'], hubMachine?: string, onClose = () => {}) =>
+  act(() => root.render(<FleetUpdate machines={machines} entries={entries} hubVersion="0.3.50" hubMachine={hubMachine}
+    actions={{ releases: async () => ({ releases: [], hubVersion: '0.3.50' }), update }} onClose={onClose} />));
+
+describe('updating the whole fleet', () => {
+  it('lists each machine with its versions and the hub version, all chosen, Cancel focused, nothing sent', async () => {
+    const update = vi.fn(async (_node: string) => {});
+    show(ids.map((id) => m(id)), update);
+    await settle();
+    expect(text()).toContain('Update 3 machines');
+    expect(text()).toContain('Your Agora runs 0.3.50');
+    expect(text()).toContain('a 0.3.49 → 0.3.50');
+    expect(text()).toContain('If one of these machines also runs your Agora');
+    expect(document.activeElement?.textContent).toBe('Cancel');
+    expect([...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].map((c) => c.checked)).toEqual([true, true, true]);
+    act(() => document.querySelector<HTMLInputElement>('input[aria-label="b"]')!.click());
+    expect(button(/^Update 2 machines/)).toBeTruthy();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('takes the hub machine last and says what that does there', () => {
+    show(ids.map((id) => m(id)), async () => {}, 'a');
+    const rows = [...document.querySelectorAll('.fleet-update__row')].map((r) => r.textContent?.replace(/[⁨⁩]/g, '').split(' ')[0]);
+    expect(rows).toEqual(['b', 'c', 'a']);
+    expect(text()).toContain('Runs your Agora, so it goes last');
+    expect(text()).not.toContain('If one of these machines also runs your Agora');
+  });
+
+  it('stops after the machine in hand, never in the middle of it', async () => {
+    const update = vi.fn(async (_node: string) => {});
+    show(ids.map((id) => m(id)), update);
+    await act(async () => { button(/^Update 3 machines/)!.click(); });
+    await settle();
+    expect(update).toHaveBeenCalledTimes(1);
+    act(() => button(/^Stop after this machine/)!.click());
+    expect(button(/^Stops after this machine/)!.disabled).toBe(true);
+    show([done('a', 4), m('b'), m('c')], update);
+    await settle();
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(text()).toContain('Stopped. The machines after it were not asked.');
+    expect(text()).toContain('The machine runs 0.3.50 now.');
+  });
+
+  it('skips a machine already on the version, and stops at one that no longer fits when its turn comes', async () => {
+    const update = vi.fn(async (_node: string) => {});
+    show(ids.map((id) => m(id)), update);
+    await act(async () => { button(/^Update 3 machines/)!.click(); });
+    await settle();
+    // While a is updated, b got there by itself and c went offline.
+    show([done('a', 4), m('b', { build: '0.3.50' }), m('c', { online: false })], update);
+    await settle();
+    expect(update.mock.calls.map((c) => c[0])).toEqual(['a']);
+    expect(text()).toContain('Already runs 0.3.50 or a newer one.');
+    expect(text()).toContain('c did not update, so the machines after it were not asked.');
+    expect(text()).toContain('No longer fits');
+  });
+
+  it('a refusal when asked stops the rest and says why', async () => {
+    const update = vi.fn(async (node: string) => { if (node === 'a') throw { code: 'update.supervisor_too_old' }; });
+    show(ids.map((id) => m(id)), update);
+    await act(async () => { button(/^Update 3 machines/)!.click(); });
+    await settle();
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Restart its service once');
+    expect(text()).toContain('a did not update');
+    expect(text().match(/Not asked\./g)).toHaveLength(2);
+  });
+});

@@ -1784,6 +1784,32 @@ machine-away-agents = { $count ->
 machine-away-explain = They keep going on { $name }. What they did appears here when it connects again.
 machine-not-back = Not coming back?
 machine-clean-up = Clean up workspaces
+fleet-update-open = Update machines…
+fleet-update-title = { $count ->
+    [one] Update 1 machine
+   *[other] Update { $count } machines
+}
+fleet-update-explain = One machine at a time. Each checks the release itself, and the next one is asked only when the previous one runs its new version. The first one that does not update stops the rest.
+fleet-update-agora-version = Your Agora runs { $version }, so no machine is offered a version newer than that.
+fleet-update-row-ready = Ready.
+fleet-update-row-waiting = Waiting for its turn.
+fleet-update-row-skipped = Already runs { $version } or a newer one.
+fleet-update-row-stale = No longer fits: it is offline, no longer takes updates, or already runs this version.
+fleet-update-row-not-sent = Not asked.
+fleet-update-row-agora = Runs your Agora, so it goes last: your Agora keeps running and starts with { $version } the next time it starts.
+fleet-update-agora-note = If one of these machines also runs your Agora, both use one program: your Agora keeps running and starts with that machine's new version the next time it starts.
+fleet-update-confirm = { $count ->
+    [one] Update 1 machine
+   *[other] Update { $count } machines
+}
+fleet-update-stop = Stop after this machine
+fleet-update-stopping = Stops after this machine
+fleet-update-ended-done = { $count ->
+    [one] The machine runs its new version.
+   *[other] All { $count } machines run their new version.
+}
+fleet-update-ended-failed = { $name } did not update, so the machines after it were not asked.
+fleet-update-ended-stopped = Stopped. The machines after it were not asked.
 machine-update-menu = Update to { $version }
 machine-update-title = Update { $name } to { $version }
 machine-update-explain = The machine checks the release itself before it uses it: the release key's signature, the file's size and fingerprint.
@@ -1798,22 +1824,22 @@ machine-update-agents-keep = { $count ->
     [one] Its 1 agent keeps running.
    *[other] Its { $count } agents keep running.
 }
-machine-update-restarts = The machine restarts its node; the new version takes its agents up again. If the new version does not start, the machine goes back to the one it runs now.
-machine-update-hub-note = If this machine also runs the hub, they share one program: the hub keeps running and starts with { $version } the next time it starts.
+machine-update-restarts = The machine restarts Agora on it; the new version takes its agents up again. If the new version does not start, the machine goes back to the one it runs now.
+machine-update-hub-note = If this machine also runs your Agora, both use one program: your Agora keeps running and starts with { $version } the next time it starts.
 machine-update-away = The machine is out of reach now; this shows what it says about the update once it is back.
 machine-update-stale = The machine has changed since this was opened (it is offline, no longer takes updates, or runs this version or a newer one). Close this and open it again from its menu.
 machine-update-cancel = Cancel
 machine-update-close = Close
 machine-update-confirm = Update to { $version }
 machine-update-stage-sent = Asked. The machine is checking the update.
-machine-update-stage-downloading = Downloading the release from the hub…
+machine-update-stage-downloading = Downloading the new version from your Agora…
 machine-update-stage-verifying = Checking the release…
-machine-update-stage-restarting = Restarting its node with the new version…
+machine-update-stage-restarting = Restarting Agora on the machine with the new version…
 machine-update-stage-done = Updated.
 machine-update-done = The machine runs { $version } now.
 machine-update-put-back = { $version } did not start on the machine, so it went back to the version it ran. That release is not applied there again.
-machine-update-err-not-available = The hub no longer keeps { $version } (or its download ended early). Add it again with `agora hub releases add { $version }` on the hub's machine, then try again.
-machine-update-err-hub-older = The hub runs { $from }, older than { $version }: update the hub first.
+machine-update-err-not-available = Your Agora no longer keeps { $version } (or its download ended early). Add it again with `agora hub releases add { $version }` on the machine that runs your Agora, then try again.
+machine-update-err-hub-older = Your Agora runs { $from }, older than { $version }: update it first.
 machine-update-err-needs-approval = The machine wants a decision signed by a device it trusts.
 machine-update-err-not-newer = The machine already runs this version or a newer one.
 machine-update-err-signature = The release or the decision did not check out on the machine; nothing was changed.
@@ -1825,7 +1851,7 @@ machine-update-err-holder-incompatible = The new version cannot take the running
 machine-update-err-failed-before = This release failed on the machine before, so it is not applied again.
 machine-update-err-channel = The machine follows another channel.
 machine-update-err-limited = This device is limited to some projects, so it cannot update a machine.
-machine-update-err-capability = The machine does not take updates from the hub.
+machine-update-err-capability = The machine does not take updates from your Agora.
 machine-update-err-offline = The machine is not connected.
 machine-update-err-other = The update did not go through. Try again later.
 workspaces-title = Clean up workspaces on { $name }

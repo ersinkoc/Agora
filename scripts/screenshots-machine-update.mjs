@@ -1,5 +1,5 @@
-// Screenshots of updating one machine from the window (ADR-0019 Amendment A, t-645; docs/ux/machines.md), in both themes, from the
-// demo machines page with `?demo-update` (the demo machines run 0.3.49 and take updates; the demo hub keeps 0.3.50; nothing is sent).
+// Screenshots of updating one machine, then the whole fleet, from the window (ADR-0019 Amendment A, t-645; docs/ux/main-window.md),
+// in both themes, from the demo machines page with `?demo-update` (the demo machines run 0.3.49 and take updates; the demo hub keeps 0.3.50; nothing is sent).
 // Needs the dev server (the demo machines page is a development page), and playwright-core with a Chromium:
 //   cd apps/web && npx vite --port 5287 &
 //   PW_DIR=<dir with node_modules/playwright-core> CHROME=<chrome> node scripts/screenshots-machine-update.mjs http://localhost:5287/ [outdir]
@@ -32,6 +32,18 @@ for (const scheme of ['dark', 'light']) {
   await dialog.getByText('The machine is checking the update').waitFor({ timeout: 5000 });
   await page.waitForTimeout(200);
   await page.screenshot({ path: join(out, `machine-update-sent-${scheme}.png`) });
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await dialog.waitFor({ state: 'detached', timeout: 5000 });
+  // The whole fleet (t-645 step 3): the list first, then the first machine asked and the rest waiting their turn.
+  await page.getByRole('button', { name: 'Update machines…' }).click();
+  const fleet = page.getByRole('alertdialog');
+  await fleet.waitFor({ timeout: 15000 });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(out, `fleet-update-${scheme}.png`) });
+  await fleet.getByRole('button', { name: /^Update \d+ machines$/ }).click();
+  await fleet.getByText('Waiting for its turn.').first().waitFor({ timeout: 5000 });
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: join(out, `fleet-update-running-${scheme}.png`) });
   await ctx.close();
 }
 await browser.close();

@@ -969,6 +969,17 @@
   .machine-update__facts > div { @apply flex flex-wrap items-baseline gap-x-2; }
   .machine-update__facts dt { @apply text-muted; min-width: 6rem; }
   .machine-update__facts dd { @apply m-0 text-ink; }
+  /* ADR-0019 Amendment A decision 8 (t-645 step 3): the whole fleet, one machine at a time; a dot per machine says where it stands. */
+  .fleet-update { width: min(36rem, calc(100vw - 2rem)); }
+  .fleet-update__list { @apply grid gap-1.5; max-height: 20rem; overflow: auto; }
+  .fleet-update__row { @apply flex min-w-0 items-start gap-3 rounded-s border border-line px-3 py-2; }
+  .fleet-update__row > input { margin-top: 0.2rem; }
+  .fleet-update__mark { @apply mt-1.5 size-2.5 shrink-0 rounded-full border border-line-strong; }
+  .fleet-update__mark--sending, .fleet-update__mark--updating { @apply border-working bg-working; }
+  .fleet-update__mark--done { @apply border-finished bg-finished; }
+  .fleet-update__mark--failed { @apply border-danger bg-danger; }
+  .fleet-update__mark--skipped { @apply border-idle bg-idle; }
+  .fleet-update__mark--not_sent { @apply border-dashed; }
   /* ADR-0142: a machine's list of agents it can install, and the plan a person signs. */
   .install-list { max-height: 22rem; overflow: auto; }
   .install-row { @apply flex min-w-0 items-center gap-3 rounded-s border border-line px-3 py-2.5; }

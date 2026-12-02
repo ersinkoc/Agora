@@ -151,9 +151,21 @@ which machine runs the hub, always says that on the hub's machine the hub shares
 of reach before that) and closes only when the person closes it. Until it is sent, **Update to X** stays off with a short note when the live machine no longer fits the offer (offline, no longer
 taking updates, or already on that version or a newer one). It then follows the machine's own word after this send only (an earlier
 attempt's word is not shown: downloading, checking, restarting) until it runs the new version, or says why it did not: a refusal in
-plain words, a put-back, a release the hub no longer keeps, or, when the hub runs an older version, "update the hub first". A release a
+plain words, a put-back, a release the hub no longer keeps, or, when the hub runs an older version, "Your Agora runs X, older than Y: update it first". A release a
 node would refuse for its size (a manifest over 64 KiB, a program over 200 MiB) is never offered. Screens:
 `screens/machine-update-{dark,light}.png`, `screens/machine-update-sent-{dark,light}.png`.
+
+**Update machines…** (ADR-0019 Amendment A decision 8, t-645 step 3): beside **Add a machine**, for the owner, when two machines or more
+have an offer. The dialog lists them as they were when it opened (name and id, version now and new, the agents that keep running), the
+hub's version, and each one chosen (a box per machine; one that no longer fits cannot be chosen); **Cancel** is first and focused. Then
+one machine at a time: its decision is signed when its turn comes (one decision names one machine), and the next is asked only after the
+machine said done for this send and is back on the new version (a window that
+connected again has lost what the machine said, so there the new version, online, with nothing said since, is enough); a dot and a line per machine say where each stands. A machine already
+on the version by then is skipped; one that no longer fits when its turn comes (offline, no longer taking updates), a refusal, or a
+put-back stops the rest, which read "Not asked", and the dialog says which machine and why. **Stop after this machine** never stops a
+machine in the middle; the dialog closes only once nothing is being updated. The hub's own machine goes last and says what that does to
+the hub; until the window knows which machine that is, the dialog says it for any of them. Screens: `screens/fleet-update-{dark,light}.png`,
+`screens/fleet-update-running-{dark,light}.png`.
 
 ![Remove workspace on a closed agent](screens/closed-remove-workspace-dark.png)
 ![Remove workspace on a closed agent, light](screens/closed-remove-workspace-light.png)

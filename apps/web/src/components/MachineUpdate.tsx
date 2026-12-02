@@ -7,6 +7,16 @@ import { Icon } from './Icon';
 import { Button } from './kit';
 import { isolated } from './pairChoice';
 
+/** Why an update of `offer` did not go through, in words: a refusal (`update.*` and the others), a put-back (`put_back`), a release the
+ *  hub no longer keeps, or a hub older than the release. Shared with the whole-fleet dialog. */
+export function updateFailureText(code: string, offer: UpdateOffer, hubVersion: string): string {
+  if (code === 'put_back') return t('machine-update-put-back', { version: offer.version });
+  if (code !== 'update.not_available') return t(updateErrorKey(code));
+  return compareVersions(offer.version, hubVersion) > 0
+    ? t('machine-update-err-hub-older', { from: hubVersion, version: offer.version })
+    : t('machine-update-err-not-available', { version: offer.version });
+}
+
 // ADR-0019 Amendment A (t-645): updating one machine from the window. Before anything is sent the dialog says what will happen: the
 // machine, its version now and the new one, the channel, that its agents keep running and that it restarts its node. Cancel is the
 // focused answer. Once sent, it follows the machine's own word (`NodeUpdateProgress`, only what the machine said after this send) until
@@ -50,12 +60,7 @@ export function MachineUpdate({ machine, offer, hubVersion, actions, onClose }: 
       if (mounted.current) setBusy(false);
     }
   };
-  const failureText = (code: string) =>
-    code !== 'update.not_available'
-      ? t(updateErrorKey(code))
-      : compareVersions(offer.version, hubVersion) > 0
-        ? t('machine-update-err-hub-older', { from: hubVersion, version: offer.version })
-        : t('machine-update-err-not-available', { version: offer.version });
+  const failureText = (code: string) => updateFailureText(code, offer, hubVersion);
   const stageText = updated
     ? t('machine-update-done', { version: offer.version })
     : progress?.stage === 'put_back'

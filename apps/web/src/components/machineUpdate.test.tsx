@@ -39,8 +39,8 @@ describe('updating a machine', () => {
     expect(shown).toContain('0.3.49 → 0.3.50');
     expect(shown).toContain('Stable');
     expect(shown).toContain('Its 2 agents keep running.');
-    expect(shown).toContain('restarts its node');
-    expect(shown).toContain('If this machine also runs the hub'); // decision 9: the window does not know which machine runs it
+    expect(shown).toContain('restarts Agora on it');
+    expect(shown).toContain('If this machine also runs your Agora'); // decision 9: the window does not know which machine runs it
     expect(shown).toContain('starts with 0.3.50 the next time it starts');
     expect(document.activeElement?.textContent).toBe('Cancel');
     expect(update).not.toHaveBeenCalled();
@@ -55,7 +55,7 @@ describe('updating a machine', () => {
     expect(update).toHaveBeenCalledWith('mac', offer);
     expect(text()).toContain('The machine is checking the update');
     show(machine({ update: { version: '0.3.50', stage: 'restarting', code: '', atMs: 2 } }), a);
-    expect(text()).toContain('Restarting its node with the new version');
+    expect(text()).toContain('Restarting Agora on the machine with the new version');
     show(machine({ build: '0.3.50', update: { version: '0.3.50', stage: 'restarting', code: '', atMs: 2 } }), a);
     expect(text()).toContain('The machine runs 0.3.50 now.');
   });
@@ -74,13 +74,13 @@ describe('updating a machine', () => {
     show(machine(), actions(async () => { throw { code: 'update.not_available' }; }));
     await act(async () => { button(/^Update to/)!.click(); });
     await settle();
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain('The hub no longer keeps 0.3.50 (or its download ended early)');
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Your Agora no longer keeps 0.3.50 (or its download ended early)');
     act(() => root.unmount());
     root = createRoot(host);
     show(machine(), actions(async () => { throw { code: 'update.not_available' }; }), () => {}, '0.3.49');
     await act(async () => { button(/^Update to/)!.click(); });
     await settle();
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain('The hub runs 0.3.49, older than 0.3.50: update the hub first');
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Your Agora runs 0.3.49, older than 0.3.50: update it first');
   });
 
   it('shows only what the machine says after this send, not an earlier attempt of the same version', async () => {
@@ -92,7 +92,7 @@ describe('updating a machine', () => {
     expect(text()).toContain('The machine is checking the update');
     expect(document.querySelector('[role="alert"]')).toBeNull();
     show(machine({ update: { version: '0.3.50', stage: 'downloading', code: '', atMs: 8 } }), a);
-    expect(text()).toContain('Downloading the release');
+    expect(text()).toContain('Downloading the new version');
   });
 
   it('names the machine by its id too when that differs, and says when it is out of reach before its restart', async () => {

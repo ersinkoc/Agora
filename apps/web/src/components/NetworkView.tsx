@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNod
 import { assignMachineColours, chooseMachineColour, knownMachineIds, machineColourVar, MACHINE_COLOURS, useMachineColours, type MachineColour } from '../net/machineColour';
 import { canCleanWorkspaces } from '../net/workspaces';
 import { WorkspaceCleanup, type WorkspaceActions } from './WorkspaceCleanup';
+import { FleetUpdate } from './FleetUpdate';
 import { MachineUpdate } from './MachineUpdate';
 import { offerFor, updatable, type UpdateActions, type UpdateOffer } from '../net/nodeUpdate';
 import { t } from '../i18n';
@@ -25,7 +26,7 @@ import { isolated } from './pairChoice';
 // everywhere. Nothing here moves on its own: the old diagram's animated links are gone (visual-language.md, "nothing decorative loops").
 // ADR-0073: machines not seen for a day are listed apart, as old, folded; an offline machine can be forgotten, and the old ones cleaned
 // up in one go (`onForget` absent: no such actions, as in the demo). `now` fixes the clock (the gallery); by default it ticks every 5 s.
-export function NetworkView({ machines: all, agents, hubName, onForget, focus, now: clock, pairing, onStart, onNewTerminal, heldGrants, revokeHeld, workspaces, updates }: {
+export function NetworkView({ machines: all, agents, hubName, onForget, focus, now: clock, pairing, onStart, onNewTerminal, heldGrants, revokeHeld, workspaces, updates, hubMachine }: {
   /** ADR-0119: the standing grants a machine keeps for other machines' agents, and ending one there. */
   heldGrants?: (machine: string) => Promise<HelperGrant[]>;
   revokeHeld?: (machine: string, grant: HelperGrant) => Promise<void>;
@@ -43,6 +44,8 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
   workspaces?: WorkspaceActions;
   /** ADR-0019 Amendment A (t-645): the owner's updates of a machine from the hub's releases (signed by this device). Absent: not offered. */
   updates?: UpdateActions;
+  /** The machine that runs the hub, when known: a whole-fleet update takes it last. */
+  hubMachine?: string;
 }) {
   const [ticked, setTicked] = useState(() => Date.now());
   const [cleaning, setCleaning] = useState<MachineModel>();
@@ -51,6 +54,8 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
   // list and a put-back, and closes only when the person closes it.
   const [offers, setOffers] = useState<{ hubVersion: string; byMachine: Map<string, UpdateOffer> }>();
   const [opened, setOpened] = useState<{ machine: MachineModel; offer: UpdateOffer; hubVersion: string }>();
+  // The whole fleet (t-645 step 3): the machines with an offer, frozen when the dialog opens.
+  const [fleet, setFleet] = useState<{ entries: { machine: MachineModel; offer: UpdateOffer }[]; hubVersion: string }>();
   const updateKey = all.filter(updatable).map((m) => `${m.id}:${m.build}:${m.releaseTarget}:${m.updateChannel}`).join('|');
   useEffect(() => {
     if (!updates || !updateKey) { setOffers(undefined); return; }
@@ -92,6 +97,10 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
   return <div className="machines">
     <div className="machines__head">
       <p className="muted m-0 min-w-0 flex-1">{t('machines-intro')}</p>
+      {offers && offers.byMachine.size > 1 && <Button onClick={() => setFleet({
+        entries: all.flatMap((m) => { const offer = offers.byMachine.get(m.id); return offer ? [{ machine: m, offer }] : []; }),
+        hubVersion: offers.hubVersion,
+      })}><Icon name="download" />{t('fleet-update-open')}</Button>}
       <Button variant="primary" aria-expanded={adding} aria-controls="machines-add" onClick={() => (adding ? setAdding(false) : add())}><Icon name="plus" />{t('machines-add')}</Button>
     </div>
 
@@ -150,6 +159,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
       {onForget && <div className="flex justify-end"><Button onClick={() => setForgetting({ list: old, cleanup: true })}>{t('old-machines-cleanup')}</Button></div>}
     </details>}
     {opened && updating && updates && <MachineUpdate machine={updating} offer={opened.offer} hubVersion={opened.hubVersion} actions={updates} onClose={() => setOpened(undefined)} />}
+    {fleet && updates && <FleetUpdate machines={all} entries={fleet.entries} hubVersion={fleet.hubVersion} hubMachine={hubMachine} actions={updates} onClose={() => setFleet(undefined)} />}
     {cleaning && workspaces && <WorkspaceCleanup machine={cleaning} actions={workspaces} onClose={() => setCleaning(undefined)} />}
     {forgetting && onForget && <ForgetMachines machines={forgetting.list} now={now} cleanup={forgetting.cleanup} onForget={onForget} onClose={() => setForgetting(undefined)} />}
   </div>;

@@ -287,7 +287,7 @@ describe('updating a machine from its menu', () => {
   const close = () => [...(dialog()?.querySelectorAll('button') ?? [])].find((b) => strip(b.textContent) === 'Close') as HTMLButtonElement;
 
   it('stays open through the restart, shows the new version, and closes only when closed', async () => {
-    const update = vi.fn(async () => {});
+    const update = vi.fn(async (_node: string) => {});
     const updates: UpdateActions = { releases: async () => ({ releases: [release('0.3.50')], hubVersion: '0.3.50' }), update };
     show(mac({ update: { version: '0.3.50', stage: 'put_back', code: '', atMs: 5 } }), updates); // an earlier attempt's word
     await settle();
@@ -299,7 +299,7 @@ describe('updating a machine from its menu', () => {
     expect(strip(dialog()?.textContent)).toContain('The machine is checking the update'); // not the earlier put-back
     show(mac({ online: false, update: { version: '0.3.50', stage: 'restarting', code: '', atMs: 9 } }), updates);
     await settle();
-    expect(strip(dialog()?.textContent)).toContain('Restarting its node with the new version');
+    expect(strip(dialog()?.textContent)).toContain('Restarting Agora on the machine with the new version');
     show(mac({ build: '0.3.50', update: { version: '0.3.50', stage: 'done', code: '', atMs: 12 } }), updates);
     await settle();
     expect(strip(dialog()?.textContent)).toContain('The machine runs 0.3.50 now.');
@@ -323,5 +323,59 @@ describe('updating a machine from its menu', () => {
     act(() => close().click());
     await settle();
     expect(dialog()).toBeNull();
+  });
+});
+
+// ADR-0019 Amendment A decision 8 (t-645 step 3): the whole fleet from the machines page, one machine at a time.
+describe('updating the whole fleet from the machines page', () => {
+  let host: HTMLElement;
+  let root: Root;
+  beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+  afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; });
+  const settle = async () => { await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
+  const strip = (s: string | null | undefined) => (s ?? '').replace(/[⁨⁩]/g, '');
+  const target = 'x86_64-unknown-linux-gnu';
+  const release = { version: '0.3.50', channel: 'stable', manifest: new TextEncoder().encode('{"version":"0.3.50"}\n'),
+    targets: [{ target, file: `agora-${target}`, size: 3, sha256: 'a'.repeat(64) }] };
+  const at = (id: string, over: Partial<MachineModel> = {}): MachineModel => ({
+    id, name: id, os: 'linux', online: true, agentsRunning: 1, lastSeenMs: NOW, build: '0.3.49', takesUpdates: true,
+    releaseTarget: target, updateChannel: 'stable', ...over,
+  });
+  const word = (stage: string, atMs: number, code = '') => ({ version: '0.3.50', stage, code, atMs });
+  const button = (name: string) => [...document.querySelectorAll('button')].find((b) => strip(b.textContent) === name) as HTMLButtonElement | undefined;
+
+  it('two machines update, the third fails, the fourth is never asked', async () => {
+    const update = vi.fn(async (_node: string) => {});
+    const updates: UpdateActions = { releases: async () => ({ releases: [release], hubVersion: '0.3.50' }), update };
+    let fleet = ['m1', 'm2', 'm3', 'm4'].map((id) => at(id));
+    const show = () => act(() => root.render(<NetworkView now={NOW} machines={fleet} agents={[]} hubName="h" updates={updates} />));
+    const set = (id: string, over: Partial<MachineModel>) => { fleet = fleet.map((m) => (m.id === id ? { ...m, ...over } : m)); show(); };
+    show();
+    for (let i = 0; i < 100 && !button('Update machines…'); i++) await settle();
+    act(() => button('Update machines…')!.click());
+    await act(async () => { button('Update 4 machines')!.click(); });
+    await settle();
+    expect(update.mock.calls.map((c) => c[0])).toEqual(['m1']);
+    // m1 restarts, comes back on 0.3.50 and says done: m2 is asked.
+    set('m1', { online: false, update: word('restarting', 10) });
+    await settle();
+    expect(update).toHaveBeenCalledTimes(1);
+    set('m1', { online: true, build: '0.3.50', update: word('done', 11) });
+    await settle();
+    expect(update.mock.calls.map((c) => c[0])).toEqual(['m1', 'm2']);
+    set('m2', { build: '0.3.50', update: word('done', 12) });
+    await settle();
+    expect(update.mock.calls.map((c) => c[0])).toEqual(['m1', 'm2', 'm3']);
+    // m3 puts it back: the run stops there, m4 is never asked.
+    set('m3', { update: word('put_back', 13) });
+    await settle();
+    expect(update.mock.calls.map((c) => c[0])).toEqual(['m1', 'm2', 'm3']);
+    const dialog = strip(document.querySelector('[role="alertdialog"]')?.textContent);
+    expect(dialog).toContain('m3 did not update, so the machines after it were not asked.');
+    expect(dialog).toContain('went back to the version it ran');
+    expect(dialog).toContain('Not asked.');
+    expect(dialog.match(/The machine runs 0\.3\.50 now\./g)).toHaveLength(2);
+    act(() => button('Close')!.click());
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
   });
 });
