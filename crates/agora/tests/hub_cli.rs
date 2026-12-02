@@ -574,11 +574,18 @@ fn hub_ssh_install_walks_the_four_steps_on_a_machine_and_stops_with_the_failing_
     let hub_dir = root.join("hub");
     let fake = root.join("fake-ssh");
     let log = root.join("log");
-    // The stand-in answers like a fresh Linux box with systemd, records each command and what it was given on stdin.
+    // The stand-in answers like a fresh Linux box with systemd, records each command and what it was given on stdin. The release's
+    // manifest step (t-746, from 0.3.50 on) is answered with a manifest naming this version's Linux program, as a release has it.
+    let version = env!("CARGO_PKG_VERSION");
+    let channel = agora_protocol::release::channel_of(version);
+    let manifest = format!(
+        "{{\"format\":1,\"version\":\"{version}\",\"channel\":\"{channel}\",\"published_ms\":1,\"targets\":[{{\"target\":\"x86_64-unknown-linux-gnu\",\"file\":\"agora-x86_64-unknown-linux-gnu\",\"size\":1,\"sha256\":\"{}\"}}]}}",
+        "0".repeat(64)
+    );
     std::fs::write(
         &fake,
         format!(
-            "#!/bin/sh\nfor last; do :; done\nprintf '%s\\n' \"$last\" >> {log}\ncat >> {log}.stdin\ncase \"$last\" in\n  'uname -sm') echo 'Linux x86_64';;\n  'uname -s') echo Linux;;\n  '\"$HOME/.local/bin/agora\" --version'*) exit 1;;\n  *'node enroll'*) [ -f {root}/refuse ] && {{ echo refused >&2; exit 1; }};;\nesac\nexit 0\n",
+            "#!/bin/sh\nfor last; do :; done\nprintf '%s\\n' \"$last\" >> {log}\ncat >> {log}.stdin\ncase \"$last\" in\n  'uname -sm') echo 'Linux x86_64';;\n  'uname -s') echo Linux;;\n  '\"$HOME/.local/bin/agora\" --version'*) exit 1;;\n  *agora-manifest.json*) [ -f {root}/unsigned-ok ] && printf '%s\\n' '{manifest}';;\n  *'node enroll'*) [ -f {root}/refuse ] && {{ echo refused >&2; exit 1; }};;\nesac\nexit 0\n",
             log = log.display(),
             root = root.display()
         ),
@@ -607,7 +614,8 @@ fn hub_ssh_install_walks_the_four_steps_on_a_machine_and_stops_with_the_failing_
         .status
         .success());
 
-    // Without a pinned key it refuses to fetch anything.
+    // Without a pinned key it checks the release with the built-in key (t-774): this fake release is not signed by it, so the binary
+    // step fails and nothing is installed or enrolled.
     let refused = run(&[
         "hub",
         "ssh",
@@ -622,8 +630,14 @@ fn hub_ssh_install_walks_the_four_steps_on_a_machine_and_stops_with_the_failing_
         String::from_utf8_lossy(&refused.stderr).contains("binary"),
         "{refused:?}"
     );
-    assert!(!std::fs::read_to_string(&log).unwrap().contains("curl"));
+    let tried = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        !tried.contains("install -m 755") && !tried.contains("enroll"),
+        "{tried}"
+    );
 
+    // With --unsigned and no pin, the manifest is read (strictly) but not signature-checked.
+    std::fs::write(root.join("unsigned-ok"), "").unwrap();
     let ok = run(&[
         "hub",
         "ssh",
