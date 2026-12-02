@@ -124,6 +124,26 @@ fn a_confined_agent_commits_in_its_own_worktree() {
             why @ ("broad_write_grant" | "label_failed"),
         )) => {
             eprintln!("refused before start ({why}); tightening the test folder");
+            // t-783: on CI runners the test folder and `.git` hold the volume's entries as explicit ones (no `(I)`), which
+            // `/inheritance:r` keeps; on WHITE they are inherited. Name where they come from: each place's ACL and SDDL as it is now.
+            for p in [
+                Path::new(env!("CARGO_TARGET_TMPDIR")).to_path_buf(),
+                dir.clone(),
+                repo.join(".git"),
+            ] {
+                let acl = Command::new("icacls").arg(&p).output().unwrap();
+                // The test's own paths hold no quote.
+                let sddl = Command::new("powershell")
+                    .args(["-NoProfile", "-Command"])
+                    .arg(format!("(Get-Acl -LiteralPath '{}').Sddl", p.display()))
+                    .output()
+                    .unwrap();
+                eprintln!(
+                    "before tightening: {}{}",
+                    String::from_utf8_lossy(&acl.stdout),
+                    String::from_utf8_lossy(&sddl.stdout)
+                );
+            }
             let who = Command::new("whoami").output().unwrap();
             let who = String::from_utf8_lossy(&who.stdout).trim().to_string();
             // On the folder only: Windows passes the new inherited entries down to everything below, which holds inherited ones only.
