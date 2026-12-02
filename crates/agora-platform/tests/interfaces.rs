@@ -14,17 +14,16 @@ fn the_machines_addresses_are_listed_or_the_refusal_says_why() {
                 assert!(a.prefix_len <= max, "{a:?}");
             }
             // M7.5: each address names its interface's index (an IPv6 multicast or link-local address needs it), the same for every
-            // address of one interface. (Windows reads it in its own step: 0 until then.)
-            if cfg!(unix) {
-                for a in &list {
-                    assert!(a.index > 0, "no index: {a:?}");
-                    assert!(
-                        list.iter()
-                            .filter(|b| b.name == a.name)
-                            .all(|b| b.index == a.index),
-                        "{list:?}"
-                    );
-                }
+            // address of one interface. On Windows an adapter that is down may not have one yet, so only the addresses of adapters
+            // that are up are held to it there.
+            for a in list.iter().filter(|a| cfg!(unix) || a.up) {
+                assert!(a.index > 0, "no index: {a:?}");
+                assert!(
+                    list.iter()
+                        .filter(|b| b.name == a.name)
+                        .all(|b| b.index == a.index),
+                    "{list:?}"
+                );
             }
             // A machine with a loopback interface (every Unix; Windows lists its loopback adapter as well) shows it.
             if cfg!(unix) {

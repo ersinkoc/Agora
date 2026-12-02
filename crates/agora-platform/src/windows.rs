@@ -1594,6 +1594,11 @@ pub(crate) fn interface_addresses() -> io::Result<Vec<crate::InterfaceAddr>> {
         // SAFETY: `adapter` is a node of the list the call wrote into `buf`, which outlives this loop.
         let a = unsafe { &*adapter };
         adapter = a.Next;
+        // The interface's index per family (M7.5 step 3, ADR-0065 decision 4): `IfIndex` for IPv4, `Ipv6IfIndex` for IPv6; 0 when
+        // the adapter has none for that family.
+        // SAFETY: both members of the union are plain integers (`Alignment` only pads it), so reading `IfIndex` is always defined.
+        let if_index = unsafe { a.Anonymous1.Anonymous.IfIndex };
+        let ipv6_if_index = a.Ipv6IfIndex;
         let name = if a.AdapterName.is_null() {
             String::new()
         } else {
@@ -1633,8 +1638,11 @@ pub(crate) fn interface_addresses() -> io::Result<Vec<crate::InterfaceAddr>> {
                 // A random suffix is a privacy (temporary) address; a preferred lifetime of zero is a deprecated one. Only IPv6.
                 transient: family == AF_INET6
                     && (u.SuffixOrigin == IpSuffixOriginRandom || u.PreferredLifetime == 0),
-                // Not read yet on Windows (M7.5 step 3: the adapter's `Ipv6IfIndex` for IPv6, `IfIndex` for IPv4, white's part).
-                index: 0,
+                index: if family == AF_INET6 {
+                    ipv6_if_index
+                } else {
+                    if_index
+                },
             });
         }
     }
