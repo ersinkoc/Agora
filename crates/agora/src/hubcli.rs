@@ -630,6 +630,7 @@ fn start_discovery(
     use agora_hub::discovery::{Config, Responder, DISCOVERY_PORT};
     let fingerprint = tls::leaf_hash(state.ca.as_ref()?.cert_pem()).ok()?;
     let leaf = Arc::clone(leaf);
+    let find_hub = Arc::clone(&state.hub);
     let responder = Responder::new(Config {
         port: DISCOVERY_PORT,
         bind: std::net::Ipv4Addr::UNSPECIFIED,
@@ -657,6 +658,14 @@ fn start_discovery(
                 .collect()
             }),
         }),
+        // ADR-0086 step 3: a machine of this Agora that lost its hub finds it again (`AGORA-FIND1`, tagged with the group key): answered
+        // while this hub serves with a record, never after it stepped down.
+        find: Some(Box::new(move || {
+            if find_hub.superseded().is_some() {
+                return None;
+            }
+            find_hub.hub_record().map(|r| (r.group_id, r.epoch))
+        })),
     });
     let state = Arc::clone(state);
     Some(std::thread::spawn(move || loop {

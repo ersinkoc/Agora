@@ -225,6 +225,16 @@ until the person opens the new one (ADR-0086 section 5, stated there).
     this machine's own node too, which still pins the old CA; once it follows, it carries the proof to the old hub in its `Hello`.
     It is also for machines that cannot find the new hub.
 
+**As built (`AGORA-FIND1`).**
+- **The hub.** `discovery::Responder` with `Config::find` keeps UDP 7446 bound while the hub runs. It answers FIND per the spec:
+  rate limits first, the HMAC tag, a nonce answered once, the source as DISCO's, the reply at most the request's size, carrying
+  the epoch. It answers DISCO only while the pairing switch is open. `agora hub run` gives `find` from the record in force, and
+  none after a step down.
+- **The machine.** After 60 s without a hub, then less often up to 10 minutes, the machine asks over IPv4 (`find_group`, through
+  the program's finder `hub_find::set_finder`). It fetches each answering hub's record with `hub_find::fetch_record` (TLS not
+  trusted, the gated `GET`) and offers it to itself (`hub_record::offer`). A record taken is dialled at once. Over IPv6 the machine
+  does not ask yet (follow-up).
+
 ## 4. Partition tests (real processes, `agora-fake-agent`, Linux; a TCP proxy in the harness cuts links)
 
 Every test asserts that the fake agent's pid and its output sequence never break, and that no node waits on a hub.

@@ -489,7 +489,8 @@ Tests: unit tests in the first three files, `crates/agora/tests/pair_node.rs` (a
   scope), and replies go only to the request's own source. The IPv4 search still sends DISCO1 and dials the reply's source address, as before.
 - **`AGORA-FIND1`: a machine finds its own hub again (ADR-0086 step 3, `docs/design/hub-takeover.md`).** A machine whose hub has not
   answered for 60 s asks the LAN where its group's hub serves now, then asks again every 60 s, the wait doubling to 10 minutes. It uses
-  the same port, the same addresses (limited and directed broadcast, `ff02::7446`) and the same finder limits as DISCO.
+  the same port and the same finder limits as DISCO, over IPv4 broadcast (limited and directed); the hub also answers an IPv6 query
+  from `ff02::7446` as DISCO2 does, but the machine does not ask over IPv6 yet (`docs/backlog/follow-ups.md`).
   - **The request** is the 11 bytes `AGORA-FIND1`, a 16-byte random nonce and the 32-byte tag
     `HMAC-SHA256(key, "agora-find1" || nonce)`, padded with zero bytes to **512 bytes**. The key is the 16 bytes the group id's hex
     encodes. The group id itself is never sent.

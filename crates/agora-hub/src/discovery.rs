@@ -399,6 +399,69 @@ pub struct Config {
     /// same port that carries IPv6 only joins [`GROUP6`] on each interface listed. An interface the system will not join is skipped
     /// quietly, and with none (or no IPv6 socket) only IPv4 answers. `None`: IPv4 only.
     pub ipv6: Option<Ipv6>,
+    /// ADR-0086 step 3: what an `AGORA-FIND1` request is answered for while the hub serves: its group id and its epoch (`None` when it
+    /// has no record or stepped down: silence). With it the socket stays bound while the hub runs, and DISCO is answered only while the
+    /// pairing switch is open; without it (`None`) the socket is bound only while the switch is open, as before.
+    pub find: Option<FindFacts>,
+}
+
+/// ADR-0086 step 3: a serving hub's group id and epoch, read at each `AGORA-FIND1` request.
+pub type FindFacts = Box<dyn Fn() -> Option<(String, u64)> + Send + Sync>;
+
+/// The `AGORA-FIND1` nonces a hub answered, the last [`FIND_NONCES`]: a request captured and sent again from another address gets
+/// nothing.
+#[derive(Default)]
+struct FindNonces {
+    order: VecDeque<[u8; 16]>,
+    seen: std::collections::HashSet<[u8; 16]>,
+}
+
+const FIND_NONCES: usize = 4096;
+
+impl FindNonces {
+    fn first_use(&mut self, nonce: [u8; 16]) -> bool {
+        if !self.seen.insert(nonce) {
+            return false;
+        }
+        self.order.push_back(nonce);
+        if self.order.len() > FIND_NONCES {
+            if let Some(old) = self.order.pop_front() {
+                self.seen.remove(&old);
+            }
+        }
+        true
+    }
+}
+
+/// ADR-0086 step 3: the reply to an `AGORA-FIND1` request: the hub's name, port, version, the addresses worth announcing and its epoch;
+/// no fingerprint and no pairing flag. At most `most` bytes (addresses dropped from the end until it fits).
+pub fn find_answer(
+    name: &str,
+    port: u16,
+    version: &str,
+    addresses: &[IpAddr],
+    epoch: u64,
+    most: usize,
+) -> Vec<u8> {
+    let mut a = HubAnnouncement {
+        name: cut(name, MAX_NAME_BYTES).to_string(),
+        port: u32::from(port),
+        version: cut(version, MAX_VERSION_BYTES).to_string(),
+        epoch,
+        ..Default::default()
+    };
+    for ip in addresses
+        .iter()
+        .filter(|ip| announceable(ip))
+        .take(MAX_ADDRESSES)
+    {
+        a.addresses.push(ip.to_string());
+        if a.encoded_len() > most {
+            a.addresses.pop();
+            break;
+        }
+    }
+    a.encode_to_vec()
 }
 
 /// How the responder gets its IPv6 socket and the interfaces to listen on (given by the hub's command).
@@ -419,6 +482,9 @@ struct Running {
 
 pub struct Responder {
     cfg: Config,
+    /// Whether the pairing switch is open (DISCO is answered only then when [`Config::find`] keeps the socket bound).
+    pairing_open: AtomicBool,
+    find_nonces: Mutex<FindNonces>,
     limits: Mutex<ReplyLimits>,
     started: Instant,
     running: Mutex<Option<Running>>,
@@ -442,6 +508,8 @@ impl Responder {
     pub fn new(cfg: Config) -> Arc<Self> {
         Arc::new(Self {
             cfg,
+            pairing_open: AtomicBool::new(false),
+            find_nonces: Mutex::new(FindNonces::default()),
             limits: Mutex::new(ReplyLimits::new()),
             started: Instant::now(),
             running: Mutex::new(None),
@@ -457,6 +525,9 @@ impl Responder {
     /// returns when it closes. A hub that cannot bind the port (another hub on this machine has it) simply stays silent; the error is
     /// returned for the caller to say once.
     pub fn sync(self: &Arc<Self>, open: bool) -> io::Result<()> {
+        self.pairing_open.store(open, Ordering::SeqCst);
+        // ADR-0086 step 3: a hub that answers `AGORA-FIND1` keeps the socket while it runs.
+        let open = open || self.cfg.find.is_some();
         let mut running = self.lock();
         if !open {
             if let Some(r) = running.take() {
@@ -561,6 +632,13 @@ impl Responder {
 
     /// The reply to one datagram, or `None` (silence). Pure but for the clock and the route lookup.
     pub fn answer(&self, datagram: &[u8], src: SocketAddr) -> Option<Vec<u8>> {
+        if let Some((nonce, tag)) = agora_protocol::hub_record::parse_find_request(datagram) {
+            return self.answer_find(datagram.len(), nonce, tag, src);
+        }
+        // DISCO only while the pairing switch is open (the socket may be bound for FIND alone).
+        if self.cfg.find.is_some() && !self.pairing_open.load(Ordering::SeqCst) {
+            return None;
+        }
         let v2 = is_request2(datagram);
         if !v2 && !is_request(datagram) {
             return None;
@@ -644,6 +722,184 @@ impl Responder {
         }
         Some(reply)
     }
+}
+
+impl Responder {
+    /// ADR-0086 step 3: the reply to an `AGORA-FIND1` request of `len` bytes: only from a serving hub, within the rate limits (checked
+    /// first, with DISCO's), when the tag is this hub's group's over the nonce (constant time), for a nonce not answered before, from a
+    /// source DISCO would answer (IPv4: toward an address the certificate names; IPv6: a link-local source on a joined interface), and
+    /// never larger than the request.
+    fn answer_find(
+        &self,
+        len: usize,
+        nonce: [u8; 16],
+        tag: [u8; 32],
+        src: SocketAddr,
+    ) -> Option<Vec<u8>> {
+        let now = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let scope = match src {
+            SocketAddr::V6(a) => a.scope_id(),
+            SocketAddr::V4(_) => 0,
+        };
+        if !self
+            .limits
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .allow_scoped(src.ip(), scope, Some(nonce), now)
+        {
+            return None;
+        }
+        let (group, epoch) = (self.cfg.find.as_ref()?)()?;
+        let key = ring::hmac::Key::new(
+            ring::hmac::HMAC_SHA256,
+            &agora_protocol::hub_record::group_key(&group)?,
+        );
+        ring::hmac::verify(
+            &key,
+            &agora_protocol::hub_record::find_tag_message(&nonce),
+            &tag,
+        )
+        .ok()?;
+        let addresses = (self.cfg.addresses)();
+        match src {
+            SocketAddr::V4(_) => {
+                if !addresses.contains(&local_toward(src)?) {
+                    return None;
+                }
+            }
+            SocketAddr::V6(a) => {
+                let link_local = (a.ip().segments()[0] & 0xffc0) == 0xfe80;
+                let joined = a.scope_id() != 0
+                    && self
+                        .scopes6
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .contains(&a.scope_id());
+                if !link_local || !joined || !addresses.iter().any(announceable) {
+                    return None;
+                }
+            }
+        }
+        if !self
+            .find_nonces
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .first_use(nonce)
+        {
+            return None;
+        }
+        let reply = find_answer(
+            &(self.cfg.name)(),
+            self.cfg.hub_port,
+            self.cfg.version,
+            &addresses,
+            epoch,
+            len,
+        );
+        if reply.len() > len {
+            return None;
+        }
+        self.limits
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .answered_scoped(src.ip(), scope, nonce, now);
+        Some(reply)
+    }
+}
+
+/// ADR-0086 step 3: a hub of this machine's group that answered `AGORA-FIND1`: where its answer came from, the port of its `wss://`
+/// listener, its name, the addresses it announced and its epoch. Only a hint: the machine then fetches the record and trusts what the
+/// owner's signature says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundGroup {
+    pub addr: IpAddr,
+    pub port: u16,
+    pub name: String,
+    pub addresses: Vec<IpAddr>,
+    pub epoch: u64,
+}
+
+/// ADR-0086 step 3: asks the LAN (IPv4 broadcast, as [`find`] does, every half second until `wait` ends) where the hub of `group_id`
+/// serves now, with an `AGORA-FIND1` request tagged with the group key over `nonce`. Each hub is listed once (at most [`MAX_FOUND`]).
+pub fn find_group(
+    queries: &[(Ipv4Addr, Vec<SocketAddr>)],
+    wait: Duration,
+    group_id: &str,
+    nonce: [u8; 16],
+) -> Vec<FoundGroup> {
+    let Some(key) = agora_protocol::hub_record::group_key(group_id) else {
+        return Vec::new();
+    };
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &key);
+    let Ok(tag) = <[u8; 32]>::try_from(
+        ring::hmac::sign(&key, &agora_protocol::hub_record::find_tag_message(&nonce)).as_ref(),
+    ) else {
+        return Vec::new();
+    };
+    let q = agora_protocol::hub_record::find_request(&nonce, &tag);
+    let sockets: Vec<(UdpSocket, &[SocketAddr])> = queries
+        .iter()
+        .filter_map(|(ip, targets)| {
+            let s = UdpSocket::bind(SocketAddr::from((*ip, 0))).ok()?;
+            s.set_broadcast(true).ok()?;
+            s.set_nonblocking(true).ok()?;
+            Some((s, targets.as_slice()))
+        })
+        .collect();
+    let start = Instant::now();
+    let mut last_send: Option<Instant> = None;
+    let mut found: Vec<FoundGroup> = Vec::new();
+    let mut buf = [0u8; 2048];
+    'listen: while start.elapsed() < wait {
+        if last_send.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
+            for (s, targets) in &sockets {
+                for t in *targets {
+                    let _ = s.send_to(&q, t);
+                }
+            }
+            last_send = Some(Instant::now());
+        }
+        for (s, _) in &sockets {
+            for _ in 0..READS_PER_PASS {
+                if start.elapsed() >= wait {
+                    break 'listen;
+                }
+                let Ok((n, src)) = s.recv_from(&mut buf) else {
+                    break;
+                };
+                let Some(f) = parse_find_answer(&buf[..n], src.ip()) else {
+                    continue;
+                };
+                if found.len() < MAX_FOUND
+                    && !found.iter().any(|g| g.addr == f.addr && g.port == f.port)
+                {
+                    found.push(f);
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    found
+}
+
+/// Reads an answer to `AGORA-FIND1`: at most [`agora_protocol::hub_record::FIND_REQUEST_LEN`] bytes, a port, an epoch, a name of plain
+/// text; announced addresses that do not parse are left out.
+pub fn parse_find_answer(datagram: &[u8], from: IpAddr) -> Option<FoundGroup> {
+    if datagram.len() > agora_protocol::hub_record::FIND_REQUEST_LEN {
+        return None;
+    }
+    let a = HubAnnouncement::decode(datagram).ok()?;
+    let port = u16::try_from(a.port).ok().filter(|p| *p != 0)?;
+    if a.epoch == 0 || !plain(&a.name) {
+        return None;
+    }
+    Some(FoundGroup {
+        addr: from,
+        port,
+        name: a.name,
+        addresses: a.addresses.iter().filter_map(|s| s.parse().ok()).collect(),
+        epoch: a.epoch,
+    })
 }
 
 impl Drop for Responder {
@@ -1174,7 +1430,101 @@ mod tests {
             version: "9.9.9",
             addresses: Box::new(move || addresses.clone()),
             ipv6: None,
+            find: None,
         })
+    }
+
+    const GROUP: &str = "0123456789abcdef0123456789abcdef";
+
+    fn find_responder(port: u16, facts: Arc<Mutex<Option<(String, u64)>>>) -> Arc<Responder> {
+        Responder::new(Config {
+            port,
+            bind: Ipv4Addr::LOCALHOST,
+            name: Box::new(|| "mac".into()),
+            hub_port: 7443,
+            ca_fingerprint: FP,
+            version: "9.9.9",
+            addresses: Box::new(|| vec![ip("127.0.0.1"), ip("192.168.1.30")]),
+            ipv6: None,
+            find: Some(Box::new(move || facts.lock().unwrap().clone())),
+        })
+    }
+
+    fn find_req(group: &str, nonce: [u8; 16]) -> Vec<u8> {
+        let key = ring::hmac::Key::new(
+            ring::hmac::HMAC_SHA256,
+            &agora_protocol::hub_record::group_key(group).unwrap(),
+        );
+        let tag: [u8; 32] =
+            ring::hmac::sign(&key, &agora_protocol::hub_record::find_tag_message(&nonce))
+                .as_ref()
+                .try_into()
+                .unwrap();
+        agora_protocol::hub_record::find_request(&nonce, &tag)
+    }
+
+    /// ADR-0086 step 3: a serving hub answers `AGORA-FIND1` only for its own group's tag, once per nonce, with its epoch and dialable
+    /// addresses, never larger than the request; a hub that stepped down (no facts) is silent; and with FIND on, DISCO is answered only
+    /// while the pairing switch is open.
+    #[test]
+    fn find_is_answered_only_for_the_groups_tag_once_and_disco_only_while_pairing() {
+        let facts = Arc::new(Mutex::new(Some((GROUP.to_string(), 3))));
+        let r = find_responder(0, Arc::clone(&facts));
+        let from: SocketAddr = "127.0.0.1:5555".parse().unwrap();
+        let req = find_req(GROUP, [1; 16]);
+        let reply = r.answer(&req, from).unwrap();
+        assert!(reply.len() <= req.len());
+        let a = HubAnnouncement::decode(reply.as_slice()).unwrap();
+        assert_eq!((a.epoch, a.port, a.name.as_str()), (3, 7443, "mac"));
+        assert!(a.ca_fingerprint.is_empty() && !a.accepts_pairing);
+        assert_eq!(a.addresses, ["192.168.1.30"]);
+        // The same nonce again (from anywhere): nothing.
+        assert!(r.answer(&req, "127.0.0.1:6666".parse().unwrap()).is_none());
+        // Another group's tag: nothing.
+        assert!(r
+            .answer(&find_req("fedcba9876543210fedcba9876543210", [2; 16]), from)
+            .is_none());
+        // Short, or another prefix: not a FIND (and DISCO is closed).
+        let mut short = find_req(GROUP, [3; 16]);
+        short.truncate(511);
+        assert!(r.answer(&short, from).is_none());
+        // A hub that stepped down: silent.
+        *facts.lock().unwrap() = None;
+        assert!(r.answer(&find_req(GROUP, [4; 16]), from).is_none());
+        // DISCO: only while the switch is open (a fresh responder: the tries above spent this source's budget, which FIND and DISCO
+        // share).
+        let r = find_responder(0, Arc::new(Mutex::new(Some((GROUP.to_string(), 3)))));
+        r.sync(false).unwrap();
+        assert!(
+            r.bound().is_some(),
+            "FIND keeps the socket while the hub runs"
+        );
+        assert!(r.answer(&request([5; 16]), from).is_none());
+        r.sync(true).unwrap();
+        assert!(r.answer(&request([6; 16]), from).is_some());
+        r.sync(false).unwrap();
+    }
+
+    /// The finder, over a real socket: it hears the hub of its group, and nothing with another group's key.
+    #[test]
+    fn a_machine_finds_its_groups_hub_and_only_it() {
+        let facts = Arc::new(Mutex::new(Some((GROUP.to_string(), 2))));
+        let r = find_responder(0, facts);
+        r.sync(false).unwrap();
+        let at = r.bound().unwrap();
+        let queries = vec![(Ipv4Addr::LOCALHOST, vec![at])];
+        let found = find_group(&queries, Duration::from_millis(1500), GROUP, [7; 16]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!((found[0].epoch, found[0].port), (2, 7443));
+        assert_eq!(found[0].addr, ip("127.0.0.1"));
+        let none = find_group(
+            &queries,
+            Duration::from_millis(800),
+            "fedcba9876543210fedcba9876543210",
+            [8; 16],
+        );
+        assert!(none.is_empty());
+        r.sync(false).unwrap();
     }
 
     #[test]

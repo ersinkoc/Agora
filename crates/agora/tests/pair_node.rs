@@ -1122,6 +1122,8 @@ async fn the_responder_announces_only_addresses_in_the_leaf_and_follows_the_leaf
         version: "0",
         addresses: Box::new(move || l.addresses()),
         ipv6: None,
+
+        find: None,
     });
     let Some(lan) = lan_address() else {
         println!("skipped: no real LAN address to send the query from");
@@ -1294,6 +1296,7 @@ fn the_finder_finds_an_open_hub_over_ipv6_on_this_link() {
             }),
             interfaces: Box::new(move || vec![index]),
         }),
+        find: None,
     });
     responder.sync(true).unwrap();
     if responder.listening6().is_empty() {

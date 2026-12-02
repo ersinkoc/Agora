@@ -2622,6 +2622,11 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                         }
                     };
                     note(crate::link_state::LinkState::Connecting);
+                    // ADR-0086 step 3: since when the hub has not taken a connection, and when this node next looks for where its
+                    // Agora's hub serves now (`hub_find`).
+                    let mut down_since: Option<std::time::Instant> = None;
+                    let mut look_at: Option<std::time::Instant> = None;
+                    let mut look_every = crate::hub_find::LOOK_AFTER;
                     while !stop.load(Ordering::Acquire) {
                         let started = std::time::Instant::now();
                         let accepted = AtomicBool::new(false);
@@ -2707,6 +2712,44 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                             }
                         } else {
                             last.clear();
+                        }
+                        // ADR-0086 step 3: a hub away for a while may have been taken over elsewhere: look on the LAN, then less and
+                        // less often. A record found and taken is dialled at once.
+                        if accepted.load(Ordering::Acquire) {
+                            down_since = None;
+                            look_at = None;
+                            look_every = crate::hub_find::LOOK_AFTER;
+                        } else {
+                            let since = *down_since.get_or_insert_with(std::time::Instant::now);
+                            let now = std::time::Instant::now();
+                            if since.elapsed() >= crate::hub_find::LOOK_AFTER
+                                && look_at.is_none_or(|t| now >= t)
+                            {
+                                look_at = Some(now + look_every);
+                                look_every = (look_every * 2).min(crate::hub_find::LOOK_EVERY_MAX);
+                                if let (Some(dir), Some(devices)) =
+                                    (link.state_dir.clone(), link.devices.clone())
+                                {
+                                    let place = crate::hub_record::Place {
+                                        dir,
+                                        ca_pem: dialled.ca_pem.clone(),
+                                        pin: link.certs.clone(),
+                                    };
+                                    let took = tokio::task::spawn_blocking(move || {
+                                        crate::hub_find::look(
+                                            &place,
+                                            &devices,
+                                            crate::grants::now_ms(),
+                                        )
+                                    })
+                                    .await
+                                    .unwrap_or(false);
+                                    if took {
+                                        redial = Redial::default();
+                                        continue;
+                                    }
+                                }
+                            }
                         }
                         // A process that was suspended dials again at once (ADR-0070): the hub is likely fine, the node was not running.
                         if matches!(r, Err(LinkError::Suspended)) {

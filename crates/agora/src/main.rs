@@ -1187,6 +1187,8 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
         node.shared.set_link(out_for_helpers);
         l.devices = Some(Arc::clone(&node.devices));
         l.state_dir = Some(cfg.data_dir.clone());
+        // ADR-0086 step 3: where the hub of this machine's Agora answers `AGORA-FIND1` now, asked when its hub has been away a while.
+        agora_node::hub_find::set_finder(Box::new(crate::joincmd::find_group_hubs));
         agora_node::uplink_client::spawn(Arc::clone(&node.events), l).ok()
     });
     // Run until the process is stopped; the socket file is replaced on next start. ADR-0104 O2: on a stop request the node stops cleanly
