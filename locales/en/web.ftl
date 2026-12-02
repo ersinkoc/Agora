@@ -2869,6 +2869,7 @@ office-offline-agents = { $count ->
     [one] Offline · one agent
    *[other] Offline · { $count } agents
 }
+office-on-break = on a break in the garden
 office-asks-run = wants to run a command
 office-asks-edit = wants to change a file
 office-asks-read = wants to read a file

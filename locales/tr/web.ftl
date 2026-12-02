@@ -2718,6 +2718,7 @@ office-offline-agents = { $count ->
     [one] Çevrimdışı · bir ajan
    *[other] Çevrimdışı · { $count } ajan
 }
+office-on-break = bahçede mola veriyor
 office-asks-run = bir komut çalıştırmak istiyor
 office-asks-edit = bir dosyayı değiştirmek istiyor
 office-asks-read = bir dosyayı okumak istiyor

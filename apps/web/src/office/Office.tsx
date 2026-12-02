@@ -7,7 +7,7 @@ import { t } from '../i18n';
 import type { PanelSources, PanelState } from '../layout/panels';
 import { visible } from '../net/hidden';
 import { agoShort } from '../net/time';
-import { agentDoing, buildingCounts, officeActivity, officePlan, stateCounts, taskColumns, type OfficeActivity, type OfficeSelection, type StateCounts } from './model';
+import { agentDoing, buildingCounts, officeActivity, officePlan, onBreak, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeSelection, type StateCounts } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey, type WalkTarget } from './scene';
 import { officePlaces } from './directory';
 import { PlaceSearch } from './PlaceSearch';
@@ -155,12 +155,14 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
   const tiles = useMemo(() => new Map(fleet.map((entry) => [entry.id, entry])), [fleet]);
   // The line under an agent's name at its desk: what it asks you, else what it does, else how long it has been in its state (from a
   // minute on, so the line changes at most once a minute).
-  const doing = (id: string, state: string) => {
-    const ask = state === 'needs-you' ? asking.get(id) : undefined;
+  const doing = (entry: OfficeAgent) => {
+    const ask = entry.state === 'needs-you' ? asking.get(entry.id) : undefined;
     if (ask) return t(`office-asks-${askKind(ask)}`);
-    const tile = tiles.get(id);
-    const what = floor ? agentDoing({ id }, floor.tasks, tile) : undefined;
+    const tile = tiles.get(entry.id);
+    const what = floor ? agentDoing(entry, floor.tasks, tile) : undefined;
     if (what) return what;
+    // An agent with nothing to do is not at its desk: it takes a break in the garden (the desk the label stands on is empty).
+    if (onBreak(entry, true)) return t('office-on-break');
     return tile?.since && now - tile.since >= 60_000 ? agoShort(tile.since, now) : undefined;
   };
 
@@ -300,7 +302,7 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
               {!unavailable && !walking && !route && building && floor && (agent ? [agent] : floor.agents.slice(0, DESK_LIMIT))
                 .filter((entry) => !recalling.some((cue) => cue.id === entry.id)).map((entry) => {
                   const state = building.online ? entry.state : 'unknown';
-                  const what = building.online ? doing(entry.id, entry.state) : undefined;
+                  const what = building.online ? doing(entry) : undefined;
                   return <button key={entry.id} type="button" className="office-tag office-agent-tag" data-state={state}
                     data-point={officeKey(building.id, floor.id, entry.id)} data-sig={JSON.stringify([state, what])} hidden
                     onClick={() => agent ? onOpen(entry.id) : selectAgent(entry.id)}>

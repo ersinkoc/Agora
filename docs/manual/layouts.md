@@ -64,7 +64,7 @@ uses; an offline machine's label says **Offline** and how many agents it had. A 
 floor's light strips, along its open front and under its windows, turn amber when an agent there needs you and take the working
 colour while one works, so the campus shows where you are needed without a label. At a desk, the line under an agent's name says
 its state and what it is doing: what it asks you, the board task it took, or the first line of what a chat agent last said, else
-how long it has been in that state. Agents with nothing to do take a break in the garden. The **Hub** is where your machines meet
+how long it has been in that state. Agents with nothing to do take a break in the garden, and their desk label says so. The **Hub** is where your machines meet
 (messages between machines go through it), and the **GitHub** building holds your projects' pull requests and issues.
 Drag to orbit, scroll or pinch to zoom, or right-drag to pan. With the scene focused, arrow keys
 also pan. Use **Full screen** to explore the campus at the size of your screen. Open an agent from its desk to use its normal controls and answer requests.
