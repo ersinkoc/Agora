@@ -10,7 +10,7 @@ ext=""
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ext=".exe" ;; esac
 out=${1:-"$root/target/e2e-node-update"}
 mkdir -p "$out"
-cargo build -p agora --bin agora -p agora-fake-agent
+cargo build -p agora --bin agora -p agora-fake-agent --bin agora-fake-agent
 (cd apps/web && npm run build >/dev/null)
 current=$(sed -n 's/^version = "\([0-9]*\.[0-9]*\.[0-9]*\)"$/\1/p' Cargo.toml | head -n 1)
 newer=$(echo "$current" | awk -F. '{ printf "%d.%d.%d", $1, $2, $3 + 2 }')
