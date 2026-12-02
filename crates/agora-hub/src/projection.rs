@@ -2044,6 +2044,7 @@ mod tests {
 
     fn started(id: &str) -> Body {
         Body::AgentStarted(AgentStarted {
+            account_id: String::new(),
             confinement: String::new(),
             confinement_on_restart: String::new(),
             shared_items: Vec::new(),

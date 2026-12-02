@@ -1,0 +1,136 @@
+{
+ "about": "ADR-0134 decision 4 (M3.10) directory-action-v5: the signed bytes of an agent.launch that chose an account (AgentLaunch.account_id), with the directory-action-v4 fields before it. Checked by the node (crates/agora-node/src/directory.rs), the terminal client (crates/agora-tui/src/device.rs) and the web window (apps/web/src/net/directory.test.ts). Lists are `<count>` then `:<byte length>:<item>` per item (`0` when empty); settings are `<count>` then `:<id length>:<id>:<value length>:<value>` per pair, in the order sent; the account is the id as sent (or `none`), before the nonce.",
+ "cases": [
+  {
+   "node": "laptop",
+   "path": "/home/dev/code/login-fix",
+   "kind": "codex",
+   "project": "id:7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "separate": false,
+   "identity_change": false,
+   "nonce": "00112233445566778899aabbccddeeff",
+   "expires": 1700000120000,
+   "options": [],
+   "confirmed": [],
+   "settings": [],
+   "account": "acct-0123456789abcdef",
+   "name": "an account, nothing else chosen",
+   "hex": "6469726563746f72792d616374696f6e2d7635006c6170746f70006c61756e6368002f686f6d652f6465762f636f64652f6c6f67696e2d66697800636f6465780069643a37633965363637392d373432352d343064652d393434622d6530376663316639306165370030003000300030003000616363742d303132333435363738396162636465660030303131323233333434353536363737383839396161626263636464656566660031373030303030313230303030"
+  },
+  {
+   "node": "laptop",
+   "path": "/home/dev/code/login-fix",
+   "kind": "codex",
+   "project": "id:7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "separate": false,
+   "identity_change": false,
+   "nonce": "00112233445566778899aabbccddeeff",
+   "expires": 1700000120000,
+   "options": [],
+   "confirmed": [],
+   "settings": [],
+   "account": "acct-fedcba9876543210",
+   "name": "another account: differs (a hub cannot swap it)",
+   "hex": "6469726563746f72792d616374696f6e2d7635006c6170746f70006c61756e6368002f686f6d652f6465762f636f64652f6c6f67696e2d66697800636f6465780069643a37633965363637392d373432352d343064652d393434622d6530376663316639306165370030003000300030003000616363742d666564636261393837363534333231300030303131323233333434353536363737383839396161626263636464656566660031373030303030313230303030"
+  },
+  {
+   "node": "laptop",
+   "path": "/home/dev/code/login-fix",
+   "kind": "codex",
+   "project": "id:7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "separate": false,
+   "identity_change": false,
+   "nonce": "00112233445566778899aabbccddeeff",
+   "expires": 1700000120000,
+   "options": [],
+   "confirmed": [],
+   "settings": [],
+   "account": "none",
+   "name": "none: the tool's own sign-in even when the machine chose an account",
+   "hex": "6469726563746f72792d616374696f6e2d7635006c6170746f70006c61756e6368002f686f6d652f6465762f636f64652f6c6f67696e2d66697800636f6465780069643a37633965363637392d373432352d343064652d393434622d65303766633166393061653700300030003000300030006e6f6e650030303131323233333434353536363737383839396161626263636464656566660031373030303030313230303030"
+  },
+  {
+   "node": "laptop",
+   "path": "/home/dev/code/login-fix",
+   "kind": "codex",
+   "project": "id:7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "separate": true,
+   "identity_change": true,
+   "nonce": "00112233445566778899aabbccddeeff",
+   "expires": 1700000120000,
+   "options": [
+    "skip-permissions",
+    "resume-last"
+   ],
+   "confirmed": [
+    "skip-permissions"
+   ],
+   "settings": [
+    [
+     "model",
+     "gpt-6.1-sol"
+    ],
+    [
+     "effort",
+     "low"
+    ]
+   ],
+   "account": "acct-0123456789abcdef",
+   "name": "an account with options, a confirmed option, settings, worktree and identity change",
+   "hex": "6469726563746f72792d616374696f6e2d7635006c6170746f70006c61756e6368002f686f6d652f6465762f636f64652f6c6f67696e2d66697800636f6465780069643a37633965363637392d373432352d343064652d393434622d6530376663316639306165370031003100323a31363a736b69702d7065726d697373696f6e733a31313a726573756d652d6c61737400313a31363a736b69702d7065726d697373696f6e7300323a353a6d6f64656c3a31313a6770742d362e312d736f6c3a363a6566666f72743a333a6c6f7700616363742d303132333435363738396162636465660030303131323233333434353536363737383839396161626263636464656566660031373030303030313230303030"
+  },
+  {
+   "node": "laptop",
+   "path": "/home/dev/code/login-fix",
+   "kind": "codex",
+   "project": "id:7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "separate": false,
+   "identity_change": false,
+   "nonce": "00112233445566778899aabbccddeeff",
+   "expires": 1700000120000,
+   "options": [],
+   "confirmed": [],
+   "settings": [
+    [
+     "model",
+     "gpt-6.1-sol"
+    ]
+   ],
+   "account": "acct-0123456789abcdef",
+   "name": "an account with one setting",
+   "hex": "6469726563746f72792d616374696f6e2d7635006c6170746f70006c61756e6368002f686f6d652f6465762f636f64652f6c6f67696e2d66697800636f6465780069643a37633965363637392d373432352d343064652d393434622d653037666331663930616537003000300030003000313a353a6d6f64656c3a31313a6770742d362e312d736f6c00616363742d303132333435363738396162636465660030303131323233333434353536363737383839396161626263636464656566660031373030303030313230303030"
+  },
+  {
+   "node": "laptop",
+   "path": "/home/dev/code/login-fix",
+   "kind": "codex",
+   "project": "id:7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "separate": false,
+   "identity_change": false,
+   "nonce": "00112233445566778899aabbccddeeff",
+   "expires": 1700000120000,
+   "options": [],
+   "confirmed": [],
+   "settings": [],
+   "account": "",
+   "name": "no account under v5 (never sent: such a launch is signed as v1, v3 or v4)",
+   "hex": "6469726563746f72792d616374696f6e2d7635006c6170746f70006c61756e6368002f686f6d652f6465762f636f64652f6c6f67696e2d66697800636f6465780069643a37633965363637392d373432352d343064652d393434622d65303766633166393061653700300030003000300030000030303131323233333434353536363737383839396161626263636464656566660031373030303030313230303030"
+  },
+  {
+   "node": "laptop",
+   "path": "/home/dev/code/login-fix",
+   "kind": "codex",
+   "project": "id:7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "separate": false,
+   "identity_change": false,
+   "nonce": "00112233445566778899aabbccddeeff",
+   "expires": 1700000120000,
+   "options": [],
+   "confirmed": [],
+   "settings": [],
+   "account": "acct-0123",
+   "name": "not an account id (signed as sent; the node refuses it: agent.account_unavailable, invalid)",
+   "hex": "6469726563746f72792d616374696f6e2d7635006c6170746f70006c61756e6368002f686f6d652f6465762f636f64652f6c6f67696e2d66697800636f6465780069643a37633965363637392d373432352d343064652d393434622d6530376663316639306165370030003000300030003000616363742d303132330030303131323233333434353536363737383839396161626263636464656566660031373030303030313230303030"
+  }
+ ]
+}

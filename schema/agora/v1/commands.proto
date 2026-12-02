@@ -184,6 +184,8 @@ message CommandRequest {
     NodeUpdate node_update = 165;
     // ADR-0089 decision 4 (M3.3): an older page of an agent's conversation, sent only to a node with the capability `chat.history.v1`.
     ChatHistory chat_history = 166;
+    // ADR-0134 decision 4 (M3.10): the accounts a kind can launch with on a node, for an owner window (capability `agent.accounts`).
+    AgentAccounts agent_accounts = 167;
   }
 }
 
@@ -282,6 +284,8 @@ message CommandOk {
     ReleaseFetchResult release_fetch = 72;
     // ADR-0089 decision 4 (M3.3).
     ChatHistoryResult chat_history = 73;
+    // ADR-0134 decision 4 (M3.10).
+    AgentAccountsResult agent_accounts = 74;
   }
 }
 
@@ -1045,6 +1049,10 @@ message AgentKind {
   // ADR-0123: who serves the kind's models (the manifest's `[agent] provider`, `[a-z0-9-]`, at most 32), empty when the manifest
   // does not say (a kind that can use many providers). Old nodes send none.
   string provider = 8;
+  // ADR-0134 decision 4 (M3.10): the kind can launch in an account of its own on this node (its manifest has `[accounts]
+  // config_dir_env`), so a window may list its accounts (`AgentAccounts`) and choose one (`AgentLaunch.account_id`). Old nodes send
+  // false. Says nothing about which accounts exist.
+  bool accounts = 9;
 }
 
 // ADR-0066: one `[[launch.setting]]` of a kind, as clients show it. The arguments it adds stay on the node.
@@ -1171,7 +1179,51 @@ message AgentLaunch {
   // ADR-0066: values for the kind's `[[launch.setting]]`s (capability `agent.launch_settings`). When not empty the authorization signs
   // them too (`directory-action-v4`, docs/specs/protocol.md), in the order sent, so a hub can neither add, change, drop nor reorder one.
   repeated LaunchSetting settings = 9;
+  // ADR-0134 decision 4 (M3.10, capability `agent.accounts`): empty launches as before (the account the node chose for the kind with
+  // `agora node account use`, or the agent's ordinary configuration); an account id (`acct-` and 16 lowercase hex) launches in that
+  // account or is refused (`agent.account_unavailable`), never in another; `none` launches with the agent's ordinary configuration even
+  // when the node chose an account for the kind. When not empty the authorization signs it too (`directory-action-v5`).
+  string account_id = 10;
 }
+// ADR-0134 decision 4 (M3.10): the accounts `kind` can launch with on the node, for an owner window. Signed over `directory-action-v1`
+// with the operation `accounts` and the kind (docs/specs/protocol.md); refused for a device the node limits to some projects
+// (`auth.forbidden {action: accounts}`) and by the hub for members and viewers. Nothing in the answer names a folder, a login or the
+// provider's account.
+message AgentAccounts {
+  string kind = 1;
+  DirectoryAuthorization authorization = 2;
+}
+
+// What the kind's bounded status check last said about an account (ADR-0134 decision 3): a hint, not a guarantee that the next request
+// to the provider succeeds.
+enum AccountStatus {
+  ACCOUNT_STATUS_UNSPECIFIED = 0;
+  // The check ended with success.
+  ACCOUNT_STATUS_READY = 1;
+  // The check ended otherwise: the account needs `agora node account login` on the machine.
+  ACCOUNT_STATUS_NEEDS_LOGIN = 2;
+  // The check did not end in time or could not start, or has not run yet.
+  ACCOUNT_STATUS_UNKNOWN = 3;
+  // The kind declares no check.
+  ACCOUNT_STATUS_UNAVAILABLE = 4;
+}
+
+message AgentAccount {
+  // Opaque: `acct-` and 16 lowercase hex.
+  string id = 1;
+  string kind = 2;
+  // The owner's label (at most 64 characters, no control characters).
+  string label = 3;
+  AccountStatus status = 4;
+  // The account the kind launches with when a start names none (`agora node account use`).
+  bool chosen = 5;
+}
+
+message AgentAccountsResult {
+  // At most 64, in the order the node keeps them.
+  repeated AgentAccount accounts = 1;
+}
+
 message AgentLaunchResult {
   string agent_id = 1;
   string terminal_id = 2;

@@ -1,0 +1,11 @@
+{
+  "requestId": "launch-codex",
+  "targetNode": "laptop",
+  "agentLaunch": {
+    "path": "/home/dev/code/login-fix",
+    "projectId": "id:7c9e6679-7425-40de-944b-e07fc1f90ae7",
+    "kind": "codex",
+    "authorization": { "deviceId": "browser-1", "nonce": "00112233445566778899aabbccddeeff", "expiresAtMs": "1700000120000", "signature": "AQID" },
+    "accountId": "acct-0123456789abcdef"
+  }
+}

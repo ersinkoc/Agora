@@ -3863,6 +3863,7 @@ fn the_terminal_console_picks_a_folder_on_a_machine_and_starts_an_agent_there() 
         .launch_in(
             "laptop",
             agora_protocol::v1::AgentLaunch {
+                account_id: String::new(),
                 path: info.path.clone(),
                 project_id: info.project_id.clone(),
                 kind: "shell".into(),
@@ -4120,6 +4121,7 @@ fn a_member_browses_and_starts_in_a_granted_projects_folders_on_a_real_machine()
         (src.as_str(), app_project.as_str())
     );
     let launch = |path: &str, project: &str| agora_protocol::v1::AgentLaunch {
+        account_id: String::new(),
         path: path.into(),
         project_id: project.into(),
         kind: "shell".into(),

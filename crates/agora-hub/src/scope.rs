@@ -543,8 +543,10 @@ impl Scope {
             }
             // A start names the project of its folder: the machine starts only in the exact real folder named (a path through a link
             // is refused there) and only when that folder is of the project named.
+            // ADR-0134 decision 4: an account (or `none`) is the owner's to choose; sharing accounts with members is a decision of its own.
             C::AgentLaunch(c) => {
                 !c.accept_identity_change
+                    && c.account_id.is_empty()
                     && self.granted_folder(node, &c.path) == Some(pq(node, &c.project_id).as_str())
             }
             _ => false,
@@ -632,6 +634,7 @@ mod tests {
         ev(
             node,
             Body::AgentStarted(v1::AgentStarted {
+                account_id: String::new(),
                 confinement: String::new(),
                 confinement_on_restart: String::new(),
                 shared_items: Vec::new(),
@@ -1581,6 +1584,31 @@ mod tests {
                         Command::AgentLaunch(a) => a,
                         _ => unreachable!(),
                     }
+                })
+            ));
+            // ADR-0134 decision 4 (M3.10): a member's start in their own project may not name an account, nor `none`; the owner's
+            // accounts are not theirs to list either.
+            assert!(s.command_allowed("n1", &launch("/srv/mine", "mine")));
+            for account in ["acct-0123456789abcdef", "none"] {
+                assert!(
+                    !s.command_allowed(
+                        "n1",
+                        &Command::AgentLaunch(v1::AgentLaunch {
+                            account_id: account.into(),
+                            ..match launch("/srv/mine", "mine") {
+                                Command::AgentLaunch(a) => a,
+                                _ => unreachable!(),
+                            }
+                        })
+                    ),
+                    "{account}"
+                );
+            }
+            assert!(!s.command_allowed(
+                "n1",
+                &Command::AgentAccounts(v1::AgentAccounts {
+                    kind: "shell".into(),
+                    ..Default::default()
                 })
             ));
         }

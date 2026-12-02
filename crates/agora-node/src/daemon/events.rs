@@ -372,6 +372,7 @@ impl EventSink {
         let (confinement, confinement_on_restart) =
             crate::launch_options::confinement_words(launched.as_deref(), view.confinement_next);
         record(Body::AgentStarted(v1::AgentStarted {
+            account_id: String::new(),
             confinement,
             confinement_on_restart,
             shared_items,
@@ -579,6 +580,7 @@ impl EventSink {
         remote: Option<&RemoteParent>,
     ) {
         self.record(Body::AgentStarted(v1::AgentStarted {
+            account_id: String::new(),
             confinement: launch.confinement.clone(),
             confinement_on_restart: launch.confinement_on_restart.clone(),
             shared_items: self.shared_given(agent.as_str()),

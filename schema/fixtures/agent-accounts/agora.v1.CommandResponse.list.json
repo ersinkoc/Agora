@@ -1,0 +1,9 @@
+{
+  "requestId": "accounts-codex",
+  "ok": { "agentAccounts": {
+    "accounts": [
+      { "id": "acct-0123456789abcdef", "kind": "codex", "label": "Work plan", "status": "ACCOUNT_STATUS_READY", "chosen": true },
+      { "id": "acct-fedcba9876543210", "kind": "codex", "label": "Home", "status": "ACCOUNT_STATUS_NEEDS_LOGIN" }
+    ]
+  } }
+}

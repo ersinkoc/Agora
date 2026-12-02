@@ -316,6 +316,10 @@ message AgentStarted {
   // t-577: the level a new launch of this agent would get now, when it differs from `confinement` (the machine's policy changed
   // since the run started); empty when the same or not known. The window says a restart applies it; nothing restarts by itself.
   string confinement_on_restart = 38;
+  // ADR-0134 decision 4 (M3.10): the account the run started with (`acct-` and 16 lowercase hex), re-stated by a resume; empty for the
+  // agent's ordinary configuration or an older node. The hub sends it only to owner windows (members, viewers and scoped windows get it
+  // empty); a window shows the account's label from `AgentAccounts`.
+  string account_id = 39;
 }
 
 message AgentStateChanged {

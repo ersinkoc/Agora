@@ -934,6 +934,54 @@ All additions; nothing published changed.
   keeps only those three words and fills the snapshot. The window shows "Confined to its folder" and, when the new level is
   stricter, that a new start applies it; nothing restarts by itself. Only the words leave the node, never its policy.
 
+### Agent accounts from the window (ADR-0134 decision 4, M3.10)
+
+All additions; nothing published changed. The accounts themselves are node-local (`agora node account`, ADR-0134 decisions 1 to 3
+and Amendment A); this lets an owner window see them and choose one on launch. No folder, login, device code or provider identifier is
+ever in a message.
+- **Which kinds.** `AgentKind.accounts` (9): the node's manifest for the kind has `[accounts] config_dir_env`, so it can launch in an
+  account of its own. Old nodes send false. A window offers the account row only for such a kind.
+- **Capability `agent.accounts`** (node): it answers `AgentAccounts` and verifies `directory-action-v5`. The hub refuses either command
+  for a node without it (`protocol.capability_missing {capability: agent.accounts}`).
+- **The list.** `AgentAccounts { kind, authorization }` (`CommandRequest` 167) answers `AgentAccountsResult { accounts }` (`CommandOk`
+  74): each `AgentAccount { id, kind, label, status, chosen }`, at most 64, in the node's order; `chosen` marks the account the kind
+  launches with when a start names none (`agora node account use`). The authorization is signed over `directory-action-v1` with the
+  operation `accounts`, the kind in the kind field, path and project empty and both flags `0`:
+  `directory-action-v1\0node\0accounts\0\0kind\0\00\00\0nonce\0expires_at_ms`, with the same nonce cache and expiry as every directory
+  action. Only a device the node does not limit to some projects may list (ADR-0049); a limited one is refused with `auth.forbidden
+  {action: accounts}` (sharing account metadata with team members is a separate decision of ADR-0134). The hub refuses it for members
+  and viewers as well (`auth.forbidden {action: AgentAccounts}`); the node decides either way. Likewise a member's `AgentLaunch` that
+  names an account (or `none`) is refused by the hub (`auth.forbidden {action: AgentLaunch}`), and the node refuses a
+  `directory-action-v5` launch signed by a device it limits to some projects (`auth.forbidden {action: accounts}`).
+- **Status** (`AccountStatus`, ADR-0134 decision 3): the kind's bounded check, its output discarded. A result is kept 5 minutes and
+  dropped when the account is added, signed in, trusted, removed or chosen; on a request, accounts of the kind without a fresh result
+  are checked, at most 4 at once, and the answer waits at most 10 s: a check that has not ended says `ACCOUNT_STATUS_UNKNOWN` (and
+  finishes into the cache). A kind without a check says `ACCOUNT_STATUS_UNAVAILABLE`. It is a hint, never a guarantee.
+- **The choice.** `AgentLaunch.account_id` (10): empty launches as before (the node's choice for the kind, or the agent's ordinary
+  configuration); an account id launches in that account or is refused with `agent.account_unavailable {kind, reason}`, never in
+  another one or the ordinary configuration (`invalid`: not an account id; `missing`: no such account of that kind, or its folder is
+  gone; and the reasons a node-side choice already has); `none` launches with the agent's ordinary configuration even when the node
+  chose an account for the kind. The routed `AgentStart` has no such field, and an agent's `agent_start` (helpers) launches with the
+  node's choice as before.
+- **Signed: `directory-action-v5`.** A launch with an `account_id` is authorized over the `directory-action-v4` fields (options and
+  settings as length-prefixed lists, `0` when empty), then the account as sent, before the nonce:
+
+  ```
+  directory-action-v5\0node\0launch\0path\0kind\0project_id\0option\0identity_change\0launch_options\0confirmed\0settings\0account\0nonce\0expires_at_ms
+  ```
+
+  It verifies only over v5; a launch without an account keeps `directory-action-v1`, `-v3` or `-v4` exactly, so a hub can neither add,
+  swap nor drop an account, and an older signature does not carry over. Vectors: `schema/fixtures/signing/directory-action-v5.json`
+  (node, terminal client, web window). On the node's own control socket the launch needs no signature, as before. The audit trail's
+  action reads `AgentLaunch[account=acct-…]` (the opaque id).
+- **Resume** keeps the account the run started with (the node's session ledger), never the kind's current choice or a later
+  request: no silent switch of identity (ADR-0134 decision 5). An account removed since refuses the resume with
+  `agent.account_unavailable {kind, reason: removed}`; the window then asks for a new start with an account chosen. A ledger entry
+  from an older node, which names no account, resumes with the kind's current choice, as before.
+- **Which account a run uses.** `AgentStarted.account_id` (39): the account the run started with, re-stated by a resume; empty for the
+  ordinary configuration or an older node. The hub sends it only to owner windows; members, viewers and scoped windows get it empty. An
+  owner window shows the account's label from its `AgentAccounts` list.
+
 ### Launch options (ADR-0059)
 
 All additions; nothing published changed. Node capability `agent.launch_options`.

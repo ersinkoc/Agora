@@ -158,6 +158,8 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                 .kinds()
                 .into_iter()
                 .map(|k| v1::AgentKind {
+                    // ADR-0134 decision 4: said once the node answers `AgentAccounts` (M3.10 step 2).
+                    accounts: false,
                     provider: k.provider,
                     kind: k.kind,
                     display_name: k.display_name,

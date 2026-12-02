@@ -218,6 +218,13 @@ fn project_metadata_matches_additive_fixtures() {
         ("pair-devices", "CommandResponse", "result"),
         // ADR-0065 decision 4 (M7.5): an answer to an `AGORA-DISCO2` request carries the hub's addresses.
         ("discovery-v2", "HubAnnouncement", "addresses"),
+        // ADR-0134 decision 4 (M3.10): a kind that can use accounts, the owner's list, a launch in one account, the account a run
+        // started with.
+        ("agent-accounts", "CommandResponse", "kinds"),
+        ("agent-accounts", "CommandRequest", "list"),
+        ("agent-accounts", "CommandResponse", "list"),
+        ("agent-accounts", "CommandRequest", "launch"),
+        ("agent-accounts", "Event", "started"),
     ] {
         let path = dir().join("..").join(folder);
         let name = format!("agora.v1.{ty}");

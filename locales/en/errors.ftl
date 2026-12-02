@@ -66,10 +66,12 @@ agent-sign_in-approval_mismatch = Sign-in method { $method_id } for { $agent_id 
 agent-sign_in-busy = A sign-in for { $agent_id } is already running on this machine.
 agent-account_unavailable = { $kind } was not started with the account chosen for it on this machine{ $reason ->
         [no_isolation] : this kind cannot keep an account's settings apart, so accounts cannot be chosen for it.
-        [missing] : that account's folder is gone. Choose another account or none with agora node account use.
+        [missing] : that account is not on this machine, or its folder is gone. Choose another account, or none with agora node account use.
         [confined] : agents are confined here, and this machine cannot give a confined agent that account's folder yet (a run still uses it at its old place, or the system or this node's layout does not allow it).
         [confinement] : a confined agent used that account before, so an agent confined less strictly may not use it until the owner runs agora node account trust.
         [unreadable] : the list of accounts on this machine cannot be read.
+        [invalid] : that is not an account of this machine.
+        [removed] : the account this agent was started with has been removed from this machine, so it was not resumed under another one. Start it again and choose its account.
        *[other] .
     } Nothing else was used instead.
 agent-blocked = { $reason ->

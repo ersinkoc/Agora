@@ -643,6 +643,8 @@ mod tests {
         assert!(!viewer_may(&C::WorkspacesClean(
             v1::WorkspacesClean::default()
         )));
+        // ADR-0134 decision 4 (M3.10): nor a machine's agent accounts.
+        assert!(!viewer_may(&C::AgentAccounts(v1::AgentAccounts::default())));
         // ADR-0090: a viewer may neither change an agent's options nor cancel its turn.
         assert!(!viewer_may(&C::AgentSetConfig(
             v1::AgentSetConfig::default()

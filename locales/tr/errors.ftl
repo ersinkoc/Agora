@@ -65,10 +65,12 @@ agent-sign_in-approval_mismatch = { $agent_id } için seçilen { $method_id } ot
 agent-sign_in-busy = { $agent_id } için bu makinede zaten bir oturum açma sürüyor.
 agent-account_unavailable = { $kind }, bu makinede onun için seçilen hesapla başlatılmadı{ $reason ->
         [no_isolation] : bu tür bir hesabın ayarlarını ayrı tutamıyor, bu yüzden onun için hesap seçilemez.
-        [missing] : o hesabın klasörü yok. agora node account use ile başka bir hesap seçin ya da hiçbirini.
+        [missing] : o hesap bu makinede yok ya da klasörü yok. Başka bir hesap seçin ya da agora node account use ile hiçbirini.
         [confined] : ajanlar burada kısıtlı çalışıyor ve bu makine o hesabın klasörünü kısıtlı bir ajana henüz veremiyor (bir çalışma onu hâlâ eski yerinde kullanıyor ya da sistem veya bu düğümün düzeni buna izin vermiyor).
         [confinement] : o hesabı daha önce kısıtlı bir ajan kullandı, bu yüzden sahip agora node account trust çalıştırana kadar daha gevşek kısıtlanmış bir ajan onu kullanamaz.
         [unreadable] : bu makinedeki hesap listesi okunamıyor.
+        [invalid] : bu, bu makinenin bir hesabı değil.
+        [removed] : bu ajanın başlatıldığı hesap bu makineden kaldırıldı, bu yüzden başka bir hesapla sürdürülmedi. Onu yeniden başlatın ve hesabını seçin.
        *[other] .
     } Onun yerine başka hiçbir şey kullanılmadı.
 agent-blocked = { $reason ->
