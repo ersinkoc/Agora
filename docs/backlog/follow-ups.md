@@ -172,8 +172,8 @@ signed manifest from 0.3.50 on; `agora hub ssh install`'s remote step does not y
   - A change undone between the check before a command and the one after it (t-688 checks both) is not seen: a `.git`, `objects` or
     `refs` swapped for a link and back, or an alternates file written and removed, timed by the agent (inotify on its own `.git`).
     Closing it needs the Git folder held open (fd-based pinning) or git itself refusing links in its folder; record the decision.
-  - A submodule's gitlink: with `diff.submodule` in the repository config, the node's diff resolves `sub/.git` to an outside
-    repository and prints that repository's HEAD hash (only the hash). Passing `--submodule=short` would make that deliberate.
+  - The node forces short submodule diffs (t-767). Git still resolves the checked-out submodule's HEAD for work-tree comparisons.
+    Constraining that lookup to the expected Git directory remains open.
   - What a refused folder loses: a folder whose `.git` names a Git folder outside it (a submodule, a separate git dir), a linked
     worktree `git_dirs` cannot verify (a moved worktree with a stale back-pointer), or a Git folder with links inside (an old `repo`
     layout) is no longer read by the node at all: no changes, no log or status, and it cannot be added as a project

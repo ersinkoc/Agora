@@ -85,14 +85,16 @@ pub struct GitStatus {
 /// git is not confined, and an agent may write the git config and hooks a worktree uses (its checkout's `.git`): a planted
 /// `core.fsmonitor` runs on `status`, a `post-checkout` hook on `worktree add`, an external diff or a textconv on `diff`.
 /// Filter drivers (`.gitattributes` + `filter.<name>.clean`/`smudge`/`process`) have no single switch; [`hardened`] blanks each
-/// one the repository's own config defines.
-const HARDENED: [&str; 8] = [
+/// one the repository's own config defines. Force the short gitlink format so diff does not expand submodule commits or contents.
+const HARDENED: [&str; 10] = [
     "-c",
     "core.fsmonitor=false",
     "-c",
     "core.hooksPath=/dev/null",
     "-c",
     "diff.external=",
+    "-c",
+    "diff.submodule=short",
     "-c",
     "core.attributesFile=/dev/null",
 ];
@@ -3536,6 +3538,55 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
             repository_filters(b"global\0filter.\xff.clean\0"),
             Some(vec![])
         );
+    }
+
+    #[test]
+    fn the_nodes_git_shows_only_commit_changes_for_a_normal_submodule() {
+        let source = Repo::new(None);
+        let checkout = Repo::new(None);
+        agent_git(
+            &checkout.dir,
+            &[
+                "submodule",
+                "-q",
+                "add",
+                "--",
+                &source.dir.to_string_lossy(),
+                "sub",
+            ],
+        );
+        checkout.commit("add local submodule");
+        let submodule = checkout.dir.join("sub");
+        let previous = agent_git(&submodule, &["rev-parse", "HEAD"]);
+        fs::write(submodule.join("a.txt"), "new fixture content\n").expect("change");
+        agent_git(&submodule, &["add", "a.txt"]);
+        agent_git(
+            &submodule,
+            &["commit", "-q", "-m", "update submodule fixture"],
+        );
+        let next = agent_git(&submodule, &["rev-parse", "HEAD"]);
+
+        for format in ["log", "diff"] {
+            checkout.git(&["config", "diff.submodule", format]);
+            let patch = diff(&checkout.dir, Some("sub")).expect("submodule diff");
+            assert!(
+                patch
+                    .lines()
+                    .any(|line| line == format!("-Subproject commit {previous}")),
+                "{format}: {patch}"
+            );
+            assert!(
+                patch
+                    .lines()
+                    .any(|line| line == format!("+Subproject commit {next}")),
+                "{format}: {patch}"
+            );
+            assert!(
+                !patch.contains("update submodule fixture"),
+                "{format}: {patch}"
+            );
+            assert!(!patch.contains("new fixture content"), "{format}: {patch}");
+        }
     }
 
     #[test]

@@ -1,0 +1,1 @@
+- The changes view shows submodule updates as commit IDs, regardless of the repository’s diff format setting.
