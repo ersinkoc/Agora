@@ -62,6 +62,16 @@ fn a_bare_npm_shim_reads_its_folder_and_its_one_package_and_nothing_else_there()
         .output()
         .unwrap();
     assert!(out.status.success(), "icacls: {out:?}");
+    // `/inheritance:r` keeps explicit entries: under a parent whose DACL is not marked auto-inherited (a CI runner's target folder),
+    // a new folder gets the parent's entries, `Users` writes included, as explicit copies (CI run 46961839303, t-783). Drop those too.
+    for sid in ["*S-1-5-32-545", "*S-1-1-0", "*S-1-5-11"] {
+        let out = Command::new("icacls")
+            .arg(&base)
+            .args(["/remove:g", sid, "/Q"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "icacls /remove:g {sid}: {out:?}");
+    }
 
     // npm's global folder: the shim, a file beside it, the package it runs and another package.
     let npm = base.join("npm");

@@ -102,6 +102,23 @@ fn a_stop_that_keeps_agents_ends_a_confined_one_and_takes_its_permissions_back()
                 .output()
                 .unwrap();
             assert!(out.status.success(), "icacls: {out:?}");
+            // `/inheritance:r` keeps explicit entries: under a parent whose DACL is not marked auto-inherited (a CI runner's target folder),
+            // a new folder gets the parent's entries, `Users` writes included, as explicit copies (CI run 46961839303, t-783). Drop those too, and
+            // let everything below the folder inherit only what it now passes down.
+            for sid in ["*S-1-5-32-545", "*S-1-1-0", "*S-1-5-11"] {
+                let out = Command::new("icacls")
+                    .arg(&dir)
+                    .args(["/remove:g", sid, "/Q"])
+                    .output()
+                    .unwrap();
+                assert!(out.status.success(), "icacls /remove:g {sid}: {out:?}");
+            }
+            let out = Command::new("icacls")
+                .arg(dir.join("*"))
+                .args(["/reset", "/T", "/C", "/Q"])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "icacls /reset: {out:?}");
             sup.start(&req, Instant::now()).unwrap();
         }
         Err(e) => panic!("start: {e:?}"),

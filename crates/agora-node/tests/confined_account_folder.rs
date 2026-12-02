@@ -93,6 +93,16 @@ impl Home {
             .output()
             .unwrap();
         assert!(out.status.success(), "icacls: {out:?}");
+        // `/inheritance:r` keeps explicit entries: under a parent whose DACL is not marked auto-inherited (a CI runner's target folder),
+        // a new folder gets the parent's entries, `Users` writes included, as explicit copies (CI run 46961839303, t-783). Drop those too.
+        for sid in ["*S-1-5-32-545", "*S-1-1-0", "*S-1-5-11"] {
+            let out = Command::new("icacls")
+                .arg(&base)
+                .args(["/remove:g", sid, "/Q"])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "icacls /remove:g {sid}: {out:?}");
+        }
         std::env::set_var("GIT_CEILING_DIRECTORIES", env!("CARGO_TARGET_TMPDIR"));
         let repo = base.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
