@@ -316,3 +316,13 @@ Items 1, 3 and 6 change the protocol or a recorded decision, so each needs an AD
 - The graphics-card renderer on a scaled screen (see Rendering) needs a person to look at it on real hardware; if it misbehaves
   there, flip the default.
 - Ligatures in the graphics-card renderer need another addon; not added.
+
+## The terminal's own replies and the typing grant (t-679)
+
+A program can ask the terminal things it answers by itself: the focus (DECSET 1004), the cursor position, the device attributes,
+modes, colours, its name. xterm.js sends those answers through the same channel as keys. The window tells them apart by their exact
+form (`apps/web/src/terminal/replies.ts`; a sequence a key could also make, such as a cursor position report `1;n R` that is also a
+modified F3, counts as a key) and sends them marked as automatic: on a machine that wants a grant for typing (`signed_commands =
+terminal.input`), such a reply is refused and dropped without asking "Allow typing?"; only a key, a paste or a mouse action the
+person made asks. With a grant they reach the program as before. Tested in `scripts/e2e-terminal-typing-grant.mjs` (Chromium, a
+program asking DA and CPR with focus reports on: no dialog until a key, then the key and the next reply both reach it).

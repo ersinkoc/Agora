@@ -9,6 +9,7 @@ import { terminalPrefs, terminalSize } from './prefs';
 import { KeyBar, useTouch } from './KeyBar';
 import { keyBytes, withCtrl, type BarKey } from './keys';
 import { TerminalSizing } from './sizing';
+import { isTerminalReply } from './replies';
 
 // Binds a renderer to a source. Input goes straight to the source (it outranks output, ADR-0022); output is
 // written as it arrives; the renderer is torn down with the component. On a touch screen the key bar sits under it (ADR-0067).
@@ -75,6 +76,8 @@ export function TerminalView({ source, label }: { source: TerminalSource; label:
     session.current = live;
     r.onInput((d, binary) => {
       if (binary) { live.sendInput(binaryBytes(d)); return; }
+      // The terminal answering the program (focus, cursor position, device attributes): not the person typing (t-679).
+      if (isTerminalReply(d)) { live.sendInput(inputBytes(d), { automatic: true }); return; }
       if (ctrlRef.current) { ctrlRef.current = false; setCtrl(false); d = withCtrl(d); }
       live.sendInput(inputBytes(d));
     });

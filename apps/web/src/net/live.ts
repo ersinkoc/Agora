@@ -174,7 +174,8 @@ export function connectLive(o: LiveOptions): Live {
     const g = generation;
     return setTimeout(() => { if (g === generation && !closed) fn(); }, ms);
   };
-  const pending = new Map<string, { resolve: (ok: agora.v1.CommandOk.$Properties) => void; reject: (e: CommandError) => void; node: string; body: CommandBody }>();
+  // `quiet`: a refusal for want of a grant is not asked about (the terminal's own replies, t-679).
+  const pending = new Map<string, { resolve: (ok: agora.v1.CommandOk.$Properties) => void; reject: (e: CommandError) => void; node: string; body: CommandBody; quiet?: boolean }>();
   // `size`: what fits the window's view of the terminal, said again after every (re)subscription: the hub counts a window's size
   // only while it watches the terminal, and forgets it with the connection (docs/specs/protocol.md "Shared terminal size").
   // `due`: the connection (generation) on which a resubscription is already scheduled for the stream, when it fires, and its timer.
@@ -212,11 +213,11 @@ export function connectLive(o: LiveOptions): Live {
     return entries.delete(stream);
   };
 
-  const request = (stream: number, node: string, body: CommandBody): Promise<agora.v1.CommandOk.$Properties> =>
+  const request = (stream: number, node: string, body: CommandBody, quiet = false): Promise<agora.v1.CommandOk.$Properties> =>
     new Promise((resolve, reject) => {
       if (!isOpen || !sock) { reject(new CommandError('node.offline')); return; }
       const requestId = `c${++requests}`;
-      pending.set(requestId, { resolve, reject, node, body });
+      pending.set(requestId, { resolve, reject, node, body, quiet });
       const payload = agora.v1.CommandRequest.encode({ ...body, requestId, targetNode: node }).finish();
       sock.send(encodeFrame({ streamId: stream, kind: 0, payload }));
     });
@@ -377,7 +378,7 @@ export function connectLive(o: LiveOptions): Live {
           const p = pending.get(r.requestId);
           pending.delete(r.requestId);
           if (r.err) {
-            if (p && r.err.code === 'approval.grant_required') o.onGrantRequired?.(p.node, p.body);
+            if (p && !p.quiet && r.err.code === 'approval.grant_required') o.onGrantRequired?.(p.node, p.body);
             p?.reject(new CommandError(r.err.code ?? 'error', paramsOf(r.err.params)));
           }
           else p?.resolve(r.ok ?? agora.v1.CommandOk.create());
@@ -487,9 +488,11 @@ export function connectLive(o: LiveOptions): Live {
         if (isOpen) subscribeTerminal(stream);
         return {
           // A closed session is inert: a late keystroke or resize (a frame callback after the pane went) is not sent.
-          sendInput(bytes) {
+          sendInput(bytes, opts) {
             if (!terminals.has(stream)) return;
-            const send = () => { if (terminals.has(stream)) request(STREAM_COMMANDS, node, { terminalInput: { terminalId, data: bytes } }).catch(() => {}); };
+            // The terminal's own replies go as input too (a program waiting for one keeps working with a grant), but a refusal for
+            // want of a grant is not asked about: without one they are dropped (t-679).
+            const send = () => { if (terminals.has(stream)) request(STREAM_COMMANDS, node, { terminalInput: { terminalId, data: bytes } }, !!opts?.automatic).catch(() => {}); };
             // ADR-0106: a viewer's keys are not sent (the hub would refuse each and write it down); before the role is known they wait.
             if (!roleKnown) { if (held.length < HELD_MAX) held.push(send); return; }
             if (mayChange(role)) send();

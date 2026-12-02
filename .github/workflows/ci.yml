@@ -130,6 +130,9 @@ jobs:
       - name: A late or returning window gets the program's terminal modes (ADR-0100)
         run: node scripts/e2e-terminal-repaint.mjs
         timeout-minutes: 5
+      - name: The terminal's own replies never ask for a typing grant (t-679)
+        run: node scripts/e2e-terminal-typing-grant.mjs
+        timeout-minutes: 5
       - name: Settings knows a screen password set while the window was open (#909)
         run: node scripts/e2e-screen-password.mjs
         timeout-minutes: 5

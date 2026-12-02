@@ -608,6 +608,29 @@ describe('commands and terminals', () => {
     expect(asked).toHaveLength(1);
   });
 
+  it("never asks for a typing grant over the terminal's own replies, only over what the person typed (t-679)", async () => {
+    const asked: unknown[] = [];
+    const { live, s, sentFrames } = setup((_node, body) => asked.push(body));
+    const session = live.terminal('laptop', 't-agent-1').connect(() => {});
+    // A first frame settles the window's role (an older hub names none), so input is sent rather than held.
+    const first = encodeFrame({ streamId: 3, kind: 1, payload: new TextEncoder().encode('screen') });
+    s.onmessage?.({ data: first.buffer.slice(first.byteOffset, first.byteOffset + first.byteLength) });
+    const refuse = () => {
+      const req = v1.CommandRequest.decode(sentFrames().at(-1)?.payload as Uint8Array);
+      expect(req.terminalInput?.terminalId).toBe('t-agent-1');
+      answer(s, req.requestId, { err: { code: 'approval.grant_required' } });
+    };
+    session.sendInput(new TextEncoder().encode('\x1b[I'), { automatic: true });
+    refuse();
+    await Promise.resolve();
+    expect(asked).toHaveLength(0);
+    session.sendInput(new TextEncoder().encode('l'));
+    refuse();
+    await Promise.resolve();
+    expect(asked).toHaveLength(1);
+    live.close();
+  });
+
   it('relays a terminal on its own stream: subscribe, output, input as commands, close', () => {
     const { live, s, sentFrames } = setup();
     const events: string[] = [];

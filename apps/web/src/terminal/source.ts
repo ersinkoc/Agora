@@ -2,7 +2,9 @@ import { type TerminalEvent } from './frames';
 
 // Where a terminal's bytes come from. The hub connection implements this; until it exists the demo source stands in.
 export interface TerminalSession {
-  sendInput(bytes: Uint8Array): void;
+  /** `automatic`: the terminal's own reply to the program (focus, cursor position, device attributes), not the person typing: it
+   *  never raises the typing grant question (replies.ts). */
+  sendInput(bytes: Uint8Array, opts?: { automatic?: boolean }): void;
   resize(cols: number, rows: number): void;
   close(): void;
 }
