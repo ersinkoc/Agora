@@ -85,6 +85,33 @@ fn queries() -> Vec<(std::net::Ipv4Addr, Vec<std::net::SocketAddr>)> {
     out
 }
 
+/// ADR-0065 decision 4 (M7.5): the interfaces to ask over IPv6 (and the hub's responder listens on): up, not loopback, with an IPv6
+/// address and an index, each once, with their own addresses other than link-local ones (what an announced address must share a
+/// prefix with).
+pub(crate) fn ipv6_interfaces(
+    list: &[agora_platform::InterfaceAddr],
+) -> Vec<agora_hub::discovery::Iface6> {
+    use std::net::IpAddr;
+    let mut out: Vec<agora_hub::discovery::Iface6> = Vec::new();
+    for a in list.iter().filter(|a| a.up && !a.loopback && a.index > 0) {
+        let IpAddr::V6(ip) = a.ip else { continue };
+        let i = match out.iter().position(|i| i.index == a.index) {
+            Some(i) => i,
+            None => {
+                out.push(agora_hub::discovery::Iface6 {
+                    index: a.index,
+                    prefixes: Vec::new(),
+                });
+                out.len() - 1
+            }
+        };
+        if (ip.segments()[0] & 0xffc0) != 0xfe80 && !ip.is_multicast() {
+            out[i].prefixes.push((ip, a.prefix_len));
+        }
+    }
+    out
+}
+
 /// What the person decided from the list of hubs found.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Pick {
@@ -130,7 +157,20 @@ fn find_hub(say: &Say) -> Result<(String, [u8; 32]), Stop> {
     let _ = std::io::stdout().flush();
     let mut random = [0u8; 16];
     let _ = getrandom::getrandom(&mut random);
-    let mut found = agora_hub::discovery::find(&queries(), SEARCH, random);
+    // IPv4 broadcast and IPv6 multicast at once (M7.5), each hub listed once.
+    let ifaces6 = agora_platform::interface_addresses()
+        .map(|l| ipv6_interfaces(&l))
+        .unwrap_or_default();
+    let six = std::thread::spawn(move || {
+        agora_hub::discovery::find6(
+            &ifaces6,
+            agora_hub::discovery::DISCOVERY_PORT,
+            SEARCH,
+            random,
+        )
+    });
+    let four = agora_hub::discovery::find(&queries(), SEARCH, random);
+    let mut found = agora_hub::discovery::merge(four, six.join().unwrap_or_default());
     found.sort_by(|a, b| (&a.name, a.addr).cmp(&(&b.name, b.addr)));
     if found.is_empty() {
         say.err(key!("join-none-found"), &[]);

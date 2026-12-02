@@ -572,6 +572,25 @@ fn start_discovery(
         ca_fingerprint: fingerprint,
         version: env!("CARGO_PKG_VERSION"),
         addresses: Box::new(move || leaf.addresses()),
+        // ADR-0065 decision 4 (M7.5): IPv6 queries too, on each interface that will join the group.
+        ipv6: Some(agora_hub::discovery::Ipv6 {
+            bind: Box::new(|port| {
+                agora_platform::bind_udp_v6only(std::net::SocketAddrV6::new(
+                    std::net::Ipv6Addr::UNSPECIFIED,
+                    port,
+                    0,
+                    0,
+                ))
+            }),
+            interfaces: Box::new(|| {
+                crate::joincmd::ipv6_interfaces(
+                    &agora_platform::interface_addresses().unwrap_or_default(),
+                )
+                .into_iter()
+                .map(|i| i.index)
+                .collect()
+            }),
+        }),
     });
     let state = Arc::clone(state);
     Some(std::thread::spawn(move || loop {

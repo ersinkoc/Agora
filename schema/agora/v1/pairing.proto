@@ -42,6 +42,11 @@ message HubAnnouncement {
   // Always true in a reply (a closed hub does not answer).
   bool accepts_pairing = 4;
   string version = 5;
+  // ADR-0065 decision 4 (M7.5): the addresses the hub listens on and its certificate names, at most 8, in answer to an `AGORA-DISCO2`
+  // request only (a 512-byte request, so the reply stays no larger than it). Hints: a finder offers only one in the prefix of the
+  // interface it heard the reply on (an IPv6 reply comes from a link-local address no certificate can name), and the CA fingerprint the
+  // person confirms stays the trust step. Empty in answer to `AGORA-DISCO1` and from an older hub.
+  repeated string addresses = 6;
 }
 
 // ---- machine, on the pairing connection (hub-side: refused with `pair.closed` while the switch is closed) ----

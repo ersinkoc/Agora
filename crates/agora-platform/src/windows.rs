@@ -3348,3 +3348,10 @@ mod stop_request_tests {
         assert_eq!(status.code(), Some(7));
     }
 }
+
+/// Not on Windows yet (M7.5 step 3, white's part: `WSASocketW` and `IPV6_V6ONLY` before `bind`); IPv6 discovery stays off there.
+pub(crate) fn bind_udp_v6only(
+    _addr: std::net::SocketAddrV6,
+) -> std::io::Result<std::net::UdpSocket> {
+    Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+}

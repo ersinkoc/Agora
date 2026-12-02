@@ -216,6 +216,8 @@ fn project_metadata_matches_additive_fixtures() {
         ("update-auto", "Snapshot", "node"),
         // ADR-0065 decision 5 (M7.5): the owner's devices in an approved pairing result.
         ("pair-devices", "CommandResponse", "result"),
+        // ADR-0065 decision 4 (M7.5): an answer to an `AGORA-DISCO2` request carries the hub's addresses.
+        ("discovery-v2", "HubAnnouncement", "addresses"),
     ] {
         let path = dir().join("..").join(folder);
         let name = format!("agora.v1.{ty}");
@@ -234,6 +236,9 @@ fn project_metadata_matches_additive_fixtures() {
         let round_trip = match ty {
             "Event" => v1::Event::decode(bytes.as_slice()).map(|e| e.encode_to_vec()),
             "Snapshot" => v1::Snapshot::decode(bytes.as_slice()).map(|s| s.encode_to_vec()),
+            "HubAnnouncement" => {
+                v1::HubAnnouncement::decode(bytes.as_slice()).map(|a| a.encode_to_vec())
+            }
             "CommandResponse" => {
                 v1::CommandResponse::decode(bytes.as_slice()).map(|r| r.encode_to_vec())
             }

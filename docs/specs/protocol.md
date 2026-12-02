@@ -1112,8 +1112,9 @@ and means "speaks these messages"; a hub that cannot pair (it does not know its 
   an approved result and ignored by a machine in any other), `PairStatusResult` (25: `open`, `closes_at_ms`, `pending`).
 - **Standalone** (not in the command or event oneofs): `PairRequested` (`pair_id`, `kind`, `name`, `os`, `address`, `number` as six digits,
   `expires_ms`) and `PairDecided` (`pair_id`, `outcome`) are what a window renders as a card; they are memory-only state of a session and
-  never events in the event store (the number is never logged). `HubAnnouncement` is the UDP discovery reply; the request is 128 raw bytes,
-  not a message. `BrowserPairRequest`, `BrowserPairCreated` (the poll token is returned once, here), `BrowserPairPoll` and
+  never events in the event store (the number is never logged). `HubAnnouncement` is the UDP discovery reply; the request is 128 raw bytes
+  (`AGORA-DISCO1`) or 512 (`AGORA-DISCO2`, M7.5, whose reply also lists `addresses`, field 6, the hub's dialable certificate addresses, as hints), not a
+  message; IPv6 queries go to `ff02::7446` on each interface (pairing.md section 15). `BrowserPairRequest`, `BrowserPairCreated` (the poll token is returned once, here), `BrowserPairPoll` and
   `BrowserPairState` are proto3 JSON over HTTP; the poll token travels in a request header and the session cookie in `Set-Cookie`. A
   browser approves or denies with `PairApprove` and `PairDeny`. Enums `PairKind` (machine, browser) and `PairOutcome` (approved, denied,
   expired, closed). The hub sends the two notices to owner sessions only, on the events stream, as frame kinds `PAIR_REQUESTED` (5) and

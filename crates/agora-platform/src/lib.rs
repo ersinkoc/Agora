@@ -3594,6 +3594,25 @@ pub struct InterfaceAddr {
     pub index: u32,
 }
 
+/// A UDP socket bound to `addr` that carries IPv6 only (`IPV6_V6ONLY` set before the bind), so it can share a port with an IPv4
+/// socket on every system (Linux and macOS make an IPv6 socket dual-stack by default). For IPv6 discovery (ADR-0065, M7.5). `Unsupported`
+/// where it is not built yet (Windows, for now).
+pub fn bind_udp_v6only(addr: std::net::SocketAddrV6) -> io::Result<std::net::UdpSocket> {
+    #[cfg(unix)]
+    {
+        unix::bind_udp_v6only(addr)
+    }
+    #[cfg(windows)]
+    {
+        windows::bind_udp_v6only(addr)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = addr;
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+}
+
 /// Every unicast IPv4 and IPv6 address of this machine's network interfaces, up or down (std has no way to list them). The caller
 /// decides which are worth using. An error means the system refused to list them (the caller must not guess). Linux and macOS:
 /// `getifaddrs`; Windows: `GetAdaptersAddresses`.

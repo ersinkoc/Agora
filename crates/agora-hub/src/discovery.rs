@@ -1,8 +1,11 @@
 //! Finding a hub on the local network (docs/specs/pairing.md section 3), both halves in one place so they cannot drift: the responder
 //! the hub runs **only while it is open for pairing**, and the finder `agora join` runs without an address.
 //!
-//! `std::net::UdpSocket` only. IPv4 only: a directed or limited broadcast query to [`DISCOVERY_PORT`]. (IPv6 has no broadcast and
-//! would need multicast group membership per interface; not built, see section 15 of the spec.)
+//! `std::net::UdpSocket` only (and `agora_platform::bind_udp_v6only` for the responder's IPv6 socket). IPv4: a directed or limited
+//! broadcast query to [`DISCOVERY_PORT`]. IPv6 (M7.5): a link-local multicast query to [`GROUP6`] on each interface, which the responder
+//! joins per interface while it is open; an IPv6 reply comes from a link-local address no certificate can name, so it is an
+//! `AGORA-DISCO2` exchange whose reply lists the hub's addresses ([`announcement2`]), and the finder offers only one on the link it
+//! heard the reply on ([`on_link`]).
 //!
 //! What an answer is: **a candidate address, never trust.** The answer carries the hub's name, its port and the SHA-256 of its CA, all
 //! public. Nothing is sent to the hub because it answered and nothing is believed: the machine still does the whole pairing exchange
@@ -16,7 +19,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -31,6 +34,14 @@ pub const DISCOVERY_PORT: u16 = 7446;
 pub const PREFIX: &[u8; 12] = b"AGORA-DISCO1";
 /// A request is exactly this long at least: 12 bytes of prefix, 16 random bytes, padding. A reply is never longer than this.
 pub const REQUEST_LEN: usize = 128;
+/// The first bytes of a request that asks for the hub's addresses too (M7.5). Its reply may be as long as [`REQUEST2_LEN`].
+pub const PREFIX2: &[u8; 12] = b"AGORA-DISCO2";
+/// An `AGORA-DISCO2` request is at least this long (the same shape as [`REQUEST_LEN`]'s, padded further), and its reply never longer.
+pub const REQUEST2_LEN: usize = 512;
+/// The IPv6 group a finder asks on each interface: link-local scope (not an IANA-assigned address).
+pub const GROUP6: Ipv6Addr = Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 0x7446);
+/// At most this many addresses in an `AGORA-DISCO2` reply (fewer when they do not fit [`REQUEST2_LEN`]).
+pub const MAX_ADDRESSES: usize = 8;
 /// At most this many replies a second for the whole hub (the spec's figure).
 pub const GLOBAL_PER_SECOND: usize = 10;
 /// At most this many searches (requests with distinct random bytes) from one source address are answered in the window below.
@@ -62,6 +73,38 @@ pub fn is_request(datagram: &[u8]) -> bool {
     datagram.len() >= REQUEST_LEN && datagram.starts_with(PREFIX)
 }
 
+/// The `AGORA-DISCO2` request a finder sends: prefix, 16 random bytes, zero padding to [`REQUEST2_LEN`].
+pub fn request2(random: [u8; 16]) -> [u8; REQUEST2_LEN] {
+    let mut r = [0u8; REQUEST2_LEN];
+    r[..12].copy_from_slice(PREFIX2);
+    r[12..28].copy_from_slice(&random);
+    r
+}
+
+/// True for an `AGORA-DISCO2` request: its prefix and at least [`REQUEST2_LEN`] bytes.
+pub fn is_request2(datagram: &[u8]) -> bool {
+    datagram.len() >= REQUEST2_LEN && datagram.starts_with(PREFIX2)
+}
+
+/// An address worth announcing: one a machine on the network could dial (never loopback, unspecified, multicast or link-local).
+fn announceable(ip: &IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(a) => {
+            !(a.is_loopback()
+                || a.is_unspecified()
+                || a.is_multicast()
+                || a.is_broadcast()
+                || a.is_link_local())
+        }
+        IpAddr::V6(a) => {
+            !(a.is_loopback()
+                || a.is_unspecified()
+                || a.is_multicast()
+                || (a.segments()[0] & 0xffc0) == 0xfe80)
+        }
+    }
+}
+
 fn cut(s: &str, max: usize) -> &str {
     let mut end = s.len().min(max);
     while !s.is_char_boundary(end) {
@@ -78,8 +121,40 @@ pub fn announcement(name: &str, port: u16, ca_fingerprint: [u8; 32], version: &s
         ca_fingerprint: ca_fingerprint.to_vec(),
         accepts_pairing: true,
         version: cut(version, MAX_VERSION_BYTES).to_string(),
+        addresses: Vec::new(),
     }
     .encode_to_vec()
+}
+
+/// The reply to an `AGORA-DISCO2` request: [`announcement`]'s fields and the addresses worth announcing among `addresses` (at most
+/// [`MAX_ADDRESSES`], in their order, as many as fit [`REQUEST2_LEN`] bytes).
+pub fn announcement2(
+    name: &str,
+    port: u16,
+    ca_fingerprint: [u8; 32],
+    version: &str,
+    addresses: &[IpAddr],
+) -> Vec<u8> {
+    let mut a = HubAnnouncement {
+        name: cut(name, MAX_NAME_BYTES).to_string(),
+        port: u32::from(port),
+        ca_fingerprint: ca_fingerprint.to_vec(),
+        accepts_pairing: true,
+        version: cut(version, MAX_VERSION_BYTES).to_string(),
+        addresses: Vec::new(),
+    };
+    for ip in addresses
+        .iter()
+        .filter(|ip| announceable(ip))
+        .take(MAX_ADDRESSES)
+    {
+        a.addresses.push(ip.to_string());
+        if a.encoded_len() > REQUEST2_LEN {
+            a.addresses.pop();
+            break;
+        }
+    }
+    a.encode_to_vec()
 }
 
 /// A hub that answered.
@@ -107,6 +182,19 @@ pub fn parse_announcement(datagram: &[u8], from: IpAddr) -> Option<Found> {
     if datagram.len() > REQUEST_LEN {
         return None;
     }
+    parse_within(datagram, from).map(|(f, _)| f)
+}
+
+/// Reads an answer to an `AGORA-DISCO2` request ([`parse_announcement`]'s checks, at most [`REQUEST2_LEN`] bytes) and the addresses it
+/// lists that are worth dialling (at most [`MAX_ADDRESSES`]; hints only, see [`on_link`]).
+pub fn parse_announcement2(datagram: &[u8], from: IpAddr) -> Option<(Found, Vec<IpAddr>)> {
+    if datagram.len() > REQUEST2_LEN {
+        return None;
+    }
+    parse_within(datagram, from)
+}
+
+fn parse_within(datagram: &[u8], from: IpAddr) -> Option<(Found, Vec<IpAddr>)> {
     let a = HubAnnouncement::decode(datagram).ok()?;
     let port = u16::try_from(a.port).ok().filter(|p| *p != 0)?;
     let fp: [u8; 32] = a.ca_fingerprint.as_slice().try_into().ok()?;
@@ -116,11 +204,40 @@ pub fn parse_announcement(datagram: &[u8], from: IpAddr) -> Option<Found> {
     if a.version.len() > MAX_VERSION_BYTES || (!a.version.is_empty() && !plain(&a.version)) {
         return None;
     }
-    Some(Found {
-        name: a.name,
-        addr: SocketAddr::new(from, port),
-        ca_fingerprint: fp,
-        version: a.version,
+    let addresses = a
+        .addresses
+        .iter()
+        .filter_map(|t| t.parse::<IpAddr>().ok())
+        .filter(announceable)
+        .take(MAX_ADDRESSES)
+        .collect();
+    Some((
+        Found {
+            name: a.name,
+            addr: SocketAddr::new(from, port),
+            ca_fingerprint: fp,
+            version: a.version,
+        },
+        addresses,
+    ))
+}
+
+/// The address to dial among those a hub listed, for a reply heard on an interface whose own addresses are `prefixes` (address and
+/// prefix length): the first IPv6 one in the prefix of one of them, never one off that link. `None` when there is none (the hub is
+/// then not offered from that reply).
+pub fn on_link(addresses: &[IpAddr], prefixes: &[(Ipv6Addr, u8)]) -> Option<Ipv6Addr> {
+    let same = |a: &Ipv6Addr, b: &Ipv6Addr, len: u8| {
+        if len == 0 || len > 128 {
+            return false;
+        }
+        let mask = u128::MAX << (128 - u32::from(len));
+        (u128::from(*a) & mask) == (u128::from(*b) & mask)
+    };
+    addresses.iter().find_map(|ip| match ip {
+        IpAddr::V6(a) if announceable(ip) && prefixes.iter().any(|(p, len)| same(a, p, *len)) => {
+            Some(*a)
+        }
+        _ => None,
     })
 }
 
@@ -160,7 +277,7 @@ type Sent = VecDeque<Counted>;
 #[derive(Default)]
 pub struct ReplyLimits {
     global: VecDeque<u64>,
-    sources: HashMap<IpAddr, Sent>,
+    sources: HashMap<(IpAddr, u32), Sent>,
 }
 
 impl ReplyLimits {
@@ -179,6 +296,19 @@ impl ReplyLimits {
     /// spends one of the source's [`PER_SOURCE`], a reply that was lost is made good by a later copy, and a search made again at once
     /// is still answered (audit F920). The hub-wide [`GLOBAL_PER_SECOND`] counts every reply, copies too.
     pub fn allow_request(&mut self, source: IpAddr, nonce: Option<[u8; 16]>, now_ms: u64) -> bool {
+        self.allow_scoped(source, 0, nonce, now_ms)
+    }
+
+    /// [`Self::allow_request`] for a source with its IPv6 scope (the interface a link-local address belongs to; 0 for any other): the
+    /// same link-local address on two interfaces is two sources.
+    pub fn allow_scoped(
+        &mut self,
+        source: IpAddr,
+        scope: u32,
+        nonce: Option<[u8; 16]>,
+        now_ms: u64,
+    ) -> bool {
+        let source = (source, scope);
         while self
             .global
             .front()
@@ -229,9 +359,14 @@ impl ReplyLimits {
     /// A reply to the search with the random bytes `nonce` from `source` was sent at `now_ms`: its copies wait
     /// [`COPY_INTERVAL_MS`] from now.
     pub fn answered(&mut self, source: IpAddr, nonce: [u8; 16], now_ms: u64) {
+        self.answered_scoped(source, 0, nonce, now_ms);
+    }
+
+    /// [`Self::answered`] for a scoped source ([`Self::allow_scoped`]).
+    pub fn answered_scoped(&mut self, source: IpAddr, scope: u32, nonce: [u8; 16], now_ms: u64) {
         if let Some(c) = self
             .sources
-            .get_mut(&source)
+            .get_mut(&(source, scope))
             .and_then(|q| q.iter_mut().find(|c| c.nonce == Some(nonce)))
         {
             c.last = Some(now_ms);
@@ -254,14 +389,29 @@ pub struct Config {
     /// SHA-256 of the CA certificate's DER.
     pub ca_fingerprint: [u8; 32],
     pub version: &'static str,
-    /// The addresses in the hub's certificate. The responder answers a query only from an address in this list.
+    /// The addresses in the hub's certificate. The responder answers an IPv4 query only from an address in this list, and an
+    /// `AGORA-DISCO2` reply lists them.
     pub addresses: Box<dyn Fn() -> Vec<IpAddr> + Send + Sync>,
+    /// M7.5: also answer IPv6 queries, with what the hub's command gives (this crate has no platform code): a second socket on the
+    /// same port that carries IPv6 only joins [`GROUP6`] on each interface listed. An interface the system will not join is skipped
+    /// quietly, and with none (or no IPv6 socket) only IPv4 answers. `None`: IPv4 only.
+    pub ipv6: Option<Ipv6>,
+}
+
+/// How the responder gets its IPv6 socket and the interfaces to listen on (given by the hub's command).
+pub struct Ipv6 {
+    /// A UDP socket bound to `[::]:port` that carries IPv6 only (`agora_platform::bind_udp_v6only`).
+    pub bind: Box<dyn Fn(u16) -> io::Result<UdpSocket> + Send + Sync>,
+    /// The indexes of the interfaces that are up, not loopback, with an IPv6 address.
+    pub interfaces: Box<dyn Fn() -> Vec<u32> + Send + Sync>,
 }
 
 struct Running {
     stop: Arc<AtomicBool>,
-    thread: JoinHandle<()>,
+    threads: Vec<JoinHandle<()>>,
     local: SocketAddr,
+    /// The interfaces whose IPv6 group membership the responder holds while open (their indexes).
+    joined6: Vec<u32>,
 }
 
 pub struct Responder {
@@ -269,6 +419,9 @@ pub struct Responder {
     limits: Mutex<ReplyLimits>,
     started: Instant,
     running: Mutex<Option<Running>>,
+    /// The interfaces whose IPv6 group the responder joined, as `answer` reads them (a lock of its own: `sync` holds `running` while
+    /// it waits for the threads that call `answer`).
+    scopes6: Mutex<Vec<u32>>,
 }
 
 /// The local address the system would send from to reach `peer`: a UDP socket "connected" to it sends nothing and only picks a route.
@@ -289,6 +442,7 @@ impl Responder {
             limits: Mutex::new(ReplyLimits::new()),
             started: Instant::now(),
             running: Mutex::new(None),
+            scopes6: Mutex::new(Vec::new()),
         })
     }
 
@@ -304,8 +458,11 @@ impl Responder {
         if !open {
             if let Some(r) = running.take() {
                 r.stop.store(true, Ordering::SeqCst);
-                let _ = r.thread.join();
+                for t in r.threads {
+                    let _ = t.join();
+                }
             }
+            self.set_scopes6(Vec::new());
             return Ok(());
         }
         if running.is_some() {
@@ -315,13 +472,39 @@ impl Responder {
         socket.set_read_timeout(Some(Duration::from_millis(100)))?;
         let local = socket.local_addr()?;
         let stop = Arc::new(AtomicBool::new(false));
+        let mut threads = Vec::new();
         let me = Arc::clone(self);
         let flag = Arc::clone(&stop);
-        let thread = std::thread::spawn(move || me.serve(&socket, &flag));
+        threads.push(std::thread::spawn(move || me.serve(&socket, &flag)));
+        // IPv6: the same port, its own socket, the group joined on each interface that will have it; none joined, no socket.
+        let mut joined6 = Vec::new();
+        if let Some(v6) = &self.cfg.ipv6 {
+            if let Ok(socket6) = (v6.bind)(local.port()) {
+                for i in (v6.interfaces)() {
+                    if socket6.join_multicast_v6(&GROUP6, i).is_ok() {
+                        joined6.push(i);
+                    }
+                }
+                if !joined6.is_empty()
+                    && socket6
+                        .set_read_timeout(Some(Duration::from_millis(100)))
+                        .is_ok()
+                {
+                    // Before the thread that answers starts: it answers only on these interfaces.
+                    self.set_scopes6(joined6.clone());
+                    let me = Arc::clone(self);
+                    let flag = Arc::clone(&stop);
+                    threads.push(std::thread::spawn(move || me.serve(&socket6, &flag)));
+                } else {
+                    joined6.clear();
+                }
+            }
+        }
         *running = Some(Running {
             stop,
-            thread,
+            threads,
             local,
+            joined6,
         });
         Ok(())
     }
@@ -329,6 +512,25 @@ impl Responder {
     /// Where the socket is bound while the switch is open, else `None`.
     pub fn bound(&self) -> Option<SocketAddr> {
         self.lock().as_ref().map(|r| r.local)
+    }
+
+    fn set_scopes6(&self, scopes: Vec<u32>) {
+        *self.scopes6.lock().unwrap_or_else(PoisonError::into_inner) = scopes;
+    }
+
+    /// Lets a test say which interfaces the responder joined, without a real membership.
+    #[cfg(test)]
+    fn joined_for_test(&self, scopes: Vec<u32>) {
+        self.set_scopes6(scopes);
+    }
+
+    /// The interfaces on which IPv6 discovery listens while the switch is open (none when it is closed, when IPv6 is not asked for,
+    /// or when no interface would join the group): what `agora doctor` or a status line may say.
+    pub fn listening6(&self) -> Vec<u32> {
+        self.lock()
+            .as_ref()
+            .map(|r| r.joined6.clone())
+            .unwrap_or_default()
     }
 
     fn serve(&self, socket: &UdpSocket, stop: &AtomicBool) {
@@ -356,41 +558,86 @@ impl Responder {
 
     /// The reply to one datagram, or `None` (silence). Pure but for the clock and the route lookup.
     pub fn answer(&self, datagram: &[u8], src: SocketAddr) -> Option<Vec<u8>> {
-        if !is_request(datagram) {
+        let v2 = is_request2(datagram);
+        if !v2 && !is_request(datagram) {
             return None;
         }
-        // Rate limits before any work that costs something.
+        // Rate limits before any work that costs something, per source with its scope (a link-local address is one per interface).
         let now = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let nonce: Option<[u8; 16]> = datagram[12..28].try_into().ok();
+        let scope = match src {
+            SocketAddr::V6(a) => a.scope_id(),
+            SocketAddr::V4(_) => 0,
+        };
         if !self
             .limits
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .allow_request(src.ip(), nonce, now)
+            .allow_scoped(src.ip(), scope, nonce, now)
         {
             return None;
         }
-        // Only an address the certificate names may be announced: the finder dials the address the reply comes from, which is the one
-        // the system sends from toward it.
-        let from = local_toward(src)?;
-        if !(self.cfg.addresses)().contains(&from) {
-            return None;
-        }
-        let reply = announcement(
-            &(self.cfg.name)(),
-            self.cfg.hub_port,
-            self.cfg.ca_fingerprint,
-            self.cfg.version,
-        );
-        // The reply is never larger than the request (and the request is at least REQUEST_LEN): never an amplifier.
-        if reply.len() > REQUEST_LEN || reply.len() > datagram.len() {
+        let addresses = (self.cfg.addresses)();
+        let reply = match src {
+            SocketAddr::V4(_) => {
+                // Only an address the certificate names may be announced: the finder dials the address the reply comes from, which is
+                // the one the system sends from toward it.
+                let from = local_toward(src)?;
+                if !addresses.contains(&from) {
+                    return None;
+                }
+                if v2 {
+                    announcement2(
+                        &(self.cfg.name)(),
+                        self.cfg.hub_port,
+                        self.cfg.ca_fingerprint,
+                        self.cfg.version,
+                        &addresses,
+                    )
+                } else {
+                    announcement(
+                        &(self.cfg.name)(),
+                        self.cfg.hub_port,
+                        self.cfg.ca_fingerprint,
+                        self.cfg.version,
+                    )
+                }
+            }
+            // An IPv6 query is answered only as a finder on a joined link asks it: from a link-local address (a query to `ff02::`
+            // leaves from one) with the scope of an interface the responder joined. The socket also receives datagrams sent to the
+            // hub's routable addresses, from anywhere on the internet when no firewall stands in front of it: those get silence.
+            // Then only an `AGORA-DISCO2` one, and only when the reply can list an address a machine could dial (the finder picks the
+            // one on its link).
+            SocketAddr::V6(a) => {
+                let link_local = (a.ip().segments()[0] & 0xffc0) == 0xfe80;
+                let joined = a.scope_id() != 0
+                    && self
+                        .scopes6
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .contains(&a.scope_id());
+                if !link_local || !joined || !v2 || !addresses.iter().any(announceable) {
+                    return None;
+                }
+                announcement2(
+                    &(self.cfg.name)(),
+                    self.cfg.hub_port,
+                    self.cfg.ca_fingerprint,
+                    self.cfg.version,
+                    &addresses,
+                )
+            }
+        };
+        // The reply is never larger than the request (which is at least its kind's length): never an amplifier.
+        let most = if v2 { REQUEST2_LEN } else { REQUEST_LEN };
+        if reply.len() > most || reply.len() > datagram.len() {
             return None;
         }
         if let Some(n) = nonce {
             self.limits
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .answered(src.ip(), n, now);
+                .answered_scoped(src.ip(), scope, n, now);
         }
         Some(reply)
     }
@@ -405,7 +652,9 @@ impl Drop for Responder {
             .take()
         {
             r.stop.store(true, Ordering::SeqCst);
-            let _ = r.thread.join();
+            for t in r.threads {
+                let _ = t.join();
+            }
         }
     }
 }
@@ -476,6 +725,76 @@ fn same_hub(a: &Found, b: &Found) -> bool {
     (&a.ca_fingerprint, &a.name, a.addr.port()) == (&b.ca_fingerprint, &b.name, b.addr.port())
 }
 
+/// One interface to ask over IPv6: its index (the scope of the query and of the replies heard on it) and its own addresses with
+/// their prefix lengths (link-local ones left out), against which an announced address must be on this link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Iface6 {
+    pub index: u32,
+    pub prefixes: Vec<(Ipv6Addr, u8)>,
+}
+
+/// M7.5: asks [`GROUP6`] on each interface in `ifaces` (an `AGORA-DISCO2` request to `port`, the same one every half second for
+/// `wait`) and collects the hubs that answer with an address on the link the reply came in on ([`on_link`]); a reply with none is not
+/// offered. Only the query is sent, as [`find`] does.
+pub fn find6(ifaces: &[Iface6], port: u16, wait: Duration, random: [u8; 16]) -> Vec<Found> {
+    if ifaces.is_empty() {
+        return Vec::new();
+    }
+    let Ok(socket) = UdpSocket::bind(SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0))) else {
+        return Vec::new();
+    };
+    if socket.set_nonblocking(true).is_err() {
+        return Vec::new();
+    }
+    let q = request2(random);
+    let start = Instant::now();
+    let mut last_send: Option<Instant> = None;
+    let mut found: Vec<Found> = Vec::new();
+    let mut buf = [0u8; 2048];
+    'listen: while start.elapsed() < wait {
+        if last_send.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
+            for i in ifaces {
+                let _ = socket.send_to(&q, SocketAddrV6::new(GROUP6, port, 0, i.index));
+            }
+            last_send = Some(Instant::now());
+        }
+        for _ in 0..READS_PER_PASS {
+            if start.elapsed() >= wait {
+                break 'listen;
+            }
+            let Ok((n, src)) = socket.recv_from(&mut buf) else {
+                break;
+            };
+            let SocketAddr::V6(src6) = src else { continue };
+            let Some(iface) = ifaces.iter().find(|i| i.index == src6.scope_id()) else {
+                continue;
+            };
+            let Some((mut f, addresses)) = parse_announcement2(&buf[..n], src.ip()) else {
+                continue;
+            };
+            let Some(at) = on_link(&addresses, &iface.prefixes) else {
+                continue;
+            };
+            f.addr = SocketAddr::new(IpAddr::V6(at), f.addr.port());
+            if found.len() < MAX_FOUND && !found.iter().any(|g| same_hub(g, &f)) {
+                found.push(f);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    found
+}
+
+/// The hubs of two searches, each hub once (the first one seen keeps its address), at most [`MAX_FOUND`].
+pub fn merge(mut a: Vec<Found>, b: Vec<Found>) -> Vec<Found> {
+    for f in b {
+        if a.len() < MAX_FOUND && !a.iter().any(|g| same_hub(g, &f)) {
+            a.push(f);
+        }
+    }
+    a
+}
+
 /// The directed broadcast address of `ip/prefix_len` (`192.168.1.255` for `192.168.1.20/24`), or `None` for a prefix with no room for
 /// hosts (/31 and /32) or none given.
 pub fn directed_broadcast(ip: Ipv4Addr, prefix_len: u8) -> Option<Ipv4Addr> {
@@ -535,6 +854,7 @@ mod tests {
             ca_fingerprint: FP.to_vec(),
             accepts_pairing: true,
             version: "1".into(),
+            addresses: Vec::new(),
         };
         assert!(ok(base.clone()).is_some());
         assert!(ok(HubAnnouncement {
@@ -751,6 +1071,7 @@ mod tests {
             ca_fingerprint: FP,
             version: "9.9.9",
             addresses: Box::new(move || addresses.clone()),
+            ipv6: None,
         })
     }
 
@@ -961,5 +1282,152 @@ mod tests {
         assert_eq!(found.len(), 2, "{names:?}");
         assert!(names.contains(&"late"), "{names:?}");
         r.sync(false).unwrap();
+    }
+
+    // ---- M7.5: AGORA-DISCO2 and IPv6 ----
+
+    fn v6(s: &str) -> Ipv6Addr {
+        s.parse().unwrap()
+    }
+
+    fn scoped(s: &str, scope: u32) -> SocketAddr {
+        SocketAddr::V6(SocketAddrV6::new(v6(s), 5555, 0, scope))
+    }
+
+    #[test]
+    fn a_disco2_reply_lists_the_addresses_worth_dialling_and_never_outgrows_its_request() {
+        let all = vec![
+            ip("127.0.0.1"),
+            ip("fe80::1"),
+            ip("192.168.1.20"),
+            ip("2001:db8:1::20"),
+            ip("::1"),
+            ip("169.254.1.1"),
+        ];
+        let r = announcement2("box", 7443, FP, "0.3.51", &all);
+        assert!(r.len() <= REQUEST2_LEN);
+        let (f, listed) = parse_announcement2(&r, ip("192.168.1.20")).unwrap();
+        assert_eq!(f.name, "box");
+        assert_eq!(listed, vec![ip("192.168.1.20"), ip("2001:db8:1::20")]);
+        // The longest name, version and eight long addresses still fit 512 bytes; more than eight are not sent.
+        let many: Vec<IpAddr> = (0..20u16)
+            .map(|i| {
+                IpAddr::V6(Ipv6Addr::new(
+                    0x2001, 0xdb8, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, i,
+                ))
+            })
+            .collect();
+        let r = announcement2(&"n".repeat(500), 65535, [255; 32], &"v".repeat(100), &many);
+        assert!(r.len() <= REQUEST2_LEN, "{}", r.len());
+        assert_eq!(
+            parse_announcement2(&r, ip("10.0.0.1")).unwrap().1.len(),
+            MAX_ADDRESSES
+        );
+        // A reply longer than a DISCO1 request is not read as one, and one past 512 bytes is not read at all.
+        assert!(parse_announcement(&r, ip("10.0.0.1")).is_none());
+        let mut huge = r.clone();
+        huge.extend(std::iter::repeat_n(0u8, REQUEST2_LEN));
+        assert!(parse_announcement2(&huge, ip("10.0.0.1")).is_none());
+    }
+
+    #[test]
+    fn a_disco2_request_must_be_whole_and_a_disco1_reply_carries_no_addresses() {
+        let r = responder(0, vec![ip("127.0.0.1"), ip("2001:db8:1::20")]);
+        let from = "127.0.0.1:5555".parse().unwrap();
+        // The DISCO2 prefix on a 128-byte datagram is neither request: silence (a reply could outgrow it).
+        let mut short = request([3; 16]);
+        short[..12].copy_from_slice(PREFIX2);
+        assert!(!is_request(&short) && !is_request2(&short));
+        assert!(r.answer(&short, from).is_none());
+        // DISCO1 as before: no addresses, at most 128 bytes.
+        let one = r.answer(&request([4; 16]), from).unwrap();
+        assert!(one.len() <= REQUEST_LEN);
+        assert!(HubAnnouncement::decode(one.as_slice())
+            .unwrap()
+            .addresses
+            .is_empty());
+        // DISCO2 over IPv4: the addresses too, within the request's size.
+        let two = r.answer(&request2([5; 16]), from).unwrap();
+        assert!(two.len() <= REQUEST2_LEN);
+        assert_eq!(
+            HubAnnouncement::decode(two.as_slice()).unwrap().addresses,
+            vec!["2001:db8:1::20".to_string()]
+        );
+    }
+
+    #[test]
+    fn an_ipv6_query_is_answered_only_as_disco2_and_only_with_an_address_to_dial() {
+        let r = responder(0, vec![ip("2001:db8:1::20"), ip("192.168.1.20")]);
+        r.joined_for_test(vec![2]);
+        let from = scoped("fe80::99", 2);
+        assert!(
+            r.answer(&request([6; 16]), from).is_none(),
+            "a DISCO1 reply would name nothing a machine could dial"
+        );
+        let reply = r.answer(&request2([7; 16]), from).unwrap();
+        let (_, listed) = parse_announcement2(&reply, from.ip()).unwrap();
+        assert_eq!(listed, vec![ip("2001:db8:1::20"), ip("192.168.1.20")]);
+        // A hub whose certificate names nothing dialable says nothing over IPv6.
+        let silent = responder(0, vec![ip("127.0.0.1"), ip("::1")]);
+        silent.joined_for_test(vec![2]);
+        assert!(silent.answer(&request2([8; 16]), from).is_none());
+    }
+
+    /// agora-ac's review of c9c7d620f: the IPv6 socket also receives datagrams sent to the hub's routable addresses, from anywhere when
+    /// no firewall stands in front of it. Only a link-local source on an interface the responder joined is answered.
+    #[test]
+    fn an_ipv6_query_from_off_the_joined_links_gets_silence() {
+        let r = responder(0, vec![ip("2001:db8:1::20")]);
+        r.joined_for_test(vec![2]);
+        let ask = |from: SocketAddr, n: u8| r.answer(&request2([n; 16]), from);
+        // From the internet (a global address) or a ULA: silence, whatever scope it claims.
+        assert!(ask(scoped("2001:db8:ffff::1", 0), 1).is_none());
+        assert!(ask(scoped("2001:db8:ffff::1", 2), 2).is_none());
+        assert!(ask(scoped("fd00:9::1", 2), 3).is_none());
+        // Link-local without a scope, or on an interface not joined: silence.
+        assert!(ask(scoped("fe80::99", 0), 4).is_none());
+        assert!(ask(scoped("fe80::99", 7), 5).is_none());
+        // On the joined interface: answered.
+        assert!(ask(scoped("fe80::99", 2), 6).is_some());
+        // Nothing joined (the switch closed, or no membership): silence.
+        r.joined_for_test(Vec::new());
+        assert!(ask(scoped("fe80::98", 2), 7).is_none());
+    }
+
+    #[test]
+    fn the_finder_offers_only_an_address_on_the_link_the_reply_came_in_on() {
+        let here = [(v6("2001:db8:1::5"), 64), (v6("fd00:1::5"), 48)];
+        let pick = |list: &[&str]| on_link(&list.iter().map(|s| ip(s)).collect::<Vec<_>>(), &here);
+        assert_eq!(
+            pick(&["2001:db8:9::20", "2001:db8:1::20"]),
+            Some(v6("2001:db8:1::20"))
+        );
+        assert_eq!(pick(&["fd00:1:0:abcd::7"]), Some(v6("fd00:1:0:abcd::7")));
+        assert_eq!(pick(&["fd00:1:abcd::7"]), None, "outside the /48");
+        // Off this link, link-local, multicast, IPv4: none.
+        assert_eq!(
+            pick(&["2001:db8:9::20", "fe80::1", "ff02::1", "192.168.1.20"]),
+            None
+        );
+        assert_eq!(on_link(&[ip("2001:db8:1::20")], &[]), None);
+        assert_eq!(
+            on_link(&[ip("2001:db8:1::20")], &[(v6("2001:db8:1::5"), 0)]),
+            None
+        );
+    }
+
+    #[test]
+    fn a_link_local_source_is_counted_per_interface() {
+        let mut l = ReplyLimits::new();
+        let a = ip("fe80::99");
+        for (i, n) in [(0u64, 1u8), (10, 2), (20, 3)] {
+            assert!(l.allow_scoped(a, 1, Some([n; 16]), i));
+        }
+        assert!(
+            !l.allow_scoped(a, 1, Some([9; 16]), 30),
+            "a fourth search on that interface"
+        );
+        // The same address on another interface is another source.
+        assert!(l.allow_scoped(a, 2, Some([9; 16]), 40));
     }
 }

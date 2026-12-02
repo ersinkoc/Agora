@@ -1,4 +1,5 @@
 //! `interface_addresses`: the system lists this machine's addresses (Linux, macOS and Windows alike).
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 #[test]
 fn the_machines_addresses_are_listed_or_the_refusal_says_why() {
@@ -39,5 +40,31 @@ fn the_machines_addresses_are_listed_or_the_refusal_says_why() {
             }
         }
         Err(e) => panic!("the system refused to list its interfaces: {e}"),
+    }
+}
+
+/// M7.5: an IPv6-only UDP socket binds a port an IPv4 socket of this process already holds (on Unix; not built on Windows yet).
+#[test]
+fn an_ipv6_only_socket_shares_a_port_with_an_ipv4_one() {
+    let v4 = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    let port = v4.local_addr().unwrap().port();
+    match agora_platform::bind_udp_v6only(std::net::SocketAddrV6::new(
+        std::net::Ipv6Addr::UNSPECIFIED,
+        port,
+        0,
+        0,
+    )) {
+        Ok(v6) => {
+            assert_eq!(v6.local_addr().unwrap().port(), port);
+            assert!(v6.local_addr().unwrap().is_ipv6());
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::Unsupported && !cfg!(unix) => {}
+        // A machine without IPv6 at all cannot make the socket: said, not failed.
+        Err(e)
+            if e.raw_os_error() == Some(97) || e.kind() == std::io::ErrorKind::AddrNotAvailable =>
+        {
+            println!("no IPv6 here: {e}")
+        }
+        Err(e) => panic!("{e}"),
     }
 }

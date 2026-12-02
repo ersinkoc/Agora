@@ -448,8 +448,7 @@ Tests: unit tests in the first three files, `crates/agora/tests/pair_node.rs` (a
   condition. None: it says so and suggests `--name ADDRESS`. It no longer suggests the computer's host name as the address to type.
 
 **Discovery (section 3).**
-- Port `DISCOVERY_PORT` = **7446**, UDP, IPv4 only. Not IPv6: it has no broadcast, and multicast needs a group membership per interface; a finder on an IPv6-only
-  network gets nothing and uses the address.
+- Port `DISCOVERY_PORT` = **7446**, UDP, IPv4 and (M7.5) IPv6. IPv6 has no broadcast: see "IPv6" below.
 - The request goes to the **limited broadcast** address (255.255.255.255) and to **each interface's directed broadcast** address, from a socket bound to that
   interface's address, repeated every half second for three seconds. No multicast.
 - The responder (a thread of `agora hub run`) **binds `0.0.0.0:7446` only while the switch is open** and unbinds (and the thread ends) within half a second of it
@@ -466,6 +465,20 @@ Tests: unit tests in the first three files, `crates/agora/tests/pair_node.rs` (a
   at most 32 datagrams per socket per pass and looks at its deadline inside the receive loop, so a flood of answers can neither grow the list nor hold it
   past its three seconds (tested with a flood). It ignores anything that is not a well-formed `HubAnnouncement` of at most 128 bytes with accepts-pairing, a
   port, a 32-byte fingerprint and a name and version of plain text (no control, bidirectional or zero-width characters).
+- **IPv6 (M7.5, ADR-0065 decision 4).** A finder asks the link-local group **`ff02::7446`** on each interface that is up, not loopback, with an IPv6 address
+  and an index (`agora_platform::InterfaceAddr::index`), at the same time as the IPv4 search, and lists each hub once across both. The responder, while open,
+  has a second socket on `[::]:7446` that carries IPv6 only (`agora_platform::bind_udp_v6only`, `IPV6_V6ONLY` set before the bind, so it never takes the
+  IPv4 path) and joins the group on each such interface; an interface the system will not join is skipped quietly (the switch opens all the same, and
+  `Responder::listening6` says which interfaces listen), and with none only IPv4 answers. Closing the switch drops the memberships with the socket.
+- **`AGORA-DISCO2` and the addresses.** An IPv6 reply comes from a link-local address, which a certificate cannot name (it needs a zone), so the finder could
+  not verify the hub there. The finder therefore asks with **`AGORA-DISCO2`**: the same shape padded to **512 bytes**, and its reply is a `HubAnnouncement`
+  that also lists, in `addresses`, the addresses the certificate names that a machine could dial (never loopback, unspecified, multicast or link-local), at most
+  8 and as many as fit 512 bytes, so it is still never larger than its request. A DISCO1 request (and a short DISCO2 one, which is neither) is answered as before,
+  with no addresses; an IPv6 query is answered only as DISCO2, only from a link-local source whose scope is an interface the responder joined (the socket also receives datagrams sent to the hub's routable IPv6 addresses, which on an unfirewalled IPv6 network could come from anywhere: silence), and only when there is an address to list. The addresses are **hints**: the finder offers only one
+  in the prefix of the interface it heard the reply on (`on_link`), never one off that link, and a reply with none is not offered; the CA fingerprint the person
+  confirms stays the trust step, and the machine refuses a delivered CA that differs from it. Rate limits count a link-local source per interface (its
+  scope), and replies go only to the request's own source. The IPv4 search still sends DISCO1 and dials the reply's source address, as before.
+- Windows: the IPv6 socket and the interface index are read on Windows in a step of its own; until then a hub there answers IPv4 only.
 - **Discovery is never silently trusted.** `agora join` without an address always asks, at a terminal, even for exactly one hub: it shows the hub's name, its
   address and a short fingerprint of the hub's certificate authority (the first 12 bytes of the SHA-256, 24 hex digits in 6 groups of 4, for example
   `566A D067 41A8 B995 CD07 C464`, one shared function) and says "compare it with what `agora pair open` shows on the hub". `agora pair open` and

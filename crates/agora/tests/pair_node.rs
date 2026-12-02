@@ -1121,6 +1121,7 @@ async fn the_responder_announces_only_addresses_in_the_leaf_and_follows_the_leaf
         ca_fingerprint: tls::leaf_hash(&rig.ca_pem).unwrap(),
         version: "0",
         addresses: Box::new(move || l.addresses()),
+        ipv6: None,
     });
     let Some(lan) = lan_address() else {
         println!("skipped: no real LAN address to send the query from");
@@ -1235,4 +1236,85 @@ async fn a_hub_found_by_discovery_must_deliver_the_ca_the_person_confirmed() {
     let card = owner2.card().await;
     owner2.approve(&card.pair_id).await;
     assert_eq!(m.finish().await.0.unwrap_err(), PairError::CaMismatch);
+}
+
+/// ADR-0065 decision 4 (M7.5): a hub open for pairing answers an IPv6 multicast query on a real interface, and the finder offers the
+/// hub's address on that link (not the link-local one the reply came from). Skipped on a machine with no interface that has a
+/// routable IPv6 address and joins the group (and on Windows until its IPv6 socket is built).
+#[test]
+fn the_finder_finds_an_open_hub_over_ipv6_on_this_link() {
+    use agora_hub::discovery::{find6, Config, Iface6, Ipv6, Responder};
+    use std::net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV6};
+    let list = agora_platform::interface_addresses().unwrap_or_default();
+    let routable = |ip: &Ipv6Addr| {
+        (ip.segments()[0] & 0xffc0) != 0xfe80 && !ip.is_loopback() && !ip.is_multicast()
+    };
+    let Some((index, addr, prefix)) = list.iter().find_map(|a| match a.ip {
+        IpAddr::V6(ip) if a.up && !a.loopback && a.index > 0 && routable(&ip) && !a.transient => {
+            Some((a.index, ip, a.prefix_len))
+        }
+        _ => None,
+    }) else {
+        println!("skipped: no interface with a routable IPv6 address");
+        return;
+    };
+    let responder = Responder::new(Config {
+        port: 0,
+        bind: std::net::Ipv4Addr::LOCALHOST,
+        name: Box::new(|| "hub6".into()),
+        hub_port: 7443,
+        ca_fingerprint: [9; 32],
+        version: "0",
+        addresses: Box::new(move || {
+            vec![IpAddr::V6(addr), IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)]
+        }),
+        ipv6: Some(Ipv6 {
+            bind: Box::new(|port| {
+                agora_platform::bind_udp_v6only(SocketAddrV6::new(
+                    Ipv6Addr::UNSPECIFIED,
+                    port,
+                    0,
+                    0,
+                ))
+            }),
+            interfaces: Box::new(move || vec![index]),
+        }),
+    });
+    responder.sync(true).unwrap();
+    if responder.listening6().is_empty() {
+        println!(
+            "skipped: interface {index} would not join the IPv6 group (or no IPv6 socket here)"
+        );
+        return;
+    }
+    let port = responder.bound().unwrap().port();
+    let found = find6(
+        &[Iface6 {
+            index,
+            prefixes: vec![(addr, prefix)],
+        }],
+        port,
+        std::time::Duration::from_secs(2),
+        [3; 16],
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].addr, SocketAddr::new(IpAddr::V6(addr), 7443));
+    assert_eq!(found[0].name, "hub6");
+    // Asked on that interface for a hub whose addresses are all on another link: not offered.
+    let elsewhere = Ipv6Addr::new(0x2001, 0xdb8, 0xdead, 0, 0, 0, 0, 1);
+    let found = find6(
+        &[Iface6 {
+            index,
+            prefixes: vec![(elsewhere, 64)],
+        }],
+        port,
+        std::time::Duration::from_millis(600),
+        [4; 16],
+    );
+    assert!(found.is_empty(), "{found:?}");
+    responder.sync(false).unwrap();
+    assert!(
+        responder.listening6().is_empty(),
+        "closed: no IPv6 membership kept"
+    );
 }

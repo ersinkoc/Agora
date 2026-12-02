@@ -1303,6 +1303,59 @@ pub(crate) fn interface_addresses() -> io::Result<Vec<crate::InterfaceAddr>> {
     Ok(out)
 }
 
+/// A UDP socket bound to `addr` that carries IPv6 only (`IPV6_V6ONLY` set before the bind), so a port an IPv4 socket of this process
+/// already holds can be bound for IPv6 too (Linux makes an IPv6 socket dual-stack by default, which would collide). Close-on-exec.
+pub(crate) fn bind_udp_v6only(addr: std::net::SocketAddrV6) -> io::Result<std::net::UdpSocket> {
+    // SAFETY: plain socket creation; the descriptor is owned by the `OwnedFd` right after and closed on every early return.
+    let fd = unsafe { libc::socket(libc::AF_INET6, libc::SOCK_DGRAM, 0) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `fd` is a fresh descriptor this function owns.
+    let owned = unsafe { OwnedFd::from_raw_fd(fd) };
+    // SAFETY: `fd` is open; F_SETFD with FD_CLOEXEC only sets a flag.
+    cvt(unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) })?;
+    let one: libc::c_int = 1;
+    // SAFETY: `one` lives across the call and its size is passed.
+    cvt(unsafe {
+        libc::setsockopt(
+            fd,
+            libc::IPPROTO_IPV6,
+            libc::IPV6_V6ONLY,
+            (&one as *const libc::c_int).cast(),
+            std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+        )
+    })?;
+    // SAFETY: an all-zero `sockaddr_in6` is valid; the fields that matter are set below.
+    let mut sa: libc::sockaddr_in6 = unsafe { std::mem::zeroed() };
+    sa.sin6_family = libc::AF_INET6 as libc::sa_family_t;
+    sa.sin6_port = addr.port().to_be();
+    sa.sin6_flowinfo = addr.flowinfo();
+    sa.sin6_addr = libc::in6_addr {
+        s6_addr: addr.ip().octets(),
+    };
+    sa.sin6_scope_id = addr.scope_id();
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd"
+    ))]
+    {
+        sa.sin6_len = std::mem::size_of::<libc::sockaddr_in6>() as u8;
+    }
+    // SAFETY: `sa` is a whole `sockaddr_in6` and its size is passed.
+    cvt(unsafe {
+        libc::bind(
+            fd,
+            (&sa as *const libc::sockaddr_in6).cast(),
+            std::mem::size_of::<libc::sockaddr_in6>() as libc::socklen_t,
+        )
+    })?;
+    Ok(std::net::UdpSocket::from(owned))
+}
+
 /// The prefix length of a netmask `sockaddr` without reading past what the system says it holds: the bytes it declares (`sa_len` on
 /// macOS and the BSDs, where a netmask can be shorter than a full `sockaddr_in`; the full structure elsewhere) are copied into a zeroed
 /// buffer and the address is read from there, so missing bytes count as zero bits.
