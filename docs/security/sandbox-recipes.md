@@ -274,7 +274,11 @@ What differs from macOS and Linux:
   the agent. User-private files (`%USERPROFILE%`, the node's keys, another agent's folders) are refused.
 - **A folder that every user may write is refused, not opened.** An allowed folder under `C:\ProgramData` (which lets `Users` add files) or with
   an `Everyone`/`Users` write entry anywhere below it gives `agent.sandbox_unavailable` with `reason = broad_write_grant`. Move the checkout, or
-  remove the broad entry.
+  remove the broad entry: keep only yourself and SYSTEM on the folder
+  (`icacls <folder> /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F" /grant:r *S-1-5-18:(OI)(CI)F`). That removes inherited entries only. Where
+  the folder or something below it holds `Users` or `Everyone` as its own (explicit) entries, as on a checkout an elevated administrator made,
+  the same refusal comes back: also remove them from the folder (`icacls <folder> /remove:g *S-1-5-32-545`, then the same with `*S-1-1-0`)
+  and let everything below inherit only (`icacls <folder>\* /reset /T /C`).
 - **On a data volume** (`D:` with the default ACL) the user may change a folder's permissions but not its label, so the start is refused
   with `reason = label_failed`. The node checks every file and folder of the allowed folders for this (and for broad write entries) before it
   changes anything, so a refusal found there changes nothing. Should labelling still fail later, the entries already added are taken back

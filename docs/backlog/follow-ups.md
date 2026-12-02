@@ -65,6 +65,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   hold` and every agent and build under it inherit that. Left to do: the same run at Normal priority as the control; if the stalls
   follow the priority, the login service registers its task at Normal priority (`windows.rs`), with a doctor line if cheap.
 
+- **Explicit `Users` entries on an elevated runner's folders** (t-783, CI run 46859972288): on the Windows runner (an elevated
+  administrator) a test folder and its `.git`, created under a `target	mp` whose entries are all inherited, hold the volume's `Users`
+  and `Everyone` entries as explicit copies by the time a confined start is refused (only `CREATOR OWNER` stays inherited), so
+  `icacls /inheritance:r` keeps them and the retry is refused again. As a normal user on WHITE they stay inherited, also after
+  replaying `change_acl_here`'s grant and revoke. `confined_git_commit` now removes them and resets the children, and the sandbox
+  recipe says how; what makes them explicit (elevation, git, or the node's start) is not known yet.
+
 - **Board handoffs and members** (**decision**, narrowed): a member now gets the hub board's `HandoffCreated` and `MessagePosted`
   (stamped `producer_id: "hub"`, hub-wide agent keys) when the sender is theirs, and for a handoff when both ends are, as the node's
   copies already did (ADR-0103's both-ends rule, applied to the hub's keys the way leases were). The maintainer may still narrow it:
