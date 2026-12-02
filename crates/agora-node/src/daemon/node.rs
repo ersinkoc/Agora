@@ -909,6 +909,18 @@ impl Node {
                                         },
                                 } => {
                                     mesh.set_activity(agent, "asking the user");
+                                    // G020 follow-up: what the card keeps of the agent's words, secrets replaced first and then
+                                    // bounded, so no pending card can outgrow a window's snapshot.
+                                    let agent_words = (
+                                        crate::approvals::agent_card_words(
+                                            chat.redact_text(action),
+                                            crate::approvals::MAX_AGENT_ACTION_BYTES,
+                                        ),
+                                        crate::approvals::agent_card_words(
+                                            chat.redact_text(detail),
+                                            crate::approvals::MAX_AGENT_DETAIL_BYTES,
+                                        ),
+                                    );
                                     // ADR-0101: which answers the card offers, after the policy (read under the supervisor's lock,
                                     // let go before the queue's is taken).
                                     let terms = sup
@@ -933,8 +945,8 @@ impl Node {
                                             if let Some(p) = approvals.request(
                                                 agent,
                                                 approval_id,
-                                                &chat.redact_text(action),
-                                                &chat.redact_text(detail),
+                                                &agent_words.0,
+                                                &agent_words.1,
                                                 now,
                                             ) {
                                                 ev.approval_requested(&p);
@@ -974,8 +986,8 @@ impl Node {
                                     if let Some(p) = approvals.request_offered(
                                         agent,
                                         approval_id,
-                                        &chat.redact_text(action),
-                                        &chat.redact_text(detail),
+                                        &agent_words.0,
+                                        &agent_words.1,
                                         now,
                                         offer,
                                     ) {

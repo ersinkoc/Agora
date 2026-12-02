@@ -283,6 +283,24 @@ pub fn always_signed_message(node_id: &str, approval_id: &str, request: &Pending
 /// ADR-0101: the longest agent label for an always option a card shows (characters).
 pub const MAX_ALWAYS_LABEL_CHARS: usize = 120;
 
+/// The longest action of an agent's request a card keeps (bytes), as the chat's permission entry.
+pub const MAX_AGENT_ACTION_BYTES: usize = 512;
+/// The longest detail of an agent's request a card keeps (bytes). An adapter's line may be 4 MiB: unbounded, eight such cards per
+/// agent would outgrow a window's snapshot frame and a pending card could be left out of it (G020 follow-up).
+pub const MAX_AGENT_DETAIL_BYTES: usize = 4 * 1024;
+
+/// An agent's request words as its card keeps them: `redacted` (the node's secret values already replaced, so no cut splits a secret)
+/// cut at `max` bytes on a character boundary, with "…" where it was cut. The card, its event and the always signature all carry this.
+pub fn agent_card_words(redacted: String, max: usize) -> String {
+    match agora_adapters::text::cap_end(redacted, max) {
+        (s, None) => s,
+        (mut s, Some(_)) => {
+            s.push('\u{2026}');
+            s
+        }
+    }
+}
+
 /// t-570: the most requests one agent's adapter may have waiting for a person at once. One more gets no card and is answered "denied",
 /// so an adapter or ACP agent cannot fill the queue, the event store and every window with cards.
 pub const MAX_OPEN_PER_AGENT: usize = 8;

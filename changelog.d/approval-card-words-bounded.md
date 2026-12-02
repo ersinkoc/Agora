@@ -1,0 +1,1 @@
+- An agent's approval request keeps at most 512 bytes of its action and 4 KiB of its detail on the card, so a few very long requests can no longer push a waiting approval out of what a window receives.

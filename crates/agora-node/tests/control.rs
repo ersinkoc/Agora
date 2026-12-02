@@ -3270,6 +3270,85 @@ fn a_secret_in_an_approvals_action_and_detail_never_reaches_the_hub_event() {
     );
 }
 
+/// G020 follow-up: an adapter's request may carry an action and a detail as long as its 4 MiB line; the card keeps at most
+/// `MAX_AGENT_ACTION_BYTES` and `MAX_AGENT_DETAIL_BYTES` of them, ending in "…", so eight pending cards per agent cannot outgrow a
+/// window's snapshot. The node's secret values are replaced before the cut, so a value across the cut leaves no piece on the card.
+#[test]
+fn an_agents_long_approval_words_are_bounded_on_the_card_after_redaction() {
+    use agora_node::approvals::{MAX_AGENT_ACTION_BYTES, MAX_AGENT_DETAIL_BYTES};
+    use v1::event::Body;
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let value = "SK-BOUNDARY-0123456789-ABCDEFGHIJ";
+    let e = env("approval-long");
+    agora_node::credentials::SecretStore::in_data(&e.dir.join("data"))
+        .set(
+            "TOKEN",
+            &agora_node::credentials::Secret::new(value).unwrap(),
+        )
+        .unwrap();
+    add_manifest(
+        &e,
+        "ad.toml",
+        &format!("kind = \"adapted\"\ndisplay_name = \"A\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"--adapter\"]\n", fake_adapter_path()),
+    );
+    let n = node(&e, NodeLimits::default());
+    let mut c = Client::connect(n.socket().unwrap()).unwrap();
+    let s = started(ok(c.call(start_cmd("adapted"))));
+    // The value starts a few bytes before the detail's cut, so a cut made before redaction would keep its first bytes.
+    let action = format!("run {}", "é".repeat(MAX_AGENT_ACTION_BYTES));
+    let detail = format!(
+        "{}{value}{}",
+        "d".repeat(MAX_AGENT_DETAIL_BYTES - 6),
+        "t".repeat(3 * MAX_AGENT_DETAIL_BYTES)
+    );
+    ok(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+        agent_id: s.agent_id.clone(),
+        text: format!("ask:{action}|{detail}"),
+    })));
+    let end = Instant::now() + Duration::from_secs(15);
+    let a = loop {
+        let found = n
+            .events
+            .events_after(0)
+            .into_iter()
+            .find_map(|e| match e.body {
+                Some(Body::ApprovalRequested(a)) => Some(a),
+                _ => None,
+            });
+        if let Some(a) = found {
+            break a;
+        }
+        assert!(Instant::now() < end, "no approval request announced");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let ell = '\u{2026}'.len_utf8();
+    assert!(
+        a.action.len() <= MAX_AGENT_ACTION_BYTES + ell,
+        "{}",
+        a.action.len()
+    );
+    assert!(a.action.starts_with("run é") && a.action.ends_with('\u{2026}'));
+    assert!(
+        a.detail.len() <= MAX_AGENT_DETAIL_BYTES + ell,
+        "{}",
+        a.detail.len()
+    );
+    assert!(a.detail.starts_with("ddd") && a.detail.ends_with('\u{2026}'));
+    let pieces: Vec<&str> = (0..=value.len() - 4).map(|i| &value[i..i + 4]).collect();
+    assert!(
+        !pieces.iter().any(|p| a.detail.contains(*p)),
+        "{}",
+        &a.detail[a.detail.len() - 64..]
+    );
+    // The queue the window's card and the always signature read holds the same bounded words.
+    let queued = n.approvals.waiting();
+    assert!(queued
+        .iter()
+        .any(|p| p.detail == a.detail && p.action == a.action));
+}
+
 /// ADR-0019 Amendment A (t-601, agora-ac's review of N1): a `NodeUpdate` on the local control socket is held to the same person's
 /// signature as one from the hub: an unsigned one (or one signed by a device this node does not trust) is refused, and nothing starts.
 #[test]

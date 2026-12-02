@@ -15,8 +15,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   The TUI keeps at most 4096 overflowed tasks and leases (and 16 MiB of text), so such a board is cut there too.
 - **An approval left out of a snapshot over the frame** (G020 b). If the lists without a fitting of their own (nodes, agents,
   approvals, …) are over 1 MiB together, whole items are kept in that order and the rest left out with a log line. A pending approval
-  left out cannot be answered from a window that connects then. ACP approval details are clipped to 300 bytes. It is not yet checked
-  that a hook approval's detail is bounded on the node; bound it there, or fit approvals first.
+  left out cannot be answered from a window that connects then. An agent's own request is now bounded on the node: its action at
+  512 bytes and its detail at 4 KiB, eight cards per agent. Start cards, local and remote, carry the first prompt and so reach about
+  16 KiB (`MAX_PROMPT`), within the start rate limits. Many agents with eight long cards each can still pass 1 MiB together, so
+  fitting approvals before the other core lists is what is left.
+- **A cut request can be approved unread** (4f8e32577 review, 2026-12-02). An agent's request detail past 4 KiB (the ACP bridge's
+  past 300 bytes) ends in "…" on the card, so an agent could pad harmless text and put what matters after it. A cut is visible, but
+  the person cannot read what they approve. Decide: offer only ONCE on a cut request, keep head and tail (`cap_middle`, though
+  padding then moves to the middle), or let a cut request only be denied.
 
 - **Late and node-local approvals in Activity (ADR-0049, ADR-0110).** A late signed `ApprovalResolved` can reach the hub after the
   originating command timed out. The event names the signer device and decision but lacks the hub actor, session and command
