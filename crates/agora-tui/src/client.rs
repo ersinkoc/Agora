@@ -1340,20 +1340,18 @@ impl Session {
         node: &str,
         target: &Place,
     ) -> Result<agora_protocol::v1::GitDiffResult, String> {
-        let command = match target {
-            Place::Folder(id) => {
-                command_request::Command::WorkspaceQuery(agora_protocol::v1::WorkspaceQuery {
-                    workspace_id: id.clone(),
-                    operation: "diff".into(),
-                    ..Default::default()
-                })
-            }
-            Place::Worktree(id) => command_request::Command::GitDiff(agora_protocol::v1::GitDiff {
-                worktree_id: id.clone(),
-                path: String::new(),
-            }),
-        };
-        let ok = self.command_ok(node, command, Duration::from_secs(30))?;
+        self.diff_of(node, target, "")
+    }
+
+    /// [`Self::diff`] of one changed file alone (`path`, relative; empty: all of them), as the web's "Read only this file" asks for
+    /// one the whole diff's text did not reach (ADR-0071).
+    pub fn diff_of(
+        &mut self,
+        node: &str,
+        target: &Place,
+        path: &str,
+    ) -> Result<agora_protocol::v1::GitDiffResult, String> {
+        let ok = self.command_ok(node, diff_command(target, path), Duration::from_secs(30))?;
         match ok.result {
             Some(command_ok::Result::GitDiff(d)) => Ok(d),
             _ => Err("protocol.invalid_message".into()),
@@ -2018,6 +2016,25 @@ pub fn answered_approval<'a>(
 
 fn refused_for_grant(r: &CommandResponse) -> bool {
     matches!(&r.result, Some(command_response::Result::Err(e)) if e.code == "approval.grant_required")
+}
+
+/// The command that reads what changed in `target` (all of it, or only `path`): `workspace.query` "diff" for a folder, `git.diff` for
+/// a worktree.
+pub fn diff_command(target: &Place, path: &str) -> command_request::Command {
+    match target {
+        Place::Folder(id) => {
+            command_request::Command::WorkspaceQuery(agora_protocol::v1::WorkspaceQuery {
+                workspace_id: id.clone(),
+                operation: "diff".into(),
+                path: path.to_string(),
+                ..Default::default()
+            })
+        }
+        Place::Worktree(id) => command_request::Command::GitDiff(agora_protocol::v1::GitDiff {
+            worktree_id: id.clone(),
+            path: path.to_string(),
+        }),
+    }
 }
 
 /// Where an agent works, for asking its node about it ([`Session::diff`], [`Session::files_list`], [`Session::files_read`]).
@@ -3500,5 +3517,26 @@ mod state_tests {
         assert_eq!(crate::client::host_only("[::1]"), "[::1]");
         assert_eq!(crate::client::host_only("[::1]:8443"), "[::1]");
         assert_eq!(crate::client::host_only("::1"), "::1");
+    }
+}
+
+#[cfg(test)]
+mod diff_command_tests {
+    use super::*;
+
+    /// ADR-0071: reading one unread file alone names it in the command, for a worktree and for a folder alike; the whole diff names none.
+    #[test]
+    fn a_file_read_alone_is_named_in_the_command() {
+        let one = diff_command(&Place::Worktree("wt-1".into()), "big.bin");
+        assert!(
+            matches!(&one, command_request::Command::GitDiff(d) if d.worktree_id == "wt-1" && d.path == "big.bin")
+        );
+        let all = diff_command(&Place::Worktree("wt-1".into()), "");
+        assert!(matches!(&all, command_request::Command::GitDiff(d) if d.path.is_empty()));
+        let folder = diff_command(&Place::Folder("ws-2".into()), "docs/a.md");
+        assert!(
+            matches!(&folder, command_request::Command::WorkspaceQuery(q)
+            if q.workspace_id == "ws-2" && q.operation == "diff" && q.path == "docs/a.md")
+        );
     }
 }

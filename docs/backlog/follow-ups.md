@@ -181,10 +181,6 @@ signed manifest from 0.3.50 on; `agora hub ssh install`'s remote step does not y
   - a release note that says plainly the agents end: at a quiet moment before updating, `agora down --agents` stops them and the old
     holder. After `agora` starts the new holder, they resume from their sessions where the kind can resume. It is not lossless;
   - a `doctor` check that names a running holder older than v3.
-- **The terminal client cannot read one unread file on its own** (ADR-0071). `agora tui` now lists the files the cut diff text does not
-  reach (the Changes panel says "not read", the review lists them with how they changed), but its review is one scrolled diff with
-  no file picked, so it cannot ask `git.diff` for one of them as the web's "Read only this file" does. Needs a file choice in `r`.
-
 - **A late `ReleaseFetch` answer keeps the node's fetch slot on the hub** (t-633 O2, ADR-0019 Amendment A): when the node's ask times out
   (30 s, `updates::ANSWER_WAIT`) after the hub opened the stream, the hub's `FetchSlot` for that node stays until its first-credit idle
   expiry (60 s), so a retry inside that window gets `update.busy`. Needs a congested link and heals itself; a fix would end the stream

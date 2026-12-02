@@ -197,16 +197,62 @@ pub fn summary(diff: &str, secret: &[agora_protocol::v1::SecretFileChange]) -> V
 }
 
 // ADR-0071: the changed files the machine names (`GitDiffResult.paths`) that the text does not reach, in the machine's order, with
-// how each changed.
-fn unread(d: &v1::GitDiffResult, read: &[FileChange]) -> Vec<(String, v1::ChangedPathStatus)> {
+// how each changed, and the name to ask `git.diff` for it alone (none for a name that is not UTF-8: a request cannot carry it).
+fn unread(
+    d: &v1::GitDiffResult,
+    read: &[FileChange],
+) -> Vec<(String, Option<String>, v1::ChangedPathStatus)> {
     let mut seen: std::collections::HashSet<String> = read.iter().map(|f| f.path.clone()).collect();
     d.paths
         .iter()
         .filter_map(|p| {
             let path = plain(&String::from_utf8_lossy(&p.path)).replace('\n', " ");
-            (!path.is_empty() && seen.insert(path.clone())).then(|| (path, p.status()))
+            let ask = String::from_utf8(p.path.clone()).ok();
+            (!path.is_empty() && seen.insert(path.clone())).then(|| (path, ask, p.status()))
         })
         .collect()
+}
+
+/// For each unread row of [`lines_of`], in order, the name to ask `git.diff` for that file alone (the web's "Read only this file");
+/// `None` where the name cannot be sent.
+pub fn unread_paths(d: &v1::GitDiffResult) -> Vec<Option<String>> {
+    unread(d, &summary(&d.diff, &d.secret_files))
+        .into_iter()
+        .map(|(_, ask, _)| ask)
+        .collect()
+}
+
+/// The rows of `lines` that name an unread file, in order.
+pub fn unread_rows(lines: &[(Kind, String)]) -> Vec<usize> {
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(_, (k, _))| *k == Kind::Unread)
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// The unread file picked after `at` (an index into [`unread_rows`]) when stepping `forward` or back: the first one when none is
+/// picked, and it stays at either end.
+pub fn step(at: Option<usize>, count: usize, forward: bool) -> Option<usize> {
+    if count == 0 {
+        return None;
+    }
+    Some(match at {
+        None => 0,
+        Some(i) if forward => (i + 1).min(count - 1),
+        Some(i) => i.saturating_sub(1),
+    })
+}
+
+/// The first line to show so that `row` is on screen in a body of `room` rows starting at `top`: `top` when it already is, else
+/// with the row a third of the way down.
+pub fn reveal(top: usize, row: usize, room: usize) -> usize {
+    if row >= top && row < top.saturating_add(room) {
+        top
+    } else {
+        row.saturating_sub(room / 3)
+    }
 }
 
 /// The files of a `git.diff` answer as the Changes panel lists them: those in the text with their counts, then each file the machine
@@ -214,7 +260,7 @@ fn unread(d: &v1::GitDiffResult, read: &[FileChange]) -> Vec<(String, v1::Change
 pub fn summary_of(d: &v1::GitDiffResult) -> Vec<FileChange> {
     let mut out = summary(&d.diff, &d.secret_files);
     let rest = unread(d, &out);
-    out.extend(rest.into_iter().map(|(path, _)| FileChange {
+    out.extend(rest.into_iter().map(|(path, _, _)| FileChange {
         path,
         unread: true,
         ..FileChange::default()
@@ -242,7 +288,7 @@ pub fn lines_of(d: &v1::GitDiffResult, t: Text<'_>) -> Vec<(Kind, String)> {
             ],
         ),
     ));
-    for (path, status) in rest {
+    for (path, _, status) in rest {
         let how = match status {
             v1::ChangedPathStatus::Added | v1::ChangedPathStatus::Copied => {
                 key!("tui-review-status-added")
@@ -288,12 +334,15 @@ pub fn clamp_top(top: usize, count: usize, room: usize) -> usize {
     top.min(count.saturating_sub(room))
 }
 
-/// Draws the review: a title (whose changes, how many files), the diff from `top`, and the keys.
+/// Draws the review: a title (whose changes, how many files), the diff from `top` with the row `picked` (an unread file chosen to be
+/// read alone) shown reversed, and the keys.
+#[allow(clippy::too_many_arguments)]
 pub fn draw(
     f: &mut Frame<'_>,
     title: &str,
     lines: &[(Kind, String)],
     top: usize,
+    picked: Option<usize>,
     banner: &str,
     colors: ColorMode,
     t: Text<'_>,
@@ -333,9 +382,18 @@ pub fn draw(
     } else {
         lines
             .iter()
+            .enumerate()
             .skip(top)
             .take(usize::from(body.height))
-            .map(|(k, l)| Line::styled(l.clone(), style(*k, colors)))
+            .map(|(i, (k, l))| {
+                let s = style(*k, colors);
+                let s = if picked == Some(i) {
+                    s.add_modifier(Modifier::REVERSED)
+                } else {
+                    s
+                };
+                Line::styled(l.clone(), s)
+            })
             .collect()
     };
     Paragraph::new(shown).render(body, buf);
@@ -361,7 +419,12 @@ pub fn draw(
         spans.push(Span::styled(format!("{banner}  "), strong));
     }
     spans.push(Span::styled(at, dim));
-    spans.push(Span::styled(t(key!("tui-review-keys"), &[]), dim));
+    let keys = if lines.iter().any(|(k, _)| *k == Kind::Unread) {
+        key!("tui-review-keys-unread")
+    } else {
+        key!("tui-review-keys")
+    };
+    spans.push(Span::styled(t(keys, &[]), dim));
     Line::from(spans).render(foot, buf);
 }
 
@@ -521,6 +584,23 @@ mod tests {
             "  gone.txt  (tui-review-status-deleted)".into()
         )));
         assert_eq!(files(&l), 4);
+        // Each unread row can be read alone by its own name (the bytes the machine sent, not the shown text).
+        assert_eq!(
+            unread_paths(&d),
+            [Some("big.bin".to_string()), Some("gone.txt".to_string())]
+        );
+        let rows = unread_rows(&l);
+        assert_eq!(rows.len(), 2);
+        assert!(l[rows[0]].1.contains("big.bin") && l[rows[1]].1.contains("gone.txt"));
+        let odd = v1::GitDiffResult {
+            paths: vec![v1::ChangedPath {
+                path: vec![b'x', 0xff],
+                status: v1::ChangedPathStatus::Added as i32,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(unread_paths(&odd), [None]);
         // Negative control: an older node (no names) reads as before.
         let old = v1::GitDiffResult {
             diff: d.diff.clone(),
@@ -528,6 +608,38 @@ mod tests {
         };
         assert_eq!(lines_of(&old, &text), lines(&old.diff));
         assert!(summary_of(&old).iter().all(|f| !f.unread));
+    }
+
+    #[test]
+    fn picking_an_unread_file_steps_within_the_list_and_keeps_it_on_screen() {
+        assert_eq!(step(None, 0, true), None);
+        assert_eq!(step(None, 3, true), Some(0));
+        assert_eq!(step(Some(0), 3, true), Some(1));
+        assert_eq!(step(Some(2), 3, true), Some(2));
+        assert_eq!(step(Some(0), 3, false), Some(0));
+        assert_eq!(step(Some(2), 3, false), Some(1));
+        assert_eq!(reveal(10, 12, 20), 10);
+        assert_eq!(reveal(0, 50, 21), 43);
+        assert_eq!(reveal(40, 5, 21), 0);
+    }
+
+    #[test]
+    fn a_picked_row_is_reversed_and_the_keys_say_how_to_read_it() {
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
+        let text = |id: &str, _: &[(&str, Arg)]| id.to_string();
+        let l = vec![
+            (Kind::Hunk, "2 unread".to_string()),
+            (Kind::Unread, "  big.bin  (added)".to_string()),
+        ];
+        let mut term = Terminal::new(TestBackend::new(60, 4)).unwrap();
+        term.draw(|f| draw(f, "t", &l, 0, Some(1), "", ColorMode::Full, &text))
+            .unwrap();
+        let buf = term.backend().buffer().clone();
+        assert!(buf[(2, 2)].modifier.contains(Modifier::REVERSED));
+        assert!(!buf[(2, 1)].modifier.contains(Modifier::REVERSED));
+        let foot: String = (0..60).map(|x| buf[(x, 3)].symbol().to_string()).collect();
+        assert!(foot.contains("tui-review-keys-unread"), "{foot}");
     }
 
     #[test]
@@ -544,7 +656,7 @@ mod tests {
         let text = |id: &str, _: &[(&str, Arg)]| id.to_string();
         let l = lines(DIFF);
         let mut term = Terminal::new(TestBackend::new(40, 6)).unwrap();
-        term.draw(|f| draw(f, "codex · amber", &l, 4, "", ColorMode::Full, &text))
+        term.draw(|f| draw(f, "codex · amber", &l, 4, None, "", ColorMode::Full, &text))
             .unwrap();
         let buf = term.backend().buffer().clone();
         let row = |y: u16| {

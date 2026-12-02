@@ -171,24 +171,78 @@ pub(super) fn command(
                         return say.text(key!("tui-review-failed"), &[("code", Arg::Str(code))])
                     }
                 };
-                let lines = agora_tui::review::lines_of(&diff, &text);
+                use agora_tui::review;
+                let full = review::lines_of(&diff, &text);
+                // ADR-0071: the files the text does not reach, each readable alone (n / p picks one, Enter reads it, q comes back).
+                let (rows, asks) = (review::unread_rows(&full), review::unread_paths(&diff));
+                let mut picked: Option<usize> = None;
+                let mut alone: Option<(String, Vec<(review::Kind, String)>)> = None;
+                let mut failed = String::new();
                 let colors = ask.c.colors;
-                let mut top = 0usize;
+                let (mut top, mut back_to) = (0usize, 0usize);
                 let mut view = ViewWait::new(say, ask);
                 loop {
                     let room = usize::from(window_area().height.saturating_sub(2)).max(1);
-                    top = agora_tui::review::clamp_top(top, lines.len(), room);
-                    let banner = view.banner.clone();
+                    let (shown, lines, mark) = match &alone {
+                        Some((name, l)) => (name.as_str(), l, None),
+                        None => (
+                            title.as_str(),
+                            &full,
+                            picked.and_then(|i| rows.get(i).copied()),
+                        ),
+                    };
+                    let count = lines.len();
+                    top = review::clamp_top(top, count, room);
+                    let banner = if failed.is_empty() {
+                        view.banner.clone()
+                    } else {
+                        failed.clone()
+                    };
                     let _ = ask.c.window.draw(|f| {
-                        agora_tui::review::draw(f, &title, &lines, top, &banner, colors, &text);
+                        review::draw(f, shown, lines, top, mark, &banner, colors, &text);
                     });
-                    match view.wait(say, ask, session) {
+                    let wake = view.wait(say, ask, session);
+                    if matches!(wake, Wake::Key(_)) {
+                        failed.clear();
+                    }
+                    match wake {
                         Wake::Key(b'j') => top += 1,
                         Wake::Key(b'k') => top = top.saturating_sub(1),
                         Wake::Key(b' ' | b'f') => top += room,
                         Wake::Key(b'b') => top = top.saturating_sub(room),
                         Wake::Key(b'g') => top = 0,
-                        Wake::Key(b'G') => top = lines.len(),
+                        Wake::Key(b'G') => top = count,
+                        Wake::Key(k @ (b'n' | b'p')) if alone.is_none() => {
+                            picked = review::step(picked, rows.len(), k == b'n');
+                            if let Some(row) = picked.and_then(|i| rows.get(i).copied()) {
+                                top = review::reveal(top, row, room);
+                            }
+                        }
+                        Wake::Key(b'\r' | b'\n') if alone.is_none() => {
+                            let Some(i) = picked else { continue };
+                            let Some(path) = asks.get(i).cloned().flatten() else {
+                                failed = say.text(key!("tui-review-read-unnamed"), &[]);
+                                continue;
+                            };
+                            match session.diff_of(&node, &target, &path) {
+                                Ok(d) => {
+                                    let name =
+                                        format!("{title} · {}", agora_tui::render::plain(&path));
+                                    alone = Some((name, review::lines_of(&d, &text)));
+                                    (back_to, top) = (top, 0);
+                                }
+                                Err(code) => {
+                                    failed = say.text(
+                                        key!("tui-review-read-failed"),
+                                        &[("code", Arg::Str(code))],
+                                    );
+                                }
+                            }
+                        }
+                        Wake::Key(b'q' | 0x1b | 0x7f) if alone.is_some() => {
+                            alone = None;
+                            top = back_to;
+                        }
                         Wake::Gone | Wake::Key(b'q' | 0x1b | 3 | 0x7f) => return String::new(),
                         Wake::Key(_) | Wake::Redraw => {}
                     }
