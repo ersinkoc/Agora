@@ -66,3 +66,23 @@ TMPDIR=<a folder off /tmp> AGORA_NEW_BINARY=<the printed path> PW_DIR=<dir with 
 
 The build script makes the newer program from a plain clone of `HEAD` with a target folder of its own (a full build, minutes), so it
 is not added to the by-hand CI workflows: run it before a release that changes the update path, on each system.
+
+## macOS (mac/agent-40, 2026-12-02)
+
+Apple M4 (arm64), macOS 27.2.1, target `aarch64-apple-darwin`, at 6fb490a54 in a plain clone, with `TMPDIR` under
+`~/Library/Caches` and Chrome 158 as the window. Disposable state only (the Mac's own node and homes untouched).
+
+- **Result: PASS, 14 of 14, twice** (85 s and 83 s for the rehearsal; the build script took 56 s with a warm cargo cache).
+  (b) the bad 0.3.51 (`/usr/bin/true`) was put back, `update-failed` held it with its SHA-256, the program was 0.3.50 again;
+  (a) 0.3.52 from the window; (c) beta took 0.3.52 by itself under `update.auto = stable`, and `agora status` and its card said so.
+  The fake agent survived every swap on both machines.
+- **Ad hoc signing:** the programs swapped in are cargo's own `adhoc,linker-signed` builds (no Team ID), as the releases are; each
+  swap started and ran, with no Gatekeeper or quarantine refusal (the copies are made by a process, so they carry no quarantine).
+- **Local Network:** not exercised. The rehearsal's hub listens on `127.0.0.1` and the nodes dial `localhost`, which macOS exempts from
+  the Local Network permission, so no prompt could appear here. Whether an ad hoc program swapped in asks again on a LAN hub address is
+  only answered by the real update (step 5's "one real update per OS"); on this Mac the live node reaches its hub over Tailscale, where
+  0.3.47, 0.3.49 and 0.3.50 asked nothing.
+- **The build script does not build the fake agent:** `cargo build -p agora --bin agora -p agora-fake-agent` applies `--bin agora` to
+  both packages, so `agora-fake-agent` is never built, and the rehearsal stops at once with `missing target/debug/agora-fake-agent`
+  in a fresh clone (a target folder that already holds one hides it). Here it was built by hand (`cargo build -p agora-fake-agent`)
+  before the run; the script needs `--bin agora-fake-agent` as well (reported to blackview, not changed here).
