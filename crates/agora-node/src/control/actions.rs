@@ -175,9 +175,21 @@ pub(super) fn task_dispatch(
                         .terminal(&id)
                         .map(|h| (h.bracketed_paste(), h.input_handle().ok()));
                     match control {
+                        // Pasted on a thread of its own, as a held prompt is (`deliver_held`): the write blocks until the program
+                        // reads its input, and a terminal's input queue is small (about 1 KiB on macOS, 4 KiB on Linux), so a
+                        // program that does not read now would hold this call open until it does or ends (0.3.51 macOS check). A
+                        // paste that fails there gives the task back.
                         Some((true, Some(c))) => {
-                            crate::task_dispatch::paste_prompt(&c, &claim.prompt)
-                                .map(|()| (false, 0))
+                            let (mesh, given, prompt) =
+                                (Arc::clone(mesh), given.clone(), claim.prompt.clone());
+                            std::thread::Builder::new()
+                                .name("agora-dispatch-paste".into())
+                                .spawn(move || {
+                                    if crate::task_dispatch::paste_prompt(&c, &prompt).is_err() {
+                                        mesh.give_back(&given);
+                                    }
+                                })
+                                .map(|_| (false, 0))
                                 .map_err(|_| gone())
                         }
                         Some((false, _)) => Err(capability_missing("terminal.bracketed_paste")),

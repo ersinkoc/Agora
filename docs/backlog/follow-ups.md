@@ -8,6 +8,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Long prompts written on a shared thread** (agora-86's review of 94d663035, 2026-12-02). A write into a terminal waits until the
+  program reads, and macOS's PTY input queue takes about 1 KiB. Still written synchronously: `AgentPrompt` (control/execute.rs, the
+  window's call waits), `AgentStart` with a prompt (execute.rs, the start call waits) and a helper's first prompt in `Spawner::tick`
+  (spawn.rs, up to 16 KiB on the node's supervision tick, so one helper not reading would stall supervision of every agent). The startup
+  rule types only at a ready screen, so the program is reading then; move these writes off the shared threads anyway, as the dispatch
+  paste now is.
 - **What a full snapshot crowds out first** (G020 b, 2026-12-02). A window's snapshot fits tasks and leases before
   `review_enabled_project_ids`, the handoff deliveries and `recent_messages`. On a board with many ordinary rows, say 20,000 short
   tasks, those three are what is left out. The project marks and the open deliveries follow as events, but the settled deliveries

@@ -1,0 +1,1 @@
+- On macOS, giving a task to a terminal agent no longer keeps the window waiting when the agent's program is not reading its input at that moment; the task is still claimed and its prompt arrives as soon as the program reads.

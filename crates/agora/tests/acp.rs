@@ -1603,6 +1603,74 @@ fn terminal_dispatches_need_a_paste_are_held_while_busy_and_lost_prompts_give_th
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// 0.3.51's macOS check (mac/agent-40): a dispatch pasted at once into a program that is not reading its input never holds the
+/// dispatch call open. The write blocks until the program reads, and a terminal's input queue is small (about 1 KiB on macOS, 4 KiB on
+/// Linux, plus the pty's own buffer there), so a prompt larger than it used to keep the window's call waiting until the program read or
+/// ended. The paste now runs on a thread of its own, as a held prompt's does: the call answers at once with the task claimed. A 12 KiB
+/// prompt blocks the write on macOS; Linux's pty buffer takes it, so this test fails without the fix on macOS only.
+#[test]
+fn a_paste_into_a_program_that_does_not_read_never_holds_the_dispatch_call() {
+    let Some((home, node)) = node_with_acp("dispatch-deaf") else {
+        return;
+    };
+    // Takes a paste, has no detection rules (so it gets the prompt at once), and never reads its input.
+    terminal_kind(&home, "term-deaf", "\\u001b[?2004hready", "");
+    let author = started_agent(&home);
+    let detail = "x".repeat(12_000);
+    let task = created(&answer(
+        &home,
+        &author,
+        &format!(r#"mcp task_create {{"title":"big","detail":"{detail}"}}"#),
+        |t| t.contains("task_id"),
+    ));
+    let mut c = Client::connect(&home.join("node.sock")).unwrap();
+    let project = match c
+        .call(Cmd::ProjectList(v1::ProjectList {}))
+        .unwrap()
+        .unwrap()
+        .result
+    {
+        Some(v1::command_ok::Result::ProjectList(p)) => p.projects[0].project_id.clone(),
+        other => panic!("{other:?}"),
+    };
+    let deaf = started_terminal(&home, "term-deaf", "");
+    let end = Instant::now() + Duration::from_secs(15);
+    let (took, answer) = loop {
+        let at = Instant::now();
+        let r = c
+            .call(Cmd::TaskDispatch(v1::TaskDispatch {
+                project_id: project.clone(),
+                task_id: task.clone(),
+                agent_id: deaf.clone(),
+                by_user: String::new(),
+                dispatch_ref: Vec::new(),
+            }))
+            .unwrap();
+        match r {
+            // Retried while the program's first frame (which turns bracketed paste on) is still on its way.
+            Err(e) if e.code == "protocol.capability_missing" && Instant::now() < end => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            r => break (at.elapsed(), r),
+        }
+    };
+    let ok = match answer.expect("dispatched").result {
+        Some(v1::command_ok::Result::TaskDispatch(r)) => r,
+        other => panic!("{other:?}"),
+    };
+    assert!(!ok.queued, "{ok:?}");
+    assert!(
+        took < Duration::from_secs(5),
+        "the dispatch call waited {took:?} on a program that does not read"
+    );
+    assert_eq!(
+        task_state(&home, &author, &task),
+        ("claimed".to_string(), Some(deaf.clone()))
+    );
+    drop(node);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// ADR-0111: the value the fake ACP agent's `cut-secret` tool output holds (`agora_fake_agent::acp::CUT_SECRET`).
 const CUT_SECRET: &str = "violet otter juniper maple quartz";
 

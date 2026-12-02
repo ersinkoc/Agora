@@ -1683,7 +1683,9 @@ passes it (`hubcli.rs`). To an older node without the capability the hub refuses
   as a startup dialog) is waited for. A prompt is held at most 15 minutes: an agent that stays busy, blocked or unknown longer gets it
   dropped and its task on the node's broker given back, so a stuck agent does not keep the task and its slot. A program that turns
   bracketed paste off after the check is refused the same way (`protocol.capability_missing`) when the prompt would be pasted at once,
-  and its held prompt is dropped (logged on the machine) with the task given back. A paste that
+  and its held prompt is dropped (logged on the machine) with the task given back. A prompt pasted at once is written on a thread of
+  its own, as a held one is, and the call answers when the paste has started: the write waits until the program reads its input, and a
+  terminal's input queue is small (about 1 KiB on macOS), so a program not reading at that moment never holds the call open; a paste that fails after the call answered gives the task back. A paste that
   was written but whose Enter failed means the terminal is gone (a write fails only then), so no input box keeps the text; its task is given
   back like any lost prompt.
   A prompt that never reaches the agent gives its task on the node's broker back: a held one when the agent is no longer running (stopped
