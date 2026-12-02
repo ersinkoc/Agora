@@ -1,6 +1,8 @@
 # 0146. Attribute unconfirmed GitHub reviews and comments
 Status: Proposed
 Date: 2026-12-02
+Deferred: 2026-12-02 (the maintainer's answer to agent-113's question: "Ertele"). Not built; an unknown review or comment attempt is
+closed by the owner with `agora node github forget` until this is decided.
 
 ## Context
 
