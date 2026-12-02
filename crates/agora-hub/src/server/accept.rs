@@ -211,11 +211,12 @@ pub(super) async fn handle_within(
         .await
         .map_err(|_| ServeError::Silent)?
         .map_err(|e| ServeError::Transport(TransportError::Ws(e.to_string())))?;
-    // ADR-0086 step 3: for a while after a takeover the acceptor also trusts the CA before; such a certificate is told apart here.
-    let previous_ca = state.hub.previous_ca(now_ms());
+    // ADR-0086 step 3: for a while after a takeover the acceptor also trusts the CA before; such a certificate is told apart here,
+    // with that CA as kept whatever the time (`admits` decides the window).
+    let previous_ca = state.hub.previous_ca_kept();
     let identity = crate::tls::identity_with(
         stream.get_ref().1.peer_certificates(),
-        previous_ca.as_deref(),
+        previous_ca.as_ref().map(|p| p.pem.as_str()),
     );
     // ADR-0065: a pairing machine presents no certificate; what binds its number to this TLS session is read here.
     let pairing = match (&identity, peer) {
@@ -234,16 +235,7 @@ pub(super) async fn handle_within(
     let (conn, token) = upgrade(stream, opening).await?;
     match identity {
         Some(id) => {
-            // ADR-0086 step 3: a certificate of the CA before a takeover counts only as the (serial, key) pair it was enrolled with:
-            // that CA's key could mint another certificate with the same serial.
-            let enrollment = Enrollment::new(state.hub.store());
-            let active = if id.from_previous_ca {
-                enrollment.is_active_with_key(&id.serial_hex, &id.key_hash)
-            } else {
-                enrollment.is_active(&id.serial_hex)
-            }
-            .unwrap_or(false);
-            if !active {
+            if !admits(&state.hub, &id, previous_ca.as_ref(), now_ms()) {
                 return Err(ServeError::Protocol(
                     Error::new(ErrorCode::AuthDeviceRevoked).with("device_id", id.node_id.as_str()),
                 ));
@@ -353,6 +345,28 @@ where
     {
         crate::web::First::WebSocket(s) => Ok(Some(s)),
         crate::web::First::Answered => Ok(None),
+    }
+}
+
+/// Whether a machine's certificate `id` lets it in at `now_ms`. ADR-0086 step 3: a certificate of the CA before a takeover (`previous`,
+/// the CA as kept, told apart whatever the time) counts only inside the window after the takeover and only as the (serial, key) pair it
+/// was enrolled with, since that CA's key could mint another certificate with the same serial; outside the window it is refused, even
+/// while the TLS layer still holds that root (white/agent-73's review of 6c7bdd0ab). A certificate of this hub's own CA counts by its
+/// serial. A failed read lets nobody in.
+pub(crate) fn admits(
+    hub: &Hub,
+    id: &crate::tls::NodeIdentity,
+    previous: Option<&crate::hub_record::PreviousCa>,
+    now_ms: u64,
+) -> bool {
+    let enrollment = Enrollment::new(hub.store());
+    if id.from_previous_ca {
+        previous.is_some_and(|p| p.trusted_at(now_ms))
+            && enrollment
+                .is_active_with_key(&id.serial_hex, &id.key_hash)
+                .unwrap_or(false)
+    } else {
+        enrollment.is_active(&id.serial_hex).unwrap_or(false)
     }
 }
 

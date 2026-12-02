@@ -531,8 +531,9 @@ fn start_leaf(
     let remote_dir = dir.to_path_buf();
     let leaf = leaf.with_extra(Box::new(move || crate::remotecmd::saved_names(&remote_dir)));
     // ADR-0086 step 3: after a takeover, the machines' certificates of the CA before are taken for a while (each as the known
-    // (serial, key) pair the hub checks), until each renewed from this hub.
-    let leaf = leaf.with_previous_ca(state.hub.previous_ca(server::now_ms()))?;
+    // (serial, key) pair the hub checks), until each renewed from this hub; the certificate round takes that CA out of the TLS layer
+    // when the window ends (`certificate_round`), and the hub refuses its certificates after it in any case.
+    let leaf = leaf.with_previous_ca(state.hub.previous_ca_kept(), server::now_ms())?;
     Ok(Arc::new(leaf))
 }
 
@@ -540,7 +541,8 @@ fn start_leaf(
 /// [`agora_hub::ca::EXPIRY_WARN_DAYS`] days remain: new connections use the new one, open ones are untouched, `server-cert.pem` is
 /// rewritten) and revokes the older certificates of machines that connected with a newer one a week ago. The thread lives as long as
 /// the process and survives a failure or a panic of one round: it says so on the log at warn level and tries again after a wait that
-/// doubles from 5 minutes up to an hour, then returns to daily when a round works.
+/// doubles from 5 minutes up to an hour, then returns to daily when a round works. ADR-0086 step 3: while the TLS layer still trusts the
+/// CA before a takeover, a round also runs when its window ends, which takes that CA out.
 fn keep_certificates_fresh(state: &Arc<ServerState>, leaf: &Arc<agora_hub::leaf::Leaf>) {
     const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
     const FIRST_RETRY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
@@ -571,6 +573,12 @@ fn keep_certificates_fresh(state: &Arc<ServerState>, leaf: &Arc<agora_hub::leaf:
                         w
                     }
                 };
+                let wait = match leaf.previous_ca_until_ms() {
+                    Some(until) => wait.min(std::time::Duration::from_millis(
+                        until.saturating_sub(server::now_ms()).max(1000),
+                    )),
+                    None => wait,
+                };
                 std::thread::sleep(wait);
             }
         });
@@ -588,6 +596,15 @@ fn certificate_round(state: &ServerState, leaf: &agora_hub::leaf::Leaf) -> bool 
         Ok(false) => {}
         Err(e) => {
             eprintln!("warn: the hub's certificate could not be renewed: {e}");
+            ok = false;
+        }
+    }
+    // ADR-0086 step 3: the CA before a takeover leaves the TLS layer when its window ends.
+    match leaf.forget_previous_ca_if_ended(server::now_ms()) {
+        Ok(true) => state.hub.pairing().enable(leaf.hash()),
+        Ok(false) => {}
+        Err(e) => {
+            eprintln!("warn: the hub's certificate without the CA before could not be made: {e}");
             ok = false;
         }
     }

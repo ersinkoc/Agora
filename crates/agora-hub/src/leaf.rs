@@ -58,9 +58,10 @@ pub struct Leaf {
     persist: Option<Persist>,
     /// Names added while the hub runs (`agora remote tailscale`); read at every `provision`.
     extra: Option<Extra>,
-    /// ADR-0086 step 3: the CA before a takeover, also trusted for client certificates for a while (each such certificate then counts
-    /// only as a known (serial, key) pair, checked by the caller). `None`: only this hub's own CA.
-    previous_ca: Option<String>,
+    /// ADR-0086 step 3: the CA before a takeover, also trusted for client certificates until its window ends (each such certificate
+    /// then counts only as a known (serial, key) pair, checked by the caller); after that no certificate made here trusts it, and
+    /// [`Self::forget_previous_ca_if_ended`] puts one without it in the slot. `None`: only this hub's own CA.
+    previous_ca: Mutex<Option<crate::hub_record::PreviousCa>>,
     slot: TlsSlot,
     current: Mutex<Current>,
     /// How many times writing `server-cert.pem` failed after a certificate had been switched on (ADR-0085).
@@ -109,7 +110,7 @@ impl Leaf {
             interfaces,
             persist,
             extra: None,
-            previous_ca: None,
+            previous_ca: Mutex::new(None),
             slot: TlsSlot::new(acceptor, hash),
             current: Mutex::new(Current {
                 names,
@@ -128,13 +129,18 @@ impl Leaf {
         self
     }
 
-    /// ADR-0086 step 3: also trust `previous_ca` (the CA of the record this hub took over from) for client certificates, from now on: a
-    /// new certificate is put in the slot at once with both. `None` changes nothing.
-    pub fn with_previous_ca(mut self, previous_ca: Option<String>) -> Result<Self, String> {
-        if previous_ca.is_none() {
+    /// ADR-0086 step 3: also trust `previous_ca` (the CA of the record this hub took over from) for client certificates, from now on
+    /// until its window ends: a new certificate is put in the slot at once with both. `None`, or a window that ended by `now_ms`,
+    /// changes nothing.
+    pub fn with_previous_ca(
+        self,
+        previous_ca: Option<crate::hub_record::PreviousCa>,
+        now_ms: u64,
+    ) -> Result<Self, String> {
+        let Some(previous_ca) = previous_ca.filter(|p| p.trusted_at(now_ms)) else {
             return Ok(self);
-        }
-        self.previous_ca = previous_ca;
+        };
+        *self.previous() = Some(previous_ca);
         let mut cur = self.lock();
         let (cert, key) = self
             .ca
@@ -154,12 +160,61 @@ impl Leaf {
         Ok(self)
     }
 
-    /// The CAs a client certificate may come from: this hub's own, and the one before a takeover while it is trusted.
+    /// The CAs a client certificate may come from: this hub's own, and the one before a takeover while its window lasts.
     fn client_roots(&self) -> String {
-        match &self.previous_ca {
-            Some(previous) => format!("{}\n{previous}", self.ca.cert_pem()),
-            None => self.ca.cert_pem().to_string(),
+        match self.previous().as_ref() {
+            Some(previous) if previous.trusted_at(wall_ms()) => {
+                format!("{}\n{}", self.ca.cert_pem(), previous.pem)
+            }
+            _ => self.ca.cert_pem().to_string(),
         }
+    }
+
+    /// ADR-0086 step 3: once the window of the CA before a takeover has ended at `now_ms`, stops trusting it at the TLS layer: a new
+    /// certificate whose acceptor trusts only this hub's own CA is put in the slot (new connections use it, open ones keep theirs), and
+    /// the CA before is forgotten. `Ok(true)` when that happened now. The hub refuses such a certificate after the window anyway
+    /// (`server::admits`); this takes the root out too.
+    pub fn forget_previous_ca_if_ended(&self, now_ms: u64) -> Result<bool, String> {
+        let mut cur = self.lock();
+        {
+            let mut previous = self.previous();
+            match previous.as_ref() {
+                Some(p) if !p.trusted_at(now_ms) => *previous = None,
+                _ => return Ok(false),
+            }
+        }
+        let (cert, key) = self
+            .ca
+            .issue_server(&cur.names)
+            .map_err(|e| e.to_string())?;
+        let hash = leaf_hash(&cert).map_err(|e| e.to_string())?;
+        let not_after_secs = cert_not_after_secs(&cert).map_err(|e| e.to_string())?;
+        let acceptor =
+            acceptor_with(&cert, &key, self.ca.cert_pem(), true).map_err(|e| e.to_string())?;
+        self.slot.set(acceptor, hash);
+        cur.hash = hash;
+        cur.not_after_secs = not_after_secs;
+        drop(cur);
+        if let Some(save) = &self.persist {
+            if let Err(e) = save(&cert) {
+                crate::metrics::saturating_add(&self.persist_failures, 1);
+                crate::log_line!(
+                    "warn: the hub's new certificate is in use but server-cert.pem could not be written: {e}"
+                );
+            }
+        }
+        Ok(true)
+    }
+
+    /// When the TLS layer stops trusting the CA before a takeover (ms), while it still does.
+    pub fn previous_ca_until_ms(&self) -> Option<u64> {
+        self.previous().as_ref().and_then(|p| p.trusted_until_ms())
+    }
+
+    fn previous(&self) -> std::sync::MutexGuard<'_, Option<crate::hub_record::PreviousCa>> {
+        self.previous_ca
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The slot the listener takes its acceptor from.
@@ -231,6 +286,13 @@ impl Leaf {
     fn lock(&self) -> std::sync::MutexGuard<'_, Current> {
         self.current.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// The wall clock in milliseconds since 1970 (0 before it).
+fn wall_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// The names the hub should carry now, or why they cannot be worked out. The interfaces are only listed for a wildcard listen address.
@@ -522,6 +584,124 @@ mod tests {
         let leaf = leaf.with_extra(Box::new(|| vec!["box.tail1.ts.net".to_string()]));
         assert!(leaf.provision().is_ok());
         assert_eq!(leaf.names(), owner);
+    }
+
+    /// One TLS connection to `leaf`'s acceptor from a client trusting `trust_pem` and presenting `cert`/`key`: `Ok` once a byte went
+    /// both ways (a refused client certificate shows at the client's first read under TLS 1.3).
+    async fn handshake(leaf: &Leaf, trust_pem: &str, cert: &str, key: &str) -> Result<(), String> {
+        use rustls::pki_types::pem::PemObject;
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        let (acceptor, _) = leaf.slot().current();
+        let server = tokio::spawn(async move {
+            let (s, _) = l.accept().await.unwrap();
+            let mut tls = acceptor.accept(s).await.map_err(|e| e.to_string())?;
+            let mut buf = [0u8; 4];
+            tls.read_exact(&mut buf).await.map_err(|e| e.to_string())?;
+            tls.write_all(b"pong").await.map_err(|e| e.to_string())?;
+            tls.flush().await.map_err(|e| e.to_string())
+        });
+        let mut roots = rustls::RootCertStore::empty();
+        for c in CertificateDer::pem_slice_iter(trust_pem.as_bytes()) {
+            roots.add(c.unwrap()).unwrap();
+        }
+        let cfg = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_client_auth_cert(
+            CertificateDer::pem_slice_iter(cert.as_bytes())
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap(),
+            PrivateKeyDer::from_pem_slice(key.as_bytes()).unwrap(),
+        )
+        .unwrap();
+        let client = async {
+            let s = tokio::net::TcpStream::connect(addr)
+                .await
+                .map_err(|e| e.to_string())?;
+            let name = rustls::pki_types::ServerName::try_from("10.1.2.3").unwrap();
+            let mut tls = tokio_rustls::TlsConnector::from(std::sync::Arc::new(cfg))
+                .connect(name, s)
+                .await
+                .map_err(|e| e.to_string())?;
+            tls.write_all(b"ping").await.map_err(|e| e.to_string())?;
+            let mut buf = [0u8; 4];
+            tls.read_exact(&mut buf).await.map_err(|e| e.to_string())
+        };
+        let (s, c) = tokio::join!(server, client);
+        c?;
+        s.map_err(|e| e.to_string())?
+    }
+
+    /// White/agent-73's review of 6c7bdd0ab, defence in depth: the root of the CA before a takeover stays in the TLS layer only for
+    /// its window. A hub started inside it takes that CA's certificates at the TLS layer; still running when the window ends (the clock
+    /// moved on), its certificate round puts in a certificate whose acceptor trusts only its own CA, once; a hub started after the
+    /// window never loads that root. (The hub refuses such certificates after the window anyway: `server::admits`.)
+    #[tokio::test]
+    async fn the_ca_before_a_takeover_leaves_the_tls_layer_when_its_window_ends() {
+        use crate::hub_record::{PreviousCa, OLD_CA_TRUST_MS};
+        let (old, new) = (Ca::generate("old").unwrap(), Ca::generate("new").unwrap());
+        let (key, csr) = crate::ca::new_device_request().unwrap();
+        let cert = old.issue_node("laptop", &csr).unwrap().cert_pem;
+        let at = wall_ms() - 1000;
+        let previous = PreviousCa {
+            pem: old.cert_pem().to_string(),
+            takeover_at_ms: Some(at),
+        };
+        let new_pem = new.cert_pem().to_string();
+        let leaf = quiet_leaf(new, None)
+            .with_previous_ca(Some(previous.clone()), at + 1000)
+            .unwrap();
+        assert_eq!(leaf.previous_ca_until_ms(), Some(at + OLD_CA_TRUST_MS));
+        assert!(
+            handshake(&leaf, &new_pem, &cert, &key).await.is_ok(),
+            "inside the window"
+        );
+        assert!(!leaf
+            .forget_previous_ca_if_ended(at + OLD_CA_TRUST_MS - 1)
+            .unwrap());
+        assert!(
+            handshake(&leaf, &new_pem, &cert, &key).await.is_ok(),
+            "still inside"
+        );
+        let before = leaf.hash();
+        assert!(leaf
+            .forget_previous_ca_if_ended(at + OLD_CA_TRUST_MS + 1)
+            .unwrap());
+        assert_ne!(leaf.hash(), before, "a new certificate is in the slot");
+        assert_eq!(leaf.previous_ca_until_ms(), None);
+        assert!(
+            handshake(&leaf, &new_pem, &cert, &key).await.is_err(),
+            "after the window"
+        );
+        assert!(
+            !leaf
+                .forget_previous_ca_if_ended(at + OLD_CA_TRUST_MS + 2)
+                .unwrap(),
+            "once"
+        );
+        // A renewal afterwards does not bring it back.
+        assert!(leaf.renew_if_ending(0, i64::MAX).unwrap());
+        assert!(
+            handshake(&leaf, &new_pem, &cert, &key).await.is_err(),
+            "after a renewal"
+        );
+        // A hub started after the window never loads it.
+        let later = Ca::generate("later").unwrap();
+        let later_pem = later.cert_pem().to_string();
+        let late = quiet_leaf(later, None)
+            .with_previous_ca(Some(previous), at + OLD_CA_TRUST_MS + 1)
+            .unwrap();
+        assert_eq!(late.previous_ca_until_ms(), None);
+        assert!(
+            handshake(&late, &later_pem, &cert, &key).await.is_err(),
+            "started after the window"
+        );
     }
 
     fn quiet_leaf(ca: Ca, persist: Option<Persist>) -> Leaf {

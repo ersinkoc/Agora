@@ -2979,6 +2979,108 @@ mod takeover_tests {
         );
     }
 
+    /// A certificate of `ca` for `node` with the serial `serial_hex` and a key of its own: what the key of the CA before a takeover
+    /// could mint for a machine enrolled under it.
+    fn minted(ca: &crate::ca::Ca, node: &str, serial_hex: &str) -> String {
+        use rcgen::{
+            CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, Issuer, KeyPair,
+            SerialNumber,
+        };
+        let ca_key = KeyPair::from_pem(&ca.key_pem()).unwrap();
+        let issuer = Issuer::from_ca_cert_pem(ca.cert_pem(), &ca_key).unwrap();
+        let mut p = CertificateParams::default();
+        let mut dn = DistinguishedName::new();
+        dn.push(DnType::CommonName, node);
+        p.distinguished_name = dn;
+        p.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
+        let serial: Vec<u8> = (0..serial_hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&serial_hex[i..i + 2], 16).unwrap())
+            .collect();
+        p.serial_number = Some(SerialNumber::from_slice(&serial));
+        p.signed_by(&KeyPair::generate().unwrap(), &issuer)
+            .unwrap()
+            .pem()
+    }
+
+    fn peer_identity(
+        cert_pem: &str,
+        previous: Option<&crate::hub_record::PreviousCa>,
+    ) -> crate::tls::NodeIdentity {
+        use rustls::pki_types::pem::PemObject;
+        let der: Vec<rustls::pki_types::CertificateDer<'static>> =
+            rustls::pki_types::CertificateDer::pem_slice_iter(cert_pem.as_bytes())
+                .collect::<Result<_, _>>()
+                .unwrap();
+        crate::tls::identity_with(Some(&der), previous.map(|p| p.pem.as_str())).unwrap()
+    }
+
+    /// White/agent-73's review of 6c7bdd0ab: the hub asked for the CA before a takeover only inside its window, so after 90 days a
+    /// certificate minted with that CA's key, carrying an enrolled serial and any key, was taken as one of the hub's own CA and let in
+    /// by its serial alone, while the TLS layer still trusted that root (it was loaded at start). Which CA signed it is now decided with
+    /// the CA as kept, whatever the time: inside the window such a certificate counts only as its enrolled (serial, key) pair, after it
+    /// (the clock moved on in a hub still running, or a hub started after it) not at all, with the right key or another; a takeover
+    /// time that cannot be read takes none.
+    #[test]
+    fn a_certificate_of_the_ca_before_is_refused_after_its_window_with_any_key() {
+        use crate::hub_record::{OLD_CA_TRUST_MS, PREVIOUS_CA_KEY, TAKEOVER_AT_KEY};
+        use crate::store::EventStore;
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        let old = crate::ca::Ca::generate("old").unwrap();
+        // The machine enrolled under the hub before (its row came over with the export).
+        let (_, csr) = crate::ca::new_device_request().unwrap();
+        let mut e = Enrollment::new(hub.store());
+        let code = e.create_code(1000).unwrap();
+        let issued = e.redeem(&old, &code, "laptop", &csr, 2000).unwrap();
+        let at = 10_000;
+        hub.store()
+            .set_setting(PREVIOUS_CA_KEY, old.cert_pem().as_bytes())
+            .unwrap();
+        hub.store()
+            .set_setting(TAKEOVER_AT_KEY, at.to_string().as_bytes())
+            .unwrap();
+        let previous = hub.previous_ca_kept().unwrap();
+        let genuine = peer_identity(&issued.cert_pem, Some(&previous));
+        let forged = peer_identity(&minted(&old, "laptop", &issued.serial_hex), Some(&previous));
+        assert_eq!(forged.serial_hex, issued.serial_hex, "the enrolled serial");
+        assert!(genuine.from_previous_ca && forged.from_previous_ca);
+        // The hole: by its serial alone the forged certificate is an active device.
+        assert!(e.is_active(&forged.serial_hex).unwrap());
+        let inside = at + OLD_CA_TRUST_MS - 1;
+        assert!(admits(&hub, &genuine, Some(&previous), inside));
+        assert!(
+            !admits(&hub, &forged, Some(&previous), inside),
+            "another key"
+        );
+        let after = at + OLD_CA_TRUST_MS + 1;
+        assert_eq!(hub.previous_ca(after), None, "the window ended");
+        assert_eq!(
+            hub.previous_ca_kept(),
+            Some(previous.clone()),
+            "the CA is kept"
+        );
+        let (genuine_after, forged_after) = (
+            peer_identity(&issued.cert_pem, hub.previous_ca_kept().as_ref()),
+            peer_identity(
+                &minted(&old, "laptop", &issued.serial_hex),
+                hub.previous_ca_kept().as_ref(),
+            ),
+        );
+        assert!(
+            !admits(&hub, &genuine_after, Some(&previous), after),
+            "the right key, after"
+        );
+        assert!(
+            !admits(&hub, &forged_after, Some(&previous), after),
+            "another key, after"
+        );
+        // A takeover time that cannot be read takes none.
+        hub.store().set_setting(TAKEOVER_AT_KEY, b"soon").unwrap();
+        let unreadable = hub.previous_ca_kept().unwrap();
+        assert_eq!(unreadable.takeover_at_ms, None);
+        assert!(!admits(&hub, &genuine, Some(&unreadable), inside));
+    }
+
     /// The gated record fetch: the tag of this hub's group over a fresh nonce gets the record (after a step down, the one it stepped
     /// down for); a wrong tag, a nonce answered before, another path, or a fourth try from one source within ten seconds gets nothing.
     #[test]

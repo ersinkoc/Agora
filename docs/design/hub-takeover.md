@@ -197,8 +197,14 @@ until the person opens the new one (ADR-0086 section 5, stated there).
   before never fills it.
 - **Trusting the CA before.** A hub that took over (settings `hub.previous_ca` and `hub.takeover_at_ms`) also trusts that CA for
   client certificates for 90 days (`Leaf::with_previous_ca`). It tells such a certificate apart by its signature
-  (`tls::identity_with`) and takes it only as an enrolled, unrevoked serial whose recorded key hash is the presented key's
-  (`Enrollment::is_active_with_key`).
+  (`tls::identity_with`) with the CA as kept (`Hub::previous_ca_kept`), whatever the time, and takes it only inside the window and
+  only as an enrolled, unrevoked serial whose recorded key hash is the presented key's (`server::admits`,
+  `Enrollment::is_active_with_key`); after the window it is refused (`auth.device_revoked`) with any key. (White/agent-73's review
+  of 6c7bdd0ab: the CA was first asked for only inside the window, so after it a certificate of the CA before was taken as one of the
+  hub's own and let in by its serial alone, while a hub started inside the window still held that root.) The TLS layer drops the
+  root too when the window ends: a hub started after it never loads it, and a running hub's certificate round runs at the window's
+  end and puts in a certificate whose acceptor trusts only its own CA (`Leaf::forget_previous_ca_if_ended`); a renewal after that
+  never brings it back.
 - **The takeover record.** `hub_record::check_takeover` and `Hub::take_over` make the next epoch's record the one in force, keep
   the CA before, and write `hub.takeover[epoch=N]` to the audit trail. `agora hub takeover` uses them.
 

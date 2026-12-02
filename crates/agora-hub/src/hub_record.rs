@@ -244,6 +244,30 @@ pub const TAKEOVER_AT_KEY: &str = "hub.takeover_at_ms";
 /// How long after a takeover the machines' certificates of the CA before are taken (as known (serial, key) pairs): their lifetime.
 pub const OLD_CA_TRUST_MS: u64 = 90 * 24 * 3600 * 1000;
 
+/// ADR-0086 step 3: the CA of the record a hub took over from, kept for good, and when it took over (`None` when the time kept cannot
+/// be read). Which CA signed a certificate is decided with it at any time; whether such a certificate is still taken, by
+/// [`Self::trusted_at`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviousCa {
+    pub pem: String,
+    pub takeover_at_ms: Option<u64>,
+}
+
+impl PreviousCa {
+    /// Whether its machines' certificates are still taken at `now_ms` (each as a known (serial, key) pair): within
+    /// [`OLD_CA_TRUST_MS`] of the takeover. A takeover time that cannot be read takes none.
+    pub fn trusted_at(&self, now_ms: u64) -> bool {
+        self.takeover_at_ms
+            .is_some_and(|at| now_ms.saturating_sub(at) < OLD_CA_TRUST_MS)
+    }
+
+    /// When they stop being taken (ms), when the takeover time is known.
+    pub fn trusted_until_ms(&self) -> Option<u64> {
+        self.takeover_at_ms
+            .map(|at| at.saturating_add(OLD_CA_TRUST_MS))
+    }
+}
+
 /// A record's protobuf bytes, to keep or hand over (`agora hub takeover` writes the file `agora node follow` reads).
 pub fn encode(r: &HubRecord) -> Option<Vec<u8>> {
     use prost::Message;

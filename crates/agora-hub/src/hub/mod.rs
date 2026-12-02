@@ -993,20 +993,31 @@ impl Hub {
     /// ADR-0086 step 3: the CA of the record this hub took over from (PEM), while its machines' certificates of it are still taken as
     /// known (serial, key) pairs: [`crate::hub_record::OLD_CA_TRUST_MS`] after the takeover. `None` before any takeover and after.
     pub fn previous_ca(&self, now_ms: u64) -> Option<String> {
-        let at = self
+        self.previous_ca_kept()
+            .filter(|p| p.trusted_at(now_ms))
+            .map(|p| p.pem)
+    }
+
+    /// ADR-0086 step 3: the CA of the record this hub took over from and when, whatever the time now: a certificate of it is told
+    /// apart from one of this hub's own CA after the window too, so that it is refused then (white/agent-73's review of 6c7bdd0ab).
+    /// `None` only before any takeover.
+    pub fn previous_ca_kept(&self) -> Option<crate::hub_record::PreviousCa> {
+        let pem = self
+            .store
+            .setting(crate::hub_record::PREVIOUS_CA_KEY)
+            .ok()
+            .flatten()
+            .and_then(|b| String::from_utf8(b).ok())?;
+        let takeover_at_ms = self
             .store
             .setting(crate::hub_record::TAKEOVER_AT_KEY)
             .ok()
             .flatten()
-            .and_then(|b| String::from_utf8(b).ok()?.trim().parse::<u64>().ok())?;
-        if now_ms.saturating_sub(at) >= crate::hub_record::OLD_CA_TRUST_MS {
-            return None;
-        }
-        self.store
-            .setting(crate::hub_record::PREVIOUS_CA_KEY)
-            .ok()
-            .flatten()
-            .and_then(|b| String::from_utf8(b).ok())
+            .and_then(|b| String::from_utf8(b).ok()?.trim().parse::<u64>().ok());
+        Some(crate::hub_record::PreviousCa {
+            pem,
+            takeover_at_ms,
+        })
     }
 
     /// ADR-0086 step 3: the gated record fetch (`GET /.well-known/agora/hub-record/<nonce>/<tag>`): the record in force (after a step
