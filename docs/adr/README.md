@@ -161,3 +161,4 @@ Date: YYYY-MM-DD
 | 0143 | GitHub actions need a signed project decision | Accepted |
 | 0144 | Observe GitHub deliveries and confirm published commits | Accepted |
 | 0145 | A first message for a terminal agent waits for its ready screen | Accepted |
+| 0146 | Attribute unconfirmed GitHub reviews and comments | Proposed |
