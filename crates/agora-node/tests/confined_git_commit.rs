@@ -155,6 +155,23 @@ fn a_confined_agent_commits_in_its_own_worktree() {
                 .output()
                 .unwrap();
             assert!(out.status.success(), "icacls: {out:?}");
+            // `/inheritance:r` keeps explicit entries: on a CI runner (an elevated admin) the test folder and `.git` hold the volume's
+            // `Users`/`Everyone` entries as explicit copies by the time of the refusal (CI run 46859972288, t-783). Drop those from the
+            // folder, and let everything below it inherit only what the folder now passes down.
+            for sid in ["*S-1-5-32-545", "*S-1-1-0", "*S-1-5-11"] {
+                let out = Command::new("icacls")
+                    .arg(&dir)
+                    .args(["/remove:g", sid, "/Q"])
+                    .output()
+                    .unwrap();
+                assert!(out.status.success(), "icacls /remove:g {sid}: {out:?}");
+            }
+            let out = Command::new("icacls")
+                .arg(dir.join("*"))
+                .args(["/reset", "/T", "/C", "/Q"])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "icacls /reset: {out:?}");
             // The test repository must still be the one git finds (never a checkout above it).
             let top = git(&repo, &["rev-parse", "--show-toplevel"]);
             assert!(
