@@ -242,7 +242,8 @@ checkpoint and retention decision.
     machine…" and "Remove the selected agent's workspace…" in its palette (t-617)
 - [ ] **M3.8 Direct client ↔ node terminal path** (ADR-0023): measured against the relay first; built only if the budget needs it
 - [ ] **M3.9 Any machine can be the hub** (ADR-0086, staged)
-  - [ ] export and import; the signed hub record (**schema**); manual takeover with partition tests; continuous replication with a drill; automatic takeover (3+ machines)
+  - [x] export and import (`agora hub export` / `import`, fc346e308, 2026-12-02: the state only, never the keys)
+  - [ ] the signed hub record (**schema**); manual takeover with partition tests; continuous replication with a drill; automatic takeover (3+ machines)
 - [ ] **M3.10 Agent login and accounts**. [ADR-0134](../adr/0134-agent-accounts-are-configured-on-the-node.md)
   (Accepted) starts with node-local account management (built 2026-11-30: `agora node account`). Left: the account's folder for a
   confined agent, `config_dir_env` in shipped manifests after a **human** check per kind, and selection from the window as a separate
