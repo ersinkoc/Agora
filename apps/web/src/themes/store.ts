@@ -197,8 +197,11 @@ export function createThemeStore(env: ThemeStoreEnv = {}) {
 
   const removeTheme = (id: string) => {
     if (!state.user.some((u) => u.id === id)) return;
-    // A dated mark, so the hub's copy on the person's other devices goes too (unless it was edited there since).
-    removed = removedOf([{ uid: metaOf(id).uid, at: now() }, ...removed]);
+    // A dated mark, so the hub's copy on the person's other devices goes too (unless it was edited there since). The mark must be
+    // newer than the edit it deletes, even when both see the same clock tick.
+    const { uid, edited } = metaOf(id);
+    const at = Math.max(now(), Math.min(edited + 1, Number.MAX_SAFE_INTEGER));
+    removed = removedOf([{ uid, at }, ...removed]);
     persistRemoved();
     const user = state.user.filter((u) => u.id !== id);
     persistUser(user);

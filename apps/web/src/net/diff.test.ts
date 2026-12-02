@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  byFolder, changedSpan, countByStatus, fileLines, gapLines, gapsOf, isTruncated, MAX_DIFF_BYTES, matchesFile, pairedLines, parseDiff,
-  lineEndingOnly, parseHunks, sameChange, splitRows, unquote,
+  byFolder, changedSpan, countByStatus, diffSource, fileLines, gapLines, gapsOf, isTruncated, MAX_DIFF_BYTES, matchesFile, pairedLines, parseDiff,
+  lineEndingOnly, parseHunks, readDiff, sameChange, splitRows, unquote,
 } from './diff';
 
 const SAMPLE = `diff --git a/a.txt b/a.txt
@@ -305,5 +305,45 @@ describe('parseHunks', () => {
   it('reads git\'s output too, and nothing without a hunk', () => {
     expect(parseHunks(SAMPLE).added).toBe(2);
     expect(parseHunks('just text')).toEqual({ added: 0, removed: 0, lines: [] });
+  });
+});
+
+describe('diff text at the node byte cap', () => {
+  const header = 'diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+';
+  const firstFile = (size: number) => `${header}${'x'.repeat(size - header.length - 1)}\n`;
+  const path = (name: string) => ({ path: new TextEncoder().encode(name), status: 2 });
+
+  it('does not turn a cut file header into an extra changed file', () => {
+    const nextHeader = 'diff --git a/report.txt b/report';
+    const diff = firstFile(MAX_DIFF_BYTES - nextHeader.length) + nextHeader;
+    const files = readDiff(diffSource({ diff, diffTruncated: true, paths: [path('a.txt'), path('report.txt')] }));
+    expect(files.map((f) => [f.path, !!f.unread, !!f.partial])).toEqual([
+      ['a.txt', false, false], ['report.txt', true, false],
+    ]);
+    expect(readDiff(diffSource({ diff })).map((f) => f.path)).toEqual(['a.txt']);
+  });
+
+  it('keeps the complete path when the cut falls inside a later path line', () => {
+    const nextHeader = 'diff --git a/report.txt b/report.txt\n--- a/report.txt\n+++ b/report';
+    const diff = firstFile(MAX_DIFF_BYTES - nextHeader.length) + nextHeader;
+    const files = readDiff(diffSource({ diff, diffTruncated: true, paths: [path('a.txt'), path('report.txt')] }));
+    expect(files.map((f) => [f.path, !!f.unread, !!f.partial])).toEqual([
+      ['a.txt', false, false], ['report.txt', false, true],
+    ]);
+  });
+
+  it('keeps the complete records of a diff that reaches the cap', () => {
+    const diff = firstFile(MAX_DIFF_BYTES);
+    const files = readDiff(diffSource({ diff, paths: [path('a.txt')], diffTruncated: false }));
+    expect(files.map((f) => [f.path, f.added, !!f.partial])).toEqual([['a.txt', 1, false]]);
+    expect(readDiff(diffSource({ diff })).map((f) => [f.path, f.added, !!f.partial])).toEqual([['a.txt', 1, true]]);
+  });
+
+  it('reads both complete files in an ordinary uncut diff', () => {
+    const diff = firstFile(128) + 'diff --git a/report.txt b/report.txt\n--- a/report.txt\n+++ b/report.txt\n@@ -1 +1 @@\n-old\n+new\n';
+    const files = readDiff(diffSource({ diff, paths: [path('a.txt'), path('report.txt')] }));
+    expect(files.map((f) => [f.path, f.added, !!f.unread, !!f.partial])).toEqual([
+      ['a.txt', 1, false, false], ['report.txt', 1, false, false],
+    ]);
   });
 });

@@ -109,6 +109,31 @@ describe('merging', () => {
     expect(m.value.themes).toEqual([]);
   });
 
+  it.each([
+    { scenario: 'deleting in the same clock tick as the last known edit', delay: 0, remoteEdit: false, names: [] },
+    { scenario: 'deleting after the clock advances', delay: 1, remoteEdit: false, names: [] },
+    { scenario: 'deleting while another device makes a newer edit', delay: 0, remoteEdit: true, names: ['Edited elsewhere'] },
+  ])('$scenario', ({ delay, remoteEdit, names }) => {
+    const at = 1_795_600_000_000;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(at);
+    try {
+      const a = device();
+      const result = a.themes.import(night());
+      if (!result.ok) throw new Error('Expected the Night fixture to import');
+      const [saved] = a.themes.syncSnapshot().themes;
+      if (!saved) throw new Error('Expected a theme to have synced');
+      const remote = remoteOf({ themes: [{
+        uid: saved.uid, edited: saved.edited + (remoteEdit ? 2 : 0), file: writeTheme(saved.theme, remoteEdit ? 'Edited elsewhere' : 'Night'),
+      }] });
+      clock.mockReturnValue(at + delay);
+      a.themes.remove(result.theme.id);
+      expect(a.themes.state().user).toEqual([]);
+      const synced = merge(local(a), remote);
+      expect(synced.themes.themes.map((t) => t.data.name)).toEqual(names);
+      expect(synced.value.themes).toHaveLength(names.length);
+    } finally { clock.mockRestore(); }
+  });
+
   it('lets themes that do not fit wait, kept in the value and shown', () => {
     const a = device();
     for (let i = 0; i < MAX_USER_THEMES; i++) a.themes.import(night(`Mine ${i}`));

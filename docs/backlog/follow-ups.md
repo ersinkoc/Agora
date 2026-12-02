@@ -8,6 +8,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **No cap on a board's tasks** (gmktec/agent-2's G020 (b) recheck, 2026-12-03). The broker limits task creation to 30 a minute but keeps
+  every task (nothing prunes or archives them), and the terminal client keeps at most 4096 tasks and leases that overflow the snapshot
+  (`MAX_OVERFLOW_ITEMS`). One agent can reach a board of about 6000 maximum-title tasks in roughly 3.5 hours, after which the terminal
+  client's board silently misses tasks. Decide a cap or archiving (ADR-0148 proposes archive), or have the terminal client say that it
+  shows only part of the board.
 - **P3 with a literal proxy cut** (ADR-0086 step 3). The partition test shows P3's property (both hubs serve until the old one learns)
   with the old hub stopped and started again. A variant that cuts A↔B and A↔N with a relay (as `hub_dial.rs`'s `Relay` does) while A
   keeps running, then heals it, would show the same over a cut instead of a restart.

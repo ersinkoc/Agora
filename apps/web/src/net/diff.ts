@@ -107,7 +107,7 @@ export const namesAll = (src: DiffSource): boolean => typeof src !== 'string' &&
 /** The files of a diff: a secret one marked and carrying the node's counts (its section has no hunk), then each file the node names
  *  that the text does not reach, marked unread. */
 export function readDiff(src: DiffSource): DiffFile[] {
-  const files = parseDiff(diffText(src));
+  const files = parseDiff(diffText(src), diffCut(src));
   if (typeof src === 'string') return files;
   const secret = src.secretFiles ?? [];
   const by = new Map(secret.map((c) => [c.path, c]));
@@ -226,7 +226,7 @@ export function parseHunks(text: string): Pick<DiffFile, 'added' | 'removed' | '
   return out;
 }
 
-export function parseDiff(text: string): DiffFile[] {
+export function parseDiff(text: string, cut = isTruncated(text)): DiffFile[] {
   const files: DiffFile[] = [];
   let cur: DiffFile | undefined;
   let hunk: DiffHunk | undefined;
@@ -235,7 +235,10 @@ export function parseDiff(text: string): DiffFile[] {
   let oldLeft = 0;
   let newLeft = 0;
   const lines = text.split('\n');
-  if (lines[lines.length - 1] === '') lines.pop();
+  const tail = lines.at(-1);
+  // The byte cap can cut a record in half. If it is the next file's header, the preceding file is complete.
+  const cutAtNextFile = cut && tail?.startsWith('diff --git ');
+  if (cut || tail === '') lines.pop();
   for (const line of lines) {
     const cr = line.endsWith('\r');
     const raw = cr ? line.slice(0, -1) : line;
@@ -298,7 +301,7 @@ export function parseDiff(text: string): DiffFile[] {
       }
     }
   }
-  if (isTruncated(text) && files.length > 0) (files[files.length - 1] as DiffFile).partial = true;
+  if (cut && !cutAtNextFile && cur) cur.partial = true;
   return files;
 }
 

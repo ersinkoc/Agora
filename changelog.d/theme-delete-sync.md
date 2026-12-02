@@ -1,0 +1,1 @@
+- Deleting a theme no longer brings it back during sync when the deletion and last known edit have the same timestamp (ADR-0113).
