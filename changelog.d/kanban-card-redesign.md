@@ -1,0 +1,1 @@
+- The web task board has compact cards, parent links, subtask progress, and quick agent and machine filters. Multi-machine projects can group tasks by machine.

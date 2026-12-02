@@ -1,16 +1,16 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { useContext, useEffect, useId, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { t } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
-import { COLUMN_PAGE, HELD_SHOWN, OWNER_MAX, TITLE_MAX, plain, type ColumnId } from './boardColumns';
-import { ALL_TASKS, BOARD_GROUPS, BOARD_SORTS, FILTER_MAX, STATUS_COLUMN, lanesOf, type BoardQuery, type Lane } from './boardChores';
+import { COLUMN_PAGE, OWNER_MAX, STATUS_COLUMN, plain, type ColumnId } from './boardColumns';
+import { ALL_TASKS, BOARD_GROUPS, BOARD_SORTS, FILTER_MAX, choreTasks, filterChoices, lanesOf, type BoardGroup, type BoardIdentity, type BoardQuery, type Lane } from './boardChores';
 import { belowAnotherDialog } from './dialogStack';
 import { GiveButton, useCanGive } from './GiveTask';
 import { giveTaskOf } from '../net/give';
 import { Icon, type IconName } from './Icon';
-import { Button, EmptyState, SegmentedControl, StatusPill, Tag, type Tone } from './kit';
-import { TaskAnchor } from './TaskAnchor';
-import { NoAskBadge } from './NoAskBadge';
+import { AgentAvatar, Button, EmptyState, SegmentedControl, StatusPill, Tag, type Tone } from './kit';
+import { TaskAnchor, TaskContextButton } from './TaskAnchor';
+import { assignMachineColours, defaultMachineColour, machineColourVar, useMachineColours, type MachineColour } from '../net/machineColour';
 import { BoardHandoffs } from './BoardHandoffs';
 import { BoardReview } from './BoardReview';
 import { BoardPickup, BoardPickupContext, PickupMark } from './BoardPickup';
@@ -24,89 +24,151 @@ import { BoardTaskNavigation, canOpenTaskContext, type TaskContextAction } from 
 // count say the same, so the colour is never the only sign.
 const COLUMN_LOOK: Record<ColumnId, { tone: Tone; icon: IconName }> = { backlog: { tone: 'plain', icon: 'stack' }, doing: { tone: 'working', icon: 'play' }, review: { tone: 'plain', icon: 'files' }, done: { tone: 'finished', icon: 'check' } };
 
-const CONTEXT_ACTIONS = [
-  ['conversation', 'chat-log'],
-  ['files', 'console-files'],
-  ['history', 'console-history'],
-] as const satisfies readonly [TaskContextAction, string][];
+const CONTEXT_ACTIONS: readonly TaskContextAction[] = ['conversation', 'files', 'history'];
 
-function OwnerContext({ task, projectId, onNavigate }: { task: BoardTaskModel; projectId: string; onNavigate?: () => void }) {
+function OwnerActions({ task, projectId, onNavigate }: { task: BoardTaskModel; projectId: string; onNavigate?: () => void }) {
   const actions = useContext(BoardTaskNavigation);
   const context = task.context;
   if (!context) return null;
   if (context.anchor) return <TaskAnchor context={context} task={task} />;
-  const buttons = CONTEXT_ACTIONS.filter(([action]) => actions[action] && canOpenTaskContext(context, action));
-  return (
-    <div className="grid min-w-0 gap-1 text-xs text-muted">
-      <dl className="m-0 grid min-w-0 gap-0.5">
-        <dt>{t('board-card-workspace')}</dt>
-        <dd dir="auto" className="m-0 font-mono wrap-anywhere">{plain(context.path, 240)}</dd>
-        {context.branch && <>
-          <dt>{t('board-card-branch')}</dt>
-          <dd dir="auto" className="m-0 font-mono wrap-anywhere">{plain(context.branch, 120)}</dd>
-        </>}
-      </dl>
-      {buttons.length > 0 && <div className="flex flex-wrap gap-1">
-        {buttons.map(([action, label]) => <Button key={action} variant="ghost" size="sm" className="min-h-11" onClick={() => {
-          if (actions[action]?.({ projectId, taskId: task.id, agentId: context.agentId })) onNavigate?.();
-        }}>{t(label)}</Button>)}
-      </div>}
-    </div>
-  );
+  return CONTEXT_ACTIONS.map(action => actions[action] && canOpenTaskContext(context, action) &&
+    <TaskContextButton key={action} action={action} onClick={() => {
+      if (actions[action]?.({ projectId, taskId: task.id, agentId: context.agentId })) onNavigate?.();
+    }} />);
 }
 
-// `give`: the board this card is on, when its Backlog cards offer "Give to an agent" (ADR-0095 step 2). `column`: the card says which column
-// it is in (the board is grouped by agent, so its lane does not say it).
-function Card({ task, projectId, give, review, column, onNavigate }: { task: BoardTaskModel; projectId: string; give?: { projectId: string; project: string }; review?: boolean; column?: boolean; onNavigate?: () => void }) {
-  const held = task.held ?? [];
+function MachineDot({ id, colours }: { id: string; colours: ReadonlyMap<string, MachineColour> }) {
+  return <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: machineColourVar(colours.get(id) ?? defaultMachineColour(id)) }} />;
+}
+
+function TaskChips({ task, colours }: { task: BoardTaskModel; colours: ReadonlyMap<string, MachineColour> }) {
+  const folder = task.context?.path;
+  const branch = task.context?.branch;
+  return <div className="flex min-w-0 flex-wrap items-center gap-1 empty:hidden">
+    {task.owner && <span className="inline-flex max-w-full items-center gap-1.5 rounded-s bg-surface-0 px-1.5 py-0.5 text-caption text-muted">
+      {task.ownerAvatar ? <AgentAvatar {...task.ownerAvatar} size="s" /> : <Icon name="terminal" className="size-3.5 shrink-0" />}
+      <span className="min-w-0 truncate" dir="auto" title={visible(task.owner)}>{plain(task.owner, OWNER_MAX)}</span>
+      {task.status === 'claimed' && task.ownerState && <StatusPill state={task.ownerState} />}
+    </span>}
+    {task.machine && <span title={visible(task.machine.name)} className="kit-tag max-w-36 gap-1">
+      <MachineDot id={task.machine.id} colours={colours} />
+      <span className="min-w-0 truncate" dir="auto">{plain(task.machine.name, OWNER_MAX)}</span>
+    </span>}
+    {branch && <span title={visible(branch)} className="kit-tag max-w-32 gap-1 font-mono">
+      <Icon name="branch" className="size-3 shrink-0" /><span dir="auto" className="min-w-0 truncate">{plain(branch, 32)}</span>
+    </span>}
+    {folder && <span title={visible(folder)} className="kit-tag max-w-32 gap-1">
+      <Icon name="folder" className="size-3 shrink-0" /><span dir="auto" className="min-w-0 truncate">{plain(folder.split(/[\\/]+/).filter(Boolean).at(-1) ?? folder, 32)}</span>
+    </span>}
+  </div>;
+}
+
+function HeldFiles({ paths }: { paths: string[] }) {
+  const [open, setOpen] = useState(false);
+  return <details className="group min-w-0 text-caption text-muted" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary className="flex cursor-pointer list-none items-center gap-1 rounded-xs pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
+      <Icon name="chevron" className="size-3 shrink-0 group-open:rotate-90 rtl:rotate-180" />
+      {t('board-card-holds', { count: paths.length })}
+    </summary>
+    {open && <div className="mt-1 grid max-h-32 gap-1 overflow-auto ps-4">
+      {paths.map(path => <code key={path} dir="ltr" title={visible(path)} className="truncate font-mono">{plain(path, 120)}</code>)}
+    </div>}
+  </details>;
+}
+
+function Card({ task, projectId, give, review, column, onNavigate, selected, onSelect, onParent, colours }: {
+  task: BoardTaskModel;
+  projectId: string;
+  give?: BoardModel;
+  review?: boolean;
+  column: boolean;
+  onNavigate?: () => void;
+  selected: boolean;
+  onSelect: () => void;
+  onParent: (id: string) => void;
+  colours: ReadonlyMap<string, MachineColour>;
+}) {
+  const actions = useRef<HTMLDivElement>(null);
+  const actionsId = useId();
+  const title = visible(task.title).trim() || t('board-task-untitled');
+  const parentTitle = task.parent && (visible(task.parent.title).trim() || t('board-task-untitled'));
+  const parentId = task.parent?.id;
   return (
-    <li className="kit-card kit-card--dense min-w-0 gap-1.5" data-task-id={task.id}>
-      {column && <span className="w-fit"><Tag>{t(`board-col-${STATUS_COLUMN[task.status] ?? 'backlog'}`)}</Tag></span>}
-      {/* Task text is untrusted: plain text only, cut short, never HTML or a link. */}
-      <span dir="auto" className={`break-words ${task.status === 'done' ? 'text-muted' : 'font-medium'}`}>{plain(task.title, TITLE_MAX) || t('board-task-untitled')}</span>
-      {task.parent && <span dir="auto" className="break-words text-xs text-muted">
-        {t('board-card-parent-task', { title: plain(task.parent.title, TITLE_MAX) || t('board-task-untitled') })}
-      </span>}
-      {task.subtasks && <span className="text-xs text-muted">
-        {t('board-card-subtask-progress', { accepted: task.subtasks.accepted, total: task.subtasks.total })}
-      </span>}
-      {/* ADR-0131: its current (or finished) claim is the one a rule made, not one a person gave. */}
-      {task.pickedUp && task.status !== 'open' && <span className="break-words text-xs text-muted">{t('board-card-picked-up')}</span>}
-      {task.status !== 'open' && task.owner && <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-muted">
-        <span className="min-w-0 break-words">{t('board-card-owner', { name: plain(task.owner, OWNER_MAX) })}</span>
-        {task.status === 'claimed' && task.ownerState && <StatusPill state={task.ownerState} />}
-        {task.status === 'claimed' && <NoAskBadge agent={{ skipsPermissions: task.ownerSkips }} />}
-      </span>}
-      {task.context && <OwnerContext task={task} projectId={projectId} onNavigate={onNavigate} />}
-      {task.status === 'claimed' && held.length > 0 && <span className="grid min-w-0 gap-1 text-xs text-muted">
-        <span>{t('board-card-holds', { count: held.length })}</span>
-        {held.slice(0, HELD_SHOWN).map((path) => <code key={path} dir="ltr" className="truncate font-mono">{plain(path, 80)}</code>)}
-        {held.length > HELD_SHOWN && <span>{t('board-card-more-paths', { count: held.length - HELD_SHOWN })}</span>}
-      </span>}
-      {task.review && task.taskId && <BoardReview key={task.review.revision} projectId={projectId} taskId={task.taskId} review={task.review} />}
-      {task.handoffs && <BoardHandoffs deliveries={task.handoffs} />}
-      {give && task.status === 'open' && <GiveButton task={giveTaskOf(give, task)} />}
-      {review && task.status === 'open' && task.taskId && <PickupMark projectId={projectId} taskId={task.taskId} marked={!!task.pickup} />}
+    <li className={`kit-card kit-card--dense min-w-0 gap-2 ${selected ? 'ring-2 ring-accent' : ''}`} data-task-id={task.id} data-selected={selected || undefined}
+      onClick={event => {
+        if (event.target instanceof Element && event.currentTarget.contains(event.target) && !event.target.closest('button, a, summary, input, [tabindex]')) onSelect();
+      }}>
+      <button type="button" className="line-clamp-2 min-w-0 cursor-pointer rounded-xs text-start text-strong font-semibold wrap-anywhere"
+        dir="auto" title={title} aria-pressed={selected} aria-controls={actionsId} data-task-select={task.id} onClick={event => {
+          onSelect();
+          if (event.detail === 0) actions.current?.querySelector<HTMLElement>('button:not([disabled]), a[href], summary')?.focus();
+        }}>{title}</button>
+      <TaskChips task={task} colours={colours} />
+      {task.subtasks && <div className="flex items-center gap-2 text-caption text-muted">
+        <progress className="h-1 min-w-0 flex-1 appearance-none overflow-hidden rounded-full bg-surface-0 [&::-moz-progress-bar]:bg-finished [&::-webkit-progress-bar]:bg-surface-0 [&::-webkit-progress-value]:bg-finished"
+          value={task.subtasks.accepted} max={task.subtasks.total} aria-label={t('board-card-subtask-progress', { accepted: task.subtasks.accepted, total: task.subtasks.total })} />
+        <span aria-hidden="true" className="tabular-nums">{task.subtasks.accepted}/{task.subtasks.total}</span>
+      </div>}
+      {parentTitle && (parentId
+        ? <button type="button" className="flex min-w-0 items-center gap-1 rounded-xs text-start text-caption text-accent hover:underline pointer-coarse:min-h-11"
+          title={parentTitle} aria-label={t('board-card-parent-task', { title: parentTitle })} onClick={() => onParent(parentId)}>
+          <span aria-hidden>↳</span><span className="min-w-0 truncate" dir="auto">{parentTitle}</span>
+        </button>
+        : <span className="truncate text-caption text-muted" dir="auto" title={parentTitle}>↳ {parentTitle}</span>)}
+      {(task.status === 'claimed' || task.status === 'review') && !!task.held?.length && <HeldFiles paths={task.held} />}
+      <div ref={actions} id={actionsId} role="group" aria-label={t('board-card-actions')} className="flex min-w-0 flex-wrap items-center gap-1 empty:hidden">
+        <OwnerActions task={task} projectId={projectId} onNavigate={onNavigate} />
+        {task.review && task.taskId && <BoardReview key={task.review.revision} projectId={projectId} taskId={task.taskId} review={task.review} />}
+        {give && <GiveButton task={giveTaskOf(give, task)} />}
+        {review && task.status === 'open' && task.taskId && <PickupMark projectId={projectId} taskId={task.taskId} marked={!!task.pickup} />}
+        {task.handoffs && <div className="w-full"><BoardHandoffs deliveries={task.handoffs} /></div>}
+      </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-1 empty:hidden">
+        {column && <Tag>{t(`board-col-${STATUS_COLUMN[task.status]}`)}</Tag>}
+        {task.pickedUp && task.status !== 'open' && <Tag>{t('board-card-picked-up')}</Tag>}
+        {task.status === 'claimed' && task.ownerSkips && <Tag><span className="inline-flex items-center gap-1 text-risk"><Icon name="bolt" className="size-3" />{t('board-card-does-not-ask')}</span></Tag>}
+      </div>
     </li>
   );
 }
 
-// A lane's header: a column's mark, word and hue, or an agent's name (the tasks nobody holds yet are "Nobody yet").
-function LaneHead({ lane, id }: { lane: Lane; id: string }) {
-  const look = lane.by === 'column' ? COLUMN_LOOK[lane.column] : { tone: (lane.agent ? 'working' : 'plain') as Tone, icon: (lane.agent ? 'terminal' : 'stack') as IconName };
-  const name = lane.by === 'column' ? t(`board-col-${lane.column}`) : lane.agent || t('board-lane-nobody');
+function LaneHead({ lane, id, colours }: { lane: Lane; id: string; colours: ReadonlyMap<string, MachineColour> }) {
+  const look = lane.by === 'column' ? COLUMN_LOOK[lane.column]
+    : lane.by === 'machine' ? { tone: 'plain', icon: 'monitor' } as const
+    : lane.agent ? { tone: 'working', icon: 'terminal' } as const : { tone: 'plain', icon: 'stack' } as const;
+  const name = lane.by === 'column' ? t(`board-col-${lane.column}`)
+    : lane.by === 'machine' ? lane.machine.name || t('board-lane-no-machine') : lane.agent || t('board-lane-nobody');
   return (
-    <h3 id={id} className={`m-0 flex items-center gap-2 px-1 pt-0.5 text-strong font-semibold normal-case tracking-normal text-ink kit-tone-${look.tone}`}>
+    <h3 id={id} className={`m-0 flex items-center gap-2 border-b border-line px-1 pb-2 text-strong font-semibold normal-case tracking-normal text-ink kit-tone-${look.tone}`}>
       <span aria-hidden className="kit-chip size-6!"><Icon name={look.icon} className="size-3.5" /></span>
-      <span className="min-w-0 flex-1 truncate" dir="auto">{name}</span><Tag>{lane.total}</Tag>
+      {lane.by === 'machine' && lane.machine.id && <MachineDot id={lane.machine.id} colours={colours} />}
+      <span className="min-w-0 flex-1 truncate" dir="auto" title={visible(name)}>{visible(name)}</span><Tag>{lane.total}</Tag>
     </h3>
   );
 }
 
-// ADR-0096 decision 6: filter, sort and group, done here over the board's data (boardChores.ts); nothing is sent and no task changes.
-function BoardTools({ query, onChange, shown, total }: { query: BoardQuery; onChange: (q: BoardQuery) => void; shown: number; total: number }) {
+function BoardTools({ query, onChange, shown, tasks, groups, colours }: {
+  query: BoardQuery;
+  onChange: (q: BoardQuery) => void;
+  shown: number;
+  tasks: BoardTaskModel[];
+  groups: readonly BoardGroup[];
+  colours: ReadonlyMap<string, MachineColour>;
+}) {
+  const facets = (by: 'agent' | 'machine', items: BoardIdentity[]) => items.length > 0 &&
+    <div role="group" aria-label={t(`board-filter-${by}`)} className="flex min-w-0 flex-wrap items-center gap-1">
+      <span className="text-caption text-muted">{t(`board-filter-${by}`)}</span>
+      {items.map(({ id, name }) => <button key={id} type="button" aria-pressed={query[by] === id} title={visible(name)}
+        className="kit-tag max-w-48 cursor-pointer gap-1 hover:text-ink aria-pressed:bg-surface-raised aria-pressed:text-accent aria-pressed:ring-1 aria-pressed:ring-accent pointer-coarse:min-h-11"
+        onClick={() => onChange({ ...query, [by]: query[by] === id ? undefined : id })}>
+        {by === 'machine' && <MachineDot id={id} colours={colours} />}
+        <span className="min-w-0 truncate" dir="auto">{plain(name, OWNER_MAX)}</span>
+      </button>)}
+    </div>;
+  const agents = filterChoices(tasks, query, 'agent');
+  const machines = filterChoices(tasks, query, 'machine');
   return (
-    <div data-board-tools="" className="flex flex-none flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-surface-0 px-3 py-2">
+    <div data-board-tools="" className="flex max-h-[45%] flex-none flex-wrap items-center gap-x-3 gap-y-2 overflow-auto border-b border-line bg-surface-0 px-3 py-2">
       <label className="flex min-w-0 flex-[1_1_14rem] items-center gap-2">
         <Icon name="search" className="size-4 shrink-0 text-muted" />
         <input type="search" value={query.text} maxLength={FILTER_MAX} aria-label={t('board-filter-label')} placeholder={t('board-filter-placeholder')}
@@ -116,9 +178,13 @@ function BoardTools({ query, onChange, shown, total }: { query: BoardQuery; onCh
         <SegmentedControl label={t('board-sort-label')} value={query.sort} onChange={(sort) => onChange({ ...query, sort })}
           items={BOARD_SORTS.map((v) => ({ value: v, label: t(`board-sort-${v}`), title: t(`board-sort-${v}`) }))} />
         <SegmentedControl label={t('board-group-label')} value={query.group} onChange={(group) => onChange({ ...query, group })}
-          items={BOARD_GROUPS.map((v) => ({ value: v, label: t(`board-group-${v}`), title: t(`board-group-${v}`) }))} />
+          items={groups.map((v) => ({ value: v, label: t(`board-group-${v}`), title: t(`board-group-${v}`) }))} />
       </div>
-      {query.text.trim() && <span role="status" className="text-caption text-muted">{t('board-filter-count', { count: shown, total })}</span>}
+      {(agents.length > 0 || machines.length > 0) && <div className="flex w-full min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
+        {facets('agent', agents)}
+        {facets('machine', machines)}
+      </div>}
+      {(query.text.trim() || query.agent || query.machine) && <span role="status" className="text-caption text-muted">{t('board-filter-count', { count: shown, total: tasks.length })}</span>}
     </div>
   );
 }
@@ -126,31 +192,59 @@ function BoardTools({ query, onChange, shown, total }: { query: BoardQuery; onCh
 export function BoardColumns({ board, onNavigate }: { board: BoardModel; onNavigate?: () => void }) {
   const [shown, setShown] = useState<Record<string, number>>({});
   const [query, setQuery] = useState<BoardQuery>(ALL_TASKS);
-  // Another project's board starts as the whole board again: its filter, order and grouping are this board's only.
-  useEffect(() => { setShown({}); setQuery(ALL_TASKS); }, [board.projectId]);
-  const lanes = lanesOf(board.tasks, query, shown, board.reviewEnabled);
+  const [selected, setSelected] = useState<string>();
+  const [reveal, setReveal] = useState<{ id: string }>();
+  const root = useRef<HTMLDivElement>(null);
+  const headingPrefix = useId();
+  const projectMachines = useMemo(() => {
+    const ids = new Set(board.folders.map(folder => folder.nodeId));
+    for (const task of board.tasks) if (task.machine) ids.add(task.machine.id);
+    return [...ids];
+  }, [board.folders, board.tasks]);
+  const chosenColours = useMachineColours();
+  const colours = useMemo(() => assignMachineColours(board.machineIds ?? projectMachines, chosenColours), [board.machineIds, projectMachines, chosenColours]);
+  const groups = projectMachines.length > 1 ? BOARD_GROUPS : BOARD_GROUPS.filter(group => group !== 'machine');
+  const activeQuery = groups.includes(query.group) ? query : { ...query, group: 'column' } as const;
+  const changeQuery = (next: BoardQuery) => { setQuery(next); setShown({}); setReveal(undefined); };
+  // Each project starts with its full board.
+  useEffect(() => { setShown({}); setQuery(ALL_TASKS); setSelected(undefined); setReveal(undefined); }, [board.projectId]);
+  useLayoutEffect(() => {
+    if (!reveal) return;
+    const buttons = root.current?.querySelectorAll<HTMLButtonElement>('[data-task-select]');
+    if (buttons) [...buttons].find(button => button.dataset.taskSelect === reveal.id)?.focus();
+  }, [reveal]);
+  const focusParent = (id: string) => {
+    const parent = board.tasks.find(task => task.id === id);
+    if (!parent) return;
+    if (!choreTasks([parent], activeQuery).length) changeQuery({ ...activeQuery, text: '', agent: undefined, machine: undefined });
+    setSelected(id);
+    setReveal({ id });
+  };
+  const lanes = lanesOf(board.tasks, activeQuery, shown, board.reviewEnabled, reveal?.id);
   const canGive = useCanGive(board.projectId);
   if (board.tasks.length === 0) return <div className="grid min-h-0 flex-1 place-content-center bg-surface-0 p-3"><EmptyState icon="board" title={t('board-view-empty-title')} line={t('board-view-empty-hint')} /></div>;
   const matching = lanes.reduce((n, l) => n + l.total, 0);
-  const columns = query.group === 'column' ? lanes.length : 0;
-  // The cards are kit cards on surface-1 over the board's surface-0, so they stand apart in both themes; a lane is a quiet frame with its header.
+  const columns = activeQuery.group === 'column' ? lanes.length : 0;
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <BoardTools query={query} onChange={(q) => { setQuery(q); setShown({}); }} shown={matching} total={board.tasks.length} />
+    <div ref={root} className="flex min-h-0 flex-1 flex-col">
+      <BoardTools query={activeQuery} onChange={changeQuery} shown={matching} tasks={board.tasks} groups={groups} colours={colours} />
       {matching === 0 ? <div className="grid min-h-0 flex-1 place-content-center bg-surface-0 p-3">
-        <EmptyState icon="search" title={t('board-filter-none-title')} line={t('board-filter-none-hint')} action={<Button onClick={() => setQuery({ ...query, text: '' })}>{t('board-filter-clear')}</Button>} />
-      </div> : <div className={`grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-auto bg-surface-0 p-3 ${columns === 4 ? 'md:grid-cols-2 xl:grid-cols-4' : columns ? 'md:grid-cols-3' : 'md:grid-cols-[repeat(auto-fill,minmax(16rem,1fr))]'}`}>
+        <EmptyState icon="search" title={t('board-filter-none-title')} line={t('board-filter-none-hint')}
+          action={<Button onClick={() => changeQuery({ ...activeQuery, text: '', agent: undefined, machine: undefined })}>{t('board-filter-clear')}</Button>} />
+      </div> : <div data-board-lanes="" className={`grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-auto bg-surface-0 p-3 ${columns === 4 ? 'md:grid-cols-2 xl:grid-cols-4' : columns ? 'md:grid-cols-3' : 'md:grid-cols-[repeat(auto-fill,minmax(16rem,1fr))]'}`}>
         {lanes.map((lane, i) => {
-          const headId = lane.by === 'column' ? `board-col-${lane.column}` : `board-lane-${i}`;
+          const headId = `${headingPrefix}-${i}`;
           return (
-            <section key={lane.id} aria-labelledby={headId} data-column={lane.by === 'column' ? lane.column : undefined} data-lane={lane.by === 'agent' ? lane.agent || '-' : undefined}
+            <section key={lane.id} aria-labelledby={headId} data-column={lane.by === 'column' ? lane.column : undefined}
+              data-lane={lane.by === 'agent' ? lane.agent || '-' : lane.by === 'machine' ? lane.machine.id || '-' : undefined}
               className="grid min-w-0 content-start gap-2 rounded-m border border-line p-2">
-              <LaneHead lane={lane} id={headId} />
-              {lane.total === 0 ? <p className="m-0 rounded-s border border-dashed border-line px-3 py-4 text-center text-xs text-muted">{lane.by === 'column' ? t(`board-col-${lane.column}-empty`) : ''}</p> : <ul className="m-0 grid list-none gap-2 p-0">
-                {lane.cards.map((task) => <Card key={task.id} task={task} projectId={board.projectId} onNavigate={onNavigate} column={lane.by === 'agent'}
+              <LaneHead lane={lane} id={headId} colours={colours} />
+              {lane.total === 0 && lane.by === 'column' ? <p className="m-0 rounded-s border border-dashed border-line px-3 py-4 text-center text-caption text-muted">{t(`board-col-${lane.column}-empty`)}</p> : <ul className="m-0 grid list-none gap-2 p-0">
+                {lane.cards.map((task) => <Card key={task.id} task={task} projectId={board.projectId} onNavigate={onNavigate} column={lane.by !== 'column'}
+                  selected={task.id === selected} onSelect={() => setSelected(task.id)} onParent={focusParent} colours={colours}
                   give={canGive && task.status === 'open' ? board : undefined} review={board.reviewEnabled} />)}
               </ul>}
-              {lane.total > lane.cards.length && <button type="button" className="kit-btn kit-btn--ghost kit-btn--sm" onClick={() => setShown({ ...shown, [lane.id]: lane.cards.length + COLUMN_PAGE })}>
+              {lane.total > lane.cards.length && <button type="button" className="kit-btn kit-btn--ghost kit-btn--sm" onClick={() => setShown({ ...shown, [lane.id]: (shown[lane.id] ?? COLUMN_PAGE) + COLUMN_PAGE })}>
                 {t('board-show-more', { count: lane.cards.length, total: lane.total })}
               </button>}
             </section>

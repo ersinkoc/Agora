@@ -1255,10 +1255,10 @@ interface BoardTaskContext {
   online: boolean;
   conversation: boolean;
 }
-export interface BoardTaskModel { pickup?: boolean; pickedUp?: { atMs: number }; id: string; taskId?: string; title: string; status: 'open' | 'claimed' | 'review' | 'done'; review?: TaskReviewModel; owner: string; ownerId?: string; context?: BoardTaskContext; ownerState?: UiState; ownerSkips?: boolean; held?: string[]; handoffs?: HandoffDeliveryModel[]; parent?: { title: string }; subtasks?: SubtaskProgress }
+export interface BoardTaskModel { machine?: { id: string; name: string }; ownerAvatar?: { kind: string; accent: string }; pickup?: boolean; pickedUp?: { atMs: number }; id: string; taskId?: string; title: string; status: 'open' | 'claimed' | 'review' | 'done'; review?: TaskReviewModel; owner: string; ownerId?: string; context?: BoardTaskContext; ownerState?: UiState; ownerSkips?: boolean; held?: string[]; handoffs?: HandoffDeliveryModel[]; parent?: { id?: string; title: string }; subtasks?: SubtaskProgress }
 export interface BoardLeaseModel { path: string; holder: string; expiresAtMs: number }
 export interface BoardFolderModel { nodeId: string; machine: string; path: string }
-export interface BoardModel { projectId: string; project: string; reviewEnabled?: boolean; folders: BoardFolderModel[]; tasks: BoardTaskModel[]; leases: BoardLeaseModel[] }
+export interface BoardModel { machineIds?: readonly string[]; projectId: string; project: string; reviewEnabled?: boolean; folders: BoardFolderModel[]; tasks: BoardTaskModel[]; leases: BoardLeaseModel[] }
 
 function anchoredContext(v: View, projectId: string, anchor: agora.v1.TaskAnchor.$Properties, workspaceIds: ReadonlyMap<string, string>): BoardTaskContext | undefined {
   const agentId = anchor.agentId ?? '';
@@ -1317,6 +1317,7 @@ function taskContext(v: View, projectId: string, owner: AgentTileModel | undefin
 // A project has a board even before its first task or file lock. Agent names replace ids in its rows.
 export function boards(v: View, workspaceIds: ReadonlyMap<string, string> = new Map()): BoardModel[] {
   const agents = new Map(tiles(v).map((t) => [t.id, t]));
+  const machineIds = [...v.nodes].filter(([, node]) => !node.forgotten).map(([id]) => id);
   const label = (id: string) => agents.get(id)?.name ?? id;
   // Index once by logical identity; selected subdirectories in a Git checkout describe the same project root.
   const contexts = new Map<string, { project: string; folders: Map<string, BoardFolderModel> }>();
@@ -1347,7 +1348,7 @@ export function boards(v: View, workspaceIds: ReadonlyMap<string, string> = new 
     if (!b) {
       const context = contexts.get(id);
       const folders = [...(context?.folders.values() ?? [])].sort((a, b) => a.nodeId.localeCompare(b.nodeId) || a.path.localeCompare(b.path));
-      by.set(id, (b = { projectId: id, project: context?.project || id, ...(v.reviewProjects.has(id) ? { reviewEnabled: true } : {}), folders, tasks: [], leases: [] }));
+      by.set(id, (b = { machineIds, projectId: id, project: context?.project || id, ...(v.reviewProjects.has(id) ? { reviewEnabled: true } : {}), folders, tasks: [], leases: [] }));
     }
     return b;
   };
@@ -1374,9 +1375,12 @@ export function boards(v: View, workspaceIds: ReadonlyMap<string, string> = new 
     const owner = t.ownerId ? agents.get(t.ownerId) : undefined;
     const context = t.anchor ? anchoredContext(v, t.projectId, t.anchor, workspaceIds) : taskContext(v, t.projectId, owner);
     const review = v.reviews.get(id);
-    const parent = t.parentTaskId ? v.tasks.get(`${t.projectId}/${t.parentTaskId}`) : undefined;
+    const parentId = t.parentTaskId ? `${t.projectId}/${t.parentTaskId}` : undefined;
+    const parent = parentId ? v.tasks.get(parentId) : undefined;
+    const machineId = context?.anchor?.node ?? owner?.machineId;
+    const machineName = context?.anchor?.machine ?? owner?.machine;
     const progress = subtasks.get(id);
-    board(t.projectId).tasks.push({ ...(context ? { context } : {}), id, taskId: id.slice(t.projectId.length + 1), title: t.title, status: review?.state === 'pending' ? 'review' : t.done ? 'done' : t.ownerId ? 'claimed' : 'open', ...(review ? { review } : {}), owner: t.ownerId ? label(t.ownerId) : '', ...(t.ownerId ? { ownerId: t.ownerId } : {}), ownerState: owner?.state, ownerSkips: owner?.skipsPermissions, held: t.ownerId ? heldBy.get(t.ownerId) ?? [] : [], handoffs: handoffsByTask.get(id)?.reverse(), ...(parent ? { parent: { title: parent.title } } : {}), ...(progress ? { subtasks: progress } : {}),
+    board(t.projectId).tasks.push({ ...(context ? { context } : {}), ...(machineId ? { machine: { id: machineId, name: machineName || machineId } } : {}), ...(owner?.kind ? { ownerAvatar: { kind: owner.kind, accent: owner.accent } } : {}), id, taskId: id.slice(t.projectId.length + 1), title: t.title, status: review?.state === 'pending' ? 'review' : t.done ? 'done' : t.ownerId ? 'claimed' : 'open', ...(review ? { review } : {}), owner: t.ownerId ? label(t.ownerId) : '', ...(t.ownerId ? { ownerId: t.ownerId } : {}), ownerState: owner?.state, ownerSkips: owner?.skipsPermissions, held: t.ownerId ? heldBy.get(t.ownerId) ?? [] : [], handoffs: handoffsByTask.get(id)?.reverse(), ...(parent ? { parent: { id: parentId, title: parent.title } } : {}), ...(progress ? { subtasks: progress } : {}),
       ...(t.pickupEligible ? { pickup: true } : {}), ...(t.pickedUp && t.ownerId && t.pickedUp.agentId === t.ownerId ? { pickedUp: { atMs: t.pickedUp.atMs } } : {}) });
   }
   // A lease belongs to its holder's project.

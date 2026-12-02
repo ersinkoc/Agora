@@ -187,7 +187,7 @@ describe('a closed agent is finished', () => {
 it('lists a registered project before its first task or file lock', () => {
   const view = fromSnapshot({ checkouts: [{ checkoutId: 'c', projectId: 'p', nodeId: 'machine', path: '/work/repo' }] });
   expect(boards(view)).toEqual([{
-    projectId: 'p', project: 'repo', folders: [{ nodeId: 'machine', machine: 'machine', path: '/work/repo' }], tasks: [], leases: [],
+    machineIds: [], projectId: 'p', project: 'repo', folders: [{ nodeId: 'machine', machine: 'machine', path: '/work/repo' }], tasks: [], leases: [],
   }]);
 });
 

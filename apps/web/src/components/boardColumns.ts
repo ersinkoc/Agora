@@ -5,21 +5,29 @@ import { visible as showHidden } from '../net/hidden';
 // Backlog = open (nobody holds it), Doing = claimed, Done = done. Pure: no I/O, no state.
 export type ColumnId = 'backlog' | 'doing' | 'review' | 'done';
 export const COLUMN_ORDER: readonly ColumnId[] = ['backlog', 'doing', 'done'];
-const STATUS_COLUMN: Record<BoardTaskModel['status'], ColumnId> = { open: 'backlog', claimed: 'doing', review: 'review', done: 'done' };
+export const STATUS_COLUMN: Record<BoardTaskModel['status'], ColumnId> = { open: 'backlog', claimed: 'doing', review: 'review', done: 'done' };
 
 // A spammed board must not freeze the window: a column draws this many cards, more on request.
 export const COLUMN_PAGE = 200;
 export const TITLE_MAX = 120; // task text is untrusted; a card shows a short cut of it
 export const OWNER_MAX = 48;
-export const HELD_SHOWN = 3;
 
 export interface Column { id: ColumnId; total: number; cards: BoardTaskModel[] }
 
-export function columnsOf(tasks: readonly BoardTaskModel[], shown: Partial<Record<ColumnId, number>> = {}, review = false): Column[] {
+export function columnsOf(tasks: readonly BoardTaskModel[], shown: Partial<Record<ColumnId, number>> = {}, review = false, revealId?: string): Column[] {
   const all: Record<ColumnId, BoardTaskModel[]> = { backlog: [], doing: [], review: [], done: [] };
   for (const task of tasks) all[STATUS_COLUMN[task.status] ?? 'backlog'].push(task);
   const order: readonly ColumnId[] = review || all.review.length ? ['backlog', 'doing', 'review', 'done'] : COLUMN_ORDER;
-  return order.map((id) => ({ id, total: all[id].length, cards: all[id].slice(0, Math.max(COLUMN_PAGE, shown[id] ?? 0)) }));
+  return order.map(id => ({ id, total: all[id].length, cards: pageOf(all[id], shown[id], revealId) }));
+}
+
+// A linked parent can be focused beyond the current page without mounting all preceding cards.
+export function pageOf(tasks: BoardTaskModel[], shown = 0, revealId?: string): BoardTaskModel[] {
+  const size = Math.max(COLUMN_PAGE, shown);
+  const cards = tasks.slice(0, size);
+  const linked = revealId && tasks.find((task, index) => index >= size && task.id === revealId);
+  if (linked) cards.push(linked);
+  return cards;
 }
 
 // Control characters (C0, C1) and bidirectional controls/isolates never reach the screen; the rest is shown as plain text.

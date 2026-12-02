@@ -4,9 +4,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
-import { ALL_TASKS, choreTasks, lanesOf, matches } from './boardChores';
+import { ALL_TASKS, choreTasks, filterChoices, lanesOf, matches } from './boardChores';
 import { COLUMN_PAGE } from './boardColumns';
 import { BoardColumns } from './BoardView';
+import { BoardTaskNavigation } from './boardTaskNavigation';
 
 // ADR-0096 decision 6: the board's own chores (filter, sort, group), plain code over the board's data in this window; nothing is sent.
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -49,11 +50,24 @@ describe('the chores', () => {
     const byAgent = lanesOf(tasks, { ...ALL_TASKS, group: 'agent' });
     expect(byAgent.map((l) => [l.by === 'agent' ? l.agent : '', l.cards.map((c) => c.taskId)])).toEqual([['', ['1', '5']], ['claude · amber', ['3', '4']], ['codex · teal', ['2']]]);
   });
+  it('filters and groups by stable identities when names are duplicated', () => {
+    const sameName = ['west', 'east'].map(id => ({
+      ...task(id, `Task ${id}`, 'claimed', 'Ada'),
+      ownerId: `${id}/ada`, machine: { id, name: 'Shop' },
+    }));
+    expect(filterChoices(sameName, ALL_TASKS, 'machine').map(item => item.id)).toEqual(['east', 'west']);
+    expect(choreTasks(sameName, { ...ALL_TASKS, text: 'shop', agent: 'west/ada', machine: 'west' })).toEqual([sameName[0]]);
+    expect(lanesOf(sameName, { ...ALL_TASKS, group: 'agent' }).map(lane => lane.id)).toEqual(['agent:east/ada', 'agent:west/ada']);
+    expect(lanesOf(sameName, { ...ALL_TASKS, group: 'machine' }).map(lane => lane.id)).toEqual(['machine:east', 'machine:west']);
+  });
   it('pages a long lane as the columns do, after the filter', () => {
     const many = Array.from({ length: COLUMN_PAGE + 30 }, (_, i) => task(`${i}`, i % 2 ? `odd ${i}` : `even ${i}`));
     const [backlog] = lanesOf(many, ALL_TASKS);
     expect([backlog!.total, backlog!.cards.length]).toEqual([COLUMN_PAGE + 30, COLUMN_PAGE]);
     expect(lanesOf(many, ALL_TASKS, { 'col:backlog': COLUMN_PAGE + 30 })[0]!.cards).toHaveLength(COLUMN_PAGE + 30);
+    const [revealed] = lanesOf(many, ALL_TASKS, {}, false, many.at(-1)!.id);
+    expect(revealed!.cards).toHaveLength(COLUMN_PAGE + 1);
+    expect(revealed!.cards.at(-1)).toBe(many.at(-1));
     expect(lanesOf(many, { ...ALL_TASKS, text: 'odd' })[0]!.total).toBe((COLUMN_PAGE + 30) / 2);
   });
 });
@@ -108,4 +122,55 @@ describe('the board\'s tools', () => {
     expect(host.querySelector('[data-lane]')).toBeNull();
     expect(cards()).toHaveLength(5);
   });
+});
+
+it('omits Machine grouping when all board folders and tasks are on one machine', () => {
+  const west = { id: 'west', name: 'West' };
+  const folders = ['/one', '/two'].map(path => ({ nodeId: west.id, machine: west.name, path }));
+  const located = { ...tasks[1]!, machine: west };
+  act(() => root.render(<BoardColumns board={{
+    projectId: 'p', project: 'shop', machineIds: ['west', 'east'], folders, tasks: [located], leases: [],
+  }} />));
+  expect(host.querySelector('[role=radiogroup][aria-label=Group] [title=Machine]')).toBeNull();
+});
+
+it('combines quick chips with text and offers Machine grouping for a multi-machine project', () => {
+  const located = [
+    { ...tasks[1]!, ownerId: 'west/one', machine: { id: 'west', name: 'West <b>' } },
+    { ...tasks[2]!, owner: 'East agent', ownerId: 'east/two', machine: { id: 'east', name: 'East' } },
+    { ...tasks[3]!, ownerId: 'west/three', machine: { id: 'west', name: 'West <b>' } },
+  ];
+  act(() => root.render(<BoardColumns board={{ projectId: 'p', project: 'shop', folders: [], tasks: located, leases: [] }} />));
+  const chip = host.querySelector<HTMLButtonElement>('[role=group][aria-label=Machines] [title="West <b>"]')!;
+  expect(chip.querySelector('b')).toBeNull();
+  act(() => chip.click());
+  expect(chip.getAttribute('aria-pressed')).toBe('true');
+  act(() => [...host.querySelectorAll<HTMLButtonElement>('[role=group][aria-label=Agents] button')].find(button => button.textContent === 'claude · amber')!.click());
+  act(() => host.querySelector<HTMLButtonElement>('[role=radiogroup][aria-label=Group] [title=Machine]')!.click());
+  expect(host.querySelector('[data-lane=west] [data-task-id="p/4"]')?.textContent).toContain('Doing');
+  expect(host.querySelector('[data-lane=east]')).toBeNull();
+});
+
+it('selects and focuses a hidden parent, and lets keyboard activation enter its actions', () => {
+  const parent = { ...tasks[1]!, context: { agentId: 'west/one', online: true, conversation: false, branch: '', path: '/repo' } };
+  const child = { ...tasks[0]!, title: 'Child', parent: { id: parent.id, title: parent.title } };
+  const data = { projectId: 'p', project: 'shop', folders: [], tasks: [child, parent], leases: [] };
+  let opens = 0;
+  act(() => root.render(<BoardTaskNavigation.Provider value={{ files: () => { opens++; return true; } }}><BoardColumns board={data} /></BoardTaskNavigation.Provider>));
+  const input = host.querySelector<HTMLInputElement>('input[type=search]')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Child');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(host.querySelector('[data-task-id="p/2"]')).toBeNull();
+  act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Parent task: Port the parser"]')!.click());
+  const title = host.querySelector<HTMLButtonElement>('[data-task-select="p/2"]')!;
+  expect(title.getAttribute('aria-pressed')).toBe('true');
+  expect(document.activeElement).toBe(title);
+  act(() => title.click());
+  const files = host.querySelector<HTMLButtonElement>('button[aria-label=Files]')!;
+  expect(document.activeElement).toBe(files);
+  expect(opens).toBe(0);
+  act(() => files.click());
+  expect(opens).toBe(1);
 });

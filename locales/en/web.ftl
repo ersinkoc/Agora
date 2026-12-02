@@ -353,7 +353,8 @@ board-pickup-failed = Could not save. Try again.
 board-pickup-mark = Offer to an idle agent
 board-pickup-unmark = Stop offering
 board-pickup-marked = Offered to idle agents
-board-card-picked-up = An idle agent took it
+board-card-does-not-ask = Does not ask
+board-card-picked-up = Picked up
 board-accepted-open = Open board
 board-view-title = Board: { $name }
 board-view-empty-title = No tasks yet
@@ -378,7 +379,12 @@ board-handoff-acknowledged = Unconfirmed handoff to { $name } acknowledged
 board-handoff-acknowledge = Acknowledge unconfirmed handoff
 board-handoff-acknowledge-failed = Could not acknowledge the handoff. Try again.
 board-handoff-history = Handoff history
-board-card-holds = Working on files ({ $count })
+board-card-holds =
+    { $count ->
+        [one] 1 file held
+       *[other] { $count } files held
+    }
+board-card-actions = Task actions
 board-card-more-paths = and { $count } more
 board-show-more = Show more ({ $count } of { $total })
 # ADR-0095 step 2: giving a Backlog task to an agent.
@@ -3043,7 +3049,9 @@ ready-save = Save
 ready-cancel = Cancel
 board-lane-nobody = Nobody yet
 board-filter-label = Filter tasks
-board-filter-placeholder = Filter by title or agent
+board-filter-placeholder = Filter by title, agent or machine
+board-filter-agent = Agents
+board-filter-machine = Machines
 board-filter-count = { $count } of { $total } tasks
 board-filter-none-title = No task matches
 board-filter-none-hint = Try other words, or clear the filter.
@@ -3055,6 +3063,8 @@ board-sort-title = A–Z
 board-group-label = Group
 board-group-column = Column
 board-group-agent = Agent
+board-group-machine = Machine
+board-lane-no-machine = No machine yet
 ready-more-kinds = More agents ({ $count })
 give-helper-first-message = Helper has started. It gets its first message as soon as it is ready; then you can give it the task.
 give-helper-needs-you = Helper needs you first, for example to sign in or to answer a question on its machine. Its first message and the next step follow once it is ready.

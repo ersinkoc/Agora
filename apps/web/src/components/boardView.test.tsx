@@ -78,12 +78,12 @@ describe('untrusted task text', () => {
   });
 });
 
-describe('the board look (redesign PR 12)', () => {
+describe('the board look', () => {
   beforeEach(() => setLanguage('en'));
   it('heads each column with its mark, hue and count, and draws the tasks as kit cards', () => {
     const html = renderToStaticMarkup(<BoardColumns board={board([task('1', 'open'), task('2', 'claimed', { ownerState: 'working' }), task('3', 'done')])} />);
     for (const [col, tone] of [['backlog', 'plain'], ['doing', 'working'], ['done', 'finished']]) {
-      expect(html).toMatch(new RegExp(`data-column="${col}"[^>]*><h3 id="board-col-${col}" class="[^"]*kit-tone-${tone}`));
+      expect(html).toMatch(new RegExp(`data-column="${col}"[^>]*><h3 id="[^"]+" class="[^"]*kit-tone-${tone}`));
     }
     expect(html).toMatch(/<span class="kit-tag">1<\/span><\/h3>/);
     expect(html.match(/class="kit-card kit-card--dense/g)).toHaveLength(3);
@@ -122,5 +122,53 @@ it('limits navigation to available actions and keeps workspace and branch text i
   expect(html).toContain('https://example.test/branch');
   expect(html).toContain('stopped');
   expect(html).not.toMatch(/<img|<a |Conversation|>History</);
-  expect(html.match(/>Files<\/button>/g)).toHaveLength(1);
+  expect(html.match(/aria-label="Files"/g)).toHaveLength(1);
+});
+
+it('shows the live owner state only on claimed cards', () => {
+  const claimed = task('doing', 'claimed', { ownerState: 'working' });
+  const review = task('review', 'review', { ownerState: 'idle' });
+  const done = task('done', 'done', { ownerState: 'idle' });
+  const html = renderToStaticMarkup(<BoardColumns board={board([claimed, review, done])} />);
+  expect(html.match(/class="kit-pill /g)).toHaveLength(1);
+  expect(html).toContain('kit-pill kit-tone-working');
+});
+
+it('gives all three context icons matching tooltips and accessible names', () => {
+  const context = { agentId: 'west/one', online: true, conversation: true, branch: 'main', path: '/repo' };
+  const columns = <BoardColumns board={board([task('1', 'claimed', { context })])} />;
+  const actions = { conversation: () => true, files: () => true, history: () => true };
+  const html = renderToStaticMarkup(<BoardTaskNavigation.Provider value={actions}>{columns}</BoardTaskNavigation.Provider>);
+  for (const label of ['Conversation', 'Files', 'History']) {
+    expect(html).toContain(`aria-label="${label}" title="${label}"`);
+  }
+});
+
+it('shows compact task metadata and keeps the full task title and paths available', () => {
+  const title = 'A long title that needs two lines '.repeat(8).trim();
+  const data = task('1', 'claimed', {
+    title,
+    owner: 'West agent',
+    ownerAvatar: { kind: 'codex', accent: 'var(--agent-1)' },
+    machine: { id: 'west', name: 'West' },
+    pickedUp: { atMs: 42 },
+    ownerSkips: true,
+    subtasks: { accepted: 2, total: 5 },
+    parent: { id: 'p/2', title: '<b>Parent</b>' },
+    context: { agentId: 'west/one', online: true, conversation: true, branch: 'feat/parser', path: 'C:\\src\\parser' },
+    held: ['first.rs', 'second.rs'],
+  });
+  const html = renderToStaticMarkup(<BoardColumns board={board([data])} />);
+  expect(html).toContain(`title="${title}"`);
+  expect(html).toContain('line-clamp-2');
+  expect(html).toContain('kit-avatar__icon');
+  expect(html).toContain('feat/parser');
+  expect(html).toContain('>parser</span>');
+  expect(html).toContain('aria-label="2 of 5 subtasks accepted"');
+  expect(html).toContain('>2/5</span>');
+  expect(html).toContain('>2 files held</summary>');
+  expect(html).not.toContain('second.rs');
+  expect(html).toContain('>Picked up</');
+  expect(html).toContain('Does not ask');
+  expect(html).toContain('&lt;b&gt;Parent&lt;/b&gt;');
 });

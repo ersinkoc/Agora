@@ -73,12 +73,14 @@ try {
   await col('backlog').getByText('Write the release notes', { exact: true }).waitFor();
   await col('doing').getByText('Port the parser to the new API').waitFor();
   await col('done').getByText('Fix the flaky test').waitFor();
-  assert.equal(await dialog.locator('img, a').count(), 0, 'task text never becomes markup');
-  assert.ok((await col('backlog').innerText()).includes('<img src=x'));
-  assert.ok((await col('doing').innerText()).includes('src/parser.rs'));
+  assert.equal(await dialog.locator('[data-task-id][data-selected]').count(), 0, 'cards start without a selection ring');
+  assert.equal(await dialog.getByRole('radio', { name: 'Machine', exact: true }).count(), 0, 'a one-machine board does not offer machine grouping');
+  assert.equal(await col('doing').locator('.kit-pill').count(), 1);
+  assert.equal(await col('done').locator('.kit-pill').count(), 0);
 
   const screenshots = process.env.AGORA_SCREENSHOTS;
   if (screenshots) {
+    const viewport = page.viewportSize();
     mkdirSync(screenshots, { recursive: true });
     const shot = (name) => page.screenshot({ path: join(screenshots, name), animations: 'disabled' });
     for (const theme of ['dark', 'light']) {
@@ -95,13 +97,41 @@ try {
     await page.setViewportSize({ width: 1024, height: 768 });
     await shot('board-view-zoom150-light.png');
     await page.evaluate(() => { document.documentElement.style.zoom = ''; });
-    await page.setViewportSize({ width: 760, height: 844 });
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await page.setViewportSize(viewport);
   }
+
+  const hostile = col('backlog').locator('[data-task-id]').filter({ hasText: '<img src=x' });
+  assert.equal(await hostile.locator('img, a, b').count(), 0, 'task text never becomes markup');
+  assert.ok((await hostile.innerText()).includes('<img src=x'));
+  const claimed = col('doing').locator('[data-task-id]');
+  const held = claimed.locator('summary');
+  assert.equal(await held.innerText(), '2 files held');
+  assert.equal(await claimed.getByText('src/parser.rs').isVisible(), false);
+  await held.click();
+  await claimed.getByText('src/parser.rs').waitFor();
+  await held.click();
+
+  const title = claimed.getByRole('button', { name: 'Port the parser to the new API' });
+  const firstAction = claimed.locator('[role=group][aria-label="Task actions"] button').first();
+  for (const label of ['Files', 'History']) {
+    assert.equal(await claimed.getByRole('button', { name: label, exact: true }).getAttribute('title'), label);
+  }
+  for (const key of ['Enter', 'Space']) {
+    await title.focus();
+    await title.press(key);
+    assert.equal(await title.getAttribute('aria-pressed'), 'true');
+    assert.equal(await firstAction.evaluate(el => el === document.activeElement), true);
+  }
+  await col('backlog').getByRole('button', { name: 'Write the release notes', exact: true }).click();
+  assert.equal(await title.getAttribute('aria-pressed'), 'false');
+  assert.equal(await col('backlog').locator('[data-task-id][data-selected]').count(), 1);
+
+  await page.setViewportSize({ width: 760, height: 844 });
+  assert.equal(await dialog.locator('[data-board-lanes]').evaluate(el => el.scrollWidth <= el.clientWidth), true);
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
-  console.log('PASS: the board view shows Backlog, Doing and Done over real tasks, with task text as plain text and held paths on the claimed card.');
+  console.log('PASS: the board view shows Backlog, Doing and Done over real tasks, with inert task text, selectable cards, keyboard actions and a held-files disclosure.');
 } finally {
   for (const c of clients) c.close();
   await stack?.close();

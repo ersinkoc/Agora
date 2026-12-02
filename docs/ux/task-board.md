@@ -2,12 +2,24 @@
 
 Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
 
-- Columns: Open, Claimed, Done (and Blocked as a filter). The web window also opens a read-only board view (ADR-0095 step 1) from a project card in the Board panel, with the columns Backlog, Doing and Done, 200 cards per column plus "Show more"; task text is shown as plain text, cut short. Its look (redesign PR 12): the dialog is an overlay (raised surface, one shadow) with the kit's header (an icon chip, the title, an icon close); each column is a quiet frame headed by a mark in its hue (Backlog neutral, Doing working blue, Done finished green), its name and its count as a grey tag; the tasks are kit cards on surface-1 over the board's surface-0; the owner's state is the kit status pill; an empty column says so in a dashed frame, and a board with no tasks is the kit's empty state. "Give to an agent" is a small ghost button in the accent. Screens: `docs/ux/screens/polish-redesign-board-{dark,light}.png` (and `-phone-`).
-- A task card shows the workspace path and branch of the owner it can resolve in this project. For a running owner on a connected
-  machine, **Conversation** opens the agent's conversation when one is available, **Files** opens that workspace, and **History**
-  opens the workspace's Git history. On a phone the card offers Conversation and keeps the workspace and branch as text.
-  Offline machines and ended agents keep the recorded text. The card follows ownership changes and drops the context when the task
-  is released or the matching workspace disappears.
+- The web board opens from a project card. Backlog, Doing, Review when available, and Done each have an icon, a task count and an
+  empty state. A column shows up to 200 cards at a time with **Show more** below. Each card shows two lines of its plain-text title
+  and gives the full title on hover. Select a card to outline it. With the title focused, Enter or Space moves focus into the card's
+  available actions.
+- The compact metadata row shows the owner's avatar and name, the machine name and colour, the branch, and the workspace's
+  last folder segment. Claimed cards also show the owner's live state. The full workspace path and branch are available on hover. **Conversation**, **Files**, and **History** are
+  labelled icon buttons when the corresponding context is available. The live context follows ownership changes. Ended agents and
+  offline machines keep their recorded context.
+- A parent card shows progress and the accepted/total count. A child's parent link scrolls to and focuses the parent, clearing a
+  filter if needed to show it. **Files held** expands to show the paths. **Picked up** and **Does not ask** appear as small tags.
+
+  | View | Before | Redesigned |
+  | --- | --- | --- |
+  | Light | [Light board](screens/kanban-before-light.png) | [Light board](screens/kanban-after-light.png) |
+  | Dark | [Dark board](screens/kanban-before-dark.png) | [Dark board](screens/kanban-after-dark.png) |
+  | Narrow | [Narrow board](screens/kanban-before-narrow-light.png) | [Narrow board](screens/kanban-after-narrow-light.png) |
+
+  Captured with `scripts/e2e-board-view.mjs` and `AGORA_SCREENSHOTS`.
 - **Give to an agent** (ADR-0095 step 2): a Backlog card has the action (keyboard reachable; on a touch screen it is a 44 px target), and every
   Backlog task is also found in the command palette as "Give to an agent: <title>". The picker lists only the running agents of the task's
   project on a connected machine, helpers right under the agent that started them; plain terminals and other projects' agents are never
@@ -54,16 +66,11 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   an agent signed in on a machine and offers **Add an agent** (Settings → Agents, Helper's suggested agents first); nothing is installed
   or started by it (decision 7). Screens: `docs/ux/screens/helper-picker-{dark,light}.png` and `helper-phone-picker-{dark,light}.png` (from
   `scripts/e2e-helper.mjs` with `AGORA_SCREENSHOTS`).
-- **The board's own chores** (ADR-0096 decision 6, step 3): a row under the board's tabs filters the tasks (every word, in the title, the
-  parent task's title or the name of the agent that holds it, any case and accent; a hidden character inside a word does not hide it; "N of
-  M tasks" while a filter is set, and an empty state with **Clear the filter**), sorts them (**Added**, the board's order; **Newest**;
-  **A–Z**) and groups them (**Column**: Backlog, Doing, Review where the board reviews tasks or one is in review, Done, the columns kept
-  while a filter empties them; **Agent**: "Nobody yet" first, then each agent's tasks by name, a task in review with the agent that holds
-  it, each card naming its column). Plain code in the window over the board it already has (`boardChores.ts`): nothing is sent, nothing
-  is stored, no task changes, and no agent or model is involved. The board's data carries no times and no dependencies, so "Newest" is the
-  order the window learnt of the tasks, and stale or blocked-by-another tasks are not marked. The choice lasts while the board is open, and
-  another project's board starts unfiltered. Screens: `docs/ux/screens/helper-board-tools-{dark,light}.png` (from `scripts/e2e-helper.mjs`
-  with `AGORA_SCREENSHOTS`).
+- **The board's own chores** (ADR-0096 decision 6, step 3): search by words in the title, parent title, agent or machine name,
+  regardless of case and accents. Quick agent and machine chips can be combined with text search, and the board shows the matching
+  task count. **Clear the filter** restores the whole board from the no-matches state. Sort by **Added**, **Newest** or **A–Z**.
+  Group by **Column**, **Agent**, or **Machine** on a project with more than one machine. Cards in agent and machine lanes also
+  show their status. These choices apply to the current project in this window. **Newest** uses the order the window learnt of the tasks.
 - **The terminal client** (`agora tui`, ADR-0095 step 2): `b` (also in Ctrl-K) opens the board of the selected agent's project
   whole-screen: Backlog, Doing and Done with their counts, 200 cards per column and the rest counted, titles as plain text on one line,
   cut short (control, escape and direction characters dropped), Doing with the agent that holds the task and its state. Enter or `g` on a
