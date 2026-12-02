@@ -3,7 +3,7 @@
 import { visible } from './hidden';
 
 // `session` is a short id of the session that did it (L16), so two windows of one person can be told apart; empty for the hub itself.
-export interface AuditRow { id: number; atMs: number; who: string; session: string; action: string; node: string; outcome: string }
+export interface AuditRow { id: number; atMs: number; who: string; session: string; action: string; node: string; agentId: string; outcome: string }
 
 export type AuditResult = { ok: true; rows: AuditRow[] } | { ok: false; reason: 'owner-only' | 'signed-out' | 'failed' };
 
@@ -19,9 +19,9 @@ export async function loadAudit(token: string, who: string, fetcher: typeof fetc
   if (res.status === 401) return { ok: false, reason: 'signed-out' };
   if (!res.ok) return { ok: false, reason: 'failed' };
   try {
-    const raw = (await res.json()) as { id: number; at_ms: number; who: string; session?: string; action: string; node: string; outcome: string }[];
+    const raw = (await res.json()) as { id: number; at_ms: number; who: string; session?: string; action: string; node: string; agent_id?: string; outcome: string }[];
     // Newest first: that is what someone looking at a trail wants to see.
-    return { ok: true, rows: raw.map((r) => ({ id: r.id, atMs: r.at_ms, who: visible(r.who), session: visible(r.session ?? ''), action: visible(r.action), node: visible(r.node), outcome: visible(r.outcome) })).reverse() };
+    return { ok: true, rows: raw.map((r) => ({ id: r.id, atMs: r.at_ms, who: visible(r.who), session: visible(r.session ?? ''), action: visible(r.action), node: visible(r.node), agentId: visible(r.agent_id ?? ''), outcome: visible(r.outcome) })).reverse() };
   } catch {
     return { ok: false, reason: 'failed' };
   }
@@ -30,5 +30,14 @@ export async function loadAudit(token: string, who: string, fetcher: typeof fetc
 /** The locale key for an action's name: `AgentStop` → `audit-action-agentstop`, `user.add` → `audit-action-user-add`. */
 export const actionKey = (action: string): string => `audit-action-${action.replace(/[._]/g, '-').toLowerCase()}`;
 
-/** How a row ended, as a locale key: done, still on its way, or refused/failed with a code the page shows as it is. */
-export const outcomeKind = (outcome: string): 'done' | 'sent' | 'problem' => (outcome === 'ok' ? 'done' : outcome === 'sent' ? 'sent' : 'problem');
+/** Localized outcomes for routed commands and recorded approval decisions. */
+export function outcomeKind(outcome: string): 'done' | 'sent' | 'allowed-once' | 'allowed-always' | 'denied' | 'problem' {
+  switch (outcome) {
+    case 'ok': return 'done';
+    case 'sent': return 'sent';
+    case 'allowed_once': return 'allowed-once';
+    case 'allowed_always': return 'allowed-always';
+    case 'denied': return 'denied';
+    default: return 'problem';
+  }
+}

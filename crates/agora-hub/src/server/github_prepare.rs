@@ -170,6 +170,7 @@ fn prepare(
         deadline: tokio::time::Instant::now() + COMMAND_DEADLINE,
         audit: None,
         fresh_command: true,
+        approval_decision: None,
         confined: None,
         dispatch_ref: None,
         starter: None,
@@ -268,6 +269,7 @@ pub(super) fn execute(
                 )
                 .ok(),
             fresh_command: true,
+            approval_decision: None,
             confined: None,
             dispatch_ref: None,
             starter: None,
@@ -349,6 +351,7 @@ pub(super) fn statuses(
             })
             .flatten(),
         fresh_command: true,
+        approval_decision: None,
         confined: None,
         dispatch_ref: None,
         starter: None,

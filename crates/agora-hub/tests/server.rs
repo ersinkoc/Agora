@@ -2101,6 +2101,17 @@ async fn only_the_owner_can_read_the_audit_trail_over_http() {
         .redeem(&signin.create_code_for(Some(&eda.id), now).unwrap(), now)
         .unwrap();
 
+    let audit = agora_hub::audit::Audit::new(hub.store());
+    audit
+        .record(
+            now,
+            "owner",
+            "approval.decision.run",
+            "machine",
+            "allowed_once",
+        )
+        .unwrap();
+
     // No token and a made-up one are 401; a viewer is 403; the owner gets the rows (the sign-ins and the new person are in them).
     assert_eq!(get_audit(addr, None, "").await.0, 401);
     assert_eq!(get_audit(addr, Some("nope"), "").await.0, 401);
@@ -2109,7 +2120,12 @@ async fn only_the_owner_can_read_the_audit_trail_over_http() {
     assert_eq!(status, 200, "{body}");
     let rows: Vec<serde_json::Value> = serde_json::from_str(&body).unwrap();
     let actions: Vec<&str> = rows.iter().map(|r| r["action"].as_str().unwrap()).collect();
-    assert_eq!(actions, ["sign_in", "user.add", "sign_in"]);
+    assert_eq!(
+        actions,
+        ["sign_in", "user.add", "sign_in", "approval.decision.run"]
+    );
+    assert_eq!(rows.last().unwrap()["outcome"], "allowed_once");
+    assert_eq!(rows.last().unwrap()["node"], "machine");
     // Filtering by person and a limit; a malformed query is refused, not guessed at.
     let (_, body) = get_audit(addr, Some(&owner), "?who=eda").await;
     let rows: Vec<serde_json::Value> = serde_json::from_str(&body).unwrap();

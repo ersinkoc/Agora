@@ -29,19 +29,21 @@ describe('audit', () => {
       id: 1, at_ms: 10, who: 'Ow\u3164ner', session: 'se\u202ession', action: 'cu\u2066stom', node: 'no\u2800de', outcome: 'er\u034fror',
     }]));
     expect(r).toEqual({ ok: true, rows: [{
-      id: 1, atMs: 10, who: 'Ow\\u{3164}ner', session: 'se\\u{202e}ssion', action: 'cu\\u{2066}stom', node: 'no\\u{2800}de', outcome: 'er\\u{34f}ror',
+      id: 1, atMs: 10, who: 'Ow\\u{3164}ner', session: 'se\\u{202e}ssion', action: 'cu\\u{2066}stom', node: 'no\\u{2800}de', agentId: '', outcome: 'er\\u{34f}ror',
     }] });
   });
   it('verifies audit metadata across control and private-use characters', async () => {
     const r = await loadAudit('tok', '', reply(200, [{
-      id: 2, at_ms: 20, who: 'İş\u0001', session: '会\ue000', action: 'a\u202eb', node: 'n\u2066', outcome: 'x\u3164',
+      id: 2, at_ms: 20, who: 'İş\u0001', session: '会\ue000', action: 'a\u202eb', node: 'n\u2066', agent_id: 'agent\u202e', outcome: 'x\u3164',
     }]));
     expect(r.ok && r.rows[0]).toEqual({
-      id: 2, atMs: 20, who: 'İş\\u{1}', session: '会\\u{e000}', action: 'a\\u{202e}b', node: 'n\\u{2066}', outcome: 'x\\u{3164}',
+      id: 2, atMs: 20, who: 'İş\\u{1}', session: '会\\u{e000}', action: 'a\\u{202e}b', node: 'n\\u{2066}', agentId: 'agent\\u{202e}', outcome: 'x\\u{3164}',
     });
   });
   it('names actions and outcomes', () => {
     expect(actionKey('AgentStop')).toBe('audit-action-agentstop');
+    expect(actionKey('approval.decision.run')).toBe('audit-action-approval-decision-run');
+    expect(['allowed_once', 'allowed_always', 'denied'].map(outcomeKind)).toEqual(['allowed-once', 'allowed-always', 'denied']);
     expect(actionKey('user.add')).toBe('audit-action-user-add');
     expect(['ok', 'sent', 'node.timeout'].map(outcomeKind)).toEqual(['done', 'sent', 'problem']);
   });

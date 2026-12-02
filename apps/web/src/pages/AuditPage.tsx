@@ -25,21 +25,28 @@ export function AuditPage({ load, onBack }: { load: (who: string) => Promise<Aud
         <p className="muted">{t('audit-empty')}</p>
       ) : (
         <ul className="machines">
-          {result.rows.map((r) => (
-            <li key={r.id} className="machine">
-              <span className="muted">{new Date(r.atMs).toLocaleString()}</span>
-              <strong>{r.who}</strong>
-              {r.session ? <span className="muted mono" title={t('audit-session-hint')}>{t('audit-session', { id: r.session })}</span> : null}
-              <span>{actionLabel(r.action)}</span>
-              {r.node ? <span className="muted mono">{r.node}</span> : null}
-              {/* A change to the team carries the role in its outcome, which is a detail and not a result. */}
-              {r.action.startsWith('user.') && r.outcome !== 'ok' ? <span className="muted">{r.outcome}</span> : (
-                <span className={outcomeKind(r.outcome) === 'problem' ? 'mono' : 'muted'}>
-                  {outcomeKind(r.outcome) === 'problem' ? r.outcome : t(`audit-outcome-${outcomeKind(r.outcome)}`)}
-                </span>
-              )}
-            </li>
-          ))}
+          {result.rows.map((r) => {
+            const decision = r.action.startsWith('approval.decision.');
+            const outcome = outcomeKind(r.outcome);
+            const action = actionLabel(r.action);
+            return (
+              <li key={r.id} className={decision ? 'machine gap-x-2 gap-y-2 md:flex-nowrap' : 'machine'}>
+                <span className="muted">{new Date(r.atMs).toLocaleString()}</span>
+                <strong className={decision ? 'min-w-0 max-w-24 wrap-anywhere' : undefined}>{r.who}</strong>
+                {r.session ? <span className="muted mono" title={t('audit-session-hint')}>{t('audit-session', { id: r.session })}</span> : null}
+                <span className={decision ? 'min-w-0 wrap-anywhere md:flex-1' : undefined}>{decision && r.agentId
+                  ? t('audit-approval-from-agent', { kind: action, agent: r.agentId })
+                  : action}</span>
+                {r.node ? <span className={decision ? 'muted mono min-w-0 max-w-24 wrap-anywhere' : 'muted mono'}>{r.node}</span> : null}
+                {/* A change to the team carries the role in its outcome, which is a detail and not a result. */}
+                {r.action.startsWith('user.') && r.outcome !== 'ok' ? <span className="muted">{r.outcome}</span> : (
+                  <span className={decision ? 'muted shrink-0 whitespace-nowrap md:min-w-24 md:text-end' : outcome === 'problem' ? 'mono' : 'muted'}>
+                    {outcome === 'problem' ? r.outcome : t(`audit-outcome-${outcome}`)}
+                  </span>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
     </PageFrame>

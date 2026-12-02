@@ -17,6 +17,7 @@ pub(super) struct Inflight {
     pub(super) audit: Option<i64>,
     /// A cached reply to a caller-supplied idempotency key cannot vouch for the current request's signer.
     pub(super) fresh_command: bool,
+    pub(super) approval_decision: Option<crate::audit::ApprovalDecision>,
     /// ADR-0049 Amendment A: a member's folder listing or folder details, by the command's schema name. The answer reaches them only
     /// when the folder the machine opened is inside their projects (`Scope::confine_answer`), otherwise `auth.forbidden` naming it.
     pub(super) confined: Option<String>,
@@ -475,6 +476,7 @@ where
             deadline: tokio::time::Instant::now() + COMMAND_DEADLINE,
             audit: None,
             fresh_command: req.idempotency_key.is_empty(),
+            approval_decision: audit_target.approval_decision,
             confined: scope
                 .is_some()
                 .then_some(req.command.as_ref())
@@ -587,6 +589,8 @@ where
                         id,
                         &r,
                         done.fresh_command,
+                        done.approval_decision,
+                        now_ms(),
                     );
                 }
                 // ADR-0130 Amendment B: the dispatch happened only when the node says so with its result (a refusal, a lost node or a

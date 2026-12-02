@@ -8,6 +8,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Late and node-local approvals in Activity (ADR-0049, ADR-0110).** A late signed `ApprovalResolved` can reach the hub after the
+  originating command timed out. The event names the signer device and decision but lacks the hub actor, session and command
+  correlation. Decide how to attribute delayed or locally originated resolutions before adding their Activity rows. The timed-out
+  command retains its timeout outcome.
+
 - **Legacy SSH install signature coverage** (t-746). Add an SSH install fixture using a real companion signature for a release older
   than 0.3.50. Updater fixtures cover companion signatures.
 
@@ -269,6 +274,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   node writes its state before anything is signalled. Linux needs D-Bus.
 
 ## Flaky tests (fix with a proof)
+
+- `panelcmd::tests::a_missing_enrolment_an_unreachable_hub_and_a_foreign_ca_start_nothing` (blackview, 2026-12-02, t-807)
+  returned `Some(HubUntrusted)` where `Some(HubUnreachable)` was expected at `crates/agora/src/panelcmd.rs:502` in the
+  parallel CLI suite. The serial retry passed. This case drops an ephemeral listener before dialing its port. Port reuse
+  remains a hypothesis.
 
 - `crates/agora/tests/helper_signin.rs` `a_sign_in_on_the_agents_terminal_reaches_nothing_agora_keeps` (blackview, 2026-12-02,
   t-805): the first combined Cargo run stopped at `Running tests/helper_signin.rs` / `running 1 test`, with shell exit status

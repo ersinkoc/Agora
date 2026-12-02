@@ -2,7 +2,10 @@
 //! Terminal bytes and message bodies are never in it, only that something happened (ADR-0022). Rows are append-only, held by
 //! triggers in the database itself (see `store.rs`), so no command and no bug in the hub can edit or delete one.
 
-use agora_protocol::v1::{command_request::Command as C, command_response, CommandResponse};
+use agora_protocol::v1::{
+    command_request::Command as C, command_response, ApprovalResolve, ApprovalScope,
+    CommandResponse,
+};
 use rusqlite::{params, OptionalExtension};
 
 use crate::projection::{qualified, split_key, View};
@@ -28,9 +31,52 @@ pub struct Entry {
     pub port: u16,
 }
 
+/// Fixed approval metadata captured while the request is still in the hub's view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ApprovalDecision {
+    action: &'static str,
+    outcome: &'static str,
+}
+
+impl ApprovalDecision {
+    fn new(action: &str, decision: &ApprovalResolve) -> Option<Self> {
+        // Keep this vocabulary aligned with the web approval cards' askKind. Only these words go to SQLite.
+        let action = match action {
+            "agent.start" | "agent.start.remote" => "approval.decision.start",
+            "agent.skip_permissions" => "approval.decision.skip",
+            action => match action
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .to_lowercase()
+                .as_str()
+            {
+                "run_command" | "bash" | "shell" | "execute" | "exec" | "run" | "command"
+                | "terminal" => "approval.decision.run",
+                "edit" | "write" | "write_file" | "edit_file" | "multiedit" | "apply_patch"
+                | "patch" | "notebookedit" | "str_replace" => "approval.decision.edit",
+                "read" | "read_file" | "view" => "approval.decision.read",
+                "fetch" | "webfetch" | "web_fetch" => "approval.decision.fetch",
+                "delete" | "delete_file" | "remove" | "rm" => "approval.decision.delete",
+                _ => "approval.decision.other",
+            },
+        };
+        let outcome = match (
+            decision.approved,
+            ApprovalScope::try_from(decision.scope).ok()?,
+        ) {
+            (false, _) => "denied",
+            (true, ApprovalScope::Always) => "allowed_always",
+            (true, ApprovalScope::Once | ApprovalScope::Unspecified) => "allowed_once",
+        };
+        Some(Self { action, outcome })
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Target<'a> {
     pub node: &'a str,
+    pub(crate) approval_decision: Option<ApprovalDecision>,
     project_id: String,
     agent_id: String,
     requested_device_id: String,
@@ -141,6 +187,10 @@ impl<'a> Target<'a> {
             Approval(id) => {
                 if let Some(approval) = view.approvals.get(&q(id)) {
                     target.agent_id = local_id(&approval.agent_id);
+                    if let C::ApprovalResolve(decision) = cmd {
+                        target.approval_decision =
+                            ApprovalDecision::new(&approval.action, decision);
+                    }
                 }
                 None
             }
@@ -272,9 +322,14 @@ impl<'a> Audit<'a> {
         id: i64,
         response: &CommandResponse,
         fresh: bool,
+        decision: Option<ApprovalDecision>,
+        at_ms: u64,
     ) -> Result<(), StoreError> {
         match &response.result {
-            Some(command_response::Result::Ok(_)) => self.settle(id, "ok", fresh),
+            Some(command_response::Result::Ok(_)) => match decision.filter(|_| fresh) {
+                Some(decision) => self.settle_approval(id, decision, at_ms),
+                None => self.settle(id, "ok", fresh),
+            },
             Some(command_response::Result::Err(info)) => self.finish(id, &info.code),
             None => self.finish(id, "ok"),
         }
@@ -282,13 +337,44 @@ impl<'a> Audit<'a> {
 
     fn settle(&self, id: i64, outcome: &str, accepted: bool) -> Result<(), StoreError> {
         let conn = self.store.lock()?;
+        Self::settle_on(&conn, id, outcome, accepted)?;
+        Ok(())
+    }
+
+    fn settle_on(
+        conn: &rusqlite::Connection,
+        id: i64,
+        outcome: &str,
+        accepted: bool,
+    ) -> Result<usize, StoreError> {
         conn.execute(
             "UPDATE audit SET outcome = ?2, signer_verified = (?3 AND requested_device_id != '')
              WHERE id = ?1 AND outcome = 'sent'",
             params![id, outcome, accepted],
         )
-        .map_err(db)?;
-        Ok(())
+        .map_err(db)
+    }
+
+    fn settle_approval(
+        &self,
+        id: i64,
+        decision: ApprovalDecision,
+        at_ms: u64,
+    ) -> Result<(), StoreError> {
+        let mut conn = self.store.lock()?;
+        let tx = conn.transaction().map_err(db)?;
+        if Self::settle_on(&tx, id, "ok", true)? == 1 {
+            tx.execute(
+                "INSERT INTO audit (at_ms, who, session, action, node, outcome, project_id, agent_id,
+                                    requested_device_id, signer_verified)
+                 SELECT ?2, who, session, ?3, node, ?4, project_id, agent_id, requested_device_id,
+                        signer_verified FROM audit WHERE id = ?1 AND action = 'ApprovalResolve'
+                        AND signer_verified AND agent_id != ''",
+                params![id, to_i64(at_ms), decision.action, decision.outcome],
+            )
+            .map_err(db)?;
+        }
+        tx.commit().map_err(db)
     }
 
     /// The newest `limit` rows at or after `since_ms`, oldest first; `who` narrows it to one person.
@@ -376,6 +462,172 @@ pub fn json_line(e: &Entry) -> String {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn approval_decisions_settle_with_the_command_and_export_only_the_category() {
+        use agora_protocol::v1::{self, event::Body};
+
+        let mut view = View::default();
+        for body in [
+            Body::AgentStarted(v1::AgentStarted {
+                agent_id: "agent-1".into(),
+                node_id: "machine".into(),
+                project_id: "project".into(),
+                ..Default::default()
+            }),
+            Body::ApprovalRequested(v1::ApprovalRequested {
+                approval_id: "ask".into(),
+                agent_id: "agent-1".into(),
+                action: "Run_Command PRIVATE_ACTION_SUFFIX".into(),
+                detail: "PRIVATE_REQUEST_DETAIL".into(),
+                ..Default::default()
+            }),
+        ] {
+            view.apply(&v1::Event {
+                producer_id: "machine".into(),
+                body: Some(body),
+                ..Default::default()
+            });
+        }
+        let store = SqliteStore::open_in_memory().unwrap();
+        let audit = Audit::new(&store);
+        let ok = CommandResponse {
+            result: Some(command_response::Result::Ok(v1::CommandOk::default())),
+            ..Default::default()
+        };
+        let rejected = CommandResponse {
+            result: Some(command_response::Result::Err(v1::ErrorInfo {
+                code: "approval.signature_invalid".into(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        for (approved, scope, fresh, resp, expected) in [
+            (true, ApprovalScope::Once, true, &ok, Some("allowed_once")),
+            (
+                true,
+                ApprovalScope::Always,
+                true,
+                &ok,
+                Some("allowed_always"),
+            ),
+            (
+                true,
+                ApprovalScope::Unspecified,
+                true,
+                &ok,
+                Some("allowed_once"),
+            ),
+            (false, ApprovalScope::Unspecified, true, &ok, Some("denied")),
+            (true, ApprovalScope::Always, false, &ok, None),
+            (true, ApprovalScope::Once, true, &rejected, None),
+            (
+                true,
+                ApprovalScope::Once,
+                true,
+                &CommandResponse::default(),
+                None,
+            ),
+        ] {
+            let cmd = C::ApprovalResolve(ApprovalResolve {
+                approval_id: "ask".into(),
+                approved,
+                scope: scope as i32,
+                signer_device_id: "browser".into(),
+                signature: b"PRIVATE_SIGNATURE".to_vec(),
+                ..Default::default()
+            });
+            assert!(Target::for_command("other", Some(&cmd), &view)
+                .approval_decision
+                .is_none());
+            let target = Target::for_command("machine", Some(&cmd), &view);
+            let id = audit
+                .record_target("abc123", 10, "eda", "ApprovalResolve", "sent", &target)
+                .unwrap();
+            for _ in 0..2 {
+                audit
+                    .finish_response(id, resp, fresh, target.approval_decision, 20)
+                    .unwrap();
+            }
+            let rows = audit.list(0, Some("eda"), 1).unwrap();
+            let entry = &rows[0];
+            if let Some(expected) = expected {
+                assert_eq!(
+                    (
+                        entry.at_ms,
+                        entry.who.as_str(),
+                        entry.session.as_str(),
+                        entry.node.as_str(),
+                        entry.project_id.as_str(),
+                        entry.agent_id.as_str()
+                    ),
+                    (20, "eda", "abc123", "machine", "project", "agent-1")
+                );
+                let row = json_value(entry);
+                assert_eq!(row["action"], "approval.decision.run");
+                assert_eq!(row["outcome"], expected);
+                assert_eq!(row["signer_device_id"], "browser");
+                assert!(!json_line(entry).contains("PRIVATE_"));
+            } else {
+                assert_eq!(entry.id, id);
+            }
+            assert_ne!(audit.outcome(id).as_deref(), Some("sent"));
+        }
+        let rows = audit.list(0, None, 100).unwrap();
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row.action == "approval.decision.run")
+                .count(),
+            4
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row.action == "ApprovalResolve")
+                .count(),
+            7
+        );
+    }
+
+    #[test]
+    fn approval_command_remains_sent_if_its_decision_row_cannot_be_written() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let audit = Audit::new(&store);
+        let id = audit
+            .record_target(
+                "abc123",
+                10,
+                "eda",
+                "ApprovalResolve",
+                "sent",
+                &Target {
+                    node: "machine",
+                    agent_id: "agent".into(),
+                    requested_device_id: "browser".into(),
+                    ..Target::default()
+                },
+            )
+            .unwrap();
+        store
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER reject_decision BEFORE INSERT ON audit
+             WHEN NEW.action = 'approval.decision.edit'
+             BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END;",
+            )
+            .unwrap();
+        let decision = ApprovalDecision::new(
+            "write_file",
+            &ApprovalResolve {
+                approved: true,
+                ..ApprovalResolve::default()
+            },
+        )
+        .unwrap();
+        assert!(audit.settle_approval(id, decision, 20).is_err());
+        assert_eq!(audit.outcome(id).as_deref(), Some("sent"));
+        assert_eq!(audit.list(0, None, 10).unwrap().len(), 1);
+    }
 
     #[test]
     fn command_targets_cover_each_resource_and_signed_request_ids() {

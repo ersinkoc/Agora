@@ -466,10 +466,18 @@ pub(super) async fn finish_unanswered(hub: &Hub, mut inflight: Vec<Inflight>) {
         let Some(id) = item.audit else { continue };
         let audit = crate::audit::Audit::new(hub.store());
         let _ = match item.answered {
-            Some(Ok(r)) => audit.finish_response(id, &r, item.fresh_command),
+            Some(Ok(r)) => {
+                audit.finish_response(id, &r, item.fresh_command, item.approval_decision, now_ms())
+            }
             Some(Err(_)) => audit.finish(id, ErrorCode::NodeOffline.as_str()),
             None => match tokio::time::timeout_at(item.deadline, item.reply).await {
-                Ok(Ok(r)) => audit.finish_response(id, &r, item.fresh_command),
+                Ok(Ok(r)) => audit.finish_response(
+                    id,
+                    &r,
+                    item.fresh_command,
+                    item.approval_decision,
+                    now_ms(),
+                ),
                 Ok(Err(_)) => audit.finish(id, ErrorCode::NodeOffline.as_str()),
                 Err(_) => audit.finish(id, ErrorCode::NodeTimeout.as_str()),
             },

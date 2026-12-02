@@ -1406,6 +1406,64 @@ mod audit_cleanup_tests {
     }
 
     #[tokio::test]
+    async fn a_window_that_disconnects_can_still_have_its_approval_decision_audited(
+    ) -> Result<(), crate::store::StoreError> {
+        let hub = Hub::open(crate::store::SqliteStore::open_in_memory()?)?;
+        let mut view = View::default();
+        view.apply(&v1::Event {
+            producer_id: "machine".into(),
+            body: Some(v1::event::Body::ApprovalRequested(v1::ApprovalRequested {
+                approval_id: "ask".into(),
+                agent_id: "agent".into(),
+                action: "read_file".into(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        });
+        let cmd = command_request::Command::ApprovalResolve(v1::ApprovalResolve {
+            approval_id: "ask".into(),
+            signer_device_id: "device".into(),
+            ..Default::default()
+        });
+        let target = crate::audit::Target::for_command("machine", Some(&cmd), &view);
+        let audit = crate::audit::Audit::new(hub.store());
+        let id = audit.record_target("abc123", 10, "eda", "ApprovalResolve", "sent", &target)?;
+        let (send, reply) = tokio::sync::oneshot::channel();
+        assert!(send
+            .send(v1::CommandResponse {
+                result: Some(command_response::Result::Ok(v1::CommandOk::default())),
+                ..Default::default()
+            })
+            .is_ok());
+        finish_unanswered(
+            &hub,
+            vec![Inflight {
+                client_request_id: String::new(),
+                node: "machine".into(),
+                relay: None,
+                audit: Some(id),
+                fresh_command: true,
+                approval_decision: target.approval_decision,
+                reply,
+                answered: None,
+                deadline: tokio::time::Instant::now() + Duration::from_secs(1),
+                confined: None,
+                dispatch_ref: None,
+                starter: None,
+                github_prepare: None,
+            }],
+        )
+        .await;
+        let entries = audit.list(0, None, 10)?;
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].outcome, "ok");
+        assert_eq!(entries[1].action, "approval.decision.read");
+        assert_eq!(entries[1].outcome, "denied");
+        assert_eq!(entries[1].who, "eda");
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn an_older_command_must_time_out_while_cleanup_waits_for_a_newer_one(
     ) -> Result<(), crate::store::StoreError> {
         let hub = Hub::open(crate::store::SqliteStore::open_in_memory()?)?;
@@ -1422,6 +1480,7 @@ mod audit_cleanup_tests {
             relay: None,
             audit: Some(audit),
             fresh_command: true,
+            approval_decision: None,
             reply,
             answered: None,
             deadline,
@@ -1589,6 +1648,7 @@ mod opening_tests {
             deadline: tokio::time::Instant::now() + Duration::from_secs(5),
             audit: Some(audit_id),
             fresh_command: false,
+            approval_decision: None,
             confined: None,
             dispatch_ref: None,
             starter: None,
