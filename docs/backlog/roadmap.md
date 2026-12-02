@@ -172,7 +172,8 @@ checkpoint and retention decision.
   - [x] per-project and per-kind choice of the level (decision 1): lines that only raise the default (2026-11-30)
   - [ ] **win**: measure the Windows sandbox on real agents, then on by default if it holds. Measured 2026-12-01: it does not hold (no
     shipped real kind works confined; the Shell kind and git do), so it stays off; what is left is in follow-ups.md
-  - [ ] Linux pathname sockets (ADR-0083)
+  - [ ] Linux pathname sockets (ADR-0083): waits on the kernel. Landlock has no right for pathname sockets up to ABI 8 (Linux 7.0, measured
+    on blackview 2026-12-02; the abstract-socket and signal scopes are on); `agora doctor` says so (`sockets-abstract`). Built when a kernel offers one.
   - [x] the Windows socket rule (ADR-0083 Amendment A, accepted and built 2026-12-01): the confinement refuses pipes and sockets an agent
     was not given, and `sandbox.sockets` grants an AF_UNIX socket file
 - [ ] **M2.4 Team mode** (ADR-0049, P7-09): the remaining steps in `phase-7.md`, then a two-person run on the LAN (**human**)
