@@ -355,6 +355,11 @@ impl Receiver {
     }
 
     fn handle(&self, mut stream: TcpStream, accepted: Instant) {
+        // On Windows a socket accepted from the non-blocking listener is non-blocking too (Unix does not carry the mode over): a
+        // read before the rest of the request arrived would fail at once, end as 408, and abort the sender's connection.
+        if stream.set_nonblocking(false).is_err() {
+            return;
+        }
         let status = match request(&mut stream, &self.host, accepted) {
             Ok((app_id, headers, body)) => {
                 let now = crate::daemon::now_ms();

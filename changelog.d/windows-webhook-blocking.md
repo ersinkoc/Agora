@@ -1,0 +1,1 @@
+- A Windows node no longer answers a GitHub webhook delivery with "408 Request Timeout" when the delivery body arrives after the connection was accepted.
