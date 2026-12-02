@@ -3195,6 +3195,15 @@ pub fn send_refused_by_privacy(e: &io::Error) -> bool {
     }
 }
 
+/// Whether a connection (a TCP dial) failed because the system refused it rather than because the other side is not there: a refusal
+/// [`send_refused_by_privacy`] names, except that "no route to host" counts only where sending to the local network needs a permission
+/// ([`NETWORK_SEND_NEEDS_PERMISSION`], macOS, whose Local Network privacy answers a dial to the LAN that way). Elsewhere it is what a
+/// machine that is off answers, so only "not permitted" (a firewall rule) counts there.
+pub fn connect_refused_by_system(e: &io::Error) -> bool {
+    send_refused_by_privacy(e)
+        && (NETWORK_SEND_NEEDS_PERMISSION || e.kind() == io::ErrorKind::PermissionDenied)
+}
+
 /// True where a program replaced by an update must be allowed onto the local network again before a login service can reach a hub
 /// on another machine (macOS: Privacy & Security > Local Network keeps the permission per binary; measured with 0.3.12 → 0.3.13,
 /// unsigned builds). The caller says so after an update when a service is registered.

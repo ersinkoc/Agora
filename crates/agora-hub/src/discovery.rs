@@ -666,30 +666,42 @@ impl Drop for Responder {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Search {
     pub found: Vec<Found>,
-    /// The system refused every query this search sent (and it found nothing).
+    /// The system refused this search's queries (and it found nothing): every one of them, or, where sending to the local network needs
+    /// a permission ([`find`]'s `per_kind`), every limited broadcast and multicast one even if a directed broadcast went out.
     pub refused: bool,
     /// It had a query to send at all (an interface to ask).
     pub asked: bool,
 }
 
-/// Counts the sends of a search and the ones `privacy` says the system refused.
+/// Counts the sends of a search and the ones `privacy` says the system refused, overall and for the kinds a permission governs: the
+/// limited broadcast (`255.255.255.255`) and IPv6 multicast. A directed broadcast (`192.168.1.255`) can go out where those are refused
+/// (macOS's Local Network privacy without the permission; review of b3580ada9), so it does not show the search was allowed.
 #[derive(Default)]
 struct Sends {
     tried: usize,
     refused: usize,
+    governed_tried: usize,
+    governed_refused: usize,
 }
 
 impl Sends {
-    fn note(&mut self, r: io::Result<usize>, privacy: &dyn Fn(&io::Error) -> bool) {
+    /// `governed`: a limited broadcast or multicast send.
+    fn note(&mut self, r: io::Result<usize>, privacy: &dyn Fn(&io::Error) -> bool, governed: bool) {
+        let refused = matches!(&r, Err(e) if privacy(e));
         self.tried += 1;
-        if let Err(e) = r {
-            if privacy(&e) {
-                self.refused += 1;
-            }
+        self.refused += usize::from(refused);
+        if governed {
+            self.governed_tried += 1;
+            self.governed_refused += usize::from(refused);
         }
     }
 
-    fn all_refused(&self) -> bool {
+    /// Every send refused; with `per_kind` (sending to the local network needs a permission), every limited broadcast and multicast
+    /// send refused, whatever became of the directed ones.
+    fn all_refused(&self, per_kind: bool) -> bool {
+        if per_kind && self.governed_tried > 0 {
+            return self.governed_refused == self.governed_tried;
+        }
         self.tried > 0 && self.refused == self.tried
     }
 }
@@ -699,12 +711,15 @@ impl Sends {
 /// query leaves from the interface it is meant for, and is allowed to broadcast. The same query (one search, one set of random bytes)
 /// is sent again every half second until `wait` ends (a datagram can be lost, and another hub may answer later): a hub counts a search
 /// once and answers its copies at most once a second, so the repeats do not spend its per-source budget (audit F920). A hub that
-/// answered more than once, from one address or several, is listed once. Nothing is sent to a hub except the query.
+/// answered more than once, from one address or several, is listed once. Nothing is sent to a hub except the query. `per_kind`
+/// (`agora_platform::NETWORK_SEND_NEEDS_PERMISSION`): the search counts as refused when every limited broadcast was, even if a directed
+/// broadcast went out ([`Sends::all_refused`]).
 pub fn find(
     queries: &[(Ipv4Addr, Vec<SocketAddr>)],
     wait: Duration,
     random: [u8; 16],
     privacy: &dyn Fn(&io::Error) -> bool,
+    per_kind: bool,
 ) -> Search {
     let mut sends = Sends::default();
     let sockets: Vec<(UdpSocket, &[SocketAddr])> = queries
@@ -725,7 +740,8 @@ pub fn find(
         if last_send.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
             for (s, targets) in &sockets {
                 for t in *targets {
-                    sends.note(s.send_to(&q, t), privacy);
+                    let limited = t.ip() == IpAddr::V4(Ipv4Addr::BROADCAST);
+                    sends.note(s.send_to(&q, t), privacy, limited);
                 }
             }
             last_send = Some(Instant::now());
@@ -753,7 +769,7 @@ pub fn find(
         std::thread::sleep(Duration::from_millis(20));
     }
     Search {
-        refused: found.is_empty() && sends.all_refused(),
+        refused: found.is_empty() && sends.all_refused(per_kind),
         asked: sends.tried > 0,
         found,
     }
@@ -817,6 +833,7 @@ pub fn find6(
                 sends.note(
                     s.send_to(&q, SocketAddrV6::new(GROUP6, port, 0, *index)),
                     privacy,
+                    true,
                 );
             }
             last_send = Some(Instant::now());
@@ -848,7 +865,7 @@ pub fn find6(
         std::thread::sleep(Duration::from_millis(20));
     }
     Search {
-        refused: found.is_empty() && sends.all_refused(),
+        refused: found.is_empty() && sends.all_refused(true),
         asked: sends.tried > 0,
         found,
     }
@@ -1112,6 +1129,7 @@ mod tests {
             Duration::from_millis(1_000),
             [9; 16],
             &|_| false,
+            false,
         )
         .found;
         let took = started.elapsed();
@@ -1204,6 +1222,7 @@ mod tests {
             Duration::from_millis(900),
             [3; 16],
             &|_| false,
+            false,
         )
         .found;
         assert_eq!(found.len(), 1, "{found:?}");
@@ -1218,6 +1237,7 @@ mod tests {
             Duration::from_millis(700),
             [4; 16],
             &|_| false,
+            false,
         )
         .found;
         assert!(found.is_empty(), "{found:?}");
@@ -1336,6 +1356,7 @@ mod tests {
                 Duration::from_millis(700),
                 [seed; 16],
                 &|_| false,
+                false,
             )
             .found;
             assert_eq!(found.len(), 1, "search {seed}: {found:?}");
@@ -1363,6 +1384,7 @@ mod tests {
             Duration::from_millis(1_500),
             [42; 16],
             &|_| false,
+            false,
         )
         .found;
         fake.join().unwrap();
@@ -1555,15 +1577,15 @@ mod tests {
         let no = || Err::<usize, _>(io::Error::from(io::ErrorKind::PermissionDenied));
         let other = || Err::<usize, _>(io::Error::from(io::ErrorKind::NetworkUnreachable));
         let mut s = Sends::default();
-        assert!(!s.all_refused(), "nothing sent");
-        s.note(no(), &refused);
-        s.note(no(), &refused);
-        assert!(s.all_refused());
-        s.note(Ok(512), &refused);
-        assert!(!s.all_refused());
+        assert!(!s.all_refused(false), "nothing sent");
+        s.note(no(), &refused, true);
+        s.note(no(), &refused, false);
+        assert!(s.all_refused(false));
+        s.note(Ok(512), &refused, true);
+        assert!(!s.all_refused(false));
         let mut t = Sends::default();
-        t.note(other(), &refused);
-        assert!(!t.all_refused(), "a down network is not a refusal");
+        t.note(other(), &refused, true);
+        assert!(!t.all_refused(false), "a down network is not a refusal");
         let refused_search = || Search {
             found: Vec::new(),
             refused: true,
@@ -1579,5 +1601,73 @@ mod tests {
         assert!(merge(refused_search(), Search::default()).refused);
         assert!(!merge(refused_search(), went).refused);
         assert!(!merge(Search::default(), Search::default()).refused);
+    }
+
+    /// Review of b3580ada9: where sending to the local network needs a permission (macOS), the limited broadcast and multicast can be
+    /// refused while a directed broadcast goes out; the search still counts as refused. Elsewhere, any send that went says the network
+    /// was asked.
+    #[test]
+    fn with_a_permission_the_limited_broadcast_and_multicast_decide_whether_a_search_was_refused() {
+        let refused = |e: &io::Error| e.kind() == io::ErrorKind::PermissionDenied;
+        let no = || Err::<usize, _>(io::Error::from(io::ErrorKind::PermissionDenied));
+        let other = || Err::<usize, _>(io::Error::from(io::ErrorKind::NetworkUnreachable));
+        // IPv4 from one interface: the limited broadcast refused, the directed one sent, every half second.
+        let mut four = Sends::default();
+        for _ in 0..3 {
+            four.note(no(), &refused, true);
+            four.note(Ok(128), &refused, false);
+        }
+        assert!(four.all_refused(true));
+        assert!(
+            !four.all_refused(false),
+            "elsewhere a send that went counts"
+        );
+        // One limited broadcast that went (another interface, say): the system let the search out.
+        four.note(Ok(128), &refused, true);
+        assert!(!four.all_refused(true));
+        // A limited broadcast that failed for another reason is not a refusal either.
+        let mut down = Sends::default();
+        down.note(other(), &refused, true);
+        down.note(Ok(128), &refused, false);
+        assert!(!down.all_refused(true));
+        // Only directed sends (no limited broadcast tried): judged on every send, as elsewhere.
+        let mut directed = Sends::default();
+        directed.note(Ok(128), &refused, false);
+        assert!(!directed.all_refused(true));
+        directed = Sends::default();
+        directed.note(no(), &refused, false);
+        assert!(directed.all_refused(true));
+        // IPv6: every send is multicast, so both rules agree.
+        let mut six = Sends::default();
+        six.note(no(), &refused, true);
+        six.note(no(), &refused, true);
+        assert!(six.all_refused(true) && six.all_refused(false));
+        six.note(Ok(512), &refused, true);
+        assert!(!six.all_refused(true) && !six.all_refused(false));
+        // Both searches together: refused when each one was.
+        let as_search = |s: &Sends, per_kind: bool| Search {
+            found: Vec::new(),
+            refused: s.all_refused(per_kind),
+            asked: s.tried > 0,
+        };
+        let mut six_refused = Sends::default();
+        six_refused.note(no(), &refused, true);
+        let mut four_refused = Sends::default();
+        four_refused.note(no(), &refused, true);
+        four_refused.note(Ok(128), &refused, false);
+        assert!(
+            merge(
+                as_search(&four_refused, true),
+                as_search(&six_refused, true)
+            )
+            .refused
+        );
+        assert!(
+            !merge(
+                as_search(&four_refused, false),
+                as_search(&six_refused, true)
+            )
+            .refused
+        );
     }
 }

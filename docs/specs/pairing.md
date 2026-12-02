@@ -470,7 +470,12 @@ Tests: unit tests in the first three files, `crates/agora/tests/pair_node.rs` (a
   leaves from a socket bound to that interface's own link-local address, so the hub sees the link-local source it answers whatever address the
   system would choose for a multicast destination (Windows picks a routable one); an interface without a link-local address is not asked.
   When the system refuses every query a search sends (`agora_platform::send_refused_by_privacy`: macOS's Local Network privacy answers
-  `EHOSTUNREACH`, a firewall `EPERM`), `agora join` says so (on macOS with the System Settings path) instead of "no hub answered". The responder, while open,
+  `EHOSTUNREACH`, a firewall `EPERM`), `agora join` says so (on macOS with the System Settings path) instead of "no hub answered". Where sending to
+  the local network needs a permission (`agora_platform::NETWORK_SEND_NEEDS_PERMISSION`, macOS) the sends are counted per kind: the search counts as
+  refused when every limited broadcast (`255.255.255.255`) and every multicast send was, even if a directed broadcast went out. A dial to a typed or
+  chosen address that the system refused (`agora_platform::connect_refused_by_system`: there "no route to host" too, elsewhere only "not permitted",
+  since a machine that is off answers "no route") is told the same way (`join-dial-refused-macos`, `join-dial-refused`), not as "is the hub running?".
+  The responder, while open,
   has a second socket on `[::]:7446` that carries IPv6 only (`agora_platform::bind_udp_v6only`, `IPV6_V6ONLY` set before the bind, so it never takes the
   IPv4 path) and joins the group on each such interface; an interface the system will not join is skipped quietly (the switch opens all the same, and
   `Responder::listening6` says which interfaces listen), and with none only IPv4 answers. Closing the switch drops the memberships with the socket.

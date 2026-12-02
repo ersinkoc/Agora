@@ -67,6 +67,9 @@ pub enum PairError {
     BadAddress,
     /// The hub could not be reached (nobody listens, the name does not resolve, the network is down).
     Unreachable(String),
+    /// This machine's system refused the connection (`agora_platform::connect_refused_by_system`: macOS's Local Network privacy, a
+    /// firewall rule): the hub may well be there.
+    RefusedBySystem(String),
     /// The hub does not speak TLS 1.3; pairing needs the exporter and refuses anything older (section 5).
     Tls13Required,
     /// The handshake failed for another reason, for example a peer that could not prove it holds its certificate's key.
@@ -755,7 +758,7 @@ async fn run(
     let name = ServerName::try_from(host.clone()).map_err(|_| PairError::BadAddress)?;
     let tcp = match tokio::time::timeout(t.connect, agora_protocol::dial::connect(&addr)).await {
         Err(_) => return Err(PairError::Unreachable("timed out".into())),
-        Ok(Err(e)) => return Err(PairError::Unreachable(e.to_string())),
+        Ok(Err(e)) => return Err(dial_failure(&e)),
         Ok(Ok(s)) => s,
     };
     let tls = match tokio::time::timeout(
@@ -890,6 +893,15 @@ where
     .map_err(|_| PairError::Closed)
 }
 
+/// Why the dial to the hub failed: the system's refusal is told apart from a hub that is not there (review of b3580ada9).
+fn dial_failure(e: &std::io::Error) -> PairError {
+    if agora_platform::connect_refused_by_system(e) {
+        PairError::RefusedBySystem(e.to_string())
+    } else {
+        PairError::Unreachable(e.to_string())
+    }
+}
+
 /// Pairs this machine with the hub at `w.address`: blocks the calling thread until the owner decided or something failed. `show` is
 /// called once, with the number, as soon as the reveal is sent; it is where the person sees it, and nothing else in this crate
 /// writes it anywhere. On `Ok` every check of section 5 step 6 passed.
@@ -930,6 +942,27 @@ impl PairError {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    /// Review of b3580ada9: a dial that failed because nobody listens or the name does not resolve stays "unreachable"; the system's
+    /// refusal (`agora_platform::connect_refused_by_system`, tested per system there) becomes its own error.
+    #[test]
+    fn a_dial_that_failed_is_unreachable_unless_the_system_refused_it() {
+        for kind in [
+            std::io::ErrorKind::ConnectionRefused,
+            std::io::ErrorKind::TimedOut,
+            std::io::ErrorKind::NotFound,
+        ] {
+            assert!(
+                matches!(dial_failure(&kind.into()), PairError::Unreachable(_)),
+                "{kind:?}"
+            );
+        }
+        let refused = std::io::Error::from_raw_os_error(if cfg!(windows) { 10013 } else { 1 });
+        assert!(matches!(
+            dial_failure(&refused),
+            PairError::RefusedBySystem(_)
+        ));
+    }
 
     fn exchange() -> Exchange {
         Exchange::new([1; 32], [2; 32], b"csr", [4; 16])

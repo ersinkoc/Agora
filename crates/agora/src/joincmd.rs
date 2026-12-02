@@ -175,7 +175,13 @@ fn find_hub(say: &Say) -> Result<(String, [u8; 32]), Stop> {
             &|e: &std::io::Error| agora_platform::send_refused_by_privacy(e),
         )
     });
-    let four = agora_hub::discovery::find(&queries(), SEARCH, random, &privacy);
+    let four = agora_hub::discovery::find(
+        &queries(),
+        SEARCH,
+        random,
+        &privacy,
+        agora_platform::NETWORK_SEND_NEEDS_PERMISSION,
+    );
     let search = agora_hub::discovery::merge(four, six.join().unwrap_or_default());
     // The system refused every query (macOS's Local Network privacy, a firewall): finding nothing says nothing about the network.
     if search.refused {
@@ -420,12 +426,26 @@ pub(crate) fn run(
     }
 }
 
+/// What a dial the system refused is told as: on macOS the Local Network permission to give, elsewhere the firewall or policy (review of
+/// b3580ada9; the search's own refusal is `join-search-refused*`).
+fn dial_refused_key(needs_permission: bool) -> &'static str {
+    if needs_permission {
+        key!("join-dial-refused-macos")
+    } else {
+        key!("join-dial-refused")
+    }
+}
+
 fn say_failure(say: &Say, e: &PairError, dial: &str, host: &str) {
     let address = ("address", dial.into());
     match e {
         PairError::BadAddress => say.err(key!("join-bad-address"), &[]),
         PairError::Unreachable(reason) => say.err(
             key!("join-unreachable"),
+            &[address, ("reason", reason.as_str().into())],
+        ),
+        PairError::RefusedBySystem(reason) => say.err(
+            dial_refused_key(agora_platform::NETWORK_SEND_NEEDS_PERMISSION),
             &[address, ("reason", reason.as_str().into())],
         ),
         PairError::Tls13Required => say.err(key!("join-tls13-required"), &[address]),
@@ -582,6 +602,37 @@ mod tests {
             );
         }
         assert_eq!(pick(3, true, |_| None), Pick::None);
+    }
+
+    /// Review of b3580ada9: a dial the system refused says what to allow (on macOS the Local Network permission), in the source
+    /// locale and Turkish, with the address and the system's words; never "is it running?".
+    #[test]
+    fn a_dial_the_system_refused_says_what_to_allow() {
+        assert_eq!(dial_refused_key(true), "join-dial-refused-macos");
+        assert_eq!(dial_refused_key(false), "join-dial-refused");
+        for lang in ["en", "tr"] {
+            let ftl = std::fs::read_to_string(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join(format!("../../locales/{lang}/cli.ftl")),
+            )
+            .unwrap_or_default();
+            for (key, says) in [
+                ("join-dial-refused-macos", "Local Network"),
+                ("join-dial-refused", "agora"),
+            ] {
+                let line = ftl
+                    .lines()
+                    .find(|l| l.starts_with(&format!("{key} =")))
+                    .unwrap_or_else(|| panic!("{lang}: {key} missing"));
+                assert!(
+                    line.contains("{ $address }") && line.contains("{ $reason }"),
+                    "{lang}: {line}"
+                );
+                if lang == "en" {
+                    assert!(line.contains(says), "{line}");
+                }
+            }
+        }
     }
 
     /// Audit F1400: a refusal comes from whoever answered at the address, before anything is trusted. Its code and state reached the

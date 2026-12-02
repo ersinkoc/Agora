@@ -2220,3 +2220,24 @@ pub(crate) fn send_refused_by_privacy(e: &io::Error) -> bool {
         Some(libc::EHOSTUNREACH) | Some(libc::EPERM)
     )
 }
+
+#[cfg(test)]
+mod refused_tests {
+    use std::io;
+
+    /// Review of b3580ada9: a dial "not permitted" is the system's refusal everywhere; "no route to host" only where the local network
+    /// needs a permission (macOS), since elsewhere it is what a machine that is off answers; "refused" is a hub that is not listening.
+    #[test]
+    fn a_dial_the_system_refused_is_told_apart_from_a_hub_that_is_not_there() {
+        let raw = io::Error::from_raw_os_error;
+        assert!(crate::connect_refused_by_system(&raw(libc::EPERM)));
+        assert_eq!(
+            crate::connect_refused_by_system(&raw(libc::EHOSTUNREACH)),
+            crate::NETWORK_SEND_NEEDS_PERMISSION
+        );
+        assert!(crate::send_refused_by_privacy(&raw(libc::EHOSTUNREACH)));
+        for other in [libc::ECONNREFUSED, libc::ETIMEDOUT, libc::ENETUNREACH] {
+            assert!(!crate::connect_refused_by_system(&raw(other)), "{other}");
+        }
+    }
+}

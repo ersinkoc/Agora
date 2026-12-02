@@ -3435,3 +3435,17 @@ pub(crate) fn bind_udp_v6only(addr: std::net::SocketAddrV6) -> io::Result<std::n
 pub(crate) fn send_refused_by_privacy(e: &std::io::Error) -> bool {
     matches!(e.raw_os_error(), Some(10013) | Some(10065))
 }
+
+#[cfg(test)]
+mod refused_tests {
+    /// Review of b3580ada9: `WSAEACCES` (10013, a firewall or policy) is the system's refusal of a dial; `WSAEHOSTUNREACH` (10065) is
+    /// what a machine that is off answers, and `WSAECONNREFUSED` (10061) a hub that is not listening.
+    #[test]
+    fn a_dial_the_system_refused_is_told_apart_from_a_hub_that_is_not_there() {
+        let raw = std::io::Error::from_raw_os_error;
+        assert!(crate::connect_refused_by_system(&raw(10013)));
+        assert!(!crate::connect_refused_by_system(&raw(10065)));
+        assert!(crate::send_refused_by_privacy(&raw(10065)));
+        assert!(!crate::connect_refused_by_system(&raw(10061)));
+    }
+}
