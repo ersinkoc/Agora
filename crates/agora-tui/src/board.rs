@@ -1959,7 +1959,6 @@ mod tests {
         s.agent_workspaces.push(AgentWorkspaceBound {
             agent_id: "mac/agent-1".into(),
             workspace_id: "mac/live".into(),
-            ..Default::default()
         });
         let saved_place = anchor_places(&s, "p1")
             .into_iter()
