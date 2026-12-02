@@ -47,12 +47,13 @@ impl InvestigationReport {
             None => String::new(),
             _ => return Err(invalid("text")),
         };
+        let summary = args
+            .get("summary")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| invalid("arguments"))?;
         if !args
             .keys()
             .all(|key| matches!(key.as_str(), "task_id" | "summary" | "refs"))
-            || !args
-                .get("summary")
-                .is_some_and(serde_json::Value::is_string)
             || args.get("refs").is_some_and(|refs| {
                 !refs
                     .as_array()
@@ -60,6 +61,13 @@ impl InvestigationReport {
             })
         {
             return Err(invalid("arguments"));
+        }
+        for (field, value) in [("summary", summary), ("text", text.as_str())] {
+            if let Some(position) = value.chars().position(agora_core::text::is_hidden) {
+                return Err(
+                    invalid(field).with("position", i64::try_from(position).unwrap_or(i64::MAX))
+                );
+            }
         }
         let task_id = args
             .get("task_id")

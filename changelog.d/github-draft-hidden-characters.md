@@ -1,0 +1,1 @@
+- GitHub investigation reports from agents now reject hidden characters in the summary or draft and identify where they appear.

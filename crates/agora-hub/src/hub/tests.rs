@@ -371,6 +371,27 @@ mod hub_tests {
                 serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
             assert_eq!(error["error"]["params"]["field"], field);
         }
+        for (field, text, position) in [
+            ("summary", "éα\u{202e}review", 2),
+            ("text", "é\u{200b}review", 1),
+        ] {
+            let mut hidden = good.clone();
+            hidden[field] = text.into();
+            let crate::board::Verdict::Done {
+                result,
+                is_error: true,
+            } = hub.board_call("n2", &report(2, hidden), now).verdict
+            else {
+                panic!("agent report containing hidden characters must be refused");
+            };
+            let error: serde_json::Value =
+                serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+            assert_eq!(error["error"]["code"], "protocol.invalid_message");
+            assert_eq!(error["error"]["params"]["field"], field);
+            assert_eq!(error["error"]["params"]["position"], position);
+            assert!(!hub.view().0.tasks[&format!("p/{id}")].done);
+            assert!(hub.github_drafts(&queue).unwrap().drafts.is_empty());
+        }
         let call = report(2, good);
         let still_claimed = || {
             let task = &hub.view().0.tasks[&format!("p/{id}")];
@@ -413,6 +434,21 @@ mod hub_tests {
             crate::board::Verdict::Done { is_error: true, .. }
         ));
         assert_eq!(hub.github_drafts(&queue).unwrap().drafts, drafts);
+
+        let text = "Owner\u{200b} comment.";
+        let owner = v::ProjectGitHubDrafts {
+            change: Some(v::project_git_hub_drafts::Change::Create(
+                v::GitHubActionDraftInput {
+                    text: text.into(),
+                    ..input.clone()
+                },
+            )),
+            ..queue.clone()
+        };
+        let queue = hub.github_drafts(&owner).unwrap();
+        assert_eq!(queue.drafts.len(), 2);
+        assert!(queue.drafts[1].investigation_task_id.is_empty());
+        assert_eq!(queue.drafts[1].input.as_ref().unwrap().text, text);
     }
 
     #[test]

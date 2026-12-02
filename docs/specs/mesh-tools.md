@@ -491,7 +491,10 @@ repository and item from the task's original GitHub source. Pass `pull_approve`,
 `pull_request_changes`, `pull_comment`, `issue_comment`, `issue_close` or `issue_reopen`.
 Use `text` for the exact proposed review or comment. It is required for comments and change
 requests, optional for approvals, and omitted for issue state changes. The report follows
-the usual Review rules below. A refused draft leaves the task available to report again.
+the usual Review rules below. The hub refuses hidden characters in an agent's `summary`
+or `text` with `protocol.invalid_message`. The `field` and zero-based Unicode character
+`position` identify the first offending character in that field. A refused draft leaves
+the task available to report again.
 With Review enabled, the draft is saved when the report is submitted. Returning the report to
 the agent keeps the draft available for the owner to keep or discard. The owner reviews the
 draft and signs any send from Projects.
