@@ -1014,6 +1014,14 @@ remote-hub_not_running = Agora could not find the address of a running hub in { 
 remote-status-public-funnel = Public internet: reachable through Tailscale Funnel.
 doctor-remote-funnel = Tailscale Funnel is on for this machine, so something is reachable from the whole internet. Only the screen password and the sign-in code protect it. Turn it off with `tailscale funnel reset` unless you meant it.
 
+# t-816: whether Windows Firewall lets other machines reach the hub (Windows only).
+doctor-firewall-allowed = Windows Firewall lets other machines reach the hub ({ $program }) on { $public ->
+        [yes] private and public networks
+       *[no] private networks
+    }.
+doctor-firewall-not-allowed = Windows Firewall has no rule that lets other machines reach the hub ({ $program }) on private networks. Windows asks only once: in Windows Security, open Firewall & network protection, then Allow an app through firewall (Allow another app if it is not listed), and tick Private for it.
+doctor-firewall-blocked = A Windows Firewall rule keeps other machines from reaching the hub ({ $program }) on private networks. Turn that rule off under Inbound Rules in Windows Defender Firewall with Advanced Security.
+
 # ADR-0067 rung 4: a trusted reverse proxy or tunnel in front of the hub (`agora remote proxy`).
 remote-proxy_header_invalid = "{ $header }" cannot be the header that carries the client's address: use a plain header name (letters, digits and hyphens) that the proxy always sets itself, such as the one your tunnel provider documents. Nothing was changed.
 remote-proxy_host_invalid = "{ $host }" is not a name the hub can answer to: use a plain public host name such as `agora.example.com` (no address, no wildcard, no port; at most 4). Nothing was changed.

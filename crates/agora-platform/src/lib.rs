@@ -10,6 +10,7 @@ use std::sync::mpsc::Receiver;
 mod confined;
 #[cfg(windows)]
 mod conpty;
+pub mod firewall;
 pub use confined::{
     not_confined, portable_component, valid_component, ConfinedDir, Entry, EntryKind, NotConfined,
 };
@@ -3175,6 +3176,25 @@ pub const SERVICES_NEED_LINGER_FOR_BOOT: bool = cfg!(target_os = "linux");
 /// True where sending to the local network needs a per-program permission the person gives (macOS: System Settings > Privacy & Security >
 /// Local Network): what a refused send is then told as ([`send_refused_by_privacy`]).
 pub const NETWORK_SEND_NEEDS_PERMISSION: bool = cfg!(target_os = "macos");
+
+/// What Windows Firewall's stored rules say about inbound `ports` (protocol number, local port: 6 TCP, 17 UDP) to a program, per
+/// network profile ([`firewall`]): the program of the live process `pid` (a running hub), else this one. `None` on other systems,
+/// and when the rules cannot be read. Returns the program it weighed, for the sentence.
+pub fn firewall_reach(pid: Option<u32>, ports: &[(u8, u16)]) -> Option<(PathBuf, firewall::Reach)> {
+    #[cfg(windows)]
+    {
+        let program = pid
+            .and_then(|p| winproc::image_path(p).ok())
+            .or_else(|| std::env::current_exe().ok())?;
+        let reach = windows::firewall_reach(&program, ports).ok()?;
+        Some((program, reach))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (pid, ports);
+        None
+    }
+}
 
 /// Whether a send to the local network failed because the system refused it (macOS's Local Network privacy answers `EHOSTUNREACH` to
 /// every multicast and broadcast send of a program it has not allowed; a firewall rule answers `EPERM`), not because the network is

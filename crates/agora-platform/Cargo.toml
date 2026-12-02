@@ -38,6 +38,8 @@ windows-sys = { version = "0.61", features = [
   "Win32_System_LibraryLoader",
   "Win32_System_Pipes",
   "Win32_System_ProcessStatus",
+  # `agora doctor`: Windows Firewall's stored rules and profile switches (`firewall_reach`), read from the registry.
+  "Win32_System_Registry",
   # ADR-0136: the machine's memory (`GlobalMemoryStatusEx`) for its figures.
   "Win32_System_SystemInformation",
   "Win32_System_Threading",

@@ -785,7 +785,50 @@ pub(crate) fn checks(o: &Opts) -> Vec<Check> {
             }
         }
     }
+    // A hub reached only over Tailscale goes through the VPN's own firewall rule, which no per-program rule changes: nothing to say.
+    if let Some(l) = r.listen.filter(|l| {
+        let e = exposure(l.ip());
+        e.lan || e.public
+    }) {
+        out.extend(firewall_check(l.port()));
+    }
     out
+}
+
+/// Windows (t-816): whether Windows Firewall's stored rules let other machines reach the hub's program on its port and the discovery
+/// port. Clicking Cancel, or allowing only public networks, on the first-start prompt leaves the hub unreachable and Windows does
+/// not ask again. The running hub's program, or this one when none runs. Nothing on other systems, or when the rules cannot be read.
+///
+/// Limits: it reads the stored rules, not which profile the network is on now, so an allow for private networks reads as allowed
+/// on a network Windows marked public. Rules from other stores (service hardening, the dynamic store) and other firewalls are not
+/// seen.
+fn firewall_check(port: u16) -> Option<Check> {
+    use agora_platform::firewall::{Profile, Verdict};
+    let pid = crate::frontdoor::holder(&crate::home(), crate::frontdoor::Role::Hub).map(|l| l.pid);
+    let (program, reach) = agora_platform::firewall_reach(
+        pid,
+        &[(6, port), (17, agora_hub::discovery::DISCOVERY_PORT)],
+    )?;
+    // Private networks decide (a home or office network); public ones are only mentioned when they let the hub in as well.
+    let (id, status) = match reach.on(Profile::Private) {
+        Verdict::Allowed => ("firewall-allowed", Status::Ok),
+        Verdict::Blocked => ("firewall-blocked", Status::Warn),
+        Verdict::NotAllowed => ("firewall-not-allowed", Status::Warn),
+    };
+    let public = if reach.on(Profile::Public) == Verdict::Allowed {
+        "yes"
+    } else {
+        "no"
+    };
+    Some(Check {
+        id,
+        status,
+        detail: String::new(),
+        args: vec![
+            ("program", program.display().to_string()),
+            ("public", public.to_string()),
+        ],
+    })
 }
 
 /// `agora password clear` while a way in that was turned on on purpose is on: the password is what protects it, so it stays until that

@@ -3460,3 +3460,162 @@ mod refused_tests {
         assert!(!crate::send_refused_by_privacy(&raw(10051)));
     }
 }
+
+/// See `crate::firewall_reach`: Windows Firewall's stored rules (the local store and the group-policy one) and the three profiles'
+/// switches, read from the registry (no administrator needed), weighed for `program` on `ports`.
+pub(crate) fn firewall_reach(
+    program: &Path,
+    ports: &[(u8, u16)],
+) -> io::Result<crate::firewall::Reach> {
+    use crate::firewall::{normalize_path, parse_rule, reach, ProfileState};
+    const POLICY: &str =
+        r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy";
+    // A group policy's own store and switches, where a policy set them.
+    const GPO: &str = r"SOFTWARE\Policies\Microsoft\WindowsFirewall";
+    let parse = |texts: Vec<String>| {
+        texts
+            .iter()
+            .filter_map(|t| parse_rule(t))
+            .collect::<Vec<_>>()
+    };
+    // The local store must be readable; the group-policy store exists only where a policy set rules.
+    let local = parse(registry_strings(&format!(r"{POLICY}\FirewallRules"))?);
+    let policy = parse(registry_strings(&format!(r"{GPO}\FirewallRules")).unwrap_or_default());
+    // A switch a policy sets wins over the local one; one set by neither keeps Windows' default. The local store names the private
+    // profile `StandardProfile`, a policy `PrivateProfile`.
+    let state = |local: &str, gpo: &str| {
+        let (local, gpo) = (format!(r"{POLICY}\{local}"), format!(r"{GPO}\{gpo}"));
+        let dword =
+            |value: &str| registry_dword(&gpo, value).or_else(|| registry_dword(&local, value));
+        ProfileState {
+            on: dword("EnableFirewall").is_none_or(|v| v != 0),
+            no_exceptions: dword("DoNotAllowExceptions").is_some_and(|v| v != 0),
+            default_allow: dword("DefaultInboundAction") == Some(0),
+            local_rules: registry_dword(&gpo, "AllowLocalPolicyMerge").is_none_or(|v| v != 0),
+        }
+    };
+    let profiles = [
+        state("DomainProfile", "DomainProfile"),
+        state("StandardProfile", "PrivateProfile"),
+        state("PublicProfile", "PublicProfile"),
+    ];
+    let env = |name: &str| std::env::var(name).ok();
+    let program = normalize_path(&program.to_string_lossy(), &env);
+    Ok(reach(&local, &policy, profiles, &program, ports, &env))
+}
+
+/// The string values of `HKEY_LOCAL_MACHINE\<subkey>` (64-bit view), whatever their names.
+fn registry_strings(subkey: &str) -> io::Result<Vec<String>> {
+    use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS};
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegEnumValueW, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
+        KEY_WOW64_64KEY, REG_SZ,
+    };
+    let name = wide(subkey);
+    let mut key: HKEY = null_mut();
+    // SAFETY: a NUL-terminated name and an out pointer.
+    let rc = unsafe {
+        RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            name.as_ptr(),
+            0,
+            KEY_READ | KEY_WOW64_64KEY,
+            &mut key,
+        )
+    };
+    if rc != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(rc as i32));
+    }
+    let mut out = Vec::new();
+    let mut value_name = vec![0u16; 1024];
+    let mut data: Vec<u8> = vec![0; 8192];
+    let mut index = 0u32;
+    let result = loop {
+        let mut name_len = value_name.len() as u32;
+        let mut data_len = data.len() as u32;
+        let mut kind = 0u32;
+        // SAFETY: both buffers are writable for the lengths given; the key is open.
+        let rc = unsafe {
+            RegEnumValueW(
+                key,
+                index,
+                value_name.as_mut_ptr(),
+                &mut name_len,
+                null(),
+                &mut kind,
+                data.as_mut_ptr(),
+                &mut data_len,
+            )
+        };
+        if rc == ERROR_NO_MORE_ITEMS {
+            break Ok(out);
+        }
+        if rc == ERROR_MORE_DATA {
+            // A longer name or value: grow and ask for the same index again (bounded: a rule string is a few KiB).
+            if data.len() >= 1 << 20 || value_name.len() >= 1 << 15 {
+                index += 1;
+                continue;
+            }
+            data.resize((data_len as usize).max(data.len() * 2), 0);
+            value_name.resize(value_name.len() * 2, 0);
+            continue;
+        }
+        if rc != ERROR_SUCCESS {
+            break Err(io::Error::from_raw_os_error(rc as i32));
+        }
+        if kind == REG_SZ {
+            let units: Vec<u16> = data[..data_len as usize]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
+                .take_while(|&u| u != 0)
+                .collect();
+            out.push(String::from_utf16_lossy(&units));
+        }
+        index += 1;
+    };
+    // SAFETY: opened above, closed once.
+    unsafe { RegCloseKey(key) };
+    result
+}
+
+/// A DWORD value of `HKEY_LOCAL_MACHINE\<subkey>` (64-bit view), or `None` when it or the key is not there.
+fn registry_dword(subkey: &str, value: &str) -> Option<u32> {
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
+        KEY_WOW64_64KEY, REG_DWORD,
+    };
+    let name = wide(subkey);
+    let mut key: HKEY = null_mut();
+    // SAFETY: a NUL-terminated name and an out pointer.
+    if unsafe {
+        RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            name.as_ptr(),
+            0,
+            KEY_READ | KEY_WOW64_64KEY,
+            &mut key,
+        )
+    } != ERROR_SUCCESS
+    {
+        return None;
+    }
+    let value = wide(value);
+    let (mut kind, mut data, mut len) = (0u32, 0u32, 4u32);
+    // SAFETY: `data` is 4 writable bytes, `len` says so; the key is open.
+    let rc = unsafe {
+        RegQueryValueExW(
+            key,
+            value.as_ptr(),
+            null(),
+            &mut kind,
+            (&mut data as *mut u32).cast(),
+            &mut len,
+        )
+    };
+    // SAFETY: opened above, closed once.
+    unsafe { RegCloseKey(key) };
+    (rc == ERROR_SUCCESS && kind == REG_DWORD && len == 4).then_some(data)
+}

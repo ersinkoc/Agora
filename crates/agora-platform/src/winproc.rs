@@ -93,15 +93,25 @@ pub(crate) fn name(pid: u32) -> io::Result<String> {
     name_of(&Process::open(pid)?)
 }
 
-/// [`name`] of an opened process.
-fn name_of(p: &Process) -> io::Result<String> {
+/// The full Win32 path of the executable of the process `pid` (`agora doctor`: the hub's own program, for its firewall line).
+pub(crate) fn image_path(pid: u32) -> io::Result<std::path::PathBuf> {
+    image_of(&Process::open(pid)?).map(std::path::PathBuf::from)
+}
+
+/// The full Win32 path of an opened process's executable.
+fn image_of(p: &Process) -> io::Result<String> {
     let mut buf = vec![0u16; 32 * 1024];
     let mut len = buf.len() as u32;
     // SAFETY: `buf` is valid for `len` UTF-16 units; flags 0 asks for the Win32 path.
     if unsafe { QueryFullProcessImageNameW(p.0, 0, buf.as_mut_ptr(), &mut len) } == 0 {
         return Err(last_error());
     }
-    let full = String::from_utf16_lossy(&buf[..len as usize]);
+    Ok(String::from_utf16_lossy(&buf[..len as usize]))
+}
+
+/// [`name`] of an opened process.
+fn name_of(p: &Process) -> io::Result<String> {
+    let full = image_of(p)?;
     let file = Path::new(&full)
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())

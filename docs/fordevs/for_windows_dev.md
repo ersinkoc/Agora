@@ -79,3 +79,9 @@ fingerprint screen and a connection to the hub. Installers and signing are not d
 ## Known Windows gaps
 Adapter (L2/L3) agents are not confined on Windows (the confinement covers ConPTY terminals); `worktree-offline` is refused on every
 OS; a volume without ACLs (FAT32, some network drives) cannot be confined. See `docs/backlog/phase-7.md`.
+
+Windows Firewall keeps one pair of rules per program path, created when a person answers its prompt. Every test or debug build that
+listens beyond loopback (`target\debug\agora.exe`, each `target\debug\deps\*-HASH.exe`) is a new path, so each one prompts once and
+leaves its own rules behind. Answer Cancel for those, and remove the pile now and then (as administrator, in Windows Defender Firewall
+with Advanced Security, Inbound Rules, sorted by Program). `agora doctor` reads the rules for the running hub's program, or its own
+when no hub runs, so a debug build that was once allowed reports "allowed" even where the installed one is not (t-816).

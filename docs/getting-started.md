@@ -17,6 +17,9 @@ Three steps on one machine (Linux, macOS or Windows). The details are in ADR-006
    name and addresses in its certificate; the default keeps it on this machine only). `2` keeps it on this machine. `3` asks for the hub's address and joins it
    (the next section). The answer is kept in
    `~/.agora/machine.toml` (readable by you only, never a secret).
+   On Windows, the first start on your network shows Windows Firewall's prompt once: allow Agora on private networks, or other
+   machines cannot reach the hub. `agora doctor` says whether the firewall lets them in. It reads the stored rules: it does not
+   know whether Windows put your current network on private or public, and it does not see another firewall.
 3. **Use it.** `agora` starts the hub and this machine's node in the background (if they are not running), connects the node to
    the hub, and opens the terminal client signed in; no code to copy. `agora web` opens the browser instead, signed in (the browser
    warns about the hub's own certificate: accept it for this address after checking the fingerprint, `agora hub fingerprint`, but do

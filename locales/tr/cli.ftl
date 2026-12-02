@@ -997,6 +997,14 @@ remote-hub_not_running = Agora { $dir } içinde çalışan bir hub'ın adresini 
 remote-status-public-funnel = Herkese açık internet: Tailscale Funnel üzerinden erişilebilir.
 doctor-remote-funnel = Bu makine için Tailscale Funnel açık, yani bir şey tüm internetten erişilebilir. Onu yalnızca ekran parolası ve giriş kodu korur. Bilerek açmadıysanız `tailscale funnel reset` ile kapatın.
 
+# t-816: whether Windows Firewall lets other machines reach the hub (Windows only).
+doctor-firewall-allowed = Windows Güvenlik Duvarı, diğer makinelerin { $public ->
+        [yes] özel ve ortak ağlarda
+       *[no] özel ağlarda
+    } hub'a ({ $program }) ulaşmasına izin veriyor.
+doctor-firewall-not-allowed = Windows Güvenlik Duvarı'nda diğer makinelerin özel ağlarda hub'a ({ $program }) ulaşmasına izin veren bir kural yok. Windows bunu yalnızca bir kez sorar: Windows Güvenliği'nde Güvenlik duvarı ve ağ koruması'nı, sonra Bir uygulamaya güvenlik duvarı üzerinden izin ver'i açın (listede yoksa Başka bir uygulamaya izin ver) ve onun için Özel'i işaretleyin.
+doctor-firewall-blocked = Bir Windows Güvenlik Duvarı kuralı, diğer makinelerin özel ağlarda hub'a ({ $program }) ulaşmasını engelliyor. O kuralı Gelişmiş Güvenlik Özellikli Windows Defender Güvenlik Duvarı'nda Gelen Kuralları altında kapatın.
+
 # ADR-0067 rung 4: hub'ın önündeki güvenilen ters vekil veya tünel (`agora remote proxy`).
 remote-proxy_header_invalid = "{ $header }" istemci adresini taşıyan başlık olamaz: vekilin her zaman kendisinin koyduğu, sade bir başlık adı kullanın (harf, rakam ve tire); tünel sağlayıcınızın belgelediği başlık gibi. Hiçbir şey değiştirilmedi.
 remote-proxy_host_invalid = "{ $host }" hub'ın yanıtlayabileceği bir ad değil: `agora.example.com` gibi sade, herkese açık bir ana makine adı kullanın (adres, joker karakter ve port olmaz; en çok 4). Hiçbir şey değiştirilmedi.
