@@ -2,8 +2,8 @@ kind = "claude-code"
 display_name = "Claude Code"
 # ADR-0123: who serves its models.
 provider = "anthropic"
-version = "2026.11.30.1"
-min_engine = 7
+version = "2026.12.03.1"
+min_engine = 10
 # ADR-0057: before Enter, the box between its two rules must hold the typed prompt (and only it), with the mode footer and no dialog.
 input_box = '^─{20,}\n❯[^\S\n]?((?s:.*?))\n─{20,}$'
 
@@ -113,6 +113,24 @@ state = "working"
 [[hooks.event]]
 name = "Stop"
 state = "idle"
+
+[status_line]
+# ADR-0091 step 4: Claude Code reports subscription quota after a model response (checked on 2.1.334).
+format = "claude_settings_json"
+flag = ["--settings", "{settings_file}"]
+config_dir_env = "CLAUDE_CONFIG_DIR"
+config_dir = "~/.claude"
+user_settings = "settings.json"
+
+[[status_line.window]]
+percent = "rate_limits.five_hour.used_percentage"
+resets = "rate_limits.five_hour.resets_at"
+minutes = 300
+
+[[status_line.window]]
+percent = "rate_limits.seven_day.used_percentage"
+resets = "rate_limits.seven_day.resets_at"
+minutes = 10080
 
 [usage]
 # Claude Code writes one JSON line per message to ~/.claude/projects/<cwd>/<session>.jsonl (checked on 2.1.319, ADR-0042). A message

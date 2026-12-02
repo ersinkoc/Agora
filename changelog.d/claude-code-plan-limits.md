@@ -1,0 +1,1 @@
+- Show Claude Code’s five-hour and weekly subscription limits for each reporting Linux or macOS machine in Usage.

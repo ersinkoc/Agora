@@ -188,7 +188,10 @@ checkpoint and retention decision.
   stop request), and a kept agent started again confined keeps its mesh endpoint; checked live on 0.3.47 (RM-63, 2026-11-30)
 - [x] **M2.7 The node updates in place** (ADR-0075): closed 2026-11-30 without the exec handoff: the terminal holder (ADR-0079) keeps
   agents through an update on every system, so one mechanism stays
-- [ ] **M2.8 Plan limits for more tools** (ADR-0091): Claude Code's windows through the status line reporter (step 4, accepted 2026-11-30)
+- [ ] **M2.8 Plan limits for more tools** (ADR-0091):
+  - [x] Claude Code's five-hour and seven-day windows from the shipped status line reporter on Linux and macOS (step 4).
+    Both windows and the chained line were verified on Claude Code 2.1.334 on Linux.
+  - [ ] Windows support for the status line reporter.
 - [ ] **M2.9 ACP registry** (ADR-0092): the next steps after the conversion (the reviewed list in a release, "Add an agent" reads it).
   Done 2026-12-01 (t-591): `scripts/update-acp-registry.sh` and the reviewed update to the registry of 2026-11-30 (40 agents).
 - [x] **M2.10 Preview a local web server** (ADR-0088): node forwarder, hub relay (Amendment A, Accepted 2026-11-27), the Preview

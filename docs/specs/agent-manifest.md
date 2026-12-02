@@ -415,8 +415,10 @@ code; with none it prints nothing. Fields:
   around the tool's own trust check, so a project-level status line is replaced, not chained, while the reporter runs. Only a `type =
   "command"` line is chained; its `padding` and `refreshInterval` are kept.
 Same terms as `[hooks]`: no file without a mesh endpoint, with `agents.self_report = off`, on Windows (POSIX quoting), or for a confined
-agent where the system cannot grant one file (it is then given read only, with the node's program). Not in the shipped `claude-code`
-manifest until it is checked on a real version (ADR-0091 step 4).
+agent where the system cannot grant one file (it is then given read only, with the node's program). The shipped `claude-code` manifest
+maps the five-hour and seven-day subscription windows. On Linux, Claude Code 2.1.334 invoked the Agora 0.3.51 reporter after a live
+response, it sent both windows over a local socket, and the chained status line displayed. Each window can be absent, including before
+the first response. A node-local copy of the manifest needs the same mapping to report these windows.
 
 ## Usage files (ADR-0042)
 The node follows the files of a running terminal agent whose kind has `[usage.file]`: a file belongs to the agent when it was touched after
