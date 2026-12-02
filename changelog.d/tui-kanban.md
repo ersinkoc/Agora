@@ -1,0 +1,1 @@
+- The terminal task board shows compact task context and subtask counts, expands held files on the selected task, and can filter and group by agent or machine.

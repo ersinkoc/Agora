@@ -71,10 +71,14 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   task count. **Clear the filter** restores the whole board from the no-matches state. Sort by **Added**, **Newest** or **A–Z**.
   Group by **Column**, **Agent**, or **Machine** on a project with more than one machine. Cards in agent and machine lanes also
   show their status. These choices apply to the current project in this window. **Newest** uses the order the window learnt of the tasks.
-- **The terminal client** (`agora tui`, ADR-0095 step 2): `b` (also in Ctrl-K) opens the board of the selected agent's project
-  whole-screen: Backlog, Doing and Done with their counts, 200 cards per column and the rest counted, titles as plain text on one line,
-  cut short (control, escape and direction characters dropped), Doing with the agent that holds the task and its state. Enter or `g` on a
-  Backlog task is "Give to an agent": the same agents as the web window's picker (running agents of the project on a connected machine,
+- **The terminal client** (`agora tui`, ADR-0095 step 2): `b` (also in Ctrl-K) opens the selected agent's project board. Its
+  one-line cards show the title, owner, live state while claimed, machine, branch, and last folder segment. Recorded assignments
+  supply their original machine, branch, and folder. A parent card shows accepted/total subtasks. Held files show a count and
+  expand under the selected card, with up to three paths and a count for the rest. Empty columns explain what belongs there.
+  Each lane draws up to 200 cards and counts the rest. Press `a` or `M` to cycle the agent or machine filter, including **All**.
+  Press `G` to cycle **Column**, **Agent**, and **Machine** where the project spans at least two machines. Grouped cards keep
+  their task status and existing keyboard actions.
+  Enter or `g` on a Backlog task is "Give to an agent": the same agents as the web window's picker (running agents of the project on a connected machine,
   no plain shells, not closed or interrupted, helpers under their parent), each with kind, machine, state and "does not ask" when it acts
   without asking (a launch option, a current mode that skips approvals, or a config option on a value that skips them: the hub replays
   each running agent's last config options right after its snapshot, and the terminal keeps them and every later mode change; a change redraws
@@ -89,6 +93,8 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   (`task.dispatch` only) and the task is sent again once it is allowed. The board shows the snapshot the console had when it opened: a
   task given from it moves to Doing at once (the keyboard stays on it), other changes show when the board is opened again. Starting a new agent for the task is not
   offered in the terminal (start one with `s` or `f`, then give the task).
+  ![Terminal board with the selected card's held files expanded](screens/tui-task-board.png)
+
 - Card: title, owner agent or human, dependencies, linked branch/worktree, messages count.
 - Humans can create tasks, assign them to an agent kind or a specific agent, and reorder priority.
 - Assigning to an agent kind can start a new agent automatically on a chosen node (policy permitting).

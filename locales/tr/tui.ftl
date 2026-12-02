@@ -355,6 +355,20 @@ tui-board-col-doing-empty = Devam eden yok.
 tui-board-col-done-empty = Henüz biten yok.
 tui-board-untitled = Adsız görev
 tui-board-more = ve { $count } tane daha
+tui-board-group-column = Sütun
+tui-board-group-agent = Ajan
+tui-board-group-machine = Makine
+tui-board-filter-all = Tümü
+tui-board-no-agent = Henüz kimse yok
+tui-board-no-machine = Henüz makine yok
+tui-board-no-matches = Süzgeçlerle eşleşen görev yok.
+tui-board-status-backlog = Bekleyen
+tui-board-status-doing = Yapılıyor
+tui-board-status-review = İnceleme
+tui-board-status-done = Bitti
+tui-board-card-held = { $count } dosya tutuluyor
+tui-board-controls = G grupla: { $group } · a ajan: { $agent } · M makine: { $machine }
+tui-board-lane = { $name } ({ $count })
 tui-board-keys = ↑↓ seç · Enter/g ver · m sun · r rapor · c konuşma · f dosyalar · h geçmiş · S ayarlar · q geri
 tui-board-keys-viewer = ↑↓ seç · c konuşma · f dosyalar · h geçmiş · q veya Esc geri
 tui-board-backlog-only = Yalnızca Bekleyen sütunundaki bir görev bir ajana verilebilir.
@@ -740,7 +754,6 @@ tui-tasks-give = Ajan listesinde b, seçili ajanın panosunu açar.
 # M8.9: the board's Review column (ADR-0125), subtasks (ADR-0126) and the files its agents hold, as the web board shows them.
 tui-board-col-review = İnceleme ({ $count })
 tui-board-col-review-empty = İnceleme bekleyen görev yok.
-tui-board-subtasks = { $count } alt görevin { $accepted } tanesi kabul edildi
 tui-board-part-of = üst görev: { $parent }
 tui-board-held = Tutulan dosyalar ({ $count })
 # M8.9: reading a report on the board and the owner's decision (ADR-0125).
@@ -865,8 +878,6 @@ tui-chat-archive-unavailable = Görüntülenebilecek önceki bir kayıtlı oturu
 tui-chat-archive-changed = Kayıtlı oturum değişti. Bu görünümü kapatıp yeniden açın.
 tui-chat-archive-failed = Kayıtlı oturum yüklenemedi.
 
-tui-board-anchor-place = Görev verildiğinde · { $machine } · { $workspace }
-tui-board-anchor-branch = Görev verildiğindeki dal · { $branch }
 tui-board-anchor-unavailable = Kayıtlı bağlam kullanılamıyor
 tui-board-anchor-conversation = Görev verildiğindeki konuşma
 tui-board-anchor-history = Görev verildiğindeki geçmiş

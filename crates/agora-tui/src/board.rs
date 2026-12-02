@@ -4,6 +4,8 @@
 //! and where the keyboard points in, lines and frames out (render never mutates state, AGENTS.md); the caller asks the hub and reads the
 //! keys. Task text and names are untrusted: they are drawn as plain text on one line, cut short.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use agora_i18n::{key, Arg};
 use agora_protocol::v1::{
     command_request::Command, param_value::Value, AgentSnapshot, ErrorInfo, NodeSnapshot,
@@ -44,9 +46,14 @@ pub struct Card {
     /// The id the board and the node know (`TaskDispatch.task_id`).
     pub task_id: String,
     pub title: String,
-    /// Doing: the name of the agent that holds it and that agent's state in words; empty otherwise.
+    pub column: Column,
+    /// The agent that holds or finished the task, with live state only while claimed.
     pub owner: String,
     pub owner_state: String,
+    pub machine: String,
+    pub branch: String,
+    pub folder: String,
+    held_by: String,
     /// ADR-0126: the title of the task this one is part of (plain, one line, cut short); empty for a task of its own.
     pub parent: String,
     /// ADR-0126: of this task's direct subtasks, how many were accepted and how many there are; `None` when it has none.
@@ -66,8 +73,8 @@ pub struct Card {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Anchor {
     pub wire: agora_protocol::v1::TaskAnchor,
-    pub machine: String,
     pub workspace: String,
+    pub folder: String,
     pub place: Option<crate::client::Place>,
     pub online: bool,
 }
@@ -122,7 +129,10 @@ fn anchor_of(
     places: &AnchorPlaces<'_>,
     a: &agora_protocol::v1::TaskAnchor,
 ) -> Option<Anchor> {
-    let (node, _) = a.agent_id.split_once('/')?;
+    let (node, _) = a
+        .agent_id
+        .split_once('/')
+        .filter(|(node, _)| !node.is_empty())?;
     let machine = s.nodes.iter().find(|m| m.node_id == node);
     let place = a
         .context
@@ -131,13 +141,10 @@ fn anchor_of(
         .filter(|(machine, _, _)| *machine == node);
     Some(Anchor {
         wire: a.clone(),
-        machine: one_line(
-            machine
-                .filter(|m| !m.hostname.is_empty())
-                .map_or(node, |m| &m.hostname),
-            NAME_MAX,
-        ),
         workspace: place.map_or_else(String::new, |(_, path, _)| one_line(path, FULL)),
+        folder: place.map_or_else(String::new, |(_, path, _)| {
+            one_line(last_folder(path), NAME_MAX)
+        }),
         place: place.map(|(_, _, place)| place.clone()),
         online: machine.is_some_and(|m| m.online),
     })
@@ -176,12 +183,71 @@ impl Handoff {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Group {
+    #[default]
+    Column,
+    Agent,
+    Machine,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BoardOptions {
+    group: Group,
+    agent: Option<String>,
+    machine: Option<String>,
+}
+
+impl BoardOptions {
+    /// Handle the local board controls. Lowercase m, g, and f keep their existing task actions.
+    pub fn handle(&mut self, key: u8, board: &Board) -> bool {
+        fn cycle(value: &mut Option<String>, choices: &[(String, String)]) -> bool {
+            if choices.is_empty() && value.is_none() {
+                return false;
+            }
+            let next = value
+                .as_ref()
+                .and_then(|id| choices.iter().position(|(key, _)| key == id));
+            *value = choices
+                .get(next.map_or(0, |i| i + 1))
+                .map(|(id, _)| id.clone());
+            true
+        }
+        match key {
+            b'a' => cycle(&mut self.agent, &board.agents),
+            b'M' => cycle(&mut self.machine, &board.machines),
+            b'G' => {
+                self.group = match board.group {
+                    Group::Column => Group::Agent,
+                    Group::Agent if board.multi_machine => Group::Machine,
+                    Group::Agent | Group::Machine => Group::Column,
+                };
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Lane {
+    Column(Column),
+    Agent(String),
+    Machine(String),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cards {
-    pub column: Column,
-    /// Every task of the column, also those past [`COLUMN_PAGE`].
+    lane: Lane,
+    /// Every matching task in the lane, also those past [`COLUMN_PAGE`].
     pub total: usize,
     pub cards: Vec<Card>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct HeldFiles {
+    total: usize,
+    paths: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -189,12 +255,14 @@ pub struct Board {
     pub project_id: String,
     /// The project's name (plain, one line).
     pub project: String,
-    /// Backlog, Doing, Review (only with Review on), Done, in that order.
     pub columns: Vec<Cards>,
-    /// The files the project's agents hold (path, holder), as the web board lists them; at most [`COLUMN_PAGE`].
-    pub held: Vec<(String, String)>,
-    /// Every file held, also those past [`COLUMN_PAGE`].
-    pub held_total: usize,
+    group: Group,
+    multi_machine: bool,
+    agents: Vec<(String, String)>,
+    machines: Vec<(String, String)>,
+    options: BoardOptions,
+    held: BTreeMap<String, HeldFiles>,
+    held_total: usize,
 }
 
 impl Board {
@@ -202,7 +270,7 @@ impl Board {
     pub fn cards(&self) -> Vec<(Column, &Card)> {
         self.columns
             .iter()
-            .flat_map(|c| c.cards.iter().map(move |card| (c.column, card)))
+            .flat_map(|c| c.cards.iter().map(|card| (card.column, card)))
             .collect()
     }
 
@@ -269,24 +337,17 @@ pub fn project_of(s: &Snapshot, agent_id: &str) -> Option<String> {
 
 /// A project's name as the web's board names it: the folder name of a checkout or a folder of it, else a name from its id.
 pub fn project_label(s: &Snapshot, project_id: &str) -> String {
-    let folder = |path: &str| {
-        path.trim_end_matches(['/', '\\'])
-            .rsplit(['/', '\\'])
-            .next()
-            .unwrap_or_default()
-            .to_string()
-    };
     let from_checkout = s
         .checkouts
         .iter()
         .filter(|c| c.project_id == project_id)
-        .map(|c| folder(&c.path))
+        .map(|c| last_folder(&c.path))
         .chain(
             s.workspaces
                 .iter()
                 .filter(|w| w.project_id == project_id && !w.managed_worktree)
                 .map(|w| {
-                    folder(if w.git_root.is_empty() {
+                    last_folder(if w.git_root.is_empty() {
                         &w.path
                     } else {
                         &w.git_root
@@ -294,7 +355,8 @@ pub fn project_label(s: &Snapshot, project_id: &str) -> String {
                 }),
         )
         .find(|n| !n.is_empty());
-    let name = from_checkout.unwrap_or_else(|| crate::split::project_from_id(project_id));
+    let name =
+        from_checkout.map_or_else(|| crate::split::project_from_id(project_id), str::to_owned);
     one_line(if name.is_empty() { project_id } else { &name }, FULL)
 }
 
@@ -338,9 +400,60 @@ pub fn machine_label(s: &Snapshot, node_id: &str, t: Text<'_>) -> String {
     }
 }
 
-/// The board of `project_id`. `given`: tasks this window gave to an agent (task id, the agent's hub-wide id) that the snapshot still
-/// shows in Backlog; they are shown under Doing with that agent until the hub's next snapshot says where they are.
+fn last_folder(path: &str) -> &str {
+    path.trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+}
+
+// A selected workspace is authoritative. A missing selected workspace cannot stand in for the task's worktree.
+fn live_place<'a>(s: &'a Snapshot, project: &str, a: &AgentSnapshot) -> (&'a str, &'a str) {
+    if let Some(binding) = s.agent_workspaces.iter().find(|b| b.agent_id == a.agent_id) {
+        return s
+            .workspaces
+            .iter()
+            .find(|w| {
+                w.workspace_id == binding.workspace_id
+                    && w.node_id == a.node_id
+                    && w.project_id == project
+            })
+            .map_or(("", ""), |w| {
+                (
+                    w.path.as_str(),
+                    if w.git_root.is_empty() {
+                        ""
+                    } else {
+                        w.branch.as_str()
+                    },
+                )
+            });
+    }
+    s.worktrees
+        .iter()
+        .find(|w| !a.worktree_id.is_empty() && w.worktree_id == a.worktree_id)
+        .filter(|w| {
+            s.checkouts.iter().any(|c| {
+                c.checkout_id == w.checkout_id && c.node_id == a.node_id && c.project_id == project
+            })
+        })
+        .map_or(("", ""), |w| (w.path.as_str(), w.branch.as_str()))
+}
+
+const HELD_PREVIEW: usize = 3;
+
+/// The board of `project_id`. `given` maps tasks given locally to their owner until the snapshot catches up.
 pub fn board(s: &Snapshot, project_id: &str, given: &[(String, String)], t: Text<'_>) -> Board {
+    board_with(s, project_id, given, &BoardOptions::default(), t)
+}
+
+pub fn board_with(
+    s: &Snapshot,
+    project_id: &str,
+    given: &[(String, String)],
+    options: &BoardOptions,
+    t: Text<'_>,
+) -> Board {
     use agora_protocol::v1::TaskReviewState;
     let review_on = s.review_enabled_project_ids.iter().any(|p| p == project_id);
     let order: &[Column] = if review_on {
@@ -348,14 +461,6 @@ pub fn board(s: &Snapshot, project_id: &str, given: &[(String, String)], t: Text
     } else {
         &[Column::Backlog, Column::Doing, Column::Done]
     };
-    let mut columns: Vec<Cards> = order
-        .iter()
-        .map(|c| Cards {
-            column: *c,
-            total: 0,
-            cards: Vec::new(),
-        })
-        .collect();
     let tasks: Vec<_> = s
         .tasks
         .iter()
@@ -366,25 +471,109 @@ pub fn board(s: &Snapshot, project_id: &str, given: &[(String, String)], t: Text
     } else {
         AnchorPlaces::new()
     };
-    let accepted = |x: &agora_protocol::v1::TaskSnapshot| {
-        x.review
-            .as_ref()
-            .is_some_and(|r| r.state == TaskReviewState::Accepted as i32)
-    };
+    let titles: BTreeMap<_, _> = tasks
+        .iter()
+        .map(|task| (task.task_id.as_str(), task.title.as_str()))
+        .collect();
+    let mut progress = BTreeMap::<&str, (usize, usize)>::new();
     for task in &tasks {
+        if let Some(parent) = task.parent_task_id.as_deref().filter(|p| !p.is_empty()) {
+            let count = progress.entry(parent).or_default();
+            count.1 += 1;
+            if task
+                .review
+                .as_ref()
+                .is_some_and(|r| r.state == TaskReviewState::Accepted as i32)
+            {
+                count.0 += 1;
+            }
+        }
+    }
+    let agents_by_id: BTreeMap<_, _> = s.agents.iter().map(|a| (a.agent_id.as_str(), a)).collect();
+    let given: BTreeMap<_, _> = given
+        .iter()
+        .map(|(task, owner)| (task.as_str(), owner.as_str()))
+        .collect();
+    let mut project_machines: BTreeSet<&str> = s
+        .checkouts
+        .iter()
+        .filter(|c| c.project_id == project_id)
+        .map(|c| c.node_id.as_str())
+        .chain(
+            s.workspaces
+                .iter()
+                .filter(|w| w.project_id == project_id && !w.managed_worktree)
+                .map(|w| w.node_id.as_str()),
+        )
+        .filter(|id| !id.is_empty())
+        .collect();
+    let mut agent_choices = BTreeMap::new();
+    let mut machine_choices = BTreeMap::new();
+    let mut rows = Vec::new();
+    for task in tasks {
         let owner_id = if task.claimed_by_agent_id.is_empty() && !task.done {
             given
-                .iter()
-                .find(|(id, _)| *id == task.task_id)
-                .map_or("", |(_, agent)| agent.as_str())
+                .get(task.task_id.as_str())
+                .copied()
+                .unwrap_or_default()
         } else {
-            task.claimed_by_agent_id.as_str()
+            &task.claimed_by_agent_id
         };
+        let agent = agents_by_id.get(owner_id).copied();
+        let owner_node = agent
+            .map(|a| a.node_id.as_str())
+            .filter(|id| !id.is_empty())
+            .or_else(|| owner_id.split_once('/').map(|(node, _)| node));
+        let machine_id = task
+            .anchor
+            .as_ref()
+            .and_then(|a| a.agent_id.split_once('/').map(|(node, _)| node))
+            .filter(|id| !id.is_empty())
+            .or(owner_node)
+            .unwrap_or_default();
+        if !owner_id.is_empty() {
+            agent_choices.entry(owner_id).or_insert_with(|| {
+                agent.map_or_else(
+                    || one_line(local(owner_id), NAME_MAX),
+                    |a| one_line(&agent_name(s, a), NAME_MAX),
+                )
+            });
+        }
+        if !machine_id.is_empty() {
+            project_machines.insert(machine_id);
+            machine_choices
+                .entry(machine_id)
+                .or_insert_with(|| one_line(&machine_label(s, machine_id, t), NAME_MAX));
+        }
+        if options.agent.as_deref().is_none_or(|id| id == owner_id)
+            && options.machine.as_deref().is_none_or(|id| id == machine_id)
+        {
+            rows.push((task, owner_id, agent, machine_id));
+        }
+    }
+    let multi_machine = project_machines.len() >= 2;
+    let group = match options.group {
+        Group::Machine if !multi_machine => Group::Column,
+        group => group,
+    };
+    let mut columns: Vec<_> = if group == Group::Column {
+        order
+            .iter()
+            .map(|&column| Cards {
+                lane: Lane::Column(column),
+                total: 0,
+                cards: Vec::new(),
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut grouped = BTreeMap::new();
+    for (task, owner_id, agent, machine_id) in rows {
         let pending = task
             .review
             .as_ref()
             .is_some_and(|r| r.state == TaskReviewState::Pending as i32);
-        // As the web board: a report waiting for the owner is in Review; without the column it stays in Doing (its agent holds it).
         let column = if pending && review_on {
             Column::Review
         } else if task.done {
@@ -394,54 +583,73 @@ pub fn board(s: &Snapshot, project_id: &str, given: &[(String, String)], t: Text
         } else {
             Column::Doing
         };
-        let Some(col) = columns.iter_mut().find(|c| c.column == column) else {
-            continue;
+        let owner = agent_choices.get(owner_id).map_or("", String::as_str);
+        let machine = machine_choices.get(machine_id).map_or("", String::as_str);
+        let lane = if group == Group::Column {
+            let Some(lane) = columns.iter_mut().find(|c| c.lane == Lane::Column(column)) else {
+                continue;
+            };
+            lane
+        } else {
+            let (id, name) = if group == Group::Agent {
+                (owner_id, owner)
+            } else {
+                (machine_id, machine)
+            };
+            grouped.entry((name, id)).or_insert_with(|| Cards {
+                lane: if group == Group::Agent {
+                    Lane::Agent(name.to_owned())
+                } else {
+                    Lane::Machine(name.to_owned())
+                },
+                total: 0,
+                cards: Vec::new(),
+            })
         };
-        col.total += 1;
-        if col.cards.len() >= COLUMN_PAGE {
+        lane.total += 1;
+        if lane.cards.len() >= COLUMN_PAGE {
             continue;
         }
-        let (owner, owner_state) =
-            if matches!(column, Column::Doing | Column::Review) && !owner_id.is_empty() {
-                match s.agents.iter().find(|a| a.agent_id == owner_id) {
-                    Some(a) => (
-                        one_line(&agent_name(s, a), NAME_MAX),
-                        crate::split::state_text(s, a, t),
-                    ),
-                    None => (one_line(local(owner_id), NAME_MAX), String::new()),
-                }
-            } else {
-                (String::new(), String::new())
-            };
-        let parent = task
-            .parent_task_id
-            .as_deref()
-            .filter(|p| !p.is_empty())
-            .and_then(|p| tasks.iter().find(|x| x.task_id == p))
-            .map(|p| one_line(&p.title, NAME_MAX))
-            .unwrap_or_default();
-        let children: Vec<_> = tasks
-            .iter()
-            .filter(|x| x.parent_task_id.as_deref() == Some(task.task_id.as_str()))
-            .collect();
-        let subtasks = (!children.is_empty()).then(|| {
+        let anchor = task.anchor.as_ref().and_then(|a| anchor_of(s, &places, a));
+        let (folder, branch) = if let Some(a) = &anchor {
             (
-                children.iter().filter(|x| accepted(x)).count(),
-                children.len(),
+                a.folder.clone(),
+                a.wire
+                    .context
+                    .as_ref()
+                    .map_or("", |ctx| ctx.branch.as_str()),
             )
-        });
+        } else {
+            let (path, branch) = agent.map_or(("", ""), |a| live_place(s, project_id, a));
+            (one_line(last_folder(path), NAME_MAX), branch)
+        };
         let (handoffs, handoff_history) = handoffs_of(s, project_id, &task.task_id);
-        col.cards.push(Card {
-            anchor: task.anchor.as_ref().and_then(|a| anchor_of(s, &places, a)),
+        lane.cards.push(Card {
+            column,
             pickup: task.pickup_eligible && column == Column::Backlog,
             handoffs,
             handoff_history,
             task_id: task.task_id.clone(),
             title: one_line(&task.title, TITLE_MAX),
-            owner,
-            owner_state,
-            parent,
-            subtasks,
+            owner: owner.to_owned(),
+            owner_state: agent
+                .filter(|_| column == Column::Doing && !pending)
+                .map_or_else(String::new, |a| crate::split::state_text(s, a, t)),
+            machine: machine.to_owned(),
+            branch: one_line(branch, NAME_MAX),
+            folder,
+            held_by: if matches!(column, Column::Doing | Column::Review) {
+                owner_id.to_owned()
+            } else {
+                String::new()
+            },
+            anchor,
+            parent: task
+                .parent_task_id
+                .as_deref()
+                .and_then(|id| titles.get(id))
+                .map_or_else(String::new, |title| one_line(title, NAME_MAX)),
+            subtasks: progress.get(task.task_id.as_str()).copied(),
             review_revision: task
                 .review
                 .as_ref()
@@ -449,27 +657,36 @@ pub fn board(s: &Snapshot, project_id: &str, given: &[(String, String)], t: Text
                 .map_or(0, |r| r.report_revision),
         });
     }
-    // A lease belongs to its holder's project (the web board's rule); one whose holder is unknown is not shown.
-    let mut held = Vec::new();
+    columns.extend(grouped.into_values());
+    let sorted = |choices: BTreeMap<&str, String>| {
+        let mut choices: Vec<_> = choices
+            .into_iter()
+            .map(|(id, name)| (id.to_owned(), name))
+            .collect();
+        choices.sort_by(|(a, x), (b, y)| x.cmp(y).then_with(|| a.cmp(b)));
+        choices
+    };
+    let mut held = BTreeMap::<String, HeldFiles>::new();
     let mut held_total = 0;
     for l in &s.leases {
-        if project_of(s, &l.agent_id).as_deref() != Some(project_id) {
-            continue;
-        }
-        held_total += 1;
-        if held.len() < COLUMN_PAGE {
-            let holder = s
-                .agents
-                .iter()
-                .find(|a| a.agent_id == l.agent_id)
-                .map_or_else(|| local(&l.agent_id).to_string(), |a| agent_name(s, a));
-            held.push((one_line(&l.path, FULL), one_line(&holder, NAME_MAX)));
+        if project_of(s, &l.agent_id).as_deref() == Some(project_id) {
+            held_total += 1;
+            let files = held.entry(l.agent_id.clone()).or_default();
+            files.total += 1;
+            if files.paths.len() < HELD_PREVIEW {
+                files.paths.push(one_line(&l.path, FULL));
+            }
         }
     }
     Board {
         project_id: project_id.to_string(),
         project: project_label(s, project_id),
         columns,
+        group,
+        multi_machine,
+        agents: sorted(agent_choices),
+        machines: sorted(machine_choices),
+        options: options.clone(),
         held,
         held_total,
     }
@@ -534,37 +751,78 @@ pub enum LineKind {
     Quiet,
 }
 
-/// The board's lines: each column's heading with its count, its cards (Doing with who holds it and that agent's state), what is not
-/// drawn counted, an empty column said in words.
+/// The passive board shows the same compact rows without expanding a card.
 pub fn board_lines(b: &Board, t: Text<'_>) -> Vec<(LineKind, String)> {
+    lines_for(b, None, t)
+}
+
+fn column_name(column: Column) -> &'static str {
+    match column {
+        Column::Backlog => key!("tui-board-status-backlog"),
+        Column::Doing => key!("tui-board-status-doing"),
+        Column::Review => key!("tui-board-status-review"),
+        Column::Done => key!("tui-board-status-done"),
+    }
+}
+
+fn lines_for(b: &Board, selected: Option<usize>, t: Text<'_>) -> Vec<(LineKind, String)> {
+    let count = |n: usize| ("count", Arg::Num(i64::try_from(n).unwrap_or(i64::MAX)));
     let mut out = Vec::new();
     if b.is_empty() {
-        out.push((LineKind::Quiet, t(key!("tui-board-empty"), &[])));
+        let id = if b.options.agent.is_some() || b.options.machine.is_some() {
+            key!("tui-board-no-matches")
+        } else {
+            key!("tui-board-empty")
+        };
+        out.push((LineKind::Quiet, t(id, &[])));
         out.push((LineKind::Quiet, String::new()));
     }
     let mut n = 0usize;
     for col in &b.columns {
-        let count = [(
-            "count",
-            Arg::Num(i64::try_from(col.total).unwrap_or(i64::MAX)),
-        )];
-        let (heading, empty) = match col.column {
-            Column::Backlog => (
-                key!("tui-board-col-backlog"),
-                key!("tui-board-col-backlog-empty"),
-            ),
-            Column::Doing => (
-                key!("tui-board-col-doing"),
-                key!("tui-board-col-doing-empty"),
-            ),
-            Column::Review => (
-                key!("tui-board-col-review"),
-                key!("tui-board-col-review-empty"),
-            ),
-            Column::Done => (key!("tui-board-col-done"), key!("tui-board-col-done-empty")),
+        let args = [count(col.total)];
+        let heading = match &col.lane {
+            Lane::Column(column) => {
+                let (heading, empty) = match column {
+                    Column::Backlog => (
+                        key!("tui-board-col-backlog"),
+                        key!("tui-board-col-backlog-empty"),
+                    ),
+                    Column::Doing => (
+                        key!("tui-board-col-doing"),
+                        key!("tui-board-col-doing-empty"),
+                    ),
+                    Column::Review => (
+                        key!("tui-board-col-review"),
+                        key!("tui-board-col-review-empty"),
+                    ),
+                    Column::Done => (key!("tui-board-col-done"), key!("tui-board-col-done-empty")),
+                };
+                (t(heading, &args), col.cards.is_empty().then_some(empty))
+            }
+            Lane::Agent(name) | Lane::Machine(name) => {
+                let name = if name.is_empty() {
+                    t(
+                        if b.group == Group::Agent {
+                            key!("tui-board-no-agent")
+                        } else {
+                            key!("tui-board-no-machine")
+                        },
+                        &[],
+                    )
+                } else {
+                    name.clone()
+                };
+                (
+                    t(
+                        key!("tui-board-lane"),
+                        &[("name", Arg::Str(name)), count(col.total)],
+                    ),
+                    None,
+                )
+            }
         };
-        out.push((LineKind::Heading, t(heading, &count)));
-        if col.cards.is_empty() {
+        out.push((LineKind::Heading, heading.0));
+        if let Some(empty) = heading.1 {
             out.push((LineKind::Quiet, format!("  {}", t(empty, &[]))));
         }
         for card in &col.cards {
@@ -574,22 +832,29 @@ pub fn board_lines(b: &Board, t: Text<'_>) -> Vec<(LineKind, String)> {
                 card.title.clone()
             };
             let mut line = format!("  {title}");
-            if !card.owner.is_empty() {
-                line.push_str(&format!("  · {}", card.owner));
-                if !card.owner_state.is_empty() {
-                    line.push_str(&format!(" · {}", card.owner_state));
+            for field in [
+                &card.owner,
+                &card.owner_state,
+                &card.machine,
+                &card.branch,
+                &card.folder,
+            ] {
+                if !field.is_empty() {
+                    line.push_str(" · ");
+                    line.push_str(field);
                 }
             }
             if let Some((done, all)) = card.subtasks {
+                line.push_str(&format!(" · {done}/{all}"));
+            }
+            if b.group != Group::Column {
+                line.push_str(&format!(" · {}", t(column_name(card.column), &[])));
+            }
+            let held = b.held.get(&card.held_by);
+            if let Some(files) = held {
                 line.push_str(&format!(
-                    "  · {}",
-                    t(
-                        key!("tui-board-subtasks"),
-                        &[
-                            ("accepted", Arg::Num(i64::try_from(done).unwrap_or(0))),
-                            ("count", Arg::Num(i64::try_from(all).unwrap_or(0))),
-                        ]
-                    )
+                    " · {}",
+                    t(key!("tui-board-card-held"), &[count(files.total)])
                 ));
             }
             if card.pickup {
@@ -605,40 +870,29 @@ pub fn board_lines(b: &Board, t: Text<'_>) -> Vec<(LineKind, String)> {
                 ));
             }
             out.push((LineKind::Card(n), line));
-            n += 1;
-            if let Some(a) = &card.anchor {
-                let branch = a.wire.context.as_ref().map_or("", |c| c.branch.as_str());
-                let place = if a.workspace.is_empty() {
-                    t(key!("tui-board-anchor-unavailable"), &[])
-                } else {
-                    a.workspace.clone()
-                };
-                out.push((
-                    LineKind::Quiet,
-                    format!(
-                        "  {}",
-                        t(
-                            key!("tui-board-anchor-place"),
-                            &[
-                                ("machine", Arg::Str(a.machine.clone())),
-                                ("workspace", Arg::Str(place)),
-                            ]
-                        )
-                    ),
-                ));
-                if !branch.is_empty() {
-                    out.push((
-                        LineKind::Quiet,
-                        format!(
-                            "  {}",
-                            t(
-                                key!("tui-board-anchor-branch"),
-                                &[("branch", Arg::Str(one_line(branch, NAME_MAX))),]
-                            )
-                        ),
-                    ));
+            if selected == Some(n) {
+                if let Some(files) = held {
+                    out.extend(
+                        files
+                            .paths
+                            .iter()
+                            .map(|path| (LineKind::Quiet, format!("    {path}"))),
+                    );
+                    if files.total > files.paths.len() {
+                        out.push((
+                            LineKind::Quiet,
+                            format!(
+                                "    {}",
+                                t(
+                                    key!("tui-board-more"),
+                                    &[count(files.total - files.paths.len())]
+                                )
+                            ),
+                        ));
+                    }
                 }
             }
+            n += 1;
             for h in &card.handoffs {
                 let name = [("name", Arg::Str(h.receiver.clone()))];
                 let id = if h.acknowledged {
@@ -702,24 +956,6 @@ pub fn board_lines(b: &Board, t: Text<'_>) -> Vec<(LineKind, String)> {
             Arg::Num(i64::try_from(b.held_total).unwrap_or(i64::MAX)),
         )];
         out.push((LineKind::Heading, t(key!("tui-board-held"), &count)));
-        for (path, holder) in &b.held {
-            out.push((LineKind::Quiet, format!("  {path} · {holder}")));
-        }
-        if b.held_total > b.held.len() {
-            out.push((
-                LineKind::Quiet,
-                format!(
-                    "  {}",
-                    t(
-                        key!("tui-board-more"),
-                        &[(
-                            "count",
-                            Arg::Num(i64::try_from(b.held_total - b.held.len()).unwrap_or(0))
-                        )]
-                    )
-                ),
-            ));
-        }
     }
     out
 }
@@ -735,20 +971,24 @@ fn top_for(at: usize, top: usize, room: usize) -> usize {
     }
 }
 
-fn parts(f: &mut Frame<'_>, head: Line<'_>, body: Vec<Line<'_>>, foot: Line<'_>) {
+fn parts(f: &mut Frame<'_>, heads: &[Line<'_>], body: Vec<Line<'_>>, foot: Line<'_>) {
     let area = f.area();
+    let height = area.height.saturating_sub(1).min(heads.len() as u16);
     let buf = f.buffer_mut();
-    head.render(
-        Rect {
-            height: area.height.min(1),
-            ..area
-        },
-        buf,
-    );
+    for (offset, line) in (0..height).zip(heads) {
+        line.render(
+            Rect {
+                y: area.y + offset,
+                height: 1,
+                ..area
+            },
+            buf,
+        );
+    }
     Paragraph::new(body).render(
         Rect {
-            y: area.y.saturating_add(area.height.min(1)),
-            height: area.height.saturating_sub(2),
+            y: area.y + height,
+            height: area.height.saturating_sub(height + 1),
             ..area
         },
         buf,
@@ -795,18 +1035,20 @@ pub fn draw_board(
     let strong = Style::default().add_modifier(Modifier::BOLD);
     let dim = Style::default().add_modifier(Modifier::DIM);
     let chosen = Style::default().add_modifier(Modifier::REVERSED);
-    let room = usize::from(f.area().height.saturating_sub(2)).max(1);
-    let lines = board_lines(b, t);
+    let room = usize::from(f.area().height.saturating_sub(3)).max(1);
+    let lines = lines_for(b, Some(selected), t);
     let at = lines
         .iter()
         .position(|(k, _)| *k == LineKind::Card(selected))
         .unwrap_or(0);
-    // The selected card's column heading stays in view when there is room for it.
-    let heading = lines[..at]
-        .iter()
-        .rposition(|(k, _)| *k == LineKind::Heading)
-        .unwrap_or(0);
-    let top = top_for(at, heading.min(at), room);
+    let detail = b
+        .cards()
+        .get(selected)
+        .and_then(|(_, card)| b.held.get(&card.held_by))
+        .map_or(0, |files| {
+            files.paths.len() + usize::from(files.total > files.paths.len())
+        });
+    let top = top_for(at + detail.min(room.saturating_sub(1)), 0, room);
     let body: Vec<Line<'_>> = lines
         .into_iter()
         .skip(top)
@@ -825,9 +1067,44 @@ pub fn draw_board(
         ),
         strong,
     );
+    let label = |selected: Option<&str>, choices: &[(String, String)]| {
+        selected.map_or_else(
+            || t(key!("tui-board-filter-all"), &[]),
+            |id| {
+                choices
+                    .iter()
+                    .find(|(key, _)| id == key)
+                    .map_or_else(|| one_line(id, NAME_MAX), |(_, name)| name.clone())
+            },
+        )
+    };
+    let controls = t(
+        key!("tui-board-controls"),
+        &[
+            (
+                "group",
+                Arg::Str(t(
+                    match b.group {
+                        Group::Column => key!("tui-board-group-column"),
+                        Group::Agent => key!("tui-board-group-agent"),
+                        Group::Machine => key!("tui-board-group-machine"),
+                    },
+                    &[],
+                )),
+            ),
+            (
+                "agent",
+                Arg::Str(label(b.options.agent.as_deref(), &b.agents)),
+            ),
+            (
+                "machine",
+                Arg::Str(label(b.options.machine.as_deref(), &b.machines)),
+            ),
+        ],
+    );
     parts(
         f,
-        head,
+        &[head, Line::styled(controls, dim)],
         body,
         footer(
             banner,
@@ -1040,7 +1317,7 @@ pub fn draw_picker(
     };
     parts(
         f,
-        Line::styled(t(key!("tui-give-title"), &[]), strong),
+        &[Line::styled(t(key!("tui-give-title"), &[]), strong)],
         body,
         footer(banner, notice, keys),
     );
@@ -1489,8 +1766,8 @@ mod tests {
         assert!(words.contains(&"tui-board-col-doing count=1"));
         assert!(words
             .iter()
-            .any(|l| l.starts_with("  Write docs  · claude · ")
-                && l.ends_with(" · tui-state-working")));
+            .any(|l| l.starts_with("  Write docs · claude · ")
+                && l.ends_with(" · tui-state-working · mac")));
         // Another project's task is not on this board.
         assert!(!words.iter().any(|l| l.contains("Other project")));
         assert_eq!(
@@ -1551,13 +1828,13 @@ mod tests {
         assert_eq!(
             b.columns
                 .iter()
-                .map(|c| (c.column, c.total))
+                .map(|c| (c.lane.clone(), c.total))
                 .collect::<Vec<_>>(),
             [
-                (Column::Backlog, 2),
-                (Column::Doing, 0),
-                (Column::Review, 1),
-                (Column::Done, 1)
+                (Lane::Column(Column::Backlog), 2),
+                (Lane::Column(Column::Doing), 0),
+                (Lane::Column(Column::Review), 1),
+                (Lane::Column(Column::Done), 1)
             ]
         );
         assert!(b.columns[2].cards[0].owner.starts_with("claude · "));
@@ -1568,16 +1845,13 @@ mod tests {
         );
         assert_eq!(b.columns[0].cards[1].parent, "Parent");
         assert_eq!(b.held.len(), 1, "a holder of no known project is not shown");
-        assert_eq!(b.held[0].0, "src/[2Jmain.rs");
+        assert_eq!(b.held["mac/agent-1"].paths, ["src/[2Jmain.rs"]);
         let lines: Vec<String> = board_lines(&b, &text).into_iter().map(|(_, l)| l).collect();
         assert!(
             lines.contains(&"tui-board-col-review count=1".to_string()),
             "{lines:?}"
         );
-        assert!(
-            lines.contains(&"  Parent  · tui-board-subtasks accepted=1 count=2".to_string()),
-            "{lines:?}"
-        );
+        assert!(lines.contains(&"  Parent · 1/2".to_string()), "{lines:?}");
         assert!(
             lines.contains(&"  Child two  · tui-board-part-of parent=Parent".to_string()),
             "{lines:?}"
@@ -1586,12 +1860,186 @@ mod tests {
             lines.contains(&"tui-board-held count=1".to_string()),
             "{lines:?}"
         );
-        assert!(
-            lines
-                .iter()
-                .any(|l| l.starts_with("  src/[2Jmain.rs · claude · ")),
-            "{lines:?}"
+        assert!(!lines.iter().any(|l| l.contains("src/[2Jmain.rs")));
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("tui-board-card-held count=1")));
+        assert!(lines_for(&b, Some(2), &text)
+            .iter()
+            .any(|(_, l)| l == "    src/[2Jmain.rs"));
+    }
+
+    #[test]
+    fn filters_apply_before_the_page_limit_and_grouping_keeps_task_status() {
+        let mut s = snapshot();
+        s.tasks = (0..COLUMN_PAGE + 1)
+            .map(|i| task(&format!("t{i}"), "Mac task", "mac/agent-1", false))
+            .collect();
+        s.tasks
+            .push(task("last", "Windows task", "win/agent-1", false));
+        let mut options = BoardOptions::default();
+        let initial = board_with(&s, "p1", &[], &options, &text);
+        assert!(initial.multi_machine);
+        assert_eq!(initial.cards().len(), COLUMN_PAGE);
+        assert!(options.handle(b'G', &initial));
+        let by_agent = board_with(&s, "p1", &[], &options, &text);
+        assert_eq!(by_agent.group, Group::Agent);
+        assert_eq!(by_agent.columns.len(), 2);
+        let last = by_agent.select(Some("last"), 0);
+        assert_eq!(by_agent.cards()[last].0, Column::Doing);
+        assert!(options.handle(b'G', &by_agent));
+        let by_machine = board_with(&s, "p1", &[], &options, &text);
+        assert_eq!(by_machine.group, Group::Machine);
+        assert!(options.handle(b'M', &by_machine));
+        let filtered = board_with(&s, "p1", &[], &options, &text);
+        assert!(options.handle(b'M', &filtered));
+        let filtered = board_with(&s, "p1", &[], &options, &text);
+        let [(column, card)] = filtered.cards()[..] else {
+            panic!("only the Windows task should match");
+        };
+        assert_eq!((column, card.task_id.as_str()), (Column::Doing, "last"));
+        let wrong_agent = filtered
+            .agents
+            .iter()
+            .find(|(id, _)| id == "mac/agent-1")
+            .unwrap();
+        assert!(options.handle(b'a', &filtered));
+        assert_eq!(options.agent.as_deref(), Some(wrong_agent.0.as_str()));
+        let no_match = board_with(&s, "p1", &[], &options, &text);
+        assert_eq!(board_lines(&no_match, &text)[0].1, "tui-board-no-matches");
+        assert!(options.handle(b'a', &no_match));
+        assert!(options.handle(b'a', &no_match));
+        assert!(options.agent.is_none());
+        s.tasks.pop();
+        let only_mac = board_with(&s, "p1", &[], &options, &text);
+        assert_eq!(
+            only_mac.group,
+            Group::Column,
+            "other fleet machines do not count"
         );
+        assert!(!only_mac.multi_machine);
+        assert!(options.handle(b'G', &only_mac));
+        let only_mac = board_with(&s, "p1", &[], &options, &text);
+        assert_eq!(only_mac.group, Group::Agent);
+        assert!(options.handle(b'G', &only_mac));
+        assert_eq!(options.group, Group::Column);
+    }
+
+    #[test]
+    fn compact_board_uses_assignment_metadata_and_expands_only_the_selected_cards_held_files() {
+        use agora_protocol::v1::{
+            LeaseSnapshot, TaskAnchor, TaskOwnerContext, TaskReview, TaskReviewState,
+        };
+        use ratatui::{backend::TestBackend, Terminal};
+        let catalog = agora_i18n::Catalog::english();
+        let text = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap();
+        let mut s = snapshot();
+        s.nodes[0].hostname = "Laptop".into();
+        s.nodes[1].hostname = "Build machine".into();
+        s.workspaces = vec![
+            WorkspaceRegistered {
+                workspace_id: "mac/live".into(),
+                node_id: "mac".into(),
+                project_id: "p1".into(),
+                path: "/work/shop".into(),
+                git_root: "/work/shop".into(),
+                branch: "main".into(),
+                ..Default::default()
+            },
+            WorkspaceRegistered {
+                workspace_id: "win/saved".into(),
+                node_id: "win".into(),
+                project_id: "p1".into(),
+                path: r"C:\work\shop\parser".into(),
+                git_root: r"C:\work\shop".into(),
+                branch: "moved".into(),
+                ..Default::default()
+            },
+        ];
+        s.agent_workspaces.push(AgentWorkspaceBound {
+            agent_id: "mac/agent-1".into(),
+            workspace_id: "mac/live".into(),
+            ..Default::default()
+        });
+        let saved_place = anchor_places(&s, "p1")
+            .into_iter()
+            .find(|(_, (node, _, _))| *node == "win")
+            .unwrap()
+            .0;
+        s.review_enabled_project_ids.push("p1".into());
+        s.tasks = vec![
+            task("notes", "Write the release notes", "", false),
+            TaskSnapshot {
+                anchor: Some(TaskAnchor {
+                    agent_id: "win/agent-1".into(),
+                    captured_at_ms: 0,
+                    context: Some(TaskOwnerContext {
+                        workspace_id: saved_place,
+                        branch: "feat/pars\x1ber\u{202e}".into(),
+                        ..Default::default()
+                    }),
+                }),
+                ..task("parser", "Port the parser", "mac/agent-1", false)
+            },
+            TaskSnapshot {
+                parent_task_id: Some("parser".into()),
+                review: Some(TaskReview {
+                    state: TaskReviewState::Accepted as i32,
+                    ..Default::default()
+                }),
+                ..task("tests", "Add parser tests", "mac/agent-1", true)
+            },
+            TaskSnapshot {
+                parent_task_id: Some("parser".into()),
+                ..task("docs", "Document the parser", "", false)
+            },
+        ];
+        s.leases = ["src/parser.rs", "src/lexer.rs"]
+            .map(|path| LeaseSnapshot {
+                agent_id: "mac/agent-1".into(),
+                path: path.into(),
+                ..Default::default()
+            })
+            .into();
+        let b = board(&s, "p1", &[], &text);
+        let selected = b.select(Some("parser"), 0);
+        let board_cards = b.cards();
+        let parser = board_cards[selected].1;
+        assert_eq!(
+            (&*parser.machine, &*parser.branch, &*parser.folder),
+            ("Build machine", "feat/parser", "parser")
+        );
+        let done = board_cards.last().unwrap().1;
+        assert_eq!(
+            (
+                &*done.machine,
+                &*done.branch,
+                &*done.folder,
+                &*done.owner_state
+            ),
+            ("Laptop", "main", "shop", "")
+        );
+        assert!(board_lines(&b, &text)
+            .iter()
+            .all(|(_, line)| !line.contains("src/parser.rs")));
+        let mut term = Terminal::new(TestBackend::new(115, 18)).unwrap();
+        term.draw(|f| draw_board(f, &b, selected, "", "", &text, false))
+            .unwrap();
+        let buf = term.backend().buffer();
+        let rows: Vec<String> = (0..18)
+            .map(|y| (0..115).map(|x| buf[(x, y)].symbol()).collect())
+            .collect();
+        let row = rows
+            .iter()
+            .position(|row| row.trim_start().starts_with("Port the parser"))
+            .unwrap();
+        assert!(rows[row].contains("Build machine · feat/parser · parser · 1/2 · 2 files held"));
+        assert_eq!(rows[row + 1].trim(), "src/parser.rs");
+        assert_eq!(rows[row + 2].trim(), "src/lexer.rs");
+        assert!(rows
+            .iter()
+            .any(|row| row.contains("No tasks awaiting review.")));
+        assert!(rows[1].contains("G group: Column"));
     }
 
     #[test]
@@ -1853,13 +2301,13 @@ mod tests {
             row(0)
         );
         assert!(
-            row(1).starts_with("tui-board-col-backlog count=2"),
+            row(2).starts_with("tui-board-col-backlog count=2"),
             "{}",
-            row(1)
+            row(2)
         );
-        assert!(row(3).starts_with("  tui-board-untitled"), "{}", row(3));
-        assert!(buf[(2, 3)].modifier.contains(Modifier::REVERSED));
-        assert!(!buf[(2, 2)].modifier.contains(Modifier::REVERSED));
+        assert!(row(4).starts_with("  tui-board-untitled"), "{}", row(4));
+        assert!(buf[(2, 4)].modifier.contains(Modifier::REVERSED));
+        assert!(!buf[(2, 3)].modifier.contains(Modifier::REVERSED));
         assert!(row(11).starts_with("tui-board-keys"), "{}", row(11));
         // ADR-0106: a viewer's board offers no Give.
         term.draw(|f| draw_board(f, &b, 1, "", "", &text, true))

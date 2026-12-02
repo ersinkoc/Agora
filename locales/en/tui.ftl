@@ -390,6 +390,24 @@ tui-board-col-doing-empty = Nothing in progress.
 tui-board-col-done-empty = Nothing finished yet.
 tui-board-untitled = Untitled task
 tui-board-more = and { $count } more
+tui-board-group-column = Column
+tui-board-group-agent = Agent
+tui-board-group-machine = Machine
+tui-board-filter-all = All
+tui-board-no-agent = Nobody yet
+tui-board-no-machine = No machine yet
+tui-board-no-matches = No tasks match the filters.
+tui-board-status-backlog = Backlog
+tui-board-status-doing = Doing
+tui-board-status-review = Review
+tui-board-status-done = Done
+tui-board-card-held =
+    { $count ->
+        [one] 1 file held
+       *[other] { $count } files held
+    }
+tui-board-controls = G group: { $group } · a agent: { $agent } · M machine: { $machine }
+tui-board-lane = { $name } ({ $count })
 tui-board-keys = ↑↓ choose · Enter/g give · m offer · r report · c conversation · f files · h history · S settings · q back
 tui-board-keys-viewer = ↑↓ choose · c conversation · f files · h history · q or Esc back
 tui-board-backlog-only = Only a task in Backlog can be given to an agent.
@@ -798,7 +816,6 @@ tui-tasks-give = b in the agent list opens the selected agent's board.
 # M8.9: the board's Review column (ADR-0125), subtasks (ADR-0126) and the files its agents hold, as the web board shows them.
 tui-board-col-review = Review ({ $count })
 tui-board-col-review-empty = No tasks awaiting review.
-tui-board-subtasks = { $accepted } of { $count } subtasks accepted
 tui-board-part-of = parent task: { $parent }
 tui-board-held = Files held ({ $count })
 # M8.9: reading a report on the board and the owner's decision (ADR-0125).
@@ -932,8 +949,6 @@ tui-chat-archive-unavailable = No earlier saved session is available.
 tui-chat-archive-changed = The saved session changed. Close this view and open it again.
 tui-chat-archive-failed = The saved session could not be loaded.
 
-tui-board-anchor-place = At assignment · { $machine } · { $workspace }
-tui-board-anchor-branch = Branch at assignment · { $branch }
 tui-board-anchor-unavailable = Saved context unavailable
 tui-board-anchor-conversation = Conversation at assignment
 tui-board-anchor-history = History at assignment

@@ -507,6 +507,7 @@ pub(super) fn board_view(
 ) -> String {
     let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
     // Tasks given from here: shown under Doing until the hub's next snapshot says where they are.
+    let mut options = agora_tui::board::BoardOptions::default();
     let mut given: Vec<(String, String)> = Vec::new();
     let mut at = 0usize;
     // The task the keyboard is on: it stays on it when the board changes (a task just given moves to Doing).
@@ -520,22 +521,18 @@ pub(super) fn board_view(
     loop {
         let Some(mut b) = ask.c.snapshot.as_ref().map(|s| {
             let snapshot = session.with_task_anchors(s);
-            agora_tui::board::board(&snapshot, project, &given, &text)
+            agora_tui::board::board_with(&snapshot, project, &given, &options, &text)
         }) else {
             return String::new();
         };
         for col in &mut b.columns {
             for card in &mut col.cards {
                 if let Some((_, on)) = marked.iter().find(|(id, _)| *id == card.task_id) {
-                    card.pickup = *on && col.column == agora_tui::board::Column::Backlog;
+                    card.pickup = *on && card.column == agora_tui::board::Column::Backlog;
                 }
             }
         }
-        let cards: Vec<(agora_tui::board::Column, agora_tui::board::Card)> = b
-            .cards()
-            .into_iter()
-            .map(|(col, card)| (col, card.clone()))
-            .collect();
+        let cards = b.cards();
         at = b.select(on.as_deref(), at);
         on = cards.get(at).map(|(_, card)| card.task_id.clone());
         let banner = view.banner.clone();
@@ -547,6 +544,7 @@ pub(super) fn board_view(
             notice.clear();
         }
         match wake {
+            Wake::Key(key) if options.handle(key, &b) => {}
             Wake::Key(b'j') if !cards.is_empty() => {
                 at = (at + 1).min(cards.len() - 1);
                 on = None;
@@ -558,7 +556,7 @@ pub(super) fn board_view(
             Wake::Key(b'\r' | b'\n' | b'g') if watching => {
                 notice = say.text(key!("tui-viewer-watching"), &[]);
             }
-            Wake::Key(b'\r' | b'\n' | b'g') => match cards.get(at) {
+            Wake::Key(b'\r' | b'\n' | b'g') => match cards.get(at).copied() {
                 Some((agora_tui::board::Column::Backlog, card)) => {
                     notice = give_task(say, session, ask, &mut view, &b, card, &mut given);
                     let _ = ask.c.window.invalidate();
@@ -571,7 +569,7 @@ pub(super) fn board_view(
                 None => {}
             },
             // ADR-0125: r reads the report waiting on a Review card (the owner then accepts or returns it there).
-            Wake::Key(b'r') => match cards.get(at) {
+            Wake::Key(b'r') => match cards.get(at).copied() {
                 Some((agora_tui::board::Column::Review, card)) => {
                     notice = review_task(say, session, ask, &b, card);
                     let _ = ask.c.window.invalidate();
@@ -588,7 +586,7 @@ pub(super) fn board_view(
                 let _ = ask.c.window.invalidate();
             }
             // ADR-0131: m offers a Backlog task to idle agents, or stops offering it (the owner's).
-            Wake::Key(b'm') => match cards.get(at) {
+            Wake::Key(b'm') => match cards.get(at).copied() {
                 Some((agora_tui::board::Column::Backlog, card)) => {
                     let on = !card.pickup;
                     notice = match session.command_info(
