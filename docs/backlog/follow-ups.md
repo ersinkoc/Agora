@@ -8,6 +8,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Windows confinement where integrity is not applied** (white/agent-73, 2026-12-02, CI run 46975783038). On an administrator
+  with UAC off (the hosted runner), `winsandbox.rs` `a_confined_agent_cannot_end_suspend_or_break_a_process_it_did_not_start` fails:
+  a confined agent may `PROCESS_TERMINATE` every Medium process of its logon session (the node, the holder, the person's shell),
+  because the default process DACL grants the logon SID `0x121411` and only integrity refused it (T100). Options: the node and the
+  holder set their own DACL without TERMINATE for the logon SID; take the logon SID out of the restricting list (measure the console
+  and desktop first); refuse confinement, or say so in `agora doctor`, when UAC is off (the minimum either way). Confirm the runner's
+  `EnableLUA` and `whoami /groups` in one CI step. Until then the by-hand CI's Windows job fails there, and cargo stops at it, so run
+  that job with `--no-fail-fast` to see what follows it.
 - **Long prompts written on a shared thread** (agora-86's review of 94d663035, 2026-12-02). A write into a terminal waits until the
   program reads, and macOS's PTY input queue takes about 1 KiB. Still written synchronously: `AgentPrompt` (control/execute.rs, the
   window's call waits), `AgentStart` with a prompt (execute.rs, the start call waits) and a helper's first prompt in `Spawner::tick`
