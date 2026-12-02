@@ -15,11 +15,11 @@ export function workstation(b: Blocks, p: Palette, at: Vector3, agent: OfficeAge
   const profile: Profile = !detail ? 'terminal' : agent.terminal === false ? 'chat' : agent.kind === 'shell' ? 'shell' : 'terminal';
   const display = screens[profile];
   const dark = p.daylight ? p.ink : p.back;
-  const glass = dark.clone().lerp(p.slab, 0.14);
+  const glass = online ? dark.clone().lerp(p.slab, 0.14) : dark;
   const bezel = p.muted.clone().lerp(dark, 0.62);
   const trim = p.muted.clone().lerp(p.stone, 0.25);
-  const interfaceTone = glass.clone().lerp(p.litGlass, online ? 0.31 : 0.10);
-  const textMark = glass.clone().lerp(p.litGlass, online ? 0.68 : 0.16);
+  const interfaceTone = glass.clone().lerp(p.litGlass, 0.31);
+  const textMark = glass.clone().lerp(p.litGlass, 0.68);
   const center = -0.12;
   const prop = (dx: number, dy: number, dz: number, w: number, h: number, d: number, color: Color, glow = false) =>
     b.add(x + dx, y + dy, z + dz, w, h, d, color, glow);
@@ -33,7 +33,8 @@ export function workstation(b: Blocks, p: Palette, at: Vector3, agent: OfficeAge
   prop(center, 0.808, -0.99, 0.38, 0.052, 0.24, bezel);
   prop(center, 0.949, -1.04, 0.082, 0.23, 0.085, trim);
   prop(center, display.y, -1.051, display.width, display.height, 0.13, bezel);
-  prop(center, display.y, -0.978, display.width - 0.055, display.height - 0.064, 0.027, glass, true);
+  prop(center, display.y, -0.978, display.width - 0.055, display.height - 0.064, 0.027, glass, online);
+  if (!online) return [];
   if (!detail) {
     mark(-0.15, 0.062, 0.31, 0.016);
     mark(-0.07, -0.094, 0.36, 0.016);

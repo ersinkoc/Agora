@@ -236,6 +236,7 @@ export function plants(b: Blocks, p: Palette, x: number, y: number, z: number, s
 
 /** What a floor's light strips say: amber when an agent there needs you, the working colour while one works, else the building's own. */
 export type FloorSignal = 'needs-you' | 'working' | 'calm';
+export type FloorPaint = (signal: FloorSignal, dimmed?: boolean) => void;
 export function floorSignal(agents: readonly OfficeAgent[]): FloorSignal {
   if (agents.some((agent) => agent.state === 'needs-you')) return 'needs-you';
   return agents.some((agent) => agent.state === 'working') ? 'working' : 'calm';
@@ -243,12 +244,14 @@ export function floorSignal(agents: readonly OfficeAgent[]): FloorSignal {
 
 /** A floor; what it returns paints its light strips again in place when the [`floorSignal`] of its agents changes (an offline floor
  *  keeps its grey). */
-export function officeFloor(b: Blocks, p: Palette, origin: Vector3, floor: OfficeFloor | undefined, deskCount: number, online: boolean, selected: boolean, facade: Color): (signal: FloorSignal) => void {
+export function officeFloor(b: Blocks, p: Palette, origin: Vector3, floor: OfficeFloor | undefined, deskCount: number, online: boolean, selected: boolean, facade: Color): FloorPaint {
   const { x, y, z } = origin;
   const calm = online ? facade.clone().lerp(p.accent, 0.39) : p.states.idle;
   const signalColor = (signal: FloorSignal) => signal === 'calm' || !online ? calm : p.states[signal];
   const signal = floor && online ? floorSignal(floor.agents) : 'calm';
   const strip = signalColor(signal);
+  const shadedAmber = p.states['needs-you'].clone().multiplyScalar(0.78);
+  const interiorGlass = online ? facade.clone().lerp(p.litGlass, 0.56) : (p.daylight ? p.ink : p.back);
   const strips: Slot[] = [];
   const block = (dx: number, dy: number, dz: number, w: number, h: number, d: number, color: Color, glow = false) =>
     b.add(x + dx, y + dy, z + dz, w, h, d, color, glow);
@@ -258,7 +261,7 @@ export function officeFloor(b: Blocks, p: Palette, origin: Vector3, floor: Offic
   block(0, -0.045, 0, FLOOR_W + 0.08, 0.11, FLOOR_D + 0.07, facade);
   block(0, 0.014, 0, FLOOR_W - 0.19, 0.045, FLOOR_D - 0.18, p.stone);
   block(0, -0.196, 5.075, 12.35, 0.115, 0.061, p.stone);
-  if (selected) block(0, -0.276, 5.099, 11.46, 0.035, 0.043, p.porcelain, online);
+  if (selected && online) block(0, -0.276, 5.099, 11.46, 0.035, 0.043, p.porcelain, online);
   // Thick enough to read from the campus: the floor's state at a glance.
   else stripBlock(0, -0.25, 5.11, 11.46, 0.15, 0.08, strip);
   for (const near of [-1, 1]) {
@@ -275,12 +278,12 @@ export function officeFloor(b: Blocks, p: Palette, origin: Vector3, floor: Offic
   block(0, 2.113, -4.734, 11.78, 0.042, 0.028, p.porcelain, online);
   for (let bay = -5; bay <= 5; bay++) {
     const bx = bay * 1.07;
-    block(bx, 1.43, -4.852, 0.91, 1.19, 0.052, facade.clone().lerp(online ? p.litGlass : p.lane, 0.56));
+    block(bx, 1.43, -4.852, 0.91, 1.19, 0.052, interiorGlass);
     stripBlock(bx, 1.05, -4.814, 0.86, 0.11, 0.042, strip);
     block(bx + 0.477, 1.42, -4.786, 0.073, 1.47, 0.112, facade);
     if (selected) {
       block(bx, 1.69, -4.817, 0.84, 0.021, 0.028, p.stone);
-      block(bx - 0.28, 1.46, -4.817, 0.07, 0.83, 0.018, p.litGlass);
+      block(bx - 0.28, 1.46, -4.817, 0.07, 0.83, 0.018, online ? p.litGlass : facade);
     }
   }
 
@@ -299,7 +302,7 @@ export function officeFloor(b: Blocks, p: Palette, origin: Vector3, floor: Offic
   taskColumns.forEach((status, i) => {
     const column = 1.86 + i * 1.03;
     const color = taskColors[i]!;
-    block(column, 1.62, -4.32, 0.88, 0.076, 0.031, color, true);
+    block(column, 1.62, -4.32, 0.88, 0.076, 0.031, color, online);
     if (i > 0) block(column - 0.515, 0.88, -4.33, 0.034, 1.31, 0.031, p.line);
     const count = floor?.tasks.filter((task) => task.status === status).length ?? 0;
     for (let j = 0; j < Math.min(4, count); j++) {
@@ -386,9 +389,9 @@ export function officeFloor(b: Blocks, p: Palette, origin: Vector3, floor: Offic
   }
   plants(b, p, x + 5.57, y + 0.09, z + 2.91, 0.83);
   plants(b, p, x - 5.53, y + 0.08, z + 4.32, 0.72);
-  return (next) => {
+  return (next, dimmed) => {
     if (!online) return;
-    const color = signalColor(next);
+    const color = next === 'needs-you' && dimmed ? shadedAmber : signalColor(next);
     for (const slot of strips) b.paint(slot, color);
   };
 }

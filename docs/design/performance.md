@@ -513,6 +513,18 @@ updates only its mat and two screen indicators when state changes. In the six-ag
 floor test the callback p95 was 1.60 ms on the baseline and 1.30 ms with the new desks. No
 callback exceeded 8 ms.
 
+The attention pulse (t-810) repaints the existing amber strip colours every 1.2 s, and stops when motion is
+disabled or the scene is hidden. Measured on blackview with headless Chromium and a 748×731 canvas using
+`AGORA_PERF_NEEDS_YOU=1 AGORA_PERF_FLOOR=1 AGORA_PERF_VIEW=1024x768 node scripts/perf-office.mjs 6 10`.
+Five agents alternated between working and idle, and one held a pending approval. Each round measured the
+original base, the new main, and the rebased change with the same hub and node binaries and no Cargo or rustc running.
+
+| Build | Callback p95 | Slowest callback | Callbacks over 8 ms | Long tasks |
+|---|---|---|---|---|
+| Original base (688d88228) | 1.80 / 1.60 ms | 2.30 / 11.70 ms | 0 / 1 | 95 / 103 (up to 123 ms) |
+| Rebased parent (416e6339a) | 1.90 / 1.50 ms | 3.40 / 1.80 ms | 0 / 0 | 88 / 104 (up to 148 ms) |
+| Attention pulse | 1.60 / 1.30 ms | 4.80 / 1.70 ms | 0 / 0 | 90 / 107 (up to 175 ms) |
+
 ### Commands through the hub while another machine floods output (architecture review R5)
 
 `crates/agora-hub/tests/flood_latency.rs` (release, `--ignored`; a real hub on loopback, Linux, 4 runtime threads): a window sends an

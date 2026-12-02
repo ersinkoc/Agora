@@ -11,8 +11,9 @@ import { WalkControls, type WalkInput } from './walk';
 import { BASE_FLOOR_Y, FLOOR_D, FLOOR_W, deskPosition, floorObstacles } from './floorPlan';
 import { gardenPosition, gardenRoutes, moveInGarden, placeInGarden, placeOnBoardWalk, projectTrip, type GardenPosition, type GardenRoutes } from './garden';
 import { RECALL_LIMIT, RecallTrail, type RecallCue } from './recall';
-import { Blocks, LEVEL_H, capsule, desk, floorSignal, officeFloor, officePalette, paper, pet, roomInterior, tube, type FloorSignal } from './scenery';
+import { Blocks, LEVEL_H, capsule, desk, floorSignal, officeFloor, officePalette, paper, pet, roomInterior, tube, type FloorPaint, type FloorSignal } from './scenery';
 import { avatar } from './avatar';
+import { FloorPulse } from './floorPulse';
 import type { AvatarPose } from './avatarMotion';
 import { ContactShadows, contactSurfaces, overGardenDeck, type ContactSurfaces } from './contactShadows';
 import oakUrl from './assets/oak.webp';
@@ -105,7 +106,8 @@ export class OfficeScene {
   private agentLabels = new Map<string, Vector3>();
   private figures = new Map<string, Figure>();
   // Each drawn floor's light strips: the signal they show now and how to paint them again (a change of state rebuilds nothing, t-635).
-  private floorStrips = new Map<string, { signal: FloorSignal; paint: (signal: FloorSignal) => void }>();
+  private floorStrips = new Map<string, { signal: FloorSignal; paint: FloorPaint }>();
+  private floorPulse = new FloorPulse(() => this.invalidate());
   private recallTrail = new RecallTrail();
   private recallCues: RecallCue[] = [];
   private nextCues: RecallCue[] = [];
@@ -191,6 +193,7 @@ export class OfficeScene {
     this.theme.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
     this.reduced.addEventListener('change', this.motionChanged);
     document.addEventListener('visibilitychange', this.visibility);
+    this.syncFloorPulse();
     this.resizeToHost();
   }
 
@@ -248,12 +251,13 @@ export class OfficeScene {
   // Each figure takes its agent as it is now; one whose state changed is painted again (desk and mark), nothing rebuilt.
   private restate(buildings: readonly OfficeBuilding[]) {
     for (const building of buildings) {
+      if (!building.online) continue;
       for (const floor of building.floors) {
         const strips = this.floorStrips.get(officeKey(building.id, floor.id));
-        const signal = building.online ? floorSignal(floor.agents) : 'calm';
+        const signal = floorSignal(floor.agents);
         if (strips && strips.signal !== signal) {
           strips.signal = signal;
-          strips.paint(signal);
+          strips.paint(signal, this.floorPulse.track(strips.paint, signal === 'needs-you'));
         }
         for (const agent of floor.agents) {
           const figure = this.figures.get(agent.id);
@@ -296,6 +300,7 @@ export class OfficeScene {
     this.agentLabels.clear();
     this.figures.clear();
     this.floorStrips.clear();
+    this.floorPulse.clear();
     this.buildingPorts.clear();
     this.boardPorts.clear();
     this.agentPorts.clear();
@@ -358,7 +363,11 @@ export class OfficeScene {
         const origin = base.clone().add(new Vector3(0, BASE_FLOOR_Y + level * LEVEL_H, -level * 0.9));
         const desks = floor ? desksOf(floor) : [];
         const paintStrips = officeFloor(b, p, origin, floor, desks.length, building.online, showFloor, style.facade);
-        if (floor) this.floorStrips.set(officeKey(building.id, floor.id), { signal: building.online ? floorSignal(floor.agents) : 'calm', paint: paintStrips });
+        if (floor && building.online) {
+          const signal = floorSignal(floor.agents);
+          this.floorStrips.set(officeKey(building.id, floor.id), { signal, paint: paintStrips });
+          this.floorPulse.track(paintStrips, signal === 'needs-you');
+        }
         this.addTarget({ machine: building.id, floor: active ? floor?.id : undefined }, origin,
           new Vector3(FLOOR_W, 0.65, FLOOR_D), -0.02);
         if (!floor) return;
@@ -384,6 +393,7 @@ export class OfficeScene {
           const { x, z } = deskPosition(deskIndex);
           const at = origin.clone().add(new Vector3(x, 0, z));
           const paintDesk = desk(b, p, at, agent, building.online, showFloor);
+          if (!building.online) return;
           if (showFloor) this.addTarget({ machine: building.id, floor: floor.id, agent: agent.id },
             at, new Vector3(1.76, 1.60, 1.67), 0.80, -0.37);
           const figure = avatar(b, p, agent, deskIndex, building.online, showFloor);
@@ -407,7 +417,7 @@ export class OfficeScene {
           this.agentLabels.set(agent.id, tag);
           this.agentPorts.set(agent.id, mail);
         });
-        if (active && level === levels.length - 1) {
+        if (active && building.online && level === levels.length - 1) {
           const lizard = pet(b, p, 'iguana');
           lizard.position.copy(origin).add(new Vector3(4.44, showFloor ? 0.86 : 0.81, 0.15));
           lizard.rotation.y = Math.PI / 2;
@@ -434,8 +444,11 @@ export class OfficeScene {
         b.add(this.point.x, this.point.y + 0.062, this.point.z, 0.085, 0.018, 0.085, p.accent, true);
       }
     }
-    this.cat = pet(b, p, 'cat');
-    this.model.add(this.cat);
+    this.cat = undefined;
+    if (!active || buildings[0]?.online) {
+      this.cat = pet(b, p, 'cat');
+      this.model.add(this.cat);
+    }
     b.flush(this.model);
     this.shadows = showFloor && this.figures.size
       ? new ContactShadows(b.contactShadowBatch(this.figures.size, p.daylight ? p.shadow.clone().lerp(p.line, 0.10) : p.back))
@@ -739,6 +752,7 @@ export class OfficeScene {
   }
 
   private motionChanged = () => {
+    this.syncFloorPulse();
     if (this.paused || this.reduced.matches) {
       for (const flight of this.flights) flight.model.visible = false;
       this.flights = [];
@@ -770,7 +784,12 @@ export class OfficeScene {
     this.invalidate();
   };
 
+  private syncFloorPulse() {
+    this.floorPulse.setEnabled(!this.paused && !this.reduced.matches && this.sceneVisible && !document.hidden);
+  }
+
   private visibility = () => {
+    this.syncFloorPulse();
     if (!this.sceneVisible || document.hidden) {
       this.walker.stop();
       this.lastActorFrame = undefined;
@@ -993,6 +1012,7 @@ export class OfficeScene {
   }
 
   dispose() {
+    this.floorPulse.clear();
     cancelAnimationFrame(this.raf);
     this.resize.disconnect();
     this.intersection.disconnect();

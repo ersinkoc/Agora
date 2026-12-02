@@ -225,6 +225,17 @@ export function buildingCore(b: Blocks, p: Palette, base: Vector3, levels: numbe
     }
     b.add(x - 1.71, top + 2.48, rear + 0.23, 8.12, 0.32, 1.76, shell);
     b.add(x - 1.71, top + 2.68, rear + 0.23, 8.43, 0.15, 1.98, p.stone);
+    if (!online) {
+      // Set the lock above the roofline so the building label leaves it visible from campus.
+      const signX = x + 1.14;
+      const signY = top + 3.38;
+      const signZ = rear + 1.02;
+      const face = p.daylight ? p.ink : p.back;
+      b.add(signX, signY, signZ, 1.64, 1.26, 0.18, p.porcelain);
+      b.add(signX, signY - 0.17, signZ + 0.11, 0.77, 0.43, 0.08, face);
+      for (const side of [-1, 1]) b.add(signX + side * 0.235, signY + 0.16, signZ + 0.11, 0.13, 0.35, 0.08, face);
+      b.add(signX, signY + 0.37, signZ + 0.11, 0.60, 0.13, 0.08, face);
+    }
     if (profile === 0) {
       // A planted roof terrace steps up behind the cutaway.
       b.add(x - 2.34, top + 2.87, rear + 0.33, 5.10, 0.26, 1.43, p.stone);

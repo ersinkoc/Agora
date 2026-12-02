@@ -60,11 +60,13 @@ running agent gets a desk. Choose a building, floor or agent from the scene or t
 **How to read the office** under the title explains the pictures and the state colours.
 
 Each building's label counts its agents that need you, that work, and that do neither, with the state shapes the rest of the window
-uses; an offline machine's label says **Offline** and how many agents it had. A floor's label counts the same for its project. Each
-floor's light strips, along its open front and under its windows, turn amber when an agent there needs you and take the working
-colour while one works, so the campus shows where you are needed without a label. At a desk, the line under an agent's name says
-its state and what it is doing: what it asks you, the board task it took, or the first line of what a chat agent last said, else
-how long it has been in that state. Agents with nothing to do take a break in the garden, and their desk label says so. The **Hub** is where your machines meet
+uses. An offline machine's label says **Offline** and how many agents it had. Its building shows a padlock above dark windows,
+with grey floor lights, dark monitors and empty desks and gardens. A floor's label counts the same for its project. Its light strips
+along the open front and under the windows pulse gently in amber when an agent there needs you. The amber stays steady with
+**Pause motion** or reduced motion enabled. Floors where agents are working take the working colour. At a desk, the line under
+an agent's name shows its state and what it is doing, such as a request, the board task it took, or the first line of its latest chat
+message. Otherwise it shows how long the agent has been in that state. Agents with nothing to do take a break in the garden,
+and their desk label says so. The **Hub** is where your machines meet
 (messages between machines go through it), and the **GitHub** building holds your projects' pull requests and issues.
 Drag to orbit, scroll or pinch to zoom, or right-drag to pan. With the scene focused, arrow keys
 also pan. Use **Full screen** to explore the campus at the size of your screen. Open an agent from its desk to use its normal controls and answer requests.

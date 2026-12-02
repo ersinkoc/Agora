@@ -1,8 +1,9 @@
 import { Color, Group, InstancedMesh, Matrix4, Vector3 } from 'three';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Blocks, desk, floorSignal, officeFloor, type officePalette } from './scenery';
 import { avatar } from './avatar';
 import type { OfficeAgent } from './model';
+import { FLOOR_PULSE_MS, FloorPulse } from './floorPulse';
 
 // t-635 (white's measurement): a change of an agent's state rebuilt the whole campus, 10–13 ms of drawing at p95 and up to 105 ms.
 // Now the desk and the mark that show a state are painted again in place: one instance colour each, no geometry made again.
@@ -95,6 +96,13 @@ describe('a change of state is painted in place', () => {
     const before = snap();
     paint('needs-you');
     expect(snap()).toEqual(before);
+    const matrix = new Matrix4();
+    const screen = batches(g).flatMap((mesh) =>
+      Array.from({ length: mesh.count }, (_, i) => {
+        mesh.getMatrixAt(i, matrix);
+        return Math.abs(matrix.elements[14]! + 0.978) < 0.001 ? [mesh.material, colorAt(mesh, i)] : undefined;
+      })).find(Boolean);
+    expect(screen).toEqual([expect.objectContaining({ type: 'MeshStandardMaterial' }), '101010']);
   });
 });
 
@@ -133,6 +141,61 @@ describe("a floor's light strips follow its agents' states", () => {
     paint('needs-you');
     expect([count(g, 'ff8800'), count(g, '0000ff')]).toEqual([12, board]);
     expect(batches(g).map((m) => Array.from({ length: m.count }, (_, i) => colorAt(m, i)).filter((c) => c !== 'ff8800' && c !== '0000ff'))).toEqual(others);
+  });
+
+  it('repaints only the needs-you strips once per slow tick, with one timer and no geometry change', () => {
+    vi.useFakeTimers();
+    const redraw = vi.fn();
+    const pulse = new FloorPulse(redraw);
+    try {
+      const blocks = new Blocks();
+      const group = new Group();
+      const attention = officeFloor(blocks, full, new Vector3(), floor(['needs-you']), 1, true, false, tone('#445566'));
+      const working = officeFloor(blocks, full, new Vector3(15, 0, 0), floor(['working']), 1, true, false, tone('#445566'));
+      blocks.flush(group);
+      const meshes = batches(group);
+      const matrices = meshes.map(mesh => mesh.instanceMatrix.version);
+      const snapshot = () => meshes.flatMap(mesh => Array.from({ length: mesh.count }, (_, i) => colorAt(mesh, i)));
+      const steady = snapshot();
+      const dim = tone('#ff8800').multiplyScalar(0.78).getHexString();
+      pulse.track(attention, true);
+      pulse.track(working, false);
+      expect(vi.getTimerCount()).toBe(0);
+      pulse.setEnabled(true);
+      expect(vi.getTimerCount()).toBe(1);
+      vi.advanceTimersByTime(FLOOR_PULSE_MS - 1);
+      expect(redraw).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(redraw).toHaveBeenCalledTimes(1);
+      const changed = snapshot().filter((color, i) => color !== steady[i]);
+      expect(changed).toEqual(Array(12).fill(dim));
+      expect(batches(group)).toEqual(meshes);
+      expect(meshes.map(mesh => mesh.instanceMatrix.version)).toEqual(matrices);
+      vi.advanceTimersByTime(FLOOR_PULSE_MS);
+      expect(snapshot()).toEqual(steady);
+
+      // Pausing, hiding or enabling reduced motion uses the same scene gate and restores steady amber.
+      vi.advanceTimersByTime(FLOOR_PULSE_MS);
+      pulse.setEnabled(false);
+      expect(snapshot()).toEqual(steady);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(redraw).toHaveBeenCalledTimes(4);
+      vi.advanceTimersByTime(2 * FLOOR_PULSE_MS);
+      expect(redraw).toHaveBeenCalledTimes(4);
+
+      pulse.setEnabled(true);
+      attention('working', pulse.track(attention, false));
+      expect(vi.getTimerCount()).toBe(0);
+      vi.advanceTimersByTime(FLOOR_PULSE_MS);
+      expect(redraw).toHaveBeenCalledTimes(4);
+      pulse.track(attention, true);
+      expect(vi.getTimerCount()).toBe(1);
+      pulse.clear();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      pulse.clear();
+      vi.useRealTimers();
+    }
   });
 
   it('an offline floor keeps its grey strips whatever its agents do', () => {

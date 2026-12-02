@@ -9,6 +9,8 @@ import { startStack } from './browser-harness.mjs';
 
 const agents = Number(process.argv[2] ?? 6);
 const seconds = Number(process.argv[3] ?? 10);
+// AGORA_PERF_NEEDS_YOU=1 reserves one agent for a pending approval on the measured floor.
+const needsYou = process.env.AGORA_PERF_NEEDS_YOU === '1';
 // AGORA_PERF_WEB: another built window (a base to compare with).
 const [vw, vh] = (process.env.AGORA_PERF_VIEW ?? '1440x900').split('x').map(Number);
 const stack = await startStack({ viewport: { width: vw, height: vh }, ...(process.env.AGORA_PERF_WEB ? { web: process.env.AGORA_PERF_WEB } : {}) });
@@ -22,7 +24,12 @@ try {
     '[[rules]]', 'id = "working"', 'state = "working"', 'priority = 800', 'region = "bottom_non_empty_lines(1)"', 'contains = "WORKING"',
     '[[rules]]', 'id = "idle"', 'state = "idle"', 'priority = 100', 'region = "bottom_non_empty_lines(1)"', 'contains = "IDLE"', '',
   ].join('\n'));
-  for (let i = 0; i < agents; i++) run(['agent', 'start', 'flip', '--cwd', proj]);
+  for (let i = Number(needsYou); i < agents; i++) run(['agent', 'start', 'flip', '--cwd', proj]);
+  if (needsYou) {
+    const id = run(['agent', 'start', 'fake-adapter', '--cwd', proj]).match(/agent-\d+/)?.[0];
+    if (!id) throw new Error('The approval fixture agent did not start');
+    run(['agent', 'prompt', id, 'ask']);
+  }
   // Every animation frame callback timed, and long tasks counted, from the first script on the page.
   await page.addInitScript(() => {
     const w = window;
@@ -35,6 +42,7 @@ try {
   });
   await page.goto(`${origin}/#/`);
   await page.reload();
+  if (needsYou) await page.getByRole('button', { name: 'Later', exact: true }).click({ timeout: 15000 });
   await page.getByRole('button', { name: 'Map and 3D Office' }).click();
   await page.getByRole('button', { name: '3D Office', pressed: true }).first().waitFor({ timeout: 15000 });
   // AGORA_PERF_FLOOR=1: visit the agents' floor so the close-up figure animation is measured.
@@ -46,15 +54,19 @@ try {
     await page.locator('[data-point]').evaluateAll((buttons) =>
       buttons.find((button) => button.dataset.point.startsWith('["laptop",')).click());
     await page.getByRole('button', { name: 'Walk inside' }).last().waitFor();
+    if (needsYou) await page.locator('.office-agent-tag[data-state="needs-you"]:visible').waitFor();
   }
   // AGORA_PERF_PANE=1: back to the window first, so the office is measured in its pane (a smaller canvas) instead of the whole window.
   if (process.env.AGORA_PERF_PANE) { await page.keyboard.press('Escape'); await page.locator('.map-window').waitFor({ state: 'detached' }); }
   await page.waitForTimeout(5000);
+  // Clear the hub address confirmation on builds that show it.
+  const addressLater = page.getByRole('button', { name: 'Not now', exact: true });
+  if (await addressLater.isVisible()) await addressLater.click();
   await page.evaluate(() => { window.__measure = true; });
   await page.waitForTimeout(seconds * 1000);
   const { raf, long, canvas } = await page.evaluate(() => { const c = document.querySelector('.office-viewport canvas'); return { raf: window.__rafTimes, long: window.__longTasks, canvas: c ? `${c.width}x${c.height}` : 'none' }; });
   const states = run(['agent', 'list']).split('\n').filter((l) => l.includes('flip')).map((l) => l.split('\t')[2]);
-  console.log(`canvas ${canvas}, agents ${agents} (${states.join(' ')}), ${seconds} s: rAF callbacks ${raf.length}, p50 ${pct(raf, 50).toFixed(2)} ms, p95 ${pct(raf, 95).toFixed(2)} ms, max ${Math.max(0, ...raf).toFixed(2)} ms, over 8 ms ${raf.filter((x) => x > 8).length}; long tasks ${long.length}${long.length ? ` (max ${Math.max(...long).toFixed(0)} ms)` : ''}`);
+  console.log(`canvas ${canvas}, agents ${agents} (${[...states, ...(needsYou ? ['needs-you'] : [])].join(' ')}), ${seconds} s: rAF callbacks ${raf.length}, p50 ${pct(raf, 50).toFixed(2)} ms, p95 ${pct(raf, 95).toFixed(2)} ms, max ${Math.max(0, ...raf).toFixed(2)} ms, over 8 ms ${raf.filter((x) => x > 8).length}; long tasks ${long.length}${long.length ? ` (max ${Math.max(...long).toFixed(0)} ms)` : ''}`);
 } finally {
   await stack.close();
 }

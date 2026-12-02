@@ -54,6 +54,9 @@ try {
     await page.locator('[aria-label="Map and 3D Office"]').first().click();
     await page.locator('.office-viewport canvas').last().waitFor();
     await page.waitForTimeout(3500);
+    // Clear the hub address confirmation on builds that show it.
+    const addressLater = page.getByRole('button', { name: 'Not now', exact: true });
+    if (await addressLater.isVisible()) await addressLater.click();
     await page.screenshot({ path: join(out, `${prefix}-campus-${scheme}.png`) });
     await page.locator('.office-legend summary').click();
     await page.waitForTimeout(300);

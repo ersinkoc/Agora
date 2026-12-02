@@ -1,0 +1,1 @@
+- The 3D Office shows offline machines as closed buildings and gently pulses amber floor lights where an agent needs you.
