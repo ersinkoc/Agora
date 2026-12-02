@@ -23,7 +23,7 @@ const LARGE_FLEET = 120;
 const agentId = (agent: AgentTileModel) => agent.id;
 
 // The left panel: machine → folder → agent, like a file explorer. Opening an agent puts it in a tab.
-export function Explorer({ by, onBy, spread, fleet, machines, open, current, projects, project, onProject, onToggle, onStart, onCollapse, onDismiss, everyone, forgetError, onResume, resuming, resumeError, watching }: {
+export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, current, projects, project, onProject, onToggle, onStart, onCollapse, onDismiss, everyone, forgetError, onResume, resuming, resumeError, watching }: {
   // How the list is grouped (one choice with the fleet console) and where each project is open (net/fleet.ts `projectSpread`).
   by: GroupBy;
   onBy: (by: GroupBy) => void;
@@ -48,6 +48,8 @@ export function Explorer({ by, onBy, spread, fleet, machines, open, current, pro
   resumeError?: { id: string; code: string };
   // ADR-0106: a viewer's window watches: no Start button, and the empty list does not ask them to start one.
   watching?: boolean;
+  // What an agent is doing, for line two of its card: what it asks you, the board task it holds, or a chat agent's latest line.
+  doingOf?: (agent: AgentTileModel) => string | undefined;
 }) {
   const [filter, setFilter] = useState('');
   const [viewport, setViewport] = useState<HTMLElement | null>(null);
@@ -134,7 +136,7 @@ export function Explorer({ by, onBy, spread, fleet, machines, open, current, pro
   // line and is cut at its end; the card's title has every fact in words. The card in front is an accent tint and ring, never a bar on its edge.
   // Naming: the pencil beside the card (on hover or focus, always on a touch screen) or F2 on the card turns its name into a field. Enter
   // or leaving the field keeps the name, Escape keeps the old one, an empty field gives back the automatic name.
-  const agentRow = (a: AgentTileModel, depth: number, withMachine: boolean) => <li key={a.id} className={depth === 0 ? undefined : depth === 1 ? 'ms-3' : 'ms-6'}>
+  const agentRow = (a: AgentTileModel, depth: number, withMachine: boolean) => { const doing = doingOf?.(a); const asks = a.state === 'needs-you' && !!doing; return <li key={a.id} className={depth === 0 ? undefined : depth === 1 ? 'ms-3' : 'ms-6'}>
     <div className="group relative flex items-center">
     {naming === a.id ? <div className="ide-row ide-card flex-1" data-agent-naming={a.id}>
       <AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" needsYou={a.state === 'needs-you'} />
@@ -160,13 +162,17 @@ export function Explorer({ by, onBy, spread, fleet, machines, open, current, pro
         </span>
         {/* Line two: what it is doing and where; the facts at its end are cut first. */}
         <span className="flex min-w-0 items-center gap-2 overflow-hidden text-xs font-normal text-muted" data-agent-facts>
-          <span className="flex-none" data-agent-doing>{t(`state-${a.state}`)}{a.since ? ` · ${agoShort(a.since, now)}` : ''}</span>
-          {(a.worktree?.branch || a.branch) && <span className="flex min-w-0 shrink items-center gap-1" data-agent-branch>
+          {/* An agent that needs you and says what it asks: the ask takes the room; its state is in the avatar's dot, the state's shape and
+              these words for a screen reader. */}
+          <span className={asks ? 'sr-only' : 'flex-none'} data-agent-state-words>{t(`state-${a.state}`)}{a.since ? ` · ${agoShort(a.since, now)}` : ''}</span>
+          {doing && <span className="min-w-[5rem] shrink truncate text-ink" dir="auto" data-agent-doing>{visible(doing)}</span>}
+          {/* While it asks you, the ask has the line: where it works stays in the card's title. */}
+          {!asks && (a.worktree?.branch || a.branch) && <span className="flex min-w-0 shrink-[4] items-center gap-1" data-agent-branch>
             <Icon name="branch" className="size-3 flex-none" /><span className="truncate">{visible(a.worktree?.branch || a.branch || '')}</span>
           </span>}
-          {withMachine && <span className="min-w-0 shrink truncate" data-agent-machine>{visible(a.machine)}</span>}
+          {!asks && withMachine && <span className="min-w-0 shrink-[4] truncate" data-agent-machine>{visible(a.machine)}</span>}
           <LimitChip agent={a} compact fit />
-          {modelWords(a) && <span className="min-w-0 shrink truncate" data-model-words><span aria-hidden>{modelWords(a)?.short}</span><span className="sr-only">{modelWords(a)?.full}</span></span>}
+          {!asks && modelWords(a) && <span className="min-w-0 shrink-[4] truncate" data-model-words><span aria-hidden>{modelWords(a)?.short}</span><span className="sr-only">{modelWords(a)?.full}</span></span>}
           {(by === 'kind' || by === 'state') && a.projectId && sharedAcross(spread.get(a.projectId)) && <span className="inline-flex flex-none"><ProjectChip spread={spread.get(a.projectId) as ProjectSpread} compact /></span>}
           {a.shared && <span role="img" className="inline-flex flex-none" title={t('workspace-shared')} aria-label={t('workspace-shared')} data-shared-mark><Icon name="shared" className="size-3.5" /></span>}
           {(a.filesChanged ?? 0) > 0 && <span className="flex-none font-mono text-xs font-normal text-muted" data-files-changed><span aria-hidden>±{a.filesChanged}</span><span className="sr-only">{t('changes-files', { count: a.filesChanged ?? 0 })}</span></span>}
@@ -184,7 +190,7 @@ export function Explorer({ by, onBy, spread, fleet, machines, open, current, pro
     </span>}
     </div>
     <CloseConfirm agent={a} where="row" />
-  </li>;
+  </li>; };
 
   // The agents that need you, first and in every grouping but by state (which already puts them first): the decision the person owes.
   const waiting = by === 'state' ? [] : sortByUrgency(fleet.filter((a) => !a.closed && a.state === 'needs-you'

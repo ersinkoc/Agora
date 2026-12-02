@@ -6,6 +6,8 @@ import { asksUnderHeader } from '../net/chatView';
 import { Arrangement, requestShown, useAnswerGuard, type AnswerResult } from './useAnswerGuard';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { t } from '../i18n';
+import { askKind } from './ApprovalRequest';
+import { agentDoing } from '../office/model';
 import { type AgentTileModel, machineKey, needsAttention, sortFleet, type ResumeAction } from '../model';
 import type { UsageSummary } from '../net/usage';
 import type { ApprovalModel, BoardModel, MachineModel, MessageModel, ProjectCost, ProjectLocation } from '../net/view';
@@ -356,6 +358,17 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   // What the panes' panels may see and do (ADR-0068 rung 3, layout/panels.ts): read-only slices of this window's state, the reads the
   // window can make, and its own paths for every command (those the app installs as context included). The panels get nothing else.
   const [removing, setRemoving] = useState<AgentTileModel>();
+  // What each agent is doing, for line two of its card in the Agents list (as the Office's desk labels say it): what it asks you, else
+  // the board task it holds, else a chat agent's latest line.
+  const doingOf = useMemo(() => {
+    const asking = new Map(approvals.map((approval) => [approval.agentId, approval]));
+    const tasksOf = new Map(boards.map((board) => [board.projectId, board.tasks]));
+    return (a: AgentTileModel): string | undefined => {
+      const ask = a.state === 'needs-you' ? asking.get(a.id) : undefined;
+      if (ask) return t(`office-asks-${askKind(ask)}`);
+      return agentDoing(a, (a.projectId && tasksOf.get(a.projectId)) || [], a, 60);
+    };
+  }, [approvals, boards]);
   const panelState: PanelState = Object.freeze({ fleet, machines, approvals, attention, changed, messages, boards, locations, usage, projects, now, link, notice, guest, watching, forgetError, resumeError, resuming, previews: previews?.state });
   const panelSources: PanelSources = Object.freeze({ chatOf, filesOf, loadDiff, loadHistory, helperGrants });
   // A closed agent's Remove workspace: offered for a worktree Agora made (its `agent/` branch) on a machine that answers the clean-up.
@@ -424,7 +437,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
         {showAgents && <div className="absolute inset-y-0 z-10 hidden lg:block" style={{ insetInlineStart: leftWidth }}><Resizer side="start" value={leftWidth} min={200} max={480} onChange={setLeftWidth} /></div>}
         {showDetails && <div className="absolute inset-y-0 z-10 hidden lg:block" style={{ insetInlineEnd: `calc(${rightWidth}px + ${RAIL_WIDTH})` }}><Resizer side="end" value={rightWidth} min={260} max={560} onChange={setRightWidth} /></div>}
         <div className="flex min-h-0 min-w-0 flex-col overflow-y-auto lg:contents">
-        {showAgents && <Explorer watching={watching} by={groupBy} onBy={saveGroupBy} spread={spread} fleet={projectFilter ? fleet.filter((a) => a.projectId === projectFilter) : fleet} machines={machines} projects={projectOptions} project={projectFilter} onProject={chooseProject} open={shownAgents} current={current?.id} onToggle={select} onStart={onStart} onCollapse={() => setShowAgents(false)} onDismiss={removeClosed} everyone={!!onForget} forgetError={forgetError} onResume={resume} resuming={resuming} resumeError={resumeError} />}
+        {showAgents && <Explorer doingOf={doingOf} watching={watching} by={groupBy} onBy={saveGroupBy} spread={spread} fleet={projectFilter ? fleet.filter((a) => a.projectId === projectFilter) : fleet} machines={machines} projects={projectOptions} project={projectFilter} onProject={chooseProject} open={shownAgents} current={current?.id} onToggle={select} onStart={onStart} onCollapse={() => setShowAgents(false)} onDismiss={removeClosed} everyone={!!onForget} forgetError={forgetError} onResume={resume} resuming={resuming} resumeError={resumeError} />}
 
         <main className="flex min-h-[55dvh] min-w-0 flex-1 flex-col lg:min-h-0" aria-label={t('focus-terminal')}>
           <Workspace ws={ws} dispatch={dispatch} fleet={fleet} bindings={bindings} narrow={narrow} panels={panels}

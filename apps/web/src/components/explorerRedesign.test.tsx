@@ -76,6 +76,20 @@ describe('an Agents-list row', () => {
     expect(bolt.getAttribute('aria-label')).toMatch(/^Runs without asking: /);
   });
 
+  it('says on line two what the agent is doing, after its state, with hidden characters shown', () => {
+    act(() => root.render(<Explorer by="machine" onBy={noop} spread={new Map()} fleet={fleet} machines={machines} open={[]}
+      projects={[]} project="" onProject={noop} onToggle={noop} onCollapse={noop} onDismiss={noop}
+      doingOf={(a) => a.id === 'laptop/a1' ? 'wants to run a command' : a.id === 'laptop/a2' ? 'Fix the lo\u202egin' : undefined} />));
+    const one = host.querySelector<HTMLElement>('[data-agent-row="laptop/a1"]') as HTMLElement;
+    const facts = one.querySelector('[data-agent-facts]') as HTMLElement;
+    expect(facts.querySelector('[data-agent-state-words]')?.nextElementSibling?.textContent).toBe('wants to run a command');
+    const two = host.querySelector<HTMLElement>('[data-agent-row="laptop/a2"]') as HTMLElement;
+    expect(two.querySelector('[data-agent-doing]')?.textContent).toBe('Fix the lo\\u{202e}gin');
+    // No doingOf (a window without boards or approvals): no empty element.
+    render();
+    expect(host.querySelector('[data-agent-doing]')).toBeNull();
+  });
+
   it('says an offline machine is "offline · 2 hr", keeps the words in its tooltip, and Closed has a ghost Clear', () => {
     render();
     const win = host.querySelector('[data-machine-id="win"]') as HTMLElement;
