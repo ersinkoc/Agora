@@ -638,6 +638,18 @@ status-holder-old = sohbet ajanları node yeniden başlayınca sürdürülür, �
 }; onlar bitince yenisi başlar)
 status-agents-kept =node olmadan çalışmaya devam eden ajan: { $count } (`agora` onları geri alır, `agora down --agents` durdurur)
 status-log = günlük: { $log }
+status-update-auto-on = hub'ından kendini güncelliyor (update.auto = { $channel })
+status-update-auto-off-channel = update.auto = { $auto } bir şey yapmıyor: bu node'un izlediği kanal (update.channel) değil ve kanal asla değiştirilmez
+status-update-auto-off-supervisor = update.auto = { $auto } bir şey yapmıyor: node, güncellemeyle yeniden başlatan bir serviste çalışmıyor; servisini bir kez yeniden başlatın (`agora down`, sonra `agora`)
+status-update-auto-off-unreadable = update.auto bir şey yapmıyor: node'un ilke dosyası okunamadı
+status-update-auto-last-done = kendi yaptığı son güncelleme: { $version }, { $hours ->
+    [0] bir saatten kısa süre önce
+   *[other] { $hours } sa önce
+}
+status-update-auto-last-put-back = kendi yaptığı son güncelleme ({ $version }) başlamadı ve geri alındı ({ $hours ->
+    [0] bir saatten kısa süre önce
+   *[other] { $hours } sa önce
+}); o sürüm bir daha uygulanmaz
 down-stopped = { $role } durduruldu (süreç { $pid }).
 down-stopped-supervised = { $role } ve gözeticisi durduruldu (süreç { $pid }).
 down-failed = { $role } durdurulamadı: { $reason }

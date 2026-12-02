@@ -1,5 +1,6 @@
 // ADR-0019 Amendment A (t-645), for screenshots (`#/machines` with `?demo-update` in the address): the demo machines run 0.3.49, take
-// updates from the hub and name their release target; the demo hub keeps 0.3.50. Nothing is sent.
+// updates from the hub and name their release target (the first updates itself, the second is set to but does not); the demo hub keeps
+// 0.3.50. Nothing is sent.
 import type { UpdateActions } from './net/nodeUpdate';
 import type { MachineModel } from './net/view';
 
@@ -7,11 +8,16 @@ export const demoUpdate = () => { try { return new URLSearchParams(location.sear
 
 const TARGETS: Record<string, string> = { linux: 'x86_64-unknown-linux-gnu', macos: 'aarch64-apple-darwin', windows: 'x86_64-pc-windows-msvc' };
 
-/** The demo machines as machines that take updates from the hub. */
+/** The demo machines as machines that take updates from the hub; the first updates itself (t-645 step 4), the second is set to but
+ *  does not (it runs without a service that restarts into an update). */
 export function withDemoUpdates(ms: readonly MachineModel[]): MachineModel[] {
-  return ms.map((m) => (m.online && TARGETS[m.os]
-    ? { ...m, build: '0.3.49', takesUpdates: true, releaseTarget: TARGETS[m.os], updateChannel: 'stable' }
-    : m));
+  let i = 0;
+  return ms.map((m) => {
+    if (!m.online || !TARGETS[m.os]) return m;
+    const auto = i === 0 ? { updateAuto: 'stable' } : i === 1 ? { updateAuto: 'stable', updateAutoOff: 'supervisor' } : {};
+    i += 1;
+    return { ...m, build: '0.3.49', takesUpdates: true, releaseTarget: TARGETS[m.os], updateChannel: 'stable', ...auto };
+  });
 }
 
 const enc = new TextEncoder();

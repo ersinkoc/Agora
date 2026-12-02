@@ -650,6 +650,18 @@ status-holder-old = chat agents are resumed, not kept, after a node restart: thi
 }; a new one starts when they have ended)
 status-agents-kept =agents still running without the node: { $count } (`agora` brings them back, `agora down --agents` stops them)
 status-log = log: { $log }
+status-update-auto-on = updates itself from its hub (update.auto = { $channel })
+status-update-auto-off-channel = update.auto = { $auto } does nothing: it is not the channel this node follows (update.channel), and it never switches channels
+status-update-auto-off-supervisor = update.auto = { $auto } does nothing: the node does not run under a service that restarts into an update; restart its service once (`agora down`, then `agora`)
+status-update-auto-off-unreadable = update.auto does nothing: the node's policy file could not be read
+status-update-auto-last-done = last update by itself: { $version }, { $hours ->
+    [0] less than an hour ago
+   *[other] { $hours } h ago
+}
+status-update-auto-last-put-back = its last update by itself, to { $version }, did not start and was put back ({ $hours ->
+    [0] less than an hour ago
+   *[other] { $hours } h ago
+}); that release is not applied again
 down-stopped = Stopped the { $role } (process { $pid }).
 down-stopped-supervised = Stopped the { $role } and its supervisor (process { $pid }).
 down-failed = Could not stop the { $role }: { $reason }

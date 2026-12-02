@@ -33,4 +33,5 @@ message NodeUpdate {
   string signer_device_id = 8; bytes signature = 9;
 }
 // node -> hub (event): how an update goes. Stages: downloading, verifying, restarting, done, refused, put_back.
-message NodeUpdateProgress { string node_id = 1; string version = 2; string stage = 3; string code = 4; uint64 at_ms = 5; }
+// `by_policy` (t-645 step 4): the node's own `update.auto` asked for it, not a person's signed decision.
+message NodeUpdateProgress { string node_id = 1; string version = 2; string stage = 3; string code = 4; uint64 at_ms = 5; bool by_policy = 6; }

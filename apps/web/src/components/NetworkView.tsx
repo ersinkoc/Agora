@@ -4,7 +4,7 @@ import { canCleanWorkspaces } from '../net/workspaces';
 import { WorkspaceCleanup, type WorkspaceActions } from './WorkspaceCleanup';
 import { FleetUpdate } from './FleetUpdate';
 import { MachineUpdate } from './MachineUpdate';
-import { offerFor, updatable, type UpdateActions, type UpdateOffer } from '../net/nodeUpdate';
+import { offerFor, updatable, updateErrorKey, type UpdateActions, type UpdateOffer } from '../net/nodeUpdate';
 import { t } from '../i18n';
 import { Menu } from '../layout/Menu';
 import { endedWithError, machineKey, type AgentTileModel } from '../model';
@@ -204,6 +204,7 @@ function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewT
       {/* ADR-0119: what other machines' agents may start here without asking, where that authority lives, with Revoke. */}
       {held && <div data-held-grants><HelperGrants view={m.id} list={held.list} revoke={held.revoke} refresh={m.agentsRunning} /></div>}
       <MachineGauges figures={m.machine} online now={now} />
+      <SelfUpdate m={m} />
       {colour && <FrameColour machine={m} colour={colour} />}
       {!!m.memoryBytes && <div className="machine-meter">
         <div className="machine-meter__row"><span>{t('machine-memory')}</span><span>{bytesLabel(m.memoryBytes)}{m.terminalsOpen ? ` · ${t('network-terminals', { count: m.terminalsOpen })}` : ''}</span></div>
@@ -235,6 +236,28 @@ function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewT
       </div>}
     </>}
   </article>;
+}
+
+/** t-645 step 4: whether the machine updates itself (`update.auto`), why not when that is set, and how its latest update by itself
+ *  goes. Nothing when it is not set and it never updated itself. */
+function SelfUpdate({ m }: { m: MachineModel }) {
+  const lines: string[] = [];
+  const u = m.update?.byPolicy ? m.update : undefined;
+  if (u) {
+    if (u.stage === 'done') lines.push(t('machine-auto-done', { version: u.version }));
+    else if (u.stage === 'put_back') lines.push(t('machine-auto-put-back', { version: u.version }));
+    else if (u.stage === 'refused') lines.push(t('machine-auto-refused', { version: u.version, reason: t(updateErrorKey(u.code)) }));
+    else lines.push(t('machine-auto-updating', { version: u.version }));
+  }
+  const channel = m.updateAuto === 'stable' || m.updateAuto === 'preview' ? t(`machine-update-channel-${m.updateAuto}`) : undefined;
+  if (m.updateAutoOff === 'unreadable') lines.push(t('machine-auto-unreadable'));
+  else if (channel && m.updateAutoOff) lines.push(t('machine-auto-off', { value: channel, reason: t(`machine-auto-off-${m.updateAutoOff}`) }));
+  else if (channel && !u) lines.push(t('machine-auto-on', { value: channel }));
+  if (lines.length === 0) return null;
+  return <div className="machine-self-update text-xs text-muted" data-self-update>
+    <Icon name="download" className="size-3.5 shrink-0" />
+    <div className="grid gap-0.5">{lines.map((l) => <span key={l}>{l}</span>)}</div>
+  </div>;
 }
 
 /** ADR-0113 amendment: the machine's frame colour on this device, one of the palette's, as a row of swatches (a radio group). */

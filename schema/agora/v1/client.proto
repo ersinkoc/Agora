@@ -55,6 +55,10 @@ message NodeSnapshot {
   // ADR-0019 Amendment A decision 9 (t-645): this is the node the hub's own home enrolled (`<home>/link/node-id`), so the hub and it
   // share one program. Set by the hub alone, never from what a node says or from its address; false when not known.
   bool hub_local = 22;
+  // ADR-0019 Amendment A decision 4 (t-645 step 4): `NodeOnline.update_auto` and `update_auto_off` of this node's latest start (a word
+  // that is not one of theirs is kept as nothing).
+  string update_auto = 23;
+  string update_auto_off = 24;
 }
 
 message CheckoutSnapshot {

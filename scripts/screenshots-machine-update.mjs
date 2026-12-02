@@ -22,6 +22,9 @@ for (const scheme of ['dark', 'light']) {
   const more = page.getByRole('button', { name: /^More for / }).first();
   await more.waitFor({ timeout: 15000 });
   await page.waitForTimeout(600);
+  // The cards say which machine updates itself, and why the other one set to does not (t-645 step 4).
+  await page.locator('[data-self-update]').first().waitFor({ timeout: 5000 });
+  await page.screenshot({ path: join(out, `machines-self-update-${scheme}.png`) });
   await more.click();
   await page.getByRole('menuitem', { name: 'Update to 0.3.50' }).click();
   const dialog = page.getByRole('alertdialog');

@@ -1,0 +1,12 @@
+{
+  "producerId": "laptop",
+  "seq": "4",
+  "atMs": "1700000000500",
+  "nodeUpdateProgress": {
+    "nodeId": "laptop",
+    "version": "0.3.51",
+    "stage": "done",
+    "atMs": "1700000000500",
+    "byPolicy": true
+  }
+}

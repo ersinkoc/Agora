@@ -56,3 +56,22 @@ describe("the hub's own machine", () => {
     expect(marks()).toEqual([['blackview', true], ['vps', false]]);
   });
 });
+
+// t-645 step 4: whether a machine updates itself, and its updates by itself.
+describe('a machine that updates itself', () => {
+  it('reads update.auto and why it does nothing from the snapshot and its start, known words only, and marks updates by itself', () => {
+    const view = fromSnapshot({ nodes: [
+      { nodeId: 'a', hostname: 'a', os: 'linux', online: true, build: '0.3.50', updateAuto: 'stable' },
+      { nodeId: 'b', hostname: 'b', os: 'linux', online: true, build: '0.3.50', updateAuto: 'preview', updateAutoOff: 'channel' },
+      { nodeId: 'c', hostname: 'c', os: 'linux', online: true, build: '0.3.50', updateAuto: 'always', updateAutoOff: 'because' },
+    ] });
+    const words = () => machines(view).map((m) => [m.id, m.updateAuto, m.updateAutoOff]);
+    expect(words()).toEqual([['a', 'stable', undefined], ['b', 'preview', 'channel'], ['c', undefined, undefined]]);
+    applyEvent(view, 1, { producerId: 'a', atMs: 1, body: 'nodeOnline', nodeOnline: { nodeId: 'a', hostname: 'a', os: 'linux', build: '0.3.51', updateAuto: 'stable', updateAutoOff: 'supervisor' } });
+    applyEvent(view, 2, { producerId: 'b', atMs: 2, body: 'nodeOnline', nodeOnline: { nodeId: 'b', hostname: 'b', os: 'linux', build: '0.3.51' } });
+    expect(words()).toEqual([['a', 'stable', 'supervisor'], ['b', undefined, undefined], ['c', undefined, undefined]]);
+    applyEvent(view, 3, { producerId: 'a', atMs: 3, body: 'nodeUpdateProgress', nodeUpdateProgress: { nodeId: 'a', version: '0.3.52', stage: 'done', atMs: 3, byPolicy: true } });
+    applyEvent(view, 4, { producerId: 'b', atMs: 4, body: 'nodeUpdateProgress', nodeUpdateProgress: { nodeId: 'b', version: '0.3.52', stage: 'done', atMs: 4 } });
+    expect(machines(view).map((m) => m.update?.byPolicy)).toEqual([true, undefined, undefined]);
+  });
+});

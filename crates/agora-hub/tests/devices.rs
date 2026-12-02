@@ -408,6 +408,8 @@ async fn a_client_registers_lists_and_asks_and_the_hub_carries_endorsements_only
         Body::NodeOnline(v1::NodeOnline {
             release_target: String::new(),
             update_channel: String::new(),
+            update_auto: String::new(),
+            update_auto_off: String::new(),
             node_id: "laptop".into(),
             hostname: "h".into(),
             os: "linux".into(),

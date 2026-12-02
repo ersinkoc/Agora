@@ -221,6 +221,8 @@ pub struct EventSink {
     /// ADR-0019 Amendment A (t-645): the update channel this node follows when it takes updates from its hub (`NodeOnline.update_channel`),
     /// empty otherwise.
     update_channel: Mutex<String>,
+    /// ADR-0019 Amendment A decision 4 (t-645 step 4): `NodeOnline.update_auto` and `update_auto_off`.
+    update_auto: Mutex<(String, String)>,
     /// GitHub summaries for reannouncements. The event log is only ever taken under this lock.
     github: Mutex<std::collections::BTreeMap<String, v1::GitHubStateReported>>,
     github_thread: std::sync::OnceLock<std::thread::Thread>,

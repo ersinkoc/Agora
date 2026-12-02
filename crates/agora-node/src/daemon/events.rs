@@ -60,6 +60,7 @@ impl EventSink {
             secrets: std::sync::OnceLock::new(),
             trusted: Mutex::new(None),
             update_channel: Mutex::new(String::new()),
+            update_auto: Mutex::new((String::new(), String::new())),
             github: Mutex::new(Default::default()),
             github_thread: std::sync::OnceLock::new(),
             github_pending: Mutex::new(Default::default()),
@@ -967,6 +968,11 @@ impl EventSink {
             })
             .take(agora_protocol::MAX_RETAINED_AGENT_RUNS)
             .collect();
+        let auto = self
+            .update_auto
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         let host = std::env::var("HOSTNAME")
             .or_else(|_| std::env::var("COMPUTERNAME"))
             .unwrap_or_else(|_| node.to_string());
@@ -985,6 +991,8 @@ impl EventSink {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .clone(),
+            update_auto: auto.0,
+            update_auto_off: auto.1,
         }));
     }
 
@@ -995,6 +1003,13 @@ impl EventSink {
             .update_channel
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = channel.to_string();
+    }
+
+    /// ADR-0019 Amendment A decision 4 (t-645 step 4): `update.auto` as this node's policy says it and why it does nothing
+    /// ([`crate::updates::auto_words`]), said from its next `NodeOnline` on.
+    pub fn set_update_auto(&self, auto: &str, off: &str) {
+        *self.update_auto.lock().unwrap_or_else(|e| e.into_inner()) =
+            (auto.to_string(), off.to_string());
     }
 
     /// ADR-0061: the devices this node trusts now (ids only, sorted).

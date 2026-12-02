@@ -33,6 +33,10 @@ pub struct NodeView {
     /// did not say or said something that is no such word.
     pub release_target: String,
     pub update_channel: String,
+    /// ADR-0019 Amendment A decision 4 (t-645 step 4): its `update.auto` (`off`, `stable`, `preview`) and why it does nothing
+    /// (`channel`, `supervisor`, `unreadable`), each empty when it did not say or said another word.
+    pub update_auto: String,
+    pub update_auto_off: String,
     pub online: bool,
     pub agents_running: u32,
     pub terminals_open: u32,
@@ -116,6 +120,8 @@ impl NodeView {
             binary: String::new(),
             release_target: String::new(),
             update_channel: String::new(),
+            update_auto: String::new(),
+            update_auto_off: String::new(),
             online,
             agents_running: 0,
             terminals_open: 0,
@@ -1030,6 +1036,17 @@ impl View {
                 } else {
                     String::new()
                 };
+                n.update_auto = if matches!(e.update_auto.as_str(), "off" | "stable" | "preview") {
+                    e.update_auto.clone()
+                } else {
+                    String::new()
+                };
+                n.update_auto_off =
+                    if matches!(e.update_auto_off.as_str(), "channel" | "supervisor" | "unreadable") {
+                        e.update_auto_off.clone()
+                    } else {
+                        String::new()
+                    };
                 n.online = true;
                 n.last_event_ms = n.last_event_ms.max(ev.at_ms);
             }
@@ -2064,6 +2081,8 @@ mod tests {
             Body::NodeOnline(NodeOnline {
                 release_target: String::new(),
                 update_channel: String::new(),
+                update_auto: String::new(),
+                update_auto_off: String::new(),
                 node_id: id.into(),
                 hostname: id.into(),
                 os: "linux".into(),
@@ -2136,6 +2155,8 @@ mod tests {
             Body::NodeOnline(NodeOnline {
                 release_target: String::new(),
                 update_channel: String::new(),
+                update_auto: String::new(),
+                update_auto_off: String::new(),
                 node_id: id.into(),
                 hostname: id.into(),
                 os: "linux".into(),
@@ -2235,6 +2256,8 @@ mod tests {
             Body::NodeOnline(NodeOnline {
                 release_target: String::new(),
                 update_channel: String::new(),
+                update_auto: String::new(),
+                update_auto_off: String::new(),
                 node_id: "n1".into(),
                 hostname: "laptop".into(),
                 os: "windows".into(),
@@ -2293,11 +2316,44 @@ mod tests {
         );
     }
 
+    /// ADR-0019 Amendment A decision 4 (t-645 step 4): a node's `update.auto` and why it does nothing reach the snapshot from its latest
+    /// start; a word that is not one of theirs is kept as nothing.
+    #[test]
+    fn a_nodes_update_auto_and_why_it_does_nothing_reach_the_snapshot() {
+        let online = |auto: &str, off: &str| {
+            Body::NodeOnline(NodeOnline {
+                node_id: "n1".into(),
+                build: "0.3.50".into(),
+                update_auto: auto.into(),
+                update_auto_off: off.into(),
+                ..Default::default()
+            })
+        };
+        let words = |v: &View| {
+            let snap = crate::server::snapshot_of(v, 1);
+            (
+                snap.nodes[0].update_auto.clone(),
+                snap.nodes[0].update_auto_off.clone(),
+            )
+        };
+        let mut v = View::default();
+        v.apply(&ev("n1", 1, online("preview", "channel")));
+        assert_eq!(words(&v), ("preview".into(), "channel".into()));
+        v.apply(&ev("n1", 2, online("stable", "")));
+        assert_eq!(words(&v), ("stable".into(), String::new()));
+        v.apply(&ev("n1", 3, online("always", "because")));
+        assert_eq!(words(&v), (String::new(), String::new()));
+        v.apply(&ev("n1", 4, online("off", "unreadable")));
+        assert_eq!(words(&v), ("off".into(), "unreadable".into()));
+    }
+
     #[test]
     fn an_interrupted_agent_stays_closed_until_it_starts_again_and_one_never_seen_is_listed() {
         let online = Body::NodeOnline(NodeOnline {
             release_target: String::new(),
             update_channel: String::new(),
+            update_auto: String::new(),
+            update_auto_off: String::new(),
             node_id: "n1".into(),
             hostname: "laptop".into(),
             os: "linux".into(),
@@ -2600,6 +2656,8 @@ mod tests {
         Body::NodeOnline(NodeOnline {
             release_target: String::new(),
             update_channel: String::new(),
+            update_auto: String::new(),
+            update_auto_off: String::new(),
             node_id: node.into(),
             hostname: "h".into(),
             os: "linux".into(),
@@ -2750,6 +2808,8 @@ mod tests {
             Body::NodeOnline(NodeOnline {
                 release_target: String::new(),
                 update_channel: String::new(),
+                update_auto: String::new(),
+                update_auto_off: String::new(),
                 node_id: "n1".into(),
                 hostname: "laptop".into(),
                 os: "linux".into(),
@@ -2788,6 +2848,8 @@ mod tests {
             Body::NodeOnline(NodeOnline {
                 release_target: String::new(),
                 update_channel: String::new(),
+                update_auto: String::new(),
+                update_auto_off: String::new(),
                 node_id: "n1".into(),
                 hostname: "laptop".into(),
                 os: "linux".into(),
@@ -2826,6 +2888,8 @@ mod tests {
             Body::NodeOnline(NodeOnline {
                 release_target: String::new(),
                 update_channel: String::new(),
+                update_auto: String::new(),
+                update_auto_off: String::new(),
                 node_id: "n1".into(),
                 hostname: "laptop".into(),
                 os: "linux".into(),
@@ -3180,6 +3244,8 @@ mod tests {
         let online = Body::NodeOnline(NodeOnline {
             release_target: String::new(),
             update_channel: String::new(),
+            update_auto: String::new(),
+            update_auto_off: String::new(),
             node_id: "n1".into(),
             hostname: "n1".into(),
             os: "linux".into(),

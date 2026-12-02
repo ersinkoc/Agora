@@ -34,10 +34,17 @@ export interface NodeV { hostname: string; os: string; online: boolean; lastEven
   // offers `node.update.v1` (read from the whole list, never the cut one above), and how its latest update goes.
   releaseTarget?: string; updateChannel?: string; takesUpdates?: boolean; update?: NodeUpdateState;
   // ADR-0019 Amendment A decision 9: the hub marked it as the node of its own home (the snapshot only; the owner's window only).
-  hubLocal?: boolean }
+  hubLocal?: boolean;
+  // t-645 step 4: its `update.auto` and why it does nothing, from its latest start.
+  updateAuto?: string; updateAutoOff?: string }
 /** A machine's latest `NodeUpdateProgress`: the release, the stage (downloading, verifying, restarting, done, refused, put_back), its
  *  refusal code, when. */
-export interface NodeUpdateState { version: string; stage: string; code: string; atMs: number }
+export interface NodeUpdateState { version: string; stage: string; code: string; atMs: number; byPolicy?: boolean }
+/** t-645 step 4: the machine's `update.auto` (`off`, `stable`, `preview`) and, set but doing nothing, why (`channel`, `supervisor`,
+ *  `unreadable`), from its latest start; unknown words are nothing. */
+const AUTO_WORDS = new Set(['off', 'stable', 'preview']);
+const AUTO_OFF_WORDS = new Set(['channel', 'supervisor', 'unreadable']);
+const autoWord = (w: string | null | undefined, known: Set<string>) => (w && known.has(w) ? w : undefined);
 const UPDATE_STAGES = new Set(['downloading', 'verifying', 'restarting', 'done', 'refused', 'put_back']);
 const NODE_UPDATE_CAPABILITY = 'node.update.v1';
 // ADR-0136: a machine's CPU, memory and disks as its node last reported them, and when. `cpuBusy` is 0..1000 of all CPUs.
@@ -308,6 +315,8 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
       releaseTarget: n.releaseTarget ?? '', updateChannel: n.updateChannel ?? '',
       takesUpdates: !!n.capabilities?.names?.includes(NODE_UPDATE_CAPABILITY),
       ...(n.hubLocal ? { hubLocal: true } : {}),
+      ...(autoWord(n.updateAuto, AUTO_WORDS) ? { updateAuto: autoWord(n.updateAuto, AUTO_WORDS) } : {}),
+      ...(autoWord(n.updateAutoOff, AUTO_OFF_WORDS) ? { updateAutoOff: autoWord(n.updateAutoOff, AUTO_OFF_WORDS) } : {}),
     });
   }
   for (const n of s.nodes ?? []) if (n.trustedDeviceIds?.length) (v.trusted ??= new Map()).set(n.nodeId ?? '', [...n.trustedDeviceIds]);
@@ -480,6 +489,8 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       // resources it reported stay until it reports new ones, as on the hub.
       v.nodes.set(b.nodeId, { hostname: b.hostname ?? '', os: b.os ?? '', online: true, lastEventMs: Math.max(at, was?.lastEventMs ?? 0), agentsRunning: was?.agentsRunning ?? 0, memoryBytes: was?.memoryBytes ?? 0, terminalsOpen: was?.terminalsOpen ?? 0, linkGen: was?.linkGen, build: b.build ?? '', binary: b.binary ?? '', machine: was?.machine, ...(was?.forgotten ? { forgotten: true } : {}),
         releaseTarget: b.releaseTarget ?? '', updateChannel: b.updateChannel ?? '', ...(was?.update ? { update: was.update } : {}),
+        ...(autoWord(b.updateAuto, AUTO_WORDS) ? { updateAuto: autoWord(b.updateAuto, AUTO_WORDS) } : {}),
+        ...(autoWord(b.updateAutoOff, AUTO_OFF_WORDS) ? { updateAutoOff: autoWord(b.updateAutoOff, AUTO_OFF_WORDS) } : {}),
         // ADR-0132: the hub's word on the current link stays: after a restart the node's buffered start arrives after that word.
         ...(was?.capabilities ? { capabilities: was.capabilities } : {}), ...(was?.takesUpdates ? { takesUpdates: true } : {}),
         // Which machine runs from the hub's home does not change with its start: only a snapshot says it.
@@ -575,7 +586,7 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       const n = v.nodes.get(producer);
       const stage = String(b.stage ?? '');
       if (n && UPDATE_STAGES.has(stage)) {
-        n.update = { version: visible(String(b.version ?? '')).slice(0, 64), stage, code: visible(String(b.code ?? '')).slice(0, 64), atMs: num(b.atMs) || at };
+        n.update = { version: visible(String(b.version ?? '')).slice(0, 64), stage, code: visible(String(b.code ?? '')).slice(0, 64), atMs: num(b.atMs) || at, ...(b.byPolicy ? { byPolicy: true } : {}) };
       }
       break;
     }
@@ -1104,12 +1115,12 @@ export function quotaObs(v: View): QuotaObs[] {
   return [...(v.quota?.values() ?? [])].flatMap((m) => [...m.values()]).map((q) => ({ machineId: q.nodeId, tool: q.tool, window: q.window, usedPercent: q.usedPercent, resetsAtMs: q.resetsAtMs, observedAtMs: q.observedAtMs }));
 }
 
-export interface MachineModel { id: string; name: string; os: string; online: boolean; agentsRunning: number; lastSeenMs: number; memoryBytes?: number; build?: string; terminalsOpen?: number; binary?: string; machine?: MachineFigures; capabilities?: string[]; releaseTarget?: string; updateChannel?: string; takesUpdates?: boolean; update?: NodeUpdateState; hubLocal?: boolean }
+export interface MachineModel { id: string; name: string; os: string; online: boolean; agentsRunning: number; lastSeenMs: number; memoryBytes?: number; build?: string; terminalsOpen?: number; binary?: string; machine?: MachineFigures; capabilities?: string[]; releaseTarget?: string; updateChannel?: string; takesUpdates?: boolean; update?: NodeUpdateState; hubLocal?: boolean; updateAuto?: string; updateAutoOff?: string }
 
 // Online machines first, then by name.
 export function machines(v: View): MachineModel[] {
   return [...v.nodes.entries()]
-    .map(([id, n]) => ({ id, name: visible(n.hostname || id), os: visible(n.os), online: n.online, agentsRunning: n.agentsRunning, lastSeenMs: n.lastEventMs, memoryBytes: n.memoryBytes, build: n.build === undefined ? undefined : visible(n.build), terminalsOpen: n.terminalsOpen, binary: n.binary === undefined ? undefined : visible(n.binary), ...(n.machine ? { machine: { ...n.machine, disks: n.machine.disks.map((d) => ({ ...d, mount: visible(d.mount) })) } } : {}), ...(n.capabilities ? { capabilities: n.capabilities } : {}), ...(n.releaseTarget ? { releaseTarget: visible(n.releaseTarget) } : {}), ...(n.updateChannel ? { updateChannel: visible(n.updateChannel) } : {}), ...(n.takesUpdates ? { takesUpdates: true } : {}), ...(n.update ? { update: n.update } : {}), ...(n.hubLocal ? { hubLocal: true } : {}) }))
+    .map(([id, n]) => ({ id, name: visible(n.hostname || id), os: visible(n.os), online: n.online, agentsRunning: n.agentsRunning, lastSeenMs: n.lastEventMs, memoryBytes: n.memoryBytes, build: n.build === undefined ? undefined : visible(n.build), terminalsOpen: n.terminalsOpen, binary: n.binary === undefined ? undefined : visible(n.binary), ...(n.machine ? { machine: { ...n.machine, disks: n.machine.disks.map((d) => ({ ...d, mount: visible(d.mount) })) } } : {}), ...(n.capabilities ? { capabilities: n.capabilities } : {}), ...(n.releaseTarget ? { releaseTarget: visible(n.releaseTarget) } : {}), ...(n.updateChannel ? { updateChannel: visible(n.updateChannel) } : {}), ...(n.takesUpdates ? { takesUpdates: true } : {}), ...(n.update ? { update: n.update } : {}), ...(n.hubLocal ? { hubLocal: true } : {}), ...(n.updateAuto ? { updateAuto: n.updateAuto } : {}), ...(n.updateAutoOff ? { updateAutoOff: n.updateAutoOff } : {}) }))
     .sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
 }
 

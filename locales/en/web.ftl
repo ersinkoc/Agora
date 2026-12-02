@@ -1812,6 +1812,15 @@ fleet-update-ended-done = { $count ->
 }
 fleet-update-ended-failed = { $name } did not update, so the machines after it were not asked.
 fleet-update-ended-stopped = Stopped. The machines after it were not asked.
+machine-auto-on = Updates itself ({ $value }).
+machine-auto-off = Set to update itself ({ $value }), but it does not: { $reason }
+machine-auto-off-channel = that is not the channel it follows.
+machine-auto-off-supervisor = it does not run as a service that restarts into an update. Restart its service once (`agora down`, then `agora`).
+machine-auto-unreadable = It does not update itself: its settings file could not be read.
+machine-auto-updating = Updating itself to { $version }…
+machine-auto-done = Updated itself to { $version }.
+machine-auto-put-back = It updated itself to { $version }, but that version did not start, so it went back to the one it ran. That release is not applied there again.
+machine-auto-refused = It did not update itself to { $version }: { $reason }
 machine-update-menu = Update to { $version }
 machine-update-title = Update { $name } to { $version }
 machine-update-explain = The machine checks the release itself before it uses it: the release key's signature, the file's size and fingerprint.

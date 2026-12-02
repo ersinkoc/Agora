@@ -127,6 +127,12 @@ message NodeOnline {
   // empty from an older node, which is offered no update.
   string release_target = 7;
   string update_channel = 8;
+  // ADR-0019 Amendment A decision 4 (t-645 step 4): `update.auto` as this node's policy file says it (`off`, `stable` or `preview`;
+  // `off` too for an unreadable file), and, when it is set but does nothing, why: `channel` (it is not the channel the node follows),
+  // `supervisor` (no supervisor that restarts into an update), `unreadable` (the policy file could not be read); empty when it acts
+  // or is off. Empty both from an older node.
+  string update_auto = 9;
+  string update_auto_off = 10;
 }
 
 message RetainedAgentRun {

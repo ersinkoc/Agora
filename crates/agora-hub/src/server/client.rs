@@ -130,6 +130,8 @@ pub(super) fn snapshot_for_client_marked(
                 },
                 release_target: n.release_target.clone(),
                 update_channel: n.update_channel.clone(),
+                update_auto: n.update_auto.clone(),
+                update_auto_off: n.update_auto_off.clone(),
                 // ADR-0019 Amendment A decision 9: set only for the owner's window, by `mark_hub_local`.
                 hub_local: false,
                 cpu_count: n.machine.cpu_count,

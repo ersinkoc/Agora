@@ -1832,7 +1832,14 @@ signature (a device it trusts and has not limited to projects, the nonce spent o
 policy follows (`update.channel = stable | preview`, default stable, a typo stable: else `update.channel`), its own target
 (`update.manifest`, `field` `target`), a release that never failed here (`<data>/update-failed`: `update.failed_before`), one at a
 time (`update.busy`); only then does it fetch into a fresh private folder under `<data>/update-staging` (an earlier update's leftovers
-removed). `update.auto = off | stable | preview` (default and typo off) is read but not used yet. The hub routes a window's `NodeUpdate` only from
+removed). `update.auto = off | stable | preview` (default and typo off; an unreadable policy file off) lets the node apply, on its own, the
+releases of the channel it follows when it equals that channel and the node runs under a supervisor that restarts into an update
+(t-645 step 4): it asks its hub's `ReleaseList` about a minute after it starts and then every 6 h (every 5 min while the hub cannot be
+reached), takes the newest release whose manifest verifies under its own pin, of its channel, newer than it runs and not newer than the
+hub's own version, that never failed there, once that manifest's `published_ms` is an hour old, waits up to 30 min at random, and
+applies it as a signed decision would be (the same checks, fetch and swap), once per release; its progress says `by_policy`.
+`NodeOnline.update_auto` and `update_auto_off` (kept in `NodeSnapshot`) say the setting and, set but doing nothing, why (`channel`,
+`supervisor`, `unreadable`); the hub keeps only those words. The hub routes a window's `NodeUpdate` only from
 the unscoped owner (`auth.forbidden` otherwise), only to a node that offers `node.update.v1` (it does under a supervisor that restarts
 into an update: `protocol.capability_missing` otherwise), and never for a version newer than the hub's own (`update.not_available`). A node says what an update is signed for in its `NodeOnline`
 (`release_target`, `update_channel`: the target it runs, and the channel it follows, empty unless it takes updates from its hub); the

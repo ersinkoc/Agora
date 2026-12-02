@@ -1342,6 +1342,39 @@ pub(crate) fn link_line(
     })
 }
 
+/// `agora status`'s lines about `update.auto` (t-645 step 4): what the running node found at its start (it updates itself from its hub,
+/// or the setting does nothing and why), and the last update it made by itself with how long ago.
+fn update_auto_lines(say: &Say, data: &std::path::Path, running: bool, now: u64) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some((auto, off)) = running
+        .then(|| agora_node::updates::read_auto_state(data))
+        .flatten()
+    {
+        let a: Arg = auto.clone().into();
+        match off.as_str() {
+            "" if auto != "off" => {
+                out.push(say.text(key!("status-update-auto-on"), &[("channel", a)]))
+            }
+            "channel" => out.push(say.text(key!("status-update-auto-off-channel"), &[("auto", a)])),
+            "supervisor" => {
+                out.push(say.text(key!("status-update-auto-off-supervisor"), &[("auto", a)]))
+            }
+            "unreadable" => out.push(say.text(key!("status-update-auto-off-unreadable"), &[])),
+            _ => {}
+        }
+    }
+    if let Some((version, stage, at)) = agora_node::updates::read_auto_last(data) {
+        let hours = (now.saturating_sub(at) / 3_600_000) as i64;
+        let args: [(&str, Arg); 2] = [("version", version.into()), ("hours", hours.into())];
+        out.push(if stage == "done" {
+            say.text(key!("status-update-auto-last-done"), &args)
+        } else {
+            say.text(key!("status-update-auto-last-put-back"), &args)
+        });
+    }
+    out
+}
+
 /// `agora status`: one screen about what this machine runs.
 pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
     let h = home();
@@ -1439,6 +1472,11 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
                         key!("status-agents-kept"),
                         &[("count", (n as i64).into())],
                     );
+                }
+                // ADR-0019 Amendment A decision 4 (t-645 step 4): whether the node updates itself, why not when it is set, and how
+                // its last update by itself went.
+                for line in update_auto_lines(say, &data, running, agora_node::grants::now_ms()) {
+                    detail_text(&line);
                 }
                 // ADR-0093: a holder from before 0.3.27 cannot keep structured agents across a node restart.
                 if let Some(old) = agora_node::holder_note::old_holder(&h) {
@@ -1638,6 +1676,76 @@ mod tests {
 
     fn say() -> Say {
         Say(Catalog::for_locale("en"))
+    }
+
+    /// t-645 step 4: what `agora status` says of `update.auto`, from what the running node wrote at its start and its last update by
+    /// itself.
+    #[test]
+    fn status_says_whether_the_node_updates_itself_and_why_not() {
+        let data = std::env::temp_dir().join(format!("agora-status-auto-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).unwrap();
+        let lines = |running: bool| update_auto_lines(&say(), &data, running, 5 * 3_600_000 + 7);
+        assert!(lines(true).is_empty());
+        agora_node::updates::write_auto_state(&data, "stable", "").unwrap();
+        assert_eq!(
+            lines(true),
+            ["updates itself from its hub (update.auto = stable)"]
+        );
+        // Only for a node that runs: what it found at its start may be old.
+        assert!(lines(false).is_empty());
+        for (off, says) in [
+            ("channel", "not the channel"),
+            ("supervisor", "restart its service once"),
+            ("unreadable", "could not be read"),
+        ] {
+            agora_node::updates::write_auto_state(
+                &data,
+                if off == "unreadable" {
+                    "off"
+                } else {
+                    "preview"
+                },
+                off,
+            )
+            .unwrap();
+            let l = lines(true);
+            assert!(
+                l.len() == 1 && l[0].contains("does nothing") && l[0].contains(says),
+                "{l:?}"
+            );
+        }
+        agora_node::updates::write_auto_state(&data, "off", "").unwrap();
+        assert!(lines(true).is_empty());
+        std::fs::write(
+            data.join(agora_node::updates::AUTO_LAST_FILE),
+            "0.3.51 done 7\n",
+        )
+        .unwrap();
+        assert_eq!(lines(false), ["last update by itself: 0.3.51, 5 h ago"]);
+        std::fs::write(
+            data.join(agora_node::updates::AUTO_LAST_FILE),
+            "0.3.52 put_back 5000000\n",
+        )
+        .unwrap();
+        let l = lines(false);
+        assert!(
+            l[0].contains("0.3.52") && l[0].contains("put back") && l[0].contains("3 h ago"),
+            "{l:?}"
+        );
+        // Garbled files say nothing.
+        std::fs::write(
+            data.join(agora_node::updates::AUTO_STATE_FILE),
+            "sometimes -\n",
+        )
+        .unwrap();
+        std::fs::write(
+            data.join(agora_node::updates::AUTO_LAST_FILE),
+            "../x done 1\n",
+        )
+        .unwrap();
+        assert!(lines(true).is_empty());
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     fn line(state: Option<Option<LinkState>>, macos: bool) -> Option<String> {

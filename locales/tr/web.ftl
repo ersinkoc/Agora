@@ -1746,6 +1746,15 @@ fleet-update-ended-done = { $count ->
 }
 fleet-update-ended-failed = { $name } güncellenmedi, bu yüzden ondan sonrakilere sorulmadı.
 fleet-update-ended-stopped = Durduruldu. Sonraki makinelere sorulmadı.
+machine-auto-on = Kendini güncelliyor ({ $value }).
+machine-auto-off = Kendini güncellemesi ayarlı ({ $value }), ama güncellemiyor: { $reason }
+machine-auto-off-channel = bu, izlediği kanal değil.
+machine-auto-off-supervisor = güncellemeyle yeniden başlatan bir servis olarak çalışmıyor. Servisini bir kez yeniden başlatın (`agora down`, sonra `agora`).
+machine-auto-unreadable = Kendini güncellemiyor: ayar dosyası okunamadı.
+machine-auto-updating = Kendini { $version } sürümüne güncelliyor…
+machine-auto-done = Kendini { $version } sürümüne güncelledi.
+machine-auto-put-back = Kendini { $version } sürümüne güncelledi, ama o sürüm başlamadı, bu yüzden çalıştırdığı sürüme geri döndü. O sürüm orada bir daha uygulanmaz.
+machine-auto-refused = Kendini { $version } sürümüne güncellemedi: { $reason }
 machine-update-menu = { $version } sürümüne güncelle
 machine-update-title = { $name } makinesini { $version } sürümüne güncelle
 machine-update-explain = Makine sürümü kullanmadan önce kendisi denetler: yayın anahtarının imzası, dosyanın boyutu ve parmak izi.

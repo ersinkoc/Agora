@@ -390,3 +390,29 @@ describe('updating the whole fleet from the machines page', () => {
     expect(strip(document.querySelector('[role="alertdialog"]')?.textContent)).toContain('Runs your Agora, so it goes last');
   });
 });
+
+// t-645 step 4: the card says whether a machine updates itself, why not when that is set, and how its update by itself goes.
+describe('a machine that updates itself, on its card', () => {
+  const at = (over: Partial<MachineModel>): MachineModel => ({ id: 'm', name: 'm', os: 'linux', online: true, agentsRunning: 0, lastSeenMs: NOW, build: '0.3.50', ...over });
+  const said = (over: Partial<MachineModel>) => {
+    const html = renderToStaticMarkup(<NetworkView now={NOW} machines={[at(over)]} agents={[]} hubName="h" />);
+    const start = html.indexOf('data-self-update');
+    return start < 0 ? '' : text(html.slice(start, html.indexOf('</div></div>', start)));
+  };
+  it('says it updates itself, or why it does not, and nothing when it is not set', () => {
+    expect(said({})).toBe('');
+    expect(said({ updateAuto: 'off' })).toBe('');
+    expect(said({ updateAuto: 'stable' })).toContain('Updates itself (Stable).');
+    expect(said({ updateAuto: 'preview', updateAutoOff: 'channel' })).toContain('Set to update itself (Preview), but it does not: that is not the channel it follows.');
+    expect(said({ updateAuto: 'stable', updateAutoOff: 'supervisor' })).toContain('Restart its service once');
+    expect(said({ updateAuto: 'off', updateAutoOff: 'unreadable' })).toContain('its settings file could not be read');
+  });
+  it('follows its update by itself, and not one a person asked for', () => {
+    const u = (stage: string, code = '') => ({ version: '0.3.51', stage, code, atMs: 1, byPolicy: true });
+    expect(said({ updateAuto: 'stable', update: u('downloading') })).toContain('Updating itself to 0.3.51');
+    expect(said({ updateAuto: 'stable', update: u('done') })).toContain('Updated itself to 0.3.51.');
+    expect(said({ updateAuto: 'stable', update: u('put_back') })).toContain('did not start, so it went back');
+    expect(said({ updateAuto: 'stable', update: u('refused', 'update.supervisor_too_old') })).toContain('It did not update itself to 0.3.51: The machine');
+    expect(said({ update: { version: '0.3.51', stage: 'done', code: '', atMs: 1 } })).toBe('');
+  });
+});

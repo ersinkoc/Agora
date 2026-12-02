@@ -155,6 +155,13 @@ plain words, a put-back, a release the hub no longer keeps, or, when the hub run
 node would refuse for its size (a manifest over 64 KiB, a program over 200 MiB) is never offered. Screens:
 `screens/machine-update-{dark,light}.png`, `screens/machine-update-sent-{dark,light}.png`.
 
+**Updates itself** (t-645 step 4): a machine whose settings say `update.auto` shows one short line on its card under its gauges:
+"Updates itself (Stable)", or, set but doing nothing, why ("that is not the channel it follows", "it does not run as a service that
+restarts into an update", "its settings file could not be read"), and how its latest update by itself goes ("Updating itself to X…",
+"Updated itself to X", a put-back, a refusal). Nothing when it is not set and it never updated itself. A machine that updates itself does so on its own schedule, not in the
+whole-fleet order: the hub's own machine may update itself before the others (the hub keeps running). Screens:
+`screens/machines-self-update-{dark,light}.png`.
+
 **Update machines…** (ADR-0019 Amendment A decision 8, t-645 step 3): beside **Add a machine**, for the owner, when two machines or more
 have an offer. The dialog lists them as they were when it opened (name and id, version now and new, the agents that keep running), the
 hub's version, and each one chosen (a box per machine; one that no longer fits cannot be chosen); **Cancel** is first and focused. Then

@@ -444,6 +444,8 @@ mod board_tests {
                 NodeView {
                     release_target: String::new(),
                     update_channel: String::new(),
+                    update_auto: String::new(),
+                    update_auto_off: String::new(),
                     hostname: (*n).into(),
                     os: String::new(),
                     build: String::new(),

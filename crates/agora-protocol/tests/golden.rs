@@ -210,6 +210,10 @@ fn project_metadata_matches_additive_fixtures() {
         ("node-update", "Snapshot", "node"),
         // ADR-0019 Amendment A decision 9 (t-645): the node the hub's own home enrolled, marked by the hub in a snapshot.
         ("node-update", "Snapshot", "node-hub-local"),
+        // ADR-0019 Amendment A decision 4 (t-645 step 4): a node's `update.auto` and why it does nothing, and an update by policy.
+        ("update-auto", "Event", "online"),
+        ("update-auto", "Event", "progress"),
+        ("update-auto", "Snapshot", "node"),
     ] {
         let path = dir().join("..").join(folder);
         let name = format!("agora.v1.{ty}");

@@ -150,7 +150,7 @@ node` tells its node `AGORA_SUPERVISOR=update-v1` and the program it resolved at
 that code, and puts the previous program back (and records the release in `<data>/update-failed`) unless the new node writes its
 version in `run/node.version` within 60 s: "started on this machine" (control socket bound, ledger read), never "reached the hub"
 (on macOS an ad hoc signed build may need the Local Network permission again, which `agora status` names). The program Windows moves
-aside (`.old`, `.old-<pid>-<n>`) is removed when the supervisor starts. `update.auto` is read and not used yet; step 5 is next.
+aside (`.old`, `.old-<pid>-<n>`) is removed when the supervisor starts. (`update.auto` was read and not used then: built in step 4 below.)
 
 Fixed (2026-12-02, t-645): the stages a node says. While it updates: `downloading`, `restarting`, `refused` (a swap that fails leaves
 the old program running and says `refused` with its code). Before the swap the node writes its own `<data>/update-pending` (`version
@@ -158,6 +158,26 @@ sha256 person|policy`, whole and durable, never through a link); the node that s
 followed) and says `done` when it runs that release, `put_back` when `update-failed` holds exactly that version and SHA-256, and nothing
 otherwise. So a put-back is said only by a program put back that has this (updates made from the first release after 0.3.50 on); a window counts a node back
 online on the new version, with no refusal or put-back said, as done, and a put-back said later still stops a whole-fleet update.
+
+Built (2026-12-02, t-645 step 4): `update.auto`. It acts only when it equals `update.channel` and the node runs under a supervisor
+that restarts into an update (one predicate, `supervised_for_updates`: `AGORA_SUPERVISOR=update-v1` and `AGORA_PROGRAM`, for the
+capability, `NodeOnline` and the policy alike); otherwise it does nothing and says why. Its schedule runs on a thread of its own, started
+when the policy sets it at the node's start (switched off in the file, it does nothing from its next round): `ReleaseList` a minute
+after the start and every 6 h, every 5 min while the hub cannot be reached, every 30 min while it is off or does nothing. It takes the
+newest release whose manifest verifies under the node's own pin, judged only by that signed manifest (version, channel,
+`published_ms`, this target's entry), of the node's channel, newer than it runs and not newer than the hub's version, within the size a
+node takes, that never failed there (one that did is passed over for the next), once `published_ms` is an hour old (while the newest
+is younger, it waits rather than take an older one); then it waits up to 30 min at random, reads and chooses again, and applies it with
+the same checks, fetch, check and swap as a signed decision (only the authorization differs; never from a command). A release is asked
+for once per process (a refusal is said once; a failure to reach the hub lets it be asked again); a put-back is in `update-failed`.
+Known limit: a release whose download fails its check (size or SHA-256) is remembered only for that process, so after each node restart
+it is downloaded and refused once more. `update.auto` does not follow the whole-fleet order (decision 8, the hub's machine last): the
+hub's own machine may update itself before the others, which is harmless, since the hub keeps running and the cap stays at its version.
+Schema (additive): `NodeOnline.update_auto` (9, `off | stable | preview`) and `update_auto_off` (10, `channel | supervisor |
+unreadable`, empty when it acts or is off), kept in `NodeSnapshot` (23, 24; other words are kept as nothing); `NodeUpdateProgress.
+by_policy` (6), also on the next node's `done` or `put_back` (the pending record says `policy`). The node writes `<data>/update-auto`
+(its words at its start) and `<data>/update-auto-last` (the last update by policy and how it went) for `agora status`, which says
+whether the node updates itself, why not, and its last update by itself; the window's machine card says the same.
 
 Built (2026-12-02, t-645): step 5. One machine from its menu, then the whole fleet one machine at a time (decision 8), each at its own
 signed decision; `NodeOnline` names the node's `release_target` and `update_channel`, kept in `NodeSnapshot`. For decision 9 the hub

@@ -69,8 +69,9 @@ pub enum Received {
     TimedOut,
 }
 
-/// The release a person's signed decision names (`NodeUpdate`, checked by `Grants::node_update_action`).
-#[derive(Debug, Clone)]
+/// The release a person's signed decision names (`NodeUpdate`, checked by `Grants::node_update_action`), or the one this node's
+/// `update.auto` chose ([`choose_by_policy`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Wanted {
     pub version: String,
     pub channel: String,
@@ -250,8 +251,42 @@ pub const SUPERVISOR_UPDATE: &str = "update-v1";
 /// Whether this process runs under a supervisor that restarts into an update ([`SUPERVISOR_ENV`]) and names the program it runs
 /// ([`PROGRAM_ENV`]): only then does the node offer [`CAPABILITY`].
 pub fn supervised_for_updates() -> bool {
-    std::env::var(SUPERVISOR_ENV).is_ok_and(|v| v == SUPERVISOR_UPDATE)
-        && std::env::var_os(PROGRAM_ENV).is_some_and(|p| !p.is_empty())
+    supervised_by(
+        std::env::var(SUPERVISOR_ENV).ok().as_deref(),
+        std::env::var_os(PROGRAM_ENV).as_deref(),
+    )
+}
+
+/// [`supervised_for_updates`] on the two values: the supervisor says `update-v1` and names the program it runs; either alone is not.
+pub fn supervised_by(supervisor: Option<&str>, program: Option<&std::ffi::OsStr>) -> bool {
+    supervisor == Some(SUPERVISOR_UPDATE) && program.is_some_and(|p| !p.is_empty())
+}
+
+/// ADR-0019 Amendment A decision 4 (t-645 step 4): `(update_auto, update_auto_off)` for `NodeOnline` and `agora status`: `update.auto`
+/// as the policy says it (`off` for an unreadable file), and, when it is set but does nothing, why: `unreadable`, `channel` (not the
+/// channel the node follows: it never switches channels), `supervisor` (no supervisor that restarts into an update); empty otherwise.
+pub fn auto_words(
+    auto: crate::daemon::UpdateAuto,
+    preview: bool,
+    unreadable: bool,
+    supervised: bool,
+) -> (&'static str, &'static str) {
+    use crate::daemon::UpdateAuto;
+    if unreadable {
+        return ("off", "unreadable");
+    }
+    let (word, wants_preview) = match auto {
+        UpdateAuto::Off => return ("off", ""),
+        UpdateAuto::Stable => ("stable", false),
+        UpdateAuto::Preview => ("preview", true),
+    };
+    if wants_preview != preview {
+        (word, "channel")
+    } else if !supervised {
+        (word, "supervisor")
+    } else {
+        (word, "")
+    }
 }
 
 /// `<data>/update-failed`: the releases that failed here (`version sha256` per line), never applied again.
@@ -501,6 +536,11 @@ pub struct Updates {
     apply: Mutex<Option<Arc<dyn Apply>>>,
     events: Option<Arc<crate::daemon::EventSink>>,
     busy: Arc<AtomicBool>,
+    /// t-645 step 4: the policy file `update.auto` is read from at each round of its schedule.
+    policy_file: Mutex<Option<PathBuf>>,
+    /// The releases the policy already asked for in this process: never asked again by it (a refusal is said once per release; a
+    /// put-back is in `update-failed`). One that failed only because the hub could not be reached is taken out again.
+    tried: Arc<Mutex<std::collections::HashSet<String>>>,
 }
 
 /// Lets the slot go however the update's thread ends.
@@ -528,13 +568,16 @@ impl Updates {
             data_dir: data_dir.to_path_buf(),
             key_file: Mutex::new(data_dir.parent().unwrap_or(data_dir).join("release-key")),
             preview,
-            supervisor: std::env::var(SUPERVISOR_ENV).is_ok_and(|v| v == SUPERVISOR_UPDATE),
+            // The same rule as the capability and `NodeOnline` (the supervisor's word and the program it names).
+            supervisor: supervised_for_updates(),
             current: env!("CARGO_PKG_VERSION").to_string(),
             target: agora_protocol::release::this_target().map(|(t, _)| t.to_string()),
             source: Mutex::new(None),
             apply: Mutex::new(None),
             events,
             busy: Arc::default(),
+            policy_file: Mutex::new(None),
+            tried: Arc::default(),
         }
     }
 
@@ -558,6 +601,139 @@ impl Updates {
         *self.apply.lock().unwrap_or_else(|e| e.into_inner()) = Some(apply);
     }
 
+    /// The policy file `update.auto` is read from (t-645 step 4).
+    pub fn set_policy_file(&self, path: PathBuf) {
+        *self.policy_file.lock().unwrap_or_else(|e| e.into_inner()) = Some(path);
+    }
+
+    /// ADR-0019 Amendment A decision 4 (t-645 step 4): one round of `update.auto`'s schedule at `now_ms`, and what comes next. It reads
+    /// the policy again (set off, or inactive for a reason [`auto_words`] names: nothing, another look in [`AUTO_IDLE`]), asks the hub
+    /// for its releases of this node's channel (unreachable: again in [`AUTO_RETRY`]) and chooses one ([`choose_by_policy`]). A chosen
+    /// release is first waited for by `jitter` ([`AutoNext::Jitter`]; the next round, with `jittered`, reads and chooses again) so a
+    /// fleet does not restart at once; then it is asked for once ([`Updates::start_by_policy`]). Then again in [`AUTO_EVERY`].
+    pub fn auto_round(&self, now_ms: u64, jittered: bool, jitter: Duration) -> AutoNext {
+        let Some(file) = self
+            .policy_file
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        else {
+            return AutoNext::In(AUTO_IDLE);
+        };
+        let policy = crate::daemon::read_policy(&file);
+        let unreadable = policy.problems.iter().any(|p| p == "unreadable");
+        let (auto, off) = auto_words(
+            policy.update_auto,
+            self.preview,
+            unreadable,
+            self.supervisor,
+        );
+        if auto == "off" || !off.is_empty() {
+            return AutoNext::In(AUTO_IDLE);
+        }
+        let (Some(target), Some(source)) = (
+            self.target.clone(),
+            self.source
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone(),
+        ) else {
+            return AutoNext::In(AUTO_RETRY);
+        };
+        let channel = if self.preview { "preview" } else { "stable" };
+        let Ok(listed) = source.list(channel) else {
+            return AutoNext::In(AUTO_RETRY);
+        };
+        let key_file = self
+            .key_file
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let Ok(key) = release::pinned_key(&key_file) else {
+            return AutoNext::In(AUTO_EVERY);
+        };
+        let w = match choose_by_policy(
+            &listed,
+            &key,
+            &self.current,
+            channel,
+            &target,
+            now_ms,
+            &self.data_dir,
+        ) {
+            Choice::Nothing => return AutoNext::In(AUTO_EVERY),
+            Choice::Wait { until_ms } => {
+                let left = Duration::from_millis(until_ms.saturating_sub(now_ms))
+                    + Duration::from_secs(60);
+                return AutoNext::In(left.min(AUTO_EVERY));
+            }
+            Choice::Apply(w) => w,
+        };
+        if self
+            .tried
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&w.version)
+        {
+            return AutoNext::In(AUTO_EVERY);
+        }
+        if !jittered {
+            return AutoNext::Jitter(jitter);
+        }
+        self.tried
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(w.version.clone());
+        match self.start_by_policy(&w) {
+            Ok(()) => AutoNext::In(AUTO_EVERY),
+            // A person's update runs: looked at again soon.
+            Err(e) if e.code == ErrorCode::UpdateBusy => {
+                self.tried
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&w.version);
+                AutoNext::In(AUTO_RETRY)
+            }
+            // Refused before anything was fetched (no supervisor that restarts into it, a release that failed here): said once.
+            Err(e) => {
+                progress(
+                    self.events.as_deref(),
+                    &self.node_id,
+                    &w.version,
+                    "refused",
+                    e.code.as_str(),
+                    true,
+                );
+                AutoNext::In(AUTO_EVERY)
+            }
+        }
+    }
+
+    /// Runs `update.auto`'s schedule on a thread of its own, from a minute after the start: [`Updates::auto_round`] again and again,
+    /// with a random wait of up to [`AUTO_JITTER_MAX`] before a release is asked for. Started only when the policy sets `update.auto`
+    /// at the node's start; switched off in the file, it does nothing from its next round on.
+    pub fn spawn_auto(self: &Arc<Self>) {
+        let u = Arc::clone(self);
+        let _ = std::thread::Builder::new()
+            .name("agora-update-auto".into())
+            .spawn(move || {
+                std::thread::sleep(Duration::from_secs(60));
+                let mut jittered = false;
+                loop {
+                    match u.auto_round(crate::grants::now_ms(), jittered, random_jitter()) {
+                        AutoNext::Jitter(d) => {
+                            jittered = true;
+                            std::thread::sleep(d);
+                        }
+                        AutoNext::In(d) => {
+                            jittered = false;
+                            std::thread::sleep(d);
+                        }
+                    }
+                }
+            });
+    }
+
     #[cfg(test)]
     fn with_versions(mut self, current: &str, target: &str, supervisor: bool) -> Self {
         self.current = current.into();
@@ -569,9 +745,22 @@ impl Updates {
     /// Says how the update the previous node handed over went (`done` or `put_back`, [`previous_outcome`]), once this node is up on
     /// the machine; the event waits in the buffer until the hub is reached.
     pub fn report_previous(&self) {
-        if let Some((version, stage, _by_policy)) = previous_outcome(&self.data_dir, &self.current)
-        {
-            progress(self.events.as_deref(), &self.node_id, &version, stage, "");
+        if let Some((version, stage, by_policy)) = previous_outcome(&self.data_dir, &self.current) {
+            progress(
+                self.events.as_deref(),
+                &self.node_id,
+                &version,
+                stage,
+                "",
+                by_policy,
+            );
+            // For `agora status`: the last update the policy asked for, and how it went.
+            if by_policy {
+                let _ = agora_platform::write_private(
+                    &self.data_dir.join(AUTO_LAST_FILE),
+                    format!("{version} {stage} {}\n", crate::grants::now_ms()).as_bytes(),
+                );
+            }
         }
     }
 
@@ -581,6 +770,18 @@ impl Updates {
     /// goes is said in `NodeUpdateProgress` events. `Ok` once it started.
     pub fn start(&self, u: &v1::NodeUpdate, now: u64) -> Result<(), Error> {
         self.grants.node_update_action(u, now)?;
+        self.begin(&Wanted::from(u), false)
+    }
+
+    /// ADR-0019 Amendment A decision 4 (t-645 step 4): the release this node's own `update.auto` chose ([`choose_by_policy`], the
+    /// manifest verified under its own pin), with the same checks and the same fetch, check and apply as a person's decision; only
+    /// the authorization differs. Reached only from this node's own schedule ([`Updates::auto_round`]), never from a command.
+    fn start_by_policy(&self, w: &Wanted) -> Result<(), Error> {
+        self.begin(w, true)
+    }
+
+    /// What follows the authorization, for a person's decision and the policy alike.
+    fn begin(&self, u: &Wanted, by_policy: bool) -> Result<(), Error> {
         let apply = self.apply.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let (Some(apply), true) = (apply, self.supervisor) else {
             return Err(Error::new(ErrorCode::UpdateSupervisorTooOld));
@@ -612,23 +813,31 @@ impl Updates {
             return Err(Error::new(ErrorCode::UpdateBusy));
         }
         let free = Free(Arc::clone(&self.busy));
-        let wanted = Wanted::from(u);
+        let wanted = u.clone();
         let key_file = self
             .key_file
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        let (data_dir, events, node_id) = (
+        let (data_dir, events, node_id, tried) = (
             self.data_dir.clone(),
             self.events.clone(),
             self.node_id.clone(),
+            Arc::clone(&self.tried),
         );
         let spawned = std::thread::Builder::new()
             .name("agora-node-update".into())
             .spawn(move || {
                 let _free = free;
                 let say = |stage: &str, code: &str| {
-                    progress(events.as_deref(), &node_id, &wanted.version, stage, code)
+                    progress(
+                        events.as_deref(),
+                        &node_id,
+                        &wanted.version,
+                        stage,
+                        code,
+                        by_policy,
+                    )
                 };
                 say("downloading", "");
                 match fetch_and_apply(
@@ -638,15 +847,177 @@ impl Updates {
                     &wanted,
                     &data_dir,
                     &say,
+                    by_policy,
                 ) {
                     Ok(()) => {}
-                    Err(e) => say("refused", e.code.as_str()),
+                    Err(e) => {
+                        // The hub could not be reached or let the download end early: the policy may ask for it again later.
+                        if matches!(
+                            e.code,
+                            ErrorCode::NodeOffline
+                                | ErrorCode::NodeTimeout
+                                | ErrorCode::UpdateNotAvailable
+                        ) {
+                            tried
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .remove(&wanted.version);
+                        }
+                        say("refused", e.code.as_str())
+                    }
                 }
             });
         spawned
             .map(|_| ())
             .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "update.thread"))
     }
+}
+
+/// How long `update.auto`'s schedule waits between two looks at the hub's releases (t-645 step 4).
+pub const AUTO_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// ...when the hub could not be reached, or a person's update was running.
+pub const AUTO_RETRY: Duration = Duration::from_secs(5 * 60);
+/// ...when `update.auto` is off or does nothing (it reads the policy file again then).
+pub const AUTO_IDLE: Duration = Duration::from_secs(30 * 60);
+/// The most it waits, at random, before asking for a release it chose, so a fleet does not restart at once.
+pub const AUTO_JITTER_MAX: Duration = Duration::from_secs(30 * 60);
+/// How old a release must be, by its signed manifest's `published_ms`, before the policy applies it (a person can at once).
+pub const SOAK_MS: u64 = 60 * 60 * 1000;
+
+/// `<data>/update-auto`: `update.auto` and why it does nothing ([`auto_words`]), as this node found them at its start, for
+/// `agora status` (another process, which cannot see the node's supervisor).
+pub const AUTO_STATE_FILE: &str = "update-auto";
+/// `<data>/update-auto-last`: the last release the policy asked for and how it went (`version done|put_back at_ms`).
+pub const AUTO_LAST_FILE: &str = "update-auto-last";
+
+/// Writes what [`auto_words`] said at this node's start (`-` for no reason).
+pub fn write_auto_state(data_dir: &Path, auto: &str, off: &str) -> std::io::Result<()> {
+    let off = if off.is_empty() { "-" } else { off };
+    agora_platform::write_private(
+        &data_dir.join(AUTO_STATE_FILE),
+        format!("{auto} {off}\n").as_bytes(),
+    )
+}
+
+/// The words [`write_auto_state`] wrote, when they are known ones.
+pub fn read_auto_state(data_dir: &Path) -> Option<(String, String)> {
+    let bytes =
+        agora_platform::read_small_regular_file_no_follow(&data_dir.join(AUTO_STATE_FILE), 256)
+            .ok()?;
+    let text = std::str::from_utf8(&bytes).ok()?;
+    let mut words = text.split_whitespace();
+    let (auto, off) = (words.next()?, words.next()?);
+    let known = words.next().is_none()
+        && matches!(auto, "off" | "stable" | "preview")
+        && matches!(off, "-" | "channel" | "supervisor" | "unreadable");
+    known.then(|| {
+        (
+            auto.to_string(),
+            if off == "-" {
+                String::new()
+            } else {
+                off.to_string()
+            },
+        )
+    })
+}
+
+/// The last release the policy asked for, how it went and when ([`AUTO_LAST_FILE`]), when it is whole.
+pub fn read_auto_last(data_dir: &Path) -> Option<(String, String, u64)> {
+    let bytes =
+        agora_platform::read_small_regular_file_no_follow(&data_dir.join(AUTO_LAST_FILE), 256)
+            .ok()?;
+    let text = std::str::from_utf8(&bytes).ok()?;
+    let mut words = text.split_whitespace();
+    let (version, stage, at) = (words.next()?, words.next()?, words.next()?.parse().ok()?);
+    let whole = words.next().is_none()
+        && agora_protocol::release::version_shape(version)
+        && matches!(stage, "done" | "put_back");
+    whole.then(|| (version.to_string(), stage.to_string(), at))
+}
+
+/// What `update.auto`'s schedule does next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutoNext {
+    /// Another round after this long.
+    In(Duration),
+    /// A release was chosen: wait this long, then a round that reads, chooses and asks for it.
+    Jitter(Duration),
+}
+
+/// What the policy chose from the hub's list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Choice {
+    /// Ask for this release.
+    Apply(Wanted),
+    /// The newest one that fits is not old enough yet: look again at `until_ms` (an older one is not taken meanwhile, which would
+    /// restart the machine twice).
+    Wait {
+        until_ms: u64,
+    },
+    Nothing,
+}
+
+/// ADR-0019 Amendment A decisions 4 and 9 (t-645 step 4): the release `update.auto` takes from the hub's list. Only what verifies under
+/// this node's own pin counts, and only the signed manifest's word (its version, channel, publication time and this target's entry),
+/// never the hub's: the newest of `channel` newer than `current` and not newer than the hub's own version, with a binary for `target`
+/// within the size a node takes, that never failed here (one that did is passed over for the next), once [`SOAK_MS`] old.
+pub fn choose_by_policy(
+    listed: &v1::ReleaseListResult,
+    key: &agora_protocol::sshsig::PublicKey,
+    current: &str,
+    channel: &str,
+    target: &str,
+    now_ms: u64,
+    data_dir: &Path,
+) -> Choice {
+    use agora_protocol::release::{newer, order, version_shape};
+    if !version_shape(&listed.hub_version) {
+        return Choice::Nothing;
+    }
+    let mut fits: Vec<(release::Manifest, &v1::ReleaseEntry)> = listed
+        .releases
+        .iter()
+        .filter(|e| e.manifest.len() <= release::MAX_MANIFEST_BYTES)
+        .filter_map(|e| {
+            release::verify_manifest(&e.manifest, &e.manifest_sig, key)
+                .ok()
+                .map(|m| (m, e))
+        })
+        .filter(|(m, _)| {
+            m.channel == channel
+                && newer(&m.version, current)
+                && !newer(&m.version, &listed.hub_version)
+        })
+        .collect();
+    fits.sort_by(|(a, _), (b, _)| order(&b.version, &a.version));
+    for (m, e) in &fits {
+        let Ok(t) = release::entry(m, &m.version, channel, target) else {
+            continue;
+        };
+        if t.size > release::MAX_PROGRAM_BYTES || failed_before(data_dir, &m.version, &t.sha256) {
+            continue;
+        }
+        let until_ms = m.published_ms.saturating_add(SOAK_MS);
+        if until_ms > now_ms {
+            return Choice::Wait { until_ms };
+        }
+        return Choice::Apply(Wanted {
+            version: m.version.clone(),
+            channel: channel.to_string(),
+            target: target.to_string(),
+            manifest_sha256: sha256_hex(&e.manifest),
+            binary_sha256: t.sha256.clone(),
+        });
+    }
+    Choice::Nothing
+}
+
+/// A random wait of up to [`AUTO_JITTER_MAX`].
+fn random_jitter() -> Duration {
+    let mut b = [0u8; 4];
+    let _ = ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut b);
+    Duration::from_secs(u64::from(u32::from_le_bytes(b)) % AUTO_JITTER_MAX.as_secs().max(1))
 }
 
 /// Says how an update goes (`NodeUpdateProgress`, Event 114).
@@ -656,6 +1027,7 @@ fn progress(
     version: &str,
     stage: &str,
     code: &str,
+    by_policy: bool,
 ) {
     if let Some(ev) = events {
         ev.record_bodies(vec![v1::event::Body::NodeUpdateProgress(
@@ -665,6 +1037,7 @@ fn progress(
                 stage: stage.to_string(),
                 code: code.to_string(),
                 at_ms: crate::grants::now_ms(),
+                by_policy,
             },
         )]);
     }
@@ -692,13 +1065,14 @@ fn fetch_and_apply(
     wanted: &Wanted,
     data_dir: &Path,
     say: &dyn Fn(&str, &str),
+    by_policy: bool,
 ) -> Result<(), Error> {
     let key = release::pinned_key(key_file)?;
     let staging = fresh_staging(data_dir)?;
     let result = fetch_release(source, &key, wanted, &staging).and_then(|(file, target)| {
         say("restarting", "");
         // Read by the node that starts next, to say whether this release started or was put back.
-        record_pending(data_dir, &wanted.version, &target.sha256, false)
+        record_pending(data_dir, &wanted.version, &target.sha256, by_policy)
             .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "update.pending"))?;
         apply.apply(&file, &target, &wanted.version)
     });
@@ -1451,7 +1825,15 @@ mod tests {
                     .unwrap()
                     .push((stage.to_string(), code.to_string()))
             };
-            let got = fetch_and_apply(&hub, &sees, &home.join("release-key"), &w, &data, &say);
+            let got = fetch_and_apply(
+                &hub,
+                &sees,
+                &home.join("release-key"),
+                &w,
+                &data,
+                &say,
+                false,
+            );
             assert_eq!(*sees.1.lock().unwrap(), Some(true), "fails: {fails}");
             assert_eq!(got.is_err(), fails);
             assert_eq!(data.join(PENDING_FILE).exists(), !fails);
@@ -1479,7 +1861,8 @@ mod tests {
             &home.join("release-key"),
             &w,
             &data,
-            &|_, _| {}
+            &|_, _| {},
+            false
         )
         .is_err());
         assert_eq!(*sees.1.lock().unwrap(), None);
@@ -1525,5 +1908,266 @@ mod tests {
         );
         assert!(said[0].at_ms >= before);
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    // ---- update.auto (t-645 step 4) ----
+
+    #[test]
+    fn a_supervisor_word_alone_is_not_enough_to_take_updates() {
+        let prog = std::ffi::OsStr::new("/usr/local/bin/agora");
+        assert!(supervised_by(Some(SUPERVISOR_UPDATE), Some(prog)));
+        assert!(!supervised_by(Some(SUPERVISOR_UPDATE), None));
+        assert!(!supervised_by(
+            Some(SUPERVISOR_UPDATE),
+            Some(std::ffi::OsStr::new(""))
+        ));
+        assert!(!supervised_by(None, Some(prog)));
+        assert!(!supervised_by(Some("update-v2"), Some(prog)));
+    }
+
+    #[test]
+    fn update_auto_says_its_value_and_why_it_does_nothing() {
+        use crate::daemon::UpdateAuto::{Off, Preview, Stable};
+        assert_eq!(auto_words(Off, false, false, true), ("off", ""));
+        assert_eq!(auto_words(Stable, false, false, true), ("stable", ""));
+        assert_eq!(auto_words(Preview, true, false, true), ("preview", ""));
+        assert_eq!(
+            auto_words(Preview, false, false, true),
+            ("preview", "channel")
+        );
+        assert_eq!(auto_words(Stable, true, false, true), ("stable", "channel"));
+        assert_eq!(
+            auto_words(Stable, false, false, false),
+            ("stable", "supervisor")
+        );
+        // An unreadable file is off, whatever it said; the channel is told before the supervisor.
+        assert_eq!(auto_words(Stable, false, true, true), ("off", "unreadable"));
+        assert_eq!(
+            auto_words(Preview, false, false, false),
+            ("preview", "channel")
+        );
+    }
+
+    /// A release as the hub lists it: its manifest (published at `published_ms`) signed by `key`.
+    fn listed(
+        key: &Key,
+        version: &str,
+        channel: &str,
+        published_ms: u64,
+        program: &[u8],
+    ) -> v1::ReleaseEntry {
+        let text = manifest(version, channel, program).replace(
+            "\"published_ms\":5",
+            &format!("\"published_ms\":{published_ms}"),
+        );
+        v1::ReleaseEntry {
+            version: version.into(),
+            channel: channel.into(),
+            manifest_sig: key.sign(release::MANIFEST_NAMESPACE, text.as_bytes()),
+            manifest: text.into_bytes(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_policy_takes_the_newest_signed_release_of_its_channel_that_fits_once_it_is_an_hour_old()
+    {
+        let key = Key::new();
+        let data = staging("choose");
+        let now = 10 * SOAK_MS;
+        let old = now - SOAK_MS;
+        let list = |releases: Vec<v1::ReleaseEntry>, hub: &str| v1::ReleaseListResult {
+            releases,
+            hub_version: hub.into(),
+        };
+        let choose = |l: &v1::ReleaseListResult| {
+            choose_by_policy(l, &key.public(), "0.3.49", "stable", TARGET, now, &data)
+        };
+        let version = |c: Choice| match c {
+            Choice::Apply(w) => w.version,
+            other => format!("{other:?}"),
+        };
+        let p = program();
+        // The newest that fits, never newer than the hub's own version, never another channel.
+        let all = list(
+            vec![
+                listed(&key, "0.3.50", "stable", old, &p),
+                listed(&key, "0.3.52", "stable", old, &p),
+                listed(&key, "0.3.51", "stable", old, &p),
+                listed(&key, "0.3.53-preview.1", "preview", old, &p),
+            ],
+            "0.3.51",
+        );
+        assert_eq!(version(choose(&all)), "0.3.51");
+        let Choice::Apply(w) = choose(&all) else {
+            panic!()
+        };
+        assert_eq!(w.binary_sha256, sha_hex(&p));
+        assert_eq!(w.manifest_sha256, sha_hex(&all.releases[2].manifest));
+        // Nothing newer than what runs, a hub that names no version, or one signed by another key: nothing.
+        assert_eq!(
+            choose(&list(
+                vec![listed(&key, "0.3.49", "stable", old, &p)],
+                "0.3.51"
+            )),
+            Choice::Nothing
+        );
+        assert_eq!(
+            choose(&list(vec![listed(&key, "0.3.50", "stable", old, &p)], "")),
+            Choice::Nothing
+        );
+        assert_eq!(
+            choose(&list(
+                vec![listed(&Key::new(), "0.3.50", "stable", old, &p)],
+                "0.3.51"
+            )),
+            Choice::Nothing
+        );
+        // The hub's own word about a release counts for nothing: a stable entry whose signed manifest says preview is not taken.
+        let mut lying = listed(&key, "0.3.50-preview.1", "preview", old, &p);
+        lying.channel = "stable".into();
+        assert_eq!(choose(&list(vec![lying], "0.3.51")), Choice::Nothing);
+        // Too young: wait for it, and do not take an older one meanwhile.
+        let young = list(
+            vec![
+                listed(&key, "0.3.51", "stable", now - 5, &p),
+                listed(&key, "0.3.50", "stable", old, &p),
+            ],
+            "0.3.51",
+        );
+        assert_eq!(
+            choose(&young),
+            Choice::Wait {
+                until_ms: now - 5 + SOAK_MS
+            }
+        );
+        // Published in the future: wait, never an overflow.
+        assert_eq!(
+            choose(&list(
+                vec![listed(&key, "0.3.51", "stable", u64::MAX, &p)],
+                "0.3.51"
+            )),
+            Choice::Wait { until_ms: u64::MAX }
+        );
+        // One that failed here is passed over for the next.
+        record_failed(&data, "0.3.51", &sha_hex(&p)).unwrap();
+        assert_eq!(version(choose(&all)), "0.3.50");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// What [`auto_node`] gives: the node, its home, its apply step, the signal that it applied, what the fake hub saw.
+    type AutoNode = (
+        Arc<Updates>,
+        PathBuf,
+        Arc<Applied>,
+        std::sync::mpsc::Receiver<()>,
+        Arc<Mutex<Seen>>,
+    );
+
+    /// A node on TARGET at 0.3.49 following stable, with the fake hub and `apply`, its policy file saying `policy`.
+    fn auto_node(
+        name: &str,
+        policy: &str,
+        supervised: bool,
+        sink: Option<Arc<crate::daemon::EventSink>>,
+    ) -> AutoNode {
+        let key = Key::new();
+        let hub = Hub::new(&key, &program());
+        let seen = Arc::clone(&hub.seen);
+        let home = staging(name);
+        let data = home.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(home.join("release-key"), key.public_text()).unwrap();
+        std::fs::write(data.join("policy"), policy).unwrap();
+        let (apply, done) = applied();
+        let u = Arc::new(
+            Updates::new("node-a", grants(&device()), &data, false, sink)
+                .with_versions("0.3.49", TARGET, supervised),
+        );
+        u.set_key_file(home.join("release-key"));
+        u.set_source(Arc::new(hub));
+        u.set_apply(Arc::clone(&apply) as Arc<dyn Apply>);
+        u.set_policy_file(data.join("policy"));
+        (u, home, apply, done, seen)
+    }
+
+    #[test]
+    fn the_policy_waits_a_random_while_then_asks_for_the_release_once_by_policy() {
+        let home_events = staging("auto-events");
+        let sink = Arc::new(crate::daemon::EventSink::open(&home_events, "node-a").unwrap());
+        let (u, home, apply, done, _) = auto_node(
+            "auto",
+            "update.auto = stable\n",
+            true,
+            Some(Arc::clone(&sink)),
+        );
+        let now = crate::grants::now_ms();
+        let jitter = Duration::from_secs(7);
+        assert_eq!(u.auto_round(now, false, jitter), AutoNext::Jitter(jitter));
+        assert!(apply.got.lock().unwrap().is_empty());
+        assert_eq!(u.auto_round(now, true, jitter), AutoNext::In(AUTO_EVERY));
+        done.recv_timeout(Duration::from_secs(20)).unwrap();
+        assert_eq!(apply.got.lock().unwrap()[0].1, VERSION);
+        // Said as the policy's, and so is what the next node says of it.
+        let said: Vec<_> = sink
+            .events_after(0)
+            .into_iter()
+            .filter_map(|e| match e.body {
+                Some(v1::event::Body::NodeUpdateProgress(p)) => Some((p.stage, p.by_policy)),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            said.contains(&("downloading".to_string(), true)),
+            "{said:?}"
+        );
+        // The node that starts next on that release says it was done by the policy, and remembers it for `agora status`.
+        let next = Updates::new(
+            "node-a",
+            grants(&device()),
+            &home.join("data"),
+            false,
+            Some(Arc::clone(&sink)),
+        )
+        .with_versions(VERSION, TARGET, true);
+        next.report_previous();
+        let last = sink
+            .events_after(0)
+            .into_iter()
+            .rev()
+            .find_map(|e| match e.body {
+                Some(v1::event::Body::NodeUpdateProgress(p)) => Some((p.stage, p.by_policy)),
+                _ => None,
+            });
+        assert_eq!(last, Some(("done".to_string(), true)));
+        assert_eq!(
+            read_auto_last(&home.join("data")).map(|(v, s, _)| (v, s)),
+            Some((VERSION.to_string(), "done".to_string()))
+        );
+        // Never asked for twice by the policy in this process.
+        assert_eq!(u.auto_round(now, true, jitter), AutoNext::In(AUTO_EVERY));
+        assert_eq!(apply.got.lock().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&home);
+        let _ = std::fs::remove_dir_all(&home_events);
+    }
+
+    #[test]
+    fn the_policy_does_nothing_when_off_on_another_channel_or_without_a_supervisor() {
+        for (name, policy, supervised) in [
+            ("auto-off", "update.auto = off\n", true),
+            ("auto-none", "", true),
+            ("auto-channel", "update.auto = preview\n", true),
+            ("auto-unsupervised", "update.auto = stable\n", false),
+        ] {
+            let (u, home, apply, _done, seen) = auto_node(name, policy, supervised, None);
+            assert_eq!(
+                u.auto_round(crate::grants::now_ms(), true, Duration::ZERO),
+                AutoNext::In(AUTO_IDLE),
+                "{name}"
+            );
+            assert!(apply.got.lock().unwrap().is_empty());
+            assert!(!seen.lock().unwrap().fetched);
+            let _ = std::fs::remove_dir_all(&home);
+        }
     }
 }

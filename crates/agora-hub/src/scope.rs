@@ -1207,6 +1207,8 @@ mod tests {
                 Body::NodeOnline(v1::NodeOnline {
                     release_target: String::new(),
                     update_channel: String::new(),
+                    update_auto: String::new(),
+                    update_auto_off: String::new(),
                     node_id: "n2".into(),
                     hostname: "h".into(),
                     os: "o".into(),
@@ -1220,6 +1222,8 @@ mod tests {
                 Body::NodeOnline(v1::NodeOnline {
                     release_target: String::new(),
                     update_channel: String::new(),
+                    update_auto: String::new(),
+                    update_auto_off: String::new(),
                     node_id: "n1".into(),
                     hostname: "h".into(),
                     os: "o".into(),
@@ -1268,6 +1272,8 @@ mod tests {
                 Body::NodeOnline(v1::NodeOnline {
                     release_target: String::new(),
                     update_channel: String::new(),
+                    update_auto: String::new(),
+                    update_auto_off: String::new(),
                     node_id: "n1".into(),
                     hostname: "h".into(),
                     os: "o".into(),

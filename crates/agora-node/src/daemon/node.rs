@@ -278,6 +278,15 @@ impl Node {
         } else {
             "stable"
         });
+        // ADR-0019 Amendment A decision 4 (t-645 step 4): `update.auto`, and why it does nothing when set.
+        let (auto, off) = crate::updates::auto_words(
+            policy.update_auto,
+            policy.update_preview,
+            policy.problems.iter().any(|p| p == "unreadable"),
+            crate::updates::supervised_for_updates(),
+        );
+        events.set_update_auto(auto, off);
+        let _ = crate::updates::write_auto_state(&cfg.data_dir, auto, off);
         events.node_online_with_runs(&cfg.node_id, kept.iter().map(|(_, _, v)| *v));
         for p in &projects {
             events.checkout_discovered(&cfg.node_id, &p.id, &p.root);
@@ -544,6 +553,11 @@ impl Node {
             Some(Arc::clone(&events)),
         ));
         updates.set_key_file(agora_adapters::package::agora_home().join("release-key"));
+        // ADR-0019 Amendment A decision 4 (t-645 step 4): `update.auto`'s schedule, when the policy sets it at this start.
+        updates.set_policy_file(cfg.data_dir.join(POLICY_FILE));
+        if policy.update_auto != UpdateAuto::Off {
+            updates.spawn_auto();
+        }
         let mut ctx = ControlContext::new(
             Arc::clone(&supervisor),
             projects,

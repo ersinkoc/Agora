@@ -165,6 +165,8 @@ mod hub_tests {
             body: Some(Body::NodeOnline(NodeOnline {
                 release_target: String::new(),
                 update_channel: String::new(),
+                update_auto: String::new(),
+                update_auto_off: String::new(),
                 node_id: node.into(),
                 hostname: "h".into(),
                 os: "linux".into(),
@@ -1257,6 +1259,8 @@ mod hub_tests {
             Body::NodeOnline(NodeOnline {
                 release_target: String::new(),
                 update_channel: String::new(),
+                update_auto: String::new(),
+                update_auto_off: String::new(),
                 node_id: node.into(),
                 hostname: "h".into(),
                 os: "linux".into(),

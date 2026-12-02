@@ -70,6 +70,8 @@ fn online(node: &str) -> Body {
     Body::NodeOnline(v1::NodeOnline {
         release_target: String::new(),
         update_channel: String::new(),
+        update_auto: String::new(),
+        update_auto_off: String::new(),
         node_id: node.into(),
         hostname: "h".into(),
         os: "linux".into(),
@@ -1721,6 +1723,8 @@ async fn a_member_never_receives_another_projects_snapshot_events_or_commands() 
         Body::NodeOnline(v1::NodeOnline {
             release_target: String::new(),
             update_channel: String::new(),
+            update_auto: String::new(),
+            update_auto_off: String::new(),
             node_id: "n1".into(),
             hostname: "h".into(),
             os: "linux".into(),
