@@ -2105,6 +2105,45 @@ mod tests {
         assert_eq!(p.take_push(2_100 + 2 * PUSH_EVERY_MS), None);
     }
 
+    /// M7.5 (agora-ac's review of the push design): anyone on the network can ask to join while the switch is open, so the owner's
+    /// phone gets at most one notice a minute however many arrive, each request counted once. Asked every two seconds, as the notifier
+    /// does, through three minutes of requests (as many as the limits let in).
+    #[test]
+    fn a_flood_of_requests_is_at_most_one_notice_a_minute_each_request_counted_once() {
+        let mut p = open_hub();
+        let (mut made, mut said, mut notices) = (0u32, 0u32, Vec::new());
+        let mut conn = 10;
+        for tick in 0..90u64 {
+            let now = 2_000 + tick * 2_000;
+            // A new request every tick while the limits allow it (they refuse the rest, which are no request at all).
+            conn += 1;
+            let m = Machine::new((conn % 250) as u8 + 1);
+            let from = peer(conn, (conn % 200) as u8 + 20);
+            if let Ok((id, _)) = start(&mut p, now, from, &m) {
+                if reveal(&mut p, now + 10, from, &id, &m).is_ok() {
+                    made += 1;
+                }
+            }
+            if let Some(n) = p.take_push(now + 20) {
+                said += n;
+                notices.push(now + 20);
+            }
+        }
+        if let Some(n) = p.take_push(2_000 + 90 * 2_000 + PUSH_EVERY_MS) {
+            said += n;
+        }
+        assert!(made > 1, "the limits let more than one request in");
+        assert_eq!(said, made, "each request counted once");
+        assert!(
+            notices.windows(2).all(|w| w[1] - w[0] >= PUSH_EVERY_MS),
+            "{notices:?}"
+        );
+        assert!(
+            notices.len() <= 4,
+            "three minutes: at most one notice a minute ({notices:?})"
+        );
+    }
+
     // ---- what windows read ----
 
     #[test]

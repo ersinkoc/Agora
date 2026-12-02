@@ -12,6 +12,10 @@ notify-digest =
         [one] 1 update while you were away.
        *[other] { $count } updates while you were away.
     }
+notify-pair-requested = { $count ->
+    [one] A request to join your Agora is waiting. Open Agora to compare the number and answer it.
+   *[other] { $count } requests to join your Agora are waiting. Open Agora to compare the numbers and answer them.
+}
 notify-title = Agora
 notify-test = Agora notifications work.
 notify-desktop-approvals =

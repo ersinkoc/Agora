@@ -162,8 +162,8 @@ address only, never against the window's 5, so a host cannot close the owner's w
   anyone is notified. Polling is limited to one poll per 2 seconds per token, 60 a minute per address key and 300 a minute for the hub; a poll over
   the rate gets `pair.limit` and does not extend anything.
 - **Notices are coalesced.** The pending requests are state the owner's windows read as one list (at most 4 cards, each shown once). A push
-  notification (ADR-0051) for a browser request is sent at most **once a minute for the hub**; requests that arrive during the cooldown are
-  summarised in the next one ("2 more sign-in requests are waiting"), and window updates are batched to at most one a second. The trace "one
+  notification (ADR-0051) for a request (a machine's, and a browser's once that path is built) is sent at most **once a minute for the hub**;
+  requests that arrive during the cooldown are counted into the next one ("3 requests to join your Agora are waiting"), and window updates are batched to at most one a second. The trace "one
   legitimate request, then 10,000 attempts to replace it from the same address" therefore produces: the legitimate request still pending, at
   most 3 admissions a minute from that address (the rest refused before any state), and at most one notice a minute, not 10,001.
 - Accepted: a flood from many addresses can fill the 4 pending slots (bounded by the rates above) and make a real request get `pair.limit` for up to
@@ -207,8 +207,8 @@ re-issue of the hub's leaf while it runs is **T35**.
 1. The messages, error codes and golden fixtures (append-only), and this document updated with the ids. (Done: schema only, capability `pairing.v1`.)
 2. The pairing core in the hub, pure and unit-tested (states, limits, SAS, commitment), audit; the owner's commands, `PairRequested` and `PairDecided` to owner windows, the machine handshake over the hub's TLS and the certificate at approval. (Done: `agora-hub` `pairing.rs` and `pairing_net.rs`; section 12 lists what was decided.)
 3. `agora pair open|close|status`, provisioning the leaf's names (section 5b), the push notice (ADR-0051) and the browser path (section 6) on the hub.
-   (Done in part: `agora pair open|close|status` and the machine's client, section 13, and provisioning the leaf's names, section 15. The push
-   notice (only its once-a-minute limit is in `pairing.rs`, nothing sends it) and the browser path are not.)
+   (Done in part: `agora pair open|close|status` and the machine's client, section 13, provisioning the leaf's names, section 15, and the push
+   notice (M7.5: the hub's notifier sends what `Pairing::take_push` says is due, section 14). The browser path is not.)
 4. The discovery responder (hub) and the finder, `agora join`, with the trust question (node). (Built: provisioning the leaf's names, the responder and the finder, section 15;
    the trust question too: `agora join` shows the hub's fingerprint and asks whether it matches what `agora pair open` shows, `docs/getting-started.md`.)
 5. The window cards wired in (web #610 and TUI #611 already have the layout), then the browser sign-in by approval (section 6). (Built: the cards
@@ -388,7 +388,15 @@ Web: `apps/web/src/net/pairing.ts` (pure: the notices, the state, the rules), `u
 - **Terminal client.** `agora tui` reads `p`: the first request as a card (name, system and address in rows, the number in two groups). `a` then `y` approves; any other key after
   `a` goes back; `d` denies; `r` chooses Replace on a taken name; Esc leaves it for later; nothing is sent once the request has run out or a command found the link gone. Keys typed before the card was shown are discarded, and a key sooner than 500 ms after it is
   shown is not an answer (the same rule as `agora pair open`). The footer says a machine wants to join, and counts it in "need you".
-- **Not built:** browser sign-in by approval (the HTTP path and its card text), trusting the owner's device from a card, and a push notice for a request that arrives while no window is open.
+- **The push notice (M7.5, ADR-0065 decision 1).** The hub's notifier (`agora-hub` `notifier.rs`) asks the pairing state every 2 seconds for
+  what is due (`Pairing::take_push`: at most one notice a minute for the whole hub, the requests that arrived meanwhile counted into it, each
+  once) and sends it to the owner's targets (`<hub dir>/notify`, ntfy or webhook) at high priority, whether or not a window is open:
+  "A request to join your Agora is waiting. Open Agora to compare the number and answer it." ("N requests … are waiting"), with the hub's
+  page (`<public-url>/#/machines`) when its address is known. It carries a count and that link only: never the number (for the owner's
+  window alone, T32), the address or the name a request gave (anyone on the network can type one; a push provider is a third party).
+  It does not follow quiet hours or "only when I am not looking", on purpose: the owner has just opened the switch, which closes by
+  itself within minutes, and a request nobody answers in time is lost.
+- **Not built:** browser sign-in by approval (the HTTP path and its card text) and trusting the owner's device from a card.
 
 ## 15. Names and discovery, as built (choices the design left open)
 Built in `crates/agora-hub/src/names.rs` (which names), `leaf.rs` (issuing and replacing the leaf), `discovery.rs` (both halves of the UDP exchange), `tls.rs`

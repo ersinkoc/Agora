@@ -13,6 +13,10 @@ notify-digest =
        *[other] Siz yokken { $count } gelişme oldu.
     }
 
+notify-pair-requested = { $count ->
+    [one] Agora'nıza katılma isteği bekliyor. Numarayı karşılaştırıp yanıtlamak için Agora'yı açın.
+   *[other] Agora'nıza { $count } katılma isteği bekliyor. Numaraları karşılaştırıp yanıtlamak için Agora'yı açın.
+}
 notify-title = Agora
 notify-test = Agora bildirimleri çalışıyor.
 notify-desktop-approvals =

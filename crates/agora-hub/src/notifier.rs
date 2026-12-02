@@ -1,7 +1,9 @@
 //! Turns what happens in the hub into notifications on the owner's delivery targets (`deliver`): an approval is waiting, an
 //! agent is blocked or done, a machine went offline. It watches the hub's live events from the moment it starts (history is
 //! never replayed as news), routes each through the rules in `notify` (dedupe), renders the text from `locales/` and sends it
-//! from a short-lived thread so a slow target never holds up anything else.
+//! from a short-lived thread so a slow target never holds up anything else. Requests to join (ADR-0065, M7.5) are not events: a second
+//! thread asks the pairing state every few seconds for what arrived ([`crate::pairing::Pairing::take_push`], at most one notice a
+//! minute for the whole hub, the requests in between counted into it).
 
 use std::sync::Arc;
 
@@ -82,10 +84,62 @@ fn page_link(public_url: &str, route: &str, subject: &str) -> String {
     format!("{}/#/{route}/{encoded}", public_url.trim_end_matches('/'))
 }
 
+/// How often the pairing state is asked for requests to announce (the notices themselves are at most one a minute).
+const PAIR_POLL: std::time::Duration = std::time::Duration::from_secs(2);
+/// A request to join waits for the owner and expires within minutes: as urgent as a waiting approval.
+const PAIR_PRIORITY: crate::notify::Priority = crate::notify::Priority::High;
+
+/// ADR-0065 decision 1 (M7.5): the text of a notice that `count` requests to join wait for the owner. Never the number, the address
+/// or the name a machine gave itself: a push provider is a third party, the number is for the owner's window only, and a name is
+/// whatever anyone on the network typed. With the hub's page (`/#/machines`, where the cards are) when its address is known.
+pub fn pair_notice(catalog: &Catalog, count: u32, public_url: Option<&str>) -> String {
+    let text = catalog
+        .render(
+            "notify-pair-requested",
+            &[("count", Arg::from(i64::from(count)))],
+        )
+        .unwrap_or_else(|| "notify-pair-requested".to_string());
+    match public_url {
+        Some(base) => format!("{text}\n{}/#/machines", base.trim_end_matches('/')),
+        None => text,
+    }
+}
+
 /// Watches `hub` and delivers to `targets` until the hub is gone. Returns at once when there is nothing to deliver to.
 pub fn spawn(hub: Arc<Hub>, targets: Vec<Target>, catalog: Catalog, public_url: Option<String>) {
     if targets.is_empty() {
         return;
+    }
+    // Requests to join: whatever the pairing state says is due, sent like the notices below (high priority).
+    {
+        let (hub, targets, catalog, public_url) = (
+            Arc::clone(&hub),
+            targets.clone(),
+            catalog.clone(),
+            public_url.clone(),
+        );
+        std::thread::spawn(move || {
+            let title = catalog.render("notify-title", &[]).unwrap_or_default();
+            loop {
+                std::thread::sleep(PAIR_POLL);
+                let Some(count) = hub
+                    .pairing()
+                    .with(|p| p.take_push(crate::pairing_net::mono()))
+                else {
+                    continue;
+                };
+                let text = pair_notice(&catalog, count, public_url.as_deref());
+                for t in targets.iter().cloned() {
+                    let (title, text) = (title.clone(), text.clone());
+                    std::thread::spawn(move || {
+                        let _ = deliver::send(
+                            &t.url,
+                            &deliver::request(&t, &title, &text, PAIR_PRIORITY),
+                        );
+                    });
+                }
+            }
+        });
     }
     std::thread::spawn(move || {
         let (_, pos) = hub.view();
@@ -265,5 +319,19 @@ mod tests {
         l.set_nonblocking(true).unwrap();
         std::thread::sleep(Duration::from_millis(200));
         assert!(l.accept().is_err(), "a repeat was delivered");
+    }
+
+    /// ADR-0065 decision 1 (M7.5): the notice says how many requests wait and where to answer them, never a request's number,
+    /// address or name.
+    #[test]
+    fn a_notice_of_requests_to_join_says_how_many_and_where_never_what_they_said() {
+        let catalog = Catalog::for_locale("en");
+        let one = pair_notice(&catalog, 1, None);
+        assert_eq!(one, "A request to join your Agora is waiting. Open Agora to compare the number and answer it.");
+        let many = pair_notice(&catalog, 3, Some("https://hub.example/"));
+        assert_eq!(
+            many,
+            "3 requests to join your Agora are waiting. Open Agora to compare the numbers and answer them.\nhttps://hub.example/#/machines"
+        );
     }
 }

@@ -50,3 +50,8 @@ Step 4 (names and discovery), 2026-11-17: the hub names its own addresses in its
 the same CA and swapped into the listener without a restart; and the discovery responder (`discovery.rs`, std UDP, only while open for pairing) with the finder in
 `agora join` without an address. Tests: `crates/agora-hub/src/{names,discovery}.rs`, `crates/agora/tests/pair_node.rs`, `pair_cli.rs`. Not yet built: the window
 cards, the push notice, the browser path, the owner's devices trusted in the same step, and discovery over IPv6. A hub found by discovery is confirmed by the person against a short fingerprint shown on the hub, and the machine refuses a delivered CA that differs from it. See `docs/specs/pairing.md` section 15.
+
+M7.5 step 1 of 3 (the push notice), 2026-12-02: the hub's notifier sends what `Pairing::take_push` says is due (at most one notice a minute for
+the hub, the requests in between counted into it) to the owner's ntfy and webhook targets, with a count and the hub's page only, never the
+number, the address or the name a request gave (`docs/specs/pairing.md` section 14). Next: the owner's devices trusted in the same step
+(`PairResult.devices`), then discovery over IPv6 (`HubAnnouncement.addresses`, `AGORA-DISCO2`).
