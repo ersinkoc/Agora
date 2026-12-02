@@ -232,7 +232,7 @@ checkpoint and retention decision.
   - [x] the **win** lookup (step 3, measured on WHITE first; ADR-0094 Amendment A)
 - [x] **M3.5 The diff names every changed file** (ADR-0071, **schema**): `GitDiffResult.paths`, the review screen says what is not shown (t-625; the terminal client lists them too, without reading one on its own yet)
 - [x] **M3.6 A reply keeps its link across machines** (ADR-0074, schema approved 2026-11-28): `MeshPost.message_id` / `reply_to`, the broker and hub checks
-- [ ] **M3.7 Workspace clean-up and disk limits** (ADR-0064): the node cleans what it created, "Clean up workspaces", build output apart, disk watch, the cap
+- [x] **M3.7 Workspace clean-up and disk limits** (ADR-0064): the node cleans what it created, "Clean up workspaces", build output apart, disk watch, the cap
   - [x] the node records its worktrees and removes them after the grace period when nothing would be lost; `agora workspaces [clean]`;
     build output of left-behind worktrees; the cap and the free-disk minimum refuse a new worktree (ADR-0064 "Build status")
   - [x] free space and sizes in the node report, "Needs you" when low (ADR-0136, with CPU and memory; Linux reader first)
