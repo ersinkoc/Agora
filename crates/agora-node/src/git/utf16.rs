@@ -154,11 +154,10 @@ fn as_text(
 fn at_head(worktree: &Path, path: &str) -> Option<Vec<u8>> {
     use std::io::Read;
     let spec = format!("HEAD:./{path}");
-    let mut child = super::hardened(worktree)
+    let mut command = super::hardened(worktree);
+    let mut child = command
         .args(["cat-file", "blob", &spec])
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
+        .spawn_piped()
         .ok()?;
     let mut buf = Vec::new();
     let read = match child.stdout.take() {
@@ -175,7 +174,9 @@ fn at_head(worktree: &Path, path: &str) -> Option<Vec<u8>> {
         return None;
     }
     // A blob under the cap was read to its end: git's own exit says whether that is the whole file.
-    child.wait().ok()?.success().then_some(buf)
+    let status = child.wait().ok()?;
+    command.verify().ok()?;
+    status.success().then_some(buf)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

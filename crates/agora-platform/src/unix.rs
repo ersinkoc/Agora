@@ -12,6 +12,20 @@ use std::thread::JoinHandle;
 
 use crate::{ExitStatus, Pty, PtyConfig};
 
+pub(crate) fn directory_identity(path: &std::path::Path) -> io::Result<crate::DirectoryIdentity> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(path)?;
+    if !meta.is_dir() {
+        return Err(io::ErrorKind::NotADirectory.into());
+    }
+    Ok(crate::DirectoryIdentity(meta.dev(), u128::from(meta.ino())))
+}
+
+pub(crate) fn is_public_directory(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    meta.is_dir() && meta.permissions().mode() & 0o002 != 0
+}
+
 pub(crate) const NULL_DEVICE: &str = "/dev/null";
 
 pub(crate) fn rename_replace_durable(

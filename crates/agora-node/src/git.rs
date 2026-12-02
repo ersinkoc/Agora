@@ -21,8 +21,8 @@ pub enum GitError {
     /// The branch has commits that exist on no other branch or remote.
     Unmerged(String),
     InvalidBranch(String),
-    /// A worktree's Git links (`commondir`) no longer name the Git folders the node pinned it to (T8b): refused, never answered from
-    /// whatever they name now.
+    /// The Git folders no longer match the pin (T8b). Reject the result if a linked worktree's `commondir`
+    /// changed, or if a plain checkout's Git directory was replaced or no longer passes the layout checks.
     LinksMoved(PathBuf),
     /// git itself failed; `stderr` is for logs, never for users.
     Command {
@@ -98,8 +98,10 @@ const HARDENED: [&str; 8] = [
 
 /// `git -C dir` with [`HARDENED`] and the node's environment (no prompts, no optional locks, plain English output), and with every
 /// filter driver defined in the repository's own config (see [`repository_filters`]) blanked.
-pub(crate) fn hardened(dir: &Path) -> Command {
-    hardened_with(dir, &Filters::of(dir))
+pub(crate) fn hardened(dir: &Path) -> GitCommand {
+    let pinned = pin(dir);
+    let filters = Filters::of(dir, &pinned);
+    hardened_with(dir, &filters, pinned)
 }
 
 /// The filter drivers to blank for one repository, asked right before each command. An agent that can write the config could still
@@ -113,8 +115,8 @@ enum Filters {
 }
 
 impl Filters {
-    fn of(dir: &Path) -> Self {
-        let mut command = plain_hardened(dir);
+    fn of(dir: &Path, pinned: &Pin) -> Self {
+        let mut command = plain_hardened(dir, pinned.clone());
         let out = command
             .args([
                 "config",
@@ -126,7 +128,6 @@ impl Filters {
             ])
             .output();
         match out {
-            Ok(_) if moved_links(&command).is_some() => Self::Refuse,
             Ok(o) => Self::from_answer(o.status.code(), &o.stdout),
             Err(_) => Self::Refuse,
         }
@@ -143,15 +144,16 @@ impl Filters {
     }
 }
 
-fn hardened_with(dir: &Path, filters: &Filters) -> Command {
-    let mut c = plain_hardened(dir);
+fn hardened_with(dir: &Path, filters: &Filters, pinned: Pin) -> GitCommand {
+    let mut c = plain_hardened(dir, pinned);
     match filters {
         Filters::Blank(keys) if keys.is_empty() => {}
         // Through the environment, not `-c`: a filter's name may hold a `=`, which `-c name=value` splits at, leaving it on.
         Filters::Blank(keys) if config_env_supported() => {
-            c.env("GIT_CONFIG_COUNT", keys.len().to_string());
+            c.command.env("GIT_CONFIG_COUNT", keys.len().to_string());
             for (i, key) in keys.iter().enumerate() {
-                c.env(format!("GIT_CONFIG_KEY_{i}"), key)
+                c.command
+                    .env(format!("GIT_CONFIG_KEY_{i}"), key)
                     .env(format!("GIT_CONFIG_VALUE_{i}"), "");
             }
         }
@@ -325,65 +327,101 @@ fn made_dirs(dir: &Path) -> Option<Made> {
         .cloned()
 }
 
-/// Where the node's git for one folder looks for its repository.
+/// Where the node's Git command looks for its repository.
+#[derive(Clone, PartialEq, Eq)]
 enum Pin {
-    /// No `.git` in the folder itself: git finds the repository as it always does.
-    Unpinned,
-    /// A `.git` that is a link, or a Git folder with a `commondir` nothing verified: nothing runs.
     Refused,
-    /// `(GIT_DIR, GIT_COMMON_DIR, GIT_WORK_TREE)`.
+    /// `(GIT_DIR, GIT_COMMON_DIR, GIT_WORK_TREE)` of a linked worktree.
     Dirs(PathBuf, PathBuf, PathBuf),
-    /// `(GIT_DIR, GIT_WORK_TREE)` of a repository that is not a linked worktree (G019): its work tree is the folder that holds its `.git`,
-    /// never one its config's `core.worktree` names.
-    Plain(PathBuf, PathBuf),
+    /// Git directory, checkout root and filesystem identity of the Git directory. G019 pins the
+    /// work tree to the folder holding `.git` so repository config cannot relocate it with `core.worktree`.
+    Plain(PathBuf, PathBuf, agora_platform::DirectoryIdentity),
 }
 
-/// In a worktree this node made (or a folder below it) the folders recorded when it was made ([`MADE`]). Otherwise, when `dir` holds a
-/// `.git` of its own, that repository, pinned (G019): an agent can write it when it is the agent's own (a selected folder that is a plain
-/// repository, or a `.git` it made in a selected folder), and `core.worktree` in its config would move the work tree, or a `commondir`
-/// in its Git folder the objects and refs, to another place of the person's, whose files the node's diff would then show. A linked
-/// worktree is pinned to the folders [`crate::sandbox::git_dirs`] verifies; any other `.git` file to the folder it names when that is
-/// inside `dir`, with `dir` as its work tree (one outside, a submodule's or a separate git dir included, is refused); a `.git` folder to
-/// itself, with `dir` as its work tree; a `.git` that is a link, or a Git folder that takes anything from elsewhere ([`self_contained`]:
-/// a `commondir`, alternates, a link inside it), is refused. A folder with no `.git` of its own is left to git: what git finds
-/// above it lies outside the folder, where the agent cannot write.
+/// A node-made worktree keeps the folders recorded in [`MADE`]. For other selections, check the
+/// nearest enclosing `.git`, including when the selected folder is below another agent's checkout.
+/// Repository config can redirect the work tree with `core.worktree`, and `commondir` can redirect
+/// object and ref reads. [`pin_at`] checks the layout before giving Git explicit paths.
 fn pin(dir: &Path) -> Pin {
     if let Some(m) = made_dirs(dir) {
         return Pin::Dirs(m.admin, m.common, m.work);
     }
-    let dotgit = dir.join(".git");
-    let Ok(meta) = std::fs::symlink_metadata(&dotgit) else {
-        return Pin::Unpinned;
-    };
-    if meta.is_symlink() {
-        return Pin::Refused;
-    }
-    // Plain spellings, as for any path a process is given (no verbatim `\\?\` prefix on Windows).
     let plain = agora_platform::canonicalize_plain;
-    let Ok(work) = plain(dir) else {
+    let Ok(dir) = plain(dir) else {
         return Pin::Refused;
     };
-    if meta.is_file() {
-        if let Some((Ok(admin), Ok(common))) =
-            crate::sandbox::git_dirs(dir).map(|(admin, common)| (plain(&admin), plain(&common)))
-        {
-            return Pin::Dirs(admin, common, work);
+    let home = crate::usage_files::home_dir().and_then(|path| plain(&path).ok());
+    let temp = plain(&std::env::temp_dir()).ok();
+    enclosing_pin(&dir, home.as_deref(), temp.as_deref())
+}
+
+fn enclosing_pin(dir: &Path, home: Option<&Path>, temp: Option<&Path>) -> Pin {
+    let Ok(start) = agora_platform::directory_identity(dir) else {
+        return Pin::Refused;
+    };
+    for ancestor in dir.ancestors() {
+        if ancestor.parent().is_none() {
+            break;
         }
-        // Only a Git folder inside `dir` itself: one elsewhere (another repository of the person's, named by a `gitdir:` the agent
-        // wrote) would show that repository's tracked files as removed, with their whole text. A submodule or a separate git dir
-        // outside the folder is refused too (its changes are not shown).
-        return match gitfile_target(&dotgit) {
-            Some(git_dir) if git_dir.starts_with(&work) && self_contained(&git_dir) => {
-                Pin::Plain(git_dir, work)
-            }
-            _ => Pin::Refused,
-        };
+        // A directly selected checkout may be at a ceiling. Nested folders do
+        // not inherit repositories from the home or shared temporary directory.
+        if ancestor != dir
+            && (Some(ancestor) == home
+                || Some(ancestor) == temp
+                || !agora_platform::directory_identity(ancestor)
+                    .is_ok_and(|identity| start.same_volume(identity))
+                || !std::fs::symlink_metadata(ancestor)
+                    .is_ok_and(|meta| meta.is_dir() && !agora_platform::is_public_directory(&meta)))
+        {
+            break;
+        }
+        let dotgit = ancestor.join(".git");
+        match std::fs::symlink_metadata(&dotgit) {
+            Ok(meta) => return pin_at(ancestor, &dotgit, &meta),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Pin::Refused,
+        }
     }
-    if meta.is_dir() && self_contained(&dotgit) {
-        Pin::Plain(work.join(".git"), work)
+    Pin::Refused
+}
+
+/// A linked worktree keeps the folders verified by [`crate::sandbox::git_dirs`]. For a plain
+/// checkout, a `.git` file must name a Git directory inside its checkout. Pointing at another
+/// repository could expose its tracked files as deletions in the diff. This also excludes
+/// submodule and separate Git directory layouts whose Git data lives outside the checkout.
+/// [`self_contained`] rejects external storage through `commondir`, alternates or links.
+fn pin_at(work: &Path, dotgit: &Path, meta: &std::fs::Metadata) -> Pin {
+    if is_link(meta) {
+        return Pin::Refused;
+    }
+    let git_dir = if meta.is_file() {
+        let plain = agora_platform::canonicalize_plain;
+        if let Some((Ok(admin), Ok(common))) =
+            crate::sandbox::git_dirs(work).map(|(admin, common)| (plain(&admin), plain(&common)))
+        {
+            return Pin::Dirs(admin, common, work.to_path_buf());
+        }
+        let Some(git_dir) = gitfile_target(dotgit).filter(|path| path.starts_with(work)) else {
+            return Pin::Refused;
+        };
+        git_dir
+    } else if meta.is_dir() {
+        dotgit.to_path_buf()
+    } else {
+        return Pin::Refused;
+    };
+    let Ok(identity) = agora_platform::directory_identity(&git_dir) else {
+        return Pin::Refused;
+    };
+    if self_contained(&git_dir) {
+        Pin::Plain(git_dir, work.to_path_buf(), identity)
     } else {
         Pin::Refused
     }
+}
+
+fn is_link(meta: &std::fs::Metadata) -> bool {
+    meta.file_type().is_symlink() || agora_platform::is_reparse_point(meta)
 }
 
 /// The Git folder a `.git` file names (`gitdir: <path>`, a relative path taken from the file's folder), plain; read once with
@@ -405,21 +443,29 @@ fn gitfile_target(dotgit: &Path) -> Option<PathBuf> {
 /// and the node's diff would print that repository's files. At most [`MAX_REF_ENTRIES`] entries of `refs/` are looked at; more is refused.
 /// A checkout whose `.git` entries are links (an old `repo` tool layout) is refused too.
 fn self_contained(git_dir: &Path) -> bool {
-    let link = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink());
-    let there = |p: &Path| std::fs::symlink_metadata(p).is_ok();
-    if !no_commondir(git_dir)
+    let link_or_error = |p: &Path| match std::fs::symlink_metadata(p) {
+        Ok(meta) => is_link(&meta),
+        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+    };
+    let absent = |p: &Path| {
+        std::fs::symlink_metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    };
+    if link_or_error(git_dir)
+        || !no_commondir(git_dir)
         || ["HEAD", "index", "config", "packed-refs", "objects", "refs"]
             .iter()
-            .any(|n| link(&git_dir.join(n)))
-        || there(&git_dir.join("objects/info/alternates"))
-        || there(&git_dir.join("objects/info/http-alternates"))
+            .any(|n| link_or_error(&git_dir.join(n)))
+        || !absent(&git_dir.join("objects/info/alternates"))
+        || !absent(&git_dir.join("objects/info/http-alternates"))
     {
         return false;
     }
     let objects_ok = match std::fs::read_dir(git_dir.join("objects")) {
-        Ok(entries) => entries
-            .flatten()
-            .all(|e| e.file_type().is_ok_and(|t| !t.is_symlink())),
+        Ok(mut entries) => entries.all(|entry| {
+            entry.is_ok_and(|entry| {
+                std::fs::symlink_metadata(entry.path()).is_ok_and(|meta| !is_link(&meta))
+            })
+        }),
         Err(e) => e.kind() == std::io::ErrorKind::NotFound,
     };
     objects_ok && refs_without_links(&git_dir.join("refs"))
@@ -438,14 +484,17 @@ fn refs_without_links(refs: &Path) -> bool {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(_) => return false,
         };
-        for e in entries.flatten() {
+        for entry in entries {
             seen += 1;
-            let Ok(t) = e.file_type() else { return false };
-            if seen > MAX_REF_ENTRIES || t.is_symlink() {
+            let Ok(entry) = entry else { return false };
+            let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
+                return false;
+            };
+            if seen > MAX_REF_ENTRIES || is_link(&meta) {
                 return false;
             }
-            if t.is_dir() {
-                stack.push(e.path());
+            if meta.is_dir() {
+                stack.push(entry.path());
             }
         }
     }
@@ -493,49 +542,81 @@ pub(crate) fn read_link_file(path: &Path) -> std::io::Result<Vec<u8>> {
     agora_platform::read_small_regular_file_no_follow(path, LINK_FILE_MAX)
 }
 
-/// `Err` when `dir` is pinned to Git folders whose `commondir` no longer names the shared one ([`links_hold`]).
-fn check_links(dir: &Path) -> Result<(), GitError> {
-    match pin(dir) {
-        Pin::Dirs(admin, common, _) if !links_hold(&admin, &common) => {
-            Err(GitError::LinksMoved(dir.to_path_buf()))
+/// A stored pin is checked both before starting Git and after collecting its output.
+fn verify_pin(pinned: &Pin, dir: &Path) -> Result<(), GitError> {
+    let holds = match pinned {
+        Pin::Refused => return Err(GitError::NotARepository(dir.to_path_buf())),
+        Pin::Dirs(admin, common, _) => links_hold(admin, common),
+        Pin::Plain(_, work, _) => {
+            let dotgit = work.join(".git");
+            agora_platform::canonicalize_plain(dir).is_ok_and(|dir| dir.starts_with(work))
+                && std::fs::symlink_metadata(&dotgit)
+                    .is_ok_and(|meta| *pinned == pin_at(work, &dotgit, &meta))
         }
-        _ => Ok(()),
+    };
+    if holds {
+        Ok(())
+    } else {
+        Err(GitError::LinksMoved(dir.to_path_buf()))
     }
 }
 
-/// `f` between two [`check_links`]: an answer read while the links named another repository is a refusal, not data. A rewrite that
-/// is undone again within `f` is not seen (it can only change the refs read, never the config or objects).
+/// Check the operation's original pin again before returning the combined result. Individual
+/// commands also check their pins, so a change between commands causes the operation to fail
+/// when its original Git directory or `commondir` binding no longer holds.
 fn with_links<T>(dir: &Path, f: impl FnOnce() -> Result<T, GitError>) -> Result<T, GitError> {
-    check_links(dir)?;
+    let pinned = pin(dir);
+    verify_pin(&pinned, dir)?;
     let out = f();
-    check_links(dir)?;
+    verify_pin(&pinned, dir)?;
     out
 }
 
-/// [`GitError::LinksMoved`] when `command` was pinned ([`plain_hardened`]) to Git folders whose `commondir` no longer names the shared
-/// one: asked after it ran, so a rewrite made while it ran turns its answer into a refusal.
-fn moved_links(command: &Command) -> Option<GitError> {
-    let (mut admin, mut common, mut work) = (None, None, None);
-    for (key, value) in command.get_envs() {
-        match key.to_str() {
-            Some("GIT_DIR") => admin = value,
-            Some("GIT_COMMON_DIR") => common = value,
-            Some("GIT_WORK_TREE") => work = value,
-            _ => {}
-        }
-    }
-    let (admin, common) = (Path::new(admin?), Path::new(common?));
-    (!links_hold(admin, common))
-        .then(|| GitError::LinksMoved(PathBuf::from(work.unwrap_or(admin.as_os_str()))))
+pub(crate) struct GitCommand {
+    command: Command,
+    pinned: Pin,
+    dir: PathBuf,
 }
 
-/// `git -C dir` with [`HARDENED`] and the node's environment, its Git folders pinned (`GIT_DIR`, `GIT_COMMON_DIR`, `GIT_WORK_TREE`)
-/// as [`pin`] says, so nothing the agent writes into its `.git` file points the node's git at a config the agent wrote. git still
-/// reads the branch refs through the admin folder's `commondir` (see [`links_hold`]): a pinned command whose `commondir` does not
-/// name the pinned shared folder is refused here, and [`run`] refuses its answer when it no longer does once it ran.
-fn plain_hardened(dir: &Path) -> Command {
+impl GitCommand {
+    pub(crate) fn args(
+        &mut self,
+        args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
+    ) -> &mut Self {
+        self.command.args(args);
+        self
+    }
+
+    pub(crate) fn output(&mut self) -> Result<std::process::Output, GitError> {
+        self.verify()?;
+        let output = self
+            .command
+            .output()
+            .map_err(|error| GitError::Io(error.to_string()))?;
+        self.verify()?;
+        Ok(output)
+    }
+
+    fn spawn_piped(&mut self) -> Result<std::process::Child, GitError> {
+        self.verify()?;
+        self.command
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|error| GitError::Io(error.to_string()))
+    }
+
+    fn verify(&self) -> Result<(), GitError> {
+        verify_pin(&self.pinned, &self.dir)
+    }
+}
+
+/// Set explicit Git and work tree paths so Git cannot discover a different repository or follow
+/// a rewritten `.git` file. Git can still consult the linked worktree's admin `commondir` when
+/// resolving branch refs (see [`links_hold`]). [`GitCommand`] checks the pin before starting Git
+/// and after reading output. A refused pin prevents the command from starting.
+fn plain_hardened(dir: &Path, pinned: Pin) -> GitCommand {
     let mut c = Command::new("git");
-    // The node has no console: on Windows each git would otherwise open a window and take the focus (a diff runs several).
     agora_platform::no_console_window(&mut c);
     c.args(HARDENED)
         .arg("-C")
@@ -547,24 +628,22 @@ fn plain_hardened(dir: &Path) -> Command {
         .env_remove("GIT_DIR")
         .env_remove("GIT_COMMON_DIR")
         .env_remove("GIT_WORK_TREE");
-    match pin(dir) {
-        Pin::Unpinned => {}
-        Pin::Refused => {
-            c.args(REFUSED);
-        }
+    match &pinned {
+        Pin::Refused => {}
         Pin::Dirs(admin, common, work) => {
-            if !links_hold(&admin, &common) {
-                c.args(REFUSED);
-            }
             c.env("GIT_DIR", admin)
                 .env("GIT_COMMON_DIR", common)
                 .env("GIT_WORK_TREE", work);
         }
-        Pin::Plain(git_dir, work) => {
+        Pin::Plain(git_dir, work, _) => {
             c.env("GIT_DIR", git_dir).env("GIT_WORK_TREE", work);
         }
     }
-    c
+    GitCommand {
+        command: c,
+        pinned,
+        dir: dir.to_path_buf(),
+    }
 }
 
 /// The filter-driver keys to blank, from `git config --show-scope --name-only -z` output (`scope NUL key NUL` pairs): those set in the
@@ -587,8 +666,8 @@ fn repository_filters(out: &[u8]) -> Option<Vec<String>> {
 /// Windows). Anything that can touch a file's contents (`status`, `diff`, `add`, `worktree add`/`remove`, `ls-files`) goes
 /// through [`hardened`]. A `log` format must not ask for signatures (`%G?` and friends; measured: with them, or with the default
 /// format, `log.showSignature` + `gpg.program` from the repository's config runs that program).
-pub(crate) fn refs_only(dir: &Path) -> Command {
-    plain_hardened(dir)
+pub(crate) fn refs_only(dir: &Path) -> GitCommand {
+    plain_hardened(dir, pin(dir))
 }
 
 /// [`git`] for the commands [`refs_only`] names.
@@ -600,14 +679,8 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, GitError> {
     run(hardened(dir), args)
 }
 
-fn run(mut command: Command, args: &[&str]) -> Result<String, GitError> {
-    let out = command
-        .args(args)
-        .output()
-        .map_err(|e| GitError::Io(e.to_string()))?;
-    if let Some(moved) = moved_links(&command) {
-        return Err(moved);
-    }
+fn run(mut command: GitCommand, args: &[&str]) -> Result<String, GitError> {
+    let out = command.args(args).output()?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
@@ -788,8 +861,7 @@ impl StartWorktree {
         // Exit 1 means a direct ref. A symbolic ref or an inspection error must not authorize deletion.
         let symbolic = refs_only(&self.checkout)
             .args(["symbolic-ref", "--quiet", &reference])
-            .output()
-            .map_err(|e| GitError::Io(e.to_string()))?;
+            .output()?;
         if symbolic.status.code() != Some(1) {
             return Ok(());
         }
@@ -969,13 +1041,7 @@ pub fn ignored_untracked(worktree: &Path, name: &str) -> Result<bool, GitError> 
         }
         // Exit 0: ignored; 1: not ignored; anything else is git failing.
         let mut command = hardened(worktree);
-        let out = command
-            .args(["check-ignore", "-q", "--", name])
-            .output()
-            .map_err(|e| GitError::Io(e.to_string()))?;
-        if let Some(moved) = moved_links(&command) {
-            return Err(moved);
-        }
+        let out = command.args(["check-ignore", "-q", "--", name]).output()?;
         match out.status.code() {
             Some(0) => Ok(true),
             Some(1) => Ok(false),
@@ -1075,8 +1141,9 @@ fn status_unchecked(worktree: &Path) -> Result<GitStatus, GitError> {
     // checkout's root `.` is everything, so a worktree the node made is counted as before.
     // Every untracked file is one entry, as [`diff`] lists each: by default git shows a new folder as one `? dir/` line, and the
     // repository's own `status.showUntrackedFiles=no` would hide them all.
-    let filters = Filters::of(worktree);
-    let git = |args: &[&str]| run(hardened_with(worktree, &filters), args);
+    let pinned = pin(worktree);
+    let filters = Filters::of(worktree, &pinned);
+    let git = |args: &[&str]| run(hardened_with(worktree, &filters, pinned.clone()), args);
     let (files_changed, head_commit) = parse_status_v2(&git(&[
         "status",
         "--porcelain=v2",
@@ -1154,12 +1221,7 @@ const MAX_DIFF_READ: u64 = 1024 * 1024;
 fn git_capped(dir: &Path, args: &[&str], cap: u64) -> Result<String, GitError> {
     use std::io::Read;
     let mut command = hardened(dir);
-    let mut child = command
-        .args(args)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|e| GitError::Io(e.to_string()))?;
+    let mut child = command.args(args).spawn_piped()?;
     let mut buf = Vec::new();
     if let Some(out) = child.stdout.take() {
         let _ = out.take(cap).read_to_end(&mut buf);
@@ -1167,9 +1229,7 @@ fn git_capped(dir: &Path, args: &[&str], cap: u64) -> Result<String, GitError> {
     // Past the cap git may still be writing; closing its pipe and killing it is how it stops.
     let _ = child.kill();
     let status = child.wait().map_err(|e| GitError::Io(e.to_string()))?;
-    if let Some(moved) = moved_links(&command) {
-        return Err(moved);
-    }
+    command.verify()?;
     if buf.len() as u64 >= cap || status.success() {
         Ok(capped_text(buf, cap))
     } else {
@@ -1207,12 +1267,7 @@ fn capped_text(mut buf: Vec<u8>, cap: u64) -> String {
 fn git_capped_bytes(dir: &Path, args: &[&str], cap: u64) -> Result<(Vec<u8>, bool), GitError> {
     use std::io::Read;
     let mut command = hardened(dir);
-    let mut child = command
-        .args(args)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|e| GitError::Io(e.to_string()))?;
+    let mut child = command.args(args).spawn_piped()?;
     let mut buf = Vec::new();
     if let Some(out) = child.stdout.take() {
         let _ = out.take(cap).read_to_end(&mut buf);
@@ -1224,9 +1279,7 @@ fn git_capped_bytes(dir: &Path, args: &[&str], cap: u64) -> Result<(Vec<u8>, boo
         let _ = child.kill();
     }
     let status = child.wait().map_err(|e| GitError::Io(e.to_string()))?;
-    if let Some(moved) = moved_links(&command) {
-        return Err(moved);
-    }
+    command.verify()?;
     if cut || status.success() {
         Ok((buf, cut))
     } else {
@@ -1945,6 +1998,48 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
 
     use super::*;
 
+    #[test]
+    fn g019_nested_local_checkout_selects_the_plain_pin() {
+        let repo = Repo::new(None);
+        let nested = repo.dir.join("src").join("local");
+        fs::create_dir_all(&nested).expect("nested folder");
+        assert!(matches!(pin(&nested), Pin::Plain(..)));
+        assert_eq!(discover_checkout(&nested).expect("checkout").root, repo.dir);
+        assert!(matches!(
+            enclosing_pin(&nested, Some(&repo.dir), None),
+            Pin::Refused
+        ));
+        assert!(matches!(
+            enclosing_pin(&nested, None, Some(&repo.dir)),
+            Pin::Refused
+        ));
+        assert!(matches!(
+            enclosing_pin(&repo.dir, Some(&repo.dir), None),
+            Pin::Plain(..)
+        ));
+
+        fs::write(nested.join("local.txt"), "old\n").expect("tracked file in selection");
+        repo.commit("nested file");
+        fs::write(nested.join("local.txt"), "new\n").expect("change in selection");
+        fs::write(repo.dir.join("a.txt"), "outside the selection\n").expect("change at root");
+        let patch = diff(&nested, None).expect("nested diff");
+        assert!(patch.contains("+new"));
+        assert!(!patch.contains("outside the selection"));
+    }
+
+    #[test]
+    fn g019_plain_pin_rechecks_directory_identity() {
+        let repo = Repo::new(None);
+        let git_dir = repo.dir.join(".git");
+        let saved = repo.dir.join("old-directory");
+        let command = refs_only(&repo.dir);
+        assert!(command.verify().is_ok());
+        // Compare normal directory identities without starting a Git command.
+        fs::rename(&git_dir, &saved).expect("save directory");
+        fs::create_dir(&git_dir).expect("different directory");
+        assert!(matches!(command.verify(), Err(GitError::LinksMoved(_))));
+    }
+
     /// Plain git for the controls, with none of the repository-location variables a calling git (a hook) may have set, which would
     /// make it ignore the `.git` a test planted.
     fn raw_git() -> Command {
@@ -1998,7 +2093,13 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
             // Canonicalize: macOS temp dirs are symlinks and git reports real paths.
             let dir = plain(dir.canonicalize().expect("canonicalize"));
             let r = Self { dir };
-            r.git(&["init", "-q", "-b", "main"]);
+            assert!(raw_git()
+                .arg("-C")
+                .arg(&r.dir)
+                .args(["init", "-q", "-b", "main"])
+                .status()
+                .expect("git init")
+                .success());
             r
         }
 
@@ -3118,7 +3219,13 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
             assert!(ok, "git {args:?}");
         };
         fs::create_dir_all(&lib).expect("lib");
-        run(&lib, &["init", "-q"]);
+        assert!(raw_git()
+            .arg("-C")
+            .arg(&lib)
+            .args(["init", "-q"])
+            .status()
+            .expect("git init")
+            .success());
         fs::write(lib.join("a.txt"), "one\n").expect("a");
         run(&lib, &["add", "a.txt"]);
         run(&lib, &["commit", "-q", "-m", "lib"]);
@@ -3233,9 +3340,8 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         // the command.
         let refused = hardened(&wt)
             .args(["rev-parse", "--git-common-dir"])
-            .output()
-            .expect("rev-parse");
-        assert!(!refused.status.success(), "the node's git ran");
+            .output();
+        assert!(matches!(refused, Err(GitError::LinksMoved(_))));
         assert!(matches!(status(&wt), Err(GitError::LinksMoved(_))));
         assert!(matches!(diff(&wt, None), Err(GitError::LinksMoved(_))));
         assert!(
@@ -3392,7 +3498,7 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
     fn a_filter_that_cannot_be_blanked_stops_the_nodes_git() {
         let r = Repo::new(None);
         let ok = |f: &Filters| {
-            hardened_with(&r.dir, f)
+            hardened_with(&r.dir, f, pin(&r.dir))
                 .args(["status", "--porcelain"])
                 .output()
                 .expect("git")

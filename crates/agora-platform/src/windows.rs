@@ -335,9 +335,20 @@ fn set_owner_only_handle(file: &std::fs::File, inherit: bool) -> io::Result<()> 
 /// How many names (hard links) an open file has, and whether the handle is a reparse point (a link opened with
 /// `FILE_FLAG_OPEN_REPARSE_POINT`): asked of the handle, so a name swapped after the open cannot change the answer.
 pub(crate) fn link_facts(file: &std::fs::File) -> io::Result<(u32, bool)> {
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+    let info = file_info(file)?;
+    Ok((
+        info.nNumberOfLinks,
+        info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0,
+    ))
+}
+
+fn file_info(
+    file: &std::fs::File,
+) -> io::Result<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
-        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT,
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
     };
     // SAFETY: an all-zero structure is a valid out-buffer.
     let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
@@ -345,9 +356,44 @@ pub(crate) fn link_facts(file: &std::fs::File) -> io::Result<(u32, bool)> {
     if unsafe { GetFileInformationByHandle(file.as_raw_handle() as HANDLE, &mut info) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok((
-        info.nNumberOfLinks,
-        info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0,
+    Ok(info)
+}
+
+pub(crate) fn directory_identity(path: &Path) -> io::Result<crate::DirectoryIdentity> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileIdInfo, GetFileInformationByHandleEx, FILE_ATTRIBUTE_DIRECTORY,
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_ID_INFO, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+    let dir = std::fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let info = file_info(&dir)?;
+    if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0
+        || info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    {
+        return Err(io::ErrorKind::NotADirectory.into());
+    }
+    // SAFETY: the live directory handle and the out-buffer both remain valid for the call.
+    let mut id = FILE_ID_INFO::default();
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            dir.as_raw_handle() as HANDLE,
+            FileIdInfo,
+            (&mut id as *mut FILE_ID_INFO).cast(),
+            std::mem::size_of::<FILE_ID_INFO>() as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(crate::DirectoryIdentity(
+        id.VolumeSerialNumber,
+        u128::from_le_bytes(id.FileId.Identifier),
     ))
 }
 

@@ -928,6 +928,47 @@ pub fn canonicalize_plain(path: &std::path::Path) -> io::Result<std::path::PathB
     }
 }
 
+/// Filesystem identity used to compare two observations of a directory.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct DirectoryIdentity(u64, u128);
+
+impl DirectoryIdentity {
+    /// Whether both directories belong to the same filesystem.
+    pub fn same_volume(self, other: Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+/// Filesystem identity of a plain directory, without following a link in its final component.
+pub fn directory_identity(path: &std::path::Path) -> io::Result<DirectoryIdentity> {
+    #[cfg(unix)]
+    {
+        unix::directory_identity(path)
+    }
+    #[cfg(windows)]
+    {
+        windows::directory_identity(path)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// Whether an ancestor directory is writable by everyone on Unix (such as the system temp directory).
+pub fn is_public_directory(meta: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        unix::is_public_directory(meta)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
 /// Whether `e` says a path never resolves because of its symbolic links: a link to itself or a ring of links ("too many levels of
 /// symbolic links"). Rust has no stable `ErrorKind` for it, so the system's own code is compared. False on systems without links.
 pub fn link_loop(e: &io::Error) -> bool {
