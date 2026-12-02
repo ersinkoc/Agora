@@ -270,6 +270,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- `crates/agora/tests/helper_signin.rs` `a_sign_in_on_the_agents_terminal_reaches_nothing_agora_keeps` (blackview, 2026-12-02,
+  t-805): the first combined Cargo run stopped at `Running tests/helper_signin.rs` / `running 1 test`, with shell exit status
+  `143` and no assertion or test result. The isolated retry passed in 21.94 s and the next CLI suite reached a pass for this test
+  in 17.01 s. The source of the interruption is unknown.
+
 - `apps/web/src/themes/import/convert.test.ts` "never throws on random or mutated input ... (fuzz)": failed once in the full web suite on
   blackview (2026-12-02, M3.10 step 3, at 5.4 s, load average 23 from other sessions' builds) and passed 25/25 when run alone right
   after. Most likely vitest's 5 s default timeout under load; not proven. Read the failure line on the next red run (a timeout or an
