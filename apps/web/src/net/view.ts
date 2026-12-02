@@ -444,10 +444,12 @@ function foldRecentMessages(v: View, recent: readonly agora.v1.PositionedEvent.$
 // Applies one event at log position `pos`. An event at or before the view's position was already folded in
 // (a resume replays the tail), so it is ignored: applying is idempotent.
 export function applyEvent(v: View, pos: number, ev: Ev): void {
-  // The hub sends session options and board metadata that did not fit at the snapshot's position.
+  // The hub sends session options, board metadata, tasks and leases that did not fit at the snapshot's position.
   const hubMetadata = ev.producerId === 'hub' && (
     ev.body === 'taskHandoffDeliveryChanged' || ev.body === 'taskReviewChanged' || ev.body === 'taskReviewEnabled' || ev.body === 'taskParentLinked'
     || ev.body === 'taskPickupEligible' || ev.body === 'taskPickedUp' || ev.body === 'taskAnchorChanged'
+    // G020: tasks and leases that did not fit in the snapshot's frame follow it at its position.
+    || ev.body === 'taskChanged' || ev.body === 'leaseGranted'
     // ADR-0130 Amendment B: the hub hands this hint to this person's windows only, at the position the window is at.
     || ev.body === 'personalNoticesChanged'
   );

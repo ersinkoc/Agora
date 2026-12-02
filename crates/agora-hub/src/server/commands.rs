@@ -635,78 +635,62 @@ pub(super) fn task_metadata_overflow(view: &View, snapshot: &v1::Snapshot) -> Ve
         }
     }
     for task in &snapshot.tasks {
-        let key = format!("{}/{}", task.project_id, task.task_id);
-        if task.review.is_none() {
-            if let Some(review) = view.task_reviews.get(&key) {
-                omitted.push(Body::TaskReviewChanged(v1::TaskReviewChanged {
-                    project_id: task.project_id.clone(),
-                    task_id: task.task_id.clone(),
-                    review: Some(review.clone()),
-                }));
-            }
-        }
-        if let Some(t) = view.tasks.get(&key) {
-            if let (None, Some(anchor)) = (&task.anchor, &t.anchor) {
-                omitted.push(crate::task_anchor::change(
-                    &task.project_id,
-                    &task.task_id,
-                    Some(anchor.clone()),
-                ));
-            }
-            if t.pickup_eligible && !task.pickup_eligible {
-                omitted.push(Body::TaskPickupEligible(v1::TaskPickupEligible {
-                    project_id: task.project_id.clone(),
-                    task_id: task.task_id.clone(),
-                    eligible: true,
-                }));
-            }
-            if task.picked_up.is_none() {
-                if let Some(picked) = &t.picked_up {
-                    omitted.push(Body::TaskPickedUp(picked.clone()));
-                }
-            }
-        }
-        if task.parent_task_id.is_none() {
-            if let Some(parent) = view
-                .tasks
-                .get(&key)
-                .and_then(|task| task.parent_task_id.as_ref())
-            {
-                omitted.push(Body::TaskParentLinked(v1::TaskParentLinked {
-                    project_id: task.project_id.clone(),
-                    task_id: task.task_id.clone(),
-                    parent_task_id: parent.clone(),
-                }));
-            }
-        }
+        task_omitted(view, task, &mut omitted);
     }
     omitted
 }
 
-pub(super) async fn send_task_metadata_overflow<S>(
-    conn: &mut Conn<S>,
+/// The board metadata of `task` the view holds and the task does not carry, as the hub's events (ADR-0125, ADR-0131, ADR-0132).
+pub(super) fn task_omitted(
     view: &View,
-    snapshot: &v1::Snapshot,
-    pos: u64,
-) -> Result<(), ServeError>
-where
-    S: AsyncRead + AsyncWrite + Unpin,
-{
-    for body in task_metadata_overflow(view, snapshot) {
-        send_positioned(
-            conn,
-            &crate::hub::Delivered {
-                pos,
-                event: v1::Event {
-                    producer_id: crate::ca::RESERVED_HUB_ID.to_string(),
-                    body: Some(body),
-                    ..Default::default()
-                },
-            },
-        )
-        .await?;
+    task: &v1::TaskSnapshot,
+    omitted: &mut Vec<v1::event::Body>,
+) {
+    use v1::event::Body;
+    let key = format!("{}/{}", task.project_id, task.task_id);
+    if task.review.is_none() {
+        if let Some(review) = view.task_reviews.get(&key) {
+            omitted.push(Body::TaskReviewChanged(v1::TaskReviewChanged {
+                project_id: task.project_id.clone(),
+                task_id: task.task_id.clone(),
+                review: Some(review.clone()),
+            }));
+        }
     }
-    Ok(())
+    if let Some(t) = view.tasks.get(&key) {
+        if let (None, Some(anchor)) = (&task.anchor, &t.anchor) {
+            omitted.push(crate::task_anchor::change(
+                &task.project_id,
+                &task.task_id,
+                Some(anchor.clone()),
+            ));
+        }
+        if t.pickup_eligible && !task.pickup_eligible {
+            omitted.push(Body::TaskPickupEligible(v1::TaskPickupEligible {
+                project_id: task.project_id.clone(),
+                task_id: task.task_id.clone(),
+                eligible: true,
+            }));
+        }
+        if task.picked_up.is_none() {
+            if let Some(picked) = &t.picked_up {
+                omitted.push(Body::TaskPickedUp(picked.clone()));
+            }
+        }
+    }
+    if task.parent_task_id.is_none() {
+        if let Some(parent) = view
+            .tasks
+            .get(&key)
+            .and_then(|task| task.parent_task_id.as_ref())
+        {
+            omitted.push(Body::TaskParentLinked(v1::TaskParentLinked {
+                project_id: task.project_id.clone(),
+                task_id: task.task_id.clone(),
+                parent_task_id: parent.clone(),
+            }));
+        }
+    }
 }
 
 pub(super) async fn send_shown<S>(

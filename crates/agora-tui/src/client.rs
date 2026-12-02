@@ -249,6 +249,11 @@ pub struct Seen {
     pub configs: Configs,
     snapshot_pos: Option<u64>,
     anchor_overflow: std::collections::BTreeMap<(String, String), agora_protocol::v1::TaskAnchor>,
+    /// G020: the tasks and leases the hub sent right after the snapshot because they did not fit in its frame, at most
+    /// [`MAX_OVERFLOW_ITEMS`] of them and [`MAX_OVERFLOW_BYTES`] of text.
+    task_overflow: std::collections::BTreeMap<(String, String), agora_protocol::v1::TaskSnapshot>,
+    lease_overflow: Vec<agora_protocol::v1::LeaseSnapshot>,
+    overflow_bytes: usize,
     /// A report changed an agent's options since [`Session::take_configs_changed`] (a view that shows them draws again).
     pub configs_changed: bool,
     /// ADR-0090: each agent's state as the last `AgentStateChanged` after the snapshot said it, by hub-wide id (a full-screen chat
@@ -267,6 +272,11 @@ pub struct Seen {
 /// At most this many plan-limit readings are kept (a hub cannot make the client's memory grow).
 const MAX_QUOTAS: usize = 256;
 
+/// G020: at most this many tasks and leases that followed the snapshot are kept, with at most this much text (a hub cannot make the
+/// client's memory grow).
+const MAX_OVERFLOW_ITEMS: usize = 4096;
+const MAX_OVERFLOW_BYTES: usize = 16 * 1024 * 1024;
+
 /// What the events after the snapshot said about the agents' sessions, by hub-wide agent id: their config options (ADR-0090) and, from
 /// a live `AgentSessionOptions` newer than the snapshot, their modes and current mode (ADR-0058), which then stand in for the
 /// snapshot's.
@@ -284,6 +294,54 @@ impl Seen {
     fn snapshot_at(&mut self, pos: u64) {
         self.snapshot_pos = Some(pos);
         self.anchor_overflow.clear();
+        self.task_overflow.clear();
+        self.lease_overflow.clear();
+        self.overflow_bytes = 0;
+    }
+
+    /// The snapshot with what did not fit in its frame and arrived at the same position: task anchors, and (G020) tasks and leases.
+    fn with_overflow<'a>(&self, snapshot: &'a Snapshot) -> std::borrow::Cow<'a, Snapshot> {
+        use std::borrow::Cow;
+        let seen = self;
+        if seen.snapshot_pos != Some(snapshot.pos)
+            || (seen.anchor_overflow.is_empty()
+                && seen.task_overflow.is_empty()
+                && seen.lease_overflow.is_empty())
+        {
+            return Cow::Borrowed(snapshot);
+        }
+        let mut snapshot = snapshot.clone();
+        for (key, task) in &seen.task_overflow {
+            if !snapshot
+                .tasks
+                .iter()
+                .any(|t| (&t.project_id, &t.task_id) == (&key.0, &key.1))
+            {
+                snapshot.tasks.push(task.clone());
+            }
+        }
+        snapshot.leases.extend(seen.lease_overflow.iter().cloned());
+        for task in &mut snapshot.tasks {
+            if task.anchor.is_none() {
+                task.anchor = seen
+                    .anchor_overflow
+                    .get(&(task.project_id.clone(), task.task_id.clone()))
+                    .cloned();
+            }
+        }
+        Cow::Owned(snapshot)
+    }
+
+    /// G020: whether one more item of `bytes` text may be kept with what followed the snapshot.
+    fn overflow_room(&mut self, bytes: usize) -> bool {
+        let items = self.task_overflow.len() + self.lease_overflow.len();
+        let room = items < MAX_OVERFLOW_ITEMS && self.overflow_bytes + bytes <= MAX_OVERFLOW_BYTES;
+        if room {
+            self.overflow_bytes += bytes;
+            // A board on screen draws again with it.
+            self.configs_changed = true;
+        }
+        room
     }
 
     /// Reads one positioned event: keeps an agent's config options (each report replaces the last), and says whether the event is
@@ -304,6 +362,36 @@ impl Seen {
                         (change.project_id.clone(), change.task_id.clone()),
                         anchor.clone(),
                     );
+                }
+            }
+            Some((producer, Some(agora_protocol::v1::event::Body::TaskChanged(t))))
+                if producer == "hub" && self.snapshot_pos == Some(p.pos) =>
+            {
+                let size = t.title.len() + t.task_id.len() + t.project_id.len();
+                let key = (t.project_id.clone(), t.task_id.clone());
+                if !self.task_overflow.contains_key(&key) && self.overflow_room(size) {
+                    self.task_overflow.insert(
+                        key,
+                        agora_protocol::v1::TaskSnapshot {
+                            task_id: t.task_id.clone(),
+                            project_id: t.project_id.clone(),
+                            title: t.title.clone(),
+                            claimed_by_agent_id: t.claimed_by_agent_id.clone(),
+                            done: t.done,
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
+            Some((producer, Some(agora_protocol::v1::event::Body::LeaseGranted(l))))
+                if producer == "hub" && self.snapshot_pos == Some(p.pos) =>
+            {
+                if self.overflow_room(l.path.len() + l.agent_id.len()) {
+                    self.lease_overflow.push(agora_protocol::v1::LeaseSnapshot {
+                        agent_id: l.agent_id.clone(),
+                        path: l.path.clone(),
+                        expires_at_ms: l.expires_at_ms,
+                    });
                 }
             }
             Some((producer, Some(agora_protocol::v1::event::Body::AgentSessionConfig(c)))) => {
@@ -629,23 +717,9 @@ impl Session {
         self.person_role
     }
 
-    /// Metadata that did not fit in the current snapshot arrives at the same position.
-    pub fn with_task_anchors<'a>(&self, snapshot: &'a Snapshot) -> std::borrow::Cow<'a, Snapshot> {
-        use std::borrow::Cow;
-        if self.seen.snapshot_pos != Some(snapshot.pos) || self.seen.anchor_overflow.is_empty() {
-            return Cow::Borrowed(snapshot);
-        }
-        let mut snapshot = snapshot.clone();
-        for task in &mut snapshot.tasks {
-            if task.anchor.is_none() {
-                task.anchor = self
-                    .seen
-                    .anchor_overflow
-                    .get(&(task.project_id.clone(), task.task_id.clone()))
-                    .cloned();
-            }
-        }
-        Cow::Owned(snapshot)
+    /// The snapshot with what did not fit in its frame and arrived at the same position: task anchors, and (G020) tasks and leases.
+    pub fn with_overflow<'a>(&self, snapshot: &'a Snapshot) -> std::borrow::Cow<'a, Snapshot> {
+        self.seen.with_overflow(snapshot)
     }
 
     /// Waits up to `wait` for the hub to say something.
@@ -3402,6 +3476,71 @@ mod same_process_tests {
             }
             .encode_to_vec(),
         }
+    }
+
+    /// G020: the tasks and leases the hub sends at the snapshot's position, because they did not fit in its frame, join that snapshot's
+    /// board; a machine's copy, or one at another position, does not.
+    #[test]
+    fn tasks_and_leases_after_the_snapshot_join_its_board() {
+        let mut seen = Seen::default();
+        seen.snapshot_at(7);
+        let from = |producer: &str, pos: u64, body: Body| Frame {
+            stream_id: STREAM_EVENTS,
+            kind: kinds::POSITIONED_EVENT,
+            seq: None,
+            payload: PositionedEvent {
+                pos,
+                event: Some(Event {
+                    producer_id: producer.into(),
+                    body: Some(body),
+                    ..Default::default()
+                }),
+            }
+            .encode_to_vec(),
+        };
+        let task = |id: &str| {
+            Body::TaskChanged(agora_protocol::v1::TaskChanged {
+                task_id: id.into(),
+                project_id: "p".into(),
+                title: "x".repeat(600 * 1024),
+                ..Default::default()
+            })
+        };
+        let lease = |path: &str| {
+            Body::LeaseGranted(agora_protocol::v1::LeaseGranted {
+                agent_id: "mac/a1".into(),
+                path: path.into(),
+                expires_at_ms: 9,
+            })
+        };
+        assert!(!seen.note(&from("hub", 7, task("t-2"))));
+        assert!(!seen.note(&from("hub", 7, lease("src/a.rs"))));
+        assert!(!seen.note(&from("mac", 7, lease("src/b.rs"))));
+        seen.note(&from("hub", 8, task("t-3")));
+        let snapshot = Snapshot {
+            pos: 7,
+            tasks: vec![agora_protocol::v1::TaskSnapshot {
+                task_id: "t-1".into(),
+                project_id: "p".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let board = seen.with_overflow(&snapshot);
+        let tasks: Vec<_> = board.tasks.iter().map(|t| t.task_id.as_str()).collect();
+        assert_eq!(tasks, ["t-1", "t-2"]);
+        assert_eq!(board.tasks[1].title.len(), 600 * 1024);
+        let leases: Vec<_> = board.leases.iter().map(|l| l.path.as_str()).collect();
+        assert_eq!(leases, ["src/a.rs"]);
+        // Kept only up to its text cap; a fresh snapshot forgets it.
+        for i in 0..40 {
+            seen.note(&from("hub", 7, task(&format!("t-{}", 10 + i))));
+        }
+        assert!(seen.overflow_bytes <= MAX_OVERFLOW_BYTES);
+        assert!(seen.task_overflow.len() < 40);
+        seen.snapshot_at(9);
+        assert!(seen.task_overflow.is_empty() && seen.lease_overflow.is_empty());
+        assert_eq!(seen.overflow_bytes, 0);
     }
 
     /// ADR-0130 (M8.9): only the hub's own notice hints count; a node cannot make the window read the notices again.

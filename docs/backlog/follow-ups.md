@@ -8,6 +8,16 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **What a full snapshot crowds out first** (G020 b, 2026-12-02). A window's snapshot fits tasks and leases before
+  `review_enabled_project_ids`, the handoff deliveries and `recent_messages`. On a board with many ordinary rows, say 20,000 short
+  tasks, those three are what is left out. The project marks and the open deliveries follow as events, but the settled deliveries
+  and the recent messages do not. Fitting the messages' 256 KiB before the tasks would keep them, since tasks have an overflow path.
+  The TUI keeps at most 4096 overflowed tasks and leases (and 16 MiB of text), so such a board is cut there too.
+- **An approval left out of a snapshot over the frame** (G020 b). If the lists without a fitting of their own (nodes, agents,
+  approvals, …) are over 1 MiB together, whole items are kept in that order and the rest left out with a log line. A pending approval
+  left out cannot be answered from a window that connects then. ACP approval details are clipped to 300 bytes. It is not yet checked
+  that a hook approval's detail is bounded on the node; bound it there, or fit approvals first.
+
 - **Late and node-local approvals in Activity (ADR-0049, ADR-0110).** A late signed `ApprovalResolved` can reach the hub after the
   originating command timed out. The event names the signer device and decision but lacks the hub actor, session and command
   correlation. Decide how to attribute delayed or locally originated resolutions before adding their Activity rows. The timed-out

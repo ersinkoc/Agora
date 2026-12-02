@@ -73,6 +73,152 @@ pub(super) fn snapshot_for_client_marked(
     owner: bool,
     hub_local: Option<&str>,
 ) -> v1::Snapshot {
+    fitted_snapshot(view, pos, owner, hub_local).0
+}
+
+/// G020: a task or lease whose element is bigger than this never goes into the snapshot but follows it, so one agent's long text
+/// does not crowd the rest of a window's state out of the frame.
+pub(super) const MAX_INLINE_ITEM: usize = 4 * 1024;
+
+/// G020: the end of a text cut so its event fits one frame.
+pub(super) const CUT_MARK: &str = "…";
+
+/// The bytes one element of the repeated (or optional message) field `tag` takes, its key and length included.
+fn element_size(tag: u32, len: usize) -> usize {
+    prost::encoding::key_len(tag) + prost::encoding::encoded_len_varint(len as u64) + len
+}
+
+/// G020: keeps the whole items of one snapshot list that fit in `remaining`, in order, and says in the log how many it left out.
+fn keep_fitting<T: Message>(items: Vec<T>, tag: u32, remaining: &mut usize, list: &str) -> Vec<T> {
+    let mut kept = Vec::with_capacity(items.len());
+    let mut cut = 0usize;
+    for item in items {
+        let size = element_size(tag, item.encoded_len());
+        if size <= *remaining {
+            *remaining -= size;
+            kept.push(item);
+        } else {
+            cut += 1;
+        }
+    }
+    if cut > 0 {
+        crate::log_line!("snapshot.cut[list={list},count={cut}]");
+    }
+    kept
+}
+
+/// G020: a snapshot whose lists without a fitting of their own are over the frame keeps whole items of each, in a fixed order, until
+/// the frame is full; the rest is left out (a log line says how many). Nothing else can say it at the snapshot's position.
+fn fit_core(snapshot: &mut v1::Snapshot) {
+    if snapshot.encoded_len() <= DEFAULT_MAX_PAYLOAD {
+        return;
+    }
+    let mut remaining = DEFAULT_MAX_PAYLOAD.saturating_sub(
+        v1::Snapshot {
+            pos: snapshot.pos,
+            ..Default::default()
+        }
+        .encoded_len(),
+    );
+    let s = snapshot;
+    s.nodes = keep_fitting(std::mem::take(&mut s.nodes), 2, &mut remaining, "nodes");
+    s.agents = keep_fitting(std::mem::take(&mut s.agents), 5, &mut remaining, "agents");
+    s.approvals = keep_fitting(
+        std::mem::take(&mut s.approvals),
+        7,
+        &mut remaining,
+        "approvals",
+    );
+    s.terminals = keep_fitting(
+        std::mem::take(&mut s.terminals),
+        6,
+        &mut remaining,
+        "terminals",
+    );
+    s.checkouts = keep_fitting(
+        std::mem::take(&mut s.checkouts),
+        3,
+        &mut remaining,
+        "checkouts",
+    );
+    s.worktrees = keep_fitting(
+        std::mem::take(&mut s.worktrees),
+        4,
+        &mut remaining,
+        "worktrees",
+    );
+    s.workspaces = keep_fitting(
+        std::mem::take(&mut s.workspaces),
+        10,
+        &mut remaining,
+        "workspaces",
+    );
+    s.agent_workspaces = keep_fitting(
+        std::mem::take(&mut s.agent_workspaces),
+        11,
+        &mut remaining,
+        "agent_workspaces",
+    );
+    s.sign_ins = keep_fitting(
+        std::mem::take(&mut s.sign_ins),
+        15,
+        &mut remaining,
+        "sign_ins",
+    );
+    s.hub_record = keep_fitting(
+        s.hub_record.take().into_iter().collect(),
+        16,
+        &mut remaining,
+        "hub_record",
+    )
+    .pop();
+}
+
+/// G020: `body` as the hub's event at `pos`, its title or path cut (ending in [`CUT_MARK`]) when the event is over one frame; `None`
+/// when even that does not fit (a log line says so).
+pub(super) fn fitted_event(pos: u64, body: v1::event::Body) -> Option<v1::Event> {
+    use v1::event::Body;
+    let mut p = v1::PositionedEvent {
+        pos,
+        event: Some(v1::Event {
+            producer_id: crate::ca::RESERVED_HUB_ID.to_string(),
+            body: Some(body),
+            ..Default::default()
+        }),
+    };
+    let over = p.encoded_len().saturating_sub(DEFAULT_MAX_PAYLOAD);
+    if over > 0 {
+        let text = match p.event.as_mut().and_then(|e| e.body.as_mut()) {
+            Some(Body::TaskChanged(t)) => Some(&mut t.title),
+            Some(Body::LeaseGranted(l)) => Some(&mut l.path),
+            _ => None,
+        };
+        if let Some(text) = text {
+            if let Some(mut end) = text.len().checked_sub(over + CUT_MARK.len()) {
+                while !text.is_char_boundary(end) {
+                    end -= 1;
+                }
+                text.truncate(end);
+                text.push_str(CUT_MARK);
+            }
+        }
+        if p.encoded_len() > DEFAULT_MAX_PAYLOAD {
+            crate::log_line!("snapshot.cut[list=event,count=1]");
+            return None;
+        }
+    }
+    p.event
+}
+
+/// G020: the snapshot a window gets, fitted to one frame, and the hub's events that follow it at its position with what did not fit:
+/// the board metadata of its tasks, then each task left out (with its metadata) and each lease left out. Both come from the view the
+/// window may see (the owner's shown view, a member's cut), so the events never say more than the snapshot could.
+pub(super) fn fitted_snapshot(
+    view: &View,
+    pos: u64,
+    owner: bool,
+    hub_local: Option<&str>,
+) -> (v1::Snapshot, Vec<v1::Event>) {
     // ADR-0103: keep the original view for the history filter, which needs to see forgotten machines and agents.
     let recent_messages = view.recent_messages();
     // ADR-0073: forgotten machines and what they ran are not shown.
@@ -276,41 +422,59 @@ pub(super) fn snapshot_for_client_marked(
                 always_option_id: a.always_option_id.clone(),
             })
             .collect(),
-        tasks: view
-            .tasks
-            .iter()
-            .map(|(key, t)| v1::TaskSnapshot {
-                task_id: key
-                    .rsplit_once('/')
-                    .map_or(key.as_str(), |(_, id)| id)
-                    .to_string(),
-                project_id: t.project_id.clone(),
-                title: t.title.clone(),
-                claimed_by_agent_id: t.owner.clone(),
-                done: t.done,
-                review: None,
-                parent_task_id: None,
-                pickup_eligible: false,
-                picked_up: None,
-                anchor: None,
-            })
-            .collect(),
-        leases: view
-            .leases
-            .values()
-            .map(|(agent, path, exp)| v1::LeaseSnapshot {
-                agent_id: agent.clone(),
-                path: path.clone(),
-                expires_at_ms: *exp,
-            })
-            .collect(),
+        tasks: Vec::new(),
+        leases: Vec::new(),
         task_handoff_deliveries: Vec::new(),
         review_enabled_project_ids: Vec::new(),
     };
     if owner {
         mark_hub_local(&mut snapshot, hub_local);
     }
+    fit_core(&mut snapshot);
     let mut remaining = DEFAULT_MAX_PAYLOAD.saturating_sub(snapshot.encoded_len());
+    // G020: tasks and leases, whole, while they fit; the rest follows the snapshot as the hub's events.
+    let mut task_overflow = Vec::new();
+    for task in view.tasks.iter().map(|(key, t)| v1::TaskSnapshot {
+        task_id: key
+            .rsplit_once('/')
+            .map_or(key.as_str(), |(_, id)| id)
+            .to_string(),
+        project_id: t.project_id.clone(),
+        title: t.title.clone(),
+        claimed_by_agent_id: t.owner.clone(),
+        done: t.done,
+        review: None,
+        parent_task_id: None,
+        pickup_eligible: false,
+        picked_up: None,
+        anchor: None,
+    }) {
+        let size = element_size(8, task.encoded_len());
+        if size <= MAX_INLINE_ITEM && size <= remaining {
+            remaining -= size;
+            snapshot.tasks.push(task);
+        } else {
+            task_overflow.push(task);
+        }
+    }
+    let mut lease_overflow = Vec::new();
+    for lease in view
+        .leases
+        .values()
+        .map(|(agent, path, exp)| v1::LeaseSnapshot {
+            agent_id: agent.clone(),
+            path: path.clone(),
+            expires_at_ms: *exp,
+        })
+    {
+        let size = element_size(9, lease.encoded_len());
+        if size <= MAX_INLINE_ITEM && size <= remaining {
+            remaining -= size;
+            snapshot.leases.push(lease);
+        } else {
+            lease_overflow.push(lease);
+        }
+    }
     for project in &view.review_projects {
         let size = prost::encoding::key_len(14)
             + prost::encoding::encoded_len_varint(project.len() as u64)
@@ -399,7 +563,29 @@ pub(super) fn snapshot_for_client_marked(
         }
         snapshot.recent_messages.reverse();
     }
-    snapshot
+    let mut overflow = task_metadata_overflow(view, &snapshot);
+    for task in task_overflow {
+        overflow.push(v1::event::Body::TaskChanged(v1::TaskChanged {
+            task_id: task.task_id.clone(),
+            project_id: task.project_id.clone(),
+            title: task.title.clone(),
+            claimed_by_agent_id: task.claimed_by_agent_id.clone(),
+            done: task.done,
+        }));
+        task_omitted(view, &task, &mut overflow);
+    }
+    overflow.extend(lease_overflow.into_iter().map(|l| {
+        v1::event::Body::LeaseGranted(v1::LeaseGranted {
+            agent_id: l.agent_id,
+            path: l.path,
+            expires_at_ms: l.expires_at_ms,
+        })
+    }));
+    let events = overflow
+        .into_iter()
+        .filter_map(|body| fitted_event(pos, body))
+        .collect();
+    (snapshot, events)
 }
 
 /// A signed-in client: waits for `Subscribe`, answers with a snapshot or the backlog, then pushes live events until
@@ -533,20 +719,21 @@ where
     let snapshot = subscription.snapshot.take();
     let mut scope = None;
     if let Some((view, pos)) = &snapshot {
-        let body = match &current.projects {
+        let (body, overflow) = match &current.projects {
             Some(projects) => {
                 let s = crate::scope::Scope::from_view(projects.clone(), view);
                 let cut = s.filter_view(view);
                 scope = Some(s);
-                snapshot_of(&cut, *pos)
+                fitted_snapshot(&cut, *pos, true, None)
             }
             // ADR-0019 Amendment A decision 9: the owner's window learns which machine runs from the hub's own home.
-            None => snapshot_for_client_marked(view, *pos, owner, hub_local.as_deref()),
+            None => fitted_snapshot(view, *pos, owner, hub_local.as_deref()),
         };
         conn.send(&frame(STREAM_EVENTS, kinds::SNAPSHOT, body.encode_to_vec()))
             .await?;
-        if scope.is_none() {
-            send_task_metadata_overflow(&mut conn, view, &body, *pos).await?;
+        // G020: what did not fit follows at the snapshot's position, from the same view.
+        for event in overflow {
+            send_positioned(&mut conn, &crate::hub::Delivered { pos: *pos, event }).await?;
         }
         if owner && scope.is_none() && !view.handoff_deliveries.is_empty() {
             // Active reservations must stay reachable even when the base snapshot fills the frame.

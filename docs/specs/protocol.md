@@ -745,6 +745,16 @@ New error codes: `mesh.folder_not_allowed` (`folder`), `mesh.helper_limit` (`rul
 
 `Snapshot.tasks` (8) and `Snapshot.leases` (9), ADR-0040: the shared boards' tasks and held paths, so a client that connects sees them before the next change.
 
+The snapshot is one frame (at most 1 MiB, `DEFAULT_MAX_PAYLOAD`), whatever the view holds (G020). The hub encodes its other lists first.
+Tasks and leases then go in whole, in order, while they fit, and never one whose element is over 4 KiB. Every task and lease left out
+follows the snapshot, before any live event, as the hub's own event at the snapshot's `pos`: a `TaskChanged`, followed by that task's
+board metadata (review, parent, anchor, pickup), or a `LeaseGranted`. A client applies a hub `TaskChanged` or `LeaseGranted` at its own
+position as it applies the other board metadata that follows a snapshot. Such an event that is over one frame by itself has its title
+or path cut on a character boundary, ending in `…` (a cut path no longer matches a later `LeaseReleased`, so that lease stays until the
+next snapshot). If the other lists alone are over the frame, they keep whole items in this order until it is full: nodes, agents,
+approvals, terminals, checkouts, worktrees, workspaces, agent workspaces, sign-ins, the hub record. The rest is left out, and the hub
+logs `snapshot.cut[list=…,count=N]`. A member's window gets the same from its own cut of the view.
+
 `Snapshot.recent_messages` (12), ADR-0103: the newest mesh messages the window may see, oldest first, each the stored event as it is
 (`PositionedEvent`: its log position, at or before the snapshot's `pos`, and the `Event` with its producer, time and `MessagePosted`
 body). The hub keeps, per project (`<node>/<project>`), the newest 50 `MessagePosted` events and at most 256 KiB of them encoded,

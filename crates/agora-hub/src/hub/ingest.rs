@@ -493,6 +493,13 @@ impl Hub {
         self.write(g, body, now_ms).map(|_| ())
     }
 
+    /// A test records the hub's own fact as the hub does.
+    #[cfg(test)]
+    pub(crate) fn emit_for_test(&self, body: Body, now_ms: u64) -> Result<(), StoreError> {
+        let mut g = self.lock();
+        self.emit(&mut g, body, now_ms)
+    }
+
     /// Appends one hub fact and publishes it. Returns whether the store applied it (not a duplicate or a gap).
     pub(super) fn write(&self, g: &mut Inner, body: Body, now_ms: u64) -> Result<bool, StoreError> {
         let seq = g.hub_seq + 1;

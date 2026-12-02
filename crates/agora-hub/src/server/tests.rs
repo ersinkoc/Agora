@@ -1,6 +1,7 @@
 use super::*;
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod snapshot_budget_tests {
     use super::*;
     use crate::scope::Scope;
@@ -216,6 +217,381 @@ mod snapshot_budget_tests {
         assert_eq!(result.nodes[0].binary, "agora");
         assert_eq!(result.agents.len(), 1);
         assert_eq!(result.agents[0].agent_id, "n1/sender");
+    }
+
+    fn hub_task(id: &str, title: String) -> Body {
+        Body::TaskChanged(v1::TaskChanged {
+            task_id: id.into(),
+            project_id: "p".into(),
+            title,
+            claimed_by_agent_id: "n1/sender".into(),
+            done: false,
+        })
+    }
+
+    fn hub_lease(path: String) -> Body {
+        Body::LeaseGranted(v1::LeaseGranted {
+            agent_id: "n1/sender".into(),
+            path,
+            expires_at_ms: u64::MAX,
+        })
+    }
+
+    /// G020: what a window holds after the snapshot and the events that follow it at its position, as both clients fold them: tasks by
+    /// (project, id) and leases by (agent, path), in the order they came.
+    fn received(
+        snapshot: &v1::Snapshot,
+        events: &[v1::Event],
+    ) -> (Vec<(String, String)>, Vec<String>) {
+        let mut tasks: Vec<_> = snapshot
+            .tasks
+            .iter()
+            .map(|t| (t.task_id.clone(), t.title.clone()))
+            .collect();
+        let mut leases: Vec<_> = snapshot.leases.iter().map(|l| l.path.clone()).collect();
+        for e in events {
+            assert_eq!(e.producer_id, crate::ca::RESERVED_HUB_ID);
+            match &e.body {
+                Some(Body::TaskChanged(t)) => tasks.push((t.task_id.clone(), t.title.clone())),
+                Some(Body::LeaseGranted(l)) => leases.push(l.path.clone()),
+                _ => {}
+            }
+        }
+        tasks.sort();
+        leases.sort();
+        (tasks, leases)
+    }
+
+    /// G020: every frame a window is sent at connect fits one frame: the snapshot and each event after it.
+    fn assert_frames_fit(snapshot: &v1::Snapshot, events: &[v1::Event], pos: u64) {
+        assert!(
+            snapshot.encoded_len() <= DEFAULT_MAX_PAYLOAD,
+            "snapshot of {} bytes",
+            snapshot.encoded_len()
+        );
+        for e in events {
+            let p = v1::PositionedEvent {
+                pos,
+                event: Some(e.clone()),
+            };
+            assert!(
+                p.encoded_len() <= DEFAULT_MAX_PAYLOAD,
+                "event of {} bytes",
+                p.encoded_len()
+            );
+        }
+    }
+
+    /// G020, the audit's two proofs: two 600 KiB lease paths, and 70 tasks with 16 KiB titles, made the snapshot 1.2 MiB and no window
+    /// connected. The snapshot now fits one frame, and the tasks and leases that did not fit follow it, each whole.
+    #[test]
+    fn long_lease_paths_and_task_titles_follow_the_snapshot_whole() {
+        let mut view = fixture("");
+        let mut pos = 10;
+        let mut want_tasks = Vec::new();
+        let mut want_leases = Vec::new();
+        for i in 0..70 {
+            let title = format!("{i:02}{}", "t".repeat(16 * 1024));
+            pos += 1;
+            record(
+                &mut view,
+                pos,
+                crate::ca::RESERVED_HUB_ID,
+                hub_task(&format!("t-{i:02}"), title.clone()),
+            );
+            want_tasks.push((format!("t-{i:02}"), title));
+        }
+        pos += 1;
+        record(
+            &mut view,
+            pos,
+            crate::ca::RESERVED_HUB_ID,
+            hub_task("t-short", "short".into()),
+        );
+        want_tasks.push(("t-short".into(), "short".into()));
+        for i in 0..2 {
+            let path = format!("src/{i}{}", "a".repeat(600 * 1024));
+            pos += 1;
+            record(
+                &mut view,
+                pos,
+                crate::ca::RESERVED_HUB_ID,
+                hub_lease(path.clone()),
+            );
+            want_leases.push(path);
+        }
+        pos += 1;
+        record(
+            &mut view,
+            pos,
+            crate::ca::RESERVED_HUB_ID,
+            hub_lease("src/x.rs".into()),
+        );
+        want_leases.push("src/x.rs".into());
+        // The parent of a task that did not fit follows its task.
+        pos += 1;
+        record(
+            &mut view,
+            pos,
+            crate::ca::RESERVED_HUB_ID,
+            Body::TaskParentLinked(v1::TaskParentLinked {
+                project_id: "p".into(),
+                task_id: "t-03".into(),
+                parent_task_id: "t-short".into(),
+            }),
+        );
+        want_tasks.sort();
+        want_leases.sort();
+        for owner in [true, false] {
+            let (snapshot, events) = fitted_snapshot(&view, SNAPSHOT_POS, owner, None);
+            assert_frames_fit(&snapshot, &events, SNAPSHOT_POS);
+            // The short ones are in the snapshot; the long ones are not.
+            assert_eq!(snapshot.tasks.len(), 1);
+            assert_eq!(snapshot.leases.len(), 1);
+            assert_eq!(
+                received(&snapshot, &events),
+                (want_tasks.clone(), want_leases.clone())
+            );
+            // In order: the tasks in the view's order, each followed by its metadata, then the leases.
+            let order: Vec<_> = events
+                .iter()
+                .filter_map(|e| match &e.body {
+                    Some(Body::TaskChanged(t)) => Some(t.task_id.clone()),
+                    Some(Body::LeaseGranted(l)) => Some(l.path[..5].to_string()),
+                    _ => None,
+                })
+                .collect();
+            let mut want_order: Vec<_> = (0..70).map(|i| format!("t-{i:02}")).collect();
+            want_order.extend(["src/0".to_string(), "src/1".to_string()]);
+            assert_eq!(order, want_order);
+            let changed = events
+                .iter()
+                .position(|e| matches!(&e.body, Some(Body::TaskChanged(t)) if t.task_id == "t-03"))
+                .unwrap();
+            assert!(matches!(&events[changed + 1].body,
+                Some(Body::TaskParentLinked(l)) if l.task_id == "t-03" && l.parent_task_id == "t-short"));
+        }
+        // A member's window too, from its own cut.
+        let scope = Scope::from_view(["n1/p".into()].into(), &view);
+        let (snapshot, events) =
+            fitted_snapshot(&scope.filter_view(&view), SNAPSHOT_POS, true, None);
+        assert_frames_fit(&snapshot, &events, SNAPSHOT_POS);
+    }
+
+    /// G020: a title or path too long for even its own frame is cut on a character boundary, ending in the marker; the rest of it is
+    /// what the window gets.
+    #[test]
+    fn a_text_too_long_for_its_own_frame_is_cut_with_a_marker() {
+        let mut view = fixture("");
+        let title = "é".repeat(DEFAULT_MAX_PAYLOAD);
+        let path = format!("src/{}", "b".repeat(DEFAULT_MAX_PAYLOAD + 7));
+        record(
+            &mut view,
+            11,
+            crate::ca::RESERVED_HUB_ID,
+            hub_task("t-1", title.clone()),
+        );
+        record(
+            &mut view,
+            12,
+            crate::ca::RESERVED_HUB_ID,
+            hub_lease(path.clone()),
+        );
+        let (snapshot, events) = fitted_snapshot(&view, SNAPSHOT_POS, true, None);
+        assert_frames_fit(&snapshot, &events, SNAPSHOT_POS);
+        let (tasks, leases) = received(&snapshot, &events);
+        let cut = &tasks[0].1;
+        assert!(cut.ends_with(CUT_MARK) && cut.len() < title.len());
+        assert!(title.starts_with(cut.trim_end_matches(CUT_MARK)));
+        assert!(leases[0].ends_with(CUT_MARK));
+        assert!(path.starts_with(leases[0].trim_end_matches(CUT_MARK)));
+        // Cut only as much as needed: a few bytes of frame room at most.
+        let p = |e: &v1::Event| {
+            v1::PositionedEvent {
+                pos: SNAPSHOT_POS,
+                event: Some(e.clone()),
+            }
+            .encoded_len()
+        };
+        for e in &events {
+            assert!(p(e) > DEFAULT_MAX_PAYLOAD - 8, "event of {} bytes", p(e));
+        }
+    }
+
+    /// A small deterministic generator for the property test (no dependency for it).
+    struct Lcg(u64);
+
+    impl Lcg {
+        fn next(&mut self, below: u64) -> u64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (self.0 >> 33) % below.max(1)
+        }
+
+        /// Mostly short, sometimes kilobytes, now and then more than a frame.
+        fn len(&mut self) -> usize {
+            match self.next(10) {
+                0 => self.next(2 * DEFAULT_MAX_PAYLOAD as u64) as usize,
+                1 | 2 => self.next(64 * 1024) as usize,
+                _ => self.next(200) as usize,
+            }
+        }
+    }
+
+    /// G020: whatever the view holds, the snapshot a window gets is at most one frame, each event after it too, and every task and
+    /// lease reaches the window (cut only when it is over a frame by itself).
+    #[test]
+    fn every_snapshot_and_its_overflow_fit_one_frame() {
+        let mut rng = Lcg(0x6020);
+        for round in 0..24 {
+            let mut view = View::default();
+            let mut pos = 0;
+            let mut at = |view: &mut View, producer: &str, body: Body| {
+                pos += 1;
+                record(view, pos, producer, body);
+            };
+            for n in 0..1 + rng.next(3) {
+                let node = format!("n{n}");
+                at(
+                    &mut view,
+                    &node,
+                    Body::NodeOnline(v1::NodeOnline {
+                        node_id: node.clone(),
+                        binary: "b".repeat(rng.len()),
+                        ..Default::default()
+                    }),
+                );
+                for a in 0..rng.next(4) {
+                    at(
+                        &mut view,
+                        &node,
+                        Body::AgentStarted(v1::AgentStarted {
+                            node_id: node.clone(),
+                            agent_id: format!("a{a}"),
+                            project_id: "p".into(),
+                            launch_options: vec!["o".repeat(rng.len())],
+                            ..Default::default()
+                        }),
+                    );
+                    at(
+                        &mut view,
+                        &node,
+                        Body::ApprovalRequested(v1::ApprovalRequested {
+                            approval_id: format!("ap{a}"),
+                            agent_id: format!("a{a}"),
+                            detail: "d".repeat(rng.len()),
+                            ..Default::default()
+                        }),
+                    );
+                }
+            }
+            let mut want_tasks = 0;
+            for t in 0..rng.next(40) {
+                at(
+                    &mut view,
+                    crate::ca::RESERVED_HUB_ID,
+                    hub_task(&format!("t-{t}"), "t".repeat(rng.len())),
+                );
+                want_tasks += 1;
+            }
+            let mut want_leases = 0;
+            for l in 0..rng.next(40) {
+                at(
+                    &mut view,
+                    crate::ca::RESERVED_HUB_ID,
+                    hub_lease(format!("{l}/{}", "p".repeat(rng.len()))),
+                );
+                want_leases += 1;
+            }
+            for m in 0..rng.next(20) {
+                pos += 1;
+                say(
+                    &mut view,
+                    pos,
+                    "n0",
+                    "a0",
+                    &format!("{m}{}", "m".repeat(rng.len().min(16 * 1024))),
+                );
+            }
+            for owner in [true, false] {
+                let (snapshot, events) = fitted_snapshot(&view, pos, owner, Some("n0"));
+                assert_frames_fit(&snapshot, &events, pos);
+                let (tasks, leases) = received(&snapshot, &events);
+                assert_eq!(
+                    (tasks.len(), leases.len()),
+                    (want_tasks, want_leases),
+                    "round {round}"
+                );
+            }
+            let scope = Scope::from_view(["n0/p".into()].into(), &view);
+            let (snapshot, events) = fitted_snapshot(&scope.filter_view(&view), pos, true, None);
+            assert_frames_fit(&snapshot, &events, pos);
+        }
+    }
+
+    async fn next<S: AsyncRead + AsyncWrite + Unpin>(c: &mut Conn<S>) -> Option<Frame> {
+        tokio::time::timeout(Duration::from_millis(500), c.recv())
+            .await
+            .ok()
+            .map(|f| f.unwrap().unwrap())
+    }
+
+    /// G020, over a window's connection: a hub whose board holds the audit's shapes still lets a window connect, and the window reads
+    /// the snapshot and then every task and lease that did not fit, at the snapshot's position.
+    #[tokio::test]
+    async fn a_window_connects_to_a_board_too_big_for_one_frame_and_gets_all_of_it() {
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        for i in 0..70 {
+            hub.emit_for_test(
+                hub_task(
+                    &format!("t-{i:02}"),
+                    format!("{i:02}{}", "t".repeat(16 * 1024)),
+                ),
+                1,
+            )
+            .unwrap();
+        }
+        for i in 0..2 {
+            hub.emit_for_test(hub_lease(format!("src/{i}{}", "a".repeat(600 * 1024))), 1)
+                .unwrap();
+        }
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let hub = Arc::new(hub);
+        let serving = Arc::clone(&hub);
+        let window = tokio::spawn(async move {
+            let (mut conn, _) = agora_protocol::ws::accept_with_token(server).await.unwrap();
+            let first = conn.recv().await.unwrap().unwrap();
+            serve_client(conn, &serving, first).await
+        });
+        let mut c = agora_protocol::ws::connect(client, "ws://localhost/")
+            .await
+            .unwrap();
+        c.send(&frame(
+            STREAM_EVENTS,
+            kinds::SUBSCRIBE,
+            v1::Subscribe::default().encode_to_vec(),
+        ))
+        .await
+        .unwrap();
+        assert_eq!(next(&mut c).await.unwrap().kind, kinds::WELCOME);
+        let f = next(&mut c).await.unwrap();
+        assert_eq!(f.kind, kinds::SNAPSHOT);
+        let snapshot = v1::Snapshot::decode(f.payload.as_slice()).unwrap();
+        let mut events = Vec::new();
+        while let Some(f) = next(&mut c).await {
+            assert_eq!(f.kind, kinds::POSITIONED_EVENT);
+            let p = v1::PositionedEvent::decode(f.payload.as_slice()).unwrap();
+            assert_eq!(p.pos, snapshot.pos);
+            events.push(p.event.unwrap());
+        }
+        let (tasks, leases) = received(&snapshot, &events);
+        assert_eq!(tasks.len(), 70);
+        assert!(tasks.iter().all(|(_, title)| title.len() == 2 + 16 * 1024));
+        assert_eq!(leases.len(), 2);
+        assert!(leases.iter().all(|path| path.len() == 5 + 600 * 1024));
+        window.abort();
     }
 
     /// t-606: the pending sign-ins reach the owner's snapshot only, never a member's or a non-owner's.

@@ -520,7 +520,7 @@ pub(super) fn board_view(
     let mut marked: Vec<(String, bool)> = Vec::new();
     loop {
         let Some(mut b) = ask.c.snapshot.as_ref().map(|s| {
-            let snapshot = session.with_task_anchors(s);
+            let snapshot = session.with_overflow(s);
             agora_tui::board::board_with(&snapshot, project, &given, &options, &text)
         }) else {
             return String::new();

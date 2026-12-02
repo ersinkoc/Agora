@@ -208,6 +208,25 @@ describe('view', () => {
     expect(b[0]?.leases.map((l) => l.path)).toEqual(['src/x.rs']);
   });
 
+  it('takes the tasks and leases that did not fit in the snapshot from the hub, at the snapshot\'s position (G020)', () => {
+    const v = fromSnapshot(v1.Snapshot.create({
+      pos: 40,
+      checkouts: [{ checkoutId: 'c', nodeId: 'alpha', projectId: 'p', path: '/home/me/shop' }],
+      worktrees: [{ worktreeId: 'w', checkoutId: 'c', path: '/x', branch: 'b' }],
+      agents: [{ agentId: 'alpha/a1', nodeId: 'alpha', worktreeId: 'w', kind: 'claude', running: true }],
+      tasks: [{ taskId: 't-1', projectId: 'p', title: 'port parser', claimedByAgentId: 'alpha/a1', done: false }],
+    }));
+    applyEvent(v, 40, ev('hub', 0, { taskChanged: { taskId: 't-2', projectId: 'p', title: 'a long title', claimedByAgentId: 'alpha/a1', done: false } }));
+    applyEvent(v, 40, ev('hub', 0, { taskParentLinked: { projectId: 'p', taskId: 't-2', parentTaskId: 't-1' } }));
+    applyEvent(v, 40, ev('hub', 0, { leaseGranted: { agentId: 'alpha/a1', path: 'src/long.rs', expiresAtMs: 9000 } }));
+    // A machine's copy at that position is not the hub's: it was in the snapshot already.
+    applyEvent(v, 40, ev('alpha', 9, { leaseGranted: { agentId: 'a1', path: 'src/other.rs', expiresAtMs: 9000 } }));
+    const b = boards(v);
+    expect(b[0]?.tasks.map((t) => [t.title, t.parent?.id ?? ''])).toEqual([['port parser', ''], ['a long title', 'p/t-1']]);
+    expect(b[0]?.leases.map((l) => l.path)).toEqual(['src/long.rs']);
+    expect(v.pos).toBe(40);
+  });
+
   it('forgets that an agent id had a terminal when the id is started again or its node restarts', () => {
     const v = emptyView();
     applyEvent(v, 1, ev('n', 1, { agentStarted: { agentId: 'a', nodeId: 'n', worktreeId: 'w', kind: 'shell' } }));
