@@ -3431,9 +3431,11 @@ pub(crate) fn bind_udp_v6only(addr: std::net::SocketAddrV6) -> io::Result<std::n
     Ok(unsafe { std::net::UdpSocket::from_raw_socket(s as u64) })
 }
 
-/// See `crate::send_refused_by_privacy`: `WSAEACCES` (10013, the firewall or a policy refused it) or `WSAEHOSTUNREACH` (10065).
+/// See `crate::send_refused_by_privacy`: `WSAEACCES` (10013, the firewall or a policy refused it). `WSAEHOSTUNREACH` (10065) and
+/// `WSAENETUNREACH` (10051) are routing errors on Windows (an interface that is down or has no route), not a refusal, as in
+/// `crate::connect_refused_by_system`.
 pub(crate) fn send_refused_by_privacy(e: &std::io::Error) -> bool {
-    matches!(e.raw_os_error(), Some(10013) | Some(10065))
+    e.raw_os_error() == Some(10013)
 }
 
 #[cfg(test)]
@@ -3445,7 +3447,16 @@ mod refused_tests {
         let raw = std::io::Error::from_raw_os_error;
         assert!(crate::connect_refused_by_system(&raw(10013)));
         assert!(!crate::connect_refused_by_system(&raw(10065)));
-        assert!(crate::send_refused_by_privacy(&raw(10065)));
         assert!(!crate::connect_refused_by_system(&raw(10061)));
+    }
+
+    /// A discovery send: only `WSAEACCES` (10013) is the system refusing it; `WSAEHOSTUNREACH` (10065) and `WSAENETUNREACH` (10051) are
+    /// routing errors (a down or routeless interface), which discovery must not tell as "the system refused your search".
+    #[test]
+    fn a_send_the_system_refused_is_told_apart_from_a_routing_error() {
+        let raw = std::io::Error::from_raw_os_error;
+        assert!(crate::send_refused_by_privacy(&raw(10013)));
+        assert!(!crate::send_refused_by_privacy(&raw(10065)));
+        assert!(!crate::send_refused_by_privacy(&raw(10051)));
     }
 }
