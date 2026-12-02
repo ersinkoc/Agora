@@ -52,3 +52,94 @@ in Review through reconnect and restart and keeps a dependent task blocked until
 claimable again. Test a stale decision after a second report, identical decision retries, concurrent accept and return,
 a failing store transaction, and read and decision requests from a member without access or a node. Check the
 three-column view against an older client and add new golden fixtures for the appended messages and fields.
+
+## Amendment A. Node-local Review and promotion
+
+Status: Proposed
+Date: 2026-12-02
+
+### Context
+
+A project with one machine can use the node's board while the hub is unreachable. The shared board already
+supports Review and subtasks under ADR-0125 and ADR-0126, and shared assignments have task-time anchors under
+ADR-0095. The legacy `BoardJoin` in ADR-0039 Amendment B transfers unfinished tasks and live leases. It cannot
+carry a review report or decision, a complete subtask tree, or a durable receipt for the transfer.
+
+### Proposed decision
+
+1. **Opt-in and writer.** The node owner enables Review for a local project explicitly. The node stays the
+   single writer and keeps the board usable across a hub outage and a node restart. The stored board
+   identifies the project and the owning node. Store task state, links, reports, decision revisions and
+   the durable handover state together. Publish an acknowledged change only after its transaction commits.
+   Use a versioned store so an older node refuses to open rows it cannot round-trip. Projects that have
+   never enabled local Review keep the existing behavior.
+2. **Review and subtasks.** Apply the shared board's transition and retry rules on the node. The current task
+   owner submits through `task_complete`. Readers with board access can fetch the report on demand.
+   An authenticated owner with access to the node and project accepts the task into Done or returns it to
+   Backlog. The node records the reviewer and decision time. Pending reports survive a stopped agent or
+   disconnected client and keep dependencies blocked. The report remains readable until superseded.
+   The node verifies the routed user's authorization
+   and any required device grant under ADR-0041. An agent's MCP connection cannot decide a report. A
+   rejecting command, including a stale revision, leaves the board as it was. A subtask's parent belongs to
+   the same board. The three-level depth and 50 direct children per parent limits apply, and `depends_on`
+   continues to govern claiming. The node offers `task_create_subtask` on an enabled local board.
+3. **Window and terminal client.** Select the board by project and writer so that local tasks with the same
+   ID on different machines do not collide. Show the machine for a local board and use its Review column,
+   report actions and subtask counts as on a shared board. Honor the existing project read scope and keep
+   reports out of the regular snapshot. Carry board metadata and bounded task updates through node-origin
+   state and replay. Render text from the board as untrusted data. An older client gets the three-column
+   projection and has no Review controls. A board that remains local after a refused promotion continues
+   to show its writer.
+4. **Negotiated promotion.** A Review-enabled local board can move only through `BoardJoinV2` to a hub
+   whose owner has enabled Review for that project. The hub validates the authenticated source node,
+   project, negotiated capability, receiver state and aggregate bounds before importing. If any condition
+   fails, the whole board stays local. The node refuses the legacy `BoardJoin` for a Review-enabled board,
+   including when negotiation or a retry fails. A node with `mesh.remote = false` keeps its board local.
+5. **Durable handover.** `BoardJoinV2` prepares a bounded snapshot under a durable transfer ID scoped to
+   the source node, project and destination hub authority. The node records that ID and freezes local
+   writes before replying. A retry of the same preparation returns the same snapshot. The hub stores the
+   import, chosen task-ID mapping, events and transfer outcome atomically. It remaps every parent and
+   dependency link and preserves review revisions, reports, decisions, attribution and any task-time anchors.
+   It verifies ownership against the live run before importing an active claim. An invalid or oversized
+   snapshot is refused as a whole. A recorded refusal leaves the hub's board unchanged.
+6. **Finishing the handover.** `BoardJoinCommit` carries the hub's recorded outcome. On acceptance the node
+   durably records the mapping and switches to the hub as writer before acknowledging. It can then notify
+   affected owners of their new IDs. On a recorded refusal the node releases the freeze and resumes local
+   writes. A restart or lost reply replays the same outcome. When the outcome is unknown, the node keeps
+   the source board readable and write-frozen, and reconciles with the same hub. A timeout alone cannot
+   release a freeze because the hub may already have committed. Agents and other local tools remain
+   available during a freeze. Existing live-lease conflict and expiry rules still apply. The transfer
+   cannot split a task tree or silently drop a lease grant to fit a message.
+7. **Append-only wire proposal.** Phase B introduces `LocalTaskReviewRead` and `LocalTaskReviewDecide` as
+   `CommandRequest` 172 and 173, `LocalTaskBoardChanged` as `Event` 117, `local_board_node_id` as
+   `TaskSnapshot` 11, and `local_review_boards` as `Snapshot` 17. Phase C proposes `BoardJoinV2` and
+   `BoardJoinCommit` as `CommandRequest` 174 and 175 and `BoardJoinV2Result` as `CommandOk` 76.
+   Use the existing subtask call and review report result. Phase A already owns `CommandRequest` 176,
+   `Event` 118, `TaskSnapshot` 10 and `BoardCall` 10. Confirm the numbers on main before editing the
+   schema. Add golden fixtures for each new message and leave published fixtures intact.
+
+### Open questions for the maintainer
+
+- Should the first local opt-in be a node setting or an action available from the window and terminal client?
+  What should happen if the owner asks to disable Review while reports are pending?
+- Which closed tasks should promotion carry? The proposal requires all historical rows referenced by an
+  imported task's parent or dependency links. Decide whether to carry other Done tasks and their reports,
+  or keep them in a read-only local history.
+- Should a Review board that exceeds a single bounded transfer stay local until it fits, or should the first
+  promotion implementation support bounded chunks with one final atomic import?
+- How long should both stores retain completed handover receipts and task-ID mappings? Decide how a restored
+  node recovers when its last known hub has been permanently replaced and the transfer outcome is unknown.
+
+### Verification
+
+- Run fake agents against a disconnected local board, restart the node, and verify pending and decided
+  reports, blocked dependencies, subtask limits, scoped access, stale revisions and identical retries.
+  Concurrent decisions and failed store commits must leave exactly one recorded state.
+- Exercise unsupported nodes, hubs and clients, node policy denial, cross-project requests and oversized
+  promotion. Verify that refusals preserve the local board and that a legacy join cannot unload it.
+- Restart the node and hub before and after each durable transition. Drop and replay prepare and commit
+  replies. Verify one writer, one import, stable remapping, preserved reports and links, and recoverable
+  lease conflicts. Check the web window and terminal client against both writers and inspect both themes.
+
+Phase B is local Review and subtasks. Phase C is durable promotion. Both require maintainer acceptance of
+this amendment before implementation.
