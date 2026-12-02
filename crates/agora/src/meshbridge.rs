@@ -171,10 +171,16 @@ impl Shared {
                         );
                     }
                 }
+                // G021: without batches the node answers only a request of the batch (`initialize` in it, -32600 with its id), never
+                // a value that is not a valid request, even one whose id can be read (`refuse_batch`).
                 BatchItem::Answer(m) => {
-                    let has_id = matches!(&m, Message::ErrorResponse { id, .. } if !id.is_null());
-                    requests |= has_id;
-                    if batches || has_id {
+                    if batches {
+                        answers.push(m);
+                    } else if matches!(
+                        read_line(&item.to_string()),
+                        Line::One(Message::Request { .. })
+                    ) {
+                        requests = true;
                         answers.push(m);
                     }
                 }
@@ -774,6 +780,44 @@ mod tests {
             reply["id"].is_null() && reply["error"]["code"] == -32600,
             "{out}"
         );
+    }
+
+    /// G021: without batches a value of the batch that is not a valid request gets nothing of its own, even when its id can be read,
+    /// as from the node (`agora_mesh::mcp::refuse_batch`): such a batch with no request is one -32600 with id null. `initialize` in
+    /// a batch is a request and keeps its -32600 with its id.
+    #[test]
+    fn while_disconnected_a_batch_without_batching_answers_invalid_values_as_the_node() {
+        let node = |line: &[u8]| -> Vec<serde_json::Value> {
+            let items: Vec<serde_json::Value> = serde_json::from_slice(line).unwrap();
+            agora_mesh::mcp::refuse_batch(&items)
+                .iter()
+                .map(|m| serde_json::from_str(to_line(m).trim_end()).unwrap())
+                .collect()
+        };
+        for line in [
+            &br#"[{"jsonrpc":"1.0","id":5,"method":"ping"}]"#[..],
+            br#"[{"jsonrpc":"2.0","id":[1],"method":"ping"},{"jsonrpc":"2.0","method":"notifications/progress"}]"#,
+            br#"[{"jsonrpc":"2.0","id":6,"method":"initialize","params":{}}]"#,
+        ] {
+            let (shared, seen) = disconnected();
+            to_node(&shared, line);
+            let bridge: Vec<serde_json::Value> = written(&seen)
+                .lines()
+                .map(|l| serde_json::from_str(l).unwrap())
+                .collect();
+            assert_eq!(bridge, node(line), "{}", String::from_utf8_lossy(line));
+        }
+        // With a request in it, the request alone is answered (mesh.unavailable while the node is away).
+        let (shared, seen) = disconnected();
+        to_node(
+            &shared,
+            br#"[{"jsonrpc":"1.0","id":5,"method":"ping"},{"jsonrpc":"2.0","id":7,"method":"ping"}]"#,
+        );
+        let out = written(&seen);
+        assert_eq!(out.lines().count(), 1, "{out}");
+        let reply: serde_json::Value = serde_json::from_str(out.trim_end()).unwrap();
+        assert_eq!(reply["id"], 7, "{out}");
+        assert!(out.contains("mesh.unavailable"), "{out}");
     }
 
     /// #981: the requests of a batch sent to the node are in flight like single ones: the node's array answers them, and when the
