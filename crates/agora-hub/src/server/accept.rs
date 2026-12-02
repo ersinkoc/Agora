@@ -211,7 +211,12 @@ pub(super) async fn handle_within(
         .await
         .map_err(|_| ServeError::Silent)?
         .map_err(|e| ServeError::Transport(TransportError::Ws(e.to_string())))?;
-    let identity = crate::tls::identity(stream.get_ref().1.peer_certificates());
+    // ADR-0086 step 3: for a while after a takeover the acceptor also trusts the CA before; such a certificate is told apart here.
+    let previous_ca = state.hub.previous_ca(now_ms());
+    let identity = crate::tls::identity_with(
+        stream.get_ref().1.peer_certificates(),
+        previous_ca.as_deref(),
+    );
     // ADR-0065: a pairing machine presents no certificate; what binds its number to this TLS session is read here.
     let pairing = match (&identity, peer) {
         (None, Some(addr)) => crate::tls::pairing_exporter(stream.get_ref().1).map(|exporter| {
@@ -229,9 +234,15 @@ pub(super) async fn handle_within(
     let (conn, token) = upgrade(stream, opening).await?;
     match identity {
         Some(id) => {
-            let active = Enrollment::new(state.hub.store())
-                .is_active(&id.serial_hex)
-                .unwrap_or(false);
+            // ADR-0086 step 3: a certificate of the CA before a takeover counts only as the (serial, key) pair it was enrolled with:
+            // that CA's key could mint another certificate with the same serial.
+            let enrollment = Enrollment::new(state.hub.store());
+            let active = if id.from_previous_ca {
+                enrollment.is_active_with_key(&id.serial_hex, &id.key_hash)
+            } else {
+                enrollment.is_active(&id.serial_hex)
+            }
+            .unwrap_or(false);
             if !active {
                 return Err(ServeError::Protocol(
                     Error::new(ErrorCode::AuthDeviceRevoked).with("device_id", id.node_id.as_str()),
@@ -242,6 +253,7 @@ pub(super) async fn handle_within(
             if let Err(e) = Enrollment::new(state.hub.store()).note_connected(
                 &id.node_id,
                 &id.serial_hex,
+                (!id.from_previous_ca).then_some(&id.key_hash),
                 now_ms(),
             ) {
                 crate::log_line!("node {}: could not note its certificate: {e:?}", id.node_id);

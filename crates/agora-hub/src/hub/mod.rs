@@ -946,6 +946,69 @@ impl Hub {
         Ok(true)
     }
 
+    /// ADR-0086 step 3: makes `r` (a takeover's record, [`crate::hub_record::check_takeover`]) the record in force on this hub, which
+    /// holds the state imported from the hub it takes over from: the CA of the record before is kept (with the time) so that hub's
+    /// machines' certificates are taken for a while as known (serial, key) pairs, an audit row `hub.takeover[epoch=N]` names the owner's
+    /// device, and the record is published (an event of this hub, offered to its machines as they connect).
+    pub fn take_over(
+        &self,
+        r: &agora_protocol::v1::HubRecord,
+        now_ms: u64,
+    ) -> Result<(), agora_protocol::Error> {
+        use agora_protocol::{Error, ErrorCode};
+        let internal = |_| Error::new(ErrorCode::Internal).with("incident_id", "hub-takeover");
+        let current = self
+            .hub_record()
+            .ok_or_else(|| Error::new(ErrorCode::HubTakeoverNoRecord))?;
+        let facts = self.record_facts().ok_or_else(|| {
+            Error::new(ErrorCode::ProtocolCapabilityMissing).with("capability", "hub.record")
+        })?;
+        let group = self.group_id().map_err(internal)?;
+        let key = self.owner_device_key(&r.signer_device_id);
+        crate::hub_record::check_takeover(r, &group, &facts, &current, key.as_deref())?;
+        self.store
+            .set_setting(
+                crate::hub_record::PREVIOUS_CA_KEY,
+                current.ca_cert_pem.as_bytes(),
+            )
+            .map_err(internal)?;
+        self.store
+            .set_setting(
+                crate::hub_record::TAKEOVER_AT_KEY,
+                now_ms.to_string().as_bytes(),
+            )
+            .map_err(internal)?;
+        self.publish_hub_record(r.clone(), now_ms)
+            .map_err(internal)?;
+        let _ = crate::audit::Audit::new(&self.store).record(
+            now_ms,
+            "hub",
+            &format!("hub.takeover[epoch={}]", r.epoch),
+            &r.signer_device_id,
+            "took_over",
+        );
+        Ok(())
+    }
+
+    /// ADR-0086 step 3: the CA of the record this hub took over from (PEM), while its machines' certificates of it are still taken as
+    /// known (serial, key) pairs: [`crate::hub_record::OLD_CA_TRUST_MS`] after the takeover. `None` before any takeover and after.
+    pub fn previous_ca(&self, now_ms: u64) -> Option<String> {
+        let at = self
+            .store
+            .setting(crate::hub_record::TAKEOVER_AT_KEY)
+            .ok()
+            .flatten()
+            .and_then(|b| String::from_utf8(b).ok()?.trim().parse::<u64>().ok())?;
+        if now_ms.saturating_sub(at) >= crate::hub_record::OLD_CA_TRUST_MS {
+            return None;
+        }
+        self.store
+            .setting(crate::hub_record::PREVIOUS_CA_KEY)
+            .ok()
+            .flatten()
+            .and_then(|b| String::from_utf8(b).ok())
+    }
+
     /// ADR-0086 step 3: the gated record fetch (`GET /.well-known/agora/hub-record/<nonce>/<tag>`): the record in force (after a step
     /// down, the one it stepped down for), or `None`, answered as a path that does not exist.
     pub fn record_for_path(&self, path: &str, source: Option<std::net::IpAddr>) -> Option<Vec<u8>> {

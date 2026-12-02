@@ -203,9 +203,46 @@ pub fn check_proof(
     signed_by(r, signer_key)
 }
 
+/// ADR-0086 step 3: a takeover's record, made on the machine taking over (`agora hub takeover`), checked against its own facts and the
+/// record it takes over from (`current`, the export's): this group, the next epoch with serial 1, chained to `current`, a new CA (this
+/// hub's own, not the one before), only addresses this hub serves on, signed by one of the hub owner's own devices (`signer_key`).
+pub fn check_takeover(
+    r: &HubRecord,
+    group_id: &str,
+    facts: &Facts,
+    current: &HubRecord,
+    signer_key: Option<&[u8]>,
+) -> Result<(), Error> {
+    check_shape(r)?;
+    if r.group_id != group_id {
+        return Err(Error::new(ErrorCode::HubRecordOtherGroup));
+    }
+    if ca_fingerprint(&facts.ca_pem).as_deref() != Some(r.ca_fingerprint.as_str())
+        || r.ca_fingerprint == current.ca_fingerprint
+    {
+        return Err(invalid("ca_fingerprint"));
+    }
+    if r.addresses.iter().any(|a| !facts.addresses.contains(a)) {
+        return Err(invalid("addresses"));
+    }
+    if (r.epoch, r.serial) != (current.epoch.saturating_add(1), 1) {
+        return Err(invalid("epoch"));
+    }
+    if r.previous_record_hash != record_hash(current) {
+        return Err(invalid("previous_record_hash"));
+    }
+    signed_by(r, signer_key)
+}
+
 /// `settings` key of the record this hub stepped down for (protobuf): from then on it serves nobody (`hub.superseded`), also after a
 /// restart, until a takeover back.
 pub const SUPERSEDED_KEY: &str = "hub.superseded";
+
+/// ADR-0086 step 3: `settings` keys of a hub that took over: the CA of the record it took over from (PEM), and when (ms).
+pub const PREVIOUS_CA_KEY: &str = "hub.previous_ca";
+pub const TAKEOVER_AT_KEY: &str = "hub.takeover_at_ms";
+/// How long after a takeover the machines' certificates of the CA before are taken (as known (serial, key) pairs): their lifetime.
+pub const OLD_CA_TRUST_MS: u64 = 90 * 24 * 3600 * 1000;
 
 /// A record's protobuf bytes as kept (`settings`), or `None` when they are not one.
 pub fn decode(bytes: &[u8]) -> Option<HubRecord> {

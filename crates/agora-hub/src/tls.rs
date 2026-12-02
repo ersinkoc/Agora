@@ -34,6 +34,11 @@ pub struct NodeIdentity {
     pub serial_hex: String,
     /// When the certificate ends, in seconds since 1970 (ADR-0085: a renewal is refused after it).
     pub not_after_secs: i64,
+    /// ADR-0086 step 3: SHA-256 of the certificate's public key (as `ca::csr_key_hash` takes it from a request).
+    pub key_hash: [u8; 32],
+    /// ADR-0086 step 3: whether the certificate was issued by the CA of this hub's record before a takeover (`previous_ca_pem` given
+    /// and the signature its), rather than by this hub's own CA.
+    pub from_previous_ca: bool,
 }
 
 /// An acceptor that completes the handshake only for clients holding a certificate from `ca_cert_pem`.
@@ -125,8 +130,28 @@ pub fn pairing_exporter(conn: &rustls::ServerConnection) -> Option<[u8; 32]> {
 /// The identity in the client certificate of an established connection. `None` when the peer sent none (the
 /// verifier above already refuses that, so this is a second line of defence) or the name is unusable.
 pub fn identity(peer_certs: Option<&[CertificateDer<'_>]>) -> Option<NodeIdentity> {
+    identity_with(peer_certs, None)
+}
+
+/// [`identity`], telling a certificate of `previous_ca_pem` (the CA before a takeover, which the acceptor trusts for a while) from one
+/// of this hub's own CA, by its signature.
+pub fn identity_with(
+    peer_certs: Option<&[CertificateDer<'_>]>,
+    previous_ca_pem: Option<&str>,
+) -> Option<NodeIdentity> {
+    use sha2::{Digest, Sha256};
     let der = peer_certs?.first()?;
     let (_, cert) = x509_parser::parse_x509_certificate(der).ok()?;
+    let key_hash: [u8; 32] =
+        Sha256::digest(cert.public_key().subject_public_key.data.as_ref()).into();
+    let from_previous_ca = previous_ca_pem.is_some_and(|pem| {
+        CertificateDer::pem_slice_iter(pem.as_bytes())
+            .filter_map(Result::ok)
+            .any(|ca| {
+                x509_parser::parse_x509_certificate(ca.as_ref())
+                    .is_ok_and(|(_, ca)| cert.verify_signature(Some(ca.public_key())).is_ok())
+            })
+    });
     let node_id = cert
         .subject()
         .iter_common_name()
@@ -138,6 +163,8 @@ pub fn identity(peer_certs: Option<&[CertificateDer<'_>]>) -> Option<NodeIdentit
         node_id,
         serial_hex: cert.raw_serial_as_string().replace(':', ""),
         not_after_secs: cert.validity().not_after.timestamp(),
+        key_hash,
+        from_previous_ca,
     })
 }
 
@@ -268,5 +295,27 @@ mod tests {
     fn a_server_certificate_needs_a_name() {
         let ca = Ca::generate("ca").unwrap();
         assert!(ca.issue_server(&[]).is_err());
+    }
+
+    /// ADR-0086 step 3: the identity names the key's hash as a request's (`ca::csr_key_hash`) and tells a certificate of the CA before a
+    /// takeover from one of this hub's own.
+    #[test]
+    fn the_identity_knows_its_key_and_which_ca_issued_it() {
+        let (old, new) = (Ca::generate("old").unwrap(), Ca::generate("new").unwrap());
+        let (_, csr) = new_device_request().unwrap();
+        let cert = old.issue_node("laptop", &csr).unwrap().cert_pem;
+        let der: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(cert.as_bytes())
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let id = identity_with(Some(&der), Some(old.cert_pem())).unwrap();
+        assert_eq!(id.node_id, "laptop");
+        assert_eq!(id.key_hash, crate::ca::csr_key_hash(&csr).unwrap());
+        assert!(id.from_previous_ca);
+        assert!(
+            !identity_with(Some(&der), Some(new.cert_pem()))
+                .unwrap()
+                .from_previous_ca
+        );
+        assert!(!identity(Some(&der)).unwrap().from_previous_ca);
     }
 }

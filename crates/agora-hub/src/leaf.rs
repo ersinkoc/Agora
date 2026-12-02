@@ -58,6 +58,9 @@ pub struct Leaf {
     persist: Option<Persist>,
     /// Names added while the hub runs (`agora remote tailscale`); read at every `provision`.
     extra: Option<Extra>,
+    /// ADR-0086 step 3: the CA before a takeover, also trusted for client certificates for a while (each such certificate then counts
+    /// only as a known (serial, key) pair, checked by the caller). `None`: only this hub's own CA.
+    previous_ca: Option<String>,
     slot: TlsSlot,
     current: Mutex<Current>,
     /// How many times writing `server-cert.pem` failed after a certificate had been switched on (ADR-0085).
@@ -106,6 +109,7 @@ impl Leaf {
             interfaces,
             persist,
             extra: None,
+            previous_ca: None,
             slot: TlsSlot::new(acceptor, hash),
             current: Mutex::new(Current {
                 names,
@@ -122,6 +126,40 @@ impl Leaf {
     pub fn with_extra(mut self, extra: Extra) -> Self {
         self.extra = Some(extra);
         self
+    }
+
+    /// ADR-0086 step 3: also trust `previous_ca` (the CA of the record this hub took over from) for client certificates, from now on: a
+    /// new certificate is put in the slot at once with both. `None` changes nothing.
+    pub fn with_previous_ca(mut self, previous_ca: Option<String>) -> Result<Self, String> {
+        if previous_ca.is_none() {
+            return Ok(self);
+        }
+        self.previous_ca = previous_ca;
+        let mut cur = self.lock();
+        let (cert, key) = self
+            .ca
+            .issue_server(&cur.names)
+            .map_err(|e| e.to_string())?;
+        let hash = leaf_hash(&cert).map_err(|e| e.to_string())?;
+        let not_after_secs = cert_not_after_secs(&cert).map_err(|e| e.to_string())?;
+        let acceptor =
+            acceptor_with(&cert, &key, &self.client_roots(), true).map_err(|e| e.to_string())?;
+        self.slot.set(acceptor, hash);
+        cur.hash = hash;
+        cur.not_after_secs = not_after_secs;
+        drop(cur);
+        if let Some(save) = &self.persist {
+            save(&cert).map_err(|e| format!("server-cert.pem: {e}"))?;
+        }
+        Ok(self)
+    }
+
+    /// The CAs a client certificate may come from: this hub's own, and the one before a takeover while it is trusted.
+    fn client_roots(&self) -> String {
+        match &self.previous_ca {
+            Some(previous) => format!("{}\n{previous}", self.ca.cert_pem()),
+            None => self.ca.cert_pem().to_string(),
+        }
     }
 
     /// The slot the listener takes its acceptor from.
@@ -164,7 +202,7 @@ impl Leaf {
         let hash = leaf_hash(&cert).map_err(|e| e.to_string())?;
         let not_after_secs = cert_not_after_secs(&cert).map_err(|e| e.to_string())?;
         let acceptor =
-            acceptor_with(&cert, &key, self.ca.cert_pem(), true).map_err(|e| e.to_string())?;
+            acceptor_with(&cert, &key, &self.client_roots(), true).map_err(|e| e.to_string())?;
         self.slot.set(acceptor, hash);
         cur.hash = hash;
         cur.not_after_secs = not_after_secs;
@@ -250,7 +288,7 @@ impl Provision for Leaf {
         let hash = leaf_hash(&cert).map_err(|_| failed())?;
         let not_after_secs = cert_not_after_secs(&cert).map_err(|_| failed())?;
         let acceptor =
-            acceptor_with(&cert, &key, self.ca.cert_pem(), true).map_err(|_| failed())?;
+            acceptor_with(&cert, &key, &self.client_roots(), true).map_err(|_| failed())?;
         // Saved before it is switched on: when the file cannot be written nothing changes and the owner is told.
         if let Some(save) = &self.persist {
             save(&cert).map_err(|_| NamesFailure {

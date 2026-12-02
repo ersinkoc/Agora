@@ -291,9 +291,12 @@ impl<'a> Enrollment<'a> {
             "UPDATE devices SET revoked_ms = ?2 WHERE node_id = ?1 AND revoked_ms IS NULL",
             params![node_id, to_i64(now_ms)],
         )?;
+        // ADR-0086 step 3: the key the certificate is for, so a hub that took over can tell a machine's own certificate of the CA
+        // before from one minted with that CA's key and the same serial.
+        let key_hash = crate::ca::csr_key_hash(csr_pem)?;
         tx.execute(
-            "INSERT INTO devices (serial, node_id, enrolled_ms) VALUES (?1, ?2, ?3)",
-            params![issued.serial_hex, node_id, to_i64(now_ms)],
+            "INSERT INTO devices (serial, node_id, enrolled_ms, csr_key_hash) VALUES (?1, ?2, ?3, ?4)",
+            params![issued.serial_hex, node_id, to_i64(now_ms), key_hash.as_slice()],
         )?;
         tx.commit()?;
         self.lockout.succeeded();
@@ -329,9 +332,12 @@ impl<'a> Enrollment<'a> {
             "UPDATE devices SET revoked_ms = ?2 WHERE node_id = ?1 AND revoked_ms IS NULL",
             params![node_id, to_i64(now_ms)],
         )?;
+        // ADR-0086 step 3: the key the certificate is for, so a hub that took over can tell a machine's own certificate of the CA
+        // before from one minted with that CA's key and the same serial.
+        let key_hash = crate::ca::csr_key_hash(csr_pem)?;
         tx.execute(
-            "INSERT INTO devices (serial, node_id, enrolled_ms) VALUES (?1, ?2, ?3)",
-            params![issued.serial_hex, node_id, to_i64(now_ms)],
+            "INSERT INTO devices (serial, node_id, enrolled_ms, csr_key_hash) VALUES (?1, ?2, ?3, ?4)",
+            params![issued.serial_hex, node_id, to_i64(now_ms), key_hash.as_slice()],
         )?;
         tx.commit()?;
         Ok(issued)
@@ -566,11 +572,14 @@ impl<'a> Enrollment<'a> {
     }
 
     /// Notes that a machine connected with this certificate (the first time only), then applies the superseded-certificate revocation
-    /// to that machine alone (the global sweep is the daily one).
+    /// to that machine alone (the global sweep is the daily one). ADR-0086 step 3: `key_hash`, the SHA-256 of the presented
+    /// certificate's public key, is kept for a certificate enrolled before the key was recorded; only for a certificate of this hub's
+    /// own CA (the caller passes `None` for one of the CA before a takeover, whose key must already be known).
     pub fn note_connected(
         &self,
         node_id: &str,
         serial_hex: &str,
+        key_hash: Option<&[u8; 32]>,
         now_ms: u64,
     ) -> Result<(), EnrollError> {
         let mut conn = self.store.lock()?;
@@ -579,6 +588,12 @@ impl<'a> Enrollment<'a> {
             "UPDATE devices SET first_seen_ms = ?2 WHERE serial = ?1 AND node_id = ?3 AND first_seen_ms IS NULL",
             params![serial_hex, to_i64(now_ms), node_id],
         )?;
+        if let Some(hash) = key_hash {
+            tx.execute(
+                "UPDATE devices SET csr_key_hash = ?2 WHERE serial = ?1 AND node_id = ?3 AND csr_key_hash IS NULL",
+                params![serial_hex, hash.as_slice(), node_id],
+            )?;
+        }
         Self::revoke_superseded_in(&tx, Some(node_id), now_ms)?;
         tx.commit()?;
         Ok(())
@@ -637,6 +652,24 @@ impl<'a> Enrollment<'a> {
     }
 
     /// Is this certificate serial enrolled and not revoked? Unknown serials are not active.
+    /// ADR-0086 step 3: whether the certificate `serial_hex` is active and was issued for the key `key_hash` (SHA-256 of its public
+    /// key): how a hub that took over accepts a certificate of the CA before. A serial whose key was never recorded is not.
+    pub fn is_active_with_key(
+        &self,
+        serial_hex: &str,
+        key_hash: &[u8; 32],
+    ) -> Result<bool, EnrollError> {
+        let conn = self.store.lock()?;
+        let row: Option<(Option<i64>, Option<Vec<u8>>)> = conn
+            .query_row(
+                "SELECT revoked_ms, csr_key_hash FROM devices WHERE serial = ?1",
+                [serial_hex],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        Ok(matches!(row, Some((None, Some(k))) if k.as_slice() == key_hash.as_slice()))
+    }
+
     pub fn is_active(&self, serial_hex: &str) -> Result<bool, EnrollError> {
         let conn = self.store.lock()?;
         let revoked: Option<Option<i64>> = conn
@@ -711,6 +744,43 @@ mod tests {
             e.redeem(&ca, &code, "other", &csr, 3000),
             Err(EnrollError::BadCode)
         ));
+    }
+
+    /// ADR-0086 step 3: enrolment keeps the key a certificate is for; a certificate counts as a (serial, key) pair only with that key.
+    /// One enrolled before the key was kept gets it on its first connection with this hub's own CA, never from a later caller that
+    /// passes none (a certificate of the CA before a takeover), and a key already kept is never replaced.
+    #[test]
+    fn a_certificate_counts_as_a_serial_and_key_pair_only_with_its_own_key() {
+        let (store, ca, csr) = setup();
+        let mut e = Enrollment::new(&store);
+        let code = e.create_code(1000).unwrap();
+        let issued = e.redeem(&ca, &code, "laptop", &csr, 2000).unwrap();
+        let key = crate::ca::csr_key_hash(&csr).unwrap();
+        assert!(e.is_active_with_key(&issued.serial_hex, &key).unwrap());
+        let other = crate::ca::csr_key_hash(&crate::ca::new_device_request().unwrap().1).unwrap();
+        assert!(!e.is_active_with_key(&issued.serial_hex, &other).unwrap());
+        // A key kept is never replaced by what a connection presents.
+        e.note_connected("laptop", &issued.serial_hex, Some(&other), 3000)
+            .unwrap();
+        assert!(e.is_active_with_key(&issued.serial_hex, &key).unwrap());
+        // A row from before (no key kept): not a pair until a connection of this hub's own CA fills it; `None` fills nothing.
+        store
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO devices (serial, node_id, enrolled_ms) VALUES ('ab', 'old', 1)",
+                [],
+            )
+            .unwrap();
+        assert!(!e.is_active_with_key("ab", &key).unwrap());
+        e.note_connected("old", "ab", None, 4000).unwrap();
+        assert!(!e.is_active_with_key("ab", &key).unwrap());
+        e.note_connected("old", "ab", Some(&key), 5000).unwrap();
+        assert!(e.is_active_with_key("ab", &key).unwrap());
+        // Revoked: never.
+        e.redeem(&ca, &e.create_code(6000).unwrap(), "laptop", &csr, 7000)
+            .unwrap();
+        assert!(!e.is_active_with_key(&issued.serial_hex, &key).unwrap());
     }
 
     #[test]
@@ -1095,7 +1165,8 @@ mod tests {
         let t = 1_000_000 + HOUR;
         let newest = e.renew(&ca, &from(&old, "a", end), &csr, t).unwrap();
         // The machine moved to the newest certificate: it has connected with it (otherwise it would be the lost-answer case).
-        e.note_connected("a", &newest.serial_hex, t + 1).unwrap();
+        e.note_connected("a", &newest.serial_hex, None, t + 1)
+            .unwrap();
         // The old one is still active (grace) and may still connect, but it may not renew, now or later.
         assert!(e.is_active(&old).unwrap());
         for later in [t + 1, t + HOUR, t + 5 * HOUR] {
@@ -1120,7 +1191,7 @@ mod tests {
             )
             .unwrap();
         assert!(e.is_active(&third.serial_hex).unwrap());
-        e.note_connected("a", &third.serial_hex, t + 2 * HOUR + 101)
+        e.note_connected("a", &third.serial_hex, None, t + 2 * HOUR + 101)
             .unwrap();
         // The newest is now the third; the second is superseded as well.
         assert_eq!(
@@ -1153,7 +1224,8 @@ mod tests {
         let (_, csr) = new_device_request().unwrap();
         let t = 1_000_000 + HOUR;
         let newest = e.renew(&ca, &from(&old, "a", end), &csr, t).unwrap();
-        e.note_connected("a", &newest.serial_hex, t + 1).unwrap();
+        e.note_connected("a", &newest.serial_hex, None, t + 1)
+            .unwrap();
         // 100 refusals of the same kind in an hour: one row, with the node, reason and the serial that was presented.
         for i in 0..100 {
             let _ = e.renew(&ca, &from(&old, "a", end), &csr, t + 1 + i);
@@ -1441,14 +1513,15 @@ mod tests {
             .unwrap()
             .serial_hex;
         // Connecting with the old one starts nothing; the new one has not connected yet.
-        e.note_connected("laptop", &old, t0 + 1).unwrap();
+        e.note_connected("laptop", &old, None, t0 + 1).unwrap();
         assert_eq!(e.revoke_superseded(t0 + 30 * DAY).unwrap(), 0);
         assert!(e.is_active(&old).unwrap());
         // The machine first connects with the new one at t1; the old one lives on for a week less a moment...
         let t1 = t0 + 2 * HOUR;
-        e.note_connected("laptop", &new, t1).unwrap();
+        e.note_connected("laptop", &new, None, t1).unwrap();
         // ...and a later connection with it does not move the start.
-        e.note_connected("laptop", &new, t1 + 3 * DAY).unwrap();
+        e.note_connected("laptop", &new, None, t1 + 3 * DAY)
+            .unwrap();
         assert!(e.is_active(&old).unwrap());
         assert_eq!(
             e.revoke_superseded(t1 + SUPERSEDED_GRACE_MS - 1).unwrap(),
@@ -1579,7 +1652,7 @@ mod tests {
         let t = 1_000_000 + HOUR;
         let b = e.renew(&ca, &from(&a, "n", end), &csr, t).unwrap();
         assert!(e.renew(&ca, &from(&a, "n", end), &csr, t + 1).is_ok());
-        e.note_connected("n", &b.serial_hex, t + 2).unwrap();
+        e.note_connected("n", &b.serial_hex, None, t + 2).unwrap();
         assert_eq!(
             refusal(e.renew(&ca, &from(&a, "n", end), &csr, t + 3)),
             "superseded"
@@ -1639,7 +1712,7 @@ mod tests {
         let (_, csr_c) = new_device_request().unwrap();
         let t = 1_000_000 + HOUR;
         let b = e.renew(&ca, &from(&a, "n", end), &csr_b, t).unwrap();
-        e.note_connected("n", &b.serial_hex, t + 1).unwrap();
+        e.note_connected("n", &b.serial_hex, None, t + 1).unwrap();
         // The next renewal (from B, the newest) issues C; the answer is lost.
         let c = e
             .renew(&ca, &from(&b.serial_hex, "n", end), &csr_c, t + 2 * HOUR)
@@ -1663,7 +1736,7 @@ mod tests {
         let (x, x_end) = enrolled(&store, &ca, "x", 1_000_000);
         let (_, csr_x) = new_device_request().unwrap();
         let y = e.renew(&ca, &from(&x, "x", x_end), &csr_x, t).unwrap();
-        e.note_connected("x", &y.serial_hex, t + 1).unwrap();
+        e.note_connected("x", &y.serial_hex, None, t + 1).unwrap();
         assert_eq!(
             refusal(e.renew(&ca, &from(&x, "x", x_end), &csr_x, t + 2)),
             "superseded"

@@ -517,6 +517,9 @@ fn start_leaf(
     }
     let remote_dir = dir.to_path_buf();
     let leaf = leaf.with_extra(Box::new(move || crate::remotecmd::saved_names(&remote_dir)));
+    // ADR-0086 step 3: after a takeover, the machines' certificates of the CA before are taken for a while (each as the known
+    // (serial, key) pair the hub checks), until each renewed from this hub.
+    let leaf = leaf.with_previous_ca(state.hub.previous_ca(server::now_ms()))?;
     Ok(Arc::new(leaf))
 }
 

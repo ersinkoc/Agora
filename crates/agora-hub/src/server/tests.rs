@@ -2875,6 +2875,110 @@ mod takeover_tests {
         assert_eq!(hub.step_down(&r, "n1", 5), Ok(true));
     }
 
+    /// ADR-0086 step 3: the machine taking over publishes the next epoch's record: serial 1, chained to the record before, its own new
+    /// CA and addresses, signed by the owner's own device. It keeps the CA before (with the time) for 90 days of (serial, key) pairs.
+    /// The same CA, a skipped epoch, a broken chain, an address it does not serve, another person's device, or no record before: refused.
+    #[test]
+    fn a_takeover_publishes_the_next_epoch_with_a_new_ca_and_keeps_the_ca_before() {
+        let (hub, mine, theirs, _) = setup();
+        let before = hub.hub_record().unwrap();
+        let ca = crate::ca::Ca::generate("mac").unwrap();
+        let pem = ca.cert_pem().to_string();
+        let facts_pem = pem.clone();
+        hub.set_record_facts(Box::new(move || {
+            Some(crate::hub_record::Facts {
+                name: "mac".into(),
+                addresses: vec!["mac.local:7443".into()],
+                ca_pem: facts_pem.clone(),
+            })
+        }));
+        let record = |epoch: u64, pem: &str, prev: String, address: &str| v1::HubRecord {
+            group_id: before.group_id.clone(),
+            epoch,
+            serial: 1,
+            hub_name: "mac".into(),
+            addresses: vec![address.into()],
+            ca_fingerprint: crate::hub_record::ca_fingerprint(pem).unwrap(),
+            ca_cert_pem: pem.into(),
+            previous_record_hash: prev,
+            issued_at_ms: 1,
+            ..Default::default()
+        };
+        let chained = crate::hub_record::record_hash(&before);
+        let code = |r: v1::HubRecord| hub.take_over(&r, 10).unwrap_err().code;
+        let invalid = ErrorCode::HubRecordInvalid;
+        assert_eq!(
+            code(signed(
+                &mine,
+                "browser-1",
+                record(2, &before.ca_cert_pem, chained.clone(), "mac.local:7443")
+            )),
+            invalid
+        );
+        assert_eq!(
+            code(signed(
+                &mine,
+                "browser-1",
+                record(3, &pem, chained.clone(), "mac.local:7443")
+            )),
+            invalid
+        );
+        assert_eq!(
+            code(signed(
+                &mine,
+                "browser-1",
+                record(2, &pem, "0".repeat(64), "mac.local:7443")
+            )),
+            invalid
+        );
+        assert_eq!(
+            code(signed(
+                &mine,
+                "browser-1",
+                record(2, &pem, chained.clone(), "evil:1")
+            )),
+            invalid
+        );
+        assert_eq!(
+            code(signed(
+                &theirs,
+                "browser-9",
+                record(2, &pem, chained.clone(), "mac.local:7443")
+            )),
+            ErrorCode::HubRecordUntrusted
+        );
+        assert_eq!(hub.hub_record(), Some(before.clone()));
+        assert_eq!(hub.previous_ca(10), None);
+        let r = signed(
+            &mine,
+            "browser-1",
+            record(2, &pem, chained, "mac.local:7443"),
+        );
+        hub.take_over(&r, 10).unwrap();
+        assert_eq!(hub.hub_record(), Some(r));
+        assert_eq!(hub.hub_epoch(), 2);
+        assert_eq!(hub.previous_ca(10 + 1000), Some(before.ca_cert_pem.clone()));
+        assert_eq!(
+            hub.previous_ca(10 + crate::hub_record::OLD_CA_TRUST_MS),
+            None
+        );
+        let rows = crate::audit::Audit::new(hub.store())
+            .list(0, None, 100)
+            .unwrap();
+        assert!(rows.iter().any(|r| r.action == "hub.takeover[epoch=2]"));
+        // A hub with no record before has nothing to take over from.
+        let fresh = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        let any = signed(
+            &mine,
+            "browser-1",
+            record(2, &pem, String::new(), "mac.local:7443"),
+        );
+        assert_eq!(
+            fresh.take_over(&any, 10).unwrap_err().code,
+            ErrorCode::HubTakeoverNoRecord
+        );
+    }
+
     /// The gated record fetch: the tag of this hub's group over a fresh nonce gets the record (after a step down, the one it stepped
     /// down for); a wrong tag, a nonce answered before, another path, or a fourth try from one source within ten seconds gets nothing.
     #[test]

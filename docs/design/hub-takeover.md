@@ -189,6 +189,17 @@ until the person opens the new one (ADR-0086 section 5, stated there).
 - On the machine's side, a hub refused at its `Welcome` (the epoch floor) does not end the dial round: the next address is tried at
   once. The partition tests show it end to end (P2).
 
+**As built (the hub's second step).**
+- **Recording the key.** Enrolment and pairing keep each certificate's key hash in `devices.csr_key_hash`, which renewal already
+  did. A certificate enrolled before that gets its key hash on its first connection with the hub's own CA. A certificate of the CA
+  before never fills it.
+- **Trusting the CA before.** A hub that took over (settings `hub.previous_ca` and `hub.takeover_at_ms`) also trusts that CA for
+  client certificates for 90 days (`Leaf::with_previous_ca`). It tells such a certificate apart by its signature
+  (`tls::identity_with`) and takes it only as an enrolled, unrevoked serial whose recorded key hash is the presented key's
+  (`Enrollment::is_active_with_key`).
+- **The takeover record.** `hub_record::check_takeover` and `Hub::take_over` make the next epoch's record the one in force, keep
+  the CA before, and write `hub.takeover[epoch=N]` to the audit trail. `agora hub takeover` uses them.
+
 ## 4. Partition tests (real processes, `agora-fake-agent`, Linux; a TCP proxy in the harness cuts links)
 
 Every test asserts that the fake agent's pid and its output sequence never break, and that no node waits on a hub.
