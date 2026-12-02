@@ -143,6 +143,7 @@ async fn node(
         capabilities: capabilities.iter().map(|c| (*c).to_string()).collect(),
         build: "t".into(),
         locale: None,
+        hub_record: None,
     };
     c.send(&f(STREAM_CONTROL, kinds::HELLO, hello.encode_to_vec()))
         .await

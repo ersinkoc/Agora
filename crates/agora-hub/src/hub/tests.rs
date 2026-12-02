@@ -146,6 +146,7 @@ mod hub_tests {
             capabilities: vec![],
             build: "t".into(),
             locale: None,
+            hub_record: None,
         }
     }
 

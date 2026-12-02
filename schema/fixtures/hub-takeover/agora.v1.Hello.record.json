@@ -1,0 +1,8 @@
+{
+  "role": "ROLE_NODE",
+  "protocolGenerations": [1],
+  "capabilities": ["hub.record"],
+  "build": "0.3.52",
+  "knownHubEpoch": "2",
+  "hubRecord": { "groupId": "0123456789abcdef0123456789abcdef", "epoch": "2", "serial": "1", "hubName": "mac", "addresses": ["mac.local:7443"], "caFingerprint": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752", "caCertPem": "-----BEGIN CERTIFICATE-----", "previousRecordHash": "470863cb0fdefdea896a669e878d932136426a79aedd2cab6f44f483807c9496", "issuedAtMs": "1700000000000", "signerDeviceId": "tui-a1b2c3", "signature": "AQID" }
+}

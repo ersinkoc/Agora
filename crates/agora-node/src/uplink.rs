@@ -106,6 +106,8 @@ impl Uplink {
             locale: None,
             // ADR-0086 step 2: a hub behind this epoch refuses the connection (`hub.superseded`) instead of serving it.
             known_hub_epoch: self.known_hub_epoch,
+            // ADR-0086 step 3: the proof a hub behind steps down on; sent once the node's side of step 3 is built.
+            hub_record: None,
         })
     }
 

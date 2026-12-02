@@ -1244,6 +1244,32 @@ node with no record, a refused record or no hub keeps its agents running.
   why. Windows send no `Hello`, so only machines fence. With one hub at epoch 1 this does not happen
   in use; it is there for ADR-0086 step 3.
 
+### Hub takeover (ADR-0086 step 3, M3.9)
+
+All additions; the design is `docs/design/hub-takeover.md`. Being built: until each part lands, a hub and a node behave as step 2
+says, and the new fields are absent or ignored.
+- **`Hello.hub_record`** (7, `HubRecord`): a machine's kept record, when it has one. A hub whose epoch is lower checks it as a machine
+  would (an owner device of its own, not limited or revoked; its group; a higher epoch). If it holds, the hub steps down:
+  - it records the record and an audit row;
+  - it keeps its database as `superseded-<epoch>.db`;
+  - it offers the record to its connected machines;
+  - from then on it refuses every connection with `hub.superseded`, also after a restart.
+
+  `known_hub_epoch` alone stays a claim (step 2).
+- **A machine follows a takeover.** A record of a higher epoch may name a CA the machine does not pin yet:
+  - the machine adds that CA to its pinned bundle, then renews its certificate there (`RenewRequest`, ADR-0085);
+  - after the renewal it drops the old CA. Until then it keeps the old CA only for the record's own addresses;
+  - it refuses any hub whose `Welcome.hub_epoch` is below the epoch it follows, whatever certificate that hub presents.
+- **The new hub and the old CA.** For 90 days after a takeover, the new hub accepts a client certificate of the previous CA only when
+  all of these hold:
+  - its serial is in the imported `devices` table, not revoked;
+  - the SHA-256 of its public key equals the one recorded for that serial (`devices.csr_key_hash`, written at enrolment and on a
+    machine's first connection).
+- **Finding the hub again:** `AGORA-FIND1` and `GET /.well-known/agora/hub-record/<nonce>/<tag>` (`docs/specs/pairing.md`, vectors
+  `schema/fixtures/signing/hub-find-v1.json`). `HubAnnouncement.epoch` (7) is set in answer to `AGORA-FIND1` only.
+- **`agora hub takeover --from EXPORT`.** Before any change it refuses with `hub.takeover_no_record`, `hub.takeover_not_owner`
+  (`device_id`), `hub.takeover_other_group` or `hub.takeover_serving`.
+
 ### Pairing (ADR-0065)
 
 The hub answers these messages (`schema/agora/v1/pairing.proto`, `docs/specs/pairing.md` is the design and section 12 says how the hub core

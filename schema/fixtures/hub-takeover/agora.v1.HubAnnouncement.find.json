@@ -1,0 +1,7 @@
+{
+  "name": "mac",
+  "port": 7443,
+  "version": "0.3.52",
+  "addresses": ["192.168.1.30"],
+  "epoch": "2"
+}

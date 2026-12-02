@@ -47,6 +47,9 @@ message HubAnnouncement {
   // interface it heard the reply on (an IPv6 reply comes from a link-local address no certificate can name), and the CA fingerprint the
   // person confirms stays the trust step. Empty in answer to `AGORA-DISCO1` and from an older hub.
   repeated string addresses = 6;
+  // ADR-0086 step 3 (M3.9): the hub's current epoch, in answer to an `AGORA-FIND1` request only (docs/specs/pairing.md), whose tag
+  // matched this hub's group; 0 in answer to DISCO.
+  uint64 epoch = 7;
 }
 
 // ---- machine, on the pairing connection (hub-side: refused with `pair.closed` while the switch is closed) ----

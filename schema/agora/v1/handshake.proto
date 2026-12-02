@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package agora.v1;
 
+import "agora/v1/devices.proto";
+
 // Connection lifecycle messages (docs/specs/protocol.md section 1), sent on the control stream.
 
 enum Role {
@@ -35,6 +37,10 @@ message Hello {
   // ADR-0086 step 2 (M3.9): the highest hub epoch the sender accepted a record for (0: none). A hub whose own epoch is lower refuses
   // the connection with `hub.superseded` and says so.
   uint64 known_hub_epoch = 6;
+  // ADR-0086 step 3 (M3.9): the sender's hub record, when it keeps one. A hub whose epoch is lower checks it as a machine would (the
+  // owner's signature, its group, a higher epoch) and, if it holds, steps down (docs/design/hub-takeover.md section 3): proof, where
+  // `known_hub_epoch` alone is a claim. Absent from windows and from a machine with no record.
+  optional HubRecord hub_record = 7;
 }
 
 // Reply to Hello with the agreed parameters.

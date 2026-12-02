@@ -256,6 +256,7 @@ pub(crate) mod tests {
             capabilities: vec!["terminal.raw".into(), "unknown.thing".into()],
             build: "t".into(),
             locale: None,
+            hub_record: None,
         }
     }
 

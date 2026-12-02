@@ -210,6 +210,10 @@ hub-record_stale = That hub record is older than the one this machine keeps (epo
 hub-record_conflict = Two different hub records claim epoch { $epoch }, record { $serial }. This machine keeps the one it had until the owner publishes a newer one.
 hub-record_other_group = That hub record is for another Agora, not the one this machine joined. Nothing was changed.
 hub-superseded = That hub is behind: this machine follows a newer hub (epoch { $epoch }), so the hub served nothing on this connection.
+hub-takeover_no_record = That export has no hub record yet, so there is nothing to take over from. Open the old hub's window as its owner and confirm its address first. Nothing was changed.
+hub-takeover_not_owner = This machine's terminal key ({ $device_id }) is not one of the owner's devices, so it cannot sign a takeover. Trust it and mark it as the owner's with "agora node trust" on this machine first. Nothing was changed.
+hub-takeover_other_group = This machine joined another Agora than the one in that export. Nothing was changed.
+hub-takeover_serving = A hub already runs from this machine's hub folder. Nothing was changed.
 internal = Something went wrong. Reference: { $incident_id }.
 
 chat-history_unavailable = The earlier saved conversation is unavailable.

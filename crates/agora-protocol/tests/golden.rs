@@ -237,6 +237,10 @@ fn project_metadata_matches_additive_fixtures() {
         ("hub-record", "Snapshot", "record"),
         ("hub-record", "Hello", "epoch"),
         ("hub-record", "Welcome", "epoch"),
+        // ADR-0086 step 3 (M3.9): a machine's record in its Hello (the proof a hub behind steps down on), and the answer to an
+        // `AGORA-FIND1` request with the hub's epoch.
+        ("hub-takeover", "Hello", "record"),
+        ("hub-takeover", "HubAnnouncement", "find"),
         ("task-anchor", "CommandRequest", "claim"),
         ("task-anchor", "CommandRequest", "conversation"),
         ("task-anchor", "Event", "capture"),

@@ -68,6 +68,7 @@ async fn linked() -> (Arc<ServerState>, Conn<TcpStream>) {
     let mut c = ws::connect(s, &format!("ws://{addr}/")).await.unwrap();
     let hello = v1::Hello {
         known_hub_epoch: 0,
+        hub_record: None,
         role: v1::Role::Node as i32,
         protocol_generations: vec![1],
         capabilities: vec!["preview.v1".into()],

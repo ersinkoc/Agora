@@ -204,6 +204,12 @@ pub enum ErrorCode {
     HubRecordConflict,
     HubRecordOtherGroup,
     HubSuperseded,
+    // ADR-0086 step 3 (M3.9): `agora hub takeover` refused before any change: the export has no record to follow, this machine's
+    // terminal key is not one of the owner's devices, its own machine joined another installation, or a hub already serves here.
+    HubTakeoverNoRecord,
+    HubTakeoverNotOwner,
+    HubTakeoverOtherGroup,
+    HubTakeoverServing,
     Internal,
     /// A code this build does not know (sent by a newer peer).
     Unknown(String),
@@ -374,6 +380,10 @@ impl ErrorCode {
         ErrorCode::HubRecordConflict,
         ErrorCode::HubRecordOtherGroup,
         ErrorCode::HubSuperseded,
+        ErrorCode::HubTakeoverNoRecord,
+        ErrorCode::HubTakeoverNotOwner,
+        ErrorCode::HubTakeoverOtherGroup,
+        ErrorCode::HubTakeoverServing,
         ErrorCode::Internal,
     ];
 
@@ -541,6 +551,10 @@ impl ErrorCode {
             ErrorCode::HubRecordConflict => "hub.record_conflict",
             ErrorCode::HubRecordOtherGroup => "hub.record_other_group",
             ErrorCode::HubSuperseded => "hub.superseded",
+            ErrorCode::HubTakeoverNoRecord => "hub.takeover_no_record",
+            ErrorCode::HubTakeoverNotOwner => "hub.takeover_not_owner",
+            ErrorCode::HubTakeoverOtherGroup => "hub.takeover_other_group",
+            ErrorCode::HubTakeoverServing => "hub.takeover_serving",
             ErrorCode::Internal => "internal",
             ErrorCode::Unknown(s) => s,
         }
@@ -719,6 +733,11 @@ impl ErrorCode {
             ErrorCode::HubRecordConflict => &["epoch", "serial"],
             ErrorCode::HubRecordOtherGroup => &[],
             ErrorCode::HubSuperseded => &["epoch"],
+            // ADR-0086 step 3 (M3.9).
+            ErrorCode::HubTakeoverNoRecord => &[],
+            ErrorCode::HubTakeoverNotOwner => &["device_id"],
+            ErrorCode::HubTakeoverOtherGroup => &[],
+            ErrorCode::HubTakeoverServing => &[],
             ErrorCode::Internal => &["incident_id"],
             ErrorCode::Unknown(_) => &[],
         }

@@ -279,7 +279,7 @@ newer than the program, larger than 64 GiB, a hub answering from the folder, or 
 database is kept as `hub.db.before-import-<UTC date-time>`). It never touches the CA: step 1 is the same hub moved with its `ca.pem` and
 `ca.key` carried by hand (`docs/design/backup-restore.md`); into another CA every machine joins again, and rotation is step 3.
 
-Step 2 (the signed hub record), being built (M3.9; schema first): `docs/specs/protocol.md` "The hub record", threat model T102. Decided
+Step 2 (the signed hub record), built (M3.9; schema first): `docs/specs/protocol.md` "The hub record", threat model T102. Decided
 with agent-113 under the maintainer's approval of 2026-12-02, within this ADR's section 4:
 - **`serial` beside `epoch`.** The epoch counts takeovers (fencing compares it); the serial counts records of the same hub (its
   addresses or name changed), so an address change is not a takeover. Order is `(epoch, serial)`. `previous_epoch` is not carried: the
@@ -299,7 +299,17 @@ with agent-113 under the maintainer's approval of 2026-12-02, within this ADR's 
 - **Built so far:** the schema (79b2ae99d); the hub (e7b7d7fec: group id, draft, publish checks, the record as a hub event shown to the
   owner's full window only, offers on publish and on connect, fencing that records a machine's claim of a newer epoch); the owner mark on
   machines (36b1fb35a); the machine's side (checks an offered record, keeps it in `<data>/hub-record`, states its epoch in its `Hello`,
-  dials the record's addresses after its link's, `agora status`). The window's card that drafts and signs the record is next.
+  dials the record's addresses after its link's, `agora status`); the window's card that drafts and signs the record (25f5cc661);
+  `agora hub record` (416e6339a). Step 2 is done.
+
+Step 3 (manual takeover), being built: the design agreed with agent-113 on 2026-12-02 is `docs/design/hub-takeover.md`. It keeps this
+ADR's choices (option E, fencing by epoch, manual only), and adds:
+- no dormant standby service yet (step 4, where replication needs it);
+- the CLI signs with the machine's terminal key;
+- the old CA is accepted as a list of (serial, key) pairs;
+- discovery and the record fetch are bound to the group id by an HMAC tag, never sent in clear;
+- a hub steps down only on a machine's proof (`Hello.hub_record`) and stays down;
+- "apply again" for divergent work waits for step 4.
 
 ## Amendment (2026-11-17): the Windows measurements
 After the first text, the Windows developer measured on a real Windows 11 machine (release 0.3.16, hub started non-elevated as a logon task would, 39 minutes) and reviewed section 8.

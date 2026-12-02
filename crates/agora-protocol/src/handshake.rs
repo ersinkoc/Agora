@@ -174,6 +174,7 @@ mod tests {
             build: "test".into(),
             locale: None,
             known_hub_epoch: 0,
+            hub_record: None,
         }
     }
 

@@ -209,6 +209,10 @@ hub-record_stale = Bu hub kaydı, bu makinenin tuttuğundan eski (dönem { $epoc
 hub-record_conflict = İki farklı hub kaydı dönem { $epoch }, kayıt { $serial } olduğunu söylüyor. Bu makine, sahip daha yeni bir kayıt yayımlayana kadar elindekini tutar.
 hub-record_other_group = Bu hub kaydı başka bir Agora'ya ait, bu makinenin katıldığına değil. Hiçbir şey değişmedi.
 hub-superseded = O hub geride: bu makine daha yeni bir hub'ı izliyor (dönem { $epoch }), bu yüzden hub bu bağlantıda hiçbir şey sunmadı.
+hub-takeover_no_record = Bu dışa aktarmada henüz hub kaydı yok, devralınacak bir şey yok. Önce eski hub'ın penceresini sahibi olarak açıp adresini onaylayın. Hiçbir şey değişmedi.
+hub-takeover_not_owner = Bu makinenin terminal anahtarı ({ $device_id }) sahibin cihazlarından biri değil, bu yüzden devralmayı imzalayamaz. Önce bu makinede "agora node trust" ile güvenilir ve sahibin olarak işaretleyin. Hiçbir şey değişmedi.
+hub-takeover_other_group = Bu makine, o dışa aktarmadakinden başka bir Agora'ya katılmış. Hiçbir şey değişmedi.
+hub-takeover_serving = Bu makinenin hub klasöründen zaten bir hub çalışıyor. Hiçbir şey değişmedi.
 internal = Bir şeyler ters gitti. Olay numarası: { $incident_id }.
 
 chat-history_unavailable = Önceki kayıtlı konuşma kullanılamıyor.

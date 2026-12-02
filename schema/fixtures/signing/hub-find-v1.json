@@ -1,0 +1,41 @@
+{
+ "about": "ADR-0086 step 3 (M3.9): the group-bound tags of AGORA-FIND1 and of the hub-record GET. The key is the 16 bytes the group id's 32 lowercase hex digits encode; find_tag = HMAC-SHA256(key, \"agora-find1\" || nonce), record_tag = HMAC-SHA256(key, \"agora-record\" || nonce), both lowercase hex. An AGORA-FIND1 request is the 11 bytes AGORA-FIND1, the 16-byte nonce and the 32-byte find tag, padded with zero bytes to 512. Computed with Python's hmac module, independently of the Rust code.",
+ "cases": [
+  {
+   "group_id": "0123456789abcdef0123456789abcdef",
+   "nonce": "000102030405060708090a0b0c0d0e0f",
+   "find_tag": "41239f0fd4ceba193476d9a957bc172d23d54912321754f001d92367426bef22",
+   "record_tag": "73e8e01454013817e3a5c289dcb47f466269848756ea63018fb958323251ba2f",
+   "find_request_head_hex": "41474f52412d46494e4431000102030405060708090a0b0c0d0e0f41239f0fd4ceba193476d9a957bc172d23d54912321754f001d92367426bef22",
+   "find_request_len": 512,
+   "record_path": "/.well-known/agora/hub-record/000102030405060708090a0b0c0d0e0f/73e8e01454013817e3a5c289dcb47f466269848756ea63018fb958323251ba2f"
+  },
+  {
+   "group_id": "0123456789abcdef0123456789abcdef",
+   "nonce": "ffeeddccbbaa99887766554433221100",
+   "find_tag": "e551da5722d7a07f06ffa843b080e7a0409c8b10f3927ca0315ea70ddd58cc07",
+   "record_tag": "1eb000974c36e9d41b67155ead94817ea4c8869792af0cedec23df582b2b3e43",
+   "find_request_head_hex": "41474f52412d46494e4431ffeeddccbbaa99887766554433221100e551da5722d7a07f06ffa843b080e7a0409c8b10f3927ca0315ea70ddd58cc07",
+   "find_request_len": 512,
+   "record_path": "/.well-known/agora/hub-record/ffeeddccbbaa99887766554433221100/1eb000974c36e9d41b67155ead94817ea4c8869792af0cedec23df582b2b3e43"
+  },
+  {
+   "group_id": "fedcba9876543210fedcba9876543210",
+   "nonce": "000102030405060708090a0b0c0d0e0f",
+   "find_tag": "fb80ada2235279c5209e615d237d825c72052a9d30afede68b831182a21b7e0c",
+   "record_tag": "66b889465ea5da386610c1c21bbb8cac9f9d050c0b2069133aeb81abf42eda65",
+   "find_request_head_hex": "41474f52412d46494e4431000102030405060708090a0b0c0d0e0ffb80ada2235279c5209e615d237d825c72052a9d30afede68b831182a21b7e0c",
+   "find_request_len": 512,
+   "record_path": "/.well-known/agora/hub-record/000102030405060708090a0b0c0d0e0f/66b889465ea5da386610c1c21bbb8cac9f9d050c0b2069133aeb81abf42eda65"
+  },
+  {
+   "group_id": "fedcba9876543210fedcba9876543210",
+   "nonce": "ffeeddccbbaa99887766554433221100",
+   "find_tag": "8afac2eea257b9072829f2fb438a76d77745e2068d6c083209eb5652adbb36cc",
+   "record_tag": "0d2601dea099448e629063b04094ca04d9c5cfa2a92144b47126b3fb99be408a",
+   "find_request_head_hex": "41474f52412d46494e4431ffeeddccbbaa998877665544332211008afac2eea257b9072829f2fb438a76d77745e2068d6c083209eb5652adbb36cc",
+   "find_request_len": 512,
+   "record_path": "/.well-known/agora/hub-record/ffeeddccbbaa99887766554433221100/0d2601dea099448e629063b04094ca04d9c5cfa2a92144b47126b3fb99be408a"
+  }
+ ]
+}

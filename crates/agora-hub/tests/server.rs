@@ -176,6 +176,7 @@ async fn node_conn(
 async fn handshake(c: &mut Conn<TcpStream>) -> v1::ResumeOk {
     let hello = v1::Hello {
         known_hub_epoch: 0,
+        hub_record: None,
         role: v1::Role::Node as i32,
         protocol_generations: vec![1],
         capabilities: vec![],
@@ -683,6 +684,7 @@ async fn over_tls_the_certificate_decides_who_a_peer_is_and_revocation_is_immedi
     .await;
     let hello = v1::Hello {
         known_hub_epoch: 0,
+        hub_record: None,
         role: v1::Role::Node as i32,
         protocol_generations: vec![1],
         capabilities: vec![],
@@ -1629,6 +1631,7 @@ async fn a_hub_not_in_team_mode_tells_its_window_owner_and_a_node_is_told_no_rol
     let (mut node, _t) = node_conn(&st, "n1").await;
     let hello = v1::Hello {
         known_hub_epoch: 0,
+        hub_record: None,
         role: v1::Role::Node as i32,
         protocol_generations: vec![1],
         capabilities: vec![],
@@ -1893,6 +1896,7 @@ async fn a_member_browses_and_starts_only_inside_a_project_granted_on_that_machi
     let (mut node, _t) = node_conn(&st, "n1").await;
     let hello = v1::Hello {
         known_hub_epoch: 0,
+        hub_record: None,
         role: v1::Role::Node as i32,
         protocol_generations: vec![1],
         capabilities: caps(),
@@ -2279,6 +2283,7 @@ async fn a_closed_agent_is_forgotten_for_every_client_but_its_usage_still_counts
 async fn handshake_offering(c: &mut Conn<TcpStream>, caps: &[&str]) {
     let hello = v1::Hello {
         known_hub_epoch: 0,
+        hub_record: None,
         role: v1::Role::Node as i32,
         protocol_generations: vec![1],
         capabilities: caps.iter().map(|c| (*c).to_string()).collect(),
@@ -3852,6 +3857,7 @@ async fn a_certificate_revoked_during_the_handshake_ends_the_connection() {
     let mut c = dial(addr, None).await;
     let hello = v1::Hello {
         known_hub_epoch: 0,
+        hub_record: None,
         role: v1::Role::Node as i32,
         protocol_generations: vec![1],
         capabilities: vec![],

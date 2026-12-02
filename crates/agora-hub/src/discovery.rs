@@ -122,6 +122,8 @@ pub fn announcement(name: &str, port: u16, ca_fingerprint: [u8; 32], version: &s
         accepts_pairing: true,
         version: cut(version, MAX_VERSION_BYTES).to_string(),
         addresses: Vec::new(),
+        // Set only in answer to `AGORA-FIND1` (ADR-0086 step 3).
+        epoch: 0,
     }
     .encode_to_vec()
 }
@@ -142,6 +144,7 @@ pub fn announcement2(
         accepts_pairing: true,
         version: cut(version, MAX_VERSION_BYTES).to_string(),
         addresses: Vec::new(),
+        epoch: 0,
     };
     for ip in addresses
         .iter()
@@ -950,6 +953,7 @@ mod tests {
             accepts_pairing: true,
             version: "1".into(),
             addresses: Vec::new(),
+            epoch: 0,
         };
         assert!(ok(base.clone()).is_some());
         assert!(ok(HubAnnouncement {

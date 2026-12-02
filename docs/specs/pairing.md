@@ -487,6 +487,31 @@ Tests: unit tests in the first three files, `crates/agora/tests/pair_node.rs` (a
   in the prefix of the interface it heard the reply on (`on_link`), never one off that link, and a reply with none is not offered; the CA fingerprint the person
   confirms stays the trust step, and the machine refuses a delivered CA that differs from it. Rate limits count a link-local source per interface (its
   scope), and replies go only to the request's own source. The IPv4 search still sends DISCO1 and dials the reply's source address, as before.
+- **`AGORA-FIND1`: a machine finds its own hub again (ADR-0086 step 3, `docs/design/hub-takeover.md`).** A machine whose hub has not
+  answered for 60 s asks the LAN where its group's hub serves now, then asks again every 60 s, the wait doubling to 10 minutes. It uses
+  the same port, the same addresses (limited and directed broadcast, `ff02::7446`) and the same finder limits as DISCO.
+  - **The request** is the 11 bytes `AGORA-FIND1`, a 16-byte random nonce and the 32-byte tag
+    `HMAC-SHA256(key, "agora-find1" || nonce)`, padded with zero bytes to **512 bytes**. The key is the 16 bytes the group id's hex
+    encodes. The group id itself is never sent.
+  - **Who answers.** A hub that **serves** (not one that stepped down) answers whether or not its pairing switch is open: the
+    responder keeps its sockets bound while the hub serves. It answers FIND only, and DISCO only while the switch is open.
+  - **When it answers.** Only when the tag matches its own group's, compared in constant time.
+  - **The reply** is a `HubAnnouncement` of at most the request's size: name, port, the dialable certificate addresses as for DISCO2,
+    and `epoch`, the hub's current epoch. It has no `accepts_pairing` and no fingerprint.
+  - **Limits.** The same per-hub and per-source rate limits as DISCO, counted together.
+  - **Replays.** A nonce the hub has answered is dropped without an answer (it keeps the last 4096 for as long as it serves), so a
+    request captured on the LAN and sent again from another address gets nothing. On a switched LAN that sender could not see the
+    unicast reply otherwise.
+
+  A LAN observer sees nonces and tags only and cannot make a hub answer without the group id. The reply is a hint: the machine then
+  fetches the record (below) and trusts only what the owner's signature on it says.
+- **The record by `GET`.** `GET /.well-known/agora/hub-record/<nonce>/<tag>` on the hub's `wss://` listener, over TLS that the
+  fetching machine does not trust yet, answers the hub's current `HubRecord` (protobuf, `application/x-protobuf`).
+  - **The path.** `<nonce>` is 16 bytes and `<tag>` is `HMAC-SHA256(key, "agora-record" || nonce)`, both in lowercase hex.
+  - **What else gets a 404.** Anything else under that prefix, a wrong tag, a nonce this hub process already answered (it keeps the
+    last 4096) or a hub with no record all get the same plain 404 as a path that does not exist.
+  - **Limits.** The same per-source rate limit applies.
+  - **Vectors:** `schema/fixtures/signing/hub-find-v1.json`.
 - Windows: the IPv6 socket and the interface index are read on Windows in a step of its own; until then a hub there answers IPv4 only.
 - **Discovery is never silently trusted.** `agora join` without an address always asks, at a terminal, even for exactly one hub: it shows the hub's name, its
   address and a short fingerprint of the hub's certificate authority (the first 12 bytes of the SHA-256, 24 hex digits in 6 groups of 4, for example

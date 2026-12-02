@@ -172,6 +172,10 @@ or a local response timeout has a localized retry message.
 | `hub.record_conflict` | `epoch`, `serial` | ADR-0086 step 2: another record of the same epoch and serial is kept; both are refused and the kept one stays until the owner publishes a newer one |
 | `hub.record_other_group` | | ADR-0086 step 2: the record is of another installation (another `group_id`), or a first record names a CA other than the one this machine pinned when it joined |
 | `hub.superseded` | `epoch` | ADR-0086 step 2: the machine says it follows a record of a newer epoch than this hub's (`epoch`, the machine's); the hub refuses that connection and records the claim as the machine's (`hub.newer_epoch_claimed`), which it cannot check |
+| `hub.takeover_no_record` | | ADR-0086 step 3: the export has no hub record, so there is no epoch to take over from (the owner confirms the first record in their window) |
+| `hub.takeover_not_owner` | `device_id` | ADR-0086 step 3: this machine's terminal key is not one of the owner's devices: not trusted and owner-marked on this machine, or not the owner's (or revoked) in the export |
+| `hub.takeover_other_group` | | ADR-0086 step 3: this machine joined another installation than the export's (another group id or pinned CA) |
+| `hub.takeover_serving` | | ADR-0086 step 3: a hub already serves from this machine's hub folder |
 | `internal` | `incident_id` | Unexpected failure; details only in logs |
 
 ### Command-line codes (ADR-0067 rung 3)

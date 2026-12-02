@@ -1,0 +1,229 @@
+# Hub takeover: manual (ADR-0086 step 3, M3.9)
+
+Design agreed on 2026-12-02 by agent-86 and agent-113 (decisions a, b, f, g as proposed; c, d, e with changes 1 to 5, folded in
+below; the schema in section 5 OK'd under the maintainer's standing approval). Builds on step 2 (the signed hub record, done:
+79b2ae99d, e7b7d7fec, 36b1fb35a, 274559f35, 25f5cc661, 416e6339a) and step 1 (export/import, fc346e308). ADR-0085 is Accepted and
+its `RenewRequest` exists (`uplink_client.rs` `renew`).
+
+## 0. Scope
+
+Step 3 makes **one manual takeover** work end to end, with real-process partition tests. It does not replicate continuously (step 4):
+the new hub starts from **the last `agora hub export`** of the old one, so the RPO is the export's age, and the note says so to the
+owner at takeover. It does not take over automatically (step 5).
+
+**Proposed: no dormant standby service in step 3.** A standby process only earns its cost once it receives a stream (step 4).
+In step 3, the machine that takes over is any machine with a node, the export file and an owner device. `agora hub takeover`
+imports, rotates the CA, signs and publishes the record, then starts the hub unit the way `agora service install` does today.
+(Decision a.)
+
+## 1. The takeover, on machine B (`agora hub takeover --from EXPORT [--name N] [--listen ADDR] [--yes]`)
+
+1. **Refuse** before any change if:
+   - a hub already serves from B's hub folder;
+   - the export's group id has no record (the owner never confirmed step 2's card, so there is no epoch to bump);
+   - B's own node is not enrolled in that group: its `<data>/hub-record` group, or its pinned CA, differs from the export's
+     record;
+   - B's **terminal device key** (`agora-tui` `device.rs`, the key the TUI and the CLI already sign approvals with) is not an owner
+     device. It must be in B's node `trusted-devices` and `trusted-devices.owners`, and the export's `user_devices` must name the
+     owner as its person, not revoked.
+
+   Each refusal is a stable error code with a locale line (`hub.takeover_*`, below).
+2. **Show and confirm** at the terminal, in this order:
+   - the old hub (name, epoch, addresses);
+   - the state's age ("state as of <export time>; what <old hub> did after that is not here");
+   - B's new addresses;
+   - the new CA's fingerprint, in the `agora hub fingerprint` form.
+
+   The prompt asks for the old hub's name typed back, not y/N. `--yes` skips the prompt only when stdin is not a terminal.
+3. **Import** the export into B's hub folder (step 1's `import`, refusing a folder with state unless `--replace`).
+4. **Make a new CA** on B (`ca.pem`, `ca.key`, never copied; ADR-0086 section 3, option E) and the server certificate for B's
+   addresses.
+5. **The record:**
+   - group: the export's;
+   - epoch: the old epoch + 1, serial 1;
+   - `hub_name` and `addresses`: B's;
+   - the new CA's PEM and fingerprint;
+   - `previous_record_hash`: the hash of the export's record;
+   - `issued_at_ms`: B's clock;
+   - signer: the terminal device, signing `agora-hub-record-v1` exactly as the window does.
+6. **Publish locally** through a takeover variant of `check_publish`. Step 2's check stays unchanged for the window: same epoch,
+   same CA, a higher serial. The takeover variant accepts exactly epoch + 1 with a new CA. The signer is checked against the imported
+   `user_devices` (the owner's, not revoked) and against B's node trust files. The variant writes audit
+   `hub.takeover[epoch=E]` (signer, old hub name) and the event `HubRecordPublished`.
+7. **Start serving.** The TLS client verifier accepts, besides the new CA, a client certificate of the **previous** CA (from the
+   old record's `ca_cert_pem`) only when all of these hold (change 1):
+   - its serial is in the imported `devices` table and not revoked;
+   - its public key's SHA-256 (of the SubjectPublicKeyInfo) equals the one recorded for that serial;
+   - the takeover was less than 90 days ago.
+
+   The old CA is a list of known (serial, key) pairs, never an authority: a compromised A could use its CA key to mint a
+   certificate with a real device's serial and the attacker's key, and that is refused.
+
+   **The key is not recorded for every serial today.** `devices.csr_key_hash` (SHA-256 of the public key) is written only for
+   certificates issued by renewal (ADR-0085); the two enrolment inserts (`enroll.rs` 295, 333) write the serial only. So step 3 also:
+   - writes `csr_key_hash` at enrolment, from the request's key;
+   - fills it, while still NULL, on each node's first mTLS connection to A (the key of a certificate A's own CA issued and that
+     machine presents), as `first_seen_ms` is filled today;
+   - adds no column and no store migration: the column exists.
+
+   A serial whose key is still NULL at the takeover is refused on B. That node joins again with the owner's approval
+   (ADR-0085 point 4), and `agora hub takeover` lists such machines before it asks to confirm.
+8. **Tell the old hub** (change 5), best effort, at once and then hourly for a day. There is one proof path, the one every node
+   uses:
+   - **B's own node** (NB), which follows the new record like any node, dials A's addresses from the old record, with its old-CA
+     client certificate, which A accepts as it always did.
+   - Its `Hello` carries `hub_record` (the new record).
+   - A checks it as in section 3 and steps down.
+
+   There is no new endpoint and no hub-to-hub connection. If NB cannot reach A, the next node that has followed and reaches A does
+   the same.
+
+The step also writes `<hub dir>/hub-record-epoch<E>.bin` (the signed record) for `agora node follow` (section 2, iv).
+
+## 2. A node follows the epoch bump
+
+**Rule change from step 2.** Today a record must name a CA the node already pins. A record of a **higher epoch** may name a new CA
+when:
+- step 2's checks all pass (an owner device, not limited, not revoked, the same group, the PEM parses as a CA and hashes to the
+  fingerprint);
+- its `previous_record_hash` chains, or is a gap of a higher epoch, which step 2 already allows and notes.
+
+The same epoch with another CA is still refused.
+
+**Pinning.** The node adds the new CA to `link/ca.pem`, which becomes a bundle (the connector already loads every certificate in it).
+It keeps the record, then dials the record's addresses first. On its first connection to the new hub it renews its client
+certificate through ADR-0085's `RenewRequest`. Only after the renewal succeeded does it drop the old CA from the bundle (atomic
+write, as today).
+
+**The old CA stays in the bundle only until that renewal, and only for the record's own addresses** (change 4):
+- while it is there, the node accepts it only when dialing an address of its current record;
+- the node refuses **any** hub whose `Welcome.hub_epoch` is below the epoch it follows, whatever CA the hub presented. It closes the
+  link and writes `hub.superseded`-style link state naming the epoch.
+
+So a returning or compromised A, still holding the old CA, never gets the node back, even before its renewal.
+
+**How it learns the record:**
+
+i. **The old hub is alive and reachable**: it offers the record (`HubRecordOffer`, existing) to each connected node before it stops
+   serving (section 3).
+ii. **The old hub is dead.** The node finds the new hub on the LAN (change 2: the group id never goes in clear):
+   - When its hub has been unreachable for 60 s, it sends `AGORA-FIND1`, then again every 60 s, doubling to 10 min.
+   - The request is the prefix, a 16-byte random nonce and `HMAC-SHA256(key = group_id, "agora-find1" || nonce)`, padded to 512
+     bytes.
+   - A hub **serving** answers only when the tag matches its own group id (constant-time compare). Its reply is a
+     `HubAnnouncement` (name, port, addresses, epoch) of at most the request's size, rate-limited per source as DISCO is.
+   - A nonce the hub has already answered is dropped (a recent set of 4096), so a captured request replayed from another address
+     gets no answer.
+   - No pairing window is needed. An observer on the LAN sees nonces and tags, never the group id, and cannot make a hub answer
+     without it.
+iii. **Fetching the record** (change 3, gated the same way). The node fetches the record from a found address over TLS
+   **without trusting the certificate**:
+   - `GET /.well-known/agora/hub-record/<nonce hex>/<HMAC-SHA256(group_id, "agora-record" || nonce) hex>` returns the `HubRecord`
+     protobuf;
+   - any other path under it is a plain 404, as for no route at all, under the same per-source rate limit;
+   - a nonce is accepted once per hub process (a bounded recent set), so a captured URL cannot be replayed to read the record again.
+
+   Only someone holding the group id can read the internal addresses and the group id. The record then still authenticates
+   itself: the node checks the owner's signature before pinning anything, then dials properly, with the CA pinned.
+iv. **Off the LAN, or no discovery**: `agora node follow FILE` takes the record file from step 1. The same checks apply, then the
+   node pins and dials.
+
+**Clients.** `agora panel` and the TUI on a machine with a node point the forwarder at the node's current hub. Through step 2's
+record they already do; this step re-reads the link after a follow. A browser pointed straight at the old address sees nothing
+until the person opens the new one (ADR-0086 section 5, stated there).
+
+## 3. The partitioned old hub (fencing)
+
+- **Proof, not a number.** A node whose record is newer than the hub's sends the record in its `Hello` (`Hello.hub_record`,
+  schema). The hub checks it as a node would, against its **own** owner devices (`user_devices` and the owner mark). If the proof
+  holds, the hub **steps down**:
+  - it writes `settings hub.superseded` (the record) and an audit row `hub.superseded[epoch=E]`;
+  - it exports its database to `<hub dir>/superseded-<E>.db`: its suffix after the fork, kept for the owner;
+  - it offers the record to every connected node, then refuses every node and window with `hub.superseded {epoch}`;
+  - it keeps serving nothing, even after a restart, until the owner acts. Undoing it means a takeover back with epoch E + 1.
+
+  Without proof (only `known_hub_epoch`), step 2's behaviour stays: the claim is written, that connection is refused, and others
+  are still served.
+- **During a partition** (the bounded window ADR-0086 section 4 states): A keeps serving nodes that have not seen epoch E.
+  It stops when any of three things reaches it with the record:
+  - a node that has seen epoch E;
+  - B's notify (section 1, point 8);
+  - a node that found B by discovery.
+- **Agents never stop.** No node stops, pauses or restarts an agent for any of this. A node with no reachable hub buffers as
+  today.
+- **Pending approvals.** The node re-announces its pending requests after it connects to the new hub (ADR-0086 section 6). To
+  check while building: the ledger's restate on resync. If it does not re-announce them, step 3 adds it. Node-side replay
+  protection already holds.
+- **Divergent work** on A after the fork stays in `superseded-<E>.db`. `agora hub record` on A says it was superseded and where
+  that file is. The "apply again" list ADR-0086 section 4 describes is **not** in step 3 (proposed for step 4, once replication
+  defines the fork point exactly).
+
+## 4. Partition tests (real processes, `agora-fake-agent`, Linux; a TCP proxy in the harness cuts links)
+
+Every test asserts that the fake agent's pid and its output sequence never break, and that no node waits on a hub.
+
+- **P1, kill and take over.** Setup: hub A with node NA; node N running a fake agent with a pending approval; machine B with node
+  NB, the owner's terminal key and an export of A. Kill A; take over on B. Then:
+  - N finds B (FIND and fetch), pins, renews and connects;
+  - a window on B sees N and its agent and can answer the pending card, which the node checks;
+  - a device revoked before the export stays revoked (it cannot sign on B).
+- **P2, the old hub comes back.** Restart A after P1. Node N2, off during the takeover and still on epoch 1, dials A. A serves it
+  (the bounded window) until N (epoch 2), which reaches A through the proxy, presents the record. A then steps down, offers the
+  record to N2, and N2 follows B. A's `superseded-2.db` exists, and `agora hub record` on A says so.
+
+  Change 4: before N's renewal on B, with the old CA still in N's bundle, N is pointed at A (A restarted, not yet stepped down,
+  answering `Welcome.hub_epoch` 1). N refuses A and stays on B.
+- **P3, cut instead of kill.** The proxy cuts A↔B and A↔N; take over on B. N follows B, while N2 (reaching only A) stays on A, and
+  both hubs serve: asserted. A board edit is made on A meanwhile. Heal the proxy: B's notify reaches A, A steps down, N2 follows B.
+  The edit is in `superseded-2.db` and not on B.
+- **P4, two takeovers at the same epoch** (B and C, different records): every node refuses both and keeps epoch 1. `agora status`
+  shows the conflict. A takeover at epoch 3 resolves it.
+- **P5, forged or unauthorised takeover:** a record signed by a non-owner, limited or revoked device, or with another group id. No
+  node follows, and A does not step down on it.
+
+  Change 1: an old-CA client certificate with a known, unrevoked serial but another key (minted with A's CA key) is refused by B,
+  and so is one whose serial's key was never recorded. Change 2: a FIND with a wrong tag, and a record `GET` with a wrong tag or a
+  reused nonce, get no answer and a 404.
+- **P6, off the LAN:** `agora node follow FILE` on a node with discovery blocked.
+- **Other systems:** discovery (multicast, the Windows firewall rule, macOS Local Network) and service start are asked of the Windows
+  and macOS machines on the named commit, after Linux passes.
+
+## 5. Schema (additive; OK'd by agent-113 under the maintainer's standing approval of 2026-12-02)
+
+1. `Hello.hub_record = 7` (`HubRecord`): the node's record, sent when it has one, so a hub behind can verify it and step down.
+2. `HubAnnouncement.epoch` (next free field) and the discovery request `AGORA-FIND1`, specified in `pairing.md` beside
+   `AGORA-DISCO1/2`: the prefix, a 16-byte nonce and `HMAC-SHA256(group_id, "agora-find1" || nonce)`, padded to 512 bytes.
+   New fixtures: tag vectors.
+3. No new message for the fetch: `GET /.well-known/agora/hub-record/<nonce>/<tag>` returns the existing `HubRecord`. A spec change,
+   not a schema change; tag vectors as for FIND.
+4. New error codes:
+   - `hub.takeover_no_record`;
+   - `hub.takeover_not_owner` (`device_id`);
+   - `hub.takeover_other_group`;
+   - `hub.takeover_serving`;
+   - `hub.superseded` gains a param `name`, the new hub's name for the message (params are additive).
+
+No change to `HubRecord` or to the signed bytes.
+
+## 6. Decisions (agent-113, 2026-12-02)
+
+- a. No dormant standby service in step 3; it moves to step 4, where replication needs it. **Agreed.**
+- b. The CLI signs with the machine's terminal device key, owner-marked on nodes; a browser on B's panel later. **Agreed.**
+- c. The record fetch over a `GET`, **gated by the group HMAC** (change 3).
+- d. `AGORA-FIND1` without the pairing window, **carrying an HMAC tag, never the group id** (change 2).
+- e. The old CA accepted for 90 days as a list of **(serial, key)** pairs (change 1), its pin kept only until renewal and only for the
+  record's addresses, with epochs below the followed one always refused (change 4).
+- f. A hub steps down only on proof (`Hello.hub_record`) and stays down across restarts until a higher-epoch takeover back.
+  **Agreed.**
+- g. "Apply again" for divergent work deferred to step 4. **Agreed.**
+- B's notify is NB's ordinary `Hello` with `hub_record`: one proof path, no new endpoint (change 5).
+
+## 7. Build order (each one commit; the node, hub and discovery ones reviewed before main)
+
+1. The schema (with your OK).
+2. Node: the epoch-bump rule, the CA bundle, renewal, then dropping the old pin; `agora node follow`.
+3. Hub: the takeover variant of publish, old-CA serial acceptance, `Hello.hub_record` and stepping down, the `GET` record endpoint.
+4. `agora hub takeover`.
+5. Discovery `AGORA-FIND1`, hub side and node side.
+6. Partition tests P1 to P6.
+7. Docs: ADR-0086's "Built" section, the threat model rows (T102 grows), and `docs/design/backup-restore.md`.
