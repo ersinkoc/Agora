@@ -4887,3 +4887,216 @@ async fn a_session_ended_from_the_persons_list_closes_its_live_connection() {
     assert!(closed(&mut ended).await);
     assert!(signin.check(&here, agora_hub::server::now_ms()));
 }
+
+/// ADR-0019 Amendment A decision 9: the owner's snapshot marks the node of the hub's own home, by the id and certificate in that
+/// home, never by the address a node links from: here every node links over loopback, as one behind `agora hub ssh`'s forward does.
+#[tokio::test]
+async fn the_owners_snapshot_marks_only_the_node_of_the_hubs_own_home() {
+    let st = state(None);
+    let ca = Ca::generate("hub ca").unwrap();
+    let issue = |node: &str| {
+        let mut e = Enrollment::new(st.hub.store());
+        let code = e.create_code(server::now_ms()).unwrap();
+        let (_, csr) = new_device_request().unwrap();
+        e.redeem(&ca, &code, node, &csr, server::now_ms())
+            .unwrap()
+            .cert_pem
+    };
+    let home_cert = issue("laptop");
+    let source = Arc::new(std::sync::Mutex::new(Some((
+        b"laptop\n".to_vec(),
+        home_cert.replace('\n', "\r\n").into_bytes(),
+    ))));
+    let read = Arc::clone(&source);
+    st.hub
+        .set_local_node_source(Box::new(move || read.lock().unwrap().clone()));
+    let addr = start(Arc::clone(&st)).await;
+    let mut nodes = Vec::new();
+    for (i, id) in ["laptop", "vps"].into_iter().enumerate() {
+        let (mut node, t) = node_conn(&st, id).await;
+        handshake(&mut node).await;
+        node.send(&f(STREAM_EVENTS, kinds::EVENT, event(id, 1, online(id))))
+            .await
+            .unwrap();
+        next_ack(&mut node).await;
+        nodes.push((node, t, i));
+    }
+    let marks = || async {
+        let mut c = dial(addr, Some("good-token")).await;
+        subscribe(&mut c, v1::Subscribe::default().encode_to_vec()).await;
+        let snap = v1::Snapshot::decode(recv(&mut c).await.payload.as_slice()).unwrap();
+        let mut m: Vec<(String, bool)> = snap
+            .nodes
+            .into_iter()
+            .map(|n| (n.node_id, n.hub_local))
+            .collect();
+        m.sort();
+        m
+    };
+    assert_eq!(
+        marks().await,
+        [("laptop".into(), true), ("vps".into(), false)]
+    );
+    // Another machine enrolls with the same id (a join code can name any id): the certificate in this home is no longer the newest.
+    let _elsewhere = issue("laptop");
+    assert_eq!(
+        marks().await,
+        [("laptop".into(), false), ("vps".into(), false)]
+    );
+    // No local node, or a garbled one: nothing is marked.
+    for garbled in [
+        None,
+        Some((b"lap top".to_vec(), home_cert.clone().into_bytes())),
+        Some((b"vps".to_vec(), b"not a certificate".to_vec())),
+    ] {
+        *source.lock().unwrap() = garbled;
+        assert_eq!(
+            marks().await,
+            [("laptop".into(), false), ("vps".into(), false)]
+        );
+    }
+}
+
+/// Signs every window in with one role and project scope.
+struct As(
+    agora_hub::users::Role,
+    Option<std::collections::BTreeSet<String>>,
+);
+
+impl ClientAuth for As {
+    fn check(&self, token: &str) -> bool {
+        token == "good-token"
+    }
+    fn access(&self, token: &str) -> Option<agora_hub::users::Access> {
+        self.check(token).then(|| agora_hub::users::Access {
+            role: self.0,
+            user: "eda".into(),
+            projects: self.1.clone(),
+            session: String::new(),
+        })
+    }
+}
+
+/// ADR-0019 Amendment A decision 9 (review of f7f1727f7): a member, a viewer and a scoped window never get the mark of the hub's own
+/// machine, only the owner does.
+#[tokio::test]
+async fn only_the_owners_window_gets_the_hub_local_mark() {
+    use agora_hub::users::Role;
+    for (role, projects, marked) in [
+        (Role::Owner, None, true),
+        (Role::Member, None, false),
+        (Role::Viewer, None, false),
+        (Role::Member, Some(["laptop/p".to_string()].into()), false),
+    ] {
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let st = Arc::new(ServerState {
+            hub,
+            support: support(),
+            ca: None,
+            lockout: Arc::new(Lockout::new()),
+            auth: Box::new(As(role, projects.clone())),
+            assets: None,
+            sessions: None,
+        });
+        let ca = Ca::generate("hub ca").unwrap();
+        let mut e = Enrollment::new(st.hub.store());
+        let code = e.create_code(server::now_ms()).unwrap();
+        let (_, csr) = new_device_request().unwrap();
+        let cert = e
+            .redeem(&ca, &code, "laptop", &csr, server::now_ms())
+            .unwrap()
+            .cert_pem;
+        st.hub.set_local_node_source(Box::new(move || {
+            Some((b"laptop".to_vec(), cert.clone().into_bytes()))
+        }));
+        let addr = start(Arc::clone(&st)).await;
+        let (mut node, _t) = node_conn(&st, "laptop").await;
+        handshake(&mut node).await;
+        node.send(&f(
+            STREAM_EVENTS,
+            kinds::EVENT,
+            event("laptop", 1, online("laptop")),
+        ))
+        .await
+        .unwrap();
+        next_ack(&mut node).await;
+        let mut c = dial(addr, Some("good-token")).await;
+        subscribe(&mut c, v1::Subscribe::default().encode_to_vec()).await;
+        let snap = v1::Snapshot::decode(recv(&mut c).await.payload.as_slice()).unwrap();
+        let got = snap
+            .nodes
+            .iter()
+            .any(|n| n.node_id == "laptop" && n.hub_local);
+        assert_eq!(got, marked, "{role:?} {projects:?}");
+    }
+}
+
+/// ADR-0019 Amendment A decision 9 (review of f7f1727f7): the mark rides only snapshots, so an owner who resumes from before the hub saw
+/// it change gets a snapshot with the new mark, and one who resumes after that a replay.
+#[tokio::test]
+async fn an_owner_resuming_across_a_change_of_the_hub_local_mark_gets_a_snapshot() {
+    let st = state(None);
+    let ca = Ca::generate("hub ca").unwrap();
+    let issue = |node: &str| {
+        let mut e = Enrollment::new(st.hub.store());
+        let code = e.create_code(server::now_ms()).unwrap();
+        let (_, csr) = new_device_request().unwrap();
+        e.redeem(&ca, &code, node, &csr, server::now_ms())
+            .unwrap()
+            .cert_pem
+    };
+    let cert = issue("laptop");
+    st.hub.set_local_node_source(Box::new(move || {
+        Some((b"laptop".to_vec(), cert.clone().into_bytes()))
+    }));
+    let addr = start(Arc::clone(&st)).await;
+    let (mut node, _t) = node_conn(&st, "laptop").await;
+    handshake(&mut node).await;
+    node.send(&f(
+        STREAM_EVENTS,
+        kinds::EVENT,
+        event("laptop", 1, online("laptop")),
+    ))
+    .await
+    .unwrap();
+    next_ack(&mut node).await;
+    let first = |after: Option<u64>| async move {
+        let mut c = dial(addr, Some("good-token")).await;
+        subscribe(
+            &mut c,
+            v1::Subscribe {
+                after_pos: after,
+                ..Default::default()
+            }
+            .encode_to_vec(),
+        )
+        .await;
+        recv(&mut c).await
+    };
+    let snap = first(None).await;
+    assert_eq!(snap.kind, kinds::SNAPSHOT);
+    let snap = v1::Snapshot::decode(snap.payload.as_slice()).unwrap();
+    assert!(snap
+        .nodes
+        .iter()
+        .any(|n| n.node_id == "laptop" && n.hub_local));
+    let seen = snap.pos;
+    // Two things happen; a resume from after the first look (past the first of them) is a replay of the second.
+    for (seq, id) in [(2, "agent-1"), (3, "agent-2")] {
+        node.send(&f(
+            STREAM_EVENTS,
+            kinds::EVENT,
+            event("laptop", seq, agent("laptop", id)),
+        ))
+        .await
+        .unwrap();
+        next_ack(&mut node).await;
+    }
+    assert_eq!(first(Some(seen + 1)).await.kind, kinds::POSITIONED_EVENT);
+    // The same id enrolls elsewhere: the mark changes, and a window that synced before it takes a snapshot without the mark.
+    let _elsewhere = issue("laptop");
+    let again = first(Some(seen + 1)).await;
+    assert_eq!(again.kind, kinds::SNAPSHOT);
+    let again = v1::Snapshot::decode(again.payload.as_slice()).unwrap();
+    assert!(again.nodes.iter().all(|n| !n.hub_local));
+}

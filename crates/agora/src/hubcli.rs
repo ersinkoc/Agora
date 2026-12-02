@@ -253,6 +253,15 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
         let has_web = web_assets(o).is_some();
         let store = SqliteStore::open(&dir.join("hub.db")).map_err(|e| e.to_string())?;
         let hub = Arc::new(Hub::open(store).map_err(|e| e.to_string())?);
+        // ADR-0019 Amendment A decision 9: the node of this home (`<home>/link`), read without following a link, so the owner's window
+        // knows which machine the hub shares its program with.
+        let link = link_dir();
+        hub.set_local_node_source(Box::new(move || {
+            let read = |name: &str| {
+                agora_platform::read_small_regular_file_no_follow(&link.join(name), 64 * 1024).ok()
+            };
+            Some((read("node-id")?, read("cert.pem")?))
+        }));
         // R8: `GET /api/metrics` answers (owner only) when asked for at start.
         if o.metrics {
             hub.enable_metrics();

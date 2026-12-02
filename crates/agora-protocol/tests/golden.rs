@@ -208,6 +208,8 @@ fn project_metadata_matches_additive_fixtures() {
         // ADR-0019 Amendment A (t-645): a node's release target and update channel, as it starts and in a snapshot.
         ("node-update", "Event", "online"),
         ("node-update", "Snapshot", "node"),
+        // ADR-0019 Amendment A decision 9 (t-645): the node the hub's own home enrolled, marked by the hub in a snapshot.
+        ("node-update", "Snapshot", "node-hub-local"),
     ] {
         let path = dir().join("..").join(folder);
         let name = format!("agora.v1.{ty}");

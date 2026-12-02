@@ -378,4 +378,15 @@ describe('updating the whole fleet from the machines page', () => {
     act(() => button('Close')!.click());
     expect(document.querySelector('[role="alertdialog"]')).toBeNull();
   });
+
+  it("takes the machine the hub marked as its own last, and says so on its row", async () => {
+    const updates: UpdateActions = { releases: async () => ({ releases: [release], hubVersion: '0.3.50' }), update: async () => {} };
+    const fleet = [at('a-hub', { hubLocal: true }), at('b'), at('c')];
+    act(() => root.render(<NetworkView now={NOW} machines={fleet} agents={[]} hubName="h" updates={updates} />));
+    for (let i = 0; i < 100 && !button('Update machines…'); i++) await settle();
+    act(() => button('Update machines…')!.click());
+    const rows = [...document.querySelectorAll('.fleet-update__row')].map((r) => strip(r.textContent).split(' ')[0]);
+    expect(rows).toEqual(['b', 'c', 'a-hub']);
+    expect(strip(document.querySelector('[role="alertdialog"]')?.textContent)).toContain('Runs your Agora, so it goes last');
+  });
 });

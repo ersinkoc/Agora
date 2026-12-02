@@ -291,6 +291,28 @@ mod snapshot_budget_tests {
         assert!(owner.encoded_len() <= DEFAULT_MAX_PAYLOAD);
         assert!(owner.recent_messages.is_empty());
     }
+
+    /// ADR-0019 Amendment A decision 9: the mark of the hub's own machine counts in the frame budget (review of f7f1727f7): an owner's
+    /// snapshot that fills its frame exactly without it still fits with it, and gives up the message that no longer fits.
+    #[test]
+    fn the_hub_local_mark_counts_in_the_snapshot_budget() {
+        let mut view = fixture("");
+        let message = say(&mut view, 128, "n1", "sender", &"hello ".repeat(40));
+        let unmarked = |view: &View| snapshot_for_client_marked(view, SNAPSHOT_POS, true, None);
+        leave_space(&mut view, wire_size(&message), unmarked);
+        assert_eq!(unmarked(&view).encoded_len(), DEFAULT_MAX_PAYLOAD);
+
+        let marked = snapshot_for_client_marked(&view, SNAPSHOT_POS, true, Some("n1"));
+        assert!(marked.encoded_len() <= DEFAULT_MAX_PAYLOAD);
+        assert!(marked
+            .nodes
+            .iter()
+            .any(|n| n.node_id == "n1" && n.hub_local));
+        assert!(marked.recent_messages.is_empty());
+        // Only the owner's snapshot carries it.
+        let other = snapshot_for_client_marked(&view, SNAPSHOT_POS, false, Some("n1"));
+        assert!(other.nodes.iter().all(|n| !n.hub_local));
+    }
 }
 
 #[cfg(test)]

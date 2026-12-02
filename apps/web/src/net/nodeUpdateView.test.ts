@@ -38,3 +38,21 @@ describe('updates follow the link', () => {
     expect(machines(view)[0]!.takesUpdates).toBeUndefined();
   });
 });
+
+// ADR-0019 Amendment A decision 9: the machine that runs from the hub's own home, as the hub marks it in a snapshot.
+describe("the hub's own machine", () => {
+  it('is read from the snapshot only, and stays through its own start and its link going down and up', () => {
+    const view = fromSnapshot({ nodes: [
+      { nodeId: 'blackview', hostname: 'blackview', os: 'linux', online: true, build: '0.3.49', hubLocal: true },
+      { nodeId: 'vps', hostname: 'vps', os: 'linux', online: true, build: '0.3.49' },
+    ] });
+    const marks = () => machines(view).map((m) => [m.id, !!m.hubLocal]);
+    expect(marks()).toEqual([['blackview', true], ['vps', false]]);
+    applyEvent(view, 1, { producerId: 'hub', atMs: 1, body: 'nodeLink', nodeLink: { nodeId: 'blackview', up: false, generation: 2, reason: 2, lastHeardMs: 1 } });
+    applyEvent(view, 2, { producerId: 'hub', atMs: 2, body: 'nodeLink', nodeLink: { nodeId: 'blackview', up: true, generation: 3, reason: 1, lastHeardMs: 2 } });
+    applyEvent(view, 3, { producerId: 'blackview', atMs: 3, body: 'nodeOnline', nodeOnline: { nodeId: 'blackview', hostname: 'blackview', os: 'linux', build: '0.3.50' } });
+    // A node's own start never marks it.
+    applyEvent(view, 4, { producerId: 'vps', atMs: 4, body: 'nodeOnline', nodeOnline: { nodeId: 'vps', hostname: 'vps', os: 'linux', build: '0.3.50' } });
+    expect(marks()).toEqual([['blackview', true], ['vps', false]]);
+  });
+});

@@ -48,12 +48,31 @@ pub(super) fn task_field_size(task: &v1::TaskSnapshot, tag: u32, payload: usize)
         - prost::encoding::encoded_len_varint(len as u64)
 }
 
+/// ADR-0019 Amendment A decision 9: marks the snapshot's entry for the node of the hub's own home ([`crate::Hub::local_node`]), and no
+/// other; with none known, none is marked.
+pub(super) fn mark_hub_local(snapshot: &mut v1::Snapshot, local: Option<&str>) {
+    for n in &mut snapshot.nodes {
+        n.hub_local = local == Some(n.node_id.as_str());
+    }
+}
+
 /// The wire form of the hub's view (ADR-0027). Ids are the hub-wide keys.
 pub fn snapshot_of(view: &View, pos: u64) -> v1::Snapshot {
     snapshot_for_client(view, pos, true)
 }
 
 pub(super) fn snapshot_for_client(view: &View, pos: u64, owner: bool) -> v1::Snapshot {
+    snapshot_for_client_marked(view, pos, owner, None)
+}
+
+/// [`snapshot_for_client`] with the node of the hub's own home marked (ADR-0019 Amendment A decision 9), for the owner only, before the
+/// snapshot is fitted to its frame, so the mark's bytes count in that budget.
+pub(super) fn snapshot_for_client_marked(
+    view: &View,
+    pos: u64,
+    owner: bool,
+    hub_local: Option<&str>,
+) -> v1::Snapshot {
     // ADR-0103: keep the original view for the history filter, which needs to see forgotten machines and agents.
     let recent_messages = view.recent_messages();
     // ADR-0073: forgotten machines and what they ran are not shown.
@@ -111,6 +130,8 @@ pub(super) fn snapshot_for_client(view: &View, pos: u64, owner: bool) -> v1::Sna
                 },
                 release_target: n.release_target.clone(),
                 update_channel: n.update_channel.clone(),
+                // ADR-0019 Amendment A decision 9: set only for the owner's window, by `mark_hub_local`.
+                hub_local: false,
                 cpu_count: n.machine.cpu_count,
                 cpu_busy_permille: n.machine.cpu_busy_permille,
                 memory_total_bytes: n.machine.memory_total_bytes,
@@ -275,6 +296,9 @@ pub(super) fn snapshot_for_client(view: &View, pos: u64, owner: bool) -> v1::Sna
         task_handoff_deliveries: Vec::new(),
         review_enabled_project_ids: Vec::new(),
     };
+    if owner {
+        mark_hub_local(&mut snapshot, hub_local);
+    }
     let mut remaining = DEFAULT_MAX_PAYLOAD.saturating_sub(snapshot.encoded_len());
     for project in &view.review_projects {
         let size = prost::encoding::key_len(14)
@@ -464,7 +488,14 @@ where
     let restricted = current.projects.is_some();
     // ADR-0069: only the owner sees the full path of a machine's own executable; everyone else its file name.
     let owner = current.role == crate::users::Role::Owner;
-    let mut subscription = hub.subscribe(if restricted { None } else { sub.after_pos })?;
+    // ADR-0019 Amendment A decision 9: the mark rides only snapshots, so an owner who last synced before it changed (or before this hub
+    // process first looked) takes a snapshot rather than a replay.
+    let (hub_local, after_pos) = if owner && !restricted {
+        hub.local_mark_for(sub.after_pos)
+    } else {
+        (None, sub.after_pos)
+    };
+    let mut subscription = hub.subscribe(if restricted { None } else { after_pos })?;
     // Taken out of the subscription, which lives as long as the connection, and dropped once it is sent: the view it holds shares the
     // hub's message rings (ADR-0103), and a window that kept it would keep messages the hub has since let go, and make the hub copy the
     // rings at its next message.
@@ -478,7 +509,8 @@ where
                 scope = Some(s);
                 snapshot_of(&cut, *pos)
             }
-            None => snapshot_for_client(view, *pos, owner),
+            // ADR-0019 Amendment A decision 9: the owner's window learns which machine runs from the hub's own home.
+            None => snapshot_for_client_marked(view, *pos, owner, hub_local.as_deref()),
         };
         conn.send(&frame(STREAM_EVENTS, kinds::SNAPSHOT, body.encode_to_vec()))
             .await?;

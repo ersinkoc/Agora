@@ -200,7 +200,36 @@ fn runs_in(view: &View, agent: &str, project: &str) -> bool {
         .is_some_and(|a| a.running && !a.forgotten && a.project_id == project)
 }
 
+/// ADR-0019 Amendment A decision 9: reads `(node-id, cert.pem)` of the hub's own home, each whole, or `None`.
+pub type LocalNodeSource = Box<dyn Fn() -> Option<(Vec<u8>, Vec<u8>)> + Send + Sync>;
+
+/// The serial of a certificate file that holds exactly one certificate and nothing else (blank lines and line ends aside); `None` for
+/// anything else: not text, no certificate, a chain, a key, a garbled one.
+fn one_certificate_serial(bytes: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let begins = lines.iter().filter(|l| l.starts_with("-----BEGIN")).count();
+    let ends = lines.iter().filter(|l| l.starts_with("-----END")).count();
+    let whole = begins == 1
+        && ends == 1
+        && lines.first() == Some(&"-----BEGIN CERTIFICATE-----")
+        && lines.last() == Some(&"-----END CERTIFICATE-----");
+    // Parsed as the lines read, so surrounding blanks and line ends do not matter to the parser either.
+    whole
+        .then(|| crate::ca::cert_serial_hex(&(lines.join("\n") + "\n")).ok())
+        .flatten()
+}
+
 pub struct Hub {
+    /// ADR-0019 Amendment A decision 9: reads the node id and certificate the node of the hub's own home enrolled with (set once at start).
+    local_node: std::sync::OnceLock<LocalNodeSource>,
+    /// The node last marked in an owner's snapshot and the log position at which this hub process saw it change, if it did (the outer
+    /// `None` until the first owner subscribes).
+    local_mark: Mutex<Option<(Option<String>, Option<u64>)>>,
     /// The hub's own numbers (`GET /api/metrics`, when `--metrics` turned it on).
     metrics: crate::metrics::Metrics,
     metrics_on: std::sync::atomic::AtomicBool,
@@ -439,6 +468,8 @@ impl Hub {
             previews,
             router,
             releases: std::sync::OnceLock::new(),
+            local_node: std::sync::OnceLock::new(),
+            local_mark: Mutex::new(None),
             release_fetches: Arc::default(),
             inner: Mutex::new(Inner {
                 view,
@@ -776,6 +807,47 @@ impl Hub {
             .get(&crate::projection::qualified(node, agent))
             .map(|a| a.project_id.clone())
             .unwrap_or_default()
+    }
+
+    /// ADR-0019 Amendment A decision 9: where the hub finds the node of its own home. The hub's command gives a reader of
+    /// `<home>/link/node-id` and `<home>/link/cert.pem` that never follows a link. Set once; a later call changes nothing.
+    pub fn set_local_node_source(&self, source: LocalNodeSource) {
+        let _ = self.local_node.set(source);
+    }
+
+    /// The node that runs from the hub's own home, read now (it may enroll after the hub started): its id, when the certificate in
+    /// that home is the newest one not revoked for that id (by its serial, which the hub keeps for every certificate it issued). A join code can enroll any node id, and the newer certificate supersedes
+    /// the old one, so the id alone could name another machine. Never taken from a node's address or from what a node says. Every
+    /// unclear case (no source, no files, a garbled id or certificate, another certificate) is `None`.
+    pub fn local_node(&self) -> Option<String> {
+        let (id, cert) = (self.local_node.get()?)()?;
+        let id = std::str::from_utf8(&id).ok()?.trim();
+        if id.is_empty() || id.len() > 128 || !id.bytes().all(|b| b.is_ascii_graphic()) {
+            return None;
+        }
+        let current = crate::enroll::Enrollment::new(&self.store)
+            .current_serial(id)
+            .ok()??;
+        (one_certificate_serial(&cert)? == current).then(|| id.to_string())
+    }
+
+    /// ADR-0019 Amendment A decision 9: the node to mark in an owner's snapshot ([`Self::local_node`], read now), and where that owner
+    /// may resume from. The mark rides only snapshots, so once this hub process sees it change, a resume from that position or before
+    /// takes a snapshot instead (as one from before `distrusted_until` does). Its first look counts as a change when it finds a node to
+    /// mark (a window of an earlier process may hold another); finding none at first, nothing is forced, so a hub without a local node
+    /// resumes as before. Otherwise a window keeps the mark of its last snapshot until its next one (connected, resuming after the change
+    /// was seen, or of an earlier process): the mark only orders the fleet update and words the dialog.
+    pub fn local_mark_for(&self, after: Option<u64>) -> (Option<String>, Option<u64>) {
+        let now = self.local_node();
+        let pos = self.lock().pos;
+        let mut mark = self.local_mark.lock().unwrap_or_else(|e| e.into_inner());
+        let since = match &*mark {
+            Some((id, at)) if *id == now => *at,
+            Some(_) => Some(pos),
+            None => now.is_some().then_some(pos),
+        };
+        *mark = Some((now.clone(), since));
+        (now, after.filter(|n| since.is_none_or(|at| *n > at)))
     }
 
     /// The current view and the log position it reflects.

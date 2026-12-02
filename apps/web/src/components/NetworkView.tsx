@@ -44,7 +44,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
   workspaces?: WorkspaceActions;
   /** ADR-0019 Amendment A (t-645): the owner's updates of a machine from the hub's releases (signed by this device). Absent: not offered. */
   updates?: UpdateActions;
-  /** The machine that runs the hub, when known: a whole-fleet update takes it last. */
+  /** The machine that runs the hub, when known otherwise than by the snapshot's mark: an update takes it last and says so. */
   hubMachine?: string;
 }) {
   const [ticked, setTicked] = useState(() => Date.now());
@@ -71,6 +71,8 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
     return () => { live = false; };
   }, [updates, updateKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const updating = opened ? (all.find((m) => m.id === opened.machine.id) ?? opened.machine) : undefined;
+  // ADR-0019 Amendment A decision 9: the machine that runs from the hub's own home, as the hub marked it (or as the caller says).
+  const hubHome = hubMachine ?? all.find((m) => m.hubLocal)?.id;
   const now = clock ?? ticked;
   // Arriving from the command palette: the machine asked for is brought into view and focused.
   useEffect(() => { if (focus) { const el = document.getElementById(`machine-${focus}`); el?.scrollIntoView?.({ block: 'center' }); el?.focus({ preventScroll: true }); } }, [focus, all.length]);
@@ -158,8 +160,8 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
       </ul>
       {onForget && <div className="flex justify-end"><Button onClick={() => setForgetting({ list: old, cleanup: true })}>{t('old-machines-cleanup')}</Button></div>}
     </details>}
-    {opened && updating && updates && <MachineUpdate machine={updating} offer={opened.offer} hubVersion={opened.hubVersion} actions={updates} onClose={() => setOpened(undefined)} />}
-    {fleet && updates && <FleetUpdate machines={all} entries={fleet.entries} hubVersion={fleet.hubVersion} hubMachine={hubMachine} actions={updates} onClose={() => setFleet(undefined)} />}
+    {opened && updating && updates && <MachineUpdate machine={updating} offer={opened.offer} hubVersion={opened.hubVersion} hubMachine={hubHome} actions={updates} onClose={() => setOpened(undefined)} />}
+    {fleet && updates && <FleetUpdate machines={all} entries={fleet.entries} hubVersion={fleet.hubVersion} hubMachine={hubHome} actions={updates} onClose={() => setFleet(undefined)} />}
     {cleaning && workspaces && <WorkspaceCleanup machine={cleaning} actions={workspaces} onClose={() => setCleaning(undefined)} />}
     {forgetting && onForget && <ForgetMachines machines={forgetting.list} now={now} cleanup={forgetting.cleanup} onForget={onForget} onClose={() => setForgetting(undefined)} />}
   </div>;

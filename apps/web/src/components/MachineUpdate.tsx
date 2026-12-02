@@ -21,11 +21,14 @@ export function updateFailureText(code: string, offer: UpdateOffer, hubVersion: 
 // machine, its version now and the new one, the channel, that its agents keep running and that it restarts its node. Cancel is the
 // focused answer. Once sent, it follows the machine's own word (`NodeUpdateProgress`, only what the machine said after this send) until
 // the machine runs the new version, or says why it refused; the machine checks everything again itself. The window does not know which
-// machine runs the hub, so the dialog always says what a node update does there (ADR-0019 Amendment A, decision 9).
-export function MachineUpdate({ machine, offer, hubVersion, actions, onClose }: {
+// machine runs the hub unless the hub marked it, so without that mark the dialog says what an update does there (ADR-0019 Amendment A,
+// decision 9); with it, only that machine's dialog says it.
+export function MachineUpdate({ machine, offer, hubVersion, hubMachine, actions, onClose }: {
   machine: MachineModel;
   offer: UpdateOffer;
   hubVersion: string;
+  /** The machine that runs the hub, when the window knows it (ADR-0019 Amendment A decision 9). */
+  hubMachine?: string;
   actions: UpdateActions;
   onClose: () => void;
 }) {
@@ -95,7 +98,9 @@ export function MachineUpdate({ machine, offer, hubVersion, actions, onClose }: 
             <div><dt>{t('machine-update-agents')}</dt><dd>{t('machine-update-agents-keep', { count: machine.agentsRunning })}</dd></div>
           </dl>
           <p className="m-0">{t('machine-update-restarts')}</p>
-          <p className="muted m-0">{t('machine-update-hub-note', { version: offer.version })}</p>
+          {hubMachine === machine.id
+            ? <p className="m-0">{t('machine-update-hub-here', { version: offer.version })}</p>
+            : hubMachine === undefined && <p className="muted m-0">{t('machine-update-hub-note', { version: offer.version })}</p>}
           {sent && <p role={refused ? 'alert' : 'status'} className={refused ? 'm-0 text-danger' : 'm-0'}>{stageText}</p>}
           {away && <p className="muted m-0">{t('machine-update-away')}</p>}
           {failure && <p role="alert" className="m-0 text-danger">{failureText(failure)}</p>}

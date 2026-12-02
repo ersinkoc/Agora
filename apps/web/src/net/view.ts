@@ -32,7 +32,9 @@ export interface NodeV { hostname: string; os: string; online: boolean; lastEven
   capabilities?: string[];
   // ADR-0019 Amendment A (t-645): what an update is signed for (the release target it runs, the channel it follows), whether its link
   // offers `node.update.v1` (read from the whole list, never the cut one above), and how its latest update goes.
-  releaseTarget?: string; updateChannel?: string; takesUpdates?: boolean; update?: NodeUpdateState }
+  releaseTarget?: string; updateChannel?: string; takesUpdates?: boolean; update?: NodeUpdateState;
+  // ADR-0019 Amendment A decision 9: the hub marked it as the node of its own home (the snapshot only; the owner's window only).
+  hubLocal?: boolean }
 /** A machine's latest `NodeUpdateProgress`: the release, the stage (downloading, verifying, restarting, done, refused, put_back), its
  *  refusal code, when. */
 export interface NodeUpdateState { version: string; stage: string; code: string; atMs: number }
@@ -305,6 +307,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
       ...(n.capabilities ? { capabilities: [...(n.capabilities.names ?? [])].slice(0, 16) } : {}),
       releaseTarget: n.releaseTarget ?? '', updateChannel: n.updateChannel ?? '',
       takesUpdates: !!n.capabilities?.names?.includes(NODE_UPDATE_CAPABILITY),
+      ...(n.hubLocal ? { hubLocal: true } : {}),
     });
   }
   for (const n of s.nodes ?? []) if (n.trustedDeviceIds?.length) (v.trusted ??= new Map()).set(n.nodeId ?? '', [...n.trustedDeviceIds]);
@@ -478,7 +481,9 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       v.nodes.set(b.nodeId, { hostname: b.hostname ?? '', os: b.os ?? '', online: true, lastEventMs: Math.max(at, was?.lastEventMs ?? 0), agentsRunning: was?.agentsRunning ?? 0, memoryBytes: was?.memoryBytes ?? 0, terminalsOpen: was?.terminalsOpen ?? 0, linkGen: was?.linkGen, build: b.build ?? '', binary: b.binary ?? '', machine: was?.machine, ...(was?.forgotten ? { forgotten: true } : {}),
         releaseTarget: b.releaseTarget ?? '', updateChannel: b.updateChannel ?? '', ...(was?.update ? { update: was.update } : {}),
         // ADR-0132: the hub's word on the current link stays: after a restart the node's buffered start arrives after that word.
-        ...(was?.capabilities ? { capabilities: was.capabilities } : {}), ...(was?.takesUpdates ? { takesUpdates: true } : {}) });
+        ...(was?.capabilities ? { capabilities: was.capabilities } : {}), ...(was?.takesUpdates ? { takesUpdates: true } : {}),
+        // Which machine runs from the hub's home does not change with its start: only a snapshot says it.
+        ...(was?.hubLocal ? { hubLocal: true } : {}) });
       break;
     }
     // ADR-0070: the hub's record of a node's connection decides whether the machine is online; it never touches what the machine runs
@@ -1099,12 +1104,12 @@ export function quotaObs(v: View): QuotaObs[] {
   return [...(v.quota?.values() ?? [])].flatMap((m) => [...m.values()]).map((q) => ({ machineId: q.nodeId, tool: q.tool, window: q.window, usedPercent: q.usedPercent, resetsAtMs: q.resetsAtMs, observedAtMs: q.observedAtMs }));
 }
 
-export interface MachineModel { id: string; name: string; os: string; online: boolean; agentsRunning: number; lastSeenMs: number; memoryBytes?: number; build?: string; terminalsOpen?: number; binary?: string; machine?: MachineFigures; capabilities?: string[]; releaseTarget?: string; updateChannel?: string; takesUpdates?: boolean; update?: NodeUpdateState }
+export interface MachineModel { id: string; name: string; os: string; online: boolean; agentsRunning: number; lastSeenMs: number; memoryBytes?: number; build?: string; terminalsOpen?: number; binary?: string; machine?: MachineFigures; capabilities?: string[]; releaseTarget?: string; updateChannel?: string; takesUpdates?: boolean; update?: NodeUpdateState; hubLocal?: boolean }
 
 // Online machines first, then by name.
 export function machines(v: View): MachineModel[] {
   return [...v.nodes.entries()]
-    .map(([id, n]) => ({ id, name: visible(n.hostname || id), os: visible(n.os), online: n.online, agentsRunning: n.agentsRunning, lastSeenMs: n.lastEventMs, memoryBytes: n.memoryBytes, build: n.build === undefined ? undefined : visible(n.build), terminalsOpen: n.terminalsOpen, binary: n.binary === undefined ? undefined : visible(n.binary), ...(n.machine ? { machine: { ...n.machine, disks: n.machine.disks.map((d) => ({ ...d, mount: visible(d.mount) })) } } : {}), ...(n.capabilities ? { capabilities: n.capabilities } : {}), ...(n.releaseTarget ? { releaseTarget: visible(n.releaseTarget) } : {}), ...(n.updateChannel ? { updateChannel: visible(n.updateChannel) } : {}), ...(n.takesUpdates ? { takesUpdates: true } : {}), ...(n.update ? { update: n.update } : {}) }))
+    .map(([id, n]) => ({ id, name: visible(n.hostname || id), os: visible(n.os), online: n.online, agentsRunning: n.agentsRunning, lastSeenMs: n.lastEventMs, memoryBytes: n.memoryBytes, build: n.build === undefined ? undefined : visible(n.build), terminalsOpen: n.terminalsOpen, binary: n.binary === undefined ? undefined : visible(n.binary), ...(n.machine ? { machine: { ...n.machine, disks: n.machine.disks.map((d) => ({ ...d, mount: visible(d.mount) })) } } : {}), ...(n.capabilities ? { capabilities: n.capabilities } : {}), ...(n.releaseTarget ? { releaseTarget: visible(n.releaseTarget) } : {}), ...(n.updateChannel ? { updateChannel: visible(n.updateChannel) } : {}), ...(n.takesUpdates ? { takesUpdates: true } : {}), ...(n.update ? { update: n.update } : {}), ...(n.hubLocal ? { hubLocal: true } : {}) }))
     .sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
 }
 

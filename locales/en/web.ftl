@@ -1827,6 +1827,7 @@ machine-update-agents-keep = { $count ->
    *[other] Its { $count } agents keep running.
 }
 machine-update-restarts = The machine restarts Agora on it; the new version takes its agents up again. If the new version does not start, the machine goes back to the one it runs now.
+machine-update-hub-here = This machine also runs your Agora, from the same Agora home: your Agora keeps running, and when both use the same program it starts with { $version } the next time it starts.
 machine-update-hub-note = If this machine also runs your Agora, both use one program: your Agora keeps running and starts with { $version } the next time it starts.
 machine-update-away = The machine is out of reach now; this shows what it says about the update once it is back.
 machine-update-stale = The machine has changed since this was opened (it is offline, no longer takes updates, or runs this version or a newer one). Close this and open it again from its menu.

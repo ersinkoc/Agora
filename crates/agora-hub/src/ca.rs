@@ -182,6 +182,15 @@ fn random_serial() -> Result<SerialNumber, CaError> {
     Ok(SerialNumber::from_slice(&b))
 }
 
+/// The serial of a PEM certificate (the first in the text), written as an issued certificate's [`IssuedCert::serial_hex`] is.
+pub fn cert_serial_hex(pem: &str) -> Result<String, CaError> {
+    let der = x509_parser::pem::parse_x509_pem(pem.as_bytes())
+        .map_err(|e| CaError(e.to_string()))?
+        .1;
+    let cert = der.parse_x509().map_err(|e| CaError(e.to_string()))?;
+    Ok(cert.raw_serial_as_string().replace(':', ""))
+}
+
 /// When a PEM certificate stops being valid, in seconds since 1970 (the first certificate in the text).
 pub fn cert_not_after_secs(pem: &str) -> Result<i64, CaError> {
     let der = x509_parser::pem::parse_x509_pem(pem.as_bytes())

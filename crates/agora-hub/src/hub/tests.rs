@@ -4621,3 +4621,62 @@ mod hub_tests {
         }
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod local_node_tests {
+    use super::*;
+
+    /// ADR-0019 Amendment A decision 9: the certificate file of the hub's own home counts only when it is exactly one certificate.
+    #[test]
+    fn only_a_file_of_exactly_one_certificate_has_a_serial() {
+        let ca = crate::ca::Ca::generate("hub ca").unwrap();
+        let (_, csr) = crate::ca::new_device_request().unwrap();
+        let issued = ca.issue_node("laptop", &csr).unwrap();
+        let pem = issued.cert_pem.clone();
+        assert_eq!(
+            one_certificate_serial(pem.as_bytes()),
+            Some(issued.serial_hex.clone())
+        );
+        assert_eq!(
+            one_certificate_serial(pem.replace('\n', "\r\n").as_bytes()),
+            Some(issued.serial_hex.clone())
+        );
+        assert_eq!(
+            one_certificate_serial(format!("\n  {pem}\n\n").as_bytes()),
+            Some(issued.serial_hex)
+        );
+        // A chain, half of it, a key, garbled text or not text: none.
+        let stray_end = pem.replacen(
+            "-----END CERTIFICATE-----",
+            "-----END CERTIFICATE-----\njunk\n-----END CERTIFICATE-----",
+            1,
+        );
+        assert_eq!(one_certificate_serial(stray_end.as_bytes()), None);
+        assert_eq!(
+            one_certificate_serial(format!("{pem}{pem}").as_bytes()),
+            None
+        );
+        assert_eq!(
+            one_certificate_serial(format!("{pem}{}", ca.cert_pem()).as_bytes()),
+            None
+        );
+        assert_eq!(
+            one_certificate_serial(b"-----BEGIN CERTIFICATE-----\nAAAA\n"),
+            None
+        );
+        assert_eq!(
+            one_certificate_serial(
+                b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
+            ),
+            None
+        );
+        assert_eq!(
+            one_certificate_serial(
+                b"-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"
+            ),
+            None
+        );
+        assert_eq!(one_certificate_serial(&[0xff, 0xfe]), None);
+    }
+}

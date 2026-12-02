@@ -1837,7 +1837,12 @@ the unscoped owner (`auth.forbidden` otherwise), only to a node that offers `nod
 into an update: `protocol.capability_missing` otherwise), and never for a version newer than the hub's own (`update.not_available`). A node says what an update is signed for in its `NodeOnline`
 (`release_target`, `update_channel`: the target it runs, and the channel it follows, empty unless it takes updates from its hub); the
 hub keeps them from its latest start in `NodeSnapshot` (a word that is no target or channel is kept as nothing), and a window offers an
-update only to a node that names both and offers `node.update.v1`.
+update only to a node that names both and offers `node.update.v1`. `NodeSnapshot.hub_local` marks, in the owner's unscoped snapshot
+only, the node of the hub's own home (its `<home>/link` id and newest unrevoked certificate by serial; never its address or its own
+word), set when a snapshot is sent; an owner who resumes from before the hub saw the mark change gets a snapshot rather than a replay.
+Otherwise a window keeps the mark of its last snapshot (connected, resuming after the hub saw the change, or of an earlier hub process)
+until its next one; the mark only orders the fleet update and words the dialog, it never decides what is updated.
+The window takes that machine last in a whole-fleet update and says it shares the hub's home.
 `NodeUpdateProgress` (Event 114: `node_id`, `version`, `stage` one of `downloading`, `verifying`, `restarting`, `done`, `refused`,
 `put_back`, `code`, `at_ms`) says how it goes; a member's scope never gets it. Errors: the eleven `update.*` codes (error-codes.md).
 What a node checks and when it applies one: ADR-0019 Amendment A.

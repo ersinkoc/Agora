@@ -52,6 +52,9 @@ message NodeSnapshot {
   // ADR-0019 Amendment A (t-645): `NodeOnline.release_target` and `NodeOnline.update_channel` of this node's latest start.
   string release_target = 20;
   string update_channel = 21;
+  // ADR-0019 Amendment A decision 9 (t-645): this is the node the hub's own home enrolled (`<home>/link/node-id`), so the hub and it
+  // share one program. Set by the hub alone, never from what a node says or from its address; false when not known.
+  bool hub_local = 22;
 }
 
 message CheckoutSnapshot {

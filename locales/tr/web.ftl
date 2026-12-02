@@ -1761,6 +1761,7 @@ machine-update-agents-keep = { $count ->
    *[other] { $count } ajanı çalışmaya devam eder.
 }
 machine-update-restarts = Makine üzerindeki Agora'yı yeniden başlatır; yeni sürüm ajanları yeniden üstlenir. Yeni sürüm başlamazsa makine şu an çalıştırdığı sürüme geri döner.
+machine-update-hub-here = Bu makine Agora'nızı da aynı Agora klasöründen çalıştırıyor: Agora'nız çalışmaya devam eder ve ikisi aynı programı kullanıyorsa bir sonraki açılışında { $version } ile başlar.
 machine-update-hub-note = Agora'nız da bu makinede çalışıyorsa ikisi aynı programı kullanır: Agora'nız çalışmaya devam eder ve bir sonraki açılışında { $version } ile başlar.
 machine-update-away = Makineye şu an ulaşılamıyor; geri geldiğinde güncelleme hakkında söylediği burada görünür.
 machine-update-stale = Bu pencere açıldığından beri makine değişti (çevrimdışı, artık güncelleme almıyor ya da bu sürümü veya daha yenisini çalıştırıyor). Kapatıp menüsünden yeniden açın.

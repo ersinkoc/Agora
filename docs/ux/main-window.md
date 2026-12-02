@@ -164,7 +164,8 @@ connected again has lost what the machine said, so there the new version, online
 on the version by then is skipped; one that no longer fits when its turn comes (offline, no longer taking updates), a refusal, or a
 put-back stops the rest, which read "Not asked", and the dialog says which machine and why. **Stop after this machine** never stops a
 machine in the middle; the dialog closes only once nothing is being updated. The hub's own machine goes last and says what that does to
-the hub; until the window knows which machine that is, the dialog says it for any of them. Screens: `screens/fleet-update-{dark,light}.png`,
+the hub; the hub marks that machine in the owner's window (ADR-0019 Amendment A, `hub_local`), and only its single-machine dialog then
+says it; without the mark, both dialogs say it for any of them. Screens: `screens/fleet-update-{dark,light}.png`,
 `screens/fleet-update-running-{dark,light}.png`.
 
 ![Remove workspace on a closed agent](screens/closed-remove-workspace-dark.png)

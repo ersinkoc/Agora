@@ -1,0 +1,15 @@
+{
+  "pos": "12",
+  "nodes": [
+    {
+      "nodeId": "blackview",
+      "hostname": "blackview",
+      "os": "linux",
+      "build": "0.3.50",
+      "online": true,
+      "releaseTarget": "x86_64-unknown-linux-gnu",
+      "updateChannel": "stable",
+      "hubLocal": true
+    }
+  ]
+}

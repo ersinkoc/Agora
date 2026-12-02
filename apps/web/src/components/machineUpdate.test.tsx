@@ -118,4 +118,16 @@ describe('updating a machine', () => {
     expect(button(/^Update to/)!.disabled).toBe(false);
     expect(text()).not.toContain('has changed');
   });
+
+  it("says it is the hub's machine only in that machine's dialog once the hub marked one, and the general sentence when none is", () => {
+    const a = actions(async () => {});
+    const at = (hubMachine?: string) => act(() => root.render(<MachineUpdate machine={machine()} offer={offer} hubVersion="0.3.50" hubMachine={hubMachine} actions={a} onClose={() => {}} />));
+    at('mac');
+    expect(text()).toContain('This machine also runs your Agora');
+    expect(text()).not.toContain('If this machine also runs');
+    at('blackview');
+    expect(text()).not.toContain('runs your Agora');
+    at(undefined);
+    expect(text()).toContain('If this machine also runs your Agora');
+  });
 });

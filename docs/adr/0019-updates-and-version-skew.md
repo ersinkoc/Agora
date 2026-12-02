@@ -151,3 +151,18 @@ that code, and puts the previous program back (and records the release in `<data
 version in `run/node.version` within 60 s: "started on this machine" (control socket bound, ledger read), never "reached the hub"
 (on macOS an ad hoc signed build may need the Local Network permission again, which `agora status` names). The program Windows moves
 aside (`.old`, `.old-<pid>-<n>`) is removed when the supervisor starts. `update.auto` is read and not used yet; step 5 is next.
+
+Built (2026-12-02, t-645): step 5. One machine from its menu, then the whole fleet one machine at a time (decision 8), each at its own
+signed decision; `NodeOnline` names the node's `release_target` and `update_channel`, kept in `NodeSnapshot`. For decision 9 the hub
+marks the node of its own home: `NodeSnapshot.hub_local` (field 22), set by the hub alone and only in the owner's unscoped snapshot,
+true for node X only when `<home>/link/node-id` of the hub's own home is X **and** `<home>/link/cert.pem` there is exactly one
+certificate whose serial is X's newest certificate not revoked (by serial: a code or pairing enrollment keeps no certificate text).
+Both files are read, without following a link, each time an owner window subscribes, and the mark is set inside the snapshot before
+it is fitted to its frame (the projection stays pure). The mark rides only snapshots: once this hub process sees it change (its
+first look counts when it finds a node to mark), an owner resuming from that log position or before takes a snapshot instead of a
+replay. Otherwise a window keeps the mark it got with its last snapshot (a connected one, one resuming after the hub saw the change,
+or one of an earlier hub process) until its next snapshot; the mark only orders the fleet update and words the dialog, it never
+decides what is updated. It never comes from a node's address: `agora hub ssh` forwards a remote node to the hub over loopback, as
+any TCP forward does. And never from the id alone: a join code can enroll any node id, and the newer certificate then supersedes the
+old one, so the id in this home could belong to another machine by then. Every unclear case (no files, another home, a garbled id or
+certificate, a renewal in flight) reads false, and the window then says what an update does on the hub's machine for any of them.

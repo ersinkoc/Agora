@@ -597,6 +597,19 @@ impl<'a> Enrollment<'a> {
             .is_some())
     }
 
+    /// ADR-0019 Amendment A decision 9: the serial of the certificate `node_id` holds now, its newest one not revoked (as a renewal
+    /// finds it). A certificate's text is kept only for some (renewals); its serial for every one.
+    pub fn current_serial(&self, node_id: &str) -> Result<Option<String>, EnrollError> {
+        let conn = self.store.lock()?;
+        Ok(conn
+            .query_row(
+                "SELECT serial FROM devices WHERE node_id = ?1 AND revoked_ms IS NULL ORDER BY enrolled_ms DESC, rowid DESC LIMIT 1",
+                [node_id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?)
+    }
+
     /// Revokes every certificate issued for `node_id`. Immediate: the next connection check refuses it.
     pub fn revoke(&self, node_id: &str, now_ms: u64) -> Result<usize, EnrollError> {
         let conn = self.store.lock()?;
