@@ -525,9 +525,18 @@ impl Supervisor {
                     launch_options: m.launch.option.clone(),
                     settings: m.launch.setting.clone(),
                     provider: m.provider.clone(),
+                    accounts: m
+                        .accounts
+                        .as_ref()
+                        .is_some_and(|a| a.config_dir_env.is_some()),
                 }
             })
             .collect()
+    }
+
+    /// ADR-0134 decision 4 (M3.10): the kind's `[accounts]` section, for a window's list of accounts.
+    pub fn account_spec(&self, kind: &str) -> Option<agora_adapters::manifest::Accounts> {
+        self.kinds.get(kind)?.manifest.accounts.clone()
     }
 
     /// Terminal size used for new agents (for callers that attach clients).

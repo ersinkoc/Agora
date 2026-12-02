@@ -988,3 +988,168 @@ fn workspace_clean_ups_are_signed_for_their_paths_and_flags_only() {
         )
         .is_err());
 }
+
+/// ADR-0134 decision 4 (M3.10): a launch that chose an account (an id or `none`) is signed over it under `directory-action-v5`: a hub
+/// can neither add, swap nor drop it, an older signature does not carry over, and a device limited to some projects may not choose one.
+#[test]
+fn a_launchs_account_is_signed_so_a_hub_can_neither_add_swap_nor_drop_it() {
+    let key = key();
+    let n = |i: u8| format!("{i:032x}");
+    let sign_v5 = |account: &str, settings: &[(String, String)], nonce: &str| {
+        let message = agora_node::directory::launch_signed_message_v5(
+            "node-a",
+            "/selected",
+            "probe",
+            "id:project",
+            false,
+            false,
+            &[],
+            &[],
+            settings,
+            account,
+            nonce,
+            101_000,
+        );
+        let mut a = launch(&key, nonce);
+        a.account_id = account.into();
+        a.settings = settings
+            .iter()
+            .map(|(id, value)| v1::LaunchSetting {
+                id: id.clone(),
+                value: value.clone(),
+            })
+            .collect();
+        a.authorization.as_mut().unwrap().signature = key
+            .sign(&SystemRandom::new(), &message)
+            .unwrap()
+            .as_ref()
+            .to_vec();
+        a
+    };
+    let g = grants(&key);
+    let work = "acct-0123456789abcdef";
+    // Signed without an account (v1): the hub adds one, or `none`.
+    for added in [work, "none"] {
+        let mut a = launch(&key, &n(1));
+        a.account_id = added.into();
+        assert!(g.directory_action(&Cmd::AgentLaunch(a), 100_000).is_err());
+    }
+    // Signed with an account: swapped for another, for `none`, or dropped.
+    let signed = sign_v5(work, &[], &n(2));
+    for other in ["acct-fedcba9876543210", "none", ""] {
+        let mut b = signed.clone();
+        b.account_id = other.into();
+        assert!(
+            g.directory_action(&Cmd::AgentLaunch(b), 100_000).is_err(),
+            "{other:?}"
+        );
+    }
+    assert!(g
+        .directory_action(&Cmd::AgentLaunch(signed.clone()), 100_000)
+        .is_ok());
+    // Not twice.
+    assert!(g
+        .directory_action(&Cmd::AgentLaunch(signed), 100_000)
+        .is_err());
+    // `none`, and an account with settings (the v4 fields stay bound: a changed setting fails).
+    assert!(g
+        .directory_action(&Cmd::AgentLaunch(sign_v5("none", &[], &n(3))), 100_000)
+        .is_ok());
+    let settings = vec![("model".to_string(), "gpt-6.1-sol".to_string())];
+    let with = sign_v5(work, &settings, &n(4));
+    let mut changed = with.clone();
+    changed.settings[0].value = "gpt-6.1-terra".into();
+    assert!(g
+        .directory_action(&Cmd::AgentLaunch(changed), 100_000)
+        .is_err());
+    assert!(g.directory_action(&Cmd::AgentLaunch(with), 100_000).is_ok());
+    // An oversized account is refused before the signature is looked at.
+    assert!(g
+        .directory_action(
+            &Cmd::AgentLaunch(sign_v5(&"a".repeat(65), &[], &n(5))),
+            100_000
+        )
+        .is_err());
+    // A device limited to some projects may not choose an account, nor `none`, even inside its project.
+    let limited = grants(&key).with_limits(Arc::new(agora_node::limits::DeviceLimits::new(
+        BTreeMap::from([("browser".into(), BTreeSet::from(["id:project".into()]))]),
+    )));
+    for (i, account) in [(6, work), (7, "none")] {
+        let e = limited
+            .directory_action(&Cmd::AgentLaunch(sign_v5(account, &[], &n(i))), 100_000)
+            .unwrap_err();
+        assert_eq!(e.code, agora_protocol::ErrorCode::AuthForbidden);
+        assert_eq!(e.params.get("action"), Some(&"accounts".into()));
+    }
+}
+
+/// ADR-0134 decision 4 (M3.10): the list of a node's accounts is signed by the owner's device for that kind (`directory-action-v1`,
+/// operation `accounts`): another kind, another operation, a replay or a missing signature is refused, and so is a device limited to
+/// some projects.
+#[test]
+fn the_account_list_is_signed_for_its_kind_and_refused_to_a_limited_device() {
+    let key = key();
+    let n = |i: u8| format!("{i:032x}");
+    let ask = |kind: &str, signed_kind: &str, op: &str, nonce: &str| v1::AgentAccounts {
+        kind: kind.into(),
+        authorization: Some(v1::DirectoryAuthorization {
+            device_id: "browser".into(),
+            nonce: nonce.into(),
+            expires_at_ms: 101_000,
+            signature: key
+                .sign(
+                    &SystemRandom::new(),
+                    &signed_message(
+                        "node-a",
+                        op,
+                        "",
+                        signed_kind,
+                        "",
+                        false,
+                        false,
+                        nonce,
+                        101_000,
+                    ),
+                )
+                .unwrap()
+                .as_ref()
+                .to_vec(),
+        }),
+    };
+    let g = grants(&key);
+    assert!(g
+        .accounts_action(&ask("codex", "codex", "accounts", &n(1)), 100_000)
+        .is_ok());
+    assert!(g
+        .accounts_action(&ask("codex", "codex", "accounts", &n(1)), 100_000)
+        .is_err());
+    assert!(g
+        .accounts_action(&ask("claude-code", "codex", "accounts", &n(2)), 100_000)
+        .is_err());
+    assert!(g
+        .accounts_action(&ask("codex", "codex", "workspaces", &n(3)), 100_000)
+        .is_err());
+    assert!(g
+        .accounts_action(&ask("", "", "accounts", &n(4)), 100_000)
+        .is_err());
+    assert!(g
+        .accounts_action(
+            &v1::AgentAccounts {
+                kind: "codex".into(),
+                authorization: None
+            },
+            100_000
+        )
+        .is_err());
+    assert!(g
+        .accounts_action(&ask("codex", "codex", "accounts", &n(5)), 101_000)
+        .is_err());
+    let limited = grants(&key).with_limits(Arc::new(agora_node::limits::DeviceLimits::new(
+        BTreeMap::from([("browser".into(), BTreeSet::from(["id:project".into()]))]),
+    )));
+    let e = limited
+        .accounts_action(&ask("codex", "codex", "accounts", &n(6)), 100_000)
+        .unwrap_err();
+    assert_eq!(e.code, agora_protocol::ErrorCode::AuthForbidden);
+    assert_eq!(e.params.get("action"), Some(&"accounts".into()));
+}

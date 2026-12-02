@@ -276,6 +276,65 @@ mod snapshot_budget_tests {
             .any(|t| t.terminal_id.contains("signin")));
     }
 
+    /// ADR-0134 decision 4 (M3.10): which of the owner's accounts an agent runs under is in the owner's full snapshot only; a viewer's
+    /// (any non-owner) and a member's or scoped window's get it empty, and the hub keeps only a well-formed id.
+    #[test]
+    fn an_agents_account_is_in_the_owners_snapshot_only() {
+        let mut view = View::default();
+        for (pos, agent, account) in [
+            (1, "a1", "acct-0123456789abcdef"),
+            (2, "a2", "acct-0123456789ABCDEF"),
+            (3, "a3", "../../etc"),
+        ] {
+            record(
+                &mut view,
+                pos,
+                "n1",
+                Body::AgentStarted(v1::AgentStarted {
+                    node_id: "n1".into(),
+                    agent_id: agent.into(),
+                    project_id: "p".into(),
+                    account_id: account.into(),
+                    ..Default::default()
+                }),
+            );
+        }
+        let account_of = |snap: &v1::Snapshot, agent: &str| {
+            snap.agents
+                .iter()
+                .find(|a| a.agent_id.ends_with(agent))
+                .map(|a| a.account_id.clone())
+                .unwrap_or_else(|| panic!("{agent} is not in the snapshot"))
+        };
+        let owner = snapshot_of(&view, SNAPSHOT_POS);
+        assert_eq!(account_of(&owner, "a1"), "acct-0123456789abcdef");
+        assert_eq!(account_of(&owner, "a2"), "", "not an id the node gives");
+        assert_eq!(account_of(&owner, "a3"), "");
+        let viewer = snapshot_for_client(&view, SNAPSHOT_POS, false);
+        assert_eq!(account_of(&viewer, "a1"), "");
+        let scope = Scope::from_view(["n1/p".into()].into(), &view);
+        let member = snapshot_of(&scope.filter_view(&view), SNAPSHOT_POS);
+        assert_eq!(account_of(&member, "a1"), "");
+        // The event itself: kept for the owner's full window, emptied for everyone else.
+        let started = v1::Event {
+            producer_id: "n1".into(),
+            body: Some(Body::AgentStarted(v1::AgentStarted {
+                agent_id: "a4".into(),
+                account_id: "acct-0123456789abcdef".into(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        assert!(crate::scope::redact_account(&started, true).is_none());
+        let Some(Body::AgentStarted(shown)) =
+            crate::scope::redact_account(&started, false).and_then(|e| e.body)
+        else {
+            panic!("an account was sent to a window that is not the owner's");
+        };
+        assert_eq!(shown.account_id, "");
+        assert_eq!(shown.agent_id, "a4");
+    }
+
     #[test]
     fn the_shortened_binary_path_frees_budget_for_a_non_owner() {
         let mut view = fixture("/opt/a-machine-specific-installation-directory/agora");
@@ -933,6 +992,15 @@ mod audit_cleanup_tests {
         assert_eq!((a.settings.len(), a.settings[0].id.len()), (40, 500));
         // A small one is written as it is.
         assert_eq!(audit_action(&many(1, "model", "x")), "AgentLaunch[model=x]");
+        // ADR-0134 decision 4 (M3.10): the account a launch chose, after the rest.
+        let mut with_account = many(1, "model", "x");
+        if let Some(command_request::Command::AgentLaunch(a)) = &mut with_account.command {
+            a.account_id = "acct-0123456789abcdef".into();
+        }
+        assert_eq!(
+            audit_action(&with_account),
+            "AgentLaunch[model=x,account=acct-0123456789abcdef]"
+        );
     }
 
     #[tokio::test]

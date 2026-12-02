@@ -466,6 +466,7 @@ mod board_tests {
             v.agents.insert(
                 format!("{n}/a"),
                 AgentView {
+                    account_id: String::new(),
                     confinement: String::new(),
                     confinement_on_restart: String::new(),
                     launch_settings: Vec::new(),

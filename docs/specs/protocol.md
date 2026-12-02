@@ -978,9 +978,12 @@ ever in a message.
   request: no silent switch of identity (ADR-0134 decision 5). An account removed since refuses the resume with
   `agent.account_unavailable {kind, reason: removed}`; the window then asks for a new start with an account chosen. A ledger entry
   from an older node, which names no account, resumes with the kind's current choice, as before.
-- **Which account a run uses.** `AgentStarted.account_id` (39): the account the run started with, re-stated by a resume; empty for the
-  ordinary configuration or an older node. The hub sends it only to owner windows; members, viewers and scoped windows get it empty. An
-  owner window shows the account's label from its `AgentAccounts` list.
+- **Which account a run uses.** `AgentStarted.account_id` (39): the account the run started with, re-stated by a resume and kept
+  through a crash restart; empty for the ordinary configuration or an older node. `AgentSnapshot.account_id` (56) carries it in a
+  snapshot. The hub keeps only a well-formed id and sends either only to the owner's full window; members, viewers and scoped windows get
+  them empty. An owner window shows the account's label from its `AgentAccounts` list.
+- **The node's record** (`<data>/accounts/audit.log`) gets a `launch` row (id, kind, outcome) for a launch that named an account or
+  resumed with a recorded one; never a path or a provider identifier. Threat model: T101.
 
 ### Launch options (ADR-0059)
 

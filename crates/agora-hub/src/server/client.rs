@@ -225,6 +225,12 @@ pub(super) fn snapshot_for_client_marked(
                 effort: agent_effort(a),
                 confinement: a.confinement.clone(),
                 confinement_on_restart: a.confinement_on_restart.clone(),
+                // ADR-0134 decision 4 (M3.10): the owner's only (a member's or scoped window's view has it emptied by the scope).
+                account_id: if owner {
+                    a.account_id.clone()
+                } else {
+                    String::new()
+                },
                 launch_settings: a
                     .launch_settings
                     .iter()
@@ -572,7 +578,15 @@ where
     let mut seen_hint = hub.personal_hint(&current.user);
     drop(snapshot);
     for d in &subscription.backlog {
-        send_shown(&mut conn, hub, d, owner, &current.user).await?;
+        send_shown(
+            &mut conn,
+            hub,
+            d,
+            owner,
+            owner && !restricted,
+            &current.user,
+        )
+        .await?;
         last_pos = last_pos.max(d.pos);
     }
     let mut checked = tokio::time::Instant::now();
@@ -622,7 +636,15 @@ where
             match subscription.live.try_recv() {
                 Ok(d) => {
                     if scope.as_mut().is_none_or(|s| s.admit(&d.event)) {
-                        send_shown(&mut conn, hub, &d, owner, &current.user).await?;
+                        send_shown(
+                            &mut conn,
+                            hub,
+                            &d,
+                            owner,
+                            owner && !restricted,
+                            &current.user,
+                        )
+                        .await?;
                         last_pos = last_pos.max(d.pos);
                     }
                 }

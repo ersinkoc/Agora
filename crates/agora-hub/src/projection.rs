@@ -77,6 +77,20 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
 pub const SIGN_INS_PER_NODE: usize = 16;
 
 /// t-577: a confinement word from a node, kept only when it is one Agora knows (the window maps each to its own words).
+/// ADR-0134 decision 4 (M3.10): an account id as a node may announce it (`acct-` and 16 lowercase hex), else empty.
+fn account_word(w: &str) -> String {
+    let ok = w.len() == 21
+        && w.starts_with("acct-")
+        && w[5..]
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    if ok {
+        w.to_string()
+    } else {
+        String::new()
+    }
+}
+
 fn confinement_word(w: &str) -> String {
     match w {
         "off" | "worktree" | "worktree-offline" => w.to_string(),
@@ -215,6 +229,9 @@ pub struct AgentView {
     /// t-577 (ADR-0047): `AgentStarted.confinement` and `confinement_on_restart`, each one of the known words or empty.
     pub confinement: String,
     pub confinement_on_restart: String,
+    /// ADR-0134 decision 4 (M3.10): `AgentStarted.account_id` when it is an account id (`acct-` and 16 lowercase hex), else empty.
+    /// Shown to the owner's full window only.
+    pub account_id: String,
     /// ADR-0060: the node found this agent interrupted (running when the node stopped). Cleared by its next `AgentStarted`.
     pub interrupted: Option<InterruptedView>,
     /// ADR-0101: the "always" answers the agent's process holds, as `(approval id, action)`, newest last, at most
@@ -1246,6 +1263,7 @@ impl View {
                         skips_permissions: e.skips_permissions,
                         confinement: confinement_word(&e.confinement),
                         confinement_on_restart: confinement_word(&e.confinement_on_restart),
+                        account_id: account_word(&e.account_id),
                         always_allowed: Vec::new(),
                         runs_inside: String::new(),
                         shared_items: e
@@ -1295,6 +1313,7 @@ impl View {
                         launch_settings: Vec::new(),
                         confinement: String::new(),
                         confinement_on_restart: String::new(),
+                        account_id: String::new(),
                         always_allowed: Vec::new(),
                         runs_inside: String::new(),
                         shared_items: Vec::new(),

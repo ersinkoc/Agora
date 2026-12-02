@@ -120,6 +120,7 @@ impl Env {
             .project;
         sup.unrestore(&id);
         sup.restore(Restore {
+            account: None,
             id: id.clone(),
             kind: "k".into(),
             project,

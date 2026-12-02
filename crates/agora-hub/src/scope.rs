@@ -47,6 +47,21 @@ pub fn redact_startup(ev: &Event, owner: bool) -> Option<Event> {
     Some(shown)
 }
 
+/// ADR-0134 decision 4 (M3.10): `AgentStarted.account_id` is shown to the owner's full window only; everyone else (members, viewers,
+/// scoped windows) gets it empty. `None` when nothing needs to change.
+pub fn redact_account(ev: &Event, owner_window: bool) -> Option<Event> {
+    match &ev.body {
+        Some(Body::AgentStarted(s)) if !owner_window && !s.account_id.is_empty() => {
+            let mut shown = ev.clone();
+            if let Some(Body::AgentStarted(s)) = &mut shown.body {
+                s.account_id.clear();
+            }
+            Some(shown)
+        }
+        _ => None,
+    }
+}
+
 /// A project's hub-wide key on a machine (`node/project`), its id folded (ADR-0115): an older node's spelling of a repository on a
 /// case-insensitive host, in an event, a command or a grant made before, is the same project as the folded one the view holds.
 fn pq(node: &str, project: &str) -> String {
@@ -263,7 +278,10 @@ impl Scope {
         }
         for (k, a) in &view.agents {
             if self.granted(self.agents.get(k)) {
-                out.agents.insert(k.clone(), a.clone());
+                let mut a = a.clone();
+                // ADR-0134 decision 4 (M3.10): which of the owner's accounts an agent runs under is the owner's to see.
+                a.account_id.clear();
+                out.agents.insert(k.clone(), a);
             }
         }
         for (k, t) in &view.terminals {

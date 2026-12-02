@@ -141,6 +141,9 @@ message AgentSnapshot {
   string confinement = 54;
   // t-577: `AgentStarted.confinement_on_restart`.
   string confinement_on_restart = 55;
+  // ADR-0134 decision 4 (M3.10): `AgentStarted.account_id`, in an owner window's snapshot only (empty for members, viewers and scoped
+  // windows).
+  string account_id = 56;
 }
 
 message TerminalSnapshot {

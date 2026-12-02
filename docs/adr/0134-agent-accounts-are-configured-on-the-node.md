@@ -119,3 +119,19 @@ an account can be held to a confinement level. Point 4 is a one-time move of nod
 index, on Linux, macOS and Windows. A grant swapped for a link into `<data>` is refused. An unconfined launch of an account a confined
 run wrote is refused until it is reset. A crash midway through a move finishes at the next start. A running agent's account is not
 moved under it.
+
+## Built: decision 4, choosing an account from the window (M3.10, 2026-12-02)
+
+Steps 1 (schema, f5620d92c) and 2 (node and hub) are built; the web window is step 3. The protocol is in `docs/specs/protocol.md`,
+"Agent accounts from the window"; the threat model row is T101.
+- An owner window lists a kind's accounts (`AgentAccounts`, signed for the kind; id, label, status, the kind's choice; never a folder)
+  and chooses one on launch (`AgentLaunch.account_id`: an id, `none`, or empty as before), signed over `directory-action-v5`. A
+  device the node limits to some projects may do neither, and the hub refuses a member's launch that names an account.
+- Statuses (decision 3): the kind's check, at most 4 at once, a window's answer within 10 s, kept 5 minutes, dropped when the accounts
+  change.
+- **Behaviour change (decision 5):** a run keeps the account it started with. Before, every launch of an agent, a restart after a crash
+  and a resume included, took the kind's *current* choice (`agora node account use`), so a run could come back under another identity.
+  Now the supervisor pins each run's account (`launched_accounts`, the same record the session ledger keeps): a crash restart reuses it,
+  a resume uses the ledger's (`agent.account_unavailable` `removed` when that account is gone), and only a ledger entry from an older
+  node, which names none, takes the kind's choice as before. A t-606 sign-in runs in the account its start chose.
+- `AgentStarted.account_id` and `AgentSnapshot.account_id` say which account a run uses, to the owner's full window only.

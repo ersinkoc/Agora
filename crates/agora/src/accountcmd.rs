@@ -6,7 +6,6 @@
 
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::Duration;
 
 use agora_adapters::manifest::Accounts;
 use agora_i18n::key;
@@ -14,8 +13,8 @@ use agora_node::accounts::{AccountError, AccountStore, Status};
 
 use crate::{home, Opts, Say};
 
-/// How long a kind's `status` program may run.
-const STATUS_LIMIT: Duration = Duration::from_secs(15);
+/// How long a kind's `status` program may run (the same limit the node's checks for a window have).
+const STATUS_LIMIT: std::time::Duration = agora_node::accounts::STATUS_LIMIT;
 
 fn data_dir(o: &Opts) -> PathBuf {
     o.data.clone().unwrap_or_else(|| home().join("data"))

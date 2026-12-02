@@ -590,6 +590,12 @@ pub(super) fn audit_action(req: &v1::CommandRequest) -> String {
     if total > AUDIT_MAX_CHOSEN {
         chosen.push(format!("+{}", total - AUDIT_MAX_CHOSEN));
     }
+    // ADR-0134 decision 4 (M3.10): and the account a launch chose (the opaque id, or `none`), `AgentLaunch[account=acct-…]`.
+    if let Some(command_request::Command::AgentLaunch(a)) = &req.command {
+        if !a.account_id.is_empty() {
+            chosen.push(format!("account={}", clip_for_audit(&a.account_id)));
+        }
+    }
     if chosen.is_empty() {
         name
     } else {

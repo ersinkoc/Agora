@@ -412,6 +412,7 @@ impl Supervisor {
             // The words are an announcement's (`launch_options::confinement_words`), not part of what the supervisor keeps.
             confinement: String::new(),
             confinement_on_restart: String::new(),
+            account: String::new(),
         };
         if let Some(e) = self.agents.get_mut(id) {
             e.launch = launch;
@@ -837,17 +838,50 @@ impl Supervisor {
     /// [`grant_account`]); one still at the old place is moved first when no run uses it, else refused (`confined`). An account a
     /// confined run wrote is held to that confinement: a launch confined less strictly is refused (`confinement`) until the owner
     /// runs `agora node account trust`.
+    ///
+    /// ADR-0134 decision 4 (M3.10): `choice` says which account: the kind's (as before), none, the one a window asked for, or the one
+    /// an earlier run of the agent used ([`Self::account_choice`]).
     pub(super) fn account_launch(
         &self,
         project: &str,
         kind: &str,
+        choice: &crate::accounts::AccountChoice,
     ) -> Result<Option<AccountLaunch>, SupervisorError> {
-        let Some(store) = &self.accounts else {
-            return Ok(None);
-        };
+        use crate::accounts::AccountChoice;
         let refused = |reason| SupervisorError::AccountUnavailable(kind.to_string(), reason);
-        let Some(account) = store.chosen(kind).map_err(|_| refused("unreadable"))? else {
-            return Ok(None);
+        let gone = |c: &AccountChoice| match c {
+            AccountChoice::Recorded(_) => "removed",
+            _ => "missing",
+        };
+        let Some(store) = &self.accounts else {
+            return match choice {
+                AccountChoice::Kind | AccountChoice::Ordinary => Ok(None),
+                c => Err(refused(gone(c))),
+            };
+        };
+        let account = match choice {
+            AccountChoice::Ordinary => return Ok(None),
+            AccountChoice::Kind => {
+                let Some(account) = store.chosen(kind).map_err(|_| refused("unreadable"))? else {
+                    return Ok(None);
+                };
+                account
+            }
+            AccountChoice::Requested(id) | AccountChoice::Recorded(id) => {
+                let found = store
+                    .list()
+                    .map_err(|_| refused("unreadable"))?
+                    .into_iter()
+                    .find(|a| a.id == *id && a.kind == kind);
+                match found {
+                    Some(a) => a,
+                    None => {
+                        // Decision 5: the node's record says a launch named an account it could not use.
+                        store.audit("launch", id, kind, gone(choice));
+                        return Err(refused(gone(choice)));
+                    }
+                }
+            }
         };
         let Some(env) = self
             .kinds
@@ -916,7 +950,17 @@ impl Supervisor {
         project: &str,
         kind: &str,
     ) -> Result<Option<AccountLaunch>, SupervisorError> {
-        let account = self.account_launch(project, kind)?;
+        let choice = self.account_choice(Some(id));
+        let account = self.account_launch(project, kind, &choice)?;
+        // ADR-0134 decisions 4 and 5 (M3.10): a launch that named its account, or resumed with the recorded one, is recorded.
+        if let (
+            crate::accounts::AccountChoice::Requested(a)
+            | crate::accounts::AccountChoice::Recorded(a),
+            Some(store),
+        ) = (&choice, &self.accounts)
+        {
+            store.audit("launch", a, kind, "done");
+        }
         let level = self.sandbox.level_for(project, kind);
         // Amendment A, point 3: the hold is recorded before the agent runs, so a crash right after cannot leave the folder written by a
         // confined run and not held to it.
@@ -945,6 +989,51 @@ impl Supervisor {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(id.clone(), level.name());
+    }
+
+    /// ADR-0134 decisions 4 and 5 (M3.10): which account a launch of `id` uses (`None`: an agent that has no id yet, the checks
+    /// before a start). An agent that ran before keeps the account its run used (also an empty one: its ordinary configuration), so a
+    /// restart after a crash or a resume never switches identity; a new start takes the one its request named
+    /// ([`Self::account_for_next_start`]), else the kind's.
+    pub(super) fn account_choice(&self, id: Option<&AgentId>) -> crate::accounts::AccountChoice {
+        let recorded = id.and_then(|id| {
+            self.launched_accounts
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(id)
+                .cloned()
+        });
+        match recorded {
+            Some(a) => crate::accounts::AccountChoice::recorded(&a),
+            None => self
+                .next_account
+                .clone()
+                .unwrap_or(crate::accounts::AccountChoice::Kind),
+        }
+    }
+
+    /// ADR-0134 decision 4 (M3.10): the account the next start uses (a window's choice); [`Self::forget_next_account`] after the
+    /// start, whatever happened.
+    pub fn account_for_next_start(&mut self, choice: crate::accounts::AccountChoice) {
+        self.next_account = Some(choice);
+    }
+
+    pub fn forget_next_account(&mut self) {
+        self.next_account = None;
+    }
+
+    /// ADR-0134 decision 5 (M3.10): an agent brought back from the session ledger keeps the account its run started with.
+    pub(super) fn recall_account(&self, id: &AgentId, account: &str) {
+        self.note_account(id, Some(account));
+    }
+
+    /// ADR-0134 decision 4 (M3.10): the node's accounts and the cache of their statuses, for a window's list.
+    pub fn account_store(&self) -> Option<crate::accounts::AccountStore> {
+        self.accounts.clone()
+    }
+
+    pub fn account_statuses(&self) -> std::sync::Arc<crate::accounts::StatusCache> {
+        self.account_status.clone()
     }
 
     pub(super) fn note_account(&self, id: &AgentId, account: Option<&str>) {

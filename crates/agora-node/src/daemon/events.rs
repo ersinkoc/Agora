@@ -371,8 +371,22 @@ impl EventSink {
         });
         let (confinement, confinement_on_restart) =
             crate::launch_options::confinement_words(launched.as_deref(), view.confinement_next);
+        // ADR-0134 decision 4 (M3.10): the account the run started with; one taken up says what the node before it wrote.
+        let account_id = view
+            .account
+            .clone()
+            .or_else(|| {
+                if !same_process {
+                    return None;
+                }
+                self.ledger
+                    .get()
+                    .and_then(|l| l.get(agent))
+                    .and_then(|e| e.account)
+            })
+            .unwrap_or_default();
         record(Body::AgentStarted(v1::AgentStarted {
-            account_id: String::new(),
+            account_id,
             confinement,
             confinement_on_restart,
             shared_items,
@@ -580,7 +594,7 @@ impl EventSink {
         remote: Option<&RemoteParent>,
     ) {
         self.record(Body::AgentStarted(v1::AgentStarted {
-            account_id: String::new(),
+            account_id: launch.account.clone(),
             confinement: launch.confinement.clone(),
             confinement_on_restart: launch.confinement_on_restart.clone(),
             shared_items: self.shared_given(agent.as_str()),

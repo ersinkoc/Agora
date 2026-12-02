@@ -83,14 +83,16 @@ fn start_terminal(
 ) -> Result<AgentId, SupervisorError> {
     let (info, project) = crate::directory::inspect(&begun.launch.path, &ctx.node_id, false)
         .map_err(|e| SupervisorError::Spawn(format!("{e:?}")))?;
-    let id = ctx.sup().start_sign_in_terminal(
-        agent,
-        &begun.launch.kind,
-        &project.to_string(),
-        Path::new(&info.path),
-        &begun.method.args,
-        &begun.method.env,
-    )?;
+    let id = in_launch_account(ctx, &begun.launch, |sup| {
+        sup.start_sign_in_terminal(
+            agent,
+            &begun.launch.kind,
+            &project.to_string(),
+            Path::new(&info.path),
+            &begun.method.args,
+            &begun.method.env,
+        )
+    })?;
     if let Some(ev) = &ctx.events {
         ev.record_bodies(vec![v1::event::Body::TerminalOpened(v1::TerminalOpened {
             terminal_id: terminal_id_of(&id),
@@ -174,11 +176,29 @@ fn signed_in(
 ) -> Result<(), SupervisorError> {
     let (info, project) = crate::directory::inspect(&begun.launch.path, &ctx.node_id, false)
         .map_err(|e| SupervisorError::Spawn(format!("{e:?}")))?;
-    let run = ctx.sup().sign_in_run(
-        agent,
-        &begun.launch.kind,
-        &project.to_string(),
-        Path::new(&info.path),
-    )?;
+    let run = in_launch_account(ctx, &begun.launch, |sup| {
+        sup.sign_in_run(
+            agent,
+            &begun.launch.kind,
+            &project.to_string(),
+            Path::new(&info.path),
+        )
+    })?;
     run.authenticate(&begun.method_id, AUTHENTICATE_WAIT)
+}
+
+/// ADR-0134 decision 4 (M3.10): a sign-in runs in the account its start chose (`launch.account_id`), as the start will, never the
+/// kind's when the window named another.
+fn in_launch_account<T>(
+    ctx: &ControlContext,
+    launch: &v1::AgentLaunch,
+    f: impl FnOnce(&mut crate::supervisor::Supervisor) -> Result<T, SupervisorError>,
+) -> Result<T, SupervisorError> {
+    let choice = crate::accounts::AccountChoice::from_request(&launch.account_id)
+        .ok_or_else(|| SupervisorError::AccountUnavailable(launch.kind.clone(), "invalid"))?;
+    let mut sup = ctx.sup();
+    sup.account_for_next_start(choice);
+    let r = f(&mut sup);
+    sup.forget_next_account();
+    r
 }

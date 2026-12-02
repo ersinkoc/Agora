@@ -697,6 +697,7 @@ pub(super) async fn send_shown<S>(
     hub: &Hub,
     d: &crate::hub::Delivered,
     owner: bool,
+    owner_window: bool,
     user: &str,
 ) -> Result<(), ServeError>
 where
@@ -725,6 +726,9 @@ where
     // ADR-0115: a window gets an older node's project id folded, as the snapshot has it.
     let shown = crate::scope::redact_startup(&d.event, owner)
         .or_else(|| crate::projection::fold_event(&d.event));
+    // ADR-0134 decision 4 (M3.10): an agent's account, after the fold, for the owner's full window only.
+    let shown =
+        crate::scope::redact_account(shown.as_ref().unwrap_or(&d.event), owner_window).or(shown);
     match shown {
         Some(event) => send_positioned(conn, &crate::hub::Delivered { pos: d.pos, event }).await,
         None => send_positioned(conn, d).await,

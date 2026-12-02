@@ -199,6 +199,13 @@ impl AccountStore {
         self.dir.join("index")
     }
 
+    /// ADR-0134 decision 3: what a cached status depends on: the index (an account added, chosen, trusted or removed) and the record of
+    /// actions (a sign-in, a status check or anything else the owner did with `agora node account`), each by its last change.
+    pub fn generation(&self) -> Generation {
+        let at = |p: PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+        (at(self.index_path()), at(self.dir.join("audit.log")))
+    }
+
     fn read(&self) -> Result<Index, AccountError> {
         match std::fs::read_to_string(self.index_path()) {
             Ok(t) => Ok(Index::parse(&t)),
@@ -508,6 +515,140 @@ fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// ADR-0134 decision 4 (M3.10): which account a launch uses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AccountChoice {
+    /// The one the owner chose for the kind on the node (`agora node account use`), or the agent's ordinary configuration when none
+    /// was: a launch that names no account, as before.
+    Kind,
+    /// The agent's ordinary configuration, even when the node chose an account for the kind (a window's `none`).
+    Ordinary,
+    /// The account a window chose for this launch: used, or the launch is refused (`missing` when it is not there).
+    Requested(String),
+    /// The account an earlier run of the same agent used (a restart, a resume): used, or refused (`removed`), never another
+    /// (decision 5).
+    Recorded(String),
+}
+
+impl AccountChoice {
+    /// A window's `AgentLaunch.account_id`: empty, `none` or an account id; anything else is `None` (`invalid`).
+    pub fn from_request(account_id: &str) -> Option<Self> {
+        match account_id {
+            "" => Some(Self::Kind),
+            "none" => Some(Self::Ordinary),
+            id if id_ok(id) => Some(Self::Requested(id.into())),
+            _ => None,
+        }
+    }
+
+    /// What an earlier run of the agent recorded (`""`: its ordinary configuration).
+    pub fn recorded(account: &str) -> Self {
+        if account.is_empty() {
+            Self::Ordinary
+        } else {
+            Self::Recorded(account.into())
+        }
+    }
+}
+
+/// [`AccountStore::generation`]: the last change of the index and of the record of actions.
+pub type Generation = (Option<std::time::SystemTime>, Option<std::time::SystemTime>);
+
+/// ADR-0134 decision 3: how long a status is kept (unless the accounts change before).
+pub const STATUS_FRESH: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+/// At most this many status checks run at once.
+pub const STATUS_PARALLEL: usize = 4;
+/// A window's list waits at most this long for the checks; one not ended by then says `unknown` and finishes into the cache.
+pub const STATUS_ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+/// The longest one status command may run (as `agora node account status`).
+pub const STATUS_LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// A status check of one account id (it runs the kind's command with [`status`]).
+pub type StatusCheck = std::sync::Arc<dyn Fn(&str) -> Status + Send + Sync>;
+
+#[derive(Default)]
+struct CacheState {
+    generation: Option<Generation>,
+    known: std::collections::HashMap<String, (Status, std::time::Instant)>,
+    running: std::collections::HashSet<String>,
+}
+
+/// ADR-0134 decision 3 (M3.10): the accounts' last statuses, so a window's list neither runs every check each time nor waits on a
+/// slow one. Dropped whole when the accounts change ([`AccountStore::generation`]).
+#[derive(Default)]
+pub struct StatusCache {
+    state: std::sync::Mutex<CacheState>,
+    done: std::sync::Condvar,
+}
+
+impl StatusCache {
+    /// The statuses of `ids`, in order: a fresh one from the cache; the others checked by `check`, at most `parallel` at once, waited
+    /// for at most `within` (one still running then says [`Status::Unknown`]; its result is kept when it ends).
+    pub fn statuses(
+        self: &std::sync::Arc<Self>,
+        generation: Generation,
+        ids: &[String],
+        check: StatusCheck,
+        parallel: usize,
+        within: std::time::Duration,
+    ) -> Vec<Status> {
+        let started = std::time::Instant::now();
+        let fresh = |st: &CacheState, id: &str| {
+            st.known
+                .get(id)
+                .filter(|(_, at)| at.elapsed() < STATUS_FRESH)
+                .map(|(s, _)| *s)
+        };
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if st.generation != Some(generation) {
+            st.generation = Some(generation);
+            st.known.clear();
+        }
+        let todo: Vec<String> = ids
+            .iter()
+            .filter(|id| fresh(&st, id).is_none() && !st.running.contains(*id))
+            .cloned()
+            .collect();
+        st.running.extend(todo.iter().cloned());
+        drop(st);
+        let queue = std::sync::Arc::new(std::sync::Mutex::new(todo));
+        let workers = parallel.max(1).min(queue.lock().map_or(0, |q| q.len()));
+        for _ in 0..workers {
+            let (cache, queue, check) = (self.clone(), queue.clone(), check.clone());
+            std::thread::spawn(move || loop {
+                let next = queue.lock().ok().and_then(|mut q| q.pop());
+                let Some(id) = next else { break };
+                let s = check(&id);
+                let mut st = cache.state.lock().unwrap_or_else(|e| e.into_inner());
+                st.running.remove(&id);
+                // A result for accounts that changed meanwhile is not kept.
+                if st.generation == Some(generation) {
+                    st.known.insert(id, (s, std::time::Instant::now()));
+                }
+                drop(st);
+                cache.done.notify_all();
+            });
+        }
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if ids.iter().all(|id| fresh(&st, id).is_some()) {
+                break;
+            }
+            let Some(left) = within.checked_sub(started.elapsed()) else {
+                break;
+            };
+            st = self
+                .done
+                .wait_timeout(st, left)
+                .map(|(g, _)| g)
+                .unwrap_or_else(|e| e.into_inner().0);
+        }
+        ids.iter()
+            .map(|id| fresh(&st, id).unwrap_or(Status::Unknown))
+            .collect()
+    }
+}
+
 /// What a kind's `status` command says about an account ([`status`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -579,6 +720,140 @@ pub fn status(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// ADR-0134 decision 4 (M3.10): a window's `account_id`: empty, `none` or an id; anything else is refused (`invalid`).
+    #[test]
+    fn a_windows_account_choice_is_an_id_none_or_nothing() {
+        assert_eq!(AccountChoice::from_request(""), Some(AccountChoice::Kind));
+        assert_eq!(
+            AccountChoice::from_request("none"),
+            Some(AccountChoice::Ordinary)
+        );
+        assert_eq!(
+            AccountChoice::from_request("acct-0123456789abcdef"),
+            Some(AccountChoice::Requested("acct-0123456789abcdef".into()))
+        );
+        for bad in [
+            "None",
+            "acct-0123",
+            "acct-0123456789ABCDEF",
+            "acct-0123456789abcdeg",
+            "../acct-0123456789abcdef",
+            "acct-0123456789abcdef ",
+        ] {
+            assert_eq!(AccountChoice::from_request(bad), None, "{bad:?}");
+        }
+        assert_eq!(AccountChoice::recorded(""), AccountChoice::Ordinary);
+        assert_eq!(
+            AccountChoice::recorded("acct-0123456789abcdef"),
+            AccountChoice::Recorded("acct-0123456789abcdef".into())
+        );
+    }
+
+    /// ADR-0134 decision 3 (M3.10): at most `parallel` checks at once; the answer waits at most `within`, a check not ended by then
+    /// says `unknown` and its result is kept when it ends; a fresh result is not checked again; a change of the accounts drops them.
+    #[test]
+    fn statuses_are_checked_four_at_once_answered_in_time_and_kept() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+        let cache = Arc::new(StatusCache::default());
+        let (now, most, calls) = (
+            Arc::new(AtomicUsize::new(0)),
+            Arc::new(AtomicUsize::new(0)),
+            Arc::new(AtomicUsize::new(0)),
+        );
+        let check: StatusCheck = {
+            let (now, most, calls) = (now.clone(), most.clone(), calls.clone());
+            Arc::new(move |id: &str| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                let n = now.fetch_add(1, Ordering::SeqCst) + 1;
+                most.fetch_max(n, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(40));
+                now.fetch_sub(1, Ordering::SeqCst);
+                if id.ends_with('0') {
+                    Status::NeedsLogin
+                } else {
+                    Status::Ready
+                }
+            })
+        };
+        let ids: Vec<String> = (0..10).map(|i| format!("acct-{i:016x}")).collect();
+        let generation = (None, None);
+        let got = cache.statuses(generation, &ids, check.clone(), 4, Duration::from_secs(10));
+        assert_eq!(got[0], Status::NeedsLogin);
+        assert!(got[1..].iter().all(|s| *s == Status::Ready), "{got:?}");
+        assert!(
+            most.load(Ordering::SeqCst) <= 4,
+            "{}",
+            most.load(Ordering::SeqCst)
+        );
+        assert!(
+            most.load(Ordering::SeqCst) >= 2,
+            "the checks ran one by one"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 10);
+        // Fresh: answered from the cache, nothing run.
+        assert_eq!(
+            cache.statuses(generation, &ids, check.clone(), 4, Duration::from_secs(10)),
+            got
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 10);
+        // The accounts changed: checked again.
+        let changed = (Some(std::time::SystemTime::UNIX_EPOCH), None);
+        cache.statuses(changed, &ids[..1], check, 4, Duration::from_secs(10));
+        assert_eq!(calls.load(Ordering::SeqCst), 11);
+        // A check that hangs: the answer comes within the bound, `unknown`; once it ends, its result is there without running again.
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let wait = std::sync::Mutex::new(wait);
+        let slow_calls = Arc::new(AtomicUsize::new(0));
+        let slow: StatusCheck = {
+            let slow_calls = slow_calls.clone();
+            Arc::new(move |_: &str| {
+                slow_calls.fetch_add(1, Ordering::SeqCst);
+                let _ = wait.lock().unwrap().recv();
+                Status::Ready
+            })
+        };
+        let hung = vec!["acct-aaaaaaaaaaaaaaaa".to_string()];
+        let started = Instant::now();
+        let first = cache.statuses(changed, &hung, slow.clone(), 4, Duration::from_millis(200));
+        assert_eq!(first, vec![Status::Unknown]);
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+        // Asked again while it still runs: not started twice.
+        assert_eq!(
+            cache.statuses(changed, &hung, slow.clone(), 4, Duration::from_millis(50)),
+            vec![Status::Unknown]
+        );
+        release.send(()).unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        let mut last = vec![Status::Unknown];
+        while last == vec![Status::Unknown] && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+            last = cache.statuses(changed, &hung, slow.clone(), 4, Duration::from_millis(10));
+        }
+        assert_eq!(last, vec![Status::Ready]);
+        assert_eq!(slow_calls.load(Ordering::SeqCst), 1);
+    }
+
+    /// The generation follows the index and the record of actions (a sign-in is recorded there).
+    #[test]
+    fn the_accounts_generation_follows_the_index_and_the_record() {
+        let d = tmp("generation");
+        let s = AccountStore::in_data(&d);
+        let empty = s.generation();
+        let a = s.add("fake", "A").unwrap();
+        let added = s.generation();
+        assert_ne!(empty, added);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        s.audit("login", &a.id, "fake", "done");
+        assert_ne!(s.generation().1, added.1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("agora-accounts-{}-{name}", std::process::id()));

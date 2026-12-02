@@ -88,6 +88,8 @@ fn hub_state(store: SqliteStore, ca: Ca) -> Arc<ServerState> {
                 agora_protocol::handshake::TASK_HANDOFF_V1.into(),
                 agora_protocol::handshake::TASK_ACCEPTANCE_NOTICE_V1.into(),
                 "agent.launch_settings".into(),
+                // ADR-0134 decision 4 (M3.10)
+                "agent.accounts".into(),
                 // ADR-0090: Stop turn and an agent's settings from the terminal console.
                 "agent.cancel_turn".into(),
                 "agent.set_config".into(),
@@ -4196,6 +4198,248 @@ fn a_member_browses_and_starts_in_a_granted_projects_folders_on_a_real_machine()
         let _ = session.next(Duration::from_millis(100));
     }
     assert_eq!(refused_rows(), refused_before);
+    drop(node);
+    let _ = std::fs::remove_dir_all(&pick);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// ADR-0134 decision 4 (M3.10): agent accounts through a real hub and node. The owner's device lists a kind's accounts (id, label,
+/// status, the kind's choice; no folder), signed for that kind; a launch it signed over an account starts in that account's folder, one
+/// over `none` in the agent's ordinary configuration whatever the kind's choice, and a launch whose account was swapped after the
+/// signature starts nothing. The hub's view keeps which account each run uses.
+#[test]
+fn accounts_are_listed_and_chosen_through_the_hub_and_signed() {
+    use agora_protocol::v1::{self, command_ok::Result as Ok_, command_request::Command as Cmd};
+    use agora_tui::client::{Hub as ConsoleHub, Session};
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED
+        || !agora_platform::PTY_SUPPORTED
+        || std::env::consts::FAMILY != "unix"
+    {
+        return;
+    }
+    let hub = hubside("laptop");
+    let addr = hub.listen("127.0.0.1:0");
+    let dir = tmp("accounts");
+    let manifests = dir.join("manifests");
+    std::fs::create_dir_all(&manifests).unwrap();
+    // Writes the account folder it was given into a file named by its pid, then waits; signed in when its folder has `signed-in`.
+    std::fs::write(
+        manifests.join("probe.toml"),
+        r#"kind = "probe"
+display_name = "Probe"
+version = "1"
+min_engine = 4
+[process]
+launch = ['sh', '-c', 'printf "cfg=[%s]\n" "$RM_ACC_HOME" > acct-$$.txt; sleep 60']
+[accounts]
+config_dir_env = "RM_ACC_HOME"
+status = ['sh', '-c', 'test -f "$RM_ACC_HOME/signed-in"']
+"#,
+    )
+    .unwrap();
+    let pick = tmp("accounts-pick");
+    std::fs::create_dir_all(pick.join("app")).unwrap();
+    git(&pick.join("app"), &["init", "-q", "-b", "main"]);
+    let (device, _) = agora_tui::device::Device::generate().unwrap();
+    let data = dir.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    agora_node::approvals::trust_device(
+        &data.join(agora_node::approvals::TRUSTED_DEVICES_FILE),
+        &device.id,
+        &device.public_key_hex(),
+    )
+    .unwrap();
+    let cfg = agora_node::daemon::NodeConfig {
+        resume_all: false,
+        node_id: "laptop".into(),
+        socket: dir.join("c.sock"),
+        data_dir: data.clone(),
+        worktree_root: dir.join("wt"),
+        manifests_dir: manifests,
+        projects: vec![],
+        limits: Default::default(),
+    };
+    let store = agora_node::accounts::AccountStore::in_node(
+        &data,
+        agora_node::daemon::node_home(&cfg).as_deref(),
+    );
+    let work = store.add("probe", "Work").unwrap();
+    let home = store.add("probe", "Home").unwrap();
+    std::fs::write(store.ready_root(&work.id).unwrap().join("signed-in"), "").unwrap();
+    store.choose("probe", Some(&work.id)).unwrap();
+    let node = agora_node::daemon::Node::start(&cfg).unwrap();
+    let mut link = hub.link(addr);
+    link.commands = Some(cfg.socket.clone());
+    link.grants = Some(Arc::clone(&node.grants));
+    let _uplink = spawn(Arc::clone(&node.events), link).unwrap();
+    wait("the node to be online in the hub", || {
+        hub.state
+            .hub
+            .view()
+            .0
+            .nodes
+            .get("laptop")
+            .is_some_and(|n| n.online)
+    });
+    let console = ConsoleHub {
+        addr: addr.to_string(),
+        ca_pem: hub.ca_pem.clone(),
+    };
+    let mut session = Session::connect(&console, "client-token").unwrap();
+    let now = || {
+        u64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
+        )
+        .unwrap()
+    };
+    let wait_long = Duration::from_secs(30);
+    // The kind says it can use accounts.
+    let Some(Ok_::AgentKinds(kinds)) = session
+        .command_ok("laptop", Cmd::AgentKinds(v1::AgentKinds {}), wait_long)
+        .unwrap()
+        .result
+    else {
+        panic!("no kinds");
+    };
+    assert!(kinds.kinds.iter().any(|k| k.kind == "probe" && k.accounts));
+    // The list, signed for the kind: ids, labels, statuses and the kind's choice; no folder anywhere in it.
+    let ask = |kind: &str, signed_kind: &str| {
+        Cmd::AgentAccounts(v1::AgentAccounts {
+            kind: kind.into(),
+            authorization: device.authorize(
+                "laptop",
+                "accounts",
+                "",
+                signed_kind,
+                "",
+                false,
+                false,
+                now(),
+            ),
+        })
+    };
+    let ok = session
+        .command_ok("laptop", ask("probe", "probe"), wait_long)
+        .unwrap();
+    let bytes = prost::Message::encode_to_vec(&ok);
+    let Some(Ok_::AgentAccounts(list)) = ok.result else {
+        panic!("no accounts");
+    };
+    let row = |id: &str| list.accounts.iter().find(|a| a.id == id).unwrap().clone();
+    assert_eq!(list.accounts.len(), 2);
+    assert_eq!(
+        (
+            row(&work.id).label.as_str(),
+            row(&work.id).status,
+            row(&work.id).chosen
+        ),
+        ("Work", v1::AccountStatus::Ready as i32, true)
+    );
+    assert_eq!(
+        (row(&home.id).status, row(&home.id).chosen),
+        (v1::AccountStatus::NeedsLogin as i32, false)
+    );
+    let folder = dir.to_string_lossy().into_owned();
+    assert!(
+        !bytes.windows(folder.len()).any(|w| w == folder.as_bytes()),
+        "a folder reached the window"
+    );
+    // Signed for another kind, or not at all: refused.
+    assert_eq!(
+        session
+            .command_ok("laptop", ask("probe", "other"), wait_long)
+            .err(),
+        Some("approval.signature_invalid".to_string())
+    );
+    assert!(session
+        .command_ok(
+            "laptop",
+            Cmd::AgentAccounts(v1::AgentAccounts {
+                kind: "probe".into(),
+                authorization: None
+            }),
+            wait_long
+        )
+        .is_err());
+    // Launches: signed over the account (`directory-action-v5`).
+    let app = pick.join("app").to_string_lossy().into_owned();
+    let inspect_auth = device
+        .authorize("laptop", "inspect", &app, "", "", false, false, now())
+        .unwrap();
+    let info = session
+        .inspect_folder("laptop", &app, inspect_auth)
+        .unwrap();
+    let launch = |signed: &str, sent: &str| v1::AgentLaunch {
+        path: info.path.clone(),
+        project_id: info.project_id.clone(),
+        kind: "probe".into(),
+        authorization: device.authorize_launch_with_account(
+            "laptop",
+            &info.path,
+            "probe",
+            &info.project_id,
+            false,
+            false,
+            &[],
+            &[],
+            &[],
+            signed,
+            now(),
+        ),
+        account_id: sent.into(),
+        ..Default::default()
+    };
+    // Swapped after the signature, or added to a launch signed without one: nothing starts.
+    for (signed, sent) in [
+        (home.id.as_str(), work.id.as_str()),
+        ("", home.id.as_str()),
+        (home.id.as_str(), "none"),
+    ] {
+        assert_eq!(
+            session.launch_in("laptop", launch(signed, sent)),
+            Err("approval.signature_invalid".to_string()),
+            "{signed:?} {sent:?}"
+        );
+    }
+    assert!(hub.state.hub.view().0.agents.is_empty(), "nothing started");
+    let reported = |needle: &str| -> bool {
+        std::fs::read_dir(&info.path).ok().is_some_and(|d| {
+            d.flatten().any(|e| {
+                e.file_name().to_string_lossy().starts_with("acct-")
+                    && std::fs::read_to_string(e.path()).is_ok_and(|t| t.contains(needle))
+            })
+        })
+    };
+    let home_root = format!("cfg=[{}]", store.ready_root(&home.id).unwrap().display());
+    let chosen = session
+        .launch_in("laptop", launch(&home.id, &home.id))
+        .unwrap();
+    wait("the agent to start in the chosen account", || {
+        reported(&home_root)
+    });
+    let plain = session.launch_in("laptop", launch("none", "none")).unwrap();
+    wait("the agent to start with its own configuration", || {
+        reported("cfg=[]")
+    });
+    // The hub knows which account each run uses (its owner's window shows the label).
+    wait("the hub to see both runs", || {
+        let view = hub.state.hub.view().0;
+        view.agents
+            .get(&chosen)
+            .is_some_and(|a| a.account_id == home.id)
+            && view
+                .agents
+                .get(&plain)
+                .is_some_and(|a| a.account_id.is_empty())
+    });
+    for id in [chosen, plain] {
+        let local = id.strip_prefix("laptop/").unwrap().to_string();
+        let _ = session.stop_agent("laptop", &local);
+    }
+    drop(session);
     drop(node);
     let _ = std::fs::remove_dir_all(&pick);
     let _ = std::fs::remove_dir_all(&dir);

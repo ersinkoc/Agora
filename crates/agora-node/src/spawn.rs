@@ -891,6 +891,8 @@ impl Spawner {
                         crate::launch_options::LaunchChoice {
                             confinement,
                             confinement_on_restart,
+                            // ADR-0134 decision 4 (M3.10): a helper's account, as its start resolved it.
+                            account: v.account.clone().unwrap_or_default(),
                             ..Default::default()
                         }
                     })

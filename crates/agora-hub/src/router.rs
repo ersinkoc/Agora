@@ -1015,6 +1015,17 @@ impl Router {
             return Err(Error::new(ErrorCode::ProtocolCapabilityMissing)
                 .with("capability", "agent.launch_settings"));
         }
+        // ADR-0134 decision 4 (M3.10): the owner's accounts, and a launch that chose one, go only to a node that verifies a signature
+        // over them; an older node would start the agent with the kind's account instead, so it is refused here, never dropped.
+        let accounts = match &request.command {
+            Some(command_request::Command::AgentLaunch(a)) => !a.account_id.is_empty(),
+            Some(command_request::Command::AgentAccounts(_)) => true,
+            _ => false,
+        };
+        if accounts && !link.capabilities.iter().any(|c| c == "agent.accounts") {
+            return Err(Error::new(ErrorCode::ProtocolCapabilityMissing)
+                .with("capability", "agent.accounts"));
+        }
         if matches!(
             request.command,
             Some(command_request::Command::BoardJoin(_))
@@ -1596,6 +1607,54 @@ mod tests {
         assert!(r
             .send("new", launch(vec!["skip-permissions".into()]))
             .is_ok());
+        assert!(matches!(new_rx.try_recv(), Ok(ToNode::Command { .. })));
+    }
+
+    #[test]
+    fn an_account_list_and_a_launch_with_an_account_go_only_to_a_node_that_verifies_them() {
+        // ADR-0134 decision 4 (M3.10): an older node would launch with the kind's account; it is refused instead.
+        let r = Router::new();
+        let (_old, mut old_rx) = r.register_with_capabilities(
+            "old",
+            vec!["workspace.directory".into(), "agent.launch_settings".into()],
+        );
+        let (_new, mut new_rx) = r.register_with_capabilities(
+            "new",
+            vec!["workspace.directory".into(), "agent.accounts".into()],
+        );
+        let launch = |node: &str, account: &str| {
+            let mut request = req(node);
+            request.request_id = format!("launch-{account}");
+            request.command = Some(command_request::Command::AgentLaunch(v1::AgentLaunch {
+                account_id: account.into(),
+                ..Default::default()
+            }));
+            request
+        };
+        let list = |node: &str| {
+            let mut request = req(node);
+            request.request_id = "list".into();
+            request.command = Some(command_request::Command::AgentAccounts(v1::AgentAccounts {
+                kind: "codex".into(),
+                ..Default::default()
+            }));
+            request
+        };
+        for account in ["acct-0123456789abcdef", "none"] {
+            let refused = r.send("old", launch("old", account)).err().unwrap();
+            assert_eq!(refused.code, ErrorCode::ProtocolCapabilityMissing);
+        }
+        assert_eq!(
+            r.send("old", list("old")).err().unwrap().code,
+            ErrorCode::ProtocolCapabilityMissing
+        );
+        assert!(old_rx.try_recv().is_err());
+        // Without an account an older node still gets the launch; the node that offers it gets both.
+        assert!(r.send("old", launch("old", "")).is_ok());
+        assert!(matches!(old_rx.try_recv(), Ok(ToNode::Command { .. })));
+        assert!(r.send("new", launch("new", "none")).is_ok());
+        assert!(r.send("new", list("new")).is_ok());
+        assert!(matches!(new_rx.try_recv(), Ok(ToNode::Command { .. })));
         assert!(matches!(new_rx.try_recv(), Ok(ToNode::Command { .. })));
     }
 

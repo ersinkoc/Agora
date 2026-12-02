@@ -302,6 +302,11 @@ impl Grants {
                 .collect(),
             _ => Vec::new(),
         };
+        // ADR-0134 decision 4 (M3.10): the account a launch chose (an id or `none`), signed with it.
+        let account = match c {
+            Cmd::AgentLaunch(a) => a.account_id.as_str(),
+            _ => "",
+        };
         let (auth, op, path, kind, project, option, identity_change) = match c {
             Cmd::DirectoryInspect(d) => (
                 d.authorization.as_ref(),
@@ -357,6 +362,8 @@ impl Grants {
             || settings
                 .iter()
                 .any(|(id, value)| id.len() > 64 || value.len() > 128)
+            || account.len() > 64
+            || account.contains('\0')
             || a.nonce.len() != 32
             || !a.nonce.bytes().all(|b| b.is_ascii_hexdigit())
             || a.expires_at_ms <= now
@@ -366,7 +373,23 @@ impl Grants {
         }
         // ADR-0059: chosen launch options are signed too, under their own domain (a hub can neither add nor remove one).
         // ADR-0066: chosen settings too, under a domain of their own: a launch with settings verifies only over `directory-action-v4`.
-        let msg = if !settings.is_empty() {
+        // ADR-0134 decision 4 (M3.10): a launch that chose an account verifies only over `directory-action-v5`.
+        let msg = if !account.is_empty() {
+            crate::directory::launch_signed_message_v5(
+                &self.node_id,
+                path,
+                kind,
+                project,
+                option,
+                identity_change,
+                launch_options,
+                confirmed,
+                &settings,
+                account,
+                &a.nonce,
+                a.expires_at_ms,
+            )
+        } else if !settings.is_empty() {
             crate::directory::launch_signed_message_v4(
                 &self.node_id,
                 path,
@@ -412,10 +435,59 @@ impl Grants {
         {
             return Err(bad());
         }
+        // ADR-0134 decision 4 (M3.10): an account (or `none`) is the owner's to choose; a device limited to some projects may not.
+        if self.limits.is_limited(&a.device_id) && !account.is_empty() {
+            return Err(Error::new(ErrorCode::AuthForbidden).with("action", "accounts"));
+        }
         // Checked after the signature, so only a device this node trusts learns whether a folder lies in its projects.
         if self.limits.is_limited(&a.device_id) && !self.limited_directory_allowed(&a.device_id, c)
         {
             return Err(Error::new(ErrorCode::AuthForbidden).with("action", "directory"));
+        }
+        self.spend_nonce(&a.device_id, &a.nonce, a.expires_at_ms, now)
+            .map_err(|NonceSpent| bad())
+    }
+
+    /// ADR-0134 decision 4 (M3.10): checks an `AgentAccounts` the hub routed here: a device this node trusts signed exactly it (over
+    /// `directory-action-v1` with the operation `accounts` and the kind), unexpired and at most 5 minutes ahead, with a new nonce. The
+    /// accounts are the owner's, so a device the owner limited to some projects is refused (`auth.forbidden`, `action: accounts`). A grant
+    /// never stands in for the signature.
+    pub fn accounts_action(&self, q: &v1::AgentAccounts, now: u64) -> Result<(), Error> {
+        let bad =
+            || Error::new(ErrorCode::ApprovalSignatureInvalid).with("approval_id", "accounts");
+        let a = q.authorization.as_ref().ok_or_else(bad)?;
+        if a.device_id.is_empty()
+            || a.device_id.len() > 4096
+            || a.device_id.contains('\0')
+            || q.kind.is_empty()
+            || q.kind.len() > 64
+            || q.kind.contains('\0')
+            || a.nonce.len() != 32
+            || !a.nonce.bytes().all(|b| b.is_ascii_hexdigit())
+            || a.expires_at_ms <= now
+            || a.expires_at_ms > now.saturating_add(5 * 60 * 1000)
+        {
+            return Err(bad());
+        }
+        let msg = crate::directory::signed_message(
+            &self.node_id,
+            "accounts",
+            "",
+            &q.kind,
+            "",
+            false,
+            false,
+            &a.nonce,
+            a.expires_at_ms,
+        );
+        if !self
+            .approvals
+            .verify_device(&a.device_id, &msg, &a.signature)
+        {
+            return Err(bad());
+        }
+        if self.limits.is_limited(&a.device_id) {
+            return Err(Error::new(ErrorCode::AuthForbidden).with("action", "accounts"));
         }
         self.spend_nonce(&a.device_id, &a.nonce, a.expires_at_ms, now)
             .map_err(|NonceSpent| bad())

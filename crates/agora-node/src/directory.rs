@@ -608,6 +608,51 @@ pub fn launch_signed_message_v4(
     out
 }
 
+/// ADR-0134 decision 4 (M3.10): what a device signs for an `agent.launch` that chose an account (`AgentLaunch.account_id`, an id or
+/// `none`): the [`launch_signed_message_v4`] fields under the domain `directory-action-v5` (options and settings as length-prefixed
+/// lists, `0` when empty), then the account as sent, before the nonce. A launch with an account is signed only this way, and one without
+/// keeps v1, v3 or v4, so a signature can neither gain, lose nor swap an account. Shared test vectors:
+/// `schema/fixtures/signing/directory-action-v5.json`.
+#[allow(clippy::too_many_arguments)]
+pub fn launch_signed_message_v5(
+    node: &str,
+    path: &str,
+    kind: &str,
+    project: &str,
+    separate_worktree: bool,
+    identity_change: bool,
+    launch_options: &[String],
+    confirmed: &[String],
+    settings: &[(String, String)],
+    account: &str,
+    nonce: &str,
+    expires: u64,
+) -> Vec<u8> {
+    let v4 = launch_signed_message_v4(
+        node,
+        path,
+        kind,
+        project,
+        separate_worktree,
+        identity_change,
+        launch_options,
+        confirmed,
+        settings,
+        nonce,
+        expires,
+    );
+    // The v4 bytes are `directory-action-v4 \0 ... settings \0 nonce \0 expires`: the domain is renamed and the account goes in before
+    // the nonce, which is cut off with the expiry and put back after it.
+    let tail = format!("\0{nonce}\0{expires}");
+    let head = &v4[b"directory-action-v4".len()..v4.len() - tail.len()];
+    let mut out = b"directory-action-v5".to_vec();
+    out.extend_from_slice(head);
+    out.push(0);
+    out.extend_from_slice(account.as_bytes());
+    out.extend_from_slice(tail.as_bytes());
+    out
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod launch_vector_tests {
@@ -685,6 +730,59 @@ mod launch_vector_tests {
                 &list(&c["options"]),
                 &list(&c["confirmed"]),
                 &pairs(&c["settings"]),
+                c["nonce"].as_str().unwrap(),
+                c["expires"].as_u64().unwrap(),
+            );
+            let hex: String = m.iter().map(|b| format!("{b:02x}")).collect();
+            assert_eq!(hex, c["hex"].as_str().unwrap(), "{}", c["name"]);
+            assert!(
+                seen.insert(hex),
+                "two cases sign the same bytes: {}",
+                c["name"]
+            );
+        }
+    }
+
+    /// ADR-0134 decision 4 (M3.10): the same for `directory-action-v5`, the launch that chose an account.
+    #[test]
+    fn the_shared_launch_account_signing_vectors_match() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../schema/fixtures/signing/directory-action-v5.json");
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let list = |x: &serde_json::Value| -> Vec<String> {
+            x.as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s.as_str().unwrap().to_string())
+                .collect()
+        };
+        let pairs = |x: &serde_json::Value| -> Vec<(String, String)> {
+            x.as_array()
+                .unwrap()
+                .iter()
+                .map(|p| {
+                    (
+                        p[0].as_str().unwrap().to_string(),
+                        p[1].as_str().unwrap().to_string(),
+                    )
+                })
+                .collect()
+        };
+        let mut seen = std::collections::HashSet::new();
+        let cases = v["cases"].as_array().unwrap();
+        assert!(cases.len() >= 7);
+        for c in cases {
+            let m = super::launch_signed_message_v5(
+                c["node"].as_str().unwrap(),
+                c["path"].as_str().unwrap(),
+                c["kind"].as_str().unwrap(),
+                c["project"].as_str().unwrap(),
+                c["separate"].as_bool().unwrap(),
+                c["identity_change"].as_bool().unwrap(),
+                &list(&c["options"]),
+                &list(&c["confirmed"]),
+                &pairs(&c["settings"]),
+                c["account"].as_str().unwrap(),
                 c["nonce"].as_str().unwrap(),
                 c["expires"].as_u64().unwrap(),
             );

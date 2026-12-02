@@ -508,6 +508,7 @@ pub(super) fn launch_of(v: &crate::supervisor::AgentView) -> crate::launch_optio
         settings: v.launch_settings.clone(),
         confinement,
         confinement_on_restart,
+        account: v.account.clone().unwrap_or_default(),
     }
 }
 

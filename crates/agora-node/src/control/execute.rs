@@ -158,8 +158,8 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                 .kinds()
                 .into_iter()
                 .map(|k| v1::AgentKind {
-                    // ADR-0134 decision 4: said once the node answers `AgentAccounts` (M3.10 step 2).
-                    accounts: false,
+                    // ADR-0134 decision 4 (M3.10): the kind can launch in an account of its own here.
+                    accounts: k.accounts,
                     provider: k.provider,
                     kind: k.kind,
                     display_name: k.display_name,
@@ -375,6 +375,10 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
             })
         }
         Cmd::WorkspacesList(_) | Cmd::WorkspacesClean(_) => workspaces_command(ctx, cmd),
+        // ADR-0134 decision 4 (M3.10): the owner's accounts for a kind (its signature checked where the hub's command entered).
+        Cmd::AgentAccounts(q) => Ok(v1::CommandOk {
+            result: Some(Ok_::AgentAccounts(agent_accounts(ctx, &q.kind)?)),
+        }),
         Cmd::AgentLaunch(a) => {
             let mut needs = None;
             match launch_in_folder(ctx, a, None, &mut needs) {
@@ -1236,6 +1240,7 @@ pub(crate) fn resume_agent(
     // (below), so a refused one leaves both as they were.
     let seed = ctx.chat.read_seed(&id, new_session);
     let restore = crate::supervisor::Restore {
+        account: entry.account.clone(),
         id: id.clone(),
         kind: entry.kind.clone(),
         project,
@@ -1629,12 +1634,93 @@ pub(super) struct NeedsSignIn {
 
 /// `AgentLaunch`: an agent started in a folder the person chose. `reuse` (t-606): the id to start it under, a pending sign-in's. A
 /// start refused because nobody signed the agent in says how it signs in in `needs`.
+/// ADR-0134 decisions 3 and 4 (M3.10): the accounts `kind` can launch with, with their statuses (cached; checked at most
+/// [`crate::accounts::STATUS_PARALLEL`] at once and waited for at most [`crate::accounts::STATUS_ANSWER_WITHIN`]). Nothing but the id,
+/// kind, label, status and whether the kind launches with it: no folder, no login, no output of the check.
+fn agent_accounts(ctx: &ControlContext, kind: &str) -> Result<v1::AgentAccountsResult, Error> {
+    use crate::accounts::Status;
+    let (store, spec, cache) = {
+        let sup = ctx.sup();
+        (
+            sup.account_store(),
+            sup.account_spec(kind),
+            sup.account_statuses(),
+        )
+    };
+    let Some(store) = store else {
+        return Ok(v1::AgentAccountsResult::default());
+    };
+    let unreadable = |_| {
+        sup_err(SupervisorError::AccountUnavailable(
+            kind.to_string(),
+            "unreadable",
+        ))
+    };
+    let accounts: Vec<_> = store
+        .list()
+        .map_err(unreadable)?
+        .into_iter()
+        .filter(|a| a.kind == kind)
+        .collect();
+    let chosen = store.chosen(kind).map_err(unreadable)?.map(|a| a.id);
+    let ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
+    let statuses = match spec.and_then(|s| Some((s.config_dir_env.clone()?, s))) {
+        Some((env, spec)) if !spec.status.is_empty() => {
+            let check_store = store.clone();
+            let check: crate::accounts::StatusCheck =
+                std::sync::Arc::new(move |id: &str| match check_store.ready_root(id) {
+                    Some(root) => crate::accounts::status(
+                        &spec.status,
+                        &env,
+                        &root,
+                        &spec.credential_env,
+                        crate::accounts::STATUS_LIMIT,
+                    ),
+                    None => Status::Unavailable,
+                });
+            cache.statuses(
+                store.generation(),
+                &ids,
+                check,
+                crate::accounts::STATUS_PARALLEL,
+                crate::accounts::STATUS_ANSWER_WITHIN,
+            )
+        }
+        _ => vec![Status::Unavailable; ids.len()],
+    };
+    Ok(v1::AgentAccountsResult {
+        accounts: accounts
+            .into_iter()
+            .zip(statuses)
+            .map(|(a, s)| v1::AgentAccount {
+                chosen: chosen.as_deref() == Some(a.id.as_str()),
+                status: match s {
+                    Status::Ready => v1::AccountStatus::Ready,
+                    Status::NeedsLogin => v1::AccountStatus::NeedsLogin,
+                    Status::Unknown => v1::AccountStatus::Unknown,
+                    Status::Unavailable => v1::AccountStatus::Unavailable,
+                } as i32,
+                id: a.id,
+                kind: a.kind,
+                label: a.label,
+            })
+            .collect(),
+    })
+}
+
 pub(super) fn launch_in_folder(
     ctx: &ControlContext,
     a: &v1::AgentLaunch,
     reuse: Option<&AgentId>,
     needs: &mut Option<NeedsSignIn>,
 ) -> Result<v1::AgentLaunchResult, Error> {
+    // ADR-0134 decision 4 (M3.10): the account the window chose (none named: the kind's, as before), refused before anything else.
+    let account = crate::accounts::AccountChoice::from_request(&a.account_id).ok_or_else(|| {
+        sup_err(SupervisorError::AccountUnavailable(
+            a.kind.clone(),
+            "invalid",
+        ))
+    })?;
     // F1012: the folder is held from before it is checked, the start goes into the held folder, and a path that leads to
     // another folder after the check (the folder, or one above it, moved or swapped for a link) is refused.
     let held = agora_platform::HeldFolder::open(Path::new(&a.path));
@@ -1671,6 +1757,7 @@ pub(super) fn launch_in_folder(
     if let Some(id) = reuse {
         sup.reuse_id_for_next_start(id.clone());
     }
+    sup.account_for_next_start(account);
     let started = sup.start_selected_with_options(
         &req,
         project,
@@ -1691,6 +1778,7 @@ pub(super) fn launch_in_folder(
         Some(folder),
     );
     sup.forget_reused_id();
+    sup.forget_next_account();
     let id = started.map_err(|e| {
         // t-606: an ACP agent nobody signed in: the caller may keep this start for its sign-in.
         if let SupervisorError::SignInRequired { agent, methods, .. } = &e {

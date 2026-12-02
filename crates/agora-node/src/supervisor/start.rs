@@ -106,7 +106,7 @@ impl Supervisor {
         // Every start path checks this first, so the owner's registry policy is checked with it, and the account chosen for the
         // kind (ADR-0134).
         self.refuse_registry(kind)?;
-        self.account_launch(project, kind)?;
+        self.account_launch(project, kind, &self.account_choice(None))?;
         let structured = self
             .kinds
             .get(kind)

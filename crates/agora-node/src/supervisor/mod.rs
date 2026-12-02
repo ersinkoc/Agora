@@ -199,6 +199,9 @@ pub struct Restore {
     pub carry_on: bool,
     /// Where its injected configuration goes when it may not be written into the folder (a directory agent in the user's own folder).
     pub private_config: Option<PathBuf>,
+    /// ADR-0134 decision 5 (M3.10): the account its run started with, as the session ledger keeps it (`Some("")`: its ordinary
+    /// configuration); `None` from an older node's entry, which resumes with the kind's account as before.
+    pub account: Option<String>,
 }
 
 /// Something that happened to an agent. Plain data, ready to become protocol events.
@@ -1049,6 +1052,8 @@ pub struct KindInfo {
     pub settings: Vec<agora_adapters::manifest::LaunchSetting>,
     /// ADR-0123: who serves the kind's models (the manifest's `provider`); empty when it does not say.
     pub provider: String,
+    /// ADR-0134 decision 4 (M3.10): the manifest has `[accounts] config_dir_env`, so the kind can launch in an account of its own.
+    pub accounts: bool,
 }
 
 struct KindEntry {
@@ -1541,6 +1546,10 @@ pub struct Supervisor {
     account_ledger: Option<std::path::PathBuf>,
     /// t-574: the account each agent's current launch uses (`""`: none), as [`Self::note_account`] records it; read into [`AgentView`].
     launched_accounts: std::sync::Mutex<BTreeMap<AgentId, String>>,
+    /// ADR-0134 decision 4 (M3.10): the account the start being made uses, set and cleared around it by the caller.
+    next_account: Option<crate::accounts::AccountChoice>,
+    /// ADR-0134 decision 3 (M3.10): the accounts' statuses a window's list was given.
+    account_status: std::sync::Arc<crate::accounts::StatusCache>,
     /// t-577: the confinement level each agent's current launch got, as [`Self::note_level`] records it; read into [`AgentView`].
     launched_levels: std::sync::Mutex<BTreeMap<AgentId, &'static str>>,
     adapters: BTreeMap<AgentId, AdapterEntry>,
@@ -1600,6 +1609,8 @@ impl Supervisor {
             accounts: None,
             account_ledger: None,
             launched_accounts: std::sync::Mutex::default(),
+            next_account: None,
+            account_status: std::sync::Arc::default(),
             launched_levels: std::sync::Mutex::default(),
             adapters: BTreeMap::new(),
             sent: Arc::default(),

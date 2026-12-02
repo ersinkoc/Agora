@@ -763,6 +763,10 @@ impl Supervisor {
         if self.agents.contains_key(&r.id) || self.adapters.contains_key(&r.id) {
             return Err(SupervisorError::StillRunning(r.id));
         }
+        // ADR-0134 decision 5 (M3.10): the resume launches with the account the run started with, or is refused (`removed`).
+        if let Some(account) = &r.account {
+            self.recall_account(&r.id, account);
+        }
         let kind = self
             .kinds
             .get(&r.kind)
@@ -935,7 +939,11 @@ impl Supervisor {
             }
             self.check_limits()?;
             self.refuse_registry(&entry.agent.kind)?;
-            self.account_launch(&entry.agent.project.to_string(), &entry.agent.kind)?;
+            self.account_launch(
+                &entry.agent.project.to_string(),
+                &entry.agent.kind,
+                &self.account_choice(Some(id)),
+            )?;
             // An adapter is a plain process: it needs the platform to confine a command (#897).
             let sb = self
                 .sandbox
@@ -1057,7 +1065,11 @@ impl Supervisor {
         }
         self.check_limits()?;
         self.refuse_registry(&entry.agent.kind)?;
-        self.account_launch(&entry.agent.project.to_string(), &entry.agent.kind)?;
+        self.account_launch(
+            &entry.agent.project.to_string(),
+            &entry.agent.kind,
+            &self.account_choice(Some(id)),
+        )?;
         let (kind, worktree, session, project) = (
             entry.agent.kind.clone(),
             entry.worktree.clone(),

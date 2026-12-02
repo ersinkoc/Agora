@@ -225,6 +225,8 @@ fn project_metadata_matches_additive_fixtures() {
         ("agent-accounts", "CommandResponse", "list"),
         ("agent-accounts", "CommandRequest", "launch"),
         ("agent-accounts", "Event", "started"),
+        // ADR-0134 decision 4 (M3.10, step 2): the account in an owner's snapshot.
+        ("agent-accounts", "Snapshot", "agent"),
     ] {
         let path = dir().join("..").join(folder);
         let name = format!("agora.v1.{ty}");

@@ -75,6 +75,8 @@ pub const CAPABILITIES: &[&str] = &[
     // ADR-0066: verifies a launch's settings (model, effort) under `directory-action-v4`, and an `agent.start` approval's under
     // `agora-approval-start-v2`.
     "agent.launch_settings",
+    // ADR-0134 decision 4 (M3.10): answers `AgentAccounts` and verifies a launch's account under `directory-action-v5`.
+    "agent.accounts",
     // ADR-0061: verifies the endorsements and revocations the hub carries, and reports `NodeTrustedDevices`.
     "device.trust",
     // ADR-0069: `AgentKind.program` and `NodeOnline.binary` are filled.
@@ -2245,6 +2247,19 @@ fn run_local_on(
                 .with("node_id", ""),
         );
     }
+    // ADR-0134 decision 4 (M3.10): nor lists the owner's accounts for the hub.
+    if grants.is_none()
+        && matches!(
+            req.command,
+            Some(command_request::Command::AgentAccounts(_))
+        )
+    {
+        return fail(
+            Error::new(ErrorCode::NodePolicyDenied)
+                .with("rule", "accounts.authorization")
+                .with("node_id", ""),
+        );
+    }
     // ADR-0142: nor installs a program for the hub.
     if grants.is_none() && matches!(req.command, Some(command_request::Command::AgentInstall(_))) {
         return fail(
@@ -2306,6 +2321,12 @@ fn run_local_on(
                 | command_request::Command::WorkspacesClean(_)),
             ) => {
                 if let Err(e) = g.workspaces_action(c, now) {
+                    return fail(e);
+                }
+            }
+            // ADR-0134 decision 4 (M3.10): the owner's accounts only at a person's signature, never a grant.
+            Some(command_request::Command::AgentAccounts(q)) => {
+                if let Err(e) = g.accounts_action(q, now) {
                     return fail(e);
                 }
             }

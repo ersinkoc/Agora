@@ -691,6 +691,7 @@ mod adapter_option_tests {
         sup.set_skip_permissions(S::ConfinedOnly);
         let id = AgentId::new("agent-1");
         sup.restore(Restore {
+            account: None,
             id: id.clone(),
             kind: "acp".into(),
             project: agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap(),
@@ -834,6 +835,7 @@ mod adapter_option_tests {
         sup.set_skip_permissions(crate::launch_options::SkipPermissions::ConfinedOnly);
         let id = AgentId::new("agent-1");
         sup.restore(Restore {
+            account: None,
             id: id.clone(),
             kind: "acp".into(),
             project: agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap(),
@@ -1054,6 +1056,7 @@ mod adapter_option_tests {
         );
         let id = AgentId::new("agent-1");
         sup.restore(Restore {
+            account: None,
             id: id.clone(),
             kind: "acp".into(),
             project: agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap(),
@@ -1123,6 +1126,7 @@ mod adapter_option_tests {
         );
         let id = AgentId::new("agent-1");
         sup.restore(Restore {
+            account: None,
             id: id.clone(),
             kind: "acp".into(),
             project: agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap(),

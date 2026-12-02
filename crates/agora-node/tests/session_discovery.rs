@@ -310,6 +310,7 @@ fn an_agent_restored_after_a_node_restart_keeps_its_own_session() {
     // As the next node puts it back from the ledger, with the session that was found for it before.
     sup.unrestore(&id);
     sup.restore(Restore {
+        account: None,
         id: id.clone(),
         kind: "tool".into(),
         project,

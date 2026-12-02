@@ -358,6 +358,53 @@ fn signed_pairs(items: &[(String, String)]) -> String {
     out
 }
 
+/// ADR-0134 decision 4 (M3.10): what a device signs for a launch that chose an account (an id or `none`): the launch fields under the
+/// domain `directory-action-v5`, with the options, the confirmations and the settings as length-prefixed lists (`0` when empty), then
+/// the account as sent, before the nonce. Checked against `schema/fixtures/signing/directory-action-v5.json`, as the node and the web
+/// window are. The terminal client has no start picker yet; [`Device::authorize_launch_with_account`] signs it.
+#[allow(clippy::too_many_arguments)] // the fields the node binds, each on its own
+pub fn launch_message_v5(
+    node: &str,
+    path: &str,
+    kind: &str,
+    project: &str,
+    separate: bool,
+    identity_change: bool,
+    launch_options: &[String],
+    confirmed: &[String],
+    settings: &[(String, String)],
+    account: &str,
+    nonce: &str,
+    expires_at_ms: u64,
+) -> Vec<u8> {
+    let (options, confirmed, settings) = (
+        signed_list(launch_options),
+        signed_list(confirmed),
+        signed_pairs(settings),
+    );
+    let mut m = b"directory-action-v5".to_vec();
+    for part in [
+        node,
+        "launch",
+        path,
+        kind,
+        project,
+        if separate { "1" } else { "0" },
+        if identity_change { "1" } else { "0" },
+        options.as_str(),
+        confirmed.as_str(),
+        settings.as_str(),
+        account,
+        nonce,
+    ] {
+        m.push(0);
+        m.extend_from_slice(part.as_bytes());
+    }
+    m.push(0);
+    m.extend_from_slice(expires_at_ms.to_string().as_bytes());
+    m
+}
+
 /// ADR-0066: what a device signs for a launch that chose launch settings (model, effort): the launch fields under the domain
 /// `directory-action-v4`, with the options, the confirmations and the settings as length-prefixed lists before the nonce. Checked against
 /// `schema/fixtures/signing/directory-action-v4.json`, as the node and the web window are.
@@ -561,6 +608,64 @@ impl Device {
             launch_options,
             confirmed,
             settings,
+            &nonce,
+            expires_at_ms,
+        );
+        Some(agora_protocol::v1::DirectoryAuthorization {
+            device_id: self.id.clone(),
+            nonce,
+            expires_at_ms,
+            signature: self.sign(&message)?,
+        })
+    }
+
+    /// ADR-0134 decision 4 (M3.10): [`Self::authorize_launch_with_settings`] for a launch that chose an account (an id or `none`),
+    /// signed over `directory-action-v5`; with no account it is exactly that.
+    #[allow(clippy::too_many_arguments)] // the fields the node binds, each on its own
+    pub fn authorize_launch_with_account(
+        &self,
+        node: &str,
+        path: &str,
+        kind: &str,
+        project: &str,
+        separate: bool,
+        identity_change: bool,
+        launch_options: &[String],
+        confirmed: &[String],
+        settings: &[(String, String)],
+        account: &str,
+        now_ms: u64,
+    ) -> Option<agora_protocol::v1::DirectoryAuthorization> {
+        if account.is_empty() {
+            return self.authorize_launch_with_settings(
+                node,
+                path,
+                kind,
+                project,
+                separate,
+                identity_change,
+                launch_options,
+                confirmed,
+                settings,
+                now_ms,
+            );
+        }
+        use ring::rand::SecureRandom;
+        let mut b = [0u8; 16];
+        SystemRandom::new().fill(&mut b).ok()?;
+        let nonce = hex(&b);
+        let expires_at_ms = now_ms + FOLDER_ACTION_TTL_MS;
+        let message = launch_message_v5(
+            node,
+            path,
+            kind,
+            project,
+            separate,
+            identity_change,
+            launch_options,
+            confirmed,
+            settings,
+            account,
             &nonce,
             expires_at_ms,
         );
@@ -985,6 +1090,63 @@ mod tests {
                 c["expires"].as_u64().unwrap(),
             );
             assert_eq!(hex(&m), c["hex"].as_str().unwrap(), "{}", c["name"]);
+        }
+    }
+
+    /// ADR-0134 decision 4 (M3.10): the launch with an account, against the shared vectors and the node's own builder.
+    #[test]
+    fn a_launch_with_an_account_signs_the_shared_vectors() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../schema/fixtures/signing/directory-action-v5.json");
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let list = |x: &serde_json::Value| -> Vec<String> {
+            x.as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s.as_str().unwrap().to_string())
+                .collect()
+        };
+        let cases = v["cases"].as_array().unwrap();
+        assert!(cases.len() >= 7);
+        for c in cases {
+            let settings: Vec<(String, String)> = c["settings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| {
+                    (
+                        p[0].as_str().unwrap().to_string(),
+                        p[1].as_str().unwrap().to_string(),
+                    )
+                })
+                .collect();
+            let args = (
+                c["node"].as_str().unwrap(),
+                c["path"].as_str().unwrap(),
+                c["kind"].as_str().unwrap(),
+                c["project"].as_str().unwrap(),
+                c["separate"].as_bool().unwrap(),
+                c["identity_change"].as_bool().unwrap(),
+                list(&c["options"]),
+                list(&c["confirmed"]),
+                c["account"].as_str().unwrap(),
+                c["nonce"].as_str().unwrap(),
+                c["expires"].as_u64().unwrap(),
+            );
+            let m = launch_message_v5(
+                args.0, args.1, args.2, args.3, args.4, args.5, &args.6, &args.7, &settings,
+                args.8, args.9, args.10,
+            );
+            assert_eq!(hex(&m), c["hex"].as_str().unwrap(), "{}", c["name"]);
+            assert_eq!(
+                m,
+                agora_node::directory::launch_signed_message_v5(
+                    args.0, args.1, args.2, args.3, args.4, args.5, &args.6, &args.7, &settings,
+                    args.8, args.9, args.10,
+                ),
+                "{}",
+                c["name"]
+            );
         }
     }
 
