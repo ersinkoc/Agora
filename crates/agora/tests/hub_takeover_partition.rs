@@ -1,0 +1,588 @@
+//! ADR-0086 step 3, the partition tests (docs/design/hub-takeover.md section 4) with real hubs and nodes over mTLS in one process, and
+//! `agora-fake-agent` as the agent that must keep running throughout:
+//! - P1: hub A is stopped; B takes over from A's export with its own CA; node N follows the record (as a FIND would hand it), reaches
+//!   B with its certificate of A's CA (a known (serial, key) pair), renews there, and its agent never stopped.
+//! - P2 and P3: A comes back on its address while B serves (both serve: the bounded window); N2, a machine that was away, is on A at
+//!   epoch 1. N tells A over its proof-only connection; A steps down, hands N2 the record, and N2 follows to B.
+//! - P4 and P5: a second record of the same epoch (a conflict), one signed by a stranger, a FIND answer that points at junk, and a
+//!   certificate minted with A's CA key for a real serial and another key change nothing.
+//! - P6 (`agora node follow` off the LAN) is `node_follow.rs`.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use agora_hub::ca::{new_device_request, Ca};
+use agora_hub::enroll::{Enrollment, Lockout};
+use agora_hub::hub::Hub;
+use agora_hub::server::{self, ClientAuth, ServerState};
+use agora_hub::store::SqliteStore;
+use agora_hub::tls;
+use agora_node::control::Client;
+use agora_node::uplink_client::{spawn, HubLink};
+use agora_protocol::handshake::Support;
+use agora_protocol::v1::{self, command_request::Command as Cmd, HubRecord};
+
+struct Tokens;
+
+impl ClientAuth for Tokens {
+    fn check(&self, t: &str) -> bool {
+        t == "client-token"
+    }
+}
+
+fn tmp(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("agora-takeover-e2e-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn wait(what: &str, within: Duration, mut ok: impl FnMut() -> bool) {
+    let end = Instant::now() + within;
+    while !ok() {
+        assert!(Instant::now() < end, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// A hub serving on `port` (0: any): its CA, also trusting `previous_ca` for client certificates (a hub that took over).
+struct HubProc {
+    rt: tokio::runtime::Runtime,
+    state: Arc<ServerState>,
+    addr: SocketAddr,
+}
+
+fn start_hub(store: SqliteStore, ca: Ca, previous_ca: Option<&str>, port: u16) -> HubProc {
+    let (cert, key) = ca.issue_server(&["localhost".to_string()]).unwrap();
+    let roots = match previous_ca {
+        Some(p) => format!("{}\n{p}", ca.cert_pem()),
+        None => ca.cert_pem().to_string(),
+    };
+    let acceptor = tls::acceptor_with(&cert, &key, &roots, true).unwrap();
+    let state = Arc::new(ServerState {
+        hub: Arc::new(Hub::open(store).unwrap()),
+        support: Support {
+            generations: vec![1],
+            capabilities: vec![
+                agora_hub::server::HUB_RECORD_CAPABILITY.into(),
+                "enroll.renew".into(),
+            ],
+            required: vec![],
+        },
+        ca: Some(ca),
+        lockout: Arc::new(Lockout::new()),
+        auth: Box::new(Tokens),
+        assets: None,
+        sessions: None,
+    });
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let end = Instant::now() + Duration::from_secs(10);
+    let l = loop {
+        match rt.block_on(tokio::net::TcpListener::bind(("127.0.0.1", port))) {
+            Ok(l) => break l,
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && Instant::now() < end => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(e) => panic!("listen: {e}"),
+        }
+    };
+    let addr = l.local_addr().unwrap();
+    rt.spawn(server::run(l, Arc::clone(&state), Some(acceptor)));
+    HubProc { rt, state, addr }
+}
+
+impl HubProc {
+    fn stop(self) {
+        self.rt.shutdown_timeout(Duration::from_secs(2));
+    }
+
+    fn online(&self, node: &str) -> bool {
+        self.state
+            .hub
+            .view()
+            .0
+            .nodes
+            .get(node)
+            .is_some_and(|n| n.online)
+    }
+
+    fn facts(&self, name: &str) {
+        let ca_pem = self.state.ca.as_ref().unwrap().cert_pem().to_string();
+        let address = format!("localhost:{}", self.addr.port());
+        let name = name.to_string();
+        self.state.hub.set_record_facts(Box::new(move || {
+            Some(agora_hub::hub_record::Facts {
+                name: name.clone(),
+                addresses: vec![address.clone()],
+                ca_pem: ca_pem.clone(),
+            })
+        }));
+    }
+}
+
+/// A machine: its node daemon, its link folder (with the renewer, which pins and renews), its uplink.
+struct Machine {
+    dir: PathBuf,
+    data: PathBuf,
+    socket: PathBuf,
+    node: agora_node::daemon::Node,
+    renewer: Arc<agora_node::link_renewal::Renewer>,
+    devices: Arc<agora_node::device_trust::DeviceTrust>,
+    uplink: Option<agora_node::uplink_client::UplinkHandle>,
+}
+
+impl Machine {
+    fn start(
+        name: &str,
+        id: &str,
+        url: &str,
+        ca_pem: &str,
+        cert: &str,
+        key: &str,
+        owner: &agora_tui::device::Device,
+    ) -> Self {
+        let dir = tmp(name);
+        let data = dir.join("data");
+        let link = dir.join("link");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(&link).unwrap();
+        for (f, text) in [
+            ("url", url),
+            ("node-id", id),
+            ("ca.pem", ca_pem),
+            ("cert.pem", cert),
+            ("key.pem", key),
+        ] {
+            std::fs::write(link.join(f), text).unwrap();
+        }
+        let trusted = data.join(agora_node::approvals::TRUSTED_DEVICES_FILE);
+        agora_node::device_trust::confirm(&trusted, &owner.id, &owner.public_key(), true).unwrap();
+        let manifests = dir.join("manifests");
+        std::fs::create_dir_all(&manifests).unwrap();
+        std::fs::write(
+            manifests.join("ad.toml"),
+            format!(
+                "kind = \"adapted\"\ndisplay_name = \"A\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"--adapter\"]\n",
+                fake_agent_bin::path_buf().to_string_lossy()
+            ),
+        )
+        .unwrap();
+        // A project the agent starts in (a git repository, as the node lists).
+        let repo = dir.join("project");
+        std::fs::create_dir_all(&repo).unwrap();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.invalid",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "init",
+            ][..],
+        ] {
+            assert!(std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .status()
+                .unwrap()
+                .success());
+        }
+        let socket = dir.join("c.sock");
+        let cfg = agora_node::daemon::NodeConfig {
+            resume_all: false,
+            node_id: id.into(),
+            socket: socket.clone(),
+            data_dir: data.clone(),
+            worktree_root: dir.join("wt"),
+            manifests_dir: manifests,
+            projects: vec![repo],
+            limits: Default::default(),
+        };
+        let node = agora_node::daemon::Node::start(&cfg).unwrap();
+        let renewer = agora_node::link_renewal::Renewer::new(
+            link,
+            || new_device_request().ok(),
+            || Ok(Box::new(()) as Box<dyn std::any::Any + Send>),
+        );
+        renewer.set_hub_offers(true);
+        let devices = Arc::new(agora_node::device_trust::DeviceTrust::new(id, &trusted));
+        let mut m = Machine {
+            dir,
+            data,
+            socket,
+            node,
+            renewer,
+            devices,
+            uplink: None,
+        };
+        m.connect(url, ca_pem, cert, key);
+        m
+    }
+
+    fn link(&self, url: &str, ca_pem: &str, cert: &str, key: &str) -> HubLink {
+        HubLink {
+            shared: None,
+            mesh_out: None,
+            url: url.into(),
+            ca_pem: ca_pem.into(),
+            cert_pem: cert.into(),
+            key_pem: key.into(),
+            commands: Some(self.socket.clone()),
+            grants: Some(Arc::clone(&self.node.grants)),
+            mesh: None,
+            devices: Some(Arc::clone(&self.devices)),
+            state_dir: Some(self.data.clone()),
+            certs: Some(self.renewer.clone()),
+            spawner: None,
+        }
+    }
+
+    fn connect(&mut self, url: &str, ca_pem: &str, cert: &str, key: &str) {
+        self.uplink = Some(
+            spawn(
+                Arc::clone(&self.node.events),
+                self.link(url, ca_pem, cert, key),
+            )
+            .unwrap(),
+        );
+    }
+
+    fn place(&self) -> agora_node::hub_record::Place {
+        agora_node::hub_record::Place {
+            dir: self.data.clone(),
+            ca_pem: std::fs::read_to_string(self.dir.join("link").join("ca.pem")).unwrap(),
+            pin: Some(self.renewer.clone()),
+        }
+    }
+
+    fn epoch(&self) -> u64 {
+        agora_node::hub_record::epoch(&self.data)
+    }
+}
+
+fn register_owner(hub: &Hub, device: &agora_tui::device::Device) {
+    let at = server::now_ms();
+    agora_hub::devices::Devices::new(hub.store())
+        .register("owner", &device.registration("Terminal", at).unwrap(), at)
+        .unwrap();
+}
+
+fn signed(device: &agora_tui::device::Device, mut r: HubRecord) -> HubRecord {
+    r.signer_device_id = device.id.clone();
+    r.signature = device
+        .sign(&agora_protocol::hub_record::signed_message(&r))
+        .unwrap();
+    r
+}
+
+fn enroll(store: &SqliteStore, ca: &Ca, id: &str) -> (String, String) {
+    let mut e = Enrollment::new(store);
+    let code = e.create_code(server::now_ms()).unwrap();
+    let (key, csr) = new_device_request().unwrap();
+    (
+        e.redeem(ca, &code, id, &csr, server::now_ms())
+            .unwrap()
+            .cert_pem,
+        key,
+    )
+}
+
+fn prompt(m: &Machine, agent: &str) -> bool {
+    Client::connect(&m.socket)
+        .unwrap()
+        .call(Cmd::AgentPrompt(v1::AgentPrompt {
+            agent_id: agent.into(),
+            text: "still there".into(),
+        }))
+        .unwrap()
+        .is_ok()
+}
+
+#[test]
+fn a_takeover_with_real_hubs_moves_every_machine_and_no_agent_stops() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let root = tmp("world");
+    let (owner, _) = agora_tui::device::Device::generate().unwrap();
+    // Hub A, its record of epoch 1, and its two machines.
+    let ca_a = Ca::generate("blackview").unwrap();
+    let ca_a_pem = ca_a.cert_pem().to_string();
+    let ca_a_key = ca_a.key_pem();
+    let db_a = root.join("a.db");
+    let store_a = SqliteStore::open(&db_a).unwrap();
+    let (n_cert, n_key) = enroll(&store_a, &ca_a, "laptop");
+    let (n2_cert, n2_key) = enroll(&store_a, &ca_a, "desk");
+    let a = start_hub(store_a, ca_a, None, 0);
+    let a_port = a.addr.port();
+    a.facts("blackview");
+    register_owner(&a.state.hub, &owner);
+    let draft = |hub: &Hub| {
+        let facts = hub.record_facts().unwrap();
+        HubRecord {
+            group_id: hub.group_id().unwrap(),
+            epoch: 1,
+            serial: 1,
+            hub_name: facts.name.clone(),
+            addresses: facts.addresses.clone(),
+            ca_fingerprint: agora_hub::hub_record::ca_fingerprint(&facts.ca_pem).unwrap(),
+            ca_cert_pem: facts.ca_pem,
+            issued_at_ms: server::now_ms(),
+            ..Default::default()
+        }
+    };
+    let first = signed(&owner, draft(&a.state.hub));
+    a.state
+        .hub
+        .publish_hub_record(first.clone(), server::now_ms())
+        .unwrap();
+    let url_a = format!("wss://localhost:{a_port}");
+    let mut n = Machine::start(
+        "laptop", "laptop", &url_a, &ca_a_pem, &n_cert, &n_key, &owner,
+    );
+    let mut n2 = Machine::start("desk", "desk", &url_a, &ca_a_pem, &n2_cert, &n2_key, &owner);
+    let within = Duration::from_secs(60);
+    wait("both machines on A", within, || {
+        a.online("laptop") && a.online("desk")
+    });
+    wait("both machines to keep A's record", within, || {
+        n.epoch() == 1 && n2.epoch() == 1
+    });
+    // N runs an agent that must never stop.
+    let started = Client::connect(&n.socket)
+        .unwrap()
+        .call(Cmd::AgentStart(v1::AgentStart {
+            kind: "adapted".into(),
+            ..Default::default()
+        }))
+        .unwrap()
+        .unwrap();
+    let Some(v1::command_ok::Result::AgentStart(s)) = started.result else {
+        panic!("not started");
+    };
+    let agent = s.agent_id;
+    assert!(prompt(&n, &agent));
+
+    // P1: A's export, N2 away, A stopped.
+    let export = root.join("a.export");
+    a.state.hub.store().export_to(&export).unwrap();
+    n2.uplink = None;
+    a.stop();
+    // B takes over from the export with its own CA (trusting A's for (serial, key) pairs, as Leaf::with_previous_ca does).
+    let db_b = root.join("b.db");
+    std::fs::copy(&export, &db_b).unwrap();
+    let ca_b = Ca::generate("mac").unwrap();
+    let ca_b_pem = ca_b.cert_pem().to_string();
+    let b = start_hub(SqliteStore::open(&db_b).unwrap(), ca_b, Some(&ca_a_pem), 0);
+    b.facts("mac");
+    let mut takeover = draft(&b.state.hub);
+    takeover.epoch = 2;
+    takeover.previous_record_hash = agora_hub::hub_record::record_hash(&first);
+    let takeover = signed(&owner, takeover);
+    b.state.hub.take_over(&takeover, server::now_ms()).unwrap();
+    // N is handed B's record (what a FIND and the gated fetch give it, tested end to end in hub_find.rs) and follows it.
+    assert!(matches!(
+        agora_node::hub_record::offer(&n.place(), &n.devices, &takeover, server::now_ms()),
+        Ok(agora_node::hub_record::Taken::New { new_ca: true, .. })
+    ));
+    assert_eq!(
+        std::fs::read_to_string(n.dir.join("link").join("ca.pem")).unwrap(),
+        ca_b_pem
+    );
+    wait(
+        "N on B with its certificate of A's CA",
+        Duration::from_secs(120),
+        || b.online("laptop"),
+    );
+    assert!(
+        prompt(&n, &agent),
+        "the agent kept running through the takeover"
+    );
+
+    // P2 and P3: A comes back on its address while B serves; N2, away until now, comes back to A at epoch 1. Both hubs serve.
+    let a = start_hub(
+        SqliteStore::open(&db_a).unwrap(),
+        Ca::from_pem(&ca_a_pem, &ca_a_key).unwrap(),
+        None,
+        a_port,
+    );
+    n2.connect(&url_a, &ca_a_pem, &n2_cert, &n2_key);
+    wait("N2 on A, the window", within, || a.online("desk"));
+    assert!(b.online("laptop"), "both hubs serve until A learns");
+    // N tells A over its proof-only connection (before it renews: A knows its certificate).
+    let link = n.link(&url_a, &ca_b_pem, &n_cert, &n_key);
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(agora_node::hub_notify::pass(
+        &link,
+        &mut std::collections::HashMap::new(),
+    ));
+    assert!(agora_node::hub_notify::done(&n.data, 2));
+    assert_eq!(a.state.hub.superseded(), Some(takeover.clone()));
+    // A handed N2 the record: N2 follows to B, with its certificate of A's CA.
+    wait("N2 to follow the takeover", within, || n2.epoch() == 2);
+    wait("N2 on B", Duration::from_secs(120), || b.online("desk"));
+    assert!(prompt(&n, &agent));
+
+    // N renews at B (its folder's url is B's now): a certificate of B's CA. A hub issues one certificate per machine per hour
+    // (ADR-0085), and N was enrolled a moment ago in this test: its enrolment is moved two hours back.
+    rusqlite::Connection::open(&db_b)
+        .unwrap()
+        .execute(
+            "UPDATE devices SET enrolled_ms = enrolled_ms - 7200000 WHERE node_id = 'laptop'",
+            [],
+        )
+        .unwrap();
+    assert_eq!(
+        n.renewer.tick().0,
+        agora_node::link_renewal::Outcome::Renewed
+    );
+    let renewed = std::fs::read_to_string(n.dir.join("link").join("cert.pem")).unwrap();
+    assert_eq!(
+        agora_node::cert_renew::issued_by(&renewed, &ca_b_pem),
+        Some(true)
+    );
+
+    // P4 and P5: nothing moves N off B.
+    let mut twin = takeover.clone();
+    twin.hub_name = "impostor".into();
+    let twin = signed(&owner, twin);
+    assert_eq!(
+        agora_node::hub_record::offer(&n.place(), &n.devices, &twin, server::now_ms())
+            .unwrap_err()
+            .code,
+        agora_protocol::ErrorCode::HubRecordConflict
+    );
+    let (stranger, _) = agora_tui::device::Device::generate().unwrap();
+    let mut forged = takeover.clone();
+    forged.epoch = 3;
+    let forged = signed(&stranger, forged);
+    assert_eq!(
+        agora_node::hub_record::offer(&n.place(), &n.devices, &forged, server::now_ms())
+            .unwrap_err()
+            .code,
+        agora_protocol::ErrorCode::HubRecordUntrusted
+    );
+    // A FIND answer pointing at junk (a socket that answers garbage): nothing taken.
+    let junk = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let junk_at = junk.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        for s in junk.incoming().flatten() {
+            use std::io::Write;
+            let mut s = s;
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\n\r\nnot tls at all");
+        }
+    });
+    let found = junk_at.clone();
+    agora_node::hub_find::set_finder(Box::new(move |_, _| vec![found.clone()]));
+    assert!(!agora_node::hub_find::look(
+        &n.place(),
+        &n.devices,
+        server::now_ms()
+    ));
+    assert_eq!(
+        agora_node::hub_record::read(&n.data),
+        Some(takeover.clone())
+    );
+    // A certificate minted with A's CA key for N2's real serial and another key: B refuses it.
+    assert!(refused_by(&b, &ca_a_pem, &ca_a_key, &n2_cert, &ca_b_pem));
+    assert!(b.online("laptop") && prompt(&n, &agent));
+
+    n.uplink = None;
+    n2.uplink = None;
+    a.stop();
+    b.stop();
+    drop(n);
+    drop(n2);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Connects to `b` with a certificate made with A's CA key carrying the serial of `real_cert` and a fresh key, and says whether B
+/// refused it: the connection ends without a `Welcome`.
+fn refused_by(b: &HubProc, ca_pem: &str, ca_key: &str, real_cert: &str, trust: &str) -> bool {
+    use rustls::pki_types::pem::PemObject;
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
+    let der = CertificateDer::pem_slice_iter(real_cert.as_bytes())
+        .next()
+        .unwrap()
+        .unwrap();
+    let id = agora_hub::tls::identity(Some(std::slice::from_ref(&der))).unwrap();
+    let serial: Vec<u8> = (0..id.serial_hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&id.serial_hex[i..i + 2], 16).unwrap())
+        .collect();
+    let node = id.node_id;
+    let issuer_key = rcgen::KeyPair::from_pem(ca_key).unwrap();
+    let issuer = rcgen::Issuer::from_ca_cert_pem(ca_pem, issuer_key).unwrap();
+    let key = rcgen::KeyPair::generate().unwrap();
+    let mut p = rcgen::CertificateParams::default();
+    let mut dn = rcgen::DistinguishedName::new();
+    dn.push(rcgen::DnType::CommonName, node);
+    p.distinguished_name = dn;
+    p.serial_number = Some(rcgen::SerialNumber::from_slice(&serial));
+    p.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ClientAuth];
+    let forged = p.signed_by(&key, &issuer).unwrap().pem();
+    let addr = b.addr;
+    let trust = trust.to_string();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async move {
+        let mut roots = rustls::RootCertStore::empty();
+        for c in CertificateDer::pem_slice_iter(trust.as_bytes()) {
+            roots.add(c.unwrap()).unwrap();
+        }
+        let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_client_auth_cert(
+            CertificateDer::pem_slice_iter(forged.as_bytes())
+                .collect::<Result<_, _>>()
+                .unwrap(),
+            PrivateKeyDer::from_pem_slice(key.serialize_pem().as_bytes()).unwrap(),
+        )
+        .unwrap();
+        let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let Ok(tls) = tokio_rustls::TlsConnector::from(Arc::new(cfg))
+            .connect(ServerName::try_from("localhost").unwrap(), tcp)
+            .await
+        else {
+            return true;
+        };
+        let Ok(mut c) =
+            agora_protocol::ws::connect(tls, &format!("wss://localhost:{}", addr.port())).await
+        else {
+            return true;
+        };
+        let hello = v1::Hello {
+            role: v1::Role::Node as i32,
+            protocol_generations: vec![1],
+            ..Default::default()
+        };
+        use prost::Message;
+        let _ = c
+            .send(&agora_protocol::Frame {
+                stream_id: agora_protocol::frame::STREAM_CONTROL,
+                kind: agora_protocol::frame::kinds::HELLO,
+                seq: None,
+                payload: hello.encode_to_vec(),
+            })
+            .await;
+        // Refused: the hub ends the connection at once (an unknown pair is not served), with no `Welcome`.
+        match tokio::time::timeout(Duration::from_secs(10), c.recv()).await {
+            Ok(Ok(Some(f))) => f.kind != agora_protocol::frame::kinds::WELCOME,
+            Ok(Ok(None) | Err(_)) => true,
+            Err(_) => false,
+        }
+    })
+}

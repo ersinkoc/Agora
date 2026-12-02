@@ -25,6 +25,7 @@ dependencies = [
  "agora-vt",
  "getrandom",
  "prost",
+ "rcgen",
  "ring",
  "rusqlite",
  "rustls",

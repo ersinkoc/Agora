@@ -292,6 +292,22 @@ Every test asserts that the fake agent's pid and its output sequence never break
 - **Other systems:** discovery (multicast, the Windows firewall rule, macOS Local Network) and service start are asked of the Windows
   and macOS machines on the named commit, after Linux passes.
 
+**As built (the partition tests).**
+
+`crates/agora/tests/hub_takeover_partition.rs` runs real hubs and nodes over mTLS in one process, with `agora-fake-agent` as the
+agent that must keep running:
+- **P1.** A is stopped. B takes over from A's export. N is handed the record (as FIND and the fetch give it, end to end in
+  `hub_find.rs`), follows it, reaches B with its certificate of A's CA, and renews at B (`url` follows).
+- **P2/P3.** A comes back on its address while B serves N (both serve), and N2, away until then, is on A at epoch 1. N's proof-only
+  notify makes A step down, A hands N2 the record, and N2 follows to B.
+- **P4/P5.**
+  - A second record of the same epoch is a conflict, and one signed by a stranger is untrusted.
+  - A FIND answer pointing at junk takes nothing.
+  - A certificate minted with A's CA key for N2's real serial and another key is refused by B, which took N2's own.
+- **P6.** `node_follow.rs`. The 90-day end of the old CA is shown with the clock injected (`Hub::previous_ca`, the notify's
+  `pass`).
+- **The agent.** It answers a prompt after every step.
+
 ## 5. Schema (additive; OK'd by agent-113 under the maintainer's standing approval of 2026-12-02)
 
 1. `Hello.hub_record = 7` (`HubRecord`): the node's record, sent when it has one, so a hub behind can verify it and step down.

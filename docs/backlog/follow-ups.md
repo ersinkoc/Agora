@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **P3 with a literal proxy cut** (ADR-0086 step 3). The partition test shows P3's property (both hubs serve until the old one learns)
+  with the old hub stopped and started again. A variant that cuts A↔B and A↔N with a relay (as `hub_dial.rs`'s `Relay` does) while A
+  keeps running, then heals it, would show the same over a cut instead of a restart.
+
 - **`AGORA-FIND1` over IPv6** (ADR-0086 step 3). A machine looks for its hub over IPv4 broadcast only (`joincmd::find_group_hubs`);
   the hub already answers a FIND from `ff02::7446` on a joined interface. Asking over IPv6 too (as `agora join` does with `find6`)
   finds a hub on an IPv6-only link.

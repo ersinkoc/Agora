@@ -35,6 +35,8 @@ serde_json = "1"
 ring = { version = "0.17", default-features = false }
 
 [dev-dependencies]
+# ADR-0086 step 3's partition test mints a certificate with an old CA's key for a real serial (already in the tree through agora-hub).
+rcgen = { version = "0.14", features = ["pem", "x509-parser"] }
 # The panel forwarder's loopback tests drive sockets directly.
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "signal", "io-util", "macros"] }
 # Builds raw protocol frames in the stdio bridge test.
