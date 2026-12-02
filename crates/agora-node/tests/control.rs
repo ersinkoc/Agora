@@ -216,7 +216,8 @@ fn an_older_page_is_answered_over_the_socket() {
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
         return;
     }
-    let e = env("history");
+    // Its own folder: `history_comes_before_the_snapshot_...` uses "history", and the two run at the same time.
+    let e = env("older-page");
     let n = node(&e, NodeLimits::default());
     let mut c = Client::connect(n.socket().unwrap()).unwrap();
     let agent = started(ok(c.call(start_cmd("shell")))).agent_id;
