@@ -47,6 +47,7 @@ cli-usage =
       agora hub restore FILE [--hub-dir DIR]
       agora hub export FILE [--hub-dir DIR]
       agora hub record [--hub-dir DIR]
+      agora hub takeover --from FILE [--listen ADDR] [--name N]... [--replace] [--yes --old-hub NAME] [--hub-dir DIR]
       agora node follow FILE [--yes --fingerprint FP]
       agora hub import FILE [--replace] [--hub-dir DIR]
       agora hub machines [forget NAME | forget --old] [--refuse-return] [--yes] [--hub-dir DIR]
@@ -387,6 +388,13 @@ cli-follow-not-asked = Nothing was changed: this is not an interactive terminal.
 cli-follow-unmatched = The fingerprint { $fingerprint } is not this record's. Nothing was changed.
 cli-follow-failed = The record could not be kept here. Nothing was followed; try again.
 cli-follow-done = This machine now follows "{ $name }" (epoch { $epoch }). A running node connects to it on its next try; "agora status" says when it has.
+cli-takeover-offer = Make this machine the hub instead of "{ $old }" (epoch { $epoch }), from its state as exported { $when }: what it did after that is not here.
+cli-takeover-keyless = Machine { $name } joined before its key was recorded: it will need to join again.
+cli-takeover-question = To confirm, type the old hub's name ({ $old }):
+cli-takeover-not-asked = Nothing was changed: this is not an interactive terminal. Run it at a terminal, or with --yes --old-hub NAME after checking what it shows.
+cli-takeover-old-hub-mismatch = The export is of the hub "{ $old }", not "{ $given }". Nothing was changed.
+cli-takeover-no-address = A hub listening on { $listen } names no address another machine can dial. Give --listen with this machine's address (for example 0.0.0.0:7443). Nothing was changed.
+cli-takeover-done = This machine now holds the record of epoch { $epoch }. Start its hub listening on { $listen } ("agora hub run --listen { $listen }", or "agora up"); machines that find it follow it. This machine's own node still pins the old hub's certificate: run "agora node follow { $file }" here too. For a machine that cannot find it: "agora node follow { $file }".
 cli-hub-user-added = Added { $id } as { $role }. Their sign-in code: { $code } (valid for 10 minutes). Have them open the hub's address and enter it; `agora hub user login { $id }` makes another.
 cli-hub-user-none = No team members yet. Add one with `agora hub user add NAME --role member`.
 cli-hub-fleet-solo = Agents see every machine and agent of this hub: nobody but you uses it. Once you add people, they see them only if you run `agora hub fleet on`.

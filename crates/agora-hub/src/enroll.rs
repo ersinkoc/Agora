@@ -670,6 +670,17 @@ impl<'a> Enrollment<'a> {
         Ok(matches!(row, Some((None, Some(k))) if k.as_slice() == key_hash.as_slice()))
     }
 
+    /// ADR-0086 step 3: the machines with an active certificate whose key was never recorded: a hub that takes over from this state will
+    /// not take them (each joins again), so `agora hub takeover` names them first.
+    pub fn keyless_nodes(&self) -> Result<Vec<String>, EnrollError> {
+        let conn = self.store.lock()?;
+        let mut st = conn.prepare(
+            "SELECT DISTINCT node_id FROM devices WHERE revoked_ms IS NULL AND csr_key_hash IS NULL ORDER BY node_id",
+        )?;
+        let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     pub fn is_active(&self, serial_hex: &str) -> Result<bool, EnrollError> {
         let conn = self.store.lock()?;
         let revoked: Option<Option<i64>> = conn

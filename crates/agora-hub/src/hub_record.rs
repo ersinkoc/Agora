@@ -244,6 +244,12 @@ pub const TAKEOVER_AT_KEY: &str = "hub.takeover_at_ms";
 /// How long after a takeover the machines' certificates of the CA before are taken (as known (serial, key) pairs): their lifetime.
 pub const OLD_CA_TRUST_MS: u64 = 90 * 24 * 3600 * 1000;
 
+/// A record's protobuf bytes, to keep or hand over (`agora hub takeover` writes the file `agora node follow` reads).
+pub fn encode(r: &HubRecord) -> Option<Vec<u8>> {
+    use prost::Message;
+    Some(r.encode_to_vec())
+}
+
 /// A record's protobuf bytes as kept (`settings`), or `None` when they are not one.
 pub fn decode(bytes: &[u8]) -> Option<HubRecord> {
     use prost::Message;

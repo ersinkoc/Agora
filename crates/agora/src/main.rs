@@ -197,6 +197,7 @@ mod servicecmd;
 mod statuslinecmd;
 mod supervise;
 mod tailscale;
+mod takeovercmd;
 mod themecmd;
 mod trustcli;
 mod tuicmd;
@@ -359,6 +360,9 @@ pub(crate) struct Opts {
     /// `agora supervise`: write to the role's log file itself (a service manager redirects nothing).
     log: bool,
     replace: bool,
+    /// ADR-0086 step 3: `agora hub takeover --from EXPORT`, and with `--yes` the old hub's name it takes over (`--old-hub`).
+    from: Option<PathBuf>,
+    old_hub: Option<String>,
     /// ADR-0073: `agora hub machines forget --old` and `--refuse-return`.
     old: bool,
     /// `agora down --agents`: also stops the agents the terminal holder keeps running (ADR-0079).
@@ -481,6 +485,8 @@ fn parse(args: &[String]) -> Option<Opts> {
             "--home" => o.home = Some(it.next()?.into()),
             "--log" => o.log = true,
             "--replace" => o.replace = true,
+            "--from" => o.from = Some(it.next()?.into()),
+            "--old-hub" => o.old_hub = Some(it.next()?.clone()),
             "--ui" => o.ui = Some(it.next()?.clone()),
             "--resume" => o.resume = Some(it.next()?.clone()),
             "--setting" => o.settings.push(it.next()?.clone()),
@@ -705,6 +711,7 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         // ADR-0086 step 1: the hub's state, to move it.
         ["hub", "export"] => Box::new(hubcli::hub_export),
         ["hub", "record"] => Box::new(hubcli::hub_record),
+        ["hub", "takeover"] => Box::new(takeovercmd::hub_takeover),
         ["hub", "import"] => Box::new(hubcli::hub_import),
         ["node", "enroll"] => Box::new(hubcli::node_enroll),
         ["node", "trust"] => Box::new(trustcli::node_trust),

@@ -200,6 +200,31 @@ until the person opens the new one (ADR-0086 section 5, stated there).
 - **The takeover record.** `hub_record::check_takeover` and `Hub::take_over` make the next epoch's record the one in force, keep
   the CA before, and write `hub.takeover[epoch=N]` to the audit trail. `agora hub takeover` uses them.
 
+**As built (`agora hub takeover`).**
+- `agora hub takeover --from EXPORT [--listen ADDR] [--name N]... [--replace] [--yes --old-hub NAME]`.
+- **Checks before anything changes:**
+  - no hub answers from the folder;
+  - the export is a hub database, and the folder has no state unless `--replace`;
+  - `tui-device.p8` exists (it is never made here);
+  - this machine's node trusts that key as the owner's (`owner_signer`);
+  - looked at in a copy of the export that is then removed: a record exists, the key is the owner's device there, and the
+    machine's kept record's group, or its pinned CA, is the export's.
+- **The record it makes.**
+  - The CA is the folder's own (made when absent), and is refused if it is the old one.
+  - The names are those a hub on `--listen` would carry (`new_leaf`). Their dialable addresses must not be empty: a hub on
+    loopback names none.
+- **What it shows.** The old hub, the export's time, the new addresses and the new CA fingerprint, and each machine with no
+  recorded key ("it will need to join again").
+- **The confirmation.** At a terminal, the old hub's name typed back through the same reader as `agora join`. Without a terminal,
+  `--yes --old-hub NAME`: a script names what it takes over, and a name that is not the export's hub changes nothing. Without
+  either, nothing changes.
+- **What it does.**
+  - It imports (`import_db`, the old database kept aside), runs `Hub::take_over`, and writes
+    `<hub dir>/hub-record-epoch<E>.bin`.
+  - It does not start a service: it says how to start the hub on that address, and the `agora node follow` line. That line is for
+    this machine's own node too, which still pins the old CA; once it follows, it carries the proof to the old hub in its `Hello`.
+    It is also for machines that cannot find the new hub.
+
 ## 4. Partition tests (real processes, `agora-fake-agent`, Linux; a TCP proxy in the harness cuts links)
 
 Every test asserts that the fake agent's pid and its output sequence never break, and that no node waits on a hub.

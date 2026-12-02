@@ -171,7 +171,7 @@ fn random_token() -> Option<String> {
 }
 
 /// Loads the hub's CA from `dir`, creating it the first time.
-fn load_or_create_ca(dir: &Path) -> Result<Ca, String> {
+pub(crate) fn load_or_create_ca(dir: &Path) -> Result<Ca, String> {
     let (cert, key) = (dir.join("ca.pem"), dir.join("ca.key"));
     match (cert.exists(), key.exists()) {
         (true, true) => {
@@ -444,7 +444,7 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
 /// ADR-0086 step 2: the `host:port` a hub record names, from its certificate's names in their order: a name or an address a machine on
 /// another host can dial, so not `localhost`, a loopback, unspecified or link-local address (a link-local IPv6 one needs a zone a
 /// certificate cannot hold); an IPv6 address in brackets. At most 8.
-fn record_addresses(names: &[String], port: u16) -> Vec<String> {
+pub(crate) fn record_addresses(names: &[String], port: u16) -> Vec<String> {
     use std::net::IpAddr;
     names
         .iter()
@@ -468,18 +468,17 @@ fn record_addresses(names: &[String], port: u16) -> Vec<String> {
         .collect()
 }
 
-/// The hub's server certificate and the means to make it again with other names (docs/specs/pairing.md section 5b).
-fn start_leaf(
-    say: &Say,
-    state: &ServerState,
+/// A leaf for `ca` with the names a hub on `listen` would have: `names`, those `agora remote tailscale` added, the host name and the
+/// interfaces' addresses. `persist`: keep `server-cert.pem` in `dir` up to date. Used by `agora hub run` and (ADR-0086 step 3) by
+/// `agora hub takeover`, which needs the names its record will list before the hub runs.
+pub(crate) fn new_leaf(
+    ca: Ca,
     dir: &Path,
     listen: std::net::IpAddr,
     names: &[String],
-) -> Result<Arc<agora_hub::leaf::Leaf>, String> {
+    persist: bool,
+) -> Result<(agora_hub::leaf::Leaf, Option<agora_hub::leaf::NamesFailure>), String> {
     use agora_hub::names::Iface;
-    let ca = state.ca.as_ref().ok_or("no certificate authority")?;
-    // The leaf signs with its own copy of the CA key, loaded from the same PEM.
-    let ca = Ca::from_pem(ca.cert_pem(), &ca.key_pem()).map_err(|e| e.to_string())?;
     // The names `agora remote tailscale` added (ADR-0067 rung 3) are in the first certificate, and are read again at every issue.
     let mut all_names = names.to_vec();
     for n in crate::remotecmd::saved_names(dir) {
@@ -487,7 +486,7 @@ fn start_leaf(
             all_names.push(n);
         }
     }
-    let (leaf, failure) = agora_hub::leaf::Leaf::start(
+    agora_hub::leaf::Leaf::start(
         ca,
         all_names,
         listen,
@@ -506,12 +505,26 @@ fn start_leaf(
                 })
                 .map_err(|e| e.to_string())
         }),
-        Some(Box::new({
+        persist.then(|| -> agora_hub::leaf::Persist {
             let file = dir.join("server-cert.pem");
             // Atomic and owner-only, like the other files of the hub's folder.
-            move |pem| agora_platform::write_private(&file, pem.as_bytes())
-        })),
-    )?;
+            Box::new(move |pem| agora_platform::write_private(&file, pem.as_bytes()))
+        }),
+    )
+}
+
+/// The hub's server certificate and the means to make it again with other names (docs/specs/pairing.md section 5b).
+fn start_leaf(
+    say: &Say,
+    state: &ServerState,
+    dir: &Path,
+    listen: std::net::IpAddr,
+    names: &[String],
+) -> Result<Arc<agora_hub::leaf::Leaf>, String> {
+    let ca = state.ca.as_ref().ok_or("no certificate authority")?;
+    // The leaf signs with its own copy of the CA key, loaded from the same PEM.
+    let ca = Ca::from_pem(ca.cert_pem(), &ca.key_pem()).map_err(|e| e.to_string())?;
+    let (leaf, failure) = new_leaf(ca, dir, listen, names, true)?;
     if failure.is_some() {
         say.err(key!("cli-hub-names-unlisted"), &[]);
     }
@@ -2689,29 +2702,7 @@ pub fn hub_import(say: &Say, o: &Opts) -> ExitCode {
         );
         return ExitCode::from(1);
     }
-    let result = (|| -> Result<Option<String>, String> {
-        private_hub_dir(&dir)?;
-        let io = |e: std::io::Error| e.to_string();
-        // What was there moves aside, dated (its write-ahead log with it), never deleted.
-        let kept = if db.exists() {
-            let name = format!("hub.db.before-import-{}", stamp(server::now_ms()));
-            std::fs::rename(&db, dir.join(&name)).map_err(io)?;
-            let wal = dir.join("hub.db-wal");
-            if wal.exists() {
-                std::fs::rename(&wal, dir.join(format!("{name}-wal"))).map_err(io)?;
-            }
-            let _ = std::fs::remove_file(dir.join("hub.db-shm"));
-            Some(name)
-        } else {
-            None
-        };
-        let tmp = dir.join("hub.db.importing");
-        let _ = std::fs::remove_file(&tmp);
-        std::fs::copy(src, &tmp).map_err(io)?;
-        agora_platform::close_to_others(&tmp).map_err(io)?;
-        std::fs::rename(&tmp, &db).map_err(io)?;
-        Ok(kept)
-    })();
+    let result = import_db(&dir, src);
     match result {
         Ok(kept) => {
             say.out(
@@ -2734,6 +2725,33 @@ pub fn hub_import(say: &Say, o: &Opts) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// Puts the hub database `src` (checked by the caller) in place as `<dir>/hub.db`: what was there moves aside, dated (its write-ahead
+/// log with it), never deleted; the file is copied in owner-only, then renamed. Returns the name the old database was kept under.
+pub(crate) fn import_db(dir: &Path, src: &Path) -> Result<Option<String>, String> {
+    private_hub_dir(dir)?;
+    let io = |e: std::io::Error| e.to_string();
+    let db = dir.join("hub.db");
+    // What was there moves aside, dated (its write-ahead log with it), never deleted.
+    let kept = if db.exists() {
+        let name = format!("hub.db.before-import-{}", stamp(server::now_ms()));
+        std::fs::rename(&db, dir.join(&name)).map_err(io)?;
+        let wal = dir.join("hub.db-wal");
+        if wal.exists() {
+            std::fs::rename(&wal, dir.join(format!("{name}-wal"))).map_err(io)?;
+        }
+        let _ = std::fs::remove_file(dir.join("hub.db-shm"));
+        Some(name)
+    } else {
+        None
+    };
+    let tmp = dir.join("hub.db.importing");
+    let _ = std::fs::remove_file(&tmp);
+    std::fs::copy(src, &tmp).map_err(io)?;
+    agora_platform::close_to_others(&tmp).map_err(io)?;
+    std::fs::rename(&tmp, &db).map_err(io)?;
+    Ok(kept)
 }
 
 /// `agora node enroll --hub URL --ca FILE|- --code CODE|- --id NAME`

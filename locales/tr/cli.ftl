@@ -47,6 +47,7 @@ cli-usage =
       agora hub restore DOSYA [--hub-dir DİZİN]
       agora hub export DOSYA [--hub-dir DİZİN]
       agora hub record [--hub-dir DİZİN]
+      agora hub takeover --from DOSYA [--listen ADRES] [--name AD]... [--replace] [--yes --old-hub AD] [--hub-dir DİZİN]
       agora node follow DOSYA [--yes --fingerprint FP]
       agora hub import DOSYA [--replace] [--hub-dir DİZİN]
       agora hub machines [forget AD | forget --old] [--refuse-return] [--yes] [--hub-dir DİZİN]
@@ -375,6 +376,13 @@ cli-follow-not-asked = Hiçbir şey değişmedi: bu etkileşimli bir terminal de
 cli-follow-unmatched = { $fingerprint } parmak izi bu kaydın değil. Hiçbir şey değişmedi.
 cli-follow-failed = Kayıt burada saklanamadı. Hiçbir şey izlenmedi; yeniden deneyin.
 cli-follow-done = Bu makine artık "{ $name }" hub'ını (dönem { $epoch }) izliyor. Çalışan node bir sonraki denemesinde ona bağlanır; bağlandığını "agora status" söyler.
+cli-takeover-offer = "{ $old }" yerine bu makineyi hub yap (dönem { $epoch }), { $when } tarihinde dışa aktarılan durumundan: ondan sonra yaptıkları burada yok.
+cli-takeover-keyless = { $name } makinesi anahtarı kaydedilmeden önce katılmış: yeniden katılması gerekecek.
+cli-takeover-question = Onaylamak için eski hub'ın adını yazın ({ $old }):
+cli-takeover-not-asked = Hiçbir şey değişmedi: bu etkileşimli bir terminal değil. Bir terminalde, ya da gösterdiklerini denetledikten sonra --yes --old-hub AD ile çalıştırın.
+cli-takeover-old-hub-mismatch = Dışa aktarma "{ $old }" hub'ına ait, "{ $given }" değil. Hiçbir şey değişmedi.
+cli-takeover-no-address = { $listen } adresini dinleyen bir hub, başka bir makinenin arayabileceği bir adres göstermiyor. Bu makinenin adresiyle --listen verin (örneğin 0.0.0.0:7443). Hiçbir şey değişmedi.
+cli-takeover-done = Bu makine artık { $epoch }. dönemin kaydını tutuyor. Hub'ını { $listen } üzerinde başlatın ("agora hub run --listen { $listen }" ya da "agora up"); onu bulan makineler izler. Bu makinenin kendi node'u hâlâ eski hub'ın sertifikasına bağlı: burada da "agora node follow { $file }" çalıştırın. Onu bulamayan bir makine için: "agora node follow { $file }".
 cli-hub-user-added = { $id } kullanıcısı { $role } rolüyle eklendi. Giriş kodu: { $code } (10 dakika geçerli). Hub adresini açıp kodu girsin; yenisi için `agora hub user login { $id }` çalıştırın.
 cli-hub-user-none = Henüz ekip üyesi yok. `agora hub user add AD --role member` ile ekleyin.
 cli-hub-fleet-solo = Ajanlar bu hub'ın her makinesini ve ajanını görür: onu sizden başka kimse kullanmıyor. Kişi eklediğinizde bunları yalnızca `agora hub fleet on` çalıştırırsanız görürler.
