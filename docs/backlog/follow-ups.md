@@ -10,8 +10,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - **Legacy SSH install signature coverage** (t-746). Add an SSH install fixture using a real companion signature for a release older
   than 0.3.50. Updater fixtures cover companion signatures.
-- **Trust in the existing remote binary during SSH install** (t-746). The installer skips the download when the existing remote
-  binary reports the requested version via `--version`. Decide whether to verify it against the release manifest before reuse.
 
 - **Looking at a TUI agent asks "Allow typing…?" before anything is typed** (mac, 2026-12-01, real hub): a window signed in from
   another machine (no grant yet) opened claude-code's tab on blackview and the grant question for **typing** came up at once, in Chrome

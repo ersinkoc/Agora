@@ -613,6 +613,7 @@ while [ "$#" -gt 0 ]; do
   esac
   shift
 done
+printf '%s\n' "${asset##*/}" >> "$SSH_INSTALL_FETCHES"
 [ -f "$asset" ] || exit 22
 if [ -n "$max" ]; then
   [ "$(wc -c < "$asset")" -le "$max" ] || exit 63
@@ -638,6 +639,10 @@ if [ -n "$out" ]; then cp "$asset" "$out"; else cat "$asset"; fi
     let program = format!(
         "#!/bin/sh\nprintf '%s\\n' executed >> \"$SSH_INSTALL_LOG\"\nprintf '%s\\n' 'Agora {version}'\n"
     );
+    let previous = program.replace("executed", "previous");
+    // Same size and reported version as the release, so only the digest distinguishes it.
+    assert_eq!(previous.len(), program.len());
+    let previous_larger = format!("{previous}# additional bytes\n");
     let program = program.as_bytes();
     let cases = [
         ("valid", true),
@@ -658,6 +663,11 @@ if [ -n "$out" ]; then cp "$asset" "$out"; else cat "$asset"; fi
         ("pinned-unsigned-invalid", false),
         ("no-pin-wrong-key", false),
         ("unreadable-pin", false),
+        ("existing-match", true),
+        ("existing-different", true),
+        ("existing-different-size", true),
+        ("existing-bad-signature", false),
+        ("existing-unsigned", true),
     ];
     let mut failures = Vec::new();
     for (case, succeeds) in cases {
@@ -669,10 +679,23 @@ if [ -n "$out" ]; then cp "$asset" "$out"; else cat "$asset"; fi
             std::fs::create_dir_all(folder).unwrap();
         }
         let log = home.join("commands");
+        let fetches = home.join("fetches");
+        let installed_path = remote.join(".local/bin/agora");
+        let existing = match case {
+            "existing-match" | "existing-bad-signature" => Some(program),
+            "existing-different" | "existing-unsigned" => Some(previous.as_bytes()),
+            "existing-different-size" => Some(previous_larger.as_bytes()),
+            _ => None,
+        };
+        if let Some(bytes) = existing {
+            std::fs::create_dir_all(remote.join(".local/bin")).unwrap();
+            std::fs::write(&installed_path, bytes).unwrap();
+            agora_platform::set_executable(&installed_path, true).unwrap();
+        }
         std::fs::write(hub.join("ssh-machines"), "fixture local-fixture 17443\n").unwrap();
         let pin = hub.join("release-key");
         match case {
-            "unsigned" | "unsigned-missing" | "no-pin-wrong-key" => {}
+            "unsigned" | "unsigned-missing" | "no-pin-wrong-key" | "existing-unsigned" => {}
             "unreadable-pin" => std::fs::create_dir(&pin).unwrap(),
             "valid" => std::fs::write(&pin, format!("{}  \r\n", pinned_signers.trim())).unwrap(),
             _ => {
@@ -693,7 +716,7 @@ if [ -n "$out" ]; then cp "$asset" "$out"; else cat "$asset"; fi
 
         let mut bytes = manifest(version, triple, &name, program);
         match case {
-            "missing-manifest" | "unsigned-missing" => {}
+            "missing-manifest" | "unsigned-missing" | "existing-unsigned" => {}
             _ => {
                 match case {
                     "noncanonical" => bytes.push(b' '),
@@ -719,7 +742,10 @@ if [ -n "$out" ]; then cp "$asset" "$out"; else cat "$asset"; fi
                 }
                 std::fs::write(assets.join("agora-manifest.json"), &bytes).unwrap();
                 if !matches!(case, "missing-signature" | "unsigned") {
-                    let signer = if matches!(case, "wrong-key" | "pinned-unsigned-invalid") {
+                    let signer = if matches!(
+                        case,
+                        "wrong-key" | "pinned-unsigned-invalid" | "existing-bad-signature"
+                    ) {
                         &other
                     } else {
                         &key
@@ -750,18 +776,38 @@ if [ -n "$out" ]; then cp "$asset" "$out"; else cat "$asset"; fi
             .env("SSH_INSTALL_HOME", &remote)
             .env("SSH_INSTALL_ASSETS", &assets)
             .env("SSH_INSTALL_LOG", &log)
+            .env("SSH_INSTALL_FETCHES", &fetches)
             .env("SSH_INSTALL_SIGNERS", &signers);
         let unsigned = matches!(
             case,
-            "unsigned" | "unsigned-missing" | "pinned-unsigned-invalid"
+            "unsigned" | "unsigned-missing" | "pinned-unsigned-invalid" | "existing-unsigned"
         );
         if unsigned {
             command.arg("--unsigned");
         }
         let output = command.output().unwrap();
-        let installed = remote.join(".local/bin/agora").is_file();
+        let installed = std::fs::read(&installed_path).ok();
+        let expected_program = match case {
+            "existing-unsigned" => Some(previous.as_bytes()),
+            _ if succeeds => Some(program),
+            _ => existing,
+        };
         let stages = std::fs::read_to_string(&log).unwrap_or_default();
-        let expected = if succeeds { "executed\nenroll\n" } else { "" };
+        let expected = match case {
+            "existing-unsigned" => "previous\nenroll\n",
+            _ if succeeds => "executed\nenroll\n",
+            _ => "",
+        };
+        let fetches = std::fs::read_to_string(&fetches).unwrap_or_default();
+        let manifest_fetches = "agora-manifest.json\nagora-manifest.json.sig\n";
+        let correct_fetches = match case {
+            "existing-match" | "existing-bad-signature" => fetches == manifest_fetches,
+            "existing-different" | "existing-different-size" => {
+                fetches == format!("{manifest_fetches}{name}\n")
+            }
+            "existing-unsigned" => fetches.is_empty(),
+            _ => true,
+        };
         let stderr = String::from_utf8_lossy(&output.stderr);
         let observed_signers = std::fs::read_to_string(&signers).ok();
         let correct_signers = match case {
@@ -780,13 +826,15 @@ if [ -n "$out" ]; then cp "$asset" "$out"; else cat "$asset"; fi
             _ => true,
         };
         if output.status.success() != succeeds
-            || installed != succeeds
+            || installed.as_deref() != expected_program
             || stages != expected
             || !correct_signers
+            || !correct_fetches
         {
             failures.push(format!(
-                "{case}: status {:?}, installed={installed}, stages={stages:?}\n{}{}",
+                "{case}: status {:?}, expected bytes installed={}, stages={stages:?}, fetches={fetches:?}\n{}{}",
                 output.status.code(),
+                installed.as_deref() == expected_program,
                 String::from_utf8_lossy(&output.stdout),
                 String::from_utf8_lossy(&output.stderr)
             ));

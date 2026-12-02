@@ -11,8 +11,9 @@ step is the longest one. It is also the riskiest to automate: the hub would put 
 ## Decision
 One command, run by the owner at the hub: `agora hub ssh install NAME`. It does only what the owner could type by hand, in
 these steps, and prints each one before it runs:
-1. **Check.** `ssh` (same fixed options as ADR-0032, host key already known) runs `uname -sm` and `command -v agora`. If a
-   working `agora` of the same version is there, skip step 2.
+1. **Check.** `ssh` (same fixed options as ADR-0032, host key already known) runs `uname -sm`. For signed manifest releases, step 2
+   checks any existing binary. For earlier or explicitly unsigned releases, a working binary of the same version in `~/.local/bin`
+   skips step 2.
 2. **Binary.** Only from a release asset: the hub tells the machine to download the matching release archive for its OS and
    architecture from the project's release URL and verify the SHA-256 and signature published with the release (ADR-0019)
    before putting it in `~/.local/bin`. The hub never uploads its own binary and never runs a script fetched from anywhere
@@ -55,7 +56,14 @@ name and the remote error; nothing is rolled back silently, and the output says 
 The installer uses the built-in release key shared with `agora update`. The owner's `<hub dir>/release-key` file, in
 `allowed_signers` format, takes precedence. An unreadable key file stops the command.
 
-From 0.3.50 the remote machine fetches the manifest and verifies its signature in the `agora-release-manifest` namespace. The CLI reads that manifest with the same strict reader as `agora update` and selects the
-requested version, channel and OS/architecture entry. The remote binary must match the selected size and digest before it can run
-its version check. A missing manifest stops the install. With no pin, explicit `--unsigned` accepts the manifest without requiring a
-signature and still checks its metadata and the binary. Earlier releases keep the companion checksum and signature checks.
+From 0.3.50 the remote machine fetches the manifest and verifies its signature in the `agora-release-manifest` namespace. The CLI reads
+that manifest with the same strict reader as `agora update` and selects the requested version, channel and OS/architecture entry.
+For a signed manifest, the installer checks the size and SHA-256 of any existing executable at `~/.local/bin/agora` before running it.
+A match skips the binary download. A mismatch triggers the normal verified download. The executable's version check runs after its
+bytes match the manifest entry. A missing manifest stops the install, even when the binary is already present.
+The remote account is the trust boundary because a process running as that user could replace the file between the path-based
+check and execution.
+
+With no pin, explicit `--unsigned` keeps the version-based reuse check. A download still requires the manifest and checks its metadata
+and the binary. Earlier releases keep the version-based reuse check and verify downloaded binaries with the companion checksum and
+signature.

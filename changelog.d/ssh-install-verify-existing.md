@@ -1,0 +1,1 @@
+- Verify existing SSH node binaries against the signed release manifest before running them. Reuse matching binaries and download verified replacements for mismatches.

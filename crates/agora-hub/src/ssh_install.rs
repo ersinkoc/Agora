@@ -88,7 +88,7 @@ pub struct ManifestAsset {
 
 #[derive(Debug, Clone)]
 pub struct Options {
-    /// The version the hub runs; a node of exactly this version is left alone.
+    /// The version the hub runs and wants installed on the node.
     pub version: String,
     /// Where release archives are published: `<base>/v<version>/agora-<target>` and `.sha256` (and `.sig`).
     pub release_base: String,
@@ -168,13 +168,20 @@ pub fn install(
         ));
     };
     done.push("check");
-    let have = run(
-        "\"$HOME/.local/bin/agora\" --version 2>/dev/null",
-        b"",
-        "check",
-        &done,
-    )?;
-    let current = have.ok && have.stdout.split_whitespace().any(|w| w == o.version);
+    let manifest_release = requires_manifest(&o.version);
+    let check_existing = manifest_release && (o.release_key.is_some() || !o.unsigned);
+    let current = if check_existing {
+        // Defer the version probe until the executable has passed the signed manifest checks.
+        false
+    } else {
+        let have = run(
+            "\"$HOME/.local/bin/agora\" --version 2>/dev/null",
+            b"",
+            "check",
+            &done,
+        )?;
+        have.ok && have.stdout.split_whitespace().any(|w| w == o.version)
+    };
 
     // 2. Binary. Modern releases must match a manifest entry for this exact version and target.
     // Older releases retain the companion checksum, signature and executable version checks.
@@ -198,7 +205,7 @@ pub fn install(
         }
         let release = format!("{}/v{}", o.release_base.trim_end_matches('/'), o.version);
         let url = format!("{release}/agora-{target}");
-        let verify = if requires_manifest(&o.version) {
+        let verify = if manifest_release {
             let manifest_url = format!("{release}/{MANIFEST_FILE}");
             let verify_manifest = if o.release_key.is_some() {
                 format!(
@@ -238,15 +245,29 @@ pub fn install(
             {
                 return Err(fail("binary", "update.manifest", &done));
             }
-            format!(
-                "curl -fsSL --max-filesize {size} -o agora \"$U\"; \
-                 actual_size=$(wc -c < agora | tr -d '[:space:]'); \
-                 [ \"$actual_size\" = '{size}' ] || {{ echo update.manifest >&2; exit 3; }}; \
-                 got=$( (sha256sum agora 2>/dev/null || shasum -a 256 agora) | cut -d' ' -f1); \
-                 [ \"$got\" = '{sha256}' ] || {{ echo update.signature >&2; exit 4; }}; ",
+            let check_asset = format!(
+                "check_asset() {{ \
+                 actual_size=$(wc -c < \"$1\" | tr -d '[:space:]'); \
+                 [ \"$actual_size\" = '{size}' ] || {{ echo update.manifest >&2; return 3; }}; \
+                 got=$( (sha256sum < \"$1\" 2>/dev/null || shasum -a 256 < \"$1\") | cut -d' ' -f1); \
+                 [ \"$got\" = '{sha256}' ] || {{ echo update.signature >&2; return 4; }}; \
+                 }}; ",
                 size = asset.size,
                 sha256 = asset.sha256,
-            )
+            );
+            let download = format!(
+                "curl -fsSL --max-filesize {} -o agora \"$U\"; check_asset agora; ",
+                asset.size,
+            );
+            if check_existing {
+                format!(
+                    "{check_asset}existing=\"$HOME/.local/bin/agora\"; \
+                     if [ -f \"$existing\" ] && [ -x \"$existing\" ] && check_asset \"$existing\" 2>/dev/null; \
+                     then program=\"$existing\"; else {download}fi; "
+                )
+            } else {
+                format!("{check_asset}{download}")
+            }
         } else {
             let verify_sig = if o.release_key.is_some() {
                 "curl -fsSL -o agora.sig \"$U.sig\" && ssh-keygen -Y verify -f allowed -I agora-release -n file -s agora.sig < agora >/dev/null || { echo signature invalid >&2; exit 4; }; "
@@ -262,10 +283,12 @@ pub fn install(
         };
         let cmd = format!(
             "set -e; U='{url}'; d=$(mktemp -d); trap 'cd /; rm -rf \"$d\"' EXIT; cd \"$d\"; cat > allowed; \
-             {verify}\
-             chmod 755 agora; v=$(AGORA_LANG=en ./agora --version 2>/dev/null | head -n 1) || true; \
+             program=./agora; {verify}\
+             if [ \"$program\" = ./agora ]; then chmod 755 agora; fi; \
+             v=$(AGORA_LANG=en \"$program\" --version 2>/dev/null | head -n 1) || true; \
              [ \"$v\" = \"Agora {version}\" ] || {{ echo \"version mismatch: $v\" >&2; exit 5; }}; \
-             mkdir -p \"$HOME/.local/bin\"; install -m 755 agora \"$HOME/.local/bin/agora\"; cd /; rm -rf \"$d\"",
+             if [ \"$program\" = ./agora ]; then \
+             mkdir -p \"$HOME/.local/bin\"; install -m 755 agora \"$HOME/.local/bin/agora\"; fi",
             version = o.version
         );
         let out = run(
