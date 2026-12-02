@@ -32,8 +32,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   written, because a node's data folder before its first start is empty too; telling them apart needs a marker the node writes.
 - **GitHub unconfirmed reviews and comments** (ADR-0143): an unknown review or comment still blocks further writes to the item.
   Find a provider receipt that uniquely attributes the attempt before marking it observed. Close and reopen can use the issue state.
-- **GitHub installation-token reuse during preparation** (ADR-0143, review F4): every preview mints a fresh repository-scoped read
-  installation token. Reuse an unexpired read token for the same current binding and invalidate it when that binding changes.
 - **A long first message may end as `typed` with Claude Code** (ADR-0145, t-602, 2026-12-01): Claude Code folds a long paste into a
   "[Pasted text …]" placeholder, so the `[[typed]]` check may not see the typed text in its input box, and Helper's first message is then
   left there unsent (`agent.blocked`, `reason = typed`). Measure against a real capture of a long first message (a human check, real

@@ -18,6 +18,9 @@ the machine needs to remember an attempt through a restart.
    tracked item. Drafts are data for the owner to review. The binding machine prepares an action
    from the draft using its current repository identity and GitHub's current item revision. It
    writes a private prepared record with a random 128-bit action id and binding revision.
+   For preparation, the machine can reuse a repository-scoped read token in memory for the
+   current binding until two minutes before the provider's expiry, with a 50-minute upper
+   bound. Missing expiry and authentication failure prevent reuse.
 2. **Project view.** The GitHub tab shows drafts and their status. The approval dialog names the
    machine, repository, item, operation, provider revision and GitHub App identity. It shows the
    complete outbound text as plain text, including links and mentions, and indicates that mentions

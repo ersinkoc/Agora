@@ -22,6 +22,7 @@ const QUERY: &str = r#"query PrepareAction($id: ID!, $number: Int!) {
   } }
 }"#;
 const KEEP_MS: u64 = 5 * 60 * 1000;
+const REUSE_MARGIN_MS: u64 = 2 * 60 * 1000;
 const MAX_RECORDS: usize = 32;
 const MAX_FILE: u64 = 512 * 1024;
 const PREPARED_FILE: &str = "github-actions-prepared.bin";
@@ -31,7 +32,15 @@ pub(crate) struct Preparer {
     data: PathBuf,
     stop: Arc<AtomicBool>,
     api: OnceLock<Http>,
-    next: Mutex<Option<Instant>>,
+    state: Mutex<PreparationState>,
+}
+
+type ReadTokens = BTreeMap<Vec<u8>, Installation>;
+
+#[derive(Default)]
+struct PreparationState {
+    next: Option<Instant>,
+    read_tokens: ReadTokens,
 }
 
 impl Preparer {
@@ -40,7 +49,7 @@ impl Preparer {
             data,
             stop,
             api: OnceLock::new(),
-            next: Mutex::new(None),
+            state: Mutex::default(),
         }
     }
 
@@ -49,11 +58,11 @@ impl Preparer {
         node: &str,
         request: &GitHubActionPrepare,
     ) -> Result<GitHubPreparedAction, Error> {
-        self.prepare_with(node, request, |binding, input| {
+        self.prepare_with(node, request, |tokens, binding, input| {
             let api = self.api.get_or_init(|| Http::new(Arc::clone(&self.stop)));
-            app_jwt(&self.data, binding.app_id)
-                .and_then(|jwt| install(api, binding, &jwt))
-                .and_then(|installation| revision(api, &installation, input))
+            revision_with_read_token(tokens, api, binding, input, || {
+                app_jwt(&self.data, binding.app_id)
+            })
         })
     }
 
@@ -62,19 +71,32 @@ impl Preparer {
         node: &str,
         request: &GitHubActionPrepare,
         read_revision: impl FnOnce(
+            &mut ReadTokens,
             &Binding,
             &GitHubActionDraftInput,
         ) -> Result<(String, String), PollError>,
     ) -> Result<GitHubPreparedAction, Error> {
         let input = validate(request)?;
-        let mut next = self.next.try_lock().map_err(|_| rate_limited())?;
-        if next.is_some_and(|time| Instant::now() < time) {
+        let mut state = self.state.try_lock().map_err(|_| rate_limited())?;
+        if state.next.is_some_and(|time| Instant::now() < time) {
             return Err(rate_limited());
         }
         let project = agora_core::fold_project_id(&request.project_id);
-        let binding = find_binding(&self.data, project.as_ref(), request.repository_id)?;
-        let identity = read_revision(&binding, input);
-        *next = Some(
+        let bindings = Config::load(&self.data);
+        let current: BTreeSet<_> = bindings.iter().map(binding_revision).collect();
+        state
+            .read_tokens
+            .retain(|revision, token| current.contains(revision) && reusable_read_token(token));
+        let binding = bindings
+            .iter()
+            .find(|binding| {
+                agora_core::fold_project_id(&binding.project_id) == project
+                    && binding.repository_id == request.repository_id
+            })
+            .ok_or_else(|| invalid("binding"))?;
+        let binding_revision = binding_revision(binding);
+        let identity = read_revision(&mut state.read_tokens, binding, input);
+        state.next = Some(
             Instant::now()
                 + match &identity {
                     Err(PollError::RateLimited(delay)) => {
@@ -83,15 +105,17 @@ impl Preparer {
                     _ => Duration::from_secs(3),
                 },
         );
+        // Retire the token even if the provider read failed while the binding was changing.
+        let current = current_revision(&self.data, project.as_ref(), request.repository_id);
+        if current.as_ref() != Ok(&binding_revision) {
+            state.read_tokens.remove(&binding_revision);
+        }
         let (repository, provider_revision) = identity.map_err(|e| match e {
             PollError::RateLimited(_) => rate_limited(),
             _ => internal("github.action_revision"),
         })?;
         // A reconfiguration while the provider was answering must not create a record under the old binding.
-        let binding_revision = binding_revision(&binding);
-        if current_revision(&self.data, project.as_ref(), request.repository_id)?
-            != binding_revision
-        {
+        if current? != binding_revision {
             return Err(invalid("binding"));
         }
         store_prepared(
@@ -164,6 +188,32 @@ fn binding_revision(binding: &Binding) -> Vec<u8> {
     }
     sha.update(&[u8::from(binding.allow_actions)]);
     sha.finish().as_ref().to_vec()
+}
+
+fn reusable_read_token(token: &Installation) -> bool {
+    token.refresh_at > Instant::now()
+        && token
+            .expires_at_ms
+            .is_some_and(|expiry| expiry > crate::daemon::now_ms().saturating_add(REUSE_MARGIN_MS))
+}
+
+fn revision_with_read_token(
+    tokens: &mut ReadTokens,
+    api: &impl GetGitHub,
+    binding: &Binding,
+    input: &GitHubActionDraftInput,
+    jwt: impl FnOnce() -> Result<String, PollError>,
+) -> Result<(String, String), PollError> {
+    let key = binding_revision(binding);
+    let token = match tokens.remove(&key).filter(reusable_read_token) {
+        Some(token) => token,
+        None => install(api, binding, &jwt()?)?,
+    };
+    let result = revision(api, &token, input);
+    if result != Err(PollError::Unauthorized) && reusable_read_token(&token) {
+        tokens.insert(key, token);
+    }
+    result
 }
 
 fn revision(
@@ -388,6 +438,7 @@ mod tests {
             token: "fake-read-token".into(),
             node_id: "bound-repo".into(),
             refresh_at: Instant::now(),
+            expires_at_ms: None,
         };
         let fake = |id, item| {
             Fake(
@@ -424,6 +475,148 @@ mod tests {
     }
 
     #[test]
+    fn github_prepare_reuses_only_current_unexpired_read_tokens() {
+        use agora_protocol::v1::GitHubItemKind as Kind;
+        use std::cell::{Cell, RefCell};
+        use GitHubActionOperation as Op;
+
+        #[derive(Default)]
+        struct Provider {
+            mints: RefCell<Vec<String>>,
+            missing_expiry: Cell<bool>,
+            revoked: Cell<bool>,
+        }
+
+        impl GetGitHub for Provider {
+            fn request(
+                &self,
+                path: &str,
+                credential: &str,
+                body: Option<Value>,
+            ) -> Result<Response, PollError> {
+                let (status, value) = match path {
+                    mint if mint.ends_with("/access_tokens") => {
+                        assert_eq!(credential, "fake-app-jwt");
+                        assert_eq!(
+                            body.unwrap(),
+                            json!({"repository_ids":[14], "permissions":{
+                                "pull_requests":"read", "issues":"read",
+                                "checks":"read", "statuses":"read"
+                            }})
+                        );
+                        self.mints.borrow_mut().push(mint.into());
+                        let expires_at =
+                            (!self.missing_expiry.get()).then_some("2099-01-01T00:00:00Z");
+                        (
+                            201,
+                            json!({"token":"fake-read-token","expires_at":expires_at}),
+                        )
+                    }
+                    "/installation/repositories?per_page=2" => {
+                        assert_eq!(credential, "fake-read-token");
+                        (
+                            200,
+                            json!({"repositories":[{"id":14,"node_id":"bound-repo"}]}),
+                        )
+                    }
+                    "/graphql" => {
+                        assert_eq!(credential, "fake-read-token");
+                        assert_eq!(
+                            body.unwrap()["variables"],
+                            json!({"id":"bound-repo","number":9})
+                        );
+                        if self.revoked.get() {
+                            (401, Value::Null)
+                        } else {
+                            (
+                                200,
+                                json!({"data":{"node":{"id":"bound-repo","nameWithOwner":"owner/repo",
+                                "issueOrPullRequest":{"__typename":"Issue","id":"issue-9","number":9,
+                                "state":"CLOSED","updatedAt":"2026-12-01T00:01:00Z"}}}}),
+                            )
+                        }
+                    }
+                    _ => panic!("unexpected fake provider path"),
+                };
+                Ok(Response {
+                    status,
+                    retry_after: None,
+                    value,
+                })
+            }
+        }
+
+        let data =
+            std::env::temp_dir().join(format!("agora-github-prepare-token-{}", std::process::id()));
+        std::fs::create_dir(&data).unwrap();
+        let write_binding = |installation_id| {
+            std::fs::write(
+                data.join("github.toml"),
+                format!(
+                    "[[bindings]]\nproject_id = 'project'\nrepository_id = 14\napp_id = 6\ninstallation_id = {installation_id}\n"
+                ),
+            )
+            .unwrap();
+        };
+        write_binding(17);
+        let preparer = Preparer::new(data.clone(), Arc::new(AtomicBool::new(false)));
+        let provider = Provider::default();
+        let request = GitHubActionPrepare {
+            project_id: "project".into(),
+            repository_id: 14,
+            draft_id: "draft9".into(),
+            input: Some(input(Op::IssueReopen, Kind::Issue)),
+        };
+        let prepare = || {
+            preparer.state.lock().unwrap().next = None;
+            preparer.prepare_with("node", &request, |tokens, binding, input| {
+                revision_with_read_token(tokens, &provider, binding, input, || {
+                    Ok("fake-app-jwt".into())
+                })
+            })
+        };
+        prepare().unwrap();
+        prepare().unwrap();
+        assert_eq!(
+            *provider.mints.borrow(),
+            ["/app/installations/17/access_tokens"]
+        );
+
+        // Set the cached token inside the expiry margin without sleeping or changing wall time.
+        for token in preparer.state.lock().unwrap().read_tokens.values_mut() {
+            token.expires_at_ms = Some(crate::daemon::now_ms().saturating_add(REUSE_MARGIN_MS));
+        }
+        prepare().unwrap();
+        assert_eq!(provider.mints.borrow().len(), 2);
+
+        provider.revoked.set(true);
+        assert!(prepare().is_err());
+        assert_eq!(provider.mints.borrow().len(), 2);
+        assert!(preparer.state.lock().unwrap().read_tokens.is_empty());
+        provider.revoked.set(false);
+        prepare().unwrap();
+
+        write_binding(18);
+        prepare().unwrap();
+        assert_eq!(provider.mints.borrow().len(), 4);
+        assert_eq!(
+            provider.mints.borrow()[3],
+            "/app/installations/18/access_tokens"
+        );
+        assert_eq!(preparer.state.lock().unwrap().read_tokens.len(), 1);
+        std::fs::remove_file(data.join("github.toml")).unwrap();
+        assert!(prepare().is_err());
+        assert!(preparer.state.lock().unwrap().read_tokens.is_empty());
+
+        provider.missing_expiry.set(true);
+        write_binding(18);
+        prepare().unwrap();
+        prepare().unwrap();
+        assert_eq!(provider.mints.borrow().len(), 6);
+        std::fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
     fn github_prepare_checks_machine_binding_before_and_after_the_provider_read() {
         use agora_protocol::v1::GitHubItemKind as Kind;
         use GitHubActionOperation as Op;
@@ -449,7 +642,7 @@ mod tests {
             draft_id: "draft9".into(),
             input: Some(input(Op::IssueReopen, Kind::Issue)),
         };
-        let unexpected_read = |_: &Binding, _: &GitHubActionDraftInput| {
+        let unexpected_read = |_: &mut ReadTokens, _: &Binding, _: &GitHubActionDraftInput| {
             panic!("request must be refused before reaching the provider")
         };
         for unbound in [
@@ -470,7 +663,7 @@ mod tests {
             );
         }
         {
-            let _in_flight = preparer.next.lock().unwrap();
+            let _in_flight = preparer.state.lock().unwrap();
             assert_eq!(
                 preparer
                     .prepare_with("node", &request, unexpected_read)
@@ -482,6 +675,7 @@ mod tests {
             token: "fake-read-token".into(),
             node_id: "bound-repo".into(),
             refresh_at: Instant::now(),
+            expires_at_ms: None,
         };
         let api = Fake(
             json!({"data":{"node":{"id":"bound-repo","nameWithOwner":"owner/repo",
@@ -490,7 +684,7 @@ mod tests {
         );
         assert_eq!(
             preparer
-                .prepare_with("node", &request, |binding, input| {
+                .prepare_with("node", &request, |_, binding, input| {
                     assert_eq!(binding.installation_id, 17);
                     revision(&api, &auth, input)
                 })
@@ -498,8 +692,8 @@ mod tests {
             invalid("binding")
         );
         assert!(!data.join("github-actions-prepared.bin").exists());
-        assert!(preparer.next.lock().unwrap().is_some());
-        *preparer.next.lock().unwrap() = Some(Instant::now() + Duration::from_secs(60));
+        assert!(preparer.state.lock().unwrap().next.is_some());
+        preparer.state.lock().unwrap().next = Some(Instant::now() + Duration::from_secs(60));
         assert_eq!(
             preparer
                 .prepare_with("node", &request, unexpected_read)

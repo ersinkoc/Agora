@@ -301,6 +301,7 @@ struct Installation {
     token: String,
     node_id: String,
     refresh_at: Instant,
+    expires_at_ms: Option<u64>,
 }
 
 fn install(api: &impl GetGitHub, binding: &Binding, jwt: &str) -> Result<Installation, PollError> {
@@ -330,6 +331,9 @@ fn install_scoped(
             Some(json!({"repository_ids": [binding.repository_id], "permissions": permissions})),
         )?
         .into_json()?;
+    let expires_at_ms = token["expires_at"]
+        .as_str()
+        .and_then(agora_adapters::usage::parse_rfc3339_ms);
     let token = token["token"]
         .as_str()
         .filter(|s| !s.is_empty() && s.len() <= 4096)
@@ -355,6 +359,7 @@ fn install_scoped(
         token,
         node_id,
         refresh_at: Instant::now() + Duration::from_secs(50 * 60),
+        expires_at_ms,
     })
 }
 
@@ -861,6 +866,7 @@ mod tests {
             token: "token".into(),
             node_id: "repository-id".into(),
             refresh_at: Instant::now() + INTERVAL,
+            expires_at_ms: None,
         });
         let before = Instant::now();
         watch.update(Path::new("."), &fake, &AtomicBool::new(false));

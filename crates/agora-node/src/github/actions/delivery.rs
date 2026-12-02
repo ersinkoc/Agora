@@ -82,9 +82,9 @@ impl Preparer {
         api: &impl GetGitHub,
         installation: impl FnOnce(&Binding, &str) -> Result<Installation, PollError>,
     ) -> Result<GitHubActionDelivery, Error> {
-        let guard = self.next.try_lock().map_err(|_| rate_limited())?;
+        let guard = self.state.try_lock().map_err(|_| rate_limited())?;
         // N1: a provider that asked to slow down (prepare, an evidence check) is not asked again before its time.
-        if guard.is_some_and(|until| until > Instant::now()) {
+        if guard.next.is_some_and(|until| until > Instant::now()) {
             return Err(rate_limited());
         }
         let decision = request
@@ -255,8 +255,8 @@ impl Preparer {
             if request.check_action_id.len() != 16 {
                 return Err(invalid("action_id"));
             }
-            let mut gate = self.next.try_lock().map_err(|_| rate_limited())?;
-            if gate.is_some_and(|until| until > Instant::now()) {
+            let mut gate = self.state.try_lock().map_err(|_| rate_limited())?;
+            if gate.next.is_some_and(|until| until > Instant::now()) {
                 return Err(rate_limited());
             }
             let mut attempts = read_attempts(&path)?;
@@ -266,7 +266,7 @@ impl Preparer {
                 .ok_or_else(|| invalid("action_id"))?;
             if attempt.provider_id.is_none() && attempt.issue_transition().is_some() {
                 let result = observe(&binding, attempt);
-                *gate = Some(
+                gate.next = Some(
                     Instant::now()
                         + match &result {
                             Err(PollError::RateLimited(delay)) => {
@@ -709,6 +709,7 @@ mod tests {
             token: "fake-read-token".into(),
             node_id: "bound-repo".into(),
             refresh_at: Instant::now(),
+            expires_at_ms: None,
         };
         let mut attempt: Attempt = serde_json::from_value(json!({
             "action": vec![1;16], "project":"p", "repository":14, "draft":"d", "kind":2, "number":9,
@@ -856,6 +857,7 @@ mod tests {
                 token: "fake-write-token".into(),
                 node_id: "bound-repo".into(),
                 refresh_at: Instant::now(),
+                expires_at_ms: None,
             })
         };
         let no_token = |_: &Binding, _: &str| panic!("must not mint a write token");
