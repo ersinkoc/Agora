@@ -2167,7 +2167,8 @@ mod tests {
     #[test]
     fn a_trust_file_that_cannot_be_read_whole_is_never_rewritten() {
         let k = Key::new();
-        let bad_cases: [(&str, fn(&Path)); 3] = [
+        type Make = fn(&Path);
+        let bad_cases: [(&str, Make); 3] = [
             ("link", |p| {
                 let target = p.with_file_name("elsewhere");
                 std::fs::write(&target, "web-x 00\n").unwrap();

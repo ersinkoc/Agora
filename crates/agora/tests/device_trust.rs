@@ -766,7 +766,8 @@ fn enrolling_shows_the_registered_devices_and_trusts_only_the_ones_the_owner_nam
 #[cfg(unix)]
 #[test]
 fn trusting_a_device_never_rewrites_a_trust_file_it_cannot_read_whole() {
-    let cases: [(&str, fn(&Path)); 3] = [
+    type Make = fn(&Path);
+    let cases: [(&str, Make); 3] = [
         ("link", |p| {
             let target = p.with_file_name("elsewhere");
             std::fs::write(&target, "web-x 00\n").unwrap();
