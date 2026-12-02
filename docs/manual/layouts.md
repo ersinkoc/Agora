@@ -60,7 +60,7 @@ running agent gets a desk. Choose a building, floor or agent from the scene or t
 **How to read the office** under the title explains the pictures and the state colours.
 
 Each building's label counts its agents that need you, that work, and that do neither, with the state shapes the rest of the window
-uses. An offline machine's label says **Offline** and how many agents it had. Its building shows a padlock above dark windows,
+uses. An offline machine's label says **Offline** and how many agents it had. Its building shows a large padlock sign at its front, dark windows,
 with grey floor lights, dark monitors and empty desks and gardens. A floor's label counts the same for its project. Its light strips
 along the open front and under the windows pulse gently in amber when an agent there needs you. The amber stays steady with
 **Pause motion** or reduced motion enabled. Floors where agents are working take the working colour. At a desk, the line under

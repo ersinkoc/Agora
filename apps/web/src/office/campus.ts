@@ -226,15 +226,15 @@ export function buildingCore(b: Blocks, p: Palette, base: Vector3, levels: numbe
     b.add(x - 1.71, top + 2.48, rear + 0.23, 8.12, 0.32, 1.76, shell);
     b.add(x - 1.71, top + 2.68, rear + 0.23, 8.43, 0.15, 1.98, p.stone);
     if (!online) {
-      // Set the lock above the roofline so the building label leaves it visible from campus.
-      const signX = x + 1.14;
-      const signY = top + 3.38;
-      const signZ = rear + 1.02;
+      // A closed building: a padlock plaque stands at its front, toward the camera, large enough to read from the campus (the
+      // building label sits at the rear and does not cover it). Geometry only, no text.
+      const front = z + FLOOR_D / 2 + 0.75;
       const face = p.daylight ? p.ink : p.back;
-      b.add(signX, signY, signZ, 1.64, 1.26, 0.18, p.porcelain);
-      b.add(signX, signY - 0.17, signZ + 0.11, 0.77, 0.43, 0.08, face);
-      for (const side of [-1, 1]) b.add(signX + side * 0.235, signY + 0.16, signZ + 0.11, 0.13, 0.35, 0.08, face);
-      b.add(signX, signY + 0.37, signZ + 0.11, 0.60, 0.13, 0.08, face);
+      b.add(x, 1.3, front, 2.5, 2.2, 0.2, p.porcelain);
+      b.add(x, 0.95, front + 0.13, 1.25, 0.85, 0.08, face);
+      for (const side of [-1, 1]) b.add(x + side * 0.4, 1.62, front + 0.13, 0.2, 0.55, 0.08, face);
+      b.add(x, 1.95, front + 0.13, 1.0, 0.2, 0.08, face);
+      b.add(x, 0.98, front + 0.18, 0.14, 0.3, 0.04, p.porcelain);
     }
     if (profile === 0) {
       // A planted roof terrace steps up behind the cutaway.
