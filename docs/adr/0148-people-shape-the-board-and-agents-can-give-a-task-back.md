@@ -53,12 +53,17 @@ Today:
    - The card marks a claim whose agent has ended, has needed you for more than 30 minutes, or has been idle for more than 30 minutes
      with the task claimed and no lease, as **stale**, so these actions are offered where they matter.
 
-5. **Each task keeps its history.** The hub, or the node, keeps a bounded log per task: created, edited, claimed, dispatched, handed off,
+5. **A task's detail can be read from the window.** The snapshot carries only a task's title. The detail, the text that says what done
+   means, never reaches the window, so a card cannot show it. A new command, `TaskRead {project_id, task_id}`, returns the detail
+   (bounded, untrusted text shown as plain text) and the task's history (point 6). It is open to the owner and to members within
+   scope.
+
+6. **Each task keeps its history.** The hub, or the node, keeps a bounded log per task: created, edited, claimed, dispatched, handed off,
    released, completed (with the report), accepted or returned, and archived. Each entry has who did it and when; the text is the
    existing report or reason. The window's task panel shows it. The log is capped per task (the newest 100 entries) and per board,
    and an export carries it (ADR-0086).
 
-6. **Agents see the same board.** `task_list` rows gain priority, labels, created_by and the release reason. `workspace_status` names the
+7. **Agents see the same board.** `task_list` rows gain priority, labels, created_by and the release reason. `workspace_status` names the
    caller's own claimed tasks first. The workflow text the agents read (283dc23f6) gains one line: "give back with `task_release` what
    you cannot finish".
 
@@ -77,10 +82,10 @@ Today:
 
 ## Build order (when accepted)
 
-1. Schema step: `BoardEdit`, the task fields, `task_release`, and the task log events, with new fixtures only.
+1. Schema step: `BoardEdit`, `TaskRead`, the task fields, `task_release`, and the task log events, with new fixtures only.
 2. Hub and node: apply, scope, limits, the log, and release on a failed dispatch.
 3. Agents: the tool, the `task_list` fields and the guidance line.
-4. Window: create and edit, the task panel with its history, take back and move, the stale mark, filters by label and priority, and the
+4. Window: create and edit, the task panel with its detail and history, take back and move, the stale mark, filters by label and priority, and the
    new card design (which needs none of this and is built before it).
 5. Terminal client: create, take back, and the panel's history.
 
