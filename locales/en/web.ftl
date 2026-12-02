@@ -182,6 +182,25 @@ device-request-some = Only the ones checked.
 device-request-failed = The approval could not be sent. Try again.
 device-request-later = Not now
 device-request-approve = Approve
+# ADR-0086 step 2: the owner confirms where their Agora is, so machines can find it again at another address.
+hub-record-title = Confirm your Agora's address
+hub-record-why-first = Your machines will use this to find your Agora again if its address changes. Confirming signs it with this device.
+hub-record-why-changed = Your Agora's address changed. Confirm it so your machines follow it. Confirming signs it with this device.
+hub-record-ca-changed = Its certificate changed too. Confirm only if you moved or renewed your Agora, and only if the fingerprint below matches what "agora hub fingerprint" prints there.
+hub-record-epoch-changed = This starts a new chain of records.
+hub-record-fingerprint-changed = Certificate fingerprint (changed)
+hub-record-name = Name
+hub-record-addresses = { $count ->
+    [one] Address
+   *[other] Addresses
+}
+hub-record-fingerprint = Certificate fingerprint
+hub-record-compare = It should match what "agora hub fingerprint" prints on the machine your Agora runs on.
+hub-record-failed = It could not be confirmed. Try again.
+hub-record-failed-untrusted = Only your own devices can confirm it, and this one is not registered as yours yet. Try again in a moment.
+hub-record-failed-changed = The address changed meanwhile. Check it again, then confirm.
+hub-record-later = Not now
+hub-record-confirm = Confirm
 # ADR-0065: a machine that wants to join, or a browser on another machine that wants to sign in, waits for the owner's answer.
 pair-machine-title = A new machine wants to join
 pair-browser-title = A browser wants to sign in

@@ -5,6 +5,7 @@ import type { InstallActions } from './components/AgentInstall';
 import { actionBytes, type InstallAction, type InstallFinished } from './net/agentInstall';
 import { HelperGrants, type HelperGrant } from './components/HelperGrants';
 import { DeviceRequest } from './components/DeviceRequest';
+import { HubRecordCard } from './components/HubRecordCard';
 import { SignInRequest } from './components/SignInRequest';
 import { PairCardView, PairRequest } from './components/PairRequest';
 import { ApprovalBanner } from './components/ApprovalBanner';
@@ -204,6 +205,13 @@ function Themed({ theme, onStart }: { theme: 'dark' | 'light'; onStart?: () => v
       <div data-helper-grants><HelperGrants view="demo" list={async () => [{ id: 'ap-1', kind: 'codex', folder: '/home/dev/code/login-fix', remaining: 2 }, { id: 'ap-7', kind: 'codex', folder: '/home/dev/code/login-fix', remaining: 4, machine: 'beta', machineName: 'Beta', max: 6 }]} revoke={async () => {}} refresh={0} /></div>
       <DeviceRequest inline request={{ id: 'web-3fa9c1d24e5b6a70', name: 'Firefox · Linux', fingerprint: 'f947-3cb5-e304-81be-ecf2-64cd' }}
         machines={[{ id: 'laptop', name: 'laptop' }, { id: 'vps-1', name: 'vps-1' }]} onApprove={async () => true} onLater={() => {}} />
+      {/* ADR-0086 step 2: the owner confirms where their Agora is, signed with this device. */}
+      <div data-hub-record className="max-w-[24rem]"><HubRecordCard inline onConfirm={async () => undefined} onLater={() => {}}
+        draft={{ groupId: '0123456789abcdef0123456789abcdef', epoch: 1, serial: 1, hubName: 'blackview', addresses: ['blackview.local:7443', '192.168.1.20:7443'],
+          caFingerprint: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08' }} /></div>
+      <div data-hub-record-ca className="max-w-[24rem]"><HubRecordCard inline onConfirm={async () => undefined} onLater={() => {}}
+        current={{ groupId: '0123456789abcdef0123456789abcdef', epoch: 1, serial: 3, hubName: 'blackview', addresses: ['192.168.1.20:7443'], caFingerprint: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08' }}
+        draft={{ groupId: '0123456789abcdef0123456789abcdef', epoch: 2, serial: 1, hubName: 'mac', addresses: ['mac.local:7443'], caFingerprint: '60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752' }} /></div>
       {/* t-606: an ACP agent waiting to be signed in on its machine, as the owner's window shows it. */}
       <SignInRequest inline machine="laptop" agentName="Claude Agent" onSignIn={async () => ({})} onLater={() => {}}
         request={{ node: 'laptop', agentId: 'agent-7', kind: 'claude-acp', projectId: 'demo-login', expiresAtMs: 0, methods: [

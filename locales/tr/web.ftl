@@ -174,6 +174,25 @@ device-request-some = Yalnızca işaretlilerde.
 device-request-failed = Onay gönderilemedi. Yeniden deneyin.
 device-request-later = Şimdi değil
 device-request-approve = Onayla
+# ADR-0086 adım 2: sahip, Agora'sının nerede olduğunu onaylar; makineler onu başka bir adreste yeniden bulabilir.
+hub-record-title = Agora'nızın adresini onaylayın
+hub-record-why-first = Makineleriniz, adresi değişirse Agora'nızı yeniden bulmak için bunu kullanır. Onaylamak bunu bu cihazla imzalar.
+hub-record-why-changed = Agora'nızın adresi değişti. Makineleriniz onu izlesin diye onaylayın. Onaylamak bunu bu cihazla imzalar.
+hub-record-ca-changed = Sertifikası da değişti. Yalnızca Agora'nızı taşıdıysanız ya da yenilediyseniz ve aşağıdaki parmak izi oradaki "agora hub fingerprint" çıktısıyla aynıysa onaylayın.
+hub-record-epoch-changed = Bu, yeni bir kayıt zinciri başlatır.
+hub-record-fingerprint-changed = Sertifika parmak izi (değişti)
+hub-record-name = Ad
+hub-record-addresses = { $count ->
+    [one] Adres
+   *[other] Adresler
+}
+hub-record-fingerprint = Sertifika parmak izi
+hub-record-compare = Agora'nızın çalıştığı makinede "agora hub fingerprint" komutunun yazdığıyla aynı olmalı.
+hub-record-failed = Onaylanamadı. Yeniden deneyin.
+hub-record-failed-untrusted = Bunu yalnızca kendi cihazlarınız onaylayabilir ve bu cihaz henüz sizinki olarak kayıtlı değil. Biraz sonra yeniden deneyin.
+hub-record-failed-changed = Adres bu arada değişti. Yeniden bakın, sonra onaylayın.
+hub-record-later = Şimdi değil
+hub-record-confirm = Onayla
 # ADR-0065: katılmak isteyen bir makine ya da başka bir makinede oturum açmak isteyen bir tarayıcı, sahibinin yanıtını bekler.
 pair-machine-title = Yeni bir makine katılmak istiyor
 pair-browser-title = Bir tarayıcı oturum açmak istiyor

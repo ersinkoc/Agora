@@ -1206,6 +1206,15 @@ node with no record, a refused record or no hub keeps its agents running.
 - **Commands.** `HubRecordDraft` (`CommandRequest` 169, the owner's window to the hub) answers `HubRecordDraftResult` (`CommandOk` 75):
   the record the hub would publish next, unsigned (its group, the next `(epoch, serial)`, its name, its addresses, its CA, the current
   hash). The owner's window shows it once as a card and signs it only when the owner confirms; nothing signs a record by itself.
+  The window asks for the draft when it connects, when the record in force changes and every 10 minutes. It shows the card only when
+  the draft differs from the record in force: another group, epoch, name, addresses (in order) or CA. The card shows the name, the
+  addresses and the CA fingerprint as `agora hub fingerprint` prints it. "Not now" hides that draft for the rest of the window's
+  session. On Confirm, the window sets `issued_at_ms` (the hub's clock) and `signer_device_id` (this device), then signs with this
+  device's key (`apps/web/src/net/hubRecord.ts`, checked against the vectors). The card waits behind a device approval or an agent
+  sign-in. A new CA fingerprint gets a plain warning, and its fingerprint is marked as changed: signing it tells every machine to
+  follow a hub with that certificate. A new epoch is said to start a new chain of records. The window signs only a fingerprint of
+  exactly 64 lowercase hex digits; any other it shows as it came and refuses. Screens: `docs/ux/screens/hub-record-{dark,light}.png`,
+  `hub-record-ca-changed-{dark,light}.png`.
   `HubRecordPublish` (170, the owner only) hands the signed record to the hub, which checks it as a node would against the owner's
   devices it knows, keeps it (`settings`), records `HubRecordPublished` (`Event` 116, producer `hub`) and offers it to the nodes:
   `HubRecordOffer` (171, hub to node, capability `hub.record`) on each connection and on each publish; the node answers empty or one of the

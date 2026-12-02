@@ -52,6 +52,9 @@ import { AuditPage, DevicePage, Focus, Gallery, MachinesPage, SettingsDemo, Sign
 import { browserName, canBeApprovedOn, deviceLabel, fingerprint, fromHex, registrationVerifies, signAsk, signEndorsement, signRegistration, signRevocation, trustedBy, waitingForApproval, type DeviceInfo } from './net/devices';
 import { DeviceRequest } from './components/DeviceRequest';
 import { SignInRequest } from './components/SignInRequest';
+import { hubNow } from './net/hubClock';
+import { HubRecordCard } from './components/HubRecordCard';
+import { hubRecordFailureKey, sameRecord, signHubRecord, type HubRecord } from './net/hubRecord';
 import { canSignIn, opensSignInCard, SIGN_IN_CARD, signSignIn, type PendingSignIn, type SignInMethodV } from './net/signIn';
 import { num } from './net/view';
 import { plainText, validProvider } from './net/agentKinds';
@@ -178,6 +181,9 @@ export function App() {
   const [later, setLater] = useState<Set<string>>(new Set());
   // t-606: pending sign-ins put off for now (`<node>/<agent>`), and the one this window sent a choice for (kept to say how it ended).
   const [signInLater, setSignInLater] = useState<Set<string>>(new Set());
+  // ADR-0086 step 2: the hub record the hub would publish next, for the owner to confirm, and the drafts put off for now.
+  const [recordDraft, setRecordDraft] = useState<HubRecord>();
+  const [recordLater, setRecordLater] = useState<Set<string>>(new Set());
   const [signing, setSigning] = useState<PendingSignIn>();
   const [proven, setProven] = useState<Set<string>>(new Set());
   const [notice, setNotice] = useState<string | undefined>();
@@ -508,6 +514,36 @@ export function App() {
     ? [...(live.signIns?.values() ?? [])].find((p) => !signInLater.has(`${p.node}/${p.agentId}`) && canSignIn(signInMachines.find((m) => m.id === p.node)))
     : undefined;
   const shownSignIn = signing ?? nextSignIn;
+  // ADR-0086 step 2 (M3.9): the owner's full window asks the hub for the record it would publish next, when it connects, when the
+  // record in force changes and now and then (the hub's addresses can change), and shows it to confirm when it says something new.
+  const recordOwner = !!(hub && api && device && ownsMachines(role) && live !== undefined);
+  const recordInForce = live?.hubRecord;
+  const recordInForceKey = recordInForce ? `${String(recordInForce.epoch ?? 0)}/${String(recordInForce.serial ?? 0)}` : '';
+  useEffect(() => {
+    if (!recordOwner || !api) { setRecordDraft(undefined); return; }
+    let stop = false;
+    const ask = () => api.command('', { hubRecordDraft: {} })
+      .then((ok) => { if (!stop) setRecordDraft(ok.hubRecordDraft?.record ?? undefined); }, () => { if (!stop) setRecordDraft(undefined); });
+    void ask();
+    const timer = setInterval(() => { void ask(); }, 10 * 60_000);
+    return () => { stop = true; clearInterval(timer); };
+  }, [api, recordOwner, recordInForceKey]);
+  const recordDraftKey = recordDraft ? [recordDraft.groupId, String(recordDraft.epoch ?? 0), recordDraft.hubName, ...(recordDraft.addresses ?? []), recordDraft.caFingerprint].join('\u0000') : '';
+  const recordToConfirm = recordDraft && !sameRecord(recordDraft, recordInForce) && !recordLater.has(recordDraftKey) ? recordDraft : undefined;
+  const confirmRecord = async (): Promise<string | undefined> => {
+    if (!api || !device || !recordDraft) return 'hub-record-failed';
+    try {
+      await api.command('', { hubRecordPublish: { record: await signHubRecord(device, recordDraft, hubNow()) } });
+      return undefined;
+    } catch (e) {
+      const code = (e as { code?: string }).code;
+      // Another window confirmed one first, or the addresses moved: ask for the draft again.
+      if (code === 'hub.record_stale' || code === 'hub.record_conflict') {
+        void api.command('', { hubRecordDraft: {} }).then((ok) => setRecordDraft(ok.hubRecordDraft?.record ?? undefined), () => undefined);
+      }
+      return hubRecordFailureKey(code);
+    }
+  };
   const signInOutcome = shownSignIn ? live?.signInsEnded?.find((x) => x.key === `${shownSignIn.node}/${shownSignIn.agentId}`)?.outcome : undefined;
   const sendSignIn = async (p: PendingSignIn, m: SignInMethodV): Promise<{ code?: string; terminalId?: string }> => {
     if (!api || !device) return { code: 'protocol.capability_missing' };
@@ -1045,6 +1081,8 @@ export function App() {
         agentName={knownKinds.get(shownSignIn.node)?.kinds.find((k) => k.kind === shownSignIn.kind)?.name}
         onSignIn={(m) => sendSignIn(shownSignIn, m)} terminal={api ? (id) => api.terminal(shownSignIn.node, id) : undefined}
         onLater={() => { if (signing) setSigning(undefined); else setSignInLater((l) => new Set(l).add(`${shownSignIn.node}/${shownSignIn.agentId}`)); }} />}
+      {recordOwner && changes && !waiting[0] && !shownSignIn && recordToConfirm && <HubRecordCard key={recordDraftKey} draft={recordToConfirm} current={recordInForce ?? undefined}
+        onConfirm={confirmRecord} onLater={() => setRecordLater((l) => new Set(l).add(recordDraftKey))} />}
     </GiveContext.Provider>
     </ChannelNotices.Provider>
     </PublicNames.Provider>

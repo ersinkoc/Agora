@@ -8,6 +8,7 @@ import { DeviceRequest } from './DeviceRequest';
 import { DiffDialog } from './DiffDialog';
 import { FilesDialog } from './FilesDialog';
 import { HistoryDialog } from './HistoryDialog';
+import { HubRecordCard } from './HubRecordCard';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -27,6 +28,47 @@ describe('operational dialog labels', () => {
     act(() => root.render(<DeviceRequest inline request={{ id: 'web-1', name: 'Fire\u3164fox\u202e', fingerprint: 'abcd' }} machines={[{ id: 'n1', name: 'lap\u034ftop\ue000' }]} onApprove={async () => true} onLater={() => {}} />));
     expect(dialogText()).toContain('Fire\\u{3164}fox\\u{202e}');
     expect(dialogText()).toContain('lap\\u{34f}top\\u{e000}');
+  });
+
+  it('makes the hub record\'s name and addresses visible, and confirms only on the owner\'s click (ADR-0086 step 2)', async () => {
+    let confirmed = 0;
+    act(() => root.render(<HubRecordCard inline draft={{ epoch: 1, serial: 1, hubName: 'black\u202eview', addresses: ['host\u200b.local:7443', 'host\u200b.local:7443'], caFingerprint: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08' }}
+      onConfirm={async () => { confirmed++; return 'hub-record-failed-changed'; }} onLater={() => {}} />));
+    expect(dialogText()).toContain('black\\u{202e}view');
+    expect(dialogText()).toContain('host\\u{200b}.local:7443');
+    expect(dialogText()).toContain('9F:86:D0:81');
+    expect(confirmed).toBe(0);
+    const confirm = () => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Confirm');
+    await act(async () => { confirm()?.click(); });
+    expect(confirmed).toBe(1);
+    expect(document.querySelector('[role=alert]')?.textContent).toBe('The address changed meanwhile. Check it again, then confirm.');
+  });
+
+  it('never signs a CA fingerprint that is not 64 hex digits, and shows it as it came', async () => {
+    for (const fp of ['ab12', `${'9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08'.slice(0, 63)}\u200b`, '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08'.toUpperCase(), ` 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08`]) {
+      let confirmed = 0;
+      act(() => root.render(<HubRecordCard inline draft={{ epoch: 1, serial: 1, hubName: 'blackview', addresses: ['a:1'], caFingerprint: fp }}
+        onConfirm={async () => { confirmed++; return undefined; }} onLater={() => {}} />));
+      expect(dialogText()).not.toContain('9F:86');
+      await act(async () => { [...document.querySelectorAll('button')].find((b) => b.textContent === 'Confirm')?.click(); });
+      expect(confirmed, fp).toBe(0);
+      expect(document.querySelector('[role=alert]')?.textContent).toBe('It could not be confirmed. Try again.');
+    }
+    expect(dialogText()).toContain('9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08');
+  });
+
+  it('says plainly when the certificate or the epoch changed, and only then', () => {
+    const current = { groupId: 'g', epoch: 1, serial: 3, hubName: 'blackview', addresses: ['a:1'], caFingerprint: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08' };
+    const shows = (draft: typeof current) => {
+      act(() => root.render(<HubRecordCard inline current={current} draft={draft} onConfirm={async () => undefined} onLater={() => {}} />));
+      return [!!document.querySelector('[data-ca-changed]'), !!document.querySelector('[data-epoch-changed]'), dialogText().includes('(changed)')];
+    };
+    expect(shows({ ...current, serial: 4, addresses: ['b:2'] })).toEqual([false, false, false]);
+    expect(shows({ ...current, serial: 4, caFingerprint: '60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752' })).toEqual([true, false, true]);
+    expect(shows({ ...current, epoch: 2, serial: 1 })).toEqual([false, true, false]);
+    act(() => root.render(<HubRecordCard inline draft={current} onConfirm={async () => undefined} onLater={() => {}} />));
+    expect(document.querySelector('[data-ca-changed]')).toBeNull();
+    expect(dialogText()).toContain('Your machines will use this');
   });
 
   it('verifies device labels across format, control, and supplementary private-use characters', () => {

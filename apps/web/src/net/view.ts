@@ -280,6 +280,8 @@ export interface View {
   personalHint?: number;
   /** t-606: the pending sign-ins of ACP agents (the owner's window), keyed `<node>/<agent>`, and how the latest ones ended. */
   signIns?: Map<string, PendingSignIn>;
+  // ADR-0086 step 2: the hub record in force (the owner's full window only: it names internal addresses).
+  hubRecord?: agora.v1.IHubRecord;
   signInsEnded?: { key: string; outcome: SignInOutcome }[];
 }
 export interface QuotaV { nodeId: string; tool: string; window: string; usedPercent: number; resetsAtMs: number; observedAtMs: number }
@@ -380,6 +382,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
   for (const row of s.taskHandoffDeliveries ?? []) recordHandoff(v, row);
   foldRecentMessages(v, s.recentMessages ?? []);
   // t-606: the pending sign-ins (the hub sends them to the owner only).
+  if (s.hubRecord) v.hubRecord = s.hubRecord;
   for (const si of s.signIns ?? []) {
     const p = pendingOf(si.nodeId ?? '', si.required);
     const terminalId = si.terminalId ?? '';
@@ -470,6 +473,10 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
     case 'workspaceRegistered': { const w = e.workspaceRegistered; const known = v.workspaces.get(q(w.workspaceId)); v.workspaces.set(q(w.workspaceId), { nodeId: producer, projectId: w.projectId ?? '', path: w.path ?? '', gitRoot: w.gitRoot ?? '', branch: w.branch ?? '', managed: !!w.managedWorktree, filesChanged: w.filesChanged || known?.filesChanged || 0 }); break; }
     case 'agentWorkspaceBound': v.agentWorkspaces.set(q(e.agentWorkspaceBound.agentId), q(e.agentWorkspaceBound.workspaceId)); break;
     case 'workspaceStatusChanged': { const w = v.workspaces.get(q(e.workspaceStatusChanged.workspaceId)); if (w) w.filesChanged = e.workspaceStatusChanged.filesChanged ?? 0; break; }
+    // ADR-0086 step 2: only the hub's own event says which record is in force.
+    case 'hubRecordPublished':
+      if (producer === 'hub' && e.hubRecordPublished?.record) v.hubRecord = e.hubRecordPublished.record;
+      break;
     // t-606: a machine speaks for its own pending sign-ins only.
     case 'agentSignInRequired': {
       const p = pendingOf(producer, e.agentSignInRequired);
