@@ -71,6 +71,7 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     "agent.sign_in.v1",
     // ADR-0019 Amendment A (t-645): the window offers "Update to X" only where the machine takes updates from its hub.
     agora_protocol::handshake::NODE_UPDATE_V1,
+    agora_protocol::handshake::CHAT_EARLIER_HISTORY_V1,
 ];
 
 /// t-606: the most pending sign-ins kept per node (as the node keeps them).

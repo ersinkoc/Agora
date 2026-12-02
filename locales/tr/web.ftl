@@ -3043,3 +3043,7 @@ start-account-confined = Bu makinede ajanlar kısıtlı çalışıyor ve bu hesa
 start-account-refused = Ajan o hesapla başlatılmadı. Onun yerine başka hiçbir şey kullanılmadı.
 agent-account = Hesap: { $label }
 agent-account-unnamed = Bu makinenin bir hesabı
+
+chat-archive-open = Önceki kayıtlı oturum
+chat-archive-unavailable = Bu makinede görüntülenebilecek önceki bir kayıtlı oturum yok.
+chat-archive-changed = Kayıtlı oturum değişti. Bu görünümü kapatıp yeniden açın.

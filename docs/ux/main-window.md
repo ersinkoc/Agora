@@ -184,6 +184,19 @@ says it; without the mark, both dialogs say it for any of them. Screens: `screen
 ![Cleaning up a machine's workspaces, light](screens/machines-workspace-cleanup-light.png)
 ![My machines on a phone](screens/machines-redesign-list-phone-dark.png)
 
+## Earlier saved session
+
+After **Start again**, an agent's conversation can offer **Earlier saved session** on its latest fresh-start notice when
+its machine can serve the archive. It opens a read-only conversation with **Load earlier messages**. Closing it returns to
+the live conversation and its draft. The machine retains one saved predecessor, which can predate an unsaved run.
+The terminal client's command palette offers the same action for the active conversation. Scroll up to load more,
+up to 1,000 loaded entries, and press Esc to return to the same draft and reading position.
+
+![Earlier saved session action in the light theme](screens/chat-earlier-notice-light.png)
+![Earlier saved session action in the dark theme](screens/chat-earlier-notice-dark.png)
+![Read-only earlier saved session in the light theme](screens/chat-earlier-session-light.png)
+![Read-only earlier saved session in the dark theme](screens/chat-earlier-session-dark.png)
+
 ## Layout (editor-style, 2026-11-12)
 
 The window is laid out like an editor, with the terminal as the content. At most two side panels are visible (visual-language.md); each hides with its button.

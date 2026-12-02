@@ -1455,12 +1455,69 @@ impl Store {
         else {
             return (Vec::new(), false);
         };
+        self.history_page(&text, before, limit)
+    }
+
+    /// The archive version is scoped to this process and these exact bytes, even if a fresh start replaces the file.
+    pub(crate) fn earlier_page(
+        &self,
+        agent: &str,
+        request: &agora_protocol::v1::ChatEarlierHistory,
+    ) -> Result<agora_protocol::v1::ChatHistoryResult, agora_protocol::error::ErrorCode> {
+        use agora_protocol::error::ErrorCode;
+        use ring::digest::{Context, SHA256};
+        static SALT: std::sync::OnceLock<Option<[u8; 32]>> = std::sync::OnceLock::new();
+        let unavailable = || {
+            if request.archive_version.is_empty() {
+                ErrorCode::ChatHistoryUnavailable
+            } else {
+                ErrorCode::ChatHistoryChanged
+            }
+        };
+        let path = self.earlier_path(agent).ok_or_else(unavailable)?;
+        let file = agora_platform::open_read_no_follow(&path).map_err(|_| unavailable())?;
+        let mut text = String::new();
+        file.take(DEFAULT_MAX_BYTES + 1)
+            .read_to_string(&mut text)
+            .map_err(|_| unavailable())?;
+        if text.len() as u64 > DEFAULT_MAX_BYTES {
+            return Err(unavailable());
+        }
+        let salt = SALT
+            .get_or_init(|| {
+                let mut salt = [0; 32];
+                getrandom::getrandom(&mut salt).ok().map(|()| salt)
+            })
+            .as_ref()
+            .ok_or(ErrorCode::ChatHistoryUnavailable)?;
+        let mut digest = Context::new(&SHA256);
+        digest.update(salt);
+        digest.update(agent.as_bytes());
+        digest.update(&[0]);
+        digest.update(text.as_bytes());
+        let hash = digest.finish();
+        let version = hash.as_ref();
+        if !request.archive_version.is_empty() && request.archive_version != version {
+            return Err(ErrorCode::ChatHistoryChanged);
+        }
+        let (entries, more) = self.history_page(&text, request.before_entry_id, request.limit);
+        if entries.is_empty() && request.before_entry_id == 0 {
+            return Err(ErrorCode::ChatHistoryUnavailable);
+        }
+        Ok(agora_protocol::v1::ChatHistoryResult {
+            entries,
+            more,
+            archive_version: version.to_vec(),
+        })
+    }
+
+    fn history_page(&self, text: &str, before: u64, limit: u32) -> (Vec<ChatEntry>, bool) {
         let limit = match usize::try_from(limit).unwrap_or(HISTORY_MAX_ENTRIES) {
             0 => HISTORY_MAX_ENTRIES,
             n => n.min(HISTORY_MAX_ENTRIES),
         };
         let sec = self.current();
-        let older: Vec<_> = fold(&text)
+        let older: Vec<_> = fold(text)
             .entries
             .into_iter()
             .filter(|(e, _)| before == 0 || e.entry_id < before)
@@ -2302,6 +2359,89 @@ mod tests {
         assert!(!ids(&seed).contains(&1), "it rotated");
         assert_eq!(seed.high, 9);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn earlier_pages_are_separate_and_pin_the_opened_archive() {
+        use agora_protocol::v1::ChatEarlierHistory;
+        use agora_protocol::ErrorCode;
+
+        let dir = temp("earlier-page");
+        let store = Store::new(&dir, Limits::default(), None);
+        let mut req = ChatEarlierHistory {
+            limit: 1,
+            ..Default::default()
+        };
+        assert_eq!(
+            store.earlier_page("a", &req).unwrap_err(),
+            ErrorCode::ChatHistoryUnavailable
+        );
+        store
+            .write(&batch(
+                "a",
+                3,
+                vec![
+                    text(1, "first"),
+                    text(2, "old"),
+                    text(2, "latest"),
+                    text(3, "newest"),
+                ],
+            ))
+            .unwrap();
+        store.move_aside("a", 3);
+        store.write(&batch("a", 4, vec![text(4, "live")])).unwrap();
+
+        let page = store.earlier_page("a", &req).unwrap();
+        assert_eq!(page.archive_version.len(), 32);
+        assert!(page.more);
+        assert_eq!(page.entries[0].entry_id, 3);
+        assert_eq!(store.page("a", 0, 100).0[0].text, "live");
+        req.archive_version = page.archive_version;
+        req.before_entry_id = 3;
+        let next = store.earlier_page("a", &req).unwrap();
+        assert_eq!(next.entries[0].text, "latest");
+        assert!(next.more);
+
+        store.move_aside("a", 4);
+        assert_eq!(
+            store.earlier_page("a", &req).unwrap_err(),
+            ErrorCode::ChatHistoryChanged
+        );
+        store.delete("a").unwrap();
+        assert_eq!(
+            store.earlier_page("a", &req).unwrap_err(),
+            ErrorCode::ChatHistoryChanged
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn earlier_history_uses_page_bounds_and_current_redaction() {
+        let dir = temp("earlier-bounds");
+        let secrets = SecretStore::in_data(&dir);
+        let store = Store::new(&dir, Limits::default(), Some(SecretStore::in_data(&dir)));
+        let token = "newly-known-test-token";
+        let entries = (1..=201).map(|id| text(id, token)).collect();
+        store.write(&batch("a", 201, entries)).unwrap();
+        store.move_aside("a", 201);
+        secrets
+            .set("TOKEN", &crate::credentials::Secret::new(token).unwrap())
+            .unwrap();
+        store.secrets();
+        let req = agora_protocol::v1::ChatEarlierHistory::default();
+        let page = store.earlier_page("a", &req).unwrap();
+        assert_eq!(page.entries.len(), HISTORY_MAX_ENTRIES);
+        assert!(page.more);
+        assert!(page.entries.iter().all(|entry| entry.text == REDACTED));
+        let body = "x".repeat(100 * 1024);
+        store
+            .write(&batch("b", 3, (1..=3).map(|id| text(id, &body)).collect()))
+            .unwrap();
+        store.move_aside("b", 3);
+        let page = store.earlier_page("b", &req).unwrap();
+        assert_eq!(page.entries.len(), 2);
+        assert!(page.more);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// "Start again" moves the file aside; the new session's file starts with the earlier session's highest id, so a node that takes

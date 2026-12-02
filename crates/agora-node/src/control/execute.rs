@@ -39,7 +39,34 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
             }
             let (entries, more) = ctx.chat.history(&agent, h.before_entry_id, h.limit);
             Ok(v1::CommandOk {
-                result: Some(Ok_::ChatHistory(v1::ChatHistoryResult { entries, more })),
+                result: Some(Ok_::ChatHistory(v1::ChatHistoryResult {
+                    entries,
+                    more,
+                    archive_version: Vec::new(),
+                })),
+            })
+        }
+        Cmd::ChatEarlierHistory(h) => {
+            let agent = AgentId::new(h.agent_id.clone());
+            let agents = ctx.sup().list();
+            let Some(found) = agents.iter().find(|v| v.id == agent) else {
+                return Err(
+                    Error::new(ErrorCode::AgentNotFound).with("agent_id", h.agent_id.as_str())
+                );
+            };
+            if found.terminal {
+                return Err(Error::new(ErrorCode::ChatHistoryUnavailable));
+            }
+            if (h.before_entry_id == 0 && !h.archive_version.is_empty())
+                || (h.before_entry_id != 0 && h.archive_version.len() != 32)
+            {
+                return Err(
+                    Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "archive_version")
+                );
+            }
+            let page = ctx.chat.earlier_history(&agent, h).map_err(Error::new)?;
+            Ok(v1::CommandOk {
+                result: Some(Ok_::ChatHistory(page)),
             })
         }
         // ADR-0142: the list and a plan are read-only; an install arrives here only after its signature was verified where the hub's

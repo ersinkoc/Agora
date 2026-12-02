@@ -6,6 +6,7 @@ import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { ChatLine, ChatSource } from '../net/chat';
 import { PromptBox } from './PromptBox';
+import { CommandError } from '../net/live';
 
 // ADR-0089 decision 4 (M3.3): the conversation reads older pages from the node's transcript when the reader asks, above what the live
 // snapshot held, until the node says nothing older remains.
@@ -100,4 +101,35 @@ describe('older pages of a conversation', () => {
     expect(host.textContent).toContain('entry 4');
     expect(older()).toBeNull();
   });
+});
+
+it('opens only the latest fresh-start notice and keeps archive pages separate from the live draft', async () => {
+  const marker = (id: number): ChatLine => ({ ...line(id), kind: 'notice', code: 'agent.started_again' });
+  const calls: [number, number][] = [];
+  const version = new Uint8Array(32).fill(7);
+  const source: ChatSource = {
+    connect(on) { on([marker(19), marker(20), line(21)], true); return { close() {} }; },
+    async earlier(before, opaque) {
+      calls.push([before, opaque.length]);
+      if (before) throw new CommandError('chat.history_changed');
+      return { lines: [line(18)], more: true, archiveVersion: version };
+    },
+  };
+  act(() => root.render(<PromptBox agent={agent} source={source} />));
+  await flush();
+  const buttons = () => [...host.querySelectorAll('button')].filter(button => button.textContent === 'Earlier saved session');
+  expect(buttons()).toHaveLength(0);
+  act(() => root.render(<PromptBox agent={{ ...agent, chatEarlierHistory: true }} source={source} send={async () => true} />));
+  await flush();
+  expect(buttons()).toHaveLength(1);
+  await act(async () => buttons()[0]?.click());
+  const dialog = () => document.querySelector('[role=dialog]');
+  expect(dialog()?.textContent).toContain('entry 18');
+  expect(dialog()?.querySelector('textarea')).toBeNull();
+  expect(host.textContent).not.toContain('entry 18');
+  const more = [...(dialog()?.querySelectorAll('button') ?? [])].find(button => button.textContent === 'Load earlier messages');
+  await act(async () => more?.click());
+  expect(calls).toEqual([[0, 0], [18, 32]]);
+  expect(dialog()?.textContent).toContain('The saved session changed');
+  expect(dialog()?.textContent).not.toContain('entry 18');
 });

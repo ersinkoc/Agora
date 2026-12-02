@@ -925,3 +925,9 @@ tui-workspaces-failed-unsupported = This machine runs an older Agora that cannot
 tui-workspaces-failed-forbidden = Only the owner can clean up a machine's workspaces.
 tui-workspaces-failed-unknown = A workspace is no longer one the machine made. Open the list again.
 tui-workspaces-failed-offline = The machine is not reachable now.
+
+tui-chat-archive-title = Earlier saved session
+tui-chat-archive-keys = ↑ ↓ or PgUp PgDn to scroll · Esc to close
+tui-chat-archive-unavailable = No earlier saved session is available.
+tui-chat-archive-changed = The saved session changed. Close this view and open it again.
+tui-chat-archive-failed = The saved session could not be loaded.

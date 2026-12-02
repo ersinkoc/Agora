@@ -205,3 +205,6 @@ update-failed_before = Version { $version } failed on this machine before and wa
 update-not_available = The hub does not have version { $version }.
 update-channel = This update is not from the { $channel } channel this machine follows.
 internal = Something went wrong. Reference: { $incident_id }.
+
+chat-history_unavailable = The earlier saved conversation is unavailable.
+chat-history_changed = The earlier saved conversation changed. Open it again.

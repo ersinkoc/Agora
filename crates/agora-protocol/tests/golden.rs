@@ -193,6 +193,8 @@ fn node_startup_with_retained_agent_run_matches_fixture() {
 fn project_metadata_matches_additive_fixtures() {
     let pool = pool();
     for (folder, ty, case) in [
+        ("chat-earlier-history", "CommandRequest", "page"),
+        ("chat-earlier-history", "CommandResponse", "page"),
         ("task-review", "Event", "pending"),
         ("task-review", "Snapshot", "accepted"),
         ("task-review", "CommandRequest", "return"),
@@ -277,4 +279,26 @@ fn a_legacy_task_snapshot_ignores_the_parent_link() {
         .expect("legacy task snapshot");
     assert_eq!(legacy.task_id, current.task_id);
     assert_eq!(legacy.title, current.title);
+}
+
+#[test]
+fn an_old_hub_cannot_decode_an_earlier_request_as_current_history() {
+    #[derive(Clone, PartialEq, Message)]
+    struct OldRequest {
+        #[prost(oneof = "OldCommand", tags = "166")]
+        command: Option<OldCommand>,
+    }
+    #[derive(Clone, PartialEq, prost::Oneof)]
+    enum OldCommand {
+        #[prost(message, tag = "166")]
+        ChatHistory(agora_protocol::v1::ChatHistory),
+    }
+    use agora_protocol::v1::{command_request::Command, ChatEarlierHistory, CommandRequest};
+    let bytes = CommandRequest {
+        command: Some(Command::ChatEarlierHistory(ChatEarlierHistory::default())),
+        ..Default::default()
+    }
+    .encode_to_vec();
+    let old = OldRequest::decode(bytes.as_slice()).expect("legacy request");
+    assert!(old.command.is_none());
 }

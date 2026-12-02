@@ -37,6 +37,9 @@ pub const HUB_RELEASES_V1: &str = "hub.releases.v1";
 /// puts the previous program back. Offered by the node only then; the hub routes a window's `NodeUpdate` only to a node that offers it.
 pub const NODE_UPDATE_V1: &str = "node.update.v1";
 
+/// ADR-0089 decision 5: read the saved earlier structured session.
+pub const CHAT_EARLIER_HISTORY_V1: &str = "chat.history.earlier.v1";
+
 /// Every capability named by a constant above, so a check can tell when one is added (`the_hub_agrees_on_every_named_capability` in
 /// the hub's command; `every_named_capability_is_listed` here).
 pub const NAMED: &[&str] = &[
@@ -53,6 +56,7 @@ pub const NAMED: &[&str] = &[
     SHARE_ITEMS,
     HUB_RELEASES_V1,
     NODE_UPDATE_V1,
+    CHAT_EARLIER_HISTORY_V1,
 ];
 
 /// What one side supports.

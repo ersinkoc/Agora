@@ -319,6 +319,23 @@ mod tests {
     }
 
     #[test]
+    fn owner_and_viewer_may_read_earlier_chat() {
+        let read = req(
+            "n1",
+            C::ChatEarlierHistory(v1::ChatEarlierHistory {
+                agent_id: "a1".into(),
+                ..Default::default()
+            }),
+        );
+        for role in [Role::Owner, Role::Viewer] {
+            assert!(!matches!(
+                route(&who(role), None, &read),
+                Route::Forbidden { .. }
+            ));
+        }
+    }
+
+    #[test]
     fn only_the_owner_can_acknowledge_a_handoff_without_a_target() {
         let mut request = CommandRequest {
             command: Some(C::AcknowledgeTaskHandoff(v1::AcknowledgeTaskHandoff {

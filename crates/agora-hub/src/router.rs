@@ -945,6 +945,9 @@ impl Router {
             Some(command_request::Command::AgentSignIn(_)) => Some("agent.sign_in.v1"),
             // ADR-0089 decision 4 (M3.3): an older page of a conversation goes only to a node that reads its transcripts for it.
             Some(command_request::Command::ChatHistory(_)) => Some("chat.history.v1"),
+            Some(command_request::Command::ChatEarlierHistory(_)) => {
+                Some(agora_protocol::handshake::CHAT_EARLIER_HISTORY_V1)
+            }
             // ADR-0019 Amendment A: an update goes only to a node that applies updates from the hub (under a supervisor that restarts
             // into one).
             Some(command_request::Command::NodeUpdate(_)) => {
@@ -1438,6 +1441,27 @@ mod tests {
         assert_eq!(refused.code, ErrorCode::ProtocolCapabilityMissing);
         assert!(old_rx.try_recv().is_err());
         assert!(r.send("new", page("new")).is_ok());
+        assert!(matches!(new_rx.try_recv(), Ok(ToNode::Command { .. })));
+    }
+
+    #[test]
+    fn earlier_history_never_falls_back_to_live_history_on_an_old_node() {
+        let r = Router::new();
+        let (_old, mut old_rx) =
+            r.register_with_capabilities("old", vec!["chat.history.v1".into()]);
+        let cap = agora_protocol::handshake::CHAT_EARLIER_HISTORY_V1;
+        let (_new, mut new_rx) = r.register_with_capabilities("new", vec![cap.into()]);
+        let command =
+            command_request::Command::ChatEarlierHistory(v1::ChatEarlierHistory::default());
+        let mut request = req("old");
+        request.command = Some(command.clone());
+        assert_eq!(
+            r.send("old", request.clone()).err().unwrap().code,
+            ErrorCode::ProtocolCapabilityMissing
+        );
+        assert!(old_rx.try_recv().is_err());
+        request.target_node = "new".into();
+        assert!(r.send("new", request).is_ok());
         assert!(matches!(new_rx.try_recv(), Ok(ToNode::Command { .. })));
     }
 

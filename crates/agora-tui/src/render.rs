@@ -940,6 +940,30 @@ pub fn render_chat_view_back(
     render_chat_foot(entries, agent, typed, size, color, t, foot, view, back)
 }
 
+/// The same conversation rows for a separate, read-only archive view.
+pub fn chat_archive_rows(
+    entries: &[ChatEntry],
+    agent: &str,
+    cols: usize,
+    t: Text<'_>,
+) -> Vec<String> {
+    chat_parts(
+        entries,
+        agent,
+        "",
+        (cols, 1),
+        false,
+        t,
+        Foot::Watching,
+        crate::chat::View {
+            rich: crate::chat::is_rich(entries, &[]),
+            thoughts: false,
+            turn_over: true,
+        },
+    )
+    .0
+}
+
 /// M3.3: how far back [`render_chat_view_back`] can scroll with these arguments: the rows of the conversation that do not fit. The
 /// reader is at the top of what is held when scrolled this far.
 #[allow(clippy::too_many_arguments)]

@@ -186,6 +186,8 @@ message CommandRequest {
     ChatHistory chat_history = 166;
     // ADR-0134 decision 4 (M3.10): the accounts a kind can launch with on a node, for an owner window (capability `agent.accounts`).
     AgentAccounts agent_accounts = 167;
+    // ADR-0089 decision 5: reads only the saved earlier session; requires chat.history.earlier.v1.
+    ChatEarlierHistory chat_earlier_history = 168;
   }
 }
 
@@ -816,10 +818,20 @@ message ChatHistory {
   uint32 limit = 3;
 }
 
+message ChatEarlierHistory {
+  string agent_id = 1;
+  uint64 before_entry_id = 2;
+  uint32 limit = 3;
+  // Empty only on open. Subsequent requests use the opaque 32 bytes returned with the first page.
+  bytes archive_version = 4;
+}
+
 // Newest first. `more`: older entries remain. The text was redacted as the live conversation is (ADR-0089 decision 7).
 message ChatHistoryResult {
   repeated ChatEntry entries = 1;
   bool more = 2;
+  // Only ChatEarlierHistory sets this. A node restart or archive replacement invalidates it.
+  bytes archive_version = 3;
 }
 
 enum ChatRole {

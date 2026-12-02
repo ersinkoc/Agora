@@ -509,6 +509,7 @@ pub fn viewer_may(command: &agora_protocol::v1::command_request::Command) -> boo
             | C::TerminalSubscribe(_)
             | C::ChatSubscribe(_)
             | C::ChatHistory(_)
+            | C::ChatEarlierHistory(_)
     )
 }
 

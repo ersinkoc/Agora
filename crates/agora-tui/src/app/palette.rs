@@ -35,6 +35,12 @@ impl App {
             })
             .collect();
         all.push((Command::NextNeedsYou, t(key!("tui-app-cmd-next"), &[])));
+        if self.earlier_session {
+            all.push((
+                Command::EarlierSession,
+                t(key!("tui-chat-archive-title"), &[]),
+            ));
+        }
         for (c, label) in [
             ('y', key!("tui-app-cmd-allow")),
             ('n', key!("tui-app-cmd-deny")),
@@ -334,6 +340,7 @@ impl App {
                     Some(Command::CleanWorkspaces) => out.push(Action::CleanWorkspaces),
                     Some(Command::RemoveAgentWorkspace) => out.push(Action::RemoveAgentWorkspace),
                     Some(Command::ToggleBell) => out.push(Action::ToggleBell),
+                    Some(Command::EarlierSession) => out.push(Action::EarlierSession),
                     Some(Command::Quit) => out.push(Action::Quit),
                     Some(c) => self.layout_command(c, cx, out),
                     None => {}

@@ -45,6 +45,7 @@ pub const CAPABILITIES: &[&str] = &[
     crate::sign_ins::CAPABILITY,
     // ADR-0089 decision 4 (M3.3): older pages of a conversation from the node's transcripts (`ChatHistory`).
     crate::transcript::HISTORY_CAPABILITY,
+    agora_protocol::handshake::CHAT_EARLIER_HISTORY_V1,
     // ADR-0145 point 1: a prompt in a terminal agent's startup window waits for its ready screen (`agent.blocked` `reason`).
     "prompt.startup",
     // ADR-0058

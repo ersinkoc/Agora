@@ -1031,6 +1031,30 @@ impl Session {
         }
     }
 
+    /// One page of the saved predecessor, using the version returned when the reader opened it.
+    pub fn chat_earlier_history(
+        &mut self,
+        node: &str,
+        agent_id: &str,
+        before: u64,
+        archive_version: Vec<u8>,
+    ) -> Result<agora_protocol::v1::ChatHistoryResult, String> {
+        let command =
+            command_request::Command::ChatEarlierHistory(agora_protocol::v1::ChatEarlierHistory {
+                agent_id: agent_id.to_string(),
+                before_entry_id: before,
+                limit: crate::chat::OLDER_PAGE,
+                archive_version,
+            });
+        let result = self.command_ok(node, command, Duration::from_secs(10))?;
+        match result.result {
+            Some(command_ok::Result::ChatHistory(page)) if page.archive_version.len() == 32 => {
+                Ok(page)
+            }
+            _ => Err("chat.history_unavailable".into()),
+        }
+    }
+
     fn open_stream(
         &mut self,
         node: &str,

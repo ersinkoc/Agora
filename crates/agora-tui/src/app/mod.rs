@@ -176,6 +176,7 @@ pub enum Action {
     /// M6.7: turn the bell for agents that finish or need you on or off (the palette's command); the caller keeps the setting
     /// (`alerts::FILE`) and answers with [`App::bell`].
     ToggleBell,
+    EarlierSession,
     Quit,
 }
 
@@ -295,6 +296,7 @@ enum Command {
     DeleteLayout(String),
     ResetLayout,
     ToggleBell,
+    EarlierSession,
     Quit,
 }
 
@@ -405,6 +407,8 @@ pub struct App {
     pub finished_unseen: std::collections::BTreeSet<String>,
     /// M6.7: whether the bell rings when an agent finishes or needs you (the palette offers to turn it off or on).
     pub bell: bool,
+    /// Whether the active chat can open its earlier saved session.
+    pub earlier_session: bool,
 }
 
 impl Default for App {
@@ -435,6 +439,7 @@ impl Default for App {
             chord: None,
             finished_unseen: std::collections::BTreeSet::new(),
             bell: true,
+            earlier_session: false,
         }
     }
 }

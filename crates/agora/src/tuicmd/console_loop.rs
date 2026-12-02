@@ -21,6 +21,7 @@ pub(super) fn console(
     // The open chat agent's conversation (one at a time, the active tab's), and an agent whose conversation could not be opened (not
     // tried again until another tab comes to the front).
     let mut chat: Option<ChatPane> = None;
+    let mut earlier: Option<EarlierSession> = None;
     // A conversation that could not be opened, and when: tried again after RETRY_OPEN (its machine may be back after a reconnect).
     let mut chat_failed: Option<(String, Instant)> = None;
     // The same for a terminal.
@@ -256,6 +257,14 @@ pub(super) fn console(
             c.note.open = false;
             redraw = true;
         }
+        c.app.earlier_session = may_open_earlier(c, chat.as_ref());
+        if earlier
+            .as_ref()
+            .is_some_and(|p| !archive_node_available(c, &p.agent))
+        {
+            earlier = None;
+            redraw = true;
+        }
         c.asked = false;
         layout_check |= !events.is_empty();
         'batch: for (index, ev) in events.into_iter().enumerate() {
@@ -264,6 +273,15 @@ pub(super) fn console(
             if std::mem::take(&mut c.asked) {
                 redraw = true;
                 break 'batch;
+            }
+            if let Some(saved) = earlier.as_mut() {
+                if ev == AppEvent::Key(agora_tui::app::Key::Esc) {
+                    earlier = None;
+                    redraw = true;
+                    break 'batch;
+                }
+                redraw |= saved.scroll(say, session, area, &ev);
+                continue;
             }
             // A key that only goes to the agent changes nothing on screen until the agent answers: drawing for it would hold the
             // echo back by up to a frame (ADR-0022). Anything else is drawn.
@@ -525,6 +543,16 @@ pub(super) fn console(
                         dirty_since.get_or_insert_with(Instant::now);
                     }
                     Action::ToggleBell => c.notice = toggle_bell(say, c),
+                    Action::EarlierSession => {
+                        if let Some(p) =
+                            chat.as_ref().filter(|_| may_open_earlier(c, chat.as_ref()))
+                        {
+                            let mut saved = EarlierSession::new(p.agent.clone());
+                            saved.load(session, 0);
+                            earlier = Some(saved);
+                            c.asked = true;
+                        }
+                    }
                     Action::Command(k) => {
                         // A command's result replaces the last notice: the same long result (the trust command again) opens its
                         // box again instead of staying cut in the footer.
@@ -833,6 +861,7 @@ pub(super) fn console(
             if std::mem::take(&mut fresh) {
                 let _ = c.window.invalidate();
             }
+            let archive = earlier.as_ref().map(|saved| saved.lines(say, area));
             draw_console(
                 say,
                 c,
@@ -841,7 +870,7 @@ pub(super) fn console(
                 chat.as_ref(),
                 Some(&tiles),
                 area,
-                None,
+                archive.as_deref(),
             );
             last_draw = Instant::now();
             redraw = false;
@@ -997,6 +1026,165 @@ pub(super) fn read_keys(
     *typed_at = Some(now);
     events.extend(parser.push(&bytes));
     true
+}
+
+fn archive_node_available(c: &Console, agent: &str) -> bool {
+    let Some((node, _)) = agent.split_once('/') else {
+        return false;
+    };
+    c.snapshot.as_ref().is_some_and(|s| {
+        s.agents.iter().any(|a| a.agent_id == agent)
+            && s.nodes.iter().any(|n| {
+                n.node_id == node
+                    && n.online
+                    && n.capabilities.as_ref().is_some_and(|caps| {
+                        caps.names
+                            .iter()
+                            .any(|cap| cap == agora_protocol::handshake::CHAT_EARLIER_HISTORY_V1)
+                    })
+            })
+    })
+}
+
+fn may_open_earlier(c: &Console, pane: Option<&ChatPane>) -> bool {
+    pane.is_some_and(|p| {
+        Some(p.agent.as_str()) == c.app.active_agent()
+            && archive_node_available(c, &p.agent)
+            && p.entries.iter().any(|e| e.code == "agent.started_again")
+    })
+}
+
+struct EarlierSession {
+    agent: String,
+    entries: Vec<agora_protocol::v1::ChatEntry>,
+    version: Vec<u8>,
+    older: agora_tui::chat::Older,
+    back: usize,
+    error: Option<String>,
+}
+
+impl EarlierSession {
+    fn new(agent: String) -> Self {
+        Self {
+            agent,
+            entries: Vec::new(),
+            version: Vec::new(),
+            older: Default::default(),
+            back: 0,
+            error: None,
+        }
+    }
+
+    fn load(&mut self, session: &mut Session, before: u64) {
+        let Some((node, agent)) = self.agent.split_once('/') else {
+            return;
+        };
+        match session.chat_earlier_history(node, agent, before, self.version.clone()) {
+            Ok(page) => {
+                self.error = None;
+                self.version = page.archive_version;
+                agora_tui::chat::prepend_older(
+                    &mut self.entries,
+                    &mut self.older,
+                    page.entries,
+                    page.more,
+                );
+            }
+            Err(code) => {
+                if matches!(
+                    code.as_str(),
+                    "chat.history_changed"
+                        | "chat.history_unavailable"
+                        | "protocol.capability_missing"
+                        | "agent.not_found"
+                        | "auth.forbidden"
+                ) {
+                    self.entries.clear();
+                    self.older.more = false;
+                }
+                self.older.failed = true;
+                self.error = Some(code);
+            }
+        }
+    }
+
+    fn rows(
+        say: &Say,
+        area: Area,
+        entries: &[agora_protocol::v1::ChatEntry],
+        agent: &str,
+    ) -> Vec<String> {
+        let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+        agora_tui::render::chat_archive_rows(
+            entries,
+            agent,
+            usize::from(area.width.saturating_sub(8)),
+            &text,
+        )
+    }
+
+    fn room(area: Area) -> usize {
+        usize::from(area.height.saturating_sub(8)).max(1)
+    }
+
+    fn scroll(&mut self, say: &Say, session: &mut Session, area: Area, event: &AppEvent) -> bool {
+        use agora_tui::app::{Key, MouseKind};
+        let room = Self::room(area);
+        let (up, step) = match event {
+            AppEvent::Key(Key::Up) => (true, 1),
+            AppEvent::Key(Key::Down) => (false, 1),
+            AppEvent::Key(Key::PageUp) => (true, room),
+            AppEvent::Key(Key::PageDown) => (false, room),
+            AppEvent::Mouse(m) if m.kind == MouseKind::ScrollUp => (true, 3),
+            AppEvent::Mouse(m) if m.kind == MouseKind::ScrollDown => (false, 3),
+            AppEvent::Resize { .. } => return true,
+            _ => return false,
+        };
+        let max = Self::rows(say, area, &self.entries, &self.agent)
+            .len()
+            .saturating_sub(room);
+        self.back = if up {
+            self.back.saturating_add(step).min(max)
+        } else {
+            self.back.saturating_sub(step).min(max)
+        };
+        if !up && self.back < max {
+            self.older.failed = false;
+        }
+        if up && self.back == max {
+            if let Some(before) = agora_tui::chat::older_ask(&self.entries, &self.older) {
+                self.load(session, before);
+            }
+        }
+        true
+    }
+
+    fn lines(&self, say: &Say, area: Area) -> Vec<String> {
+        let mut lines = vec![
+            say.text(key!("tui-chat-archive-title"), &[]),
+            say.text(key!("tui-chat-archive-keys"), &[]),
+        ];
+        if let Some(code) = self.error.as_deref() {
+            let error = match code {
+                "chat.history_changed" => key!("tui-chat-archive-changed"),
+                "chat.history_unavailable"
+                | "protocol.capability_missing"
+                | "agent.not_found"
+                | "auth.forbidden" => {
+                    key!("tui-chat-archive-unavailable")
+                }
+                _ => key!("tui-chat-archive-failed"),
+            };
+            lines.push(say.text(error, &[]));
+        }
+        let rows = Self::rows(say, area, &self.entries, &self.agent);
+        let room = Self::room(area);
+        let end = rows
+            .len()
+            .saturating_sub(self.back.min(rows.len().saturating_sub(room)));
+        lines.extend_from_slice(&rows[end.saturating_sub(room)..end]);
+        lines
+    }
 }
 
 /// M3.3 (ADR-0089 decision 4): the wheel moved the conversation `p` (`up` or down). Clamped to what it holds; at its top, going up,

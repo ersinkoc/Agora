@@ -634,6 +634,15 @@ than 200: 200) and 256 KiB of their JSON together (the newest one always sent), 
 remain. An agent the node does not know is `agent.not_found`; one with no file gives an empty page. A window asks for the page before
 the oldest entry it holds when the reader asks ("Load earlier messages").
 
+Earlier saved session (ADR-0089 decision 5, t-800): `ChatEarlierHistory` (`CommandRequest` 168, capability
+`chat.history.earlier.v1`) uses the same routed agent scope, page budget and redaction as `ChatHistory`. It reads only the
+node's saved predecessor file. Open with `before_entry_id = 0` and an empty `archive_version` (request field 4). For subsequent
+pages send the oldest entry ID held and the 32-byte opaque `archive_version` (result field 3) from `ChatHistoryResult`.
+The node computes it with a process-local random salt and the archive bytes. A replacement, removal or node restart invalidates
+the version. An unavailable first page is `chat.history_unavailable`; an invalidated version is `chat.history_changed`.
+A structurally invalid version is `protocol.invalid_message` with `field = archive_version`. An unsupported routed node gives
+`protocol.capability_missing`. The hub relays the response and keeps no transcript.
+
 What the stream carries is redacted (ADR-0089 Amendment A, #1147): the node replaces the values of the secrets it holds (8 bytes or
 more: its secret store and the environment variables its policy passes to agents) by `<redacted>` in every entry and every version
 it sends and in the snapshot, by the same rule and code as the file below. A field is redacted before it is first sent; never an
@@ -673,8 +682,7 @@ memory, and its conversation gets the notice `chat.history_not_saved` once (no p
 at most 30; 0: as soon as the agent ended) bound it: over its size a file keeps its newest half, and a file is removed that many
 days after its agent ended (as the node's session ledger says; after its last write for an agent the ledger no longer knows), never
 while the agent runs or is offered for Resume (2 GiB per node in all, the files of agents not kept first). A failed batch is not
-written later. `agora history purge` removes every transcript. Reading older entries in pages
-(`chat.history`) is ADR-0089's later schema step.
+written later. `agora history purge` removes every transcript. The two history commands above read pages while the files are retained.
 
 ADR-0064: the node records the worktrees it makes for agents and removes one after its agents ended when nothing would be lost (see
 the ADR's "Build status"), saying `WorktreeRemoved` for it. The node policy `workspaces.clean = auto | off` (default `auto`),

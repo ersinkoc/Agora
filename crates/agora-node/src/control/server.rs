@@ -324,7 +324,7 @@ pub(super) fn handle_request(
     // ADR-0089 decision 4 (M3.3): an older page reads the agent's whole transcript file (up to its cap), so it is answered off this
     // reader: the commands behind it on the connection, a person's keystrokes among them, never wait for a file read (ADR-0022, input
     // outranks output; agent-165's review). A read changes nothing, so it is not kept for an idempotency key.
-    if let Cmd::ChatHistory(_) = cmd {
+    if matches!(cmd, Cmd::ChatHistory(_) | Cmd::ChatEarlierHistory(_)) {
         let (page_ctx, page_writer, page_cmd, request_id) = (
             Arc::clone(ctx),
             Arc::clone(writer),

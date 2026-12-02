@@ -3194,3 +3194,7 @@ start-account-confined = Agents are confined on this machine, and this account c
 start-account-refused = The agent was not started with that account. Nothing else was used instead.
 agent-account = Account: { $label }
 agent-account-unnamed = An account of this machine
+
+chat-archive-open = Earlier saved session
+chat-archive-unavailable = This machine has no earlier saved session available.
+chat-archive-changed = The saved session changed. Close this view and open it again.

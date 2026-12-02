@@ -23,6 +23,7 @@ import { actsFreely, type OptionKind } from './sessionChoice';
 import { ATTENTION_DWELL_MS } from '../net/attention';
 import { drafts } from '../plugins/drafts';
 import { PluginMark } from '../plugins/PluginMark';
+import { EarlierChat } from './EarlierChat';
 
 // What the header shows for an agent that reported no session (no modes, models or context): state, time and tokens only.
 const NO_SESSION: SessionModel = { modes: [], models: [], currentMode: '', currentModel: '', contextTokens: 0, contextWindow: 0 };
@@ -58,6 +59,23 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
   // At most MAX_LINES entries are held; older ones are dropped and counted, so a stream of new ids cannot grow memory or the per-chunk work.
   const [held, setHeld] = useState<{ lines: ChatLine[]; trimmed: number }>({ lines: [], trimmed: 0 });
   const lines = held.lines;
+  const [earlierOpen, setEarlierOpen] = useState<{ agent: string; trigger: HTMLButtonElement }>();
+  const earlierSource = agent.chatEarlierHistory ? source?.earlier : undefined;
+  const freshNotice = useMemo(() => {
+    if (!earlierSource) return;
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i];
+      if (line?.kind === 'notice' && line.code === 'agent.started_again') return line;
+    }
+  }, [earlierSource, lines]);
+  const drawNotice = (line: ChatLine) => line.id === freshNotice?.id ? (
+    <div className="flex flex-col items-start gap-1">
+      {notice(line)}
+      <button type="button" className="kit-btn kit-btn--ghost min-h-11" onClick={(event) => {
+        setEarlierOpen({ agent: agent.id, trigger: event.currentTarget });
+      }}>{t('chat-archive-open')}</button>
+    </div>
+  ) : notice(line);
   const [shown, setShown] = useState(PAGE);
   // ADR-0089 decision 4 (M3.3): pages older than what the node's live snapshot held, from its transcript, while the source can ask. Ids
   // start at 1 and run on across restarts, so a conversation whose oldest entry held is the first has nothing older to offer (agent-160).
@@ -409,14 +427,15 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
               </button>
             )}
             {rows.map(({ row, paired }) => {
-              if (row.kind !== 'turn' || !paired) return row.kind === 'turn' ? null : <Item key={row.id} item={row} notice={notice} queued={row.kind === 'user' ? (queue.notSent.has(row.line.id) ? 'not-sent' : row.line.queued ? 'waiting' : undefined) : undefined} />;
+              if (row.kind !== 'turn' || !paired) return row.kind === 'turn' ? null : <Item key={row.id} item={row} notice={drawNotice} queued={row.kind === 'user' ? (queue.notSent.has(row.line.id) ? 'not-sent' : row.line.queued ? 'waiting' : undefined) : undefined} />;
               // An edit and the diff it made are one row; every other item is drawn as it is. A group with a failed call, or right before a
               // request that waits for you, opens and says so, wherever it is.
               const draw = (item: TurnItem, i: number) => <Item key={item.id} item={item} running={working && item === last} ended={ended.has(item.id)} open={item === newestSteps} diffs={paired.attached}
-                flag={item.kind === 'steps' ? flagOf(agent, item === newestSteps, item.lines, paired.items[i + 1]) : undefined} onShowRequest={showRequest} notice={notice} />;
+                flag={item.kind === 'steps' ? flagOf(agent, item === newestSteps, item.lines, paired.items[i + 1]) : undefined} onShowRequest={showRequest} notice={drawNotice} />;
               return <Turn key={row.id} name={agent.name} accent={agent.accent} kind={agent.kind || agent.name} model={model} atMs={row.atMs}>{paired.items.map(draw)}</Turn>;
             })}
             {working && lines.length > 0 && <div role="status" className="flex items-center gap-2 text-xs text-muted"><StateMark state="working" />{t('chat-working')}</div>}
+            {earlierSource && earlierOpen?.agent === agent.id && <EarlierChat load={earlierSource} trigger={earlierOpen.trigger} close={() => setEarlierOpen(undefined)} />}
             <FilesChanged lines={lines} onGo={goTo} onReview={onReview} />
           </div>
         </div>

@@ -204,3 +204,6 @@ update-failed_before = { $version } sürümü bu makinede daha önce başarısı
 update-not_available = Hub'da { $version } sürümü yok.
 update-channel = Bu güncelleme bu makinenin izlediği { $channel } kanalından değil.
 internal = Bir şeyler ters gitti. Olay numarası: { $incident_id }.
+
+chat-history_unavailable = Önceki kayıtlı konuşma kullanılamıyor.
+chat-history_changed = Önceki kayıtlı konuşma değişti. Yeniden açın.

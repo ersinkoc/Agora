@@ -1,0 +1,9 @@
+{
+  "requestId": "archive-1",
+  "ok": {
+    "chatHistory": {
+      "more": true,
+      "archiveVersion": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+    }
+  }
+}

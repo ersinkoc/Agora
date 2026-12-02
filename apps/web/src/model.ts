@@ -29,6 +29,7 @@ export interface SessionModel {
 export type UiState = 'working' | 'needs-you' | 'finished' | 'idle' | 'unknown';
 
 export interface AgentTileModel {
+  chatEarlierHistory?: boolean;
   id: string;
   name: string; // generated short name, e.g. "claude · amber"
   autoName?: string; // the generated name, when the person gave the agent one of their own (net/agentNames.ts)

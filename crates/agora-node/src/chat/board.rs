@@ -1063,6 +1063,18 @@ impl ChatBoard {
         )
     }
 
+    /// The single saved predecessor is read independently of the live ring.
+    pub fn earlier_history(
+        &self,
+        agent: &AgentId,
+        request: &agora_protocol::v1::ChatEarlierHistory,
+    ) -> Result<agora_protocol::v1::ChatHistoryResult, agora_protocol::error::ErrorCode> {
+        self.store
+            .as_ref()
+            .ok_or(agora_protocol::error::ErrorCode::ChatHistoryUnavailable)?
+            .earlier_page(agent.as_str(), request)
+    }
+
     /// The transcript so far and a channel with every entry from now on, taken together so none is missed or repeated. A version of
     /// an entry that changed in place arrives as a new `ChatEntry` with the same `entry_id`.
     pub fn follow(&self, agent: &AgentId) -> (Vec<ChatEntry>, ChatSubscription) {

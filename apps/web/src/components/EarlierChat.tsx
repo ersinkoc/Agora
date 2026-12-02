@@ -1,0 +1,91 @@
+import * as Dialog from '@radix-ui/react-dialog';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { t } from '../i18n';
+import { mergeLines, noticeText, type ChatLine, type ChatSource } from '../net/chat';
+import { CommandError } from '../net/live';
+import { transcript } from '../net/transcript';
+import { Item } from './ChatEntry';
+import { Button } from './kit';
+
+const LIMIT = 1000;
+
+type PageState = {
+  lines: ChatLine[];
+  version: Uint8Array;
+  more: boolean;
+  status: 'loading' | 'ready' | 'unavailable' | 'changed' | 'failed';
+};
+const empty = (): PageState => ({ lines: [], version: new Uint8Array(), more: false, status: 'loading' });
+
+export function EarlierChat({ load, trigger, close }: {
+  load: NonNullable<ChatSource['earlier']>;
+  trigger: HTMLElement;
+  close: () => void;
+}) {
+  const [page, setPage] = useState<PageState>(empty);
+  const request = useRef(0);
+  const log = useRef<HTMLDivElement>(null);
+  const anchor = useRef<number | undefined>(undefined);
+
+  const read = async (before: number, version: Uint8Array) => {
+    const id = ++request.current;
+    setPage(current => ({ ...current, status: 'loading' }));
+    try {
+      const result = await load(before, version);
+      if (id !== request.current) return;
+      if (log.current) anchor.current = before ? log.current.scrollHeight - log.current.scrollTop : 0;
+      setPage(current => ({
+        lines: before ? mergeLines(current.lines, result.lines).slice(-LIMIT) : result.lines,
+        version: result.archiveVersion,
+        more: result.more && result.lines.length > 0,
+        status: 'ready',
+      }));
+    } catch (error) {
+      if (id !== request.current) return;
+      const code = error instanceof CommandError ? error.code : '';
+      const status = code === 'chat.history_changed' ? 'changed' :
+        ['chat.history_unavailable', 'protocol.capability_missing', 'agent.not_found', 'auth.forbidden'].includes(code) ? 'unavailable' : 'failed';
+      setPage(current => status === 'failed' ? { ...current, status } : { ...empty(), status });
+    }
+  };
+
+  useEffect(() => {
+    void read(0, new Uint8Array());
+    return () => { request.current++; };
+  }, [load]);
+
+  useLayoutEffect(() => {
+    if (log.current && anchor.current !== undefined) {
+      log.current.scrollTop = log.current.scrollHeight - anchor.current;
+      anchor.current = undefined;
+    }
+  }, [page.lines]);
+
+  const older = () => void read(page.lines[0]?.id ?? 0, page.version);
+  return (
+    <Dialog.Root open onOpenChange={open => { if (!open) close(); }}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
+        <Dialog.Content className="fixed inset-3 z-50 flex min-h-0 flex-col overflow-hidden rounded-l border border-line bg-surface-raised shadow-pop md:inset-x-[15vw] md:inset-y-[8vh]"
+          aria-describedby={undefined} onCloseAutoFocus={event => {
+            if (trigger.isConnected) { event.preventDefault(); trigger.focus(); }
+          }}>
+          <header className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
+            <Dialog.Title className="m-0 text-base font-semibold normal-case tracking-normal text-ink">{t('chat-archive-open')}</Dialog.Title>
+            <Dialog.Close asChild><Button>{t('diff-close')}</Button></Dialog.Close>
+          </header>
+          <div className="min-h-0 flex-1 overflow-y-auto p-4" ref={log} tabIndex={0} aria-label={t('chat-archive-open')}>
+            <div className="mx-auto flex max-w-195 flex-col gap-4">
+              {page.status === 'loading' && <p role="status">{t('chat-older-loading')}</p>}
+              {page.status === 'changed' && <p role="status">{t('chat-archive-changed')}</p>}
+              {page.status === 'unavailable' && <p role="status">{t('chat-archive-unavailable')}</p>}
+              {page.status === 'failed' && <Button onClick={older}>{t('chat-older-failed')}</Button>}
+              {page.status === 'ready' && page.more && page.lines.length < LIMIT && <Button onClick={older}>{t('chat-older')}</Button>}
+              {transcript(page.lines).map(item => <Item key={item.id} item={item} notice={line => <p role="note">{noticeText(line, t)}</p>} />)}
+            </div>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}

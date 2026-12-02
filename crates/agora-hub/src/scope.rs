@@ -528,6 +528,7 @@ impl Scope {
             C::AgentCancelTurn(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             C::ChatSubscribe(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             C::ChatHistory(c) => self.granted(self.agents.get(&q(&c.agent_id))),
+            C::ChatEarlierHistory(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             C::TerminalInput(c) => self.granted(self.terminals.get(&q(&c.terminal_id))),
             C::TerminalResize(c) => self.granted(self.terminals.get(&q(&c.terminal_id))),
             C::TerminalSubscribe(c) => self.granted(self.terminals.get(&q(&c.terminal_id))),
@@ -680,6 +681,31 @@ mod tests {
             granted.iter().map(ToString::to_string).collect(),
             &View::default(),
         )
+    }
+
+    #[test]
+    fn earlier_chat_uses_the_same_routed_agent_grant_as_live_history() {
+        let mut s = scope(&["n1/mine"]);
+        for (node, id, project) in [
+            ("n1", "same", "mine"),
+            ("n1", "other", "theirs"),
+            ("n2", "same", "mine"),
+        ] {
+            s.admit(&agent(node, id, project));
+        }
+        let can_read = |node: &str, id: &str| {
+            s.command_allowed(
+                node,
+                &C::ChatEarlierHistory(v1::ChatEarlierHistory {
+                    agent_id: id.into(),
+                    ..Default::default()
+                }),
+            )
+        };
+        assert!(can_read("n1", "same"));
+        assert!(!can_read("n1", "other"));
+        assert!(!can_read("n2", "same"));
+        assert!(!can_read("n1", "n2/same"));
     }
 
     /// ADR-0088 Amendment A point 7: a member's window may get the preview suggestion of an agent in their projects (the connection

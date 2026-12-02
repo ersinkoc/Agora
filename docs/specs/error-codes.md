@@ -29,6 +29,8 @@ or a local response timeout has a localized retry message.
 | `worktree.exists` | `branch` | |
 | `worktree.unmerged` | `branch` | The worktree's branch has commits that exist nowhere else |
 | `agent.not_found` | `agent_id` | |
+| `chat.history_unavailable` | | No readable saved predecessor when opening the earlier session (ADR-0089, t-800) |
+| `chat.history_changed` | | The earlier-session version changed or was removed while paging. Open the saved session again |
 | `agent.kind_unknown` | `kind` | No manifest or adapter for this kind |
 | `agent.install.index_invalid` | `name`, `detail` | ADR-0142: the node's signed list is missing, unreadable or not signed by a key it trusts; `detail` is a stable word (`sha256`, `archive_unsafe_path`, ...), never text |
 | `agent.install.not_approved` | `name`, `detail` | ADR-0142: the signature, its device, its expiry or its nonce does not hold; `detail` is a stable word (`sha256`, `archive_unsafe_path`, ...), never text |

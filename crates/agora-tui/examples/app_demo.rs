@@ -202,7 +202,8 @@ fn run(
                     | Action::SaveLayout(_)
                     | Action::UseLayout(_)
                     | Action::DeleteLayout(_)
-                    | Action::ToggleBell => {}
+                    | Action::ToggleBell
+                    | Action::EarlierSession => {}
                 }
             }
         }

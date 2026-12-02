@@ -1,0 +1,10 @@
+{
+  "requestId": "archive-1",
+  "targetNode": "laptop",
+  "chatEarlierHistory": {
+    "agentId": "agent-1",
+    "beforeEntryId": "23",
+    "limit": 100,
+    "archiveVersion": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+  }
+}

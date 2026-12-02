@@ -858,3 +858,9 @@ tui-workspaces-failed-unsupported = Bu makinede buradan temizleyemeyen eski bir 
 tui-workspaces-failed-forbidden = Bir makinenin çalışma alanlarını yalnızca sahip temizleyebilir.
 tui-workspaces-failed-unknown = Bir çalışma alanı artık makinenin oluşturduğu biri değil. Listeyi yeniden açın.
 tui-workspaces-failed-offline = Makineye şu an ulaşılamıyor.
+
+tui-chat-archive-title = Önceki kayıtlı oturum
+tui-chat-archive-keys = Kaydırmak için ↑ ↓ veya PgUp PgDn · Kapatmak için Esc
+tui-chat-archive-unavailable = Görüntülenebilecek önceki bir kayıtlı oturum yok.
+tui-chat-archive-changed = Kayıtlı oturum değişti. Bu görünümü kapatıp yeniden açın.
+tui-chat-archive-failed = Kayıtlı oturum yüklenemedi.
