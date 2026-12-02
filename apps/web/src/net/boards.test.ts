@@ -67,6 +67,25 @@ describe('board identity', () => {
     expect(view.leases.size).toBe(0);
   });
 
+  it('uses the core lease comparison key for NFC and NFD spellings', () => {
+    const agentId = 'n/a';
+    const composed = 'Docs/CafÉ/Σ.rs';
+    const decomposed = 'docs/cafe\u0301/ς.rs';
+    const view = fromSnapshot({ leases: [{ agentId, path: composed, expiresAtMs: 100 }] });
+    applyEvent(view, 1, {
+      producerId: 'hub', body: 'leaseGranted',
+      leaseGranted: { agentId, path: decomposed, expiresAtMs: 102 },
+    });
+    expect([...view.leases.entries()]).toEqual([
+      ['n/a\u0000docs/café/σ.rs', { agentId, path: decomposed, expiresAtMs: 102 }],
+    ]);
+    applyEvent(view, 2, {
+      producerId: 'hub', body: 'leaseReleased',
+      leaseReleased: { agentId, path: 'DOCS/CAFÉ/σ.rs' },
+    });
+    expect(view.leases.size).toBe(0);
+  });
+
   it('retains an unknown project identity until its folder facts arrive', () => {
     const view = fromSnapshot({ tasks: [{ taskId: 't-1', projectId: 'unseen-project', title: 'Pending context' }] });
     expect(boards(view)[0]).toMatchObject({ projectId: 'unseen-project', project: 'unseen-project', folders: [] });

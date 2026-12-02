@@ -29,9 +29,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **The visual regression only reports in the by-hand CI** (2026-12-01): ubuntu-latest's fonts differ from the baseline machine's, so
   every screen differs there; the CI step is `continue-on-error` and keeps `apps/web/visual/diff`, and `scripts/local-ci.sh` on the
   baseline machine is the gate. To make CI a gate again, give the runner the same font set and Chromium flags and prove it green once.
-- **File lease path aliases beyond case folding** (t-581, t-702). Unicode normalization (NFC/NFD on macOS) and Windows aliases
-  such as trailing dots and 8.3 names can still name the same file. On upgrade, the projection can also briefly show no holder
-  when one agent held both spellings and an old event releases one. A new grant restores the projected holder.
+- **File lease path aliases beyond NFC and case folding** (t-581, t-702, t-780). Windows aliases such as trailing dots and 8.3
+  names can still name the same file. On upgrade, the projection can briefly show no holder when one agent held two spellings
+  that now compare equal and an old event releases one. A new grant restores the projected holder.
 - **Old project ids that held a remote's query** (G008, t-575, 2026-12-01): until 26e6aa54's release, a remote with a token in its query
   (`?private_token=…`) made it part of the project id, which reached the hub, its append-only event log and every window. Entries
   written before keep the old id and there is no scrub; the changelog tells the owner to revoke such a token. Whether the hub should

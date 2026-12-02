@@ -271,9 +271,9 @@ const MAX_INSTALLS_FINISHED = 20;
 const MAX_SUGGESTIONS = 20;
 const RESOLVED_KEPT = 256; // decided approvals remembered per machine, as the hub (`RESOLVED_APPROVALS_KEPT`)
 
-// Match agora-core's per-character lease folding without changing the displayed path.
+// Match agora-core's NFC normalization and per-character lease folding.
 function leaseKey(agentId: string, path: string): string {
-  const folded = Array.from(path, ch => Array.from(ch.toUpperCase(), upper => upper.toLowerCase()).join('')).join('');
+  const folded = Array.from(path.normalize('NFC'), ch => Array.from(ch.toUpperCase(), upper => upper.toLowerCase()).join('')).join('');
   return `${agentId}\u0000${folded}`;
 }
 

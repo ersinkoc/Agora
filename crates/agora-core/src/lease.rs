@@ -3,6 +3,8 @@
 
 use std::borrow::Cow;
 
+use unicode_normalization::UnicodeNormalization;
+
 use crate::ids::AgentId;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,8 +81,9 @@ pub fn normalize_acquire_path(path: &str) -> Result<String, LeaseError> {
     normalize(path)
 }
 
-/// Comparison key for an already normalized lease path. Fold per character so a final sigma
-/// and other alternate cased forms compare consistently, regardless of their position.
+/// Comparison key for a lease path with normalized separators and components.
+/// Apply NFC before folding case per character so canonical spellings and alternate cased
+/// forms such as final sigma compare consistently.
 pub fn fold_path(path: &str) -> Cow<'_, str> {
     if path.is_ascii() {
         if path.bytes().any(|b| b.is_ascii_uppercase()) {
@@ -89,7 +92,7 @@ pub fn fold_path(path: &str) -> Cow<'_, str> {
         return Cow::Borrowed(path);
     }
     Cow::Owned(
-        path.chars()
+        path.nfc()
             .flat_map(char::to_uppercase)
             .flat_map(char::to_lowercase)
             .collect(),
@@ -338,6 +341,39 @@ mod tests {
                 "{first} / {second}"
             );
         }
+    }
+
+    #[test]
+    fn canonical_spellings_conflict_renew_and_release_as_one_lease() {
+        let composed = "Docs/CafÉ/Σ.rs";
+        let decomposed = "docs/cafe\u{301}/ς.rs";
+        let release = "DOCS/CAFÉ/σ.rs";
+        let mut table = LeaseTable::new();
+        let owner = ag("owner");
+        let other = ag("other");
+
+        assert!(table.acquire(composed, &owner, 0, 100).is_ok());
+        for path in [decomposed, "docs/cafe\u{301}"] {
+            assert_eq!(
+                table.acquire(path, &other, 1, 100),
+                Err(LeaseError::Conflict {
+                    holder: owner.clone(),
+                    expires_at_ms: 100,
+                }),
+            );
+        }
+        assert_eq!(table.blocked_for(decomposed, &other, 1), Some(&owner));
+        assert_eq!(
+            table
+                .acquire(decomposed, &owner, 2, 100)
+                .map(|lease| (lease.path, lease.expires_at_ms)),
+            Ok((decomposed.into(), 102))
+        );
+        assert_eq!(table.all().len(), 1);
+        // The web board uses these same spellings and comparison key.
+        assert_eq!(table.all()[0].comparison_path(), "docs/café/σ.rs");
+        assert!(table.release(release, &owner));
+        assert!(table.all().is_empty());
     }
 
     #[test]
