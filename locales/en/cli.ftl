@@ -669,6 +669,9 @@ status-update-auto-on = updates itself from its hub (update.auto = { $channel })
 status-update-auto-off-channel = update.auto = { $auto } does nothing: it is not the channel this node follows (update.channel), and it never switches channels
 status-update-auto-off-supervisor = update.auto = { $auto } does nothing: the node does not run under a service that restarts into an update; restart its service once (`agora down`, then `agora`)
 status-update-auto-off-unreadable = update.auto does nothing: the node's policy file could not be read
+status-hub-record = hub record: epoch { $epoch }, record { $serial }, confirmed by your device { $device }
+status-hub-record-conflict = refused a conflicting hub record: another record of epoch { $epoch }, record { $serial }, from device { $device } ({ $when }); this machine kept the one it had
+status-hub-record-other-group = refused a hub record of another Agora (epoch { $epoch }, record { $serial }, from device { $device }, { $when })
 status-update-auto-last-done = last update by itself: { $version }, { $hours ->
     [0] less than an hour ago
    *[other] { $hours } h ago

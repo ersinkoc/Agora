@@ -643,7 +643,7 @@ fn prune_ahead(list: &mut Vec<Ahead>, entries: &[Entry], now_ms: u64) {
 
 /// One line of the machine's own record (best effort: a full disk must not stop a revocation). Every value is passed through
 /// [`logged`], so nothing a hub sends can add a line.
-fn audit(path: &Path, now_ms: u64, action: &str, device: &str, by: &str, outcome: &str) {
+pub(crate) fn audit(path: &Path, now_ms: u64, action: &str, device: &str, by: &str, outcome: &str) {
     use std::io::Write;
     let line = format!(
         "{now_ms} {action} {} by={} {}\n",
@@ -738,7 +738,7 @@ pub fn normalize_fingerprint(s: &str) -> String {
         .collect()
 }
 
-fn verifies(key: &[u8], message: &[u8], signature: &[u8]) -> bool {
+pub(crate) fn verifies(key: &[u8], message: &[u8], signature: &[u8]) -> bool {
     ring::signature::UnparsedPublicKey::new(&ring::signature::ECDSA_P256_SHA256_FIXED, key)
         .verify(message, signature)
         .is_ok()

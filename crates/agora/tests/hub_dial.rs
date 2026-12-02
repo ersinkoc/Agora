@@ -90,6 +90,8 @@ fn hub_state(store: SqliteStore, ca: Ca) -> Arc<ServerState> {
                 "agent.launch_settings".into(),
                 // ADR-0134 decision 4 (M3.10)
                 "agent.accounts".into(),
+                // ADR-0086 step 2 (M3.9)
+                agora_hub::server::HUB_RECORD_CAPABILITY.into(),
                 // ADR-0090: Stop turn and an agent's settings from the terminal console.
                 "agent.cancel_turn".into(),
                 "agent.set_config".into(),
@@ -4200,6 +4202,150 @@ fn a_member_browses_and_starts_in_a_granted_projects_folders_on_a_real_machine()
     assert_eq!(refused_rows(), refused_before);
     drop(node);
     let _ = std::fs::remove_dir_all(&pick);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// ADR-0086 step 2 (M3.9): the hub record through a real hub and node. The owner's window drafts it and signs it with one of the owner's
+/// devices (trusted on the machine by hand, so marked as the owner's); the hub offers it to the node, which keeps it and states its
+/// epoch; when the link's own address stops answering, the node reaches its hub at an address the record names.
+#[test]
+fn a_node_keeps_the_owners_hub_record_and_follows_it_to_another_address() {
+    use agora_protocol::v1::{self, command_ok::Result as Ok_, command_request::Command as Cmd};
+    use agora_tui::client::{Hub as ConsoleHub, Session};
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let hub = hubside("laptop");
+    let addr = hub.listen("127.0.0.1:0");
+    // The hub's facts: its CA, and the address a machine can reach it at (a name its certificate holds).
+    let ca_pem = hub.ca_pem.clone();
+    let reachable = format!("localhost:{}", addr.port());
+    hub.state.hub.set_record_facts(Box::new({
+        let reachable = reachable.clone();
+        move || {
+            Some(agora_hub::hub_record::Facts {
+                name: "laptop hub".into(),
+                addresses: vec![reachable.clone()],
+                ca_pem: ca_pem.clone(),
+            })
+        }
+    }));
+    let dir = tmp("hub-record");
+    let data = dir.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    // The owner's device: registered on the hub as the owner's, and trusted on the machine by hand (so marked as the owner's).
+    let (device, _) = agora_tui::device::Device::generate().unwrap();
+    {
+        let at = server::now_ms();
+        let name = "Browser".to_string();
+        let message =
+            agora_hub::devices::register_message(&device.id, &name, &device.public_key(), at);
+        agora_hub::devices::Devices::new(hub.state.hub.store())
+            .register(
+                "owner",
+                &v1::DeviceRegister {
+                    device_id: device.id.clone(),
+                    name,
+                    public_key: device.public_key(),
+                    signed_at_ms: at,
+                    signature: device.sign(&message).unwrap(),
+                },
+                at,
+            )
+            .unwrap();
+    }
+    let trusted = data.join(agora_node::approvals::TRUSTED_DEVICES_FILE);
+    agora_node::approvals::trust_device(&trusted, &device.id, &device.public_key_hex()).unwrap();
+    let cfg = agora_node::daemon::NodeConfig {
+        resume_all: false,
+        node_id: "laptop".into(),
+        socket: dir.join("c.sock"),
+        data_dir: data.clone(),
+        worktree_root: dir.join("wt"),
+        manifests_dir: dir.join("manifests"),
+        projects: vec![],
+        limits: Default::default(),
+    };
+    let node = agora_node::daemon::Node::start(&cfg).unwrap();
+    let link_for = |url: &str| {
+        let mut link = hub.link(addr);
+        link.url = url.to_string();
+        link.commands = Some(cfg.socket.clone());
+        link.grants = Some(Arc::clone(&node.grants));
+        link.devices = Some(Arc::new(agora_node::device_trust::DeviceTrust::new(
+            "laptop", &trusted,
+        )));
+        link.state_dir = Some(data.clone());
+        link
+    };
+    let online = |want: bool| {
+        hub.state
+            .hub
+            .view()
+            .0
+            .nodes
+            .get("laptop")
+            .is_some_and(|n| n.online == want)
+    };
+    let uplink = spawn(
+        Arc::clone(&node.events),
+        link_for(&format!("wss://localhost:{}", addr.port())),
+    )
+    .unwrap();
+    wait("the node to be online in the hub", || online(true));
+    // The owner's window drafts the record and signs it with the owner's device.
+    let console = ConsoleHub {
+        addr: addr.to_string(),
+        ca_pem: hub.ca_pem.clone(),
+    };
+    let mut session = Session::connect(&console, "client-token").unwrap();
+    let wait_long = Duration::from_secs(30);
+    let Some(Ok_::HubRecordDraft(draft)) = session
+        .command_ok("", Cmd::HubRecordDraft(v1::HubRecordDraft {}), wait_long)
+        .unwrap()
+        .result
+    else {
+        panic!("no draft");
+    };
+    let mut record = draft.record.unwrap();
+    assert_eq!((record.epoch, record.serial), (1, 1));
+    assert_eq!(record.addresses, std::slice::from_ref(&reachable));
+    record.signer_device_id = device.id.clone();
+    record.signature = device
+        .sign(&agora_protocol::hub_record::signed_message(&record))
+        .unwrap();
+    session
+        .command_ok(
+            "",
+            Cmd::HubRecordPublish(v1::HubRecordPublish {
+                record: Some(record.clone()),
+            }),
+            wait_long,
+        )
+        .unwrap();
+    // The hub offers it; the machine checks it against its own trusted devices and keeps it.
+    wait("the machine to keep the record", || {
+        agora_node::hub_record::read(&data).as_ref() == Some(&record)
+    });
+    assert_eq!(agora_node::hub_record::epoch(&data), 1);
+    // The link's own address stops answering (nothing listens there now): the machine reaches its hub at the record's address.
+    drop(uplink);
+    wait("the node to be offline in the hub", || online(false));
+    let dead = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let _again = spawn(
+        Arc::clone(&node.events),
+        link_for(&format!("wss://localhost:{dead}")),
+    )
+    .unwrap();
+    wait("the node to reach its hub through the record", || {
+        online(true)
+    });
+    drop(session);
+    drop(node);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -1205,8 +1205,15 @@ node with no record, a refused record or no hub keeps its agents running.
   address; an IPv6 address in brackets.
 - **Who sees it.** The record (its addresses are internal facts) is in the owner's full snapshot (`Snapshot.hub_record`, 16) and its
   events only; members, viewers and scoped windows never get it.
-- **The node keeps** the record it accepted in its link folder (owner-only, written whole), across restarts, and dials the link's
-  address first, then the record's other addresses in order, each still checked against the pinned CA and the certificate's names.
+- **The node keeps** the record it accepted in its data folder (`<data>/hub-record`, protobuf, owner-only, written whole, read no
+  larger than 64 KiB and never through a link), across restarts, states its epoch in its `Hello`, and shows it in `agora status`
+  ("hub record: epoch E, record S, confirmed by your device D"). It dials the link's own address first, then each address of the
+  record in order (`wss://<address>`), each still checked against the pinned CA and the certificate's names: a record gains a node
+  more ways to its hub, never another hub. A node offers `hub.record` only where it can check one (its trusted devices and a data
+  folder); a refused offer leaves the kept record as it was. The record is written durably (a torn file would read as none and drop the
+  epoch the node states to 0). Every refusal goes to the node's log and its device-trust log (`hub_record <signer> by=hub
+  <code>.e<epoch>.s<serial>`); a conflicting record or one of another Agora is also kept in `<data>/hub-record-refused` and shown by
+  `agora status` with when and from which device, so the owner sees that someone offered one.
 - **Fencing.** `Hello.known_hub_epoch` (6): the highest epoch the sender accepted (0: none); `Welcome.hub_epoch` (6): the hub's own (0:
   none). A hub told of a higher epoch than its own refuses that connection with `hub.superseded {epoch}` (the node reads the code as the
   connection closes) and writes it to its log. It is that machine's claim, which the hub cannot check, so it is kept as one: the audit

@@ -1348,6 +1348,41 @@ pub(crate) fn link_line(
     })
 }
 
+/// `agora status`'s line about the last conflicting or other-Agora hub record this machine refused (ADR-0086 step 2), so the owner sees
+/// that someone offered one; nothing when there was none.
+fn hub_record_refused_line(say: &Say, data: &std::path::Path) -> Option<String> {
+    let (code, epoch, serial, signer, at) = agora_node::hub_record::last_refused(data)?;
+    let args: [(&str, Arg); 4] = [
+        ("epoch", (epoch as i64).into()),
+        ("serial", (serial as i64).into()),
+        (
+            "device",
+            agora_node::device_trust::shown(&signer, 64).into(),
+        ),
+        ("when", crate::hubcli::utc(at).into()),
+    ];
+    Some(match code.as_str() {
+        "hub.record_conflict" => say.text(key!("status-hub-record-conflict"), &args),
+        _ => say.text(key!("status-hub-record-other-group"), &args),
+    })
+}
+
+/// `agora status`'s line about the hub record this machine keeps (ADR-0086 step 2), or nothing without one.
+fn hub_record_line(say: &Say, data: &std::path::Path) -> Option<String> {
+    let r = agora_node::hub_record::read(data)?;
+    Some(say.text(
+        key!("status-hub-record"),
+        &[
+            ("epoch", (r.epoch as i64).into()),
+            ("serial", (r.serial as i64).into()),
+            (
+                "device",
+                agora_node::device_trust::shown(&r.signer_device_id, 64).into(),
+            ),
+        ],
+    ))
+}
+
 /// `agora status`'s lines about `update.auto` (t-645 step 4): what the running node found at its start (it updates itself from its hub,
 /// or the setting does nothing and why), and the last update it made by itself with how long ago.
 fn update_auto_lines(say: &Say, data: &std::path::Path, running: bool, now: u64) -> Vec<String> {
@@ -1482,6 +1517,13 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
                 // ADR-0019 Amendment A decision 4 (t-645 step 4): whether the node updates itself, why not when it is set, and how
                 // its last update by itself went.
                 for line in update_auto_lines(say, &data, running, agora_node::grants::now_ms()) {
+                    detail_text(&line);
+                }
+                // ADR-0086 step 2: the hub record this machine keeps, and which of the owner's devices confirmed it.
+                if let Some(line) = hub_record_line(say, &data) {
+                    detail_text(&line);
+                }
+                if let Some(line) = hub_record_refused_line(say, &data) {
                     detail_text(&line);
                 }
                 // ADR-0093: a holder from before 0.3.27 cannot keep structured agents across a node restart.
@@ -1682,6 +1724,57 @@ mod tests {
 
     fn say() -> Say {
         Say(Catalog::for_locale("en"))
+    }
+
+    /// ADR-0086 step 2: `agora status` names the hub record the machine keeps, and says nothing without one (or for a file that is not
+    /// one); a device id from the record cannot move the terminal.
+    #[test]
+    fn status_names_the_hub_record_the_machine_keeps() {
+        use prost::Message;
+        let data = std::env::temp_dir().join(format!("agora-status-record-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).unwrap();
+        assert_eq!(hub_record_line(&say(), &data), None);
+        let r = agora_protocol::v1::HubRecord {
+            epoch: 1,
+            serial: 3,
+            signer_device_id: "web-1\u{1b}[2J".into(),
+            ..Default::default()
+        };
+        std::fs::write(data.join(agora_node::hub_record::FILE), r.encode_to_vec()).unwrap();
+        let line = hub_record_line(&say(), &data).unwrap();
+        assert!(
+            line.contains("epoch 1") && line.contains("record 3") && line.contains("web-1"),
+            "{line}"
+        );
+        assert!(!line.contains('\u{1b}'), "{line:?}");
+        std::fs::write(
+            data.join(agora_node::hub_record::FILE),
+            b"\xff\xffnot a record",
+        )
+        .unwrap();
+        assert_eq!(hub_record_line(&say(), &data), None);
+        // A conflicting record someone offered, and one of another Agora: said, with when and by which device.
+        assert_eq!(hub_record_refused_line(&say(), &data), None);
+        std::fs::write(
+            data.join(agora_node::hub_record::REFUSED_FILE),
+            "hub.record_conflict 1 2 web-9 1700000000000\n",
+        )
+        .unwrap();
+        let line = hub_record_refused_line(&say(), &data).unwrap();
+        assert!(
+            line.contains("epoch 1") && line.contains("record 2") && line.contains("web-9"),
+            "{line}"
+        );
+        std::fs::write(
+            data.join(agora_node::hub_record::REFUSED_FILE),
+            "hub.record_other_group 3 1 web-9 1700000000000\n",
+        )
+        .unwrap();
+        assert!(hub_record_refused_line(&say(), &data)
+            .unwrap()
+            .contains("another Agora"));
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     /// t-645 step 4: what `agora status` says of `update.auto`, from what the running node wrote at its start and its last update by

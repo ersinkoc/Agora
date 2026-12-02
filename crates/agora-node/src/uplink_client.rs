@@ -899,7 +899,57 @@ async fn run_once_noting(
     stop: &AtomicBool,
     accepted: &AtomicBool,
 ) -> Result<(), LinkError> {
-    let (tls, host, addr) = split_url(&link.url)?;
+    // ADR-0086 step 2: the link's own address first, then the addresses of the hub record this node keeps; the first that answers
+    // with the pinned CA's certificate for its name is used. A node without a record dials as before.
+    let urls = crate::hub_record::dial_urls(&link.url, link.state_dir.as_deref());
+    let mut last = None;
+    let mut dialled = None;
+    for url in &urls {
+        match dial_hub(link, url).await {
+            Ok(stream) => {
+                dialled = Some((url.as_str(), stream));
+                break;
+            }
+            Err(e) => last = Some(e),
+        }
+    }
+    let Some((url, stream)) = dialled else {
+        return Err(last.unwrap_or(LinkError::Closed));
+    };
+    macro_rules! talk {
+        ($conn:expr) => {
+            converse(
+                $conn,
+                sink,
+                stop,
+                link.commands.as_deref(),
+                link.mesh_out.as_deref(),
+                link.grants.clone(),
+                link.mesh.clone(),
+                link.spawner.clone(),
+                link.shared.clone(),
+                Liveness::DEFAULT,
+                link.devices.clone(),
+                accepted,
+                link.certs.as_ref(),
+                crate::agent_installs::offered_for(link.state_dir.as_deref()),
+                link.state_dir.as_ref().map(|dir| crate::hub_record::Place {
+                    dir: dir.clone(),
+                    ca_pem: link.ca_pem.clone(),
+                }),
+            )
+            .await
+        };
+    }
+    match stream {
+        Dialled::Tls(s) => talk!(within(SILENCE_DEADLINE, ws::connect(*s, url)).await?),
+        Dialled::Plain(s) => talk!(within(SILENCE_DEADLINE, ws::connect(s, url)).await?),
+    }
+}
+
+/// One dial of the hub at `url`: TCP, then TLS against the pinned CA and the name in `url`.
+async fn dial_hub(link: &HubLink, url: &str) -> Result<Dialled, LinkError> {
+    let (tls, host, addr) = split_url(url)?;
     // A dial that hangs (a hub that froze or went away mid-handshake) is given up after the silence deadline and tried again, so
     // a node never waits forever on a connection that will not finish. Each address of a loopback name is given up after half a
     // second (`dial::connect_bounded`): on Windows a refused one would otherwise take two seconds of every redial.
@@ -922,34 +972,9 @@ async fn run_once_noting(
         };
         Ok::<_, LinkError>(stream)
     };
-    let stream = match tokio::time::timeout(SILENCE_DEADLINE, dial).await {
-        Ok(r) => r?,
-        Err(_) => return Err(LinkError::Silent),
-    };
-    macro_rules! talk {
-        ($conn:expr) => {
-            converse(
-                $conn,
-                sink,
-                stop,
-                link.commands.as_deref(),
-                link.mesh_out.as_deref(),
-                link.grants.clone(),
-                link.mesh.clone(),
-                link.spawner.clone(),
-                link.shared.clone(),
-                Liveness::DEFAULT,
-                link.devices.clone(),
-                accepted,
-                link.certs.as_ref(),
-                crate::agent_installs::offered_for(link.state_dir.as_deref()),
-            )
-            .await
-        };
-    }
-    match stream {
-        Dialled::Tls(s) => talk!(within(SILENCE_DEADLINE, ws::connect(*s, &link.url)).await?),
-        Dialled::Plain(s) => talk!(within(SILENCE_DEADLINE, ws::connect(s, &link.url)).await?),
+    match tokio::time::timeout(SILENCE_DEADLINE, dial).await {
+        Ok(r) => r,
+        Err(_) => Err(LinkError::Silent),
     }
 }
 
@@ -1041,6 +1066,7 @@ async fn converse<S>(
     accepted: &AtomicBool,
     certs: Option<&Arc<dyn CertSource>>,
     installs: bool,
+    record: Option<crate::hub_record::Place>,
 ) -> Result<(), LinkError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -1128,7 +1154,16 @@ where
     if has_notices {
         capabilities.push(notice_capability);
     }
-    let mut up = Uplink::new(Arc::clone(sink), env!("CARGO_PKG_VERSION"), &capabilities);
+    // ADR-0086 step 2: a node that can check a hub record (it has its trusted devices and a place to keep one) takes the hub's.
+    let record = record.filter(|_| devices.is_some());
+    if record.is_some() {
+        capabilities.push(crate::hub_record::CAPABILITY);
+    }
+    let known_hub_epoch = record
+        .as_ref()
+        .map_or(0, |p| crate::hub_record::epoch(&p.dir));
+    let mut up = Uplink::new(Arc::clone(sink), env!("CARGO_PKG_VERSION"), &capabilities)
+        .with_known_hub_epoch(known_hub_epoch);
     conn.send(&frame(
         STREAM_CONTROL,
         kinds::HELLO,
@@ -1327,6 +1362,20 @@ where
                         let tx = answers_tx.clone();
                         tokio::task::spawn_blocking(move || {
                             let _ = tx.send(device_answer(devices.as_deref(), req));
+                        });
+                        continue;
+                    }
+                    // ADR-0086 step 2: the hub's record, checked here against this machine's own trusted devices and kept.
+                    if matches!(
+                        req.command,
+                        Some(command_request::Command::HubRecordOffer(_))
+                    ) {
+                        let devices = devices.clone();
+                        let place = record.clone();
+                        let tx = answers_tx.clone();
+                        tokio::task::spawn_blocking(move || {
+                            let _ =
+                                tx.send(hub_record_answer(devices.as_deref(), place.as_ref(), req));
                         });
                         continue;
                     }
@@ -2037,6 +2086,37 @@ fn board_join_answer(
         result: Some(match result {
             Ok(work) => command_response::Result::Ok(agora_protocol::v1::CommandOk {
                 result: Some(agora_protocol::v1::command_ok::Result::BoardJoin(work)),
+            }),
+            Err(e) => command_response::Result::Err(e.to_info()),
+        }),
+    }
+}
+
+/// ADR-0086 step 2: the node's answer to the hub's `HubRecordOffer`: taken (kept), the same again, or why not.
+fn hub_record_answer(
+    devices: Option<&crate::device_trust::DeviceTrust>,
+    place: Option<&crate::hub_record::Place>,
+    req: CommandRequest,
+) -> CommandResponse {
+    use agora_protocol::{Error, ErrorCode};
+    let result = match (devices, place, req.command) {
+        (Some(d), Some(p), Some(command_request::Command::HubRecordOffer(o))) => match o.record {
+            Some(r) => crate::hub_record::offer(p, d, &r, crate::grants::now_ms()).map(|_| ()),
+            None => Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "record")),
+        },
+        (Some(_), Some(_), _) => {
+            Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "command"))
+        }
+        _ => Err(Error::new(ErrorCode::ProtocolCapabilityMissing)
+            .with("capability", crate::hub_record::CAPABILITY)),
+    };
+    CommandResponse {
+        request_id: req.request_id,
+        result: Some(match result {
+            Ok(()) => command_response::Result::Ok(agora_protocol::v1::CommandOk {
+                result: Some(agora_protocol::v1::command_ok::Result::Empty(
+                    agora_protocol::v1::Empty {},
+                )),
             }),
             Err(e) => command_response::Result::Err(e.to_info()),
         }),
@@ -3118,6 +3198,7 @@ mod tests {
                 &AtomicBool::new(false),
                 None,
                 false,
+                None,
             )
             .await;
             (r, started.elapsed())
@@ -3691,7 +3772,7 @@ mod tests {
             let none = AtomicBool::new(false);
             let talk = converse(
                 conn, &sink, &stop, None, None, None, None, None, None, live, None, &none, None,
-                false,
+                false, None,
             );
             let r = tokio::time::timeout(live.deadline * 10, talk).await;
             hub.abort();
@@ -3859,7 +3940,7 @@ mod tests {
             let none = AtomicBool::new(false);
             let talk = converse(
                 conn, &sink, &stop, None, None, None, None, None, None, SLOW_LIVE, None, &none,
-                None, false,
+                None, false, None,
             );
             let stopper = async {
                 if seen_rx.await.is_ok() {

@@ -296,6 +296,10 @@ with agent-113 under the maintainer's approval of 2026-12-02, within this ADR's 
   `--include-others`, a project-limited device, or a device not marked (until the owner marks it with `agora node trust --from-hub`)
   cannot.
 - **The first record is signed only from an explicit card** in the owner's window, never by a window on its own.
+- **Built so far:** the schema (79b2ae99d); the hub (e7b7d7fec: group id, draft, publish checks, the record as a hub event shown to the
+  owner's full window only, offers on publish and on connect, fencing that records a machine's claim of a newer epoch); the owner mark on
+  machines (36b1fb35a); the machine's side (checks an offered record, keeps it in `<data>/hub-record`, states its epoch in its `Hello`,
+  dials the record's addresses after its link's, `agora status`). The window's card that drafts and signs the record is next.
 
 ## Amendment (2026-11-17): the Windows measurements
 After the first text, the Windows developer measured on a real Windows 11 machine (release 0.3.16, hub started non-elevated as a logon task would, 39 minutes) and reviewed section 8.

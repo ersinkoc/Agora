@@ -68,6 +68,8 @@ pub struct Uplink {
     /// How many such late answers can still come: at most one per event handed out before the resync. A hub that sends more has
     /// ignored `SnapshotRequired`, and the connection ends instead of replaying the same events forever.
     late_answers: u64,
+    /// ADR-0086 step 2: the epoch of the hub record this node keeps, stated in its `Hello` (0: none).
+    known_hub_epoch: u64,
 }
 
 impl Uplink {
@@ -81,7 +83,14 @@ impl Uplink {
             handed_out: 0,
             resynced_from: None,
             late_answers: 0,
+            known_hub_epoch: 0,
         }
+    }
+
+    /// ADR-0086 step 2: the epoch of the hub record this node keeps, for its `Hello`.
+    pub fn with_known_hub_epoch(mut self, epoch: u64) -> Self {
+        self.known_hub_epoch = epoch;
+        self
     }
 
     pub fn hello(&mut self) -> Result<Hello, UplinkError> {
@@ -95,8 +104,8 @@ impl Uplink {
             capabilities: self.capabilities.clone(),
             build: self.build.clone(),
             locale: None,
-            // ADR-0086 step 2: said once the node keeps a hub record.
-            known_hub_epoch: 0,
+            // ADR-0086 step 2: a hub behind this epoch refuses the connection (`hub.superseded`) instead of serving it.
+            known_hub_epoch: self.known_hub_epoch,
         })
     }
 

@@ -657,6 +657,9 @@ status-update-auto-on = hub'ından kendini güncelliyor (update.auto = { $channe
 status-update-auto-off-channel = update.auto = { $auto } bir şey yapmıyor: bu node'un izlediği kanal (update.channel) değil ve kanal asla değiştirilmez
 status-update-auto-off-supervisor = update.auto = { $auto } bir şey yapmıyor: node, güncellemeyle yeniden başlatan bir serviste çalışmıyor; servisini bir kez yeniden başlatın (`agora down`, sonra `agora`)
 status-update-auto-off-unreadable = update.auto bir şey yapmıyor: node'un ilke dosyası okunamadı
+status-hub-record = hub kaydı: dönem { $epoch }, kayıt { $serial }, cihazınız { $device } tarafından onaylandı
+status-hub-record-conflict = çelişen bir hub kaydı reddedildi: dönem { $epoch }, kayıt { $serial } için başka bir kayıt, cihaz { $device } ({ $when }); bu makine elindekini tuttu
+status-hub-record-other-group = başka bir Agora'nın hub kaydı reddedildi (dönem { $epoch }, kayıt { $serial }, cihaz { $device }, { $when })
 status-update-auto-last-done = kendi yaptığı son güncelleme: { $version }, { $hours ->
     [0] bir saatten kısa süre önce
    *[other] { $hours } sa önce
