@@ -13,12 +13,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   tasks, those three are what is left out. The project marks and the open deliveries follow as events, but the settled deliveries
   and the recent messages do not. Fitting the messages' 256 KiB before the tasks would keep them, since tasks have an overflow path.
   The TUI keeps at most 4096 overflowed tasks and leases (and 16 MiB of text), so such a board is cut there too.
-- **An approval left out of a snapshot over the frame** (G020 b). If the lists without a fitting of their own (nodes, agents,
-  approvals, …) are over 1 MiB together, whole items are kept in that order and the rest left out with a log line. A pending approval
-  left out cannot be answered from a window that connects then. An agent's own request is now bounded on the node: its action at
-  512 bytes and its detail at 4 KiB, eight cards per agent. Start cards, local and remote, carry the first prompt and so reach about
-  16 KiB (`MAX_PROMPT`), within the start rate limits. Many agents with eight long cards each can still pass 1 MiB together, so
-  fitting approvals before the other core lists is what is left.
 - **A cut request can be approved unread** (4f8e32577 review, 2026-12-02). An agent's request detail past 4 KiB (the ACP bridge's
   past 300 bytes) ends in "…" on the card, so an agent could pad harmless text and put what matters after it. A cut is visible, but
   the person cannot read what they approve. Decide: offer only ONCE on a cut request, keep head and tail (`cap_middle`, though

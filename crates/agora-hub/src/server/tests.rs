@@ -418,6 +418,67 @@ mod snapshot_budget_tests {
         }
     }
 
+    /// G020 follow-up: when the lists without a fitting of their own are over the frame, every pending approval is still in the
+    /// snapshot (a card left out could not be answered from that window); the machines and agents are what is left out.
+    #[test]
+    fn every_pending_approval_survives_a_core_over_the_frame() {
+        let mut view = View::default();
+        let mut pos = 0;
+        let mut at = |view: &mut View, producer: &str, body: Body| {
+            pos += 1;
+            record(view, pos, producer, body);
+        };
+        for n in 0..4 {
+            let node = format!("n{n}");
+            // Together the machines' entries take nearly the whole frame (an owner's window sees each binary's full path).
+            at(
+                &mut view,
+                &node,
+                Body::NodeOnline(v1::NodeOnline {
+                    node_id: node.clone(),
+                    binary: "b".repeat(260_000),
+                    ..Default::default()
+                }),
+            );
+            for a in 0..8 {
+                at(
+                    &mut view,
+                    &node,
+                    Body::AgentStarted(v1::AgentStarted {
+                        node_id: node.clone(),
+                        agent_id: format!("a{a}"),
+                        project_id: "p".into(),
+                        ..Default::default()
+                    }),
+                );
+                // As long as the node lets an agent's request be.
+                at(
+                    &mut view,
+                    &node,
+                    Body::ApprovalRequested(v1::ApprovalRequested {
+                        approval_id: format!("ap{a}"),
+                        agent_id: format!("a{a}"),
+                        action: "x".repeat(512),
+                        detail: "d".repeat(4 * 1024),
+                        ..Default::default()
+                    }),
+                );
+            }
+        }
+        assert_eq!(view.approvals.len(), 32);
+        for owner in [true, false] {
+            let (snapshot, events) = fitted_snapshot(&view, pos, owner, None);
+            assert_frames_fit(&snapshot, &events, pos);
+            assert_eq!(snapshot.approvals.len(), 32, "owner {owner}");
+            if owner {
+                assert!(
+                    snapshot.nodes.len() < 4,
+                    "the machines were what did not fit"
+                );
+            }
+        }
+    }
+
     /// A small deterministic generator for the property test (no dependency for it).
     struct Lcg(u64);
 

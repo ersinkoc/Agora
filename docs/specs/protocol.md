@@ -751,9 +751,9 @@ follows the snapshot, before any live event, as the hub's own event at the snaps
 board metadata (review, parent, anchor, pickup), or a `LeaseGranted`. A client applies a hub `TaskChanged` or `LeaseGranted` at its own
 position as it applies the other board metadata that follows a snapshot. Such an event that is over one frame by itself has its title
 or path cut on a character boundary, ending in `…` (a cut path no longer matches a later `LeaseReleased`, so that lease stays until the
-next snapshot). If the other lists alone are over the frame, they keep whole items in this order until it is full: nodes, agents,
-approvals, terminals, checkouts, worktrees, workspaces, agent workspaces, sign-ins, the hub record. The rest is left out, and the hub
-logs `snapshot.cut[list=…,count=N]`. A member's window gets the same from its own cut of the view.
+next snapshot). If the other lists alone are over the frame, they keep whole items in this order until it is full: the pending
+approvals first (a card left out could not be answered from that window), then nodes, agents, terminals, checkouts, worktrees,
+workspaces, agent workspaces, sign-ins, the hub record. The rest is left out, and the hub logs `snapshot.cut[list=…,count=N]`. A member's window gets the same from its own cut of the view.
 
 `Snapshot.recent_messages` (12), ADR-0103: the newest mesh messages the window may see, oldest first, each the stored event as it is
 (`PositionedEvent`: its log position, at or before the snapshot's `pos`, and the `Event` with its producer, time and `MessagePosted`

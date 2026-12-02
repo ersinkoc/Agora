@@ -107,8 +107,9 @@ fn keep_fitting<T: Message>(items: Vec<T>, tag: u32, remaining: &mut usize, list
     kept
 }
 
-/// G020: a snapshot whose lists without a fitting of their own are over the frame keeps whole items of each, in a fixed order, until
-/// the frame is full; the rest is left out (a log line says how many). Nothing else can say it at the snapshot's position.
+/// G020: a snapshot whose lists without a fitting of their own are over the frame keeps whole items of each, in a fixed order (the
+/// pending approvals first), until the frame is full; the rest is left out (a log line says how many). Nothing else can say it at the
+/// snapshot's position.
 fn fit_core(snapshot: &mut v1::Snapshot) {
     if snapshot.encoded_len() <= DEFAULT_MAX_PAYLOAD {
         return;
@@ -121,14 +122,16 @@ fn fit_core(snapshot: &mut v1::Snapshot) {
         .encoded_len(),
     );
     let s = snapshot;
-    s.nodes = keep_fitting(std::mem::take(&mut s.nodes), 2, &mut remaining, "nodes");
-    s.agents = keep_fitting(std::mem::take(&mut s.agents), 5, &mut remaining, "agents");
+    // Pending approvals first: a card left out could not be answered from this window. Each is bounded on the node (an agent's
+    // request at 512 bytes of action and 4 KiB of detail, a start card at its 16 KiB prompt) and an agent has at most 8 waiting.
     s.approvals = keep_fitting(
         std::mem::take(&mut s.approvals),
         7,
         &mut remaining,
         "approvals",
     );
+    s.nodes = keep_fitting(std::mem::take(&mut s.nodes), 2, &mut remaining, "nodes");
+    s.agents = keep_fitting(std::mem::take(&mut s.agents), 5, &mut remaining, "agents");
     s.terminals = keep_fitting(
         std::mem::take(&mut s.terminals),
         6,
