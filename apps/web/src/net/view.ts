@@ -1191,10 +1191,42 @@ export function projectChannels(v: View, projectId: string): string[] {
 interface SubtaskProgress { accepted: number; total: number }
 // ADR-0131: `pickup` is the owner's mark on the task; `pickedUp` is set only while the task's claim (or the claim it was finished
 // under) is the one a rule made: the last pickup's agent is its owner now. A pickup released and claimed again by hand is not one.
-export interface BoardTaskModel { pickup?: boolean; pickedUp?: { atMs: number }; id: string; taskId?: string; title: string; status: 'open' | 'claimed' | 'review' | 'done'; review?: TaskReviewModel; owner: string; ownerId?: string; ownerState?: UiState; ownerSkips?: boolean; held?: string[]; handoffs?: HandoffDeliveryModel[]; parent?: { title: string }; subtasks?: SubtaskProgress }
+interface BoardTaskContext {
+  agentId: string;
+  path: string;
+  branch: string;
+  online: boolean;
+  conversation: boolean;
+}
+export interface BoardTaskModel { pickup?: boolean; pickedUp?: { atMs: number }; id: string; taskId?: string; title: string; status: 'open' | 'claimed' | 'review' | 'done'; review?: TaskReviewModel; owner: string; ownerId?: string; context?: BoardTaskContext; ownerState?: UiState; ownerSkips?: boolean; held?: string[]; handoffs?: HandoffDeliveryModel[]; parent?: { title: string }; subtasks?: SubtaskProgress }
 export interface BoardLeaseModel { path: string; holder: string; expiresAtMs: number }
 export interface BoardFolderModel { nodeId: string; machine: string; path: string }
 export interface BoardModel { projectId: string; project: string; reviewEnabled?: boolean; folders: BoardFolderModel[]; tasks: BoardTaskModel[]; leases: BoardLeaseModel[] }
+
+// A selected workspace is authoritative. If its record goes away, the worktree on the tile cannot stand in for it.
+function taskContext(v: View, projectId: string, owner: AgentTileModel | undefined): BoardTaskContext | undefined {
+  if (!owner || owner.projectId !== projectId || v.forgottenAgents?.has(owner.id)) return;
+  const agent = v.agents.get(owner.id);
+  if (!agent || agent.hidden) return;
+  const node = v.nodes.get(agent.nodeId);
+  if (!node || node.forgotten) return;
+
+  const workspaceId = v.agentWorkspaces.get(owner.id);
+  const workspace = workspaceId ? v.workspaces.get(workspaceId) : undefined;
+  const worktree = workspaceId ? undefined : v.worktrees.get(agent.worktreeId);
+  const checkout = worktree && v.checkouts.get(worktree.checkoutId);
+  const location = workspace ?? checkout;
+  const path = workspace?.path ?? worktree?.path;
+  if (!path || location?.nodeId !== agent.nodeId || location.projectId !== projectId) return;
+
+  return {
+    agentId: owner.id,
+    path,
+    branch: workspace ? (workspace.gitRoot ? workspace.branch : '') : worktree?.branch ?? '',
+    online: node.online && !owner.closed,
+    conversation: owner.terminal === false,
+  };
+}
 
 // A project has a board even before its first task or file lock. Agent names replace ids in its rows.
 export function boards(v: View): BoardModel[] {
@@ -1254,10 +1286,11 @@ export function boards(v: View): BoardModel[] {
   }
   for (const [id, t] of v.tasks) {
     const owner = t.ownerId ? agents.get(t.ownerId) : undefined;
+    const context = taskContext(v, t.projectId, owner);
     const review = v.reviews.get(id);
     const parent = t.parentTaskId ? v.tasks.get(`${t.projectId}/${t.parentTaskId}`) : undefined;
     const progress = subtasks.get(id);
-    board(t.projectId).tasks.push({ id, taskId: id.slice(t.projectId.length + 1), title: t.title, status: review?.state === 'pending' ? 'review' : t.done ? 'done' : t.ownerId ? 'claimed' : 'open', ...(review ? { review } : {}), owner: t.ownerId ? label(t.ownerId) : '', ...(t.ownerId ? { ownerId: t.ownerId } : {}), ownerState: owner?.state, ownerSkips: owner?.skipsPermissions, held: t.ownerId ? heldBy.get(t.ownerId) ?? [] : [], handoffs: handoffsByTask.get(id)?.reverse(), ...(parent ? { parent: { title: parent.title } } : {}), ...(progress ? { subtasks: progress } : {}),
+    board(t.projectId).tasks.push({ ...(context ? { context } : {}), id, taskId: id.slice(t.projectId.length + 1), title: t.title, status: review?.state === 'pending' ? 'review' : t.done ? 'done' : t.ownerId ? 'claimed' : 'open', ...(review ? { review } : {}), owner: t.ownerId ? label(t.ownerId) : '', ...(t.ownerId ? { ownerId: t.ownerId } : {}), ownerState: owner?.state, ownerSkips: owner?.skipsPermissions, held: t.ownerId ? heldBy.get(t.ownerId) ?? [] : [], handoffs: handoffsByTask.get(id)?.reverse(), ...(parent ? { parent: { title: parent.title } } : {}), ...(progress ? { subtasks: progress } : {}),
       ...(t.pickupEligible ? { pickup: true } : {}), ...(t.pickedUp && t.ownerId && t.pickedUp.agentId === t.ownerId ? { pickedUp: { atMs: t.pickedUp.atMs } } : {}) });
   }
   // A lease belongs to its holder's project.

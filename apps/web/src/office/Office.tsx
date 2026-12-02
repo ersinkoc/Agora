@@ -20,7 +20,7 @@ import './office.css';
 
 type OfficeState = Pick<PanelState, 'fleet' | 'machines' | 'approvals' | 'boards' | 'messages' | 'link' | 'locations'>;
 
-export default function Office({ state, onOpen, loadHistory }: { state: OfficeState; onOpen: (agentId: string) => void; loadHistory?: PanelSources['loadHistory'] }) {
+export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: { state: OfficeState; onOpen: (agentId: string) => void; loadHistory?: PanelSources['loadHistory']; onBoardNavigate?: () => void }) {
   const { fleet, machines, approvals, boards, messages, link, locations } = state;
   const buildings = useMemo(() => officePlan(machines, fleet, boards, approvals, locations), [machines, fleet, boards, approvals, locations]);
   const activity = useMemo(() => officeActivity(buildings, messages, boards), [buildings, messages, boards]);
@@ -433,7 +433,7 @@ export default function Office({ state, onOpen, loadHistory }: { state: OfficeSt
               </div>}
             </section>}
           </PlaceSearch>}
-          {board && <BoardView key={board.projectId} board={board} onClose={() => setOpenedBoard(undefined)} returnFocus={openedBoard?.trigger} />}
+          {board && <BoardView key={board.projectId} board={board} onClose={() => setOpenedBoard(undefined)} returnFocus={openedBoard?.trigger} onNavigate={onBoardNavigate} />}
         </aside>
       </div>
     </div>

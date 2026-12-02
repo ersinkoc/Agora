@@ -4,6 +4,7 @@ import { setLanguage } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { COLUMN_PAGE, TITLE_MAX, columnsOf, plain } from './boardColumns';
 import { BoardColumns } from './BoardView';
+import { BoardTaskNavigation } from './boardTaskNavigation';
 import { AcknowledgeHandoffContext } from './BoardHandoffs';
 
 const task = (id: string, status: BoardTaskModel['status'], extra: Partial<BoardTaskModel> = {}): BoardTaskModel => ({ id, title: `T${id}`, status, owner: status === 'open' ? '' : 'Ada', ...extra });
@@ -108,4 +109,18 @@ it('shows unresolved handoffs and only offers acknowledgment when an action is a
   expect(html).toContain('Acknowledge unconfirmed handoff');
   expect(html).toContain('Handoff history');
   expect(html).toContain('mesh.recipient_unknown');
+});
+
+it('limits navigation to available actions and keeps workspace and branch text inert', () => {
+  const active = { agentId: 'node/one', path: '/repo/<img>', branch: 'https://example.test/branch', online: true, conversation: false };
+  const columns = <BoardColumns board={board([
+    task('live', 'claimed', { context: active }),
+    task('ended', 'done', { context: { ...active, online: false, branch: 'stopped' } }),
+  ])} />;
+  const html = renderToStaticMarkup(<BoardTaskNavigation.Provider value={{ files: () => true, conversation: () => true }}>{columns}</BoardTaskNavigation.Provider>);
+  expect(html).toContain('/repo/&lt;img&gt;');
+  expect(html).toContain('https://example.test/branch');
+  expect(html).toContain('stopped');
+  expect(html).not.toMatch(/<img|<a |Conversation|>History</);
+  expect(html.match(/>Files<\/button>/g)).toHaveLength(1);
 });

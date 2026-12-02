@@ -1,4 +1,5 @@
 import type { ActionResult } from '../net/refusal';
+import { BoardTaskNavigation, currentTaskTarget, type TaskContextAction, type TaskContextActions, type TaskContextTarget } from './boardTaskNavigation';
 import { canCleanWorkspaces } from '../net/workspaces';
 import { WorkspaceCleanup, type WorkspaceActions } from './WorkspaceCleanup';
 import { asksUnderHeader } from '../net/chatView';
@@ -374,7 +375,34 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const plugins = usePlugins();
   const panels = useMemo(() => withPlugins(BUILTIN_REGISTRY, plugins.plugins), [plugins]);
 
+  const taskTarget = (target: TaskContextTarget, action: TaskContextAction) => {
+    if (!currentTaskTarget(boards, target, action)) return;
+    const agent = find(target.agentId);
+    if (agent?.projectId === target.projectId && !agent.closed && agent.workspaceRef) return agent;
+  };
+  const taskNavigation: TaskContextActions = link === 'live' ? {
+    conversation: chatOf ? (target) => {
+      const agent = taskTarget(target, 'conversation');
+      if (!agent || agent.terminal !== false) return false;
+      dispatch({ type: 'show', panel: 'conversation', bind: { agent: agent.id } });
+      return true;
+    } : undefined,
+    files: filesOf ? (target) => {
+      const agent = taskTarget(target, 'files');
+      if (!agent) return false;
+      openTool('files', agent.id);
+      return true;
+    } : undefined,
+    history: loadHistory ? (target) => {
+      const agent = taskTarget(target, 'history');
+      if (!agent || agent.git === false) return false;
+      setHistory(agent.id);
+      return true;
+    } : undefined,
+  } : {};
+
   return (
+    <BoardTaskNavigation.Provider value={taskNavigation}>
     <Arrangement.Provider value={arrangement}>
     <div className="ide">
       <header className="ide-bar min-h-10 flex-wrap border-b py-1 sm:h-10 sm:flex-nowrap sm:py-0">
@@ -424,5 +452,6 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
       {reviewing && loadDiff && find(reviewing) && <DiffDialog agent={find(reviewing) as AgentTileModel} load={loadDiff} read={filesOf?.(find(reviewing) as AgentTileModel)?.read} onClose={() => setReviewing(undefined)} />}
     </div>
     </Arrangement.Provider>
+    </BoardTaskNavigation.Provider>
   );
 }

@@ -195,7 +195,7 @@ function Topology({ state, onOpen, loadHistory }: { state: PanelState; onOpen: P
           <Icon name="close" className="size-3.5" />{t('map-window-back')}</button>}
       </div>
       {office ? <Suspense fallback={<div className="fleet-map fleet-map--empty" role="status">{t('office-loading')}</div>}>
-        <Office state={state} onOpen={(id) => { setWhole(false); onOpen(id); }} loadHistory={loadHistory} />
+        <Office state={state} onBoardNavigate={() => setWhole(false)} onOpen={(id) => { setWhole(false); onOpen(id); }} loadHistory={loadHistory} />
       </Suspense> : <FleetMap machines={state.machines} fleet={state.fleet} messages={state.messages} boards={state.boards} onOpen={(id) => { setWhole(false); onOpen(id); }} />}
     </div>
   );

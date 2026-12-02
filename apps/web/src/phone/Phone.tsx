@@ -1,4 +1,5 @@
 import { PublicNames, PublicReach } from '../components/SignedIn';
+import { BoardTaskNavigation, currentTaskTarget, type TaskContextActions } from '../components/boardTaskNavigation';
 import { Suspense, lazy, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { ActionResult } from '../net/refusal';
 import { SkipApproval } from '../components/SkipApproval';
@@ -475,22 +476,34 @@ const moreItems = (): MenuItem[] => (Object.keys(PHONE_DETAILS) as PhoneDetailsT
 }));
 
 // One of them on a phone: a screen with Back, as the theme editor. It draws what the side panel draws for that subject.
-export function PhoneDetails({ tab, agents, boards, messages, onOpen, onBack }: {
+export function PhoneDetails({ tab, agents, boards, messages, onOpen, onBack, conversationAvailable }: {
   tab: PhoneDetailsTab;
   agents: readonly AgentTileModel[];
   boards: readonly BoardModel[];
   messages: readonly MessageModel[];
   onOpen: (id: string) => void;
   onBack: () => void;
+  conversationAvailable?: boolean;
 }) {
   const title = t(DETAILS_LABEL[tab]);
+  const taskNavigation: TaskContextActions = conversationAvailable ? {
+    conversation: (target) => {
+      if (!currentTaskTarget(boards, target, 'conversation')) return false;
+      const agent = agents.find(a => a.id === target.agentId);
+      if (agent?.terminal !== false || agent.closed || agent.projectId !== target.projectId || !agent.workspaceRef) return false;
+      onOpen(agent.id);
+      return true;
+    },
+  } : {};
   return (
     <PhoneShell label={title}
       top={<>
         <button type="button" className="phone-iconbtn" onClick={onBack} aria-label={t('phone-back')} title={t('phone-back')}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>
         <h1 className="phone-title">{title}</h1>
       </>}>
+      <BoardTaskNavigation.Provider value={taskNavigation}>
       <div className="phone-details"><Details tab={tab} fleet={agents} attention={[]} approvals={[]} changed={[]} boards={boards} messages={messages} onOpen={onOpen} /></div>
+      </BoardTaskNavigation.Provider>
     </PhoneShell>
   );
 }

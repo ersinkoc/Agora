@@ -1,0 +1,1 @@
+- Shared task cards show the current owner’s workspace and branch and can open the agent’s conversation, workspace files, and Git history.

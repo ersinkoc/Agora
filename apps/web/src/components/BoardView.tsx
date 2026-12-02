@@ -17,14 +17,45 @@ import { BoardNotices, BoardNoticesContext } from './BoardNotices';
 import { ProjectWorkspaces } from './ProjectBoard';
 import { ProjectGitHub, ProjectGitHubContext } from './ProjectGitHub';
 import { visible } from '../net/hidden';
+import { BoardTaskNavigation, canOpenTaskContext, type TaskContextAction } from './boardTaskNavigation';
 
 // Each column's mark and hue (the kit's tones): Backlog is a neutral fact, Doing is working blue, Done is finished green. The word and the
 // count say the same, so the colour is never the only sign.
 const COLUMN_LOOK: Record<ColumnId, { tone: Tone; icon: IconName }> = { backlog: { tone: 'plain', icon: 'stack' }, doing: { tone: 'working', icon: 'play' }, review: { tone: 'plain', icon: 'files' }, done: { tone: 'finished', icon: 'check' } };
 
+const CONTEXT_ACTIONS = [
+  ['conversation', 'chat-log'],
+  ['files', 'console-files'],
+  ['history', 'console-history'],
+] as const satisfies readonly [TaskContextAction, string][];
+
+function OwnerContext({ task, projectId, onNavigate }: { task: BoardTaskModel; projectId: string; onNavigate?: () => void }) {
+  const actions = useContext(BoardTaskNavigation);
+  const context = task.context;
+  if (!context) return null;
+  const buttons = CONTEXT_ACTIONS.filter(([action]) => actions[action] && canOpenTaskContext(context, action));
+  return (
+    <div className="grid min-w-0 gap-1 text-xs text-muted">
+      <dl className="m-0 grid min-w-0 gap-0.5">
+        <dt>{t('board-card-workspace')}</dt>
+        <dd dir="auto" className="m-0 font-mono wrap-anywhere">{plain(context.path, 240)}</dd>
+        {context.branch && <>
+          <dt>{t('board-card-branch')}</dt>
+          <dd dir="auto" className="m-0 font-mono wrap-anywhere">{plain(context.branch, 120)}</dd>
+        </>}
+      </dl>
+      {buttons.length > 0 && <div className="flex flex-wrap gap-1">
+        {buttons.map(([action, label]) => <Button key={action} variant="ghost" size="sm" className="min-h-11" onClick={() => {
+          if (actions[action]?.({ projectId, taskId: task.id, agentId: context.agentId })) onNavigate?.();
+        }}>{t(label)}</Button>)}
+      </div>}
+    </div>
+  );
+}
+
 // `give`: the board this card is on, when its Backlog cards offer "Give to an agent" (ADR-0095 step 2). `column`: the card says which column
 // it is in (the board is grouped by agent, so its lane does not say it).
-function Card({ task, projectId, give, review, column }: { task: BoardTaskModel; projectId: string; give?: { projectId: string; project: string }; review?: boolean; column?: boolean }) {
+function Card({ task, projectId, give, review, column, onNavigate }: { task: BoardTaskModel; projectId: string; give?: { projectId: string; project: string }; review?: boolean; column?: boolean; onNavigate?: () => void }) {
   const held = task.held ?? [];
   return (
     <li className="kit-card kit-card--dense min-w-0 gap-1.5" data-task-id={task.id}>
@@ -44,6 +75,7 @@ function Card({ task, projectId, give, review, column }: { task: BoardTaskModel;
         {task.status === 'claimed' && task.ownerState && <StatusPill state={task.ownerState} />}
         {task.status === 'claimed' && <NoAskBadge agent={{ skipsPermissions: task.ownerSkips }} />}
       </span>}
+      {task.context && <OwnerContext task={task} projectId={projectId} onNavigate={onNavigate} />}
       {task.status === 'claimed' && held.length > 0 && <span className="grid min-w-0 gap-1 text-xs text-muted">
         <span>{t('board-card-holds', { count: held.length })}</span>
         {held.slice(0, HELD_SHOWN).map((path) => <code key={path} dir="ltr" className="truncate font-mono">{plain(path, 80)}</code>)}
@@ -89,7 +121,7 @@ function BoardTools({ query, onChange, shown, total }: { query: BoardQuery; onCh
   );
 }
 
-export function BoardColumns({ board }: { board: BoardModel }) {
+export function BoardColumns({ board, onNavigate }: { board: BoardModel; onNavigate?: () => void }) {
   const [shown, setShown] = useState<Record<string, number>>({});
   const [query, setQuery] = useState<BoardQuery>(ALL_TASKS);
   // Another project's board starts as the whole board again: its filter, order and grouping are this board's only.
@@ -113,7 +145,7 @@ export function BoardColumns({ board }: { board: BoardModel }) {
               className="grid min-w-0 content-start gap-2 rounded-m border border-line p-2">
               <LaneHead lane={lane} id={headId} />
               {lane.total === 0 ? <p className="m-0 rounded-s border border-dashed border-line px-3 py-4 text-center text-xs text-muted">{lane.by === 'column' ? t(`board-col-${lane.column}-empty`) : ''}</p> : <ul className="m-0 grid list-none gap-2 p-0">
-                {lane.cards.map((task) => <Card key={task.id} task={task} projectId={board.projectId} column={lane.by === 'agent'}
+                {lane.cards.map((task) => <Card key={task.id} task={task} projectId={board.projectId} onNavigate={onNavigate} column={lane.by === 'agent'}
                   give={canGive && task.status === 'open' ? board : undefined} review={board.reviewEnabled} />)}
               </ul>}
               {lane.total > lane.cards.length && <button type="button" className="kit-btn kit-btn--ghost kit-btn--sm" onClick={() => setShown({ ...shown, [lane.id]: lane.cards.length + COLUMN_PAGE })}>
@@ -130,13 +162,15 @@ export function BoardColumns({ board }: { board: BoardModel }) {
 const PROJECT_TABS = { tasks: 'projects-tab-tasks', workspaces: 'projects-tab-workspaces', github: 'projects-tab-github', settings: 'projects-tab-settings' } as const;
 type ProjectTab = keyof typeof PROJECT_TABS;
 
-export function BoardView({ board, machines = board.folders.map(f => ({ id: f.nodeId, name: f.machine })), onClose, returnFocus }: {
+export function BoardView({ board, machines = board.folders.map(f => ({ id: f.nodeId, name: f.machine })), onClose, returnFocus, onNavigate }: {
   board: BoardModel;
   machines?: readonly { id: string; name: string }[];
   onClose: () => void;
   returnFocus?: HTMLElement;
+  onNavigate?: () => void;
 }) {
   const content = useRef<HTMLDivElement>(null);
+  const navigated = useRef(false);
   const id = useId();
   const notices = useContext(BoardNoticesContext);
   const pickup = useContext(BoardPickupContext);
@@ -156,7 +190,9 @@ export function BoardView({ board, machines = board.folders.map(f => ({ id: f.no
             if (tab) { e.preventDefault(); tab.focus(); }
           }} onEscapeKeyDown={(e) => { if (belowAnotherDialog(content.current)) e.preventDefault(); }}
           onCloseAutoFocus={(e) => {
-            if (returnFocus?.isConnected) {
+            if (navigated.current) {
+              e.preventDefault();
+            } else if (returnFocus?.isConnected) {
               e.preventDefault();
               returnFocus.focus();
             }
@@ -192,7 +228,7 @@ export function BoardView({ board, machines = board.folders.map(f => ({ id: f.no
           </div>
           {tabs.map(tab => <div key={tab} role="tabpanel" id={`${id}-${tab}-panel`} aria-labelledby={`${id}-${tab}-tab`} tabIndex={0} hidden={tab !== active}
             className={tab === active ? 'flex min-h-0 flex-1 flex-col overflow-y-auto' : 'hidden'}>
-            {tab === 'tasks' && <BoardColumns board={board} />}
+            {tab === 'tasks' && <BoardColumns board={board} onNavigate={() => { navigated.current = true; onClose(); onNavigate?.(); }} />}
             {tab === 'workspaces' && tab === active && <ProjectWorkspaces board={board} machines={machines} />}
             {tab === 'github' && tab === active && <ProjectGitHub projectId={board.projectId} showDrafts onInvestigated={() => {
               setSelected('tasks');
