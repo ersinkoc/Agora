@@ -1031,6 +1031,10 @@ fn signal_helper() {
 /// process the test starts, an unconfined agent and the test itself) or another confined agent. Ctrl+Break reaches none of them (an
 /// agent has a console of its own). Its own child it ends. The negative control: the same probe from an agent that is not confined
 /// opens the medium process for ending. Every target is alive after both.
+///
+/// Red until t-817 step 3 (`docs/backlog/follow-ups.md`): ending (`TERMINATE`) is still granted on every target started the normal
+/// way, UAC on or off, through the logon SID the confined token keeps. Run from a Claude Code tool on Windows it passes falsely: those
+/// processes' DACL names no logon SID. Start it through `Win32_Process.Create` to see the real result.
 #[test]
 fn a_confined_agent_cannot_end_suspend_or_break_a_process_it_did_not_start() {
     use std::os::windows::process::CommandExt;

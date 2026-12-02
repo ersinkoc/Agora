@@ -58,9 +58,9 @@ with `EPERM`, and so does `kill -0` on a process outside the agent's domain (a t
 "not permitted", which most read as "it exists"). So an agent can't stop a dev server you or another agent started; stop it yourself, or
 let that agent start it. Signals to the agent (from the node, the holder, its terminal's Ctrl+C) are not affected. On an older kernel
 signals are not limited. On macOS the same holds: a confined agent signals only processes of its own sandbox (itself and what it
-started); another agent is a sandbox of its own even with the same policy. On Windows a confined agent cannot end, suspend or reach
-into a process it didn't start (the node, the holder, another agent, your shell), nor send it Ctrl+Break, and it ends its own children:
-its integrity level and restricted token already refuse it (measured 2026-12-02).
+started); another agent is a sandbox of its own even with the same policy. On Windows a confined agent cannot suspend or reach into
+a process it didn't start, end another confined agent, or send Ctrl+Break, and it ends its own children; but it can still end the
+node, the holder, your shell and your other programs (measured 2026-12-03; being fixed, t-817). Windows confinement is off by default.
 
 ## Terminals and device files (G014)
 

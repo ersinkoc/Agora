@@ -25,14 +25,16 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   record, for a publish or a takeover: machines mark only those as the owner's (`agora node trust --from-hub`), and a hub must not
   accept a record no machine would follow. Letting a co-owner (a person with the owner role) take over is a change to the machines'
   owner mark and needs an ADR.
-- **Windows confinement where integrity is not applied** (white/agent-73, 2026-12-02, CI run 46975783038). On an administrator
-  with UAC off (the hosted runner), `winsandbox.rs` `a_confined_agent_cannot_end_suspend_or_break_a_process_it_did_not_start` fails:
-  a confined agent may `PROCESS_TERMINATE` every Medium process of its logon session (the node, the holder, the person's shell),
-  because the default process DACL grants the logon SID `0x121411` and only integrity refused it (T100). Options: the node and the
-  holder set their own DACL without TERMINATE for the logon SID; take the logon SID out of the restricting list (measure the console
-  and desktop first); refuse confinement, or say so in `agora doctor`, when UAC is off (the minimum either way). Confirm the runner's
-  `EnableLUA` and `whoami /groups` in one CI step. Until then the by-hand CI's Windows job fails there, and cargo stops at it, so run
-  that job with `--no-fail-fast` to see what follows it.
+- **Windows confinement: a confined agent can end the user's other processes** (white/agent-73, corrected 2026-12-03, t-817; first
+  seen as CI run 46975783038). `winsandbox.rs` `a_confined_agent_cannot_end_suspend_or_break_a_process_it_did_not_start` fails
+  wherever the targets were started the normal way, UAC on or off: the default DACL of such a process (the node, the holder, the
+  person's shell, explorer) grants its logon SID `0x121411`, `PROCESS_TERMINATE` included; the confined token keeps the logon SID
+  in its restricting list (the console and desktop need it); and the Medium label (no-write-up, no-read-up) does not refuse
+  `PROCESS_TERMINATE`. Suspend, handle injection, `PROCESS_ALL_ACCESS` and ending another confined agent stay refused. It passed on
+  WHITE before only because processes started from a Claude Code tool get a DACL without the logon SID (T100). The fix (t-817
+  step 3), measured first: (b) take the logon SID out of the restricting list and grant the agent's SID on its own console and
+  desktop instead, which closes every outside process; (a) as a fallback, the node and the holder set their own DACL without
+  `PROCESS_TERMINATE` for the logon SID, which closes only those two. The test stays red until then.
 - **A write blocked on a full terminal may outlive its program** (t-814, 2026-12-03). On Linux a write into a PTY master that blocks
   because the program does not read was seen never to return after the program ended (no process held the slave; the writer stayed
   in `wait_woken`), likely the kernel's woken writer finding the slave not yet closed and sleeping again. So a terminal's input line
