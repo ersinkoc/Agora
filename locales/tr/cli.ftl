@@ -360,6 +360,7 @@ cli-hub-record-address =   adres: { $address }
 cli-hub-record-fingerprint =   CA parmak izi (SHA-256): { $fingerprint }
 cli-hub-record-none = Henüz hub kaydı yok. Sahibin penceresi açıkken birini onaylamasını ister; o zamana kadar makineler bu hub'ı yalnızca katıldıkları adreste bulur.
 cli-hub-record-newer-claim = { $node } makinesi daha yeni bir hub'ı izlediğini söylüyor (dönem { $epoch }). Bu hub bunu doğrulayamaz; bir şey yapmadan önce o makineye bakın.
+cli-hub-record-stepped-down = Bu hub görevi bıraktı: bir makine, "{ $name }" hub'ı için sahibin { $epoch }. dönem kaydını gösterdi. Artık kimseye hizmet vermiyor. O andaki durumu { $path } dosyasında saklanıyor.
 # ADR-0086 adım 3: `agora node follow DOSYA`, makine bir devralmanın yaptığı hub'ı izler.
 cli-follow-not-a-record = { $path } bir hub kaydı dosyası değil ("agora hub takeover" komutunun yazdığı dosya). Hiçbir şey değişmedi.
 cli-follow-not-joined = Bu makine bir Agora'ya katılmamış (burada bağlantı yok), izlenecek bir hub yok. Hiçbir şey değişmedi.

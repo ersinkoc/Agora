@@ -126,6 +126,23 @@ pub fn check_publish(
     current: Option<&HubRecord>,
     signer_key: Option<&[u8]>,
 ) -> Result<Publish, Error> {
+    check_shape(r)?;
+    if r.group_id != group_id {
+        return Err(Error::new(ErrorCode::HubRecordOtherGroup));
+    }
+    // This hub's own: its CA, and only addresses it serves on (names in its certificate).
+    if ca_fingerprint(&facts.ca_pem).as_deref() != Some(r.ca_fingerprint.as_str()) {
+        return Err(invalid("ca_fingerprint"));
+    }
+    if r.addresses.iter().any(|a| !facts.addresses.contains(a)) {
+        return Err(invalid("addresses"));
+    }
+    signed_by(r, signer_key)?;
+    publish_order(r, current)
+}
+
+/// A record's own shape: its group id, name, addresses, CA certificate and fingerprint, previous hash and signature length.
+fn check_shape(r: &HubRecord) -> Result<(), Error> {
     if !is_group_id(&r.group_id) {
         return Err(invalid("group_id"));
     }
@@ -151,24 +168,159 @@ pub fn check_publish(
     if r.signature.len() != 64 {
         return Err(invalid("signature"));
     }
+    Ok(())
+}
+
+/// The record's signature, by `signer_key` (the owner's device the record names, not revoked; `None` when it is none).
+fn signed_by(r: &HubRecord, signer_key: Option<&[u8]>) -> Result<(), Error> {
+    let untrusted =
+        || Error::new(ErrorCode::HubRecordUntrusted).with("device_id", r.signer_device_id.as_str());
+    let key = signer_key.ok_or_else(untrusted)?;
+    if !crate::devices::verifies(key, &signed_message(r), &r.signature) {
+        return Err(untrusted());
+    }
+    Ok(())
+}
+
+/// ADR-0086 step 3: a machine's proof that this hub was taken over (`Hello.hub_record`): a record of this hub's group, of a higher
+/// epoch than this hub's own, its CA certificate hashing to its fingerprint, signed by one of the owner's own devices this hub knows
+/// (`signer_key`, not revoked). Only such a record makes the hub step down; an epoch alone is a claim (step 2).
+pub fn check_proof(
+    r: &HubRecord,
+    group_id: &str,
+    own_epoch: u64,
+    signer_key: Option<&[u8]>,
+) -> Result<(), Error> {
+    check_shape(r)?;
     if r.group_id != group_id {
         return Err(Error::new(ErrorCode::HubRecordOtherGroup));
     }
-    // This hub's own: its CA, and only addresses it serves on (names in its certificate).
-    if ca_fingerprint(&facts.ca_pem).as_deref() != Some(r.ca_fingerprint.as_str()) {
-        return Err(invalid("ca_fingerprint"));
+    if r.epoch <= own_epoch {
+        return Err(Error::new(ErrorCode::HubRecordStale)
+            .with("epoch", own_epoch.to_string().as_str())
+            .with("serial", "0"));
     }
-    if r.addresses.iter().any(|a| !facts.addresses.contains(a)) {
-        return Err(invalid("addresses"));
+    signed_by(r, signer_key)
+}
+
+/// `settings` key of the record this hub stepped down for (protobuf): from then on it serves nobody (`hub.superseded`), also after a
+/// restart, until a takeover back.
+pub const SUPERSEDED_KEY: &str = "hub.superseded";
+
+/// A record's protobuf bytes as kept (`settings`), or `None` when they are not one.
+pub fn decode(bytes: &[u8]) -> Option<HubRecord> {
+    use prost::Message;
+    HubRecord::decode(bytes).ok()
+}
+
+/// ADR-0086 step 3: the gate of `GET /.well-known/agora/hub-record/<nonce>/<tag>` (`docs/specs/pairing.md`): a rate limit per
+/// source and for the whole hub (as DISCO's), and the nonces already answered (the last [`RECENT_NONCES`]), so a captured URL is
+/// answered once. Memory only: a restarted hub forgets them, and a nonce is random.
+#[derive(Default)]
+pub struct RecordGate {
+    inner: std::sync::Mutex<GateInner>,
+}
+
+#[derive(Default)]
+struct GateInner {
+    nonces: std::collections::VecDeque<[u8; agora_protocol::hub_record::NONCE_LEN]>,
+    seen: std::collections::HashSet<[u8; agora_protocol::hub_record::NONCE_LEN]>,
+    /// Per source: the times of its last tries (at most [`PER_SOURCE`] within [`SOURCE_WINDOW`]); at most [`SOURCES`] sources.
+    sources: std::collections::HashMap<
+        Option<std::net::IpAddr>,
+        std::collections::VecDeque<std::time::Instant>,
+    >,
+    /// The hub's last tries (at most [`PER_HUB`] within a second).
+    all: std::collections::VecDeque<std::time::Instant>,
+}
+
+/// The nonces a hub keeps as answered.
+pub const RECENT_NONCES: usize = 4096;
+const PER_SOURCE: usize = 3;
+const SOURCE_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
+const PER_HUB: usize = 10;
+const SOURCES: usize = 32;
+
+impl RecordGate {
+    /// Whether one more try from `source` is within the limits (counted when it is).
+    fn admit(&self, source: Option<std::net::IpAddr>, now: std::time::Instant) -> bool {
+        let mut g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let second = std::time::Duration::from_secs(1);
+        while g
+            .all
+            .front()
+            .is_some_and(|t| now.duration_since(*t) >= second)
+        {
+            g.all.pop_front();
+        }
+        if g.all.len() >= PER_HUB {
+            return false;
+        }
+        if !g.sources.contains_key(&source) && g.sources.len() >= SOURCES {
+            // A full table drops new sources and never forgets old ones (as DISCO's).
+            return false;
+        }
+        let tries = g.sources.entry(source).or_default();
+        while tries
+            .front()
+            .is_some_and(|t| now.duration_since(*t) >= SOURCE_WINDOW)
+        {
+            tries.pop_front();
+        }
+        if tries.len() >= PER_SOURCE {
+            return false;
+        }
+        tries.push_back(now);
+        g.all.push_back(now);
+        true
     }
-    let Some(key) = signer_key else {
-        return Err(Error::new(ErrorCode::HubRecordUntrusted)
-            .with("device_id", r.signer_device_id.as_str()));
-    };
-    if !crate::devices::verifies(key, &signed_message(r), &r.signature) {
-        return Err(Error::new(ErrorCode::HubRecordUntrusted)
-            .with("device_id", r.signer_device_id.as_str()));
+
+    /// Takes `nonce` as answered; false when it was already.
+    fn first_use(&self, nonce: [u8; agora_protocol::hub_record::NONCE_LEN]) -> bool {
+        let mut g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        if !g.seen.insert(nonce) {
+            return false;
+        }
+        g.nonces.push_back(nonce);
+        if g.nonces.len() > RECENT_NONCES {
+            if let Some(old) = g.nonces.pop_front() {
+                g.seen.remove(&old);
+            }
+        }
+        true
     }
+}
+
+/// ADR-0086 step 3: the answer to `GET <path>` from `source`: the record in force (protobuf) when the path is
+/// `/.well-known/agora/hub-record/<nonce>/<tag>` with the tag of this hub's group over that nonce, within the rate limits, and the nonce
+/// not answered before; `None` (a plain 404) for anything else, the same whatever was wrong.
+pub fn record_for_path(
+    path: &str,
+    group_id: &str,
+    record: Option<&HubRecord>,
+    gate: &RecordGate,
+    source: Option<std::net::IpAddr>,
+    now: std::time::Instant,
+) -> Option<Vec<u8>> {
+    use agora_protocol::hub_record::{group_key, parse_record_path, record_tag_message};
+    use prost::Message;
+    if !path.starts_with(agora_protocol::hub_record::RECORD_PATH) {
+        return None;
+    }
+    // The limits first, before any other work.
+    if !gate.admit(source, now) {
+        return None;
+    }
+    let (nonce, tag) = parse_record_path(path)?;
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &group_key(group_id)?);
+    // Constant time.
+    ring::hmac::verify(&key, &record_tag_message(&nonce), &tag).ok()?;
+    let record = record?;
+    gate.first_use(nonce).then(|| record.encode_to_vec())
+}
+
+/// The order of a publish after the record in force (`current`).
+fn publish_order(r: &HubRecord, current: Option<&HubRecord>) -> Result<Publish, Error> {
     match current {
         None => {
             if (r.epoch, r.serial) != (1, 1) || !r.previous_record_hash.is_empty() {

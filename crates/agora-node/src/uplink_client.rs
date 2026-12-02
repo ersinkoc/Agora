@@ -913,19 +913,38 @@ async fn run_once_noting(
     // with the pinned CA's certificate for its name is used. A node without a record dials as before.
     let urls = crate::hub_record::dial_urls(&link.url, link.state_dir.as_deref());
     let mut last = None;
-    let mut dialled = None;
     for url in &urls {
-        match dial_hub(link, url).await {
-            Ok(stream) => {
-                dialled = Some((url.as_str(), stream));
-                break;
+        let stream = match dial_hub(link, url).await {
+            Ok(stream) => stream,
+            Err(e) => {
+                last = Some(e);
+                continue;
             }
-            Err(e) => last = Some(e),
+        };
+        let r = talk_at(link, sink, stop, accepted, url, stream).await;
+        // ADR-0086 step 3: a hub behind the epoch this node follows (refused at its Welcome, before anything was resumed) is not the
+        // end of this round: the next address may be the hub it follows.
+        match r {
+            Err(LinkError::Refused(c))
+                if c == ErrorCode::HubSuperseded.as_str() && !accepted.load(Ordering::Acquire) =>
+            {
+                last = Some(LinkError::Refused(c));
+            }
+            other => return other,
         }
     }
-    let Some((url, stream)) = dialled else {
-        return Err(last.unwrap_or(LinkError::Closed));
-    };
+    Err(last.unwrap_or(LinkError::Closed))
+}
+
+/// The conversation on one dialled stream to `url`.
+async fn talk_at(
+    link: &HubLink,
+    sink: &Arc<EventSink>,
+    stop: &AtomicBool,
+    accepted: &AtomicBool,
+    url: &str,
+    stream: Dialled,
+) -> Result<(), LinkError> {
     macro_rules! talk {
         ($conn:expr) => {
             converse(

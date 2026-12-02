@@ -85,6 +85,15 @@ fn the_record_in_force_is_shown_cleaned_with_a_machines_claim_of_a_newer_epoch()
     store
         .set_setting(agora_hub::hub_record::NEWER_EPOCH_CLAIM_KEY, b"3 mac")
         .unwrap();
+    // ADR-0086 step 3: a hub that stepped down says so, and where its state is.
+    let down = v1::HubRecord {
+        epoch: 3,
+        hub_name: "mac".into(),
+        ..Default::default()
+    };
+    store
+        .set_setting(agora_hub::hub_record::SUPERSEDED_KEY, &down.encode_to_vec())
+        .unwrap();
     drop(store);
     let (ok, out) = agora(&home, &["hub", "record", "--hub-dir", dir]);
     assert!(ok, "{out}");
@@ -109,6 +118,12 @@ fn the_record_in_force_is_shown_cleaned_with_a_machines_claim_of_a_newer_epoch()
     );
     assert!(
         out.contains("Machine mac says it follows a newer hub (epoch 3)."),
+        "{out}"
+    );
+    assert!(
+        out.contains("This hub stepped down")
+            && out.contains("epoch 3")
+            && out.contains("superseded-3.db"),
         "{out}"
     );
     let _ = std::fs::remove_dir_all(&root);

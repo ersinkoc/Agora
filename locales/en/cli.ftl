@@ -372,6 +372,7 @@ cli-hub-record-address =   address: { $address }
 cli-hub-record-fingerprint =   CA fingerprint (SHA-256): { $fingerprint }
 cli-hub-record-none = No hub record yet. The owner's window asks to confirm one when it is open; until then machines find this hub only at the address they joined.
 cli-hub-record-newer-claim = Machine { $node } says it follows a newer hub (epoch { $epoch }). This hub cannot check that; look at that machine before acting.
+cli-hub-record-stepped-down = This hub stepped down: a machine showed the owner's record of epoch { $epoch } for the hub "{ $name }". It serves nobody now. Its state at that moment is kept in { $path }.
 # ADR-0086 step 3: `agora node follow FILE`, a machine follows the hub a takeover made.
 cli-follow-not-a-record = { $path } is not a hub record file (the one "agora hub takeover" wrote). Nothing was changed.
 cli-follow-not-joined = This machine has not joined an Agora (no link here), so there is no hub to follow from. Nothing was changed.

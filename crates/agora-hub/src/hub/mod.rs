@@ -233,6 +233,14 @@ pub struct Hub {
     local_node: std::sync::OnceLock<LocalNodeSource>,
     /// ADR-0086 step 2: set once by the program that runs the hub.
     record_facts: std::sync::OnceLock<RecordFactsSource>,
+    /// ADR-0086 step 3: the record this hub stepped down for (read from its settings once: the outer `None` until then), and when this
+    /// process saw it.
+    superseded: Mutex<Option<Option<(agora_protocol::v1::HubRecord, std::time::Instant)>>>,
+    /// ADR-0086 step 3: where a hub that steps down keeps its database as `superseded-<epoch>.db` (its folder; set by the program
+    /// that runs it). Unset: nothing is written there.
+    hub_dir: std::sync::OnceLock<std::path::PathBuf>,
+    /// ADR-0086 step 3: the gated record fetch's limits and nonces.
+    record_gate: crate::hub_record::RecordGate,
     /// The node last marked in an owner's snapshot and the log position at which this hub process saw it change, if it did (the outer
     /// `None` until the first owner subscribes).
     local_mark: Mutex<Option<(Option<String>, Option<u64>)>>,
@@ -476,6 +484,9 @@ impl Hub {
             releases: std::sync::OnceLock::new(),
             local_node: std::sync::OnceLock::new(),
             record_facts: std::sync::OnceLock::new(),
+            superseded: Mutex::new(None),
+            hub_dir: std::sync::OnceLock::new(),
+            record_gate: crate::hub_record::RecordGate::default(),
             local_mark: Mutex::new(None),
             release_fetches: Arc::default(),
             inner: Mutex::new(Inner {
@@ -846,6 +857,112 @@ impl Hub {
     /// ADR-0086 step 2: the hub record in force (from the log: the last `HubRecordPublished`).
     pub fn hub_record(&self) -> Option<agora_protocol::v1::HubRecord> {
         self.lock().view.hub_record.clone()
+    }
+
+    /// ADR-0086 step 3: the hub's folder, where stepping down keeps the database as `superseded-<epoch>.db`. Set once.
+    pub fn set_hub_dir(&self, dir: std::path::PathBuf) {
+        let _ = self.hub_dir.set(dir);
+    }
+
+    /// ADR-0086 step 3: the record this hub stepped down for, if it did (read from its settings once).
+    pub fn superseded(&self) -> Option<agora_protocol::v1::HubRecord> {
+        self.superseded_since().map(|(r, _)| r)
+    }
+
+    /// [`Hub::superseded`] and when this process saw it.
+    pub fn superseded_since(&self) -> Option<(agora_protocol::v1::HubRecord, std::time::Instant)> {
+        use prost::Message;
+        let mut g = self.superseded.lock().unwrap_or_else(|p| p.into_inner());
+        g.get_or_insert_with(|| {
+            self.store
+                .setting(crate::hub_record::SUPERSEDED_KEY)
+                .ok()
+                .flatten()
+                .and_then(|b| agora_protocol::v1::HubRecord::decode(b.as_slice()).ok())
+                .map(|r| (r, std::time::Instant::now()))
+        })
+        .clone()
+    }
+
+    /// ADR-0086 steps 2 and 3: the public key of one of the hub owner's own devices (the person `owner`), when `device_id` is one and is
+    /// not revoked: the one set a hub record is signed with, for a publish and for a step down alike. It is the set the machines mark
+    /// as the owner's (`agora node trust --from-hub` marks a device only when its person is `owner`, `trustcli.rs`), so the hub is never
+    /// more permissive than its machines: a co-owner's, a member's or a viewer's device signs nothing here, as no machine would follow
+    /// it. The hub has no limits per device (ADR-0049's are a node's, from a limited endorser or its policy file).
+    pub fn owner_device_key(&self, device_id: &str) -> Option<Vec<u8>> {
+        crate::devices::Devices::new(self.store())
+            .list_for("owner")
+            .ok()?
+            .into_iter()
+            .find(|d| d.device_id == device_id && d.revoked_ms == 0)
+            .map(|d| d.public_key)
+    }
+
+    /// ADR-0086 step 3: a machine (`peer`) showed a takeover's record. When it holds ([`crate::hub_record::check_proof`]) this hub
+    /// steps down: the record in its settings, an audit row `hub.superseded[epoch=N]` naming the machine, its database kept as
+    /// `superseded-<epoch>.db` in its folder; from then on it serves nobody. Returns whether it stepped down now (false: it already had,
+    /// for this record or a newer one). A record that does not hold changes nothing and its refusal is returned.
+    pub fn step_down(
+        &self,
+        r: &agora_protocol::v1::HubRecord,
+        peer: &str,
+        now_ms: u64,
+    ) -> Result<bool, agora_protocol::Error> {
+        use prost::Message;
+        if self.superseded().is_some_and(|s| s.epoch >= r.epoch) {
+            return Ok(false);
+        }
+        let internal = |_| {
+            agora_protocol::Error::new(agora_protocol::ErrorCode::Internal)
+                .with("incident_id", "hub-step-down")
+        };
+        let group = self.group_id().map_err(internal)?;
+        let key = self.owner_device_key(&r.signer_device_id);
+        crate::hub_record::check_proof(r, &group, self.hub_epoch(), key.as_deref())?;
+        self.store
+            .set_setting(crate::hub_record::SUPERSEDED_KEY, &r.encode_to_vec())
+            .map_err(internal)?;
+        *self.superseded.lock().unwrap_or_else(|p| p.into_inner()) =
+            Some(Some((r.clone(), std::time::Instant::now())));
+        let _ = crate::audit::Audit::new(&self.store).record(
+            now_ms,
+            "hub",
+            &format!("hub.superseded[epoch={}]", r.epoch),
+            peer,
+            "stepped_down",
+        );
+        crate::log_line!(
+            "hub: stepped down: machine {peer} showed the owner's record of epoch {}; this hub serves nobody now",
+            r.epoch
+        );
+        if let Some(dir) = self.hub_dir.get() {
+            let out = dir.join(format!("superseded-{}.db", r.epoch));
+            if !out.exists() {
+                if let Err(e) = self.store.export_to(&out) {
+                    crate::log_line!("hub: the superseded database could not be kept: {}", e.0);
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// ADR-0086 step 3: the gated record fetch (`GET /.well-known/agora/hub-record/<nonce>/<tag>`): the record in force (after a step
+    /// down, the one it stepped down for), or `None`, answered as a path that does not exist.
+    pub fn record_for_path(&self, path: &str, source: Option<std::net::IpAddr>) -> Option<Vec<u8>> {
+        if !path.starts_with(agora_protocol::hub_record::RECORD_PATH) {
+            return None;
+        }
+        let group = self.group_id().ok()?;
+        // A hub that stepped down answers with the record it stepped down for (the owner's, newer): it tells the asker where to go.
+        let record = self.superseded().or_else(|| self.hub_record());
+        crate::hub_record::record_for_path(
+            path,
+            &group,
+            record.as_ref(),
+            &self.record_gate,
+            source,
+            std::time::Instant::now(),
+        )
     }
 
     /// ADR-0086 step 2: the epoch of the record in force, 0 without one.

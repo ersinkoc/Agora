@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Co-owners and the hub record** (ADR-0086 step 3, **decision**). Only the hub owner's own devices (the person `owner`) sign a hub
+  record, for a publish or a takeover: machines mark only those as the owner's (`agora node trust --from-hub`), and a hub must not
+  accept a record no machine would follow. Letting a co-owner (a person with the owner role) take over is a change to the machines'
+  owner mark and needs an ADR.
 - **Windows confinement where integrity is not applied** (white/agent-73, 2026-12-02, CI run 46975783038). On an administrator
   with UAC off (the hosted runner), `winsandbox.rs` `a_confined_agent_cannot_end_suspend_or_break_a_process_it_did_not_start` fails:
   a confined agent may `PROCESS_TERMINATE` every Medium process of its logon session (the node, the holder, the person's shell),

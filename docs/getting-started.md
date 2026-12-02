@@ -67,7 +67,10 @@ Closing or killing the window changes nothing: the hub, the node and your agents
 window again.
 
 - `agora status`: what runs (process, version, address, data folder, connected hub, agents running, log files), and whether the
-  hub or the node crashed and was started again.
+  hub or the node crashed and was started again. With a hub record it says so (`hub record: epoch 1, record 3, confirmed by your
+  device web-…`). After the owner moved the hub to another machine, a machine that has not reached the new hub yet says
+  `following the hub of epoch 2 (mac), not reached yet: this machine refuses the hub before it and keeps trying this one`;
+  `agora node follow FILE` (the record file the takeover wrote) helps one that cannot find it.
 - `agora down`: stops the node, then the hub. On Linux and macOS the agents keep running (a small keeper process, `agora hold`, owns them, ADR-0079); `agora` brings them back into the window, and `agora status` counts them while the node is down. `agora down --agents` stops them too. An agent the node confines (a sandbox policy), and every agent on Windows, runs inside the node and ends with it.
 - If the hub or the node crashes, it is started again 30 seconds later, at most 5 times in 10 minutes; one that stops right
   after starting (its port is taken, its settings are wrong) is not retried, and its log says why. Each is run by a small

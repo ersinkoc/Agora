@@ -259,6 +259,8 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
         let has_web = web_assets(o).is_some();
         let store = SqliteStore::open(&dir.join("hub.db")).map_err(|e| e.to_string())?;
         let hub = Arc::new(Hub::open(store).map_err(|e| e.to_string())?);
+        // ADR-0086 step 3: where a hub that steps down keeps its database (`superseded-<epoch>.db`).
+        hub.set_hub_dir(dir.clone());
         // ADR-0019 Amendment A decision 9: the node of this home (`<home>/link`), read without following a link, so the owner's window
         // knows which machine the hub shares its program with.
         let link = link_dir();
@@ -2458,9 +2460,10 @@ pub fn hub_record(say: &Say, o: &Opts) -> ExitCode {
     let read = SqliteStore::open(&db).and_then(|store| {
         let (view, _) = agora_hub::projection::View::rebuild(&store)?;
         let claim = store.setting(agora_hub::hub_record::NEWER_EPOCH_CLAIM_KEY)?;
-        Ok((view.hub_record, claim))
+        let superseded = store.setting(agora_hub::hub_record::SUPERSEDED_KEY)?;
+        Ok((view.hub_record, claim, superseded))
     });
-    let (record, claim) = match read {
+    let (record, claim, superseded) = match read {
         Ok(read) => read,
         Err(e) => {
             say.err(
@@ -2497,6 +2500,24 @@ pub fn hub_record(say: &Say, o: &Opts) -> ExitCode {
                 &[("fingerprint", fingerprint_text(&r.ca_fingerprint).into())],
             );
         }
+    }
+    // ADR-0086 step 3: the record this hub stepped down for, and where its state was kept.
+    if let Some(r) = superseded.and_then(|b| agora_hub::hub_record::decode(&b)) {
+        say.out(
+            key!("cli-hub-record-stepped-down"),
+            &[
+                ("epoch", (r.epoch as i64).into()),
+                ("name", shown(&r.hub_name).into()),
+                (
+                    "path",
+                    hub_dir(o)
+                        .join(format!("superseded-{}.db", r.epoch))
+                        .display()
+                        .to_string()
+                        .into(),
+                ),
+            ],
+        );
     }
     // `<epoch> <node>`, as the hub writes it (`Hub::note_superseded`).
     if let Some((epoch, node)) = claim

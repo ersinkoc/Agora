@@ -110,9 +110,59 @@ where
             };
             let hello =
                 v1::Hello::decode(hello_frame.payload.as_slice()).map_err(|_| invalid("hello"))?;
+            let own_epoch = hub.hub_epoch();
+            // ADR-0086 step 3: a machine that shows a takeover's record (the owner's, of a higher epoch) makes this hub step down: its
+            // other machines are offered that record, and from then on it serves nobody.
+            if let Some(proof) = hello.hub_record.as_ref().filter(|r| r.epoch > own_epoch) {
+                match hub.step_down(proof, node_id, now_ms()) {
+                    Ok(true) => offer_this_record(hub, proof, None),
+                    Ok(false) => {}
+                    Err(e) => crate::log_line!(
+                        "hub: a takeover record from {node_id} was refused: {}",
+                        e.code.as_str()
+                    ),
+                }
+            }
+            if let Some(record) = hub.superseded() {
+                let refused = || {
+                    ServeError::Protocol(
+                        Error::new(ErrorCode::HubSuperseded)
+                            .with("epoch", record.epoch.to_string().as_str()),
+                    )
+                };
+                // A machine that knows that epoch, or cannot take a record, has nothing to learn here.
+                let takes = hello
+                    .capabilities
+                    .iter()
+                    .any(|c| c == HUB_RECORD_CAPABILITY);
+                if hello.known_hub_epoch >= record.epoch || !takes {
+                    return Err(refused());
+                }
+                // One behind it (it was away): the handshake, without taking its events (nothing is acknowledged, so the machine
+                // keeps them for the hub it follows next), then the record offered, then the end.
+                let mut welcome = session.hello(&hello, now_ms())?;
+                welcome.hub_epoch = own_epoch;
+                conn.send(&frame(
+                    STREAM_CONTROL,
+                    kinds::WELCOME,
+                    welcome.encode_to_vec(),
+                ))
+                .await?;
+                let resume = v1::Resume::decode(
+                    expect(conn, STREAM_CONTROL, kinds::RESUME)
+                        .await?
+                        .payload
+                        .as_slice(),
+                )
+                .map_err(|_| invalid("resume"))?;
+                let ok = session.resume(&resume)?;
+                conn.send(&frame(STREAM_CONTROL, kinds::RESUME_OK, ok.encode_to_vec()))
+                    .await?;
+                offer_and_end(conn, &record).await;
+                return Err(refused());
+            }
             // ADR-0086 step 2: a machine that accepted a newer epoch than this hub's is not served by it. Written down and refused
             // with a code (logged by the caller), never dropped without a word.
-            let own_epoch = hub.hub_epoch();
             if hello.known_hub_epoch > own_epoch {
                 hub.note_superseded(node_id, hello.known_hub_epoch, now_ms());
                 return Err(ServeError::Protocol(
@@ -198,6 +248,11 @@ where
     let result = tokio::select! {
         r = stream_events(conn, &mut events, hub, node_id, (commands, &load, subtasks_agreed, previews), silence, &mut last_heard) => r,
         () = still(valid) => Err(revoked()),
+        // ADR-0086 step 3: a hub that stepped down ends every machine's connection once the record had time to reach it.
+        () = still(|| !stepped_down_for(hub, STEP_DOWN_GRACE)) => Err(ServeError::Protocol(
+            Error::new(ErrorCode::HubSuperseded)
+                .with("epoch", hub.superseded().map_or(0, |r| r.epoch).to_string().as_str()),
+        )),
     };
     // The certificate check can cancel the stream while a write is running. Wait for that event before recording the link closed.
     if events.writing.is_some() {
@@ -631,4 +686,50 @@ where
             }
         }
     }
+}
+
+/// ADR-0086 step 3: how long a hub that stepped down keeps a machine's connection open, so the record it offered reaches it.
+const STEP_DOWN_GRACE: Duration = Duration::from_secs(5);
+
+/// Whether this hub stepped down at least `grace` ago.
+fn stepped_down_for(hub: &Hub, grace: Duration) -> bool {
+    hub.superseded_since()
+        .is_some_and(|(_, at)| at.elapsed() >= grace)
+}
+
+/// ADR-0086 step 3: offers `record` to a machine on its own connection (the hub stepped down, so nothing else is said on it) and waits
+/// a little for its answer; its events are read and dropped, never acknowledged.
+async fn offer_and_end<S>(conn: &mut Conn<S>, record: &v1::HubRecord)
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let req = v1::CommandRequest {
+        request_id: "hub-record-superseded".into(),
+        idempotency_key: String::new(),
+        target_node: String::new(),
+        command: Some(command_request::Command::HubRecordOffer(
+            v1::HubRecordOffer {
+                record: Some(record.clone()),
+            },
+        )),
+    };
+    if conn
+        .send(&frame(STREAM_COMMANDS, 0, req.encode_to_vec()))
+        .await
+        .is_err()
+    {
+        return;
+    }
+    let answered = async {
+        while let Ok(Some(f)) = conn.recv().await {
+            if (f.stream_id, f.kind) == (STREAM_COMMANDS, 1) {
+                if let Ok(r) = v1::CommandResponse::decode(f.payload.as_slice()) {
+                    if r.request_id == "hub-record-superseded" {
+                        return;
+                    }
+                }
+            }
+        }
+    };
+    let _ = tokio::time::timeout(STEP_DOWN_GRACE, answered).await;
 }

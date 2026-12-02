@@ -92,6 +92,12 @@ pub trait SessionApi: Send + Sync {
     }
 
     /// Whether `GET /api/metrics` is on (`agora hub run --metrics`). Off, the path is answered as any unknown path.
+    /// ADR-0086 step 3: `GET /.well-known/agora/hub-record/<nonce>/<tag>` from `peer`: the record in force, or `None` (a plain 404,
+    /// as for a path that does not exist).
+    fn hub_record(&self, _path: &str, _peer: Option<std::net::IpAddr>) -> Option<Vec<u8>> {
+        None
+    }
+
     fn metrics_on(&self) -> bool {
         false
     }
@@ -775,6 +781,22 @@ where
         .await?;
         return Ok(First::Answered);
     }
+    // ADR-0086 step 3: the record, to someone who holds the group id (the tag proves it). Anything else under that path goes on as
+    // any other path does, so it is answered exactly as a path that does not exist.
+    if method == "GET" && path.starts_with(agora_protocol::hub_record::RECORD_PATH) {
+        if let Some(record) = sessions.and_then(|api| api.hub_record(path, peer)) {
+            respond_as(
+                &mut stream,
+                200,
+                "application/x-protobuf",
+                &record,
+                false,
+                Page::Private,
+            )
+            .await?;
+            return Ok(First::Answered);
+        }
+    }
     if method == "GET" && path == "/api/audit" {
         let bearer = bearer();
         let query = target
@@ -1207,6 +1229,48 @@ mod tests {
         let mut out = String::new();
         c.read_to_string(&mut out).await.unwrap();
         out
+    }
+
+    /// ADR-0086 step 3: the gated record path answers the record when the hub's sessions give one; any other request under it (no
+    /// sessions, a wrong tag) is answered exactly as a path that does not exist: the same bytes.
+    #[tokio::test]
+    async fn the_record_path_answers_the_record_or_exactly_what_a_missing_path_does() {
+        struct Gate;
+        impl SessionApi for Gate {
+            fn sign_in<'a>(&'a self, _req: &'a SignInRequest<'a>) -> SessionReply<'a, SignInReply> {
+                Box::pin(async { SignInReply::Failed })
+            }
+            fn hub_record(&self, path: &str, _peer: Option<std::net::IpAddr>) -> Option<Vec<u8>> {
+                path.ends_with("/good").then(|| b"record".to_vec())
+            }
+        }
+        async fn ask(path: &str, sessions: Option<&dyn SessionApi>) -> Vec<u8> {
+            let (mut c, s) = tokio::io::duplex(1 << 16);
+            let req = format!("GET {path} HTTP/1.1\r\nHost: h\r\n\r\n");
+            c.write_all(req.as_bytes()).await.unwrap();
+            route(s, None, None, sessions).await.unwrap();
+            let mut out = Vec::new();
+            c.read_to_end(&mut out).await.unwrap();
+            out
+        }
+        let good = ask("/.well-known/agora/hub-record/n/good", Some(&Gate)).await;
+        let text = String::from_utf8_lossy(&good);
+        assert!(text.starts_with("HTTP/1.1 200 OK"), "{text}");
+        assert!(
+            text.contains("Content-Type: application/x-protobuf"),
+            "{text}"
+        );
+        assert!(good.ends_with(b"record"));
+        let missing = ask("/no/such/path", Some(&Gate)).await;
+        assert!(String::from_utf8_lossy(&missing).starts_with("HTTP/1.1 404"));
+        assert_eq!(
+            ask("/.well-known/agora/hub-record/n/bad", Some(&Gate)).await,
+            missing
+        );
+        assert_eq!(
+            ask("/.well-known/agora/hub-record/n/good", None).await,
+            missing
+        );
     }
 
     #[tokio::test]

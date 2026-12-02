@@ -174,6 +174,21 @@ until the person opens the new one (ADR-0086 section 5, stated there).
   that file is. The "apply again" list ADR-0086 section 4 describes is **not** in step 3 (proposed for step 4, once replication
   defines the fork point exactly).
 
+**As built (the hub's first step).**
+- The proof is checked against the owner's devices the hub knows: the hub's owner and every person with the owner role, not
+  revoked.
+- The hub answers a machine behind with a handshake: `Welcome` carries its old epoch, the resume is answered, and the events it then
+  sends are read and dropped, never stored or acknowledged. The hub offers the record and waits up to 5 s for the answer, then ends
+  the connection with `hub.superseded`.
+- A machine that already follows that epoch, or that does not take records, is refused at its `Hello`.
+- Connections open when it stepped down are offered the record (the step-2 offer path) and end 5 s later.
+- Windows are refused at their subscribe, and an open one ends.
+- The record fetch on a hub that stepped down answers the record it stepped down for, since that tells the asker where to go. A miss
+  falls through to the routes after it, so it is answered as a path that does not exist would be, byte for byte.
+- `agora hub record` on that hub says it stepped down, for which epoch and hub, and where its state is.
+- On the machine's side, a hub refused at its `Welcome` (the epoch floor) does not end the dial round: the next address is tried at
+  once. The partition tests show it end to end (P2).
+
 ## 4. Partition tests (real processes, `agora-fake-agent`, Linux; a TCP proxy in the harness cuts links)
 
 Every test asserts that the fake agent's pid and its output sequence never break, and that no node waits on a hub.

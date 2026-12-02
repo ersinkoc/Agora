@@ -2727,3 +2727,333 @@ mod release_list_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod takeover_tests {
+    use super::*;
+    use crate::devices::tests::Key;
+    use tokio::io::DuplexStream;
+
+    fn signed(key: &Key, device: &str, mut r: v1::HubRecord) -> v1::HubRecord {
+        r.signer_device_id = device.into();
+        r.signature = key.sign(&agora_protocol::hub_record::signed_message(&r));
+        r
+    }
+
+    /// A hub at epoch 1 whose owner has `browser-1`, another person `browser-9`; and the owner's takeover record of epoch 2.
+    fn setup() -> (Arc<Hub>, Key, Key, v1::HubRecord) {
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        let devices = crate::devices::Devices::new(hub.store());
+        let mine = Key::new();
+        devices
+            .register("owner", &mine.register("browser-1", "Laptop", 1), 1)
+            .unwrap();
+        let theirs = Key::new();
+        devices
+            .register("eda", &theirs.register("browser-9", "Eda", 1), 1)
+            .unwrap();
+        let group = hub.group_id().unwrap();
+        let record = |name: &str, epoch: u64| {
+            let pem = crate::ca::Ca::generate(name)
+                .unwrap()
+                .cert_pem()
+                .to_string();
+            v1::HubRecord {
+                group_id: group.clone(),
+                epoch,
+                serial: 1,
+                hub_name: name.into(),
+                addresses: vec![format!("{name}.local:7443")],
+                ca_fingerprint: crate::hub_record::ca_fingerprint(&pem).unwrap(),
+                ca_cert_pem: pem,
+                issued_at_ms: 1,
+                ..Default::default()
+            }
+        };
+        let first = signed(&mine, "browser-1", record("blackview", 1));
+        hub.publish_hub_record(first.clone(), 1).unwrap();
+        let mut takeover = record("mac", 2);
+        takeover.previous_record_hash = crate::hub_record::record_hash(&first);
+        let takeover = signed(&mine, "browser-1", takeover);
+        (Arc::new(hub), mine, theirs, takeover)
+    }
+
+    /// ADR-0086 step 3: the hub steps down only for the owner's record of a higher epoch of its own group; an epoch alone, another
+    /// person's device, an older epoch or another group change nothing. Once down it stays down (a restart reads it back).
+    #[test]
+    fn a_hub_steps_down_only_on_the_owners_record_of_a_higher_epoch() {
+        let (hub, mine, theirs, takeover) = setup();
+        let code = |r: Result<bool, Error>| r.unwrap_err().code;
+        let mut forged = takeover.clone();
+        forged = signed(&theirs, "browser-9", forged);
+        assert_eq!(
+            code(hub.step_down(&forged, "n1", 5)),
+            ErrorCode::HubRecordUntrusted
+        );
+        let mut same = takeover.clone();
+        same.epoch = 1;
+        let same = signed(&mine, "browser-1", same);
+        assert_eq!(
+            code(hub.step_down(&same, "n1", 5)),
+            ErrorCode::HubRecordStale
+        );
+        let mut other = takeover.clone();
+        other.group_id = "fedcba9876543210fedcba9876543210".into();
+        let other = signed(&mine, "browser-1", other);
+        assert_eq!(
+            code(hub.step_down(&other, "n1", 5)),
+            ErrorCode::HubRecordOtherGroup
+        );
+        assert!(hub.superseded().is_none());
+        assert_eq!(hub.step_down(&takeover, "n1", 5), Ok(true));
+        assert_eq!(hub.superseded(), Some(takeover.clone()));
+        assert_eq!(hub.step_down(&takeover, "n1", 6), Ok(false));
+        let rows = crate::audit::Audit::new(hub.store())
+            .list(0, None, 100)
+            .unwrap();
+        assert!(rows
+            .iter()
+            .any(|r| r.action == "hub.superseded[epoch=2]" && r.node == "n1"));
+    }
+
+    /// One set signs a hub record, for a publish and for a step down: the hub owner's own devices (the person `owner`), the set the
+    /// machines mark as the owner's. A co-owner's, a member's and a viewer's device sign nothing: the hub keeps serving, and a publish is
+    /// refused too, as no machine would follow such a record.
+    #[test]
+    fn only_the_owners_device_steps_a_hub_down_or_publishes() {
+        let (hub, mine, _, takeover) = setup();
+        let users = crate::users::Users::new(hub.store());
+        let devices = crate::devices::Devices::new(hub.store());
+        let mut others = Vec::new();
+        for (name, role) in [
+            ("Co", crate::users::Role::Owner),
+            ("Mem", crate::users::Role::Member),
+            ("View", crate::users::Role::Viewer),
+        ] {
+            let user = users.add(name, role, 1).unwrap();
+            let key = Key::new();
+            let id = format!("browser-{name}");
+            devices
+                .register(&user.id, &key.register(&id, name, 1), 1)
+                .unwrap();
+            others.push((key, id));
+        }
+        assert!(hub.owner_device_key("browser-1").is_some());
+        for (key, id) in &others {
+            assert_eq!(hub.owner_device_key(id), None);
+            let r = signed(key, id, takeover.clone());
+            assert_eq!(
+                hub.step_down(&r, "n1", 5).unwrap_err().code,
+                ErrorCode::HubRecordUntrusted
+            );
+            // A step-2 publish by that device: refused the same way.
+            let mut next = hub.hub_record().unwrap();
+            next.serial = 2;
+            next.previous_record_hash = crate::hub_record::record_hash(&hub.hub_record().unwrap());
+            let next = signed(key, id, next);
+            let facts = crate::hub_record::Facts {
+                name: next.hub_name.clone(),
+                addresses: next.addresses.clone(),
+                ca_pem: hub.hub_record().unwrap().ca_cert_pem,
+            };
+            assert_eq!(
+                crate::hub_record::check_publish(
+                    &next,
+                    &hub.group_id().unwrap(),
+                    &facts,
+                    hub.hub_record().as_ref(),
+                    hub.owner_device_key(id).as_deref(),
+                )
+                .unwrap_err()
+                .code,
+                ErrorCode::HubRecordUntrusted
+            );
+        }
+        assert!(hub.superseded().is_none());
+        let r = signed(&mine, "browser-1", takeover);
+        assert_eq!(hub.step_down(&r, "n1", 5), Ok(true));
+    }
+
+    /// The gated record fetch: the tag of this hub's group over a fresh nonce gets the record (after a step down, the one it stepped
+    /// down for); a wrong tag, a nonce answered before, another path, or a fourth try from one source within ten seconds gets nothing.
+    #[test]
+    fn the_record_is_fetched_only_with_the_groups_tag_and_once_per_nonce() {
+        use prost::Message;
+        let (hub, _, _, takeover) = setup();
+        let group = hub.group_id().unwrap();
+        let key = ring::hmac::Key::new(
+            ring::hmac::HMAC_SHA256,
+            &agora_protocol::hub_record::group_key(&group).unwrap(),
+        );
+        let path = |n: u8| {
+            let nonce = [n; 16];
+            let tag: [u8; 32] = ring::hmac::sign(
+                &key,
+                &agora_protocol::hub_record::record_tag_message(&nonce),
+            )
+            .as_ref()
+            .try_into()
+            .unwrap();
+            agora_protocol::hub_record::record_path(&nonce, &tag)
+        };
+        let a: Option<std::net::IpAddr> = Some("192.168.1.5".parse().unwrap());
+        let b: Option<std::net::IpAddr> = Some("192.168.1.6".parse().unwrap());
+        let got = hub.record_for_path(&path(1), a).unwrap();
+        assert_eq!(
+            v1::HubRecord::decode(got.as_slice()).unwrap(),
+            hub.hub_record().unwrap()
+        );
+        // The same nonce again: nothing.
+        assert_eq!(hub.record_for_path(&path(1), b), None);
+        // A wrong tag, another path: nothing.
+        let mut wrong = path(2);
+        wrong.replace_range(wrong.len() - 2.., "00");
+        assert_eq!(hub.record_for_path(&wrong, b), None);
+        assert_eq!(
+            hub.record_for_path("/.well-known/agora/hub-record/x", b),
+            None
+        );
+        // Source a has had one try, then two more are allowed in the window; the fourth is not, even with a right tag.
+        assert!(hub.record_for_path(&path(3), a).is_some());
+        assert!(hub.record_for_path(&path(4), a).is_some());
+        assert_eq!(hub.record_for_path(&path(5), a), None);
+        // After a step down, the record it stepped down for.
+        hub.step_down(&takeover, "n1", 5).unwrap();
+        let c: Option<std::net::IpAddr> = Some("192.168.1.7".parse().unwrap());
+        let got = hub.record_for_path(&path(6), c).unwrap();
+        assert_eq!(v1::HubRecord::decode(got.as_slice()).unwrap(), takeover);
+    }
+
+    async fn node_link(
+        hub: &Arc<Hub>,
+        node: &'static str,
+    ) -> (
+        Conn<DuplexStream>,
+        tokio::task::JoinHandle<Result<(), ServeError>>,
+    ) {
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let hub = Arc::clone(hub);
+        let task = tokio::spawn(async move {
+            let (conn, _) = agora_protocol::ws::accept_with_token(server).await.unwrap();
+            let support = Support {
+                generations: vec![1],
+                capabilities: vec![HUB_RECORD_CAPABILITY.into()],
+                required: vec![],
+            };
+            serve_node(conn, node, &hub, &support).await
+        });
+        let c = agora_protocol::ws::connect(client, "ws://localhost/")
+            .await
+            .unwrap();
+        (c, task)
+    }
+
+    fn hello(epoch: u64, record: Option<v1::HubRecord>) -> Frame {
+        frame(
+            STREAM_CONTROL,
+            kinds::HELLO,
+            v1::Hello {
+                role: v1::Role::Node as i32,
+                protocol_generations: vec![1],
+                capabilities: vec![HUB_RECORD_CAPABILITY.into()],
+                known_hub_epoch: epoch,
+                hub_record: record,
+                ..Default::default()
+            }
+            .encode_to_vec(),
+        )
+    }
+
+    async fn recv(c: &mut Conn<DuplexStream>) -> Option<Frame> {
+        tokio::time::timeout(Duration::from_secs(10), c.recv())
+            .await
+            .expect("an answer")
+            .ok()
+            .flatten()
+    }
+
+    /// Over machines' connections: one that shows the takeover makes the hub step down and is refused; one still on epoch 1 gets a
+    /// handshake that takes none of its events, the record offered, then the end; a window is refused.
+    #[tokio::test]
+    async fn a_hub_shown_the_takeover_steps_down_and_hands_the_record_to_machines_behind() {
+        let (hub, _, _, takeover) = setup();
+        let (mut n1, t1) = node_link(&hub, "n1").await;
+        n1.send(&hello(2, Some(takeover.clone()))).await.unwrap();
+        assert!(recv(&mut n1).await.is_none());
+        assert!(matches!(t1.await.unwrap(),
+            Err(ServeError::Protocol(e)) if e.code == ErrorCode::HubSuperseded));
+        assert_eq!(hub.superseded(), Some(takeover.clone()));
+        // A machine still on epoch 1.
+        let (mut n2, t2) = node_link(&hub, "n2").await;
+        n2.send(&hello(1, None)).await.unwrap();
+        let w = recv(&mut n2).await.unwrap();
+        assert_eq!(w.kind, kinds::WELCOME);
+        assert_eq!(
+            v1::Welcome::decode(w.payload.as_slice()).unwrap().hub_epoch,
+            1
+        );
+        n2.send(&frame(
+            STREAM_CONTROL,
+            kinds::RESUME,
+            v1::Resume::default().encode_to_vec(),
+        ))
+        .await
+        .unwrap();
+        assert_eq!(recv(&mut n2).await.unwrap().kind, kinds::RESUME_OK);
+        let offer = recv(&mut n2).await.unwrap();
+        assert_eq!((offer.stream_id, offer.kind), (STREAM_COMMANDS, 0));
+        let req = v1::CommandRequest::decode(offer.payload.as_slice()).unwrap();
+        assert!(matches!(req.command,
+            Some(command_request::Command::HubRecordOffer(o)) if o.record == Some(takeover.clone())));
+        // An event it sends is not taken; its answer ends the connection.
+        let event = v1::Event {
+            producer_id: "n2".into(),
+            seq: 1,
+            at_ms: 1,
+            body: Some(v1::event::Body::NodeOnline(v1::NodeOnline {
+                node_id: "n2".into(),
+                ..Default::default()
+            })),
+        };
+        n2.send(&frame(STREAM_EVENTS, kinds::EVENT, event.encode_to_vec()))
+            .await
+            .unwrap();
+        let answer = v1::CommandResponse {
+            request_id: req.request_id,
+            result: Some(command_response::Result::Ok(v1::CommandOk::default())),
+        };
+        n2.send(&frame(STREAM_COMMANDS, 1, answer.encode_to_vec()))
+            .await
+            .unwrap();
+        assert!(matches!(t2.await.unwrap(),
+            Err(ServeError::Protocol(e)) if e.code == ErrorCode::HubSuperseded));
+        use crate::store::EventStore;
+        assert!(hub
+            .store()
+            .events_after(0, 1000)
+            .unwrap()
+            .iter()
+            .all(|e| e.producer != "n2"));
+        // A window: refused.
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let serving = Arc::clone(&hub);
+        let window = tokio::spawn(async move {
+            let (mut conn, _) = agora_protocol::ws::accept_with_token(server).await.unwrap();
+            let first = conn.recv().await.unwrap().unwrap();
+            serve_client(conn, &serving, first).await
+        });
+        let mut c = agora_protocol::ws::connect(client, "ws://localhost/")
+            .await
+            .unwrap();
+        c.send(&frame(
+            STREAM_EVENTS,
+            kinds::SUBSCRIBE,
+            v1::Subscribe::default().encode_to_vec(),
+        ))
+        .await
+        .unwrap();
+        assert!(matches!(window.await.unwrap(),
+            Err(ServeError::Protocol(e)) if e.code == ErrorCode::HubSuperseded));
+    }
+}

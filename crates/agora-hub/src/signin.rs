@@ -550,6 +550,10 @@ impl crate::web::SessionApi for HubSessions {
         self.hub.metrics_on()
     }
 
+    fn hub_record(&self, path: &str, peer: Option<std::net::IpAddr>) -> Option<Vec<u8>> {
+        self.hub.record_for_path(path, peer)
+    }
+
     fn metrics(&self, bearer: Option<&str>, client: &Client) -> (u16, String) {
         // The token first: nobody but the owner, or a metrics token, makes the hub count anything (#562 review).
         let Some(token) = bearer else {

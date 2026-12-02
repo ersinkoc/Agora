@@ -273,7 +273,7 @@ pub(crate) fn hub_record_command(
         } else {
             match &req.command {
                 Some(C::HubRecordDraft(_)) => hub_record_draft(hub),
-                Some(C::HubRecordPublish(p)) => hub_record_publish(hub, who, p.record.as_ref()),
+                Some(C::HubRecordPublish(p)) => hub_record_publish(hub, p.record.as_ref()),
                 _ => return None,
             }
         };
@@ -316,7 +316,6 @@ fn hub_record_draft(hub: &Hub) -> Result<command_ok::Result, Error> {
 
 fn hub_record_publish(
     hub: &Hub,
-    who: &crate::users::Access,
     record: Option<&v1::HubRecord>,
 ) -> Result<command_ok::Result, Error> {
     let record = record
@@ -324,12 +323,8 @@ fn hub_record_publish(
     let facts = hub.record_facts().ok_or_else(record_unavailable)?;
     let internal = |_| Error::new(ErrorCode::Internal).with("incident_id", "hub-record");
     let group = hub.group_id().map_err(internal)?;
-    // The signer: one of the publishing owner's own devices, not revoked.
-    let key = crate::devices::Devices::new(hub.store())
-        .list_for(&who.user)?
-        .into_iter()
-        .find(|d| d.device_id == record.signer_device_id && d.revoked_ms == 0)
-        .map(|d| d.public_key);
+    // The signer: one of the owner's own devices, not revoked (the same set a step down is proven with, ADR-0086 step 3).
+    let key = hub.owner_device_key(&record.signer_device_id);
     let current = hub.hub_record();
     match crate::hub_record::check_publish(
         record,
@@ -354,6 +349,13 @@ pub(super) fn offer_hub_record(hub: &Hub, node: Option<&str>) {
     let Some(record) = hub.hub_record() else {
         return;
     };
+    offer_this_record(hub, &record, node);
+}
+
+/// [`offer_hub_record`] of `record`: also the record a hub stepped down for (ADR-0086 step 3), offered to its machines before it ends
+/// their connections, so each follows it without a dial of its own.
+pub(super) fn offer_this_record(hub: &Hub, record: &v1::HubRecord, node: Option<&str>) {
+    let record = record.clone();
     let nodes: Vec<String> = match node {
         Some(n) => vec![n.to_string()],
         None => hub.router().nodes_with(HUB_RECORD_CAPABILITY),

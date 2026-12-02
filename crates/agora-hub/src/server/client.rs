@@ -689,6 +689,12 @@ where
     }
     let sub = v1::Subscribe::decode(first.payload.as_slice()).map_err(|_| invalid("subscribe"))?;
     let current = access().ok_or(ServeError::Refused)?;
+    // ADR-0086 step 3: a hub that stepped down serves no window.
+    if let Some(r) = hub.superseded() {
+        return Err(ServeError::Protocol(
+            Error::new(ErrorCode::HubSuperseded).with("epoch", r.epoch.to_string().as_str()),
+        ));
+    }
     // ADR-0106: the first frame a window gets says the role of the person it signed in as, for this connection (a change of role or
     // grants ends it, below). A window sends no `Hello`, so this `Welcome` comes unasked, before the snapshot; an older window ignores
     // a control frame it does not use.
