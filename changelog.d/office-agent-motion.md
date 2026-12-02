@@ -1,1 +1,0 @@
-- The 3D Office brings the camera closer when you select an agent. Up close, agents swing their arms and legs while walking, type at their desks, and gesture at the task board.

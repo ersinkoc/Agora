@@ -1,1 +1,0 @@
-- A tracking machine can receive verified GitHub App webhooks behind its HTTPS proxy and reconcile project items through its regular GitHub check.

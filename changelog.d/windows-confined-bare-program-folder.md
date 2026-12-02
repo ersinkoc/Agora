@@ -1,1 +1,0 @@
-- Windows confinement: an agent whose program is named by bare name (found on `PATH`) can read the folder that program starts from and the files in it, and for an npm command shim the one package it runs, so a tool that loads files from beside its program, or an npm-installed tool, works confined

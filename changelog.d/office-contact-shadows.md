@@ -1,1 +1,0 @@
-- Agent figures in the 3D Office cast soft shadows onto the floor and garden terrace as they move. Their feet meet the ground as they walk in the garden.

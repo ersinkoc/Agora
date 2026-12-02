@@ -1,1 +1,0 @@
-- An opt-in local post-commit hook can wake the machine's Git watcher early while confirmed pushes stay tied to GitHub evidence.

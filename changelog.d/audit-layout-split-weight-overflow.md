@@ -1,1 +1,0 @@
-- Preserve the relative widths or heights of imported panes when their split weights are large enough to overflow their total (ADR-0068).

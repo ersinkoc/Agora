@@ -1,1 +1,0 @@
-- Clear earlier tool output when an ACP agent updates it with an empty text block (ADR-0090).

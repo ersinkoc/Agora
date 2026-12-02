@@ -6,6 +6,96 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.50
+
+- An agent working in a folder that is its own Git repository can no longer make the changes view show files from elsewhere on your
+  machine. Before, by pointing that repository's `core.worktree` (or a `commondir` in its `.git`) at another folder of yours, an agent could
+  get the node to show that folder's files in the agent's diff. The node now pins its own git to the folder and refuses a `.git` that
+  borrows another repository's data (a `commondir`, alternates, a link inside it) or names one outside the folder. Such a folder (a
+  submodule, a separate git dir, a moved worktree whose link back is stale) is no longer read by the node: no changes, and it cannot be
+  added as a project.
+- An opt-in local post-commit hook can wake the machine's Git watcher early while confirmed pushes stay tied to GitHub evidence.
+- Clear earlier tool output when an ACP agent updates it with an empty text block (ADR-0090).
+- A machine joining a shared project no longer makes the board wait again for machines whose handover deadline already passed (ADR-0039).
+- Restore distinct pane IDs when an imported layout repeats a very large numeric ID (ADR-0068).
+- Keep layout menus within the visible area when the on-screen keyboard covers the button (ADR-0068).
+- Preserve the relative widths or heights of imported panes when their split weights are large enough to overflow their total (ADR-0068).
+- Clear terminal search highlights as soon as the search box is emptied.
+- Discard touch movement made while the terminal program owns the mouse so it cannot scroll or send arrow keys later.
+- Wheel notches in the web terminal move three lines even after a partial trackpad swipe.
+- Reject unfinished block comments and invalid values split by comments when importing JSONC themes (ADR-0113).
+- Import VS Code and Windows Terminal themes with line comments and carriage-return line endings (ADR-0113).
+- Preserve an explicit Alacritty YAML colour when it appears before a merge with defaults (ADR-0113).
+- A Helper preset's name and instruction lose every invisible character the window hides elsewhere (soft hyphens and zero-width spaces a paste carries among them), so one preset can no longer read as another in the picker (ADR-0057).
+- Settings → Agents offers **Go back to X** for a version a machine keeps from an earlier install, when the list allows a range of
+  versions: the machine switches back to it without downloading anything. Only versions installed by this release or later, from the
+  list's current publisher, are offered.
+- The terminal client's chat pane now scrolls back with the wheel, and at the top loads earlier messages from the machine's
+  transcript, keeping your place (M3.3, ADR-0089).
+- Confined agents on Linux can no longer change what your own git runs. Before, an agent confined to its worktree could write the shared
+  `.git` folder of your checkout, its hooks and config included, and your next `git commit` or `git status` there ran what it planted,
+  outside the confinement. It now writes only what a commit needs, as on macOS and Windows. So a confined agent on Linux can't delete a
+  branch or tag, or change the shared Git config (`git push -u`, `git config`); run those from your own checkout. A hook or setting an
+  agent wrote before this change stays: check `.git/hooks` and `.git/config` of checkouts agents worked in.
+- The Agents list hides a helper’s “started by” note when the row is too narrow to read it. The row’s tooltip still names the parent.
+- A resumed agent's conversation says where it goes on, and an agent started again says its earlier conversation is kept on the
+  machine.
+- `workspaces.log` now says `window` for a clean-up asked from the window, instead of `cli` (t-325).
+- Terminal, chat and Shell agents have distinct monitors and desk equipment in the 3D Office, with live status indicators on their screens.
+- Confined agents on Linux and macOS can no longer signal processes they didn't start. Before, an agent confined to its folder could end or stop the
+  node, the terminal holder (and every agent it keeps), other agents, your shell, or every process of yours at once. On kernels with
+  Landlock scopes (Linux 6.12 or newer) a confined agent now signals only what it started itself; a `kill` aimed at anything else, `kill -0`
+  included, fails with "Operation not permitted". On macOS a confined agent likewise signals only its own processes. On Windows a confined agent already could not end or suspend a process it didn't start; that is now tested.
+- A confined agent's private temp folder (macOS and Windows) is removed with its worktree, and on Windows it is private to you from the moment it is made
+- A confined agent on macOS can no longer open the machine's serial ports (`/dev/tty.*`, `/dev/cu.*`: Bluetooth and USB adapters, the debug
+  console), even with `sandbox.write = /dev/pts` in the node's policy (G014 review).
+- A conversation keeps its whole history: "Load earlier messages" at the top reads older pages from the machine's saved transcript
+  (ADR-0089).
+- `agora adapter install` refuses a registry package holding a file name Windows gives a second meaning (a reserved device name such as `CON` or `NUL`, a name ending in a dot or a space, an 8.3 short name or a wildcard), on every system, as it already refused a colon
+- Agent figures in the 3D Office cast soft shadows onto the floor and garden terrace as they move. Their feet meet the ground as they walk in the garden.
+- `agora node trust`, `untrust` and `enroll` given the Agora home as `--data` now refuse and name the data folder inside it, instead of
+  writing a trust file the node never reads and saying the device could answer approvals (t-673, from t-621).
+- A tracking machine can receive verified GitHub App webhooks behind its HTTPS proxy and reconcile project items through its regular GitHub check.
+- A shell opened on a phone no longer comes up blank: a repaint leaves out the blank end of each row, so a window narrower than the
+  terminal keeps the prompt on screen when it shrinks.
+- The 3D Office brings the camera closer when you select an agent. Up close, agents swing their arms and legs while walking, type at their desks, and gesture at the task board.
+- After `agora update` (or an install) replaced the program while a node kept running, agents that node started on Linux got
+  hooks and MCP settings naming `agora (deleted)` and failed to run them; the node now names the program where it is.
+- The 3D Office frames the campus more closely, groups buildings into compact blocks and adds gardens along the perimeter.
+- The 3D Office has a more detailed campus and furnished floors, with distinct robot silhouettes for different agent kinds.
+- Windows confinement: `agora doctor` says that confined agents reach only the pipes and sockets they were given, and an AF_UNIX socket file listed in `sandbox.sockets` is opened to confined agents while they run (a named pipe listed there is ignored and named)
+- The title bar's map icon now shows the 3D Office over the whole window (Back to the window or Esc returns), and desk labels on a
+  full floor no longer cover each other.
+- Git works again in confined agents on machines with a global ignore file. If you had `~/.config/git/ignore` (or
+  `~/.config/git/attributes`, or set `core.excludesFile`), every git command in a confined agent stopped with "cannot use … as an exclude
+  file". The node now gives each confined agent a copy of those two files, so your ignore rules apply and your home folder stays closed.
+- Windows confinement: an agent whose program is named by bare name (found on `PATH`) can read the folder that program starts from and the files in it, and for an npm command shim the one package it runs, so a tool that loads files from beside its program, or an npm-installed tool, works confined
+- Confined agents on Linux and macOS can no longer reach your other terminals. Before, an agent confined to its folder could read what you typed in
+  another terminal (another agent's, or your own shell) and write into it. Each confined agent now gets its own terminal and the usual
+  device files only. A program that makes a terminal of its own (`tmux`, `script`, `expect`) now fails in a confined agent unless you add
+  `sandbox.write = /dev/pts` to the node's policy, which gives every confined agent all your terminals again; `agora doctor` warns about
+  that line.
+- The 3D Office stays smooth while agents change state: a change repaints that desk and its mark instead of rebuilding the whole
+  campus.
+- A map icon at the top right of the window opens the 3D Office in one click, from the window or any other page; the Map panel
+  remembers whether you last used the map or the 3D Office.
+- Agents can suggest a GitHub action with an investigation report. Project owners can review the linked draft in Projects.
+- `agora tui` lists every changed file too: the Changes panel marks a file the cut diff does not reach "not read", and the review
+  (`r`) lists those files with how they changed (ADR-0071).
+- The review screen lists every changed file even when the changes are larger than 512 KiB: files with no lines on screen are
+  marked "not read", the notice says how many, and each can be read on its own (ADR-0071).
+- Settings → Agents offers **Go back to X** when a machine's signed agent list names a version below the one installed (a publisher
+  withdrew a release): the machine plans it, the card says it is going back, and your device signs exactly that.
+- `agora hub releases add VERSION | list | remove VERSION` keeps releases on the hub's machine for its nodes: a release is kept only
+  when its signed manifest checks out against the release key and every binary is the one it names; the newest three of each channel
+  stay (ADR-0019, t-601).
+- `agora update` and `agora hub releases add` refuse a `--release-key FILE` that does not exist, instead of checking with the key
+  the program carries: a mistyped path never means another release key (ADR-0019).
+- Signing an ACP agent in from the window: a way that runs the agent's own sign-in in a terminal now runs it on its machine and shows
+  that terminal in the card; when it ends well the agent starts (ADR-0092).
+- The terminal client can clean up a machine's workspaces: "Clean up workspaces on a machine…" in its command palette lists what can go
+  (nothing would be lost) and what stays and why, then removes those or only the build output, signed by this device. Owner only.
+
 ## 0.3.49
 
 - An ACP agent that could not start because nobody signed it in on its machine now waits there for you: the window shows how it signs in, and choosing one signs it in and starts it, at your device's signature (ADR-0092).

@@ -1,1 +1,0 @@
-- Keep layout menus within the visible area when the on-screen keyboard covers the button (ADR-0068).

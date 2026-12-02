@@ -1,1 +1,0 @@
-- The Agents list hides a helper’s “started by” note when the row is too narrow to read it. The row’s tooltip still names the parent.

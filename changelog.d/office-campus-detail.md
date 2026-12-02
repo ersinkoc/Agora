@@ -1,1 +1,0 @@
-- The 3D Office has a more detailed campus and furnished floors, with distinct robot silhouettes for different agent kinds.

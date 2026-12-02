@@ -1,1 +1,0 @@
-- Restore distinct pane IDs when an imported layout repeats a very large numeric ID (ADR-0068).

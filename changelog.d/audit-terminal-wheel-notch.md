@@ -1,1 +1,0 @@
-- Wheel notches in the web terminal move three lines even after a partial trackpad swipe.

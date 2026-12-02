@@ -1,1 +1,0 @@
-- Agents can suggest a GitHub action with an investigation report. Project owners can review the linked draft in Projects.

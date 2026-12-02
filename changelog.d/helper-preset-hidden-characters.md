@@ -1,1 +1,0 @@
-- A Helper preset's name and instruction lose every invisible character the window hides elsewhere (soft hyphens and zero-width spaces a paste carries among them), so one preset can no longer read as another in the picker (ADR-0057).

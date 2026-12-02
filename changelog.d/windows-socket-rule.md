@@ -1,1 +1,0 @@
-- Windows confinement: `agora doctor` says that confined agents reach only the pipes and sockets they were given, and an AF_UNIX socket file listed in `sandbox.sockets` is opened to confined agents while they run (a named pipe listed there is ignored and named)

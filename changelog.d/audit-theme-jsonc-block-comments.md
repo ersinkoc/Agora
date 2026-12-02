@@ -1,1 +1,0 @@
-- Reject unfinished block comments and invalid values split by comments when importing JSONC themes (ADR-0113).

@@ -1,1 +1,0 @@
-- Import VS Code and Windows Terminal themes with line comments and carriage-return line endings (ADR-0113).
