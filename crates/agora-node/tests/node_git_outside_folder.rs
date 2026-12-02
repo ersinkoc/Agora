@@ -175,6 +175,50 @@ fn link_dir(to: &Path, at: &Path) {
     agora_platform::link_dir(to, at).unwrap();
 }
 
+/// t-688: agent B's folder `X/sub` inside agent A's repository `X`. A wrote `X`'s config (`core.worktree` to another folder of the
+/// person's) and staged a file of that folder by name; the node's diff for B's folder must not show it.
+#[test]
+fn a_nested_folder_does_not_follow_the_enclosing_repositorys_worktree_setting() {
+    let b = base("nested");
+    let outside = b.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("notes.txt"), "TOPSECRET\n").unwrap();
+    let x = repo(&b, "repo", "sub/a.txt", "x\n");
+    let sub = x.join("sub");
+    // The control: B's own change shows, and nothing from outside.
+    std::fs::write(sub.join("a.txt"), "MINE\n").unwrap();
+    let before = agora_node::git::diff(&sub, None).unwrap();
+    assert!(
+        before.contains("+MINE") && !before.contains("TOPSECRET"),
+        "{before}"
+    );
+    // Agent A, inside its own folder X only: a blob of its own staged under the outside file's name (at the path git would read
+    // through the moved work tree), then the work tree moved.
+    std::fs::write(x.join("mine.txt"), "x\n").unwrap();
+    let blob = git(&x, &["hash-object", "-w", "mine.txt"]);
+    std::fs::remove_file(x.join("mine.txt")).unwrap();
+    for path in ["notes.txt", "sub/notes.txt"] {
+        git(
+            &x,
+            &[
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                &format!("100644,{blob},{path}"),
+            ],
+        );
+    }
+    std::fs::create_dir_all(outside.join("sub")).unwrap();
+    std::fs::write(outside.join("sub/notes.txt"), "TOPSECRET\n").unwrap();
+    git(&x, &["config", "core.worktree", outside.to_str().unwrap()]);
+    let after = agora_node::git::diff(&sub, None);
+    let _ = std::fs::remove_dir_all(&b);
+    assert!(
+        !after.as_ref().is_ok_and(|d| d.contains("TOPSECRET")),
+        "the node's diff for the nested folder showed a file outside the repository: {after:?}"
+    );
+}
+
 #[test]
 fn a_folder_inside_a_repository_still_shows_its_own_changes() {
     let b = base("inside");
