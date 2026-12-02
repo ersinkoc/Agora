@@ -33,7 +33,9 @@ describe('an Agents-list row (#945)', () => {
       const a = fleet[i] as AgentTileModel;
       expect(row.classList.contains('@container')).toBe(true);
       const cell = row.querySelector('[data-agent-name-cell]') as HTMLElement;
-      expect(cell.className).toContain('min-w-[max(40%,4rem)]'); // eight characters even in the narrowest helper row
+      // A two-line card (the maintainer, 2026-12-03): the name has line one to itself, the facts are line two.
+      expect(cell.parentElement?.hasAttribute('data-agent-lines')).toBe(true);
+      expect(cell.nextElementSibling?.hasAttribute('data-agent-facts')).toBe(true);
       const name = cell.querySelector('[data-agent-name]') as HTMLElement;
       expect(name.textContent).toBe(a.name);
       expect(name.className).toContain('flex-none'); // "started by …" gives way first
@@ -42,7 +44,7 @@ describe('an Agents-list row (#945)', () => {
       expect(row.title).toContain('Shared');
       if (a.parentName) expect(cell.textContent).toContain(`started by ${a.parentName}`);
       // An agent that acts without asking is one sign, a red bolt, never words; its meaning is its name, its tooltip and the row's title.
-      // One line, always (the maintainer, 2026-11-27): the row never wraps; the shared folder is an icon, its words in its name.
+      // Each line of the card stays one line and is cut at its end (never wraps); the shared folder is an icon, its words in its name.
       expect(row.className).toContain('flex-nowrap');
       expect(row.className).not.toContain('flex-wrap');
       const shared = row.querySelector('[data-shared-mark]') as HTMLElement | null;

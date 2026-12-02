@@ -113,6 +113,12 @@
   /* The row in front (the Agents list, the Files tree, a section list): an accent tint and a bolder label, never a bar on its edge (ADR-0102,
      redesign PR 7). */
   .ide-row[aria-current='true'] { @apply font-semibold text-ink; background: var(--tint-accent); }
+  /* An agent in the Agents list is a framed card of two lines (the maintainer, 2026-12-03): a quiet frame, the one in front a tint and a ring. */
+  .ide-card { @apply my-0.5 items-start rounded-s border border-line bg-surface-1 px-2 py-1.5; }
+  .ide-card:hover { @apply border-line-strong; }
+  .ide-card[aria-current='true'] { border-color: var(--accent); }
+  .ide-card > .kit-avatar { margin-top: 0.125rem; }
+  .ide-card > .kit-mark, .ide-card > [data-no-ask], .ide-card > [data-finished-mark] { margin-top: 0.1875rem; }
   .ide-tab { @apply flex min-w-[7rem] max-w-[13.75rem] shrink items-center gap-2 border-e border-tabbar-line px-3 text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-ink; height: var(--pane-bar-height, 2.25rem); }
   .tab-strip .ide-tab[data-cut] { visibility: hidden; }
   /* A tab's floor, in rem so it holds at any zoom: an agent's tab keeps its avatar (who it is, always), about eight characters of its name

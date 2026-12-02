@@ -1,0 +1,1 @@
+- The Agents list shows each agent as a two-line card: its name on the first line, and on the second what it is doing and for how long, its worktree or branch, its machine, model and changed files. A "Needs you" section at the top lists the agents waiting for you, and each machine or project group counts the agents that need you and that are working.

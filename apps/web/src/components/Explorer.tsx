@@ -126,16 +126,17 @@ export function Explorer({ by, onBy, spread, fleet, machines, open, current, pro
                 </div>
                 {resumeError?.id === a.id && <p role="alert" className="m-0 px-2 pb-1 text-xs text-danger">{t(resumeReasonKey(resumeError.code))}</p>}
               </li>;
-  // #945: a row keeps the agent's name readable, and the bolt of an agent that acts without asking whole. A row is always one line (the
-  // maintainer, 2026-11-27): the facts are icons and short marks (the shared folder is an icon, its words in its name and the row's
-  // tooltip); the name keeps 40 % and "started by …" and the machine truncate; the facts are cut before the bolt and the state.
-  // Redesign PR 7: who it is leads (the avatar: its colour and kind), the facts trail (the changed files as a neutral ±N, the bolt bare in
-  // red, the state's shape last); the row in front is an accent tint, never a bar on its edge.
-  // Naming: the pencil beside the row (on hover or focus, always on a touch screen) or F2 on the row turns its name into a field. Enter
+  // #945: a row keeps the agent's name readable, and the bolt of an agent that acts without asking whole.
+  // The maintainer, 2026-12-03 (replacing "always one line" of 2026-11-27): an agent is a framed card of two lines, so it can say more.
+  // Line one is who it is: the avatar (its colour and kind), the name (it keeps 40 %), "started by …"; the bolt, a finished mark and the
+  // state's shape trail it. Line two is what it is doing and where: the state in words and for how long, its worktree or branch, the
+  // machine, then the facts that may give way (plan limit, model, shared folder, the changed files as a neutral ±N). Each line stays one
+  // line and is cut at its end; the card's title has every fact in words. The card in front is an accent tint and ring, never a bar on its edge.
+  // Naming: the pencil beside the card (on hover or focus, always on a touch screen) or F2 on the card turns its name into a field. Enter
   // or leaving the field keeps the name, Escape keeps the old one, an empty field gives back the automatic name.
   const agentRow = (a: AgentTileModel, depth: number, withMachine: boolean) => <li key={a.id} className={depth === 0 ? undefined : depth === 1 ? 'ms-3' : 'ms-6'}>
     <div className="group relative flex items-center">
-    {naming === a.id ? <div className="ide-row flex-1" data-agent-naming={a.id}>
+    {naming === a.id ? <div className="ide-row ide-card flex-1" data-agent-naming={a.id}>
       <AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" needsYou={a.state === 'needs-you'} />
       <input type="text" autoFocus defaultValue={a.name} maxLength={MAX_AGENT_NAME * 2} placeholder={visible(a.autoName ?? a.name)}
         aria-label={t('agent-rename-field', { name: visible(a.autoName ?? a.name) })} title={t('agent-rename-hint')}
@@ -147,38 +148,58 @@ export function Explorer({ by, onBy, spread, fleet, machines, open, current, pro
         }}
         onBlur={(e) => endNaming(a, e.currentTarget.value)} />
     </div>
-    : <button type="button" data-agent-row={a.id} className="ide-row @container flex-1 flex-nowrap overflow-hidden whitespace-nowrap" aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} onKeyDown={(e) => { if (e.key === 'F2') { e.preventDefault(); startNaming(a.id); } }} title={`${visible(a.name)}${a.autoName ? ` (${visible(a.autoName)})` : ''} · ${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}${a.parentName ? ` · ${t('helper-started-by', { name: visible(a.parentName) })}` : ''}${a.shared ? ` · ${t('ide-shared')}` : ''}${a.skipsPermissions ? ` · ${t('agent-does-not-ask')}` : ''}${modelWords(a) ? ` · ${modelWords(a)?.full}` : ''}`}>
+    : <button type="button" data-agent-row={a.id} data-state={a.state} className="ide-row ide-card @container flex-1 flex-nowrap overflow-hidden whitespace-nowrap" aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} onKeyDown={(e) => { if (e.key === 'F2') { e.preventDefault(); startNaming(a.id); } }} title={`${visible(a.name)}${a.autoName ? ` (${visible(a.autoName)})` : ''} · ${t(`state-${a.state}`)}${a.since ? ` · ${agoShort(a.since, now)}` : ''} · ${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}${a.parentName ? ` · ${t('helper-started-by', { name: visible(a.parentName) })}` : ''}${a.shared ? ` · ${t('ide-shared')}` : ''}${a.skipsPermissions ? ` · ${t('agent-does-not-ask')}` : ''}${modelWords(a) ? ` · ${modelWords(a)?.full}` : ''}`}>
       <AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" needsYou={a.state === 'needs-you'} />
-      <span className="flex min-w-[max(40%,4rem)] flex-1 items-baseline overflow-hidden" data-agent-name-cell>
-        <span className="max-w-full flex-none truncate" data-agent-name>{visible(a.name)}</span>
-        {(a.parentName || withMachine) && <span className="@container flex min-w-0 flex-1 items-baseline overflow-hidden">
-          {/* Use the space after the name. If the note cannot keep 3rem plus its leading gap, the tooltip still names the parent. */}
-          {a.parentName && <span className="ms-1.5 hidden min-w-12 truncate text-xs text-muted @min-[3.375rem]:block">{t('helper-started-by', { name: visible(a.parentName) })}</span>}
-          {withMachine && <span className="ms-1.5 min-w-0 truncate text-xs text-muted">{visible(a.machine)}</span>}
-        </span>}
-      </span>
-      {/* The facts that may give way: on a row too narrow for them they are cut here, never the bolt or the state that follow. */}
-      <span className="flex min-w-0 shrink items-center gap-2 overflow-hidden" data-agent-facts>
-        <LimitChip agent={a} compact fit />
-        {modelWords(a) && <span className="min-w-0 truncate text-xs text-muted" data-model-words><span aria-hidden>{modelWords(a)?.short}</span><span className="sr-only">{modelWords(a)?.full}</span></span>}
-        {(by === 'kind' || by === 'state') && a.projectId && sharedAcross(spread.get(a.projectId)) && <span className="inline-flex flex-none"><ProjectChip spread={spread.get(a.projectId) as ProjectSpread} compact /></span>}
-        {a.shared && <span role="img" className="inline-flex flex-none text-muted" title={t('workspace-shared')} aria-label={t('workspace-shared')} data-shared-mark><Icon name="shared" className="size-3.5" /></span>}
-        {(a.filesChanged ?? 0) > 0 && <span className="flex-none font-mono text-xs font-normal text-muted" data-files-changed><span aria-hidden>±{a.filesChanged}</span><span className="sr-only">{t('changes-files', { count: a.filesChanged ?? 0 })}</span></span>}
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5" data-agent-lines>
+        <span className="flex min-w-0 items-baseline overflow-hidden" data-agent-name-cell>
+          <span className="max-w-full flex-none truncate" data-agent-name>{visible(a.name)}</span>
+          {a.parentName && <span className="@container flex min-w-0 flex-1 items-baseline overflow-hidden">
+            {/* Use the space after the name. If the note cannot keep 3rem plus its leading gap, the tooltip still names the parent. */}
+            <span className="ms-1.5 hidden min-w-12 truncate text-xs font-normal text-muted @min-[3.375rem]:block">{t('helper-started-by', { name: visible(a.parentName) })}</span>
+          </span>}
+        </span>
+        {/* Line two: what it is doing and where; the facts at its end are cut first. */}
+        <span className="flex min-w-0 items-center gap-2 overflow-hidden text-xs font-normal text-muted" data-agent-facts>
+          <span className="flex-none" data-agent-doing>{t(`state-${a.state}`)}{a.since ? ` · ${agoShort(a.since, now)}` : ''}</span>
+          {(a.worktree?.branch || a.branch) && <span className="flex min-w-0 shrink items-center gap-1" data-agent-branch>
+            <Icon name="branch" className="size-3 flex-none" /><span className="truncate">{visible(a.worktree?.branch || a.branch || '')}</span>
+          </span>}
+          {withMachine && <span className="min-w-0 shrink truncate" data-agent-machine>{visible(a.machine)}</span>}
+          <LimitChip agent={a} compact fit />
+          {modelWords(a) && <span className="min-w-0 shrink truncate" data-model-words><span aria-hidden>{modelWords(a)?.short}</span><span className="sr-only">{modelWords(a)?.full}</span></span>}
+          {(by === 'kind' || by === 'state') && a.projectId && sharedAcross(spread.get(a.projectId)) && <span className="inline-flex flex-none"><ProjectChip spread={spread.get(a.projectId) as ProjectSpread} compact /></span>}
+          {a.shared && <span role="img" className="inline-flex flex-none" title={t('workspace-shared')} aria-label={t('workspace-shared')} data-shared-mark><Icon name="shared" className="size-3.5" /></span>}
+          {(a.filesChanged ?? 0) > 0 && <span className="flex-none font-mono text-xs font-normal text-muted" data-files-changed><span aria-hidden>±{a.filesChanged}</span><span className="sr-only">{t('changes-files', { count: a.filesChanged ?? 0 })}</span></span>}
+        </span>
       </span>
       <NoAskBadge agent={a} nested bare />
       <FinishedMark agentId={a.id} compact />
       <StatusMark state={a.state} />
     </button>}
-    {/* Rename and Close agent: the target is this row's agent. Shown on hover or focus; always on a touch screen. Where they show only
-        on hover or focus they take no room of the row (they lie over its end as a chip, so the name and the facts never give way to
-        them in a narrow list); on a touch screen, where they always show, they have room of their own. */}
-    {naming !== a.id && <span className="absolute inset-y-0 end-0 my-auto flex h-fit flex-none items-center rounded-xs bg-surface-2 opacity-0 focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100">
+    {/* Rename and Close agent: the target is this card's agent. Shown on hover or focus; always on a touch screen. Where they show only
+        on hover or focus they take no room of the card (they lie over its end as a chip); on a touch screen they have room of their own. */}
+    {naming !== a.id && <span className="absolute inset-y-0 end-0 my-auto me-1 flex h-fit flex-none items-center rounded-xs bg-surface-2 opacity-0 focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100">
       <button type="button" className="ide-iconbtn size-6" data-agent-rename={a.id} onClick={() => startNaming(a.id)} aria-label={t('agent-rename', { name: visible(a.name) })} title={t('agent-rename-short')}><Icon name="pencil" className="size-3.5" /></button>
       <CloseAgentMenu agent={a} where="row" />
     </span>}
     </div>
     <CloseConfirm agent={a} where="row" />
   </li>;
+
+  // The agents that need you, first and in every grouping but by state (which already puts them first): the decision the person owes.
+  const waiting = by === 'state' ? [] : sortByUrgency(fleet.filter((a) => !a.closed && a.state === 'needs-you'
+    && (!filter.trim() || [a.name, a.machine, a.project ?? '', a.workspace].some((x) => x.toLowerCase().includes(filter.trim().toLowerCase())))));
+  // A group's head counts what needs you and what works, so a folded group still says it.
+  const groupCounts = (list: readonly AgentTileModel[]) => {
+    const live = list.filter((a) => !a.closed);
+    const needs = live.filter((a) => a.state === 'needs-you').length;
+    const working = live.filter((a) => a.state === 'working').length;
+    return <span className="flex flex-none items-center gap-1.5 text-xs font-normal text-muted" data-group-counts>
+      {needs > 0 && <span className="inline-flex items-center gap-0.5"><StatusMark state="needs-you" />{needs}</span>}
+      {working > 0 && <span className="inline-flex items-center gap-0.5"><StatusMark state="working" />{working}</span>}
+      <span>{live.length}</span>
+    </span>;
+  };
 
   // Under 1024 px the list stacks above the panes (Console.tsx): there it keeps a height of its own (up to about a third of the window,
   // never less than its tools and a few rows) and its agents scroll inside it, so the panes' tab bar never slides over its rows (#1069).
@@ -199,8 +220,12 @@ export function Explorer({ by, onBy, spread, fleet, machines, open, current, pro
       <select value={project} onChange={e => onProject(e.target.value)} className="w-full rounded-xs py-1 text-[0.8125rem]"><option value="">{t('filter-all-projects')}</option>{projects.map(([id, p]) => <option key={id} value={id}>{t('filter-project-machines', { name: visible(p.name), count: p.machines.size })}</option>)}</select>
     </label>}
     <div className="@container flex-none px-2 pb-2"><GroupByControl by={by} onChange={onBy} /></div>
-    <nav ref={setViewport} data-agent-count={fleet.length} className="min-h-0 flex-1 overflow-y-auto px-1 pb-3 [--explorer-row-size:2rem] [@media(pointer:coarse)]:[--explorer-row-size:var(--tap)]">
+    <nav ref={setViewport} data-agent-count={fleet.length} className="min-h-0 flex-1 overflow-y-auto px-1 pb-3 [--explorer-row-size:3.25rem] [@media(pointer:coarse)]:[--explorer-row-size:var(--tap)]">
       {machines.length === 0 && fleet.length === 0 && <p className="muted px-3 py-2">{t('machines-empty')}</p>}
+      {waiting.length > 0 && <section data-needs-you className="mb-1.5 rounded-s border border-line bg-surface-1 p-1" aria-label={t('state-needs-you')}>
+        <div className="flex items-center gap-1.5 px-1.5 pb-0.5 pt-0.5 text-xs font-medium"><StatusMark state="needs-you" /><span className="flex-1">{t('state-needs-you')}</span><span className="text-muted">{waiting.length}</span></div>
+        <ExplorerRows {...rowWindow} items={waiting} idOf={agentId} renderRow={a => agentRow(a, 0, true)} />
+      </section>}
       {by !== 'machine' && flat.map((g) => {
         const key = `~${by}:${g.key}`;
         const sp = by === 'project' ? spread.get(g.key) : undefined;
@@ -213,7 +238,7 @@ export function Explorer({ by, onBy, spread, fleet, machines, open, current, pro
               {by === 'project' && <ProjectFolder colour={colour} />}
               <span className="min-w-0 flex-1 truncate">{title}</span>
               {sharedAcross(sp) && <ProjectChip spread={sp} compact />}
-              <span className="text-xs font-normal text-muted">{g.agents.length}</span>
+              {groupCounts(g.agents)}
             </button>
             {colour && <ProjectColourMenu projectId={g.key} name={title} colour={colour}
               className="ide-iconbtn size-6 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100 [@media(hover:none)]:opacity-100" />}
@@ -244,7 +269,7 @@ export function Explorer({ by, onBy, spread, fleet, machines, open, current, pro
               <span className="sr-only">{t(m?.online ? 'machine-online' : 'machine-offline')}</span>
               <span className="min-w-0 flex-1 truncate">{visible(name)}{m && sharesName(m, machines) && <code className="ms-1.5 text-xs font-normal text-muted">{visible(m.id)}</code>}</span>
               {m && !m.online && <span className="flex-none truncate text-xs font-normal text-muted" data-last-seen>{t('explorer-offline-for', { when: agoShort(m.lastSeenMs, now) })}</span>}
-              {(m?.online !== false || count > 0) && <span className="text-xs font-normal text-muted">{count}</span>}
+              {(m?.online !== false || count > 0) && groupCounts([...folders.values()].flat())}
             </button>
             {onStart && m?.online && <button type="button" className="ide-iconbtn size-6 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100" onClick={() => onStart(machine)} aria-label={t('ide-add-here', { machine: visible(name) })} title={t('ide-add-here', { machine: visible(name) })}><Icon name="plus" className="size-3.5" /></button>}
           </div>
