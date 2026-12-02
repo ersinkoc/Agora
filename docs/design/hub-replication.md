@@ -1,0 +1,211 @@
+# Hub replication: a standby that keeps up, and the takeover drill (ADR-0086 step 4, M3.9)
+
+Proposed by agent-86 on 2026-12-03 (t-815) and reviewed by agent-113 the same day: decisions 2 and 3 agreed within ADR-0086;
+decisions 1 and 4 change or answer the Accepted ADR's text, so they are **ADR-0086 Amendment B (Proposed)**, the maintainer's to
+decide; the schema (decision 5) is fine in shape and waits for decision 1. Builds on step 3 (manual takeover, done:
+`docs/design/hub-takeover.md`, a6d071aef..879125d95, ea90af470) and step 1 (export/import, fc346e308). Nothing here is built yet; the
+measurements of section 10 come first, since they depend on no decision. Decisions are marked **decision** and collected in section 11.
+
+## 0. Scope
+
+Step 3 takes over from **the last `agora hub export`**: the RPO is the export's age. Step 4 makes a **standby** machine hold a copy that
+is seconds behind, so a manual takeover loses at most the numbers of ADR-0086 section 2, and proves them with a **drill** that fails
+above them. Still manual: the owner signs every takeover (step 5 is the automatic one, three machines or more, off by default).
+
+In: the standby process and how the owner allows one; the event stream; the table feed; the semi-synchronous completion of
+revocations, device removals and approval decisions; acknowledgements to machines that follow replication; detaching a standby that
+stalls; the takeover from the standby's copy; the window's word on the standby; the drill and the measurements; the schema.
+
+Out: automatic takeover and leases (step 5); "apply again" for work that diverged on a partitioned old hub (left out of step 3 too:
+section 8 proposes it stays out); replicating anything secret (never: no `ca.key`, no `token`, no server key; ADR-0086 section 2).
+
+## 1. What the hub holds, and what reaches the standby
+
+From `crates/agora-hub/src/store.rs` today (schema version 25): the append-only `events` log (`pos`, `producer`, `seq`), and the
+tables of `EXPORTED_TABLES` (`producers`, `settings`, `devices`, `users`, `grants`, `user_devices`, `device_endorsements`,
+`device_revocations`, `passkeys`, `sessions`, `audit`, `resyncs`, `metrics_tokens`, the plugin and theme catalogs, `user_settings`,
+`user_settings_tags`, `shared_items`, `shared_item_refusals`, `task_review_projects`). The standby receives **exactly the export's
+set**, by the same allow-list: step 1's test that classifies every table `sqlite_master` lists also covers the feed (a table not
+listed never leaves; `enrollment_codes` and `signin_codes` die with a takeover, as in step 3). Three facts shape the design:
+
+- **The events log is never trimmed today** (no retention in `store.rs`); a standby copies all of it once, then the tail.
+- **Other processes write to `hub.db`** (the front door, `agora hub enroll`, the terminal client's sign-in codes; `store.rs`
+  `write_tx`): the hub process does not see every change, so the feed cannot rely on in-process hooks alone.
+- **`audit` is append-only by trigger but not a hash chain** (ADR-0086 open question 7 answered "yes, before step 4"; not built).
+  Amendment B (decision 4) has it built first, as its own change.
+
+**No bearer value is copied** (checked for agent-113 against `store.rs` and the code that writes each table; the export of step 1 and
+the takeover of step 3 carry the same set today). `sessions` holds `token_hash`, the SHA-256 of a 128-bit random token
+(`signin.rs` `new_token`, `token_hash`); `metrics_tokens` holds the SHA-256 of a 256-bit random `agm_` token (T24); `passkeys`,
+`user_devices` and `devices` hold public keys, serials and key hashes; `device_endorsements` and `device_revocations` are signed public
+facts; `audit` names a session only by its short handle (a hash of the hash). Nothing in the copy lets its holder sign in or scrape:
+replaying needs the raw token, which only the browser or the scraper holds. One value is a **guessing target**: `settings`
+`screen_password` is a salted PBKDF2-SHA256 hash (600,000 rounds, `password.rs`), so a stolen `standby.db`, like a stolen export or
+backup, lets an attacker guess the screen password offline at that cost. It stays in the copy (a takeover must keep the screen password,
+ADR-0067) and T103 says so. `hub.group_id` is copied too; the standby's own node already holds it in its record.
+
+## 2. The standby
+
+**Who may be one.** A machine whose node is enrolled in the group and that the owner allowed: "Let this machine take over" on the
+machine's card in the owner's full window, or `agora hub standby allow MACHINE` on a machine with an owner terminal key. It is an
+owner-signed **standby grant** (the same signing as the hub record: an owner's own device, `trusted-devices.owners` on machines,
+`Hub::owner_device_key` on the hub), kept by the hub in `settings` and as a hub event, audited, and withdrawn the same way.
+
+**Decision 1 (certificate).** ADR-0086 section 1 says a certificate of a new usage, `hub-standby`. Proposed instead: the standby uses
+**its node's own certificate** (the machine is already enrolled, ADR-0085 renews it, a revocation of the machine ends it), and the hub
+serves replication only to a node id that holds a standby grant. A new usage would add a second enrolment, renewal and revocation path
+for the same machine with nothing gained: the grant is what authorises, and it is signed by the owner, not by the hub. The ADR's intent
+(a security grant the owner gives explicitly, never silent) is kept.
+
+**The process.** `agora hub standby run` (a second unit beside the node, installed by `agora hub standby enable` once the machine holds
+a grant; `agora service install` offers it on such a machine; the per-OS unit is `servicecmd.rs`'s, as for the hub and the node). It:
+- listens on **nothing** (no client port, no node port; the panel's loopback endpoint of ADR-0086 section 1 is not needed in step 4:
+  the takeover is `agora hub takeover --from-standby` on the machine);
+- dials the hub the node dials (the node's `link` URL and the record's addresses, the node's pinned CA, the node's certificate) and
+  speaks only the replication streams of section 5;
+- keeps `<standby dir>/standby.db`, written through `write_private` (owner-only on Unix, private ACL on Windows), never opened by a
+  serving hub until a takeover imports it;
+- keeps nothing secret of the hub, and shows in `agora status` as "standby: N s behind" or "standby: not connected (since …)".
+
+**When the owner withdraws the grant** (the same card, or `agora hub standby withdraw MACHINE`; an owner-signed
+`StandbyGrantWithdrawn`), the hub ends the standby's connection with it and refuses the next one (`hub.standby_not_allowed`). A standby
+given the **signed withdrawal** (on its connection, or in the record of grants it fetches when refused) checks the signature against
+its node's owner devices, then stops replicating, **deletes `standby.db`** (and its journal files) and keeps only a small marker
+(`withdrawn` with the time and the signer); `agora status` then says "standby: withdrawn by the owner on <date>; its copy was deleted",
+and the unit stays idle until a new grant (or `agora hub standby disable` removes it). Deleting is the point of withdrawing: the copy
+holds the people, their devices and the guessing target above, and a machine the owner no longer trusts to take over has no use for it.
+A refusal **without** a signed withdrawal (a hub restored from an export older than the grant, or a hub that lies) only stops
+replication: the copy is kept and marked "not allowed by the hub since <time>", so an unsigned word can never make every standby throw
+its copy away while the hub is in doubt.
+
+On Windows the standby only dials out, so it needs no firewall rule; the rule of ADR-0086 section 8 is created at the takeover step, as
+in step 3 (a machine without it is not offered as a takeover target).
+
+## 3. The event stream
+
+The standby asks for "every event after `pos` N", the resume the windows and the machines already use (`EventStore::events_after`, pages
+by position), and the hub then sends each event as it is stored. The standby appends each **with the hub's `pos`, `producer` and `seq`
+unchanged** (a new `append_replica` in `store.rs`: refuses a `pos` that is not the next one, so a gap is a resync, never a hole) and
+acknowledges `pos` after its commit. Batches: as many events as fit one frame (`DEFAULT_MAX_PAYLOAD`), acknowledged per batch.
+
+**First copy.** A standby that holds nothing, or whose `pos` is ahead of the hub's (another group, or a hub restored to an older
+export), starts from a **snapshot**: the hub makes an export (`export_to`, the step 1 path, so the same allow-list) into its own
+folder, streams it in chunks, and deletes it; the standby verifies it (`verify`, the group id against its grant) and replaces
+`standby.db` atomically (write beside, `fsync`, rename). The stream then resumes after the snapshot's last `pos`. The same path repairs
+a standby whose `pos` the hub does not know.
+
+## 4. The table feed
+
+The other tables are small and mutable, so they are not log-shipped (ADR-0086 section 2, option A). Every **30 s**, and **at once**
+after a security-relevant change made in the hub process (a revocation, an endorsement, an enrolment, a user, role or grant change, a
+device registration or removal), the hub computes a **digest per table** (SHA-256 over its rows in primary-key order) and sends the
+tables whose digest changed since the standby's last acknowledged one, each as its rows, chunked. Changes made by other processes are
+caught by the 30 s round. `audit` is append-only, so it goes by its tail (rows after the standby's last `id`), not whole.
+
+The standby applies one feed message in **one transaction** (delete the table's rows, insert the received ones), so a table is never
+seen half replaced, and acknowledges the feed's sequence number after commit.
+
+**Decision 2 (feed format).** Rows as the schema's own message (`ReplicaTable { name, columns, rows }` with typed cells) rather than a
+SQLite file per round: no file is written on the hub for it, and the standby's schema version is checked per message. A standby on an
+older schema refuses the feed (`hub.standby_schema`) and says so in `agora status`; an update of the standby machine fixes it.
+
+## 5. Schema (additive; needs agent-113's OK under the maintainer's standing approval)
+
+New messages in `schema/agora/v1/`, new capability `hub.standby`, new streams on the replication connection only (never on a node's
+link):
+- `StandbyGrant { group_id, node_id, issued_at_ms, signer_device_id, signature }` and `StandbyGrantWithdrawn { … }` (signed bytes
+  `agora-standby-grant-v1`, golden fixtures, signed like the hub record);
+- `ReplicaHello { group_id, epoch, after_pos, feed_seq, schema_version }` from the standby, answered by `ReplicaWelcome { epoch,
+  last_pos, snapshot: bool }` or an error (`hub.standby_not_allowed`, `hub.standby_schema`, `hub.superseded`);
+- `ReplicaEvents { events: [StoredEvent] }`, `ReplicaSnapshotChunk { offset, bytes, last }`, `ReplicaTable { feed_seq, name,
+  digest, rows, last }`, `ReplicaAck { pos, feed_seq }`.
+
+Error codes with locale lines: `hub.standby_not_allowed`, `hub.standby_schema`, `hub.standby_behind` (a takeover from a copy older
+than the owner allowed, section 7).
+
+## 6. What waits for the standby
+
+**Semi-synchronous completion** (ADR-0086 section 2). While at least one standby is attached, the hub answers a revocation (device,
+machine, endorsement), a device removal and an approval decision as done only after a standby acknowledged the event or feed sequence
+that carries it, waiting at most **2 s**; then it answers anyway and writes "not replicated" to the audit. Without a standby nothing
+changes. The wait is on the request's own task, never on the store's lock or the node loop.
+
+**Acknowledgements to machines follow replication.** While a standby is attached, the hub acknowledges a machine's events only up to
+the highest `seq` whose stored `pos` the standby acknowledged (per connection, a small queue of `(seq, pos)` since the last ack,
+`server/node.rs`). So an event a machine produced is always on the standby or still in that machine's buffer: **node-produced events
+lose nothing** in a takeover. The cost is a machine's buffer holding up to the replication lag; the drill measures it.
+
+**Detach on stall.** A standby that has not acknowledged for **60 s** is detached: acknowledgements and completions stop waiting for it
+at once, the audit says so, and the owner's window says "the standby is behind" (UI words: "standby machine", never "hub" or "node").
+It reattaches by itself when it catches up.
+
+## 7. The takeover from the standby
+
+`agora hub takeover --from-standby [--listen ADDR] [--name N]… [--yes --old-hub NAME]` on the standby machine: step 3's takeover with
+`standby.db` as the export (the same tables, so the same import, CA rotation, signed record, step-down by proof and partition
+behaviour). Before the change it stops the standby process, verifies `standby.db` and says how far behind the copy is (its last event's
+time and the time of its last feed) beside step 3's "machines that will have to join again". With `--yes`, a copy older than
+`--max-behind` (default 5 minutes) is refused (`hub.standby_behind`) so an unattended takeover never brings back a stale copy silently.
+
+The old hub, when it comes back, steps down on a machine's proof exactly as in step 3; its standby connection (if it was itself a
+standby of someone) is refused with `hub.superseded`.
+
+## 8. What is lost, and divergent work
+
+Node-produced events: none (section 6). Revocations, device removals, approval decisions: none while a standby was attached. Other
+hub-produced events (board edits from windows, task changes, chat the hub stored, audit rows, `NodeLink` history): at most the stream
+lag (target 5 s) and the tables at most the feed's period (30 s). Leases and tasks that existed only in the lost window are rebuilt from
+ADR-0055 resync where an agent still holds them, and shown as lost otherwise (as in step 3).
+
+**Decision 3.** "Apply again" for work a partitioned old hub accepted after the fork (step 3 left it out): proposed to stay out of step 4
+too. The old hub keeps that suffix in `superseded-<epoch>.db` (step 3); a later step can offer it to the owner as a list. Step 4's
+numbers do not depend on it.
+
+## 9. The drill (`crates/agora/tests/takeover_drill.rs`, real processes, like `restore_drill.rs`)
+
+Hub A, standby B, machines N1 and N2 running `agora-fake-agent` agents that keep producing events, a window client that keeps editing the
+board (a task changed every 100 ms), and an owner device that revokes a device while load runs. Then `kill -9` A at a moment chosen by
+the test (after a revocation's completion, before the next feed round), and `agora hub takeover --from-standby --yes` on B. It measures
+and fails above:
+- **node-produced events lost: 0** (every `seq` each machine produced is on B's board, or still in that machine's buffer and arrives);
+- **revocations lost: 0** (the revoked device is refused by B);
+- **hub-produced events lost ≤ 5 s** (A's `hub.db` is read after the kill, WAL included, and compared with B's by `pos` and time);
+- **table changes lost ≤ 30 s** (the last board edit and the last user change on A against B);
+- **RTO ≤ 60 s** from the takeover command to a window on B seeing every machine, with **no agent stopped** (the key assertion of
+  step 3, again);
+- the old hub, restarted, steps down on N1's proof and serves nobody.
+
+Plus a stall case (B paused with SIGSTOP for 70 s: detached at 60 s, machines' acknowledgements and completions stop waiting, B catches
+up after SIGCONT) and a cold start (B with an empty folder takes the snapshot, then the stream).
+
+It runs with the other tests (Linux; macOS and Windows on the by-hand CI, ADR-0086's Windows notes apply), and its numbers go in the
+commit message.
+
+## 10. Measurements (to fix ADR-0086's numbers)
+
+On blackview, with the drill's load and with a hub of the size blackview's own reaches: the stream lag (median, p99), the feed's time
+and bytes per round, a machine's buffer growth while acknowledgements wait for the standby, the extra CPU and memory on the hub per
+standby, `standby.db` size against `hub.db`, and the snapshot's time for that size. Budgets (ADR-0022): replication runs off the node
+loop and the store's lock; no allocation per terminal frame (terminal bytes are never stored, so never replicated).
+
+## 11. Decisions
+
+1. The standby uses its node's own certificate and an owner-signed standby grant, not a new `hub-standby` certificate usage (section
+   2). **ADR-0086 Amendment B, Proposed: the maintainer decides.** agent-113 agrees technically.
+2. The feed carries rows in schema messages with a per-table digest, not SQLite files (section 4). **Agreed** (agent-113,
+   2026-12-03), within the ADR.
+3. "Apply again" stays out of step 4 (section 8). **Agreed** (agent-113, 2026-12-03), within the ADR.
+4. The audit hash chain (ADR-0086 open question 7) is built first, as its own change, so the drill can also check that the chain links
+   across the takeover. **ADR-0086 Amendment B, Proposed: the maintainer decides.**
+5. The schema of section 5: its shape is fine (agent-113); it follows decision 1, so it waits for Amendment B.
+
+## 12. Build order (each one commit; hub, node and schema ones reviewed before main)
+
+1. The audit hash chain (if decision 4 says first).
+2. Schema (section 5) with fixtures; `check-schema`.
+3. The standby grant: window card, `agora hub standby allow|withdraw`, hub storage and audit.
+4. The hub's replication server: snapshot, event stream, table feed (digests), acknowledgements; detach on stall.
+5. The standby process: `agora hub standby run|enable`, `standby.db`, `agora status`.
+6. Semi-synchronous completion and replication-aware acknowledgements.
+7. `agora hub takeover --from-standby`.
+8. The drill, the stall and cold-start cases, the measurements; ADR-0086 "Built" and its numbers fixed.

@@ -302,7 +302,7 @@ with agent-113 under the maintainer's approval of 2026-12-02, within this ADR's 
   dials the record's addresses after its link's, `agora status`); the window's card that drafts and signs the record (25f5cc661);
   `agora hub record` (416e6339a). Step 2 is done.
 
-Step 3 (manual takeover), being built: the design agreed with agent-113 on 2026-12-02 is `docs/design/hub-takeover.md`. It keeps this
+Step 3 (manual takeover), built (a6d071aef..879125d95, 2026-12-03; ea90af470 closes the old CA after its window): the design agreed with agent-113 on 2026-12-02 is `docs/design/hub-takeover.md`. It keeps this
 ADR's choices (option E, fencing by epoch, manual only), and adds:
 - no dormant standby service yet (step 4, where replication needs it);
 - the CLI signs with the machine's terminal key;
@@ -311,6 +311,10 @@ ADR's choices (option E, fencing by epoch, manual only), and adds:
 - a hub steps down only on a machine's proof (`Hello.hub_record`) and stays down;
 - "apply again" for divergent work waits for step 4.
 
+Step 4 (continuous replication with a drill): design proposed in `docs/design/hub-replication.md` (2026-12-03). agent-113 agreed
+to its feed format and to leaving "apply again" out; the standby's certificate and the audit hash chain first are Amendment B
+(Proposed, below), and the schema waits for it. The measurements (its section 10) come first.
+
 ## Amendment (2026-11-17): the Windows measurements
 After the first text, the Windows developer measured on a real Windows 11 machine (release 0.3.16, hub started non-elevated as a logon task would, 39 minutes) and reviewed section 8.
 Four changes, applied in place above and listed here so the history is visible:
@@ -318,6 +322,34 @@ Four changes, applied in place above and listed here so the history is visible:
 2. The Windows Security Alert prompt is never relied on; Agora creates its own scoped rule before the hub first listens, removes it on uninstall, and a machine without it is not a takeover target.
 3. Hub state is never copied as files or as the folder; `ca.key` and `token` are excluded by construction (section 2; step 1 loses `--with-ca-key`).
 4. "The binary is code-signed" was not true and is removed; ADR-0077 signing is a prerequisite of step 5 on Windows.
+
+## Amendment B. The standby's certificate, and the audit hash chain first (step 4)
+
+Status: Proposed
+Date: 2026-12-03
+
+Proposed by agent-86 with agent-113's technical agreement, from step 4's design (`docs/design/hub-replication.md`, decisions 1 and 4).
+The maintainer decides; until then step 4 builds nothing that depends on it (its measurements come first).
+
+**What changes.**
+1. Section 1: a standby is **not** given a certificate of a new usage (`hub-standby`). It authenticates with its machine's own node
+   certificate (enrolled under ADR-0015, renewed under ADR-0085, ended by the machine's revocation), and the hub serves replication only
+   to a machine that holds an **owner-signed standby grant**: signed by one of the owner's own devices exactly as the hub record is
+   (`trusted-devices.owners` on machines, the owner's devices on the hub), kept by the hub as a hub event and in its settings, audited,
+   and withdrawn by an owner-signed withdrawal, on which the standby deletes its copy.
+2. Section 9, open question 7 (an audit hash chain, answered "yes, before step 4"): it is built **first**, as its own change, before
+   any replication code, so a takeover row links the chain across the epoch and step 4's drill checks it. Its exact shape (the fields
+   covered, and how the one allowed change of a row's outcome from `sent` is covered) is decided in that change, reviewed before main.
+
+**Why.** A new certificate usage would add a second enrolment, renewal and revocation path for a machine that is already enrolled,
+with nothing gained: what authorises a standby is the owner's decision, and the grant carries that decision signed by the owner, not by
+the hub. Revoking the machine still ends everything at once. The chain first makes "continuity across an epoch" something the drill can
+prove rather than claim.
+
+**What stays.** A standby exists only by the owner's **explicit** grant, never silently and never by default (section 1, open question
+6); the grant is visible on the machine's card, audited, and withdrawable at any time; no CA key and no secret reaches a standby
+(sections 2 and 3); the takeover is still signed by the owner (section 4). The schema for step 4 (standby grant and replication
+messages, `docs/design/hub-replication.md` section 5) is additive and follows this amendment.
 
 ## 9. Open questions, with the proposed answer
 1. **Automatic or manual takeover first?** Manual first (steps 1 to 4); automatic (step 5) only after the manual path has run for a release and only with three machines.
