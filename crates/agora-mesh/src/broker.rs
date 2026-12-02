@@ -39,6 +39,13 @@ pub struct Limits {
     pub max_leases_held: usize,
     /// t-568: dependencies one task may name, each counted once.
     pub max_depends_on: usize,
+    /// G020: bytes of one task title. Every window's snapshot carries every task's title whole, so titles are short; the detail keeps
+    /// `max_body_bytes`.
+    pub max_title_bytes: usize,
+    /// G020: bytes of one lease path, and of all the paths one agent holds under leases together. Every window's snapshot carries
+    /// every live lease whole.
+    pub max_lease_path_bytes: usize,
+    pub max_lease_bytes_held: usize,
     /// t-568: tasks one agent may create per `window_ms` through its own calls (a hub's restore of a joining node's tasks is not
     /// counted). Messages have their own count.
     pub tasks_per_window: usize,
@@ -57,6 +64,9 @@ impl Default for Limits {
             max_lease_paths: 64,
             max_leases_held: 256,
             max_depends_on: 32,
+            max_title_bytes: 512,
+            max_lease_path_bytes: 1024,
+            max_lease_bytes_held: 32 * 1024,
             tasks_per_window: 30,
         }
     }
@@ -176,6 +186,8 @@ pub enum MeshError {
     /// `ask` names an agent on another node: questions stay on the asker's node (the address as resolved).
     RecipientRemote(String),
     BodyTooLarge,
+    /// G020: a task title over `max_title_bytes` (`mesh.body_too_large` with that limit).
+    TitleTooLarge,
     TooManyRefs,
     /// t-568: more lease paths in one call, paths held, or dependencies of one task than the limit given (`mesh.too_many_refs`).
     TooManyItems(usize),
@@ -203,6 +215,8 @@ pub enum MeshError {
         expires_at_ms: u64,
     },
     LeaseInvalidPath(String),
+    /// G020: a lease path over `max_lease_path_bytes` (`lease.invalid_path` with its start, cut to the limit, and the limit).
+    LeasePathTooLong(String),
     /// A lease must last at least a moment.
     LeaseZeroTtl,
     LeaseUnknown(String),
@@ -226,6 +240,9 @@ impl MeshError {
             }
             Self::BodyTooLarge => {
                 Error::new(ErrorCode::MeshBodyTooLarge).with("limit", limit(limits.max_body_bytes))
+            }
+            Self::TitleTooLarge => {
+                Error::new(ErrorCode::MeshBodyTooLarge).with("limit", limit(limits.max_title_bytes))
             }
             Self::TooManyRefs => {
                 Error::new(ErrorCode::MeshTooManyRefs).with("limit", limit(limits.max_refs))
@@ -270,6 +287,9 @@ impl MeshError {
             Self::LeaseInvalidPath(p) => {
                 Error::new(ErrorCode::LeaseInvalidPath).with("path", p.as_str())
             }
+            Self::LeasePathTooLong(p) => Error::new(ErrorCode::LeaseInvalidPath)
+                .with("path", p.as_str())
+                .with("limit", limit(limits.max_lease_path_bytes)),
             Self::LeaseZeroTtl => {
                 Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "ttl_s")
             }
@@ -1471,6 +1491,10 @@ impl Mesh {
         if title.len().max(detail.len()) > self.limits.max_body_bytes {
             return Err(MeshError::BodyTooLarge);
         }
+        // G020: and every window's snapshot carries each title whole.
+        if title.len() > self.limits.max_title_bytes {
+            return Err(MeshError::TitleTooLarge);
+        }
         // t-568: each dependency once, and at most `max_depends_on` of them.
         let mut deps: Vec<TaskId> = Vec::new();
         for d in depends_on {
@@ -1967,6 +1991,15 @@ impl Mesh {
         if paths.len() > self.limits.max_lease_paths {
             return Err(MeshError::TooManyItems(self.limits.max_lease_paths));
         }
+        // G020: every window's snapshot carries each live lease whole, so a path is short.
+        let max_path = self.limits.max_lease_path_bytes;
+        if let Some(long) = paths.iter().find(|p| p.len() > max_path) {
+            let mut end = max_path;
+            while !long.is_char_boundary(end) {
+                end -= 1;
+            }
+            return Err(MeshError::LeasePathTooLong(long[..end].to_string()));
+        }
         if !self.ids_open(1) {
             return Err(MeshError::IdsUnreserved);
         }
@@ -1999,6 +2032,18 @@ impl Mesh {
             .count();
         if holding.len() + new > max_held {
             return Err(MeshError::TooManyItems(max_held));
+        }
+        // G020: the paths the caller keeps (those this call does not name again) and those it names stay within one byte budget.
+        let max_bytes = self.limits.max_lease_bytes_held;
+        let kept: usize = table
+            .all()
+            .iter()
+            .filter(|l| &l.holder == by && l.expires_at_ms > now_ms)
+            .filter(|l| !keys.contains(fold_path(&l.path).as_ref()))
+            .map(|l| l.path.len())
+            .sum();
+        if kept + unique.iter().map(|p| p.len()).sum::<usize>() > max_bytes {
+            return Err(MeshError::TooManyItems(max_bytes));
         }
         // A failed call restores the original spelling and expiry of the caller's renewed leases.
         let held: BTreeMap<_, _> = table
@@ -2897,12 +2942,16 @@ mod tests {
         let mut m = mesh();
         let max = Limits::default().max_body_bytes;
         let (fits, over) = ("x".repeat(max), "x".repeat(max + 1));
-        let t = m.task_create(&id("a"), &fits, &fits, &[]).unwrap();
-        for (title, detail) in [(&over, &fits), (&fits, &over)] {
-            assert_eq!(
-                m.task_create(&id("a"), title, detail, &[]),
-                Err(MeshError::BodyTooLarge)
-            );
+        // G020: a title has its own, shorter limit.
+        let title_max = Limits::default().max_title_bytes;
+        let (title, long_title) = ("t".repeat(title_max), "t".repeat(title_max + 1));
+        let t = m.task_create(&id("a"), &title, &fits, &[]).unwrap();
+        for (title, detail, err) in [
+            (&over, &fits, MeshError::BodyTooLarge),
+            (&title, &over, MeshError::BodyTooLarge),
+            (&long_title, &fits, MeshError::TitleTooLarge),
+        ] {
+            assert_eq!(m.task_create(&id("a"), title, detail, &[]), Err(err));
         }
         m.task_claim(&id("a"), t.as_str()).unwrap();
         assert_eq!(

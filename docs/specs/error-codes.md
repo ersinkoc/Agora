@@ -91,8 +91,8 @@ or a local response timeout has a localized retry message.
 | `mesh.recipient_unknown` | `to` | |
 | `mesh.recipient_remote` | `to` | An `ask` names a `<node>/<agent>` address that is not an agent of this node (another machine's, or a node name mistyped: the broker keeps no list of nodes): questions are answered only on the asker's machine; send a message to reach another one |
 | `mesh.rate_limited` | — | Too many messages from this agent in the rate window, or too many tasks it created (30 a minute, counted apart) |
-| `mesh.body_too_large` | `limit` | Message body over the size limit; pass a reference instead |
-| `mesh.too_many_refs` | `limit` | Too many references on one message (20), dependencies of one task (32), paths in one `lease_acquire` (64), or paths one agent holds under leases (256) |
+| `mesh.body_too_large` | `limit` | Message body over the size limit; pass a reference instead. Also a task title over 512 bytes (G020) |
+| `mesh.too_many_refs` | `limit` | Too many references on one message (20), dependencies of one task (32), paths in one `lease_acquire` (64), or paths one agent holds under leases (256), or their bytes together (32 KiB, G020) |
 | `mesh.too_many_asks` | `limit` | Too many unanswered `ask`s from this agent |
 | `mesh.timeout` | — | An `ask` got no reply in time, or an `agent_wait` ended before the helper reached the state |
 | `mesh.folder_not_allowed` | `folder` | ADR-0057: a helper's folder must be the asking agent's own folder or below it; an outside folder only with the user's single approval naming it (never a grant), and another machine is not offered |
@@ -110,7 +110,7 @@ or a local response timeout has a localized retry message.
 | `task.blocked` | `task_id`, `depends_on` | A dependency of the task is not done |
 | `task.not_owner` | `task_id` | Only the claiming agent may do this to the task |
 | `lease.not_found` | `lease_id` | No such lease held by the caller |
-| `lease.invalid_path` | `path` | Empty path, one containing `..`, an absolute one, or one with a glob character (`*`, `?`; a lease names paths, a folder covering what is below it) |
+| `lease.invalid_path` | `path`, `limit`? | Empty path, one containing `..`, an absolute one, or one with a glob character (`*`, `?`; a lease names paths, a folder covering what is below it); with `limit`, a path over 1 KiB, `path` then its start (G020) |
 | `files.not_found` | `path` | |
 | `files.too_large` | `path`, `limit` | |
 | `files.outside_root` | `path` | Path escapes the worktree (`..`, absolute, or a symlink leading out), or a symlink never resolves (its target is missing, it points to itself, or a ring of links) |

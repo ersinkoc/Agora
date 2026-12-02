@@ -2101,7 +2101,7 @@ mod tests {
         let big = "x".repeat(Limits::default().max_body_bytes - 16);
         for i in 0..claimed_by_b {
             let t = m
-                .task_create(&idb, &format!("held {i} {big}"), &big, &[])
+                .task_create(&idb, &format!("held {i}"), &big, &[])
                 .unwrap();
             m.task_claim(&idb, t.as_str()).unwrap();
         }

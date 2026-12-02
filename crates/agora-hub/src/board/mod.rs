@@ -1726,6 +1726,8 @@ impl Boards {
         self.sync(mesh, view, project, now_ms);
         mesh.expire_leases(now_ms);
         let max_text = mesh.limits().max_body_bytes;
+        // G020: a title the node kept from before the title limit lands cut, not refused.
+        let max_title = mesh.limits().max_title_bytes;
         for l in work.leases.iter().take(MAX_JOIN_LEASES) {
             if l.expires_at_ms <= now_ms {
                 continue;
@@ -1755,7 +1757,7 @@ impl Boards {
         }
         let running: BTreeSet<AgentId> = mesh.agent_ids().into_iter().collect();
         for t in work.tasks.iter().take(MAX_JOIN_TASKS) {
-            let (title, detail) = (cut(&t.title, max_text), cut(&t.detail, max_text));
+            let (title, detail) = (cut(&t.title, max_title), cut(&t.detail, max_text));
             // The node already let the task go, so it must land: when its creator is not running (it ended, or the hub has not
             // seen it yet) the board itself is named as the creator.
             let creator = AgentId::new(format!("{node}/{}", t.creator_agent_id));

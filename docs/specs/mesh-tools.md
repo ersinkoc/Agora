@@ -101,14 +101,17 @@ list, as today; past its cap that is `mesh.body_too_large`.
   at most 64 paths in one `lease_acquire` and hold at most 256 paths under leases at once (a path it holds already is renewed,
   not counted again), and give a task at most 32 dependencies, each kept once however often it is named (`mesh.too_many_refs`
   with `limit`; nothing is granted or created). Each path granted is one `LeaseGranted` event to the hub, so one call cannot
-  make tens of thousands of them.
+  make tens of thousands of them. Every window's snapshot carries each live lease and each task's title whole, so they are short
+  (G020): a lease path is at most 1 KiB (`lease.invalid_path` with its start and `limit`), the paths one agent holds at most 32 KiB
+  together (`mesh.too_many_refs` with `limit`; a path named again is counted once, an ended lease not at all), and a task title at
+  most 512 bytes (`mesh.body_too_large` with `limit`). A shared board landing a joining node's tasks cuts an older, longer title.
 - Lease comparison normalizes each path to Unicode NFC, then folds each character to uppercase and lowercase on every machine
   because a project can contain checkouts on different file systems. This treats canonical spellings such as composed and
   decomposed accented characters as the same path. The fold errs toward blocking when spellings might refer to one path, including
   expansions such as `ß` → `ss` and `ﬁ` → `fi`. The board displays the spelling supplied with the grant. Folders cover children
   at path-component boundaries.
-- Message bodies are size-limited; large content is passed by reference (path, commit, task). A task's title, detail and
-  summary have the same limit (`mesh.body_too_large`), and so do a message's or handoff's `refs` taken together.
+- Message bodies are size-limited; large content is passed by reference (path, commit, task). A task's detail and summary have
+  the same limit (`mesh.body_too_large`; its title the shorter one above), and so do a message's or handoff's `refs` taken together.
 - All mesh traffic is in the audit log.
 
 ## MCP conversation (`agora-mesh::mcp`)
