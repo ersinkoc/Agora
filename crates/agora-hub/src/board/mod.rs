@@ -8,7 +8,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
-use agora_core::{AgentId, LeaseTable, TaskId};
+use agora_core::lease::{fold_path, normalize_acquire_path, paths_overlap};
+use agora_core::{AgentId, LeaseError, LeaseTable, TaskId};
 use agora_mesh::broker::{AgentInfo, Limits, Mesh, ReviewReport};
 use agora_mesh::mcp::{
     board_tool, channel_text, protocol_error_result, send_message_args, SendMessageArgs,
@@ -145,6 +146,21 @@ fn notice_to(to: &str, body: Value) -> Option<Notice> {
         to_agent: to_agent.to_string(),
         body: body.to_string(),
     })
+}
+
+fn lease_conflict_notices(path: &str, refused: &str, kept: &str) -> impl Iterator<Item = Notice> {
+    [
+        notice_to(
+            refused,
+            json!({"board": "lease_refused", "path": path, "holder": kept}),
+        ),
+        notice_to(
+            kept,
+            json!({"board": "lease_conflict", "path": path, "other": refused}),
+        ),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 /// What [`Boards::merge_snapshots`] made of several boards (ADR-0115, #1150).
@@ -851,19 +867,20 @@ impl Boards {
         // or one above or below it (`src` and `src/a.rs`), never with its own holder's. `refused` names, for each lease that loses,
         // the holder that keeps the path it overlaps. A path the board cannot take is left to `load`, as before.
         let mut table = agora_core::LeaseTable::new();
+        let lease_key =
+            |path: &str, holder: &str| (fold_path(path).into_owned(), holder.to_string());
         let mut refused = BTreeMap::<(String, String), String>::new();
         for pass_gone in [false, true] {
             for (path, holder, expires) in all_leases.iter().filter(live).filter_map(fields) {
-                if gone(&holder) != pass_gone
-                    || refused.contains_key(&(path.clone(), holder.clone()))
-                {
+                let key = lease_key(&path, &holder);
+                if gone(&holder) != pass_gone || refused.contains_key(&key) {
                     continue;
                 }
                 let by = AgentId::new(&holder);
                 if let Err(agora_core::LeaseError::Conflict { holder: kept, .. }) =
                     table.acquire(&path, &by, now_ms, expires - now_ms)
                 {
-                    refused.insert((path, holder), kept.as_str().to_string());
+                    refused.insert(key, kept.as_str().to_string());
                 }
             }
         }
@@ -875,7 +892,8 @@ impl Boards {
             let Some((path, holder, expires)) = fields(l) else {
                 continue;
             };
-            if !passed.insert((path.clone(), holder.clone())) {
+            let key = lease_key(&path, &holder);
+            if !passed.insert(key.clone()) {
                 continue;
             }
             // An ended lease whose holder keeps a live one on that path was passed on above.
@@ -883,21 +901,14 @@ impl Boards {
                 leases.push(l.clone());
                 continue;
             }
-            let Some(kept) = refused.get(&(path.clone(), holder.clone())).cloned() else {
+            let Some(kept) = refused.get(&key).cloned() else {
                 leases.push(l.clone());
                 continue;
             };
             let mut ended = l.clone();
             ended["expires_at_ms"] = json!(0);
             leases.push(ended);
-            notices.extend(notice_to(
-                &holder,
-                json!({"board": "lease_refused", "path": path, "holder": kept}),
-            ));
-            notices.extend(notice_to(
-                &kept,
-                json!({"board": "lease_conflict", "path": path, "other": holder}),
-            ));
+            notices.extend(lease_conflict_notices(&path, &holder, &kept));
         }
         // Each part was stored through its own position. The merged board keeps the earliest as `through` (an older hub reads only that,
         // the safe way: a run that began after any part was stored never inherits), and each holder's own part's position in
@@ -1004,13 +1015,13 @@ impl Boards {
         now_ms: u64,
         retained: BTreeMap<TaskId, AgentId>,
         node_starts: &BTreeMap<String, u64>,
-    ) {
+    ) -> Vec<Notice> {
         use agora_mesh::broker::{TaskEntry, TaskStatus};
         let Ok(v) = serde_json::from_slice::<Value>(bytes) else {
-            return;
+            return Vec::new();
         };
         let Some(task_values) = v["tasks"].as_array() else {
-            return;
+            return Vec::new();
         };
         let qualified_agent = |id: &str| {
             id.split_once('/').is_some_and(|(node, agent)| {
@@ -1024,24 +1035,24 @@ impl Boards {
                 || (!task["summary"].is_null() && task["summary"].as_str().is_none())
                 || (!task["parent_task_id"].is_null() && !task["parent_task_id"].is_string())
             {
-                return;
+                return Vec::new();
             }
             let Some(dependencies) = task["depends_on"].as_array() else {
-                return;
+                return Vec::new();
             };
             if dependencies
                 .iter()
                 .any(|dependency| !dependency.is_string())
                 || task["done"].as_bool().is_none()
             {
-                return;
+                return Vec::new();
             }
             if let Some(owner) = task["owner"].as_str() {
                 if !qualified_agent(owner) {
-                    return;
+                    return Vec::new();
                 }
             } else if !task["owner"].is_null() {
-                return;
+                return Vec::new();
             }
         }
         let text = |t: &Value, k: &str| t[k].as_str().unwrap_or("").to_string();
@@ -1053,10 +1064,10 @@ impl Boards {
                 None
             } else {
                 let Some(meta) = stored_review(&t["review"]) else {
-                    return;
+                    return Vec::new();
                 };
                 let Some(summary) = t["summary"].as_str() else {
-                    return;
+                    return Vec::new();
                 };
                 let r = &meta.metadata;
                 let state_ok = match r.state() {
@@ -1083,7 +1094,7 @@ impl Boards {
                         .check_content(summary, &meta.refs)
                         .is_err()
                 {
-                    return;
+                    return Vec::new();
                 }
                 Some(meta)
             };
@@ -1119,10 +1130,10 @@ impl Boards {
             });
         }
         let Some(next) = v["next"].as_u64() else {
-            return;
+            return Vec::new();
         };
         if next == 0 || next == u64::MAX {
-            return;
+            return Vec::new();
         }
         let mut ids = BTreeMap::new();
         for (value, task) in task_values.iter().zip(&tasks) {
@@ -1132,13 +1143,13 @@ impl Boards {
                 .strip_prefix("t-")
                 .and_then(|value| value.parse::<u64>().ok())
             else {
-                return;
+                return Vec::new();
             };
             if number == 0 || number >= next || ids.insert(task.id.clone(), number).is_some() {
-                return;
+                return Vec::new();
             }
             if value["done"].as_bool() == Some(true) && task.owner.is_none() {
-                return;
+                return Vec::new();
             }
         }
         // A dependency names a task of this board, or an id below `next` that no task has: a merge (ADR-0115) points a dependency
@@ -1158,7 +1169,7 @@ impl Boards {
                 .iter()
                 .any(|dependency| !ids.contains_key(dependency) && !placeholder(dependency))
         }) {
-            return;
+            return Vec::new();
         }
         // Bound a task's ancestry walk as well as its fan-out. This also rejects cycles and dangling parents.
         use agora_mesh::broker::{MAX_TASK_CHILDREN, MAX_TASK_TREE_LEVELS};
@@ -1170,16 +1181,18 @@ impl Boards {
             let count = child_counts.entry(parent).or_insert(0);
             *count += 1;
             if *count > MAX_TASK_CHILDREN {
-                return;
+                return Vec::new();
             }
             let mut ancestor = Some(parent);
             for _ in 1..MAX_TASK_TREE_LEVELS {
                 let Some(id) = ancestor else { break };
-                let Some(task) = by_id.get(id) else { return };
+                let Some(task) = by_id.get(id) else {
+                    return Vec::new();
+                };
                 ancestor = task.parent_task_id.as_ref();
             }
             if ancestor.is_some() {
-                return;
+                return Vec::new();
             }
         }
         // Depth-first, without recursion: 0 not seen, 1 on the current path, 2 done.
@@ -1204,7 +1217,7 @@ impl Boards {
                             mark.insert(next_dep, 1);
                             stack.push((next_dep, 0));
                         }
-                        1 => return,
+                        1 => return Vec::new(),
                         _ => {}
                     }
                 } else {
@@ -1213,9 +1226,12 @@ impl Boards {
             }
         }
         let Some(lease_values) = v["leases"].as_array() else {
-            return;
+            return Vec::new();
         };
+        let mut notices = Vec::new();
         let mut lease_check = LeaseTable::new();
+        let mut legacy_paths: Vec<(String, AgentId)> = Vec::new();
+        let mut live_paths = BTreeSet::new();
         let mut restored_leases = Vec::with_capacity(lease_values.len());
         for lease in lease_values {
             let (Some(path), Some(holder), Some(expires)) = (
@@ -1223,26 +1239,51 @@ impl Boards {
                 lease["holder"].as_str(),
                 lease["expires_at_ms"].as_u64(),
             ) else {
-                return;
+                return Vec::new();
             };
             if !qualified_agent(holder) {
-                return;
+                return Vec::new();
             }
             let holder = AgentId::new(holder);
-            // Live leases may not overlap another holder's, nor repeat. An ended one (`expires_at_ms` 0 included) is released below
-            // whatever it overlaps: a merge (ADR-0115) passes a lease that lost its path on as ended, so loading says it was released.
+            let mut end = expires;
             if expires > now_ms {
-                let before = lease_check.all().len();
-                if lease_check
-                    .acquire(path, &holder, now_ms, expires - now_ms)
-                    .is_err()
-                    || lease_check.all().len() != before + 1
-                {
-                    return;
+                let Ok(normalized) = normalize_acquire_path(path) else {
+                    return Vec::new();
+                };
+                // Reject corruption that was already invalid under the old matching rule.
+                if legacy_paths.iter().any(|(path, owner)| {
+                    path == &normalized || (owner != &holder && paths_overlap(path, &normalized))
+                }) {
+                    return Vec::new();
+                }
+                legacy_paths.push((normalized.clone(), holder.clone()));
+                let key = (holder.clone(), fold_path(&normalized).into_owned());
+                // Restores old boards written before paths were folded. Same-holder aliases
+                // collapse, and a lease that conflicts with an earlier one ends by itself.
+                if live_paths.contains(&key) {
+                    continue;
+                }
+                match lease_check.acquire(&normalized, &holder, now_ms, expires - now_ms) {
+                    Ok(_) => {
+                        live_paths.insert(key);
+                    }
+                    Err(LeaseError::Conflict { holder: kept, .. }) => {
+                        end = 0;
+                        notices.extend(lease_conflict_notices(
+                            path,
+                            holder.as_str(),
+                            kept.as_str(),
+                        ));
+                    }
+                    Err(_) => return Vec::new(),
                 }
             }
-            restored_leases.push((path.to_string(), holder, expires));
+            restored_leases.push((path.to_string(), holder, end));
         }
+        // An event ending an old alias would erase the live row kept by the same holder.
+        restored_leases.retain(|(path, holder, end)| {
+            *end > now_ms || !live_paths.contains(&(holder.clone(), fold_path(path).into_owned()))
+        });
         let Some(live_lease_count) = u64::try_from(
             restored_leases
                 .iter()
@@ -1250,10 +1291,10 @@ impl Boards {
                 .count(),
         )
         .ok() else {
-            return;
+            return Vec::new();
         };
         if next.checked_add(live_lease_count).is_none() {
-            return;
+            return Vec::new();
         }
         let restarted = self
             .restarted
@@ -1327,6 +1368,7 @@ impl Boards {
             Some(l) => loaded.insert(project.to_string(), l),
             None => loaded.remove(project),
         };
+        notices
     }
 
     pub(crate) fn bind_review_parent(

@@ -87,99 +87,103 @@ impl Hub {
             }
         }
         let runs = BoardRuns::for_project(g, project);
-        match (parts.len(), merged.is_empty()) {
-            (0, _) => {}
-            (1, true) => self.boards.load_retaining(
-                project,
-                &parts[0],
-                now_ms,
-                runs.retained,
-                &g.view.node_starts,
-            ),
-            _ => {
-                let m = self
-                    .boards
-                    .merge_snapshots(&parts, now_ms, |a| runs_in(&g.view, a, project));
-                let none = self.boards.checkpoint(project);
-                self.boards.load_retaining(
-                    project,
-                    &m.bytes,
-                    now_ms,
-                    runs.retained.clone(),
-                    &g.view.node_starts,
-                );
-                // #1150: the window learns what the merge changed (a task with a new id, and the one that kept the id it had), and
-                // the merged board is stored with its markers and those events in one transaction. A board stored without its
-                // markers would be merged again at the next start and its tasks added twice; so if the store refuses, the folded
-                // board is used alone, as it was stored, and the merge is tried again at the next start.
-                let mut restated = m.restated;
-                // Publish a base row if this is the first time a linked task appears in this view.
-                restated.extend(m.linked.into_iter().filter(|id| {
-                    !g.view
-                        .tasks
-                        .get(&format!("{project}/{id}"))
-                        .is_some_and(|task| task.board_revision.is_some())
-                }));
-                let mut changes = self.boards.task_changes(project, &restated);
-                changes.extend(self.boards.reconcile_runs(
-                    project,
-                    runs.retained.clone(),
-                    &runs.lost,
-                    std::iter::empty::<&str>(),
-                    now_ms,
-                ));
-                // As after a join, only an agent running in the project is told (a node that started again lost its agents). One
-                // whose machine is not connected now (after a hub start, before it is back) is told when it connects: the markers
-                // are stored, so this merge will not run again to tell it, and its notices are stored with them (#1150).
-                let mut notices = Vec::new();
-                let mut owed =
-                    std::collections::BTreeMap::<String, Vec<crate::board::Notice>>::new();
-                for n in m.notices {
-                    if !runs_in(&g.view, &format!("{}/{}", n.to_node, n.to_agent), project) {
-                        continue;
+        let Some(first) = parts.first() else {
+            return (key, Vec::new());
+        };
+        let merged_board = (!merged.is_empty()).then(|| {
+            self.boards
+                .merge_snapshots(&parts, now_ms, |a| runs_in(&g.view, a, project))
+        });
+        let did_merge = merged_board.is_some();
+        let checkpoint = self.boards.checkpoint(project);
+        let restore_notices = self.boards.load_retaining(
+            project,
+            merged_board.as_ref().map_or(first, |m| &m.bytes),
+            now_ms,
+            runs.retained.clone(),
+            &g.view.node_starts,
+        );
+        if !did_merge && restore_notices.is_empty() {
+            return (key, Vec::new());
+        }
+        let (restated, linked, merge_notices) = merged_board
+            .map(|m| (m.restated, m.linked, m.notices))
+            .unwrap_or_default();
+        // #1150: the window learns what the merge changed (a task with a new id, and the one that kept the id it had), and
+        // the merged board is stored with its markers and those events in one transaction. A board stored without its
+        // markers would be merged again at the next start and its tasks added twice; so if the store refuses, the folded
+        // board is used alone, as it was stored, and the merge is tried again at the next start.
+        let mut restated = restated;
+        // Publish a base row if this is the first time a linked task appears in this view.
+        restated.extend(linked.into_iter().filter(|id| {
+            !g.view
+                .tasks
+                .get(&format!("{project}/{id}"))
+                .is_some_and(|task| task.board_revision.is_some())
+        }));
+        let mut changes = self.boards.task_changes(project, &restated);
+        changes.extend(self.boards.reconcile_runs(
+            project,
+            runs.retained.clone(),
+            &runs.lost,
+            std::iter::empty::<&str>(),
+            now_ms,
+        ));
+        // As after a join, only an agent running in the project is told (a node that started again lost its agents). One
+        // whose machine is not connected now (after a hub start, before it is back) is told when it connects: the markers
+        // are stored, so this merge will not run again to tell it, and its notices are stored with them (#1150).
+        let mut notices = Vec::new();
+        let mut owed = std::collections::BTreeMap::<String, Vec<crate::board::Notice>>::new();
+        for n in restore_notices.into_iter().chain(merge_notices) {
+            if !runs_in(&g.view, &format!("{}/{}", n.to_node, n.to_agent), project) {
+                continue;
+            }
+            if self.router.is_connected(&n.to_node) {
+                notices.push(n);
+            } else {
+                let list = match owed.entry(n.to_node.clone()) {
+                    std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                    std::collections::btree_map::Entry::Vacant(e) => {
+                        e.insert(self.owed_notices(&n.to_node))
                     }
-                    if self.router.is_connected(&n.to_node) {
-                        notices.push(n);
-                    } else {
-                        let list = match owed.entry(n.to_node.clone()) {
-                            std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
-                            std::collections::btree_map::Entry::Vacant(e) => {
-                                e.insert(self.owed_notices(&n.to_node))
-                            }
-                        };
-                        if list.len() < OWED_NOTICES {
-                            list.push(n);
-                        }
-                    }
+                };
+                if list.len() < OWED_NOTICES {
+                    list.push(n);
                 }
-                let settings: Vec<(String, Vec<u8>)> = merged
-                    .into_iter()
-                    .map(|marker| (marker, project.as_bytes().to_vec()))
-                    .chain(owed.iter().map(|(node, list)| {
-                        (format!("{OWED_NOTICES_KEY}{node}"), owed_bytes(list))
-                    }))
-                    .collect();
-                let stored = self.write_unrecorded(g).is_ok()
-                    && self
-                        .store_board(g, project, &key, changes, (&settings, None), now_ms)
-                        .is_ok();
-                if !stored {
-                    self.boards.restore(project, none);
-                    if let Some(bytes) = own {
-                        self.boards.load_retaining(
-                            project,
-                            &bytes,
-                            now_ms,
-                            runs.retained,
-                            &g.view.node_starts,
-                        );
-                    }
-                    return (key, Vec::new());
-                }
-                return (key, notices);
             }
         }
-        (key, Vec::new())
+        let settings: Vec<(String, Vec<u8>)> = merged
+            .into_iter()
+            .map(|marker| (marker, project.as_bytes().to_vec()))
+            .chain(
+                owed.iter()
+                    .map(|(node, list)| (format!("{OWED_NOTICES_KEY}{node}"), owed_bytes(list))),
+            )
+            .collect();
+        let stored = self.write_unrecorded(g).is_ok()
+            && self
+                .store_board(g, project, &key, changes, (&settings, None), now_ms)
+                .is_ok();
+        if !stored {
+            self.boards.restore(project, checkpoint);
+            if did_merge {
+                if let Some(bytes) = own {
+                    let before_fallback = self.boards.checkpoint(project);
+                    let retry = self.boards.load_retaining(
+                        project,
+                        &bytes,
+                        now_ms,
+                        runs.retained,
+                        &g.view.node_starts,
+                    );
+                    if !retry.is_empty() {
+                        self.boards.restore(project, before_fallback);
+                    }
+                }
+            }
+            return (key, Vec::new());
+        }
+        (key, notices)
     }
 
     /// Stores `project`'s board under `key` with the hub's events `bodies` and the further `settings`, in one transaction, and

@@ -24,7 +24,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use agora_core::{AgentId, LeaseTable};
+use agora_core::lease::{fold_path, normalize_acquire_path};
+use agora_core::AgentId;
 use serde_json::{json, Value};
 
 /// How the node renews (the defaults are the node's; a test may shorten them).
@@ -172,10 +173,7 @@ pub fn ttl_ms(ttl_s: &Value) -> Option<u64> {
 /// A path as the lease table keeps it (`./src//a.rs` is `src/a.rs`), with the table's own rule; `None` when the table would refuse
 /// it.
 fn canonical(path: &str) -> Option<String> {
-    LeaseTable::new()
-        .acquire(path, &AgentId::new("-"), 0, 1)
-        .ok()
-        .map(|l| l.path)
+    normalize_acquire_path(path).ok()
 }
 
 fn id_ok(id: &str) -> bool {
@@ -305,13 +303,17 @@ impl Renewals {
         let Some(ttl) = ttl_ms(ttl_s) else {
             return false;
         };
-        let Some(paths) = paths
-            .iter()
-            .map(|p| canonical(p))
-            .collect::<Option<Vec<_>>>()
-        else {
-            return false;
-        };
+        let mut keys = HashSet::new();
+        let mut canonical_paths = Vec::new();
+        for path in paths {
+            let Some(path) = canonical(path) else {
+                return false;
+            };
+            if keys.insert(fold_path(&path).into_owned()) {
+                canonical_paths.push(path);
+            }
+        }
+        let paths = canonical_paths;
         if paths.is_empty() {
             return false;
         }
@@ -321,7 +323,10 @@ impl Renewals {
                 .filter(|g| &g.agent == agent)
                 .fold((0usize, 0usize), |(n, p), g| {
                     let left = if g.project == project {
-                        g.paths.iter().filter(|x| !paths.contains(x)).count()
+                        g.paths
+                            .iter()
+                            .filter(|x| !keys.contains(fold_path(x).as_ref()))
+                            .count()
                     } else {
                         g.paths.len()
                     };
@@ -342,7 +347,7 @@ impl Renewals {
             .iter_mut()
             .filter(|g| &g.agent == agent && g.project == project)
         {
-            g.paths.retain(|p| !paths.contains(p));
+            g.paths.retain(|p| !keys.contains(fold_path(p).as_ref()));
         }
         self.grants.retain(|g| !g.paths.is_empty());
         self.dirty |= self.grants.len() != before;
@@ -376,10 +381,11 @@ impl Renewals {
             .iter_mut()
             .filter(|g| !g.on_board && g.project == project)
         {
-            if g.paths
-                .iter()
-                .all(|p| moved.iter().any(|(m, h)| m == p && h == &g.agent))
-            {
+            if g.paths.iter().all(|p| {
+                moved
+                    .iter()
+                    .any(|(m, h)| h == &g.agent && fold_path(m) == fold_path(p))
+            }) {
                 g.on_board = true;
                 g.due_now = true;
                 g.not_before_ms = now_ms;
@@ -1012,6 +1018,35 @@ mod tests {
             true,
         );
         assert_eq!(r.len(), 3);
+    }
+
+    #[test]
+    fn case_lease_renewal_keeps_only_paths_left_under_the_old_id() {
+        let mut r = Renewals::with_policy(short());
+        assert!(grant(
+            &mut r,
+            "l-1",
+            &["Src/Σ.rs", "src/b.rs"],
+            json!(10),
+            0
+        ));
+        assert!(grant(&mut r, "l-2", &["src/ς.rs"], json!(10), 1000));
+        let old = r.due(5000);
+        assert_eq!(old.len(), 1);
+        assert_eq!(old[0].arguments["paths"], json!(["src/b.rs"]));
+        let new = r.due(6000);
+        assert_eq!(new.len(), 1);
+        assert_eq!(new[0].arguments["paths"], json!(["src/ς.rs"]));
+    }
+
+    #[test]
+    fn case_lease_handover_activates_a_renewal_under_another_spelling() {
+        let mut r = Renewals::with_policy(short());
+        assert!(r.granted(&a(), "p", "l-1", &["Src/Σ.rs".into()], &json!(10), 0, false));
+        r.moved_to_board("p", &[("src/ς.rs".into(), a())], 1000);
+        let due = r.due(1000);
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].arguments["paths"], json!(["Src/Σ.rs"]));
     }
 
     #[test]

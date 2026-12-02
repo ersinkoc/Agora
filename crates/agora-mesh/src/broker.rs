@@ -13,6 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
+use agora_core::lease::{fold_path, normalize_acquire_path};
 use agora_core::{AgentId, LeaseError, LeaseTable, Task, TaskId, TaskState};
 use agora_protocol::v1::event::Body;
 use agora_protocol::v1::{
@@ -1604,8 +1605,7 @@ impl Mesh {
             .collect();
         let expiry = |path: &str, holder: &AgentId| {
             live.iter()
-                .find(|(p, h, _)| p == path && h == holder)
-                .map(|(_, _, e)| *e)
+                .find(|(p, h, _)| h == holder && fold_path(p) == fold_path(path))
         };
         let mut leases: Vec<(String, AgentId, u64)> = Vec::new();
         let mut taken_batches = Vec::new();
@@ -1613,7 +1613,7 @@ impl Mesh {
             let grant: Vec<(String, AgentId, u64)> = b
                 .paths
                 .iter()
-                .filter_map(|p| expiry(p, &b.holder).map(|e| (p.clone(), b.holder.clone(), e)))
+                .filter_map(|p| expiry(p, &b.holder).cloned())
                 .collect();
             if leases.len() + grant.len() <= MAX_HANDOVER_LEASES {
                 leases.extend(grant);
@@ -1629,7 +1629,9 @@ impl Mesh {
             .collect();
         for (path, holder, e) in &live {
             if leases.len() < MAX_HANDOVER_LEASES
-                && !batched.iter().any(|(p, h)| p == path && h == holder)
+                && !batched
+                    .iter()
+                    .any(|(p, h)| h == holder && fold_path(p) == fold_path(path))
             {
                 leases.push((path.clone(), holder.clone(), *e));
             }
@@ -1976,38 +1978,49 @@ impl Mesh {
         let max_held = self.limits.max_leases_held;
         let table = self.leases.entry(project.clone()).or_default();
         // t-568: what the caller holds plus the paths it does not hold yet stays within `max_leases_held`; a path it holds is renewed.
-        let holding: BTreeSet<&str> = table
+        let holding: BTreeSet<_> = table
             .all()
             .iter()
             .filter(|l| &l.holder == by && l.expires_at_ms > now_ms)
-            .map(|l| l.path.as_str())
+            .map(|l| fold_path(&l.path))
             .collect();
-        let new: BTreeSet<&str> = paths
+        let mut keys = BTreeSet::new();
+        let mut unique = Vec::new();
+        for path in paths {
+            let normalized = normalize_acquire_path(path)
+                .map_err(|_| MeshError::LeaseInvalidPath(path.clone()))?;
+            if keys.insert(fold_path(&normalized).into_owned()) {
+                unique.push(path);
+            }
+        }
+        let new = keys
             .iter()
-            .map(String::as_str)
-            .filter(|p| !holding.contains(p))
-            .collect();
-        if holding.len() + new.len() > max_held {
+            .filter(|key| !holding.contains(key.as_str()))
+            .count();
+        if holding.len() + new > max_held {
             return Err(MeshError::TooManyItems(max_held));
         }
-        // What the caller already holds: acquiring a path it holds renews that lease in place, so a call that fails puts it back.
-        let held: Vec<(String, u64)> = table
+        // A failed call restores the original spelling and expiry of the caller's renewed leases.
+        let held: BTreeMap<_, _> = table
             .all()
             .iter()
             .filter(|l| &l.holder == by)
-            .map(|l| (l.path.clone(), l.expires_at_ms))
+            .map(|l| {
+                (
+                    fold_path(&l.path).into_owned(),
+                    (l.path.clone(), l.expires_at_ms),
+                )
+            })
             .collect();
         let mut taken: Vec<String> = Vec::new();
-        for p in paths {
+        for p in unique {
             match table.acquire(p, by, now_ms, ttl_ms) {
                 Ok(l) => taken.push(l.path),
                 Err(e) => {
                     for t in &taken {
                         table.release(t, by);
-                        if let Some((_, expires)) =
-                            held.iter().find(|(h, until)| h == t && *until > now_ms)
-                        {
-                            let _ = table.acquire(t, by, now_ms, expires - now_ms);
+                        if let Some((original, expires)) = held.get(fold_path(t).as_ref()) {
+                            let _ = table.acquire(original, by, now_ms, expires - now_ms);
                         }
                     }
                     return Err(match e {
@@ -2028,7 +2041,7 @@ impl Mesh {
         // A path the caller took again now belongs to this grant: releasing an older lease id must not free it.
         for b in self.batches.values_mut() {
             if &b.holder == by && b.project == project {
-                b.paths.retain(|p| !taken.contains(p));
+                b.paths.retain(|p| !keys.contains(fold_path(p).as_ref()));
             }
         }
         self.batches.retain(|_, b| !b.paths.is_empty());
@@ -2096,9 +2109,10 @@ impl Mesh {
                     agent_id: l.holder.as_str().to_string(),
                     path: l.path.clone(),
                 }));
+                let key = fold_path(&l.path);
                 for b in self.batches.values_mut() {
                     if b.holder == l.holder && b.project == p {
-                        b.paths.retain(|x| *x != l.path);
+                        b.paths.retain(|x| fold_path(x) != key);
                     }
                 }
             }
@@ -3046,6 +3060,90 @@ mod tests {
             Err(MeshError::LeaseUnknown(old.clone()))
         );
         assert_eq!(blocked_until(&mut m, "b", "f.rs", 1_500), Some(61_200));
+    }
+
+    #[test]
+    fn case_lease_batch_preserves_the_original_on_rollback() {
+        let mut m = mesh();
+        m.register(agent("d", "p", "laptop"));
+        m.lease_acquire(&id("a"), &["Src/Σ.rs".into()], 100, 0)
+            .unwrap();
+        m.lease_acquire(&id("b"), &["src/conflict.rs".into()], 100, 0)
+            .unwrap();
+        m.take_events();
+        assert!(matches!(
+            m.lease_acquire(
+                &id("a"),
+                &["src/ς.rs".into(), "src/conflict.rs".into()],
+                1000,
+                10
+            ),
+            Err(MeshError::LeaseHeld { .. })
+        ));
+        assert!(m.take_events().is_empty());
+        assert_eq!(blocked_until(&mut m, "d", "SRC/σ.rs", 20), Some(100));
+        assert!(m
+            .export_leases("p", 20)
+            .iter()
+            .any(|(path, holder, end)| path == "Src/Σ.rs" && *holder == id("a") && *end == 100));
+    }
+
+    #[test]
+    fn case_lease_batch_releases_only_paths_still_held_by_the_old_id() {
+        let mut m = mesh();
+        let old = m
+            .lease_acquire(&id("a"), &["Src/Σ.rs".into(), "keep.rs".into()], 100, 0)
+            .unwrap();
+        let new = m
+            .lease_acquire(&id("a"), &["src/ς.rs".into()], 100, 20)
+            .unwrap();
+        m.take_events();
+        m.lease_release(&id("a"), &old, 30).unwrap();
+        let released = m.take_events();
+        assert!(matches!(released.as_slice(), [Body::LeaseReleased(e)] if e.path == "keep.rs"));
+        assert_eq!(blocked_until(&mut m, "b", "SRC/σ.rs", 30), Some(120));
+        m.lease_release(&id("a"), &new, 40).unwrap();
+        assert_eq!(blocked_until(&mut m, "b", "SRC/σ.rs", 40), None);
+    }
+
+    #[test]
+    fn case_lease_batch_expires_the_current_grant_once() {
+        let mut m = mesh();
+        let old = m
+            .lease_acquire(&id("a"), &["Src/Σ.rs".into()], 100, 0)
+            .unwrap();
+        let new = m
+            .lease_acquire(&id("a"), &["src/ς.rs".into()], 100, 20)
+            .unwrap();
+        // A legacy batch can hold a different spelling from the live table.
+        m.batches.get_mut(&new).unwrap().paths[0] = "SRC/σ.rs".into();
+        m.take_events();
+        m.expire_leases(100);
+        assert!(m.take_events().is_empty());
+        m.expire_leases(120);
+        let expired = m.take_events();
+        assert!(matches!(expired.as_slice(), [Body::LeaseReleased(e)] if e.agent_id == "a"));
+        assert!(matches!(
+            m.lease_release(&id("a"), &old, 121),
+            Err(MeshError::LeaseUnknown(_))
+        ));
+        assert!(matches!(
+            m.lease_release(&id("a"), &new, 121),
+            Err(MeshError::LeaseUnknown(_))
+        ));
+    }
+
+    #[test]
+    fn case_lease_handover_preserves_the_live_spelling_and_transfers_once() {
+        let mut m = mesh();
+        let lease_id = m
+            .lease_acquire(&id("a"), &["Src/Σ.rs".into()], 100, 0)
+            .unwrap();
+        m.batches.get_mut(&lease_id).unwrap().paths[0] = "src/ς.rs".into();
+        let (_, leases) = m.take_unfinished("p", 10);
+        assert_eq!(leases, [("Src/Σ.rs".into(), id("a"), 100)]);
+        assert!(m.export_leases("p", 10).is_empty());
+        assert!(!m.batches.contains_key(&lease_id));
     }
 
     #[test]

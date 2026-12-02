@@ -217,6 +217,84 @@ mod board_tests {
         );
     }
 
+    #[test]
+    fn case_lease_merges_same_holder_spellings_without_releasing_the_kept_path() {
+        let first = lease_board(json!([merge_lease("Src/Σ.rs", "n1/x", 500)]));
+        let next = lease_board(json!([merge_lease("src/ς.rs", "n1/x", 550)]));
+        let b = Boards::default();
+        let m = b.merge_snapshots(&[first, next], 100, |_| true);
+        let (leases, released) = merged_leases(&b, &m, 100);
+        assert_eq!(leases, [("Src/Σ.rs".into(), "n1/x".into(), true)]);
+        assert!(released.is_empty());
+        assert!(m.notices.is_empty());
+    }
+
+    #[test]
+    fn case_lease_merges_two_holders_and_releases_only_the_loser() {
+        let first = lease_board(json!([merge_lease("Src/Σ.rs", "n1/x", 500)]));
+        let next = lease_board(json!([merge_lease("src/ς.rs", "n2/y", 550)]));
+        let b = Boards::default();
+        let m = b.merge_snapshots(&[first, next], 100, |_| true);
+        let (leases, released) = merged_leases(&b, &m, 100);
+        assert_eq!(
+            leases,
+            [
+                ("Src/Σ.rs".into(), "n1/x".into(), true),
+                ("src/ς.rs".into(), "n2/y".into(), false)
+            ]
+        );
+        assert_eq!(released, [("src/ς.rs".into(), "n2/y".into())]);
+        assert_eq!(m.notices.len(), 2);
+    }
+
+    #[test]
+    fn case_lease_load_keeps_the_board_when_legacy_leases_collide() {
+        let stored = json!({
+            "next": 2,
+            "tasks": [{"id": "t-1", "title": "kept", "detail": "", "owner": null, "done": false, "depends_on": []}],
+            "leases": [
+                merge_lease("Src/Σ.rs", "n1/x", 500),
+                merge_lease("src/ς.rs", "n2/y", 550)
+            ]
+        });
+        let b = Boards::default();
+        let notices = b.load_retaining(
+            "p",
+            stored.to_string().as_bytes(),
+            100,
+            BTreeMap::new(),
+            &BTreeMap::new(),
+        );
+        assert_eq!(
+            notices,
+            [
+                told(
+                    "n2",
+                    "y",
+                    json!({"board": "lease_refused", "path": "src/ς.rs", "holder": "n1/x"})
+                ),
+                told(
+                    "n1",
+                    "x",
+                    json!({"board": "lease_conflict", "path": "src/ς.rs", "other": "n2/y"})
+                ),
+            ]
+        );
+        let mut boards = b.by_project.lock().unwrap();
+        let board = boards
+            .get_mut("p")
+            .expect("the unrelated task's board is kept");
+        assert_eq!(board.export_tasks().1.len(), 1);
+        assert_eq!(
+            board.export_leases("p", 100),
+            [("Src/Σ.rs".into(), AgentId::new("n1/x"), 500)]
+        );
+        let released = board.take_events();
+        assert!(
+            matches!(released.as_slice(), [Body::LeaseReleased(e)] if e.agent_id == "n2/y" && e.path == "src/ς.rs")
+        );
+    }
+
     /// #1150: different paths that overlap (a folder and a file in it) are one path to a lease. When two boards' live leases hold
     /// such paths for different holders, the rule for one path applies: the running holder keeps its lease, the other one's is passed
     /// on as ended (loading says it was released, so the window stops showing it) and both are told. One holder's own overlapping

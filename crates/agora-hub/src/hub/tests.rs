@@ -1933,6 +1933,65 @@ mod hub_tests {
         remove_db(&path);
     }
 
+    #[test]
+    fn case_lease_restore_publishes_and_persists_notices_for_the_two_holders() {
+        let (hub, path) = hub_on_file("case-lease-restore-notices");
+        let (_, folded) = two_spellings(&hub);
+        let key = format!("board.{folded}");
+        hub.store()
+            .set_setting(
+                &key,
+                serde_json::json!({
+                    "next": 1,
+                    "tasks": [],
+                    "leases": [
+                        {"path": "Src/Σ.rs", "holder": "new/a", "expires_at_ms": 1000},
+                        {"path": "src/ς.rs", "holder": "old/a", "expires_at_ms": 1100}
+                    ]
+                })
+                .to_string()
+                .as_bytes(),
+            )
+            .unwrap();
+        drop(hub);
+
+        let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+        let link = hub.node_link_opened("new", Vec::new(), 5).unwrap().0;
+        for node in ["old", "new"] {
+            hub.board_join_settled(node, &folded);
+        }
+        let restored = hub.board_call("new", &board_call_0115(&folded, "task_list", "{}"), 6);
+        assert!(matches!(
+            restored.verdict,
+            crate::board::Verdict::Done { .. }
+        ));
+        assert_eq!(restored.notices.len(), 1);
+        assert_eq!(restored.notices[0].to_node, "new");
+        let notice: serde_json::Value = serde_json::from_str(&restored.notices[0].body).unwrap();
+        assert_eq!(
+            notice,
+            serde_json::json!({"board": "lease_conflict", "path": "src/ς.rs", "other": "old/a"})
+        );
+        let stored: serde_json::Value =
+            serde_json::from_slice(&hub.store().setting(&key).unwrap().unwrap()).unwrap();
+        assert_eq!(stored["leases"].as_array().unwrap().len(), 1);
+        assert_eq!(stored["leases"][0]["path"], "Src/Σ.rs");
+
+        drop(link);
+        drop(hub);
+        let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+        let owed = hub.take_owed_notices("old");
+        assert_eq!(owed.len(), 1);
+        let notice: serde_json::Value = serde_json::from_str(&owed[0].body).unwrap();
+        assert_eq!(
+            notice,
+            serde_json::json!({"board": "lease_refused", "path": "src/ς.rs", "holder": "new/a"})
+        );
+        assert!(hub.take_owed_notices("old").is_empty());
+        drop(hub);
+        remove_db(&path);
+    }
+
     /// #1150: a notice owed to a machine that is not connected is stored with the merge that made it (the merge never runs again to
     /// make it twice), so a hub that restarts before the machine is back still gives it, once. Forgetting the machine drops them.
     #[test]

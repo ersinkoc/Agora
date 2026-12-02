@@ -271,6 +271,12 @@ const MAX_INSTALLS_FINISHED = 20;
 const MAX_SUGGESTIONS = 20;
 const RESOLVED_KEPT = 256; // decided approvals remembered per machine, as the hub (`RESOLVED_APPROVALS_KEPT`)
 
+// Match agora-core's per-character lease folding without changing the displayed path.
+function leaseKey(agentId: string, path: string): string {
+  const folded = Array.from(path, ch => Array.from(ch.toUpperCase(), upper => upper.toLowerCase()).join('')).join('');
+  return `${agentId}\u0000${folded}`;
+}
+
 export function emptyView(): View {
   return { pos: 0, workspaces: new Map(), agentWorkspaces: new Map(), messages: [], nodes: new Map(), checkouts: new Map(), worktrees: new Map(), agents: new Map(), approvals: new Map(), tasks: new Map(), reviews: new Map(), reviewProjects: new Set(), handoffDeliveries: new Map(), leases: new Map(), withTerminal: new Set() };
 }
@@ -337,7 +343,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
     if (t.review) recordReview(v, key, t.review);
   }
   for (const l of s.leases ?? []) {
-    v.leases.set(`${l.agentId}\u0000${l.path}`, { agentId: l.agentId ?? '', path: l.path ?? '', expiresAtMs: num(l.expiresAtMs) });
+    v.leases.set(leaseKey(l.agentId ?? '', l.path ?? ''), { agentId: l.agentId ?? '', path: l.path ?? '', expiresAtMs: num(l.expiresAtMs) });
   }
   for (const p of s.approvals ?? []) {
     v.approvals.set(p.approvalId ?? '', {
@@ -814,11 +820,11 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
     }
     case 'leaseGranted': {
       const b = e.leaseGranted;
-      v.leases.set(`${qb(b.agentId)}\u0000${b.path}`, { agentId: qb(b.agentId), path: b.path ?? '', expiresAtMs: num(b.expiresAtMs) });
+      v.leases.set(leaseKey(qb(b.agentId), b.path ?? ''), { agentId: qb(b.agentId), path: b.path ?? '', expiresAtMs: num(b.expiresAtMs) });
       break;
     }
     case 'leaseReleased':
-      v.leases.delete(`${qb(e.leaseReleased.agentId)}\u0000${e.leaseReleased.path}`);
+      v.leases.delete(leaseKey(qb(e.leaseReleased.agentId), e.leaseReleased.path ?? ''));
       break;
     default:
       break; // terminals, usage and files do not change what the fleet screen shows

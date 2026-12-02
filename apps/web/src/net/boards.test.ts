@@ -53,6 +53,20 @@ describe('board identity', () => {
     });
   });
 
+  it('uses the same lease row for alternate spellings in snapshots and events', () => {
+    const view = fromSnapshot({ leases: [{ agentId: 'n/a', path: 'Src/Σ.rs', expiresAtMs: 100 }] });
+    applyEvent(view, 1, {
+      producerId: 'hub', body: 'leaseGranted',
+      leaseGranted: { agentId: 'n/a', path: 'src/ς.rs', expiresAtMs: 120 },
+    });
+    expect([...view.leases.values()]).toEqual([{ agentId: 'n/a', path: 'src/ς.rs', expiresAtMs: 120 }]);
+    applyEvent(view, 2, {
+      producerId: 'hub', body: 'leaseReleased',
+      leaseReleased: { agentId: 'n/a', path: 'SRC/σ.rs' },
+    });
+    expect(view.leases.size).toBe(0);
+  });
+
   it('retains an unknown project identity until its folder facts arrive', () => {
     const view = fromSnapshot({ tasks: [{ taskId: 't-1', projectId: 'unseen-project', title: 'Pending context' }] });
     expect(boards(view)[0]).toMatchObject({ projectId: 'unseen-project', project: 'unseen-project', folders: [] });

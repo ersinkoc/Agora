@@ -14,6 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
 use std::sync::Arc;
 
+use agora_core::lease::fold_path;
 use agora_protocol::v1::event::Body;
 use agora_protocol::v1::{AgentState, Event};
 use prost::Message;
@@ -1597,7 +1598,7 @@ impl View {
                     qualified(producer, &l.agent_id)
                 };
                 self.leases.insert(
-                    format!("{agent}\0{}", l.path),
+                    format!("{agent}\0{}", fold_path(&l.path)),
                     (agent, l.path.clone(), l.expires_at_ms),
                 );
             }
@@ -1607,7 +1608,7 @@ impl View {
                 } else {
                     qualified(producer, &l.agent_id)
                 };
-                self.leases.remove(&format!("{agent}\0{}", l.path));
+                self.leases.remove(&format!("{agent}\0{}", fold_path(&l.path)));
             }
             // ADR-0057: a refused start changes no view; it is in the store and the audit trail. ADR-0103: a message is kept by
             // `apply_at`, which knows its log position.
@@ -3606,6 +3607,34 @@ mod tests {
         assert_eq!(snap.leases.len(), 1);
         assert_eq!(snap.leases[0].path, "src/x");
         assert!(snap.tasks.iter().any(|t| t.task_id == "t-1" && t.done));
+    }
+
+    #[test]
+    fn case_lease_events_share_one_projection_row() {
+        let mut v = View::default();
+        for (sequence, path) in [(1, "Src/Σ.rs"), (2, "src/ς.rs")] {
+            v.apply(&ev(
+                "hub",
+                sequence,
+                Body::LeaseGranted(LeaseGranted {
+                    agent_id: "alpha/a1".into(),
+                    path: path.into(),
+                    expires_at_ms: 99 + sequence,
+                }),
+            ));
+        }
+        let snap = crate::server::snapshot_of(&v, 3);
+        assert_eq!(snap.leases.len(), 1);
+        assert_eq!(snap.leases[0].path, "src/ς.rs");
+        v.apply(&ev(
+            "hub",
+            3,
+            Body::LeaseReleased(LeaseReleased {
+                agent_id: "alpha/a1".into(),
+                path: "SRC/σ.rs".into(),
+            }),
+        ));
+        assert!(crate::server::snapshot_of(&v, 4).leases.is_empty());
     }
 
     /// ADR-0103 test helpers: a view fed with positions, as the hub's publish and rebuild feed it.

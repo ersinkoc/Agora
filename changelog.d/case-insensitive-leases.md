@@ -1,0 +1,1 @@
+- File leases recognize alternate capitalization of the same path across machines. The board keeps the spelling supplied with the lease.

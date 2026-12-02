@@ -1,6 +1,8 @@
 //! File leases: time-limited exclusive claims on a path (a directory lease covers everything below it).
 //! The node enforces them; this is the pure bookkeeping.
 
+use std::borrow::Cow;
+
 use crate::ids::AgentId;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,9 +24,14 @@ pub struct Lease {
     pub path: String,
     pub holder: AgentId,
     pub expires_at_ms: u64,
+    folded_path: Option<String>,
 }
 
 impl Lease {
+    fn comparison_path(&self) -> &str {
+        self.folded_path.as_deref().unwrap_or(&self.path)
+    }
+
     pub fn is_expired(&self, now_ms: u64) -> bool {
         now_ms >= self.expires_at_ms
     }
@@ -63,8 +70,34 @@ fn normalize(path: &str) -> Result<String, LeaseError> {
     Ok(parts.join("/"))
 }
 
+/// The spelling stored with a grant. A lease names a path, so glob characters are refused here
+/// even though a path checked against an existing lease may contain them.
+pub fn normalize_acquire_path(path: &str) -> Result<String, LeaseError> {
+    if path.contains(['*', '?']) {
+        return Err(LeaseError::InvalidPath);
+    }
+    normalize(path)
+}
+
+/// Comparison key for an already normalized lease path. Fold per character so a final sigma
+/// and other alternate cased forms compare consistently, regardless of their position.
+pub fn fold_path(path: &str) -> Cow<'_, str> {
+    if path.is_ascii() {
+        if path.bytes().any(|b| b.is_ascii_uppercase()) {
+            return Cow::Owned(path.to_ascii_lowercase());
+        }
+        return Cow::Borrowed(path);
+    }
+    Cow::Owned(
+        path.chars()
+            .flat_map(char::to_uppercase)
+            .flat_map(char::to_lowercase)
+            .collect(),
+    )
+}
+
 /// True when one path equals or is an ancestor of the other, on component boundaries.
-fn overlaps(a: &str, b: &str) -> bool {
+pub fn paths_overlap(a: &str, b: &str) -> bool {
     let is_prefix =
         |p: &str, q: &str| q == p || q.strip_prefix(p).is_some_and(|r| r.starts_with('/'));
     is_prefix(a, b) || is_prefix(b, a)
@@ -91,18 +124,17 @@ impl LeaseTable {
         if ttl_ms == 0 {
             return Err(LeaseError::ZeroTtl);
         }
-        // G007 (t-575): a lease names paths (a folder covers what is below it); a glob would be taken literally and block nothing, so
-        // taking one is refused. `[` is not: real file names hold it (`pages/[id].tsx`). Only here: a path written or checked may hold
-        // `*` or `?` (file name characters on Unix), and a lease must still block it (G012, t-582).
-        if path.contains(['*', '?']) {
-            return Err(LeaseError::InvalidPath);
+        let path = normalize_acquire_path(path)?;
+        let expires_at_ms = now_ms.saturating_add(ttl_ms);
+        if expires_at_ms <= now_ms {
+            return Err(LeaseError::ZeroTtl);
         }
-        let path = normalize(path)?;
+        let key = fold_path(&path);
         self.expire(now_ms);
         if let Some(other) = self
             .leases
             .iter()
-            .filter(|l| &l.holder != holder && overlaps(&l.path, &path))
+            .filter(|l| &l.holder != holder && paths_overlap(l.comparison_path(), &key))
             .max_by_key(|l| l.expires_at_ms)
         {
             return Err(LeaseError::Conflict {
@@ -111,13 +143,14 @@ impl LeaseTable {
             });
         }
         self.leases
-            .retain(|l| !(l.path == path && &l.holder == holder));
-        let expires_at_ms = now_ms.saturating_add(ttl_ms);
-        if expires_at_ms <= now_ms {
-            return Err(LeaseError::ZeroTtl);
-        }
+            .retain(|l| !(&l.holder == holder && l.comparison_path() == key));
+        let folded_path = match key {
+            Cow::Borrowed(_) => None,
+            Cow::Owned(key) => Some(key),
+        };
         let lease = Lease {
             path,
+            folded_path,
             holder: holder.clone(),
             expires_at_ms,
         };
@@ -130,9 +163,10 @@ impl LeaseTable {
         let Ok(path) = normalize(path) else {
             return false;
         };
+        let key = fold_path(&path);
         let before = self.leases.len();
         self.leases
-            .retain(|l| !(l.path == path && &l.holder == holder));
+            .retain(|l| !(&l.holder == holder && l.comparison_path() == key));
         self.leases.len() != before
     }
 
@@ -148,18 +182,28 @@ impl LeaseTable {
     /// The live lease that blocks `agent` from writing `path`, if any.
     pub fn blocking_lease(&self, path: &str, agent: &AgentId, now_ms: u64) -> Option<&Lease> {
         let path = normalize(path).ok()?;
+        let key = fold_path(&path);
         self.leases
             .iter()
-            .filter(|l| !l.is_expired(now_ms) && &l.holder != agent && overlaps(&l.path, &path))
+            .filter(|l| {
+                !l.is_expired(now_ms)
+                    && &l.holder != agent
+                    && paths_overlap(l.comparison_path(), &key)
+            })
             .max_by_key(|l| l.expires_at_ms)
     }
 
     /// Who may not write `path` right now (a live lease held by someone else).
     pub fn blocked_for(&self, path: &str, agent: &AgentId, now_ms: u64) -> Option<&AgentId> {
         let path = normalize(path).ok()?;
+        let key = fold_path(&path);
         self.leases
             .iter()
-            .find(|l| !l.is_expired(now_ms) && &l.holder != agent && overlaps(&l.path, &path))
+            .find(|l| {
+                !l.is_expired(now_ms)
+                    && &l.holder != agent
+                    && paths_overlap(l.comparison_path(), &key)
+            })
             .map(|l| &l.holder)
     }
 }
@@ -249,6 +293,51 @@ mod tests {
             t.acquire("src/a?.rs", &ag("b"), 0, 1000),
             Err(LeaseError::InvalidPath)
         );
+    }
+
+    #[test]
+    fn path_spelling_does_not_change_lease_identity() {
+        let mut table = LeaseTable::new();
+        let owner = ag("owner");
+        let other = ag("other");
+        assert_eq!(
+            table
+                .acquire("Src/Σ", &owner, 0, 100)
+                .map(|lease| lease.path),
+            Ok("Src/Σ".into())
+        );
+        assert_eq!(table.blocked_for("Src/Σ/a.rs", &other, 1), Some(&owner));
+        assert_eq!(table.blocked_for("Src/Σ-other/a.rs", &other, 1), None);
+
+        assert_eq!(
+            table.blocked_for("src/ς/a.rs", &other, 1),
+            Some(&owner),
+            "folder leases compare each component without case distinctions"
+        );
+        assert_eq!(
+            table
+                .blocking_lease("SRC/σ/a.rs", &other, 1)
+                .map(|l| &l.holder),
+            Some(&owner)
+        );
+        assert!(table.acquire("src/σ", &owner, 2, 100).is_ok());
+        assert_eq!(table.all().len(), 1);
+        assert!(table.release("SRC/ς", &owner));
+        assert!(table.all().is_empty());
+    }
+
+    #[test]
+    fn lease_path_fold_handles_cased_symbols_in_full_components() {
+        for (first, second) in [("µ", "Μ"), ("ſ", "S"), ("ı", "I"), ("ΟΣ", "οσ")] {
+            let mut table = LeaseTable::new();
+            let owner = ag("owner");
+            assert!(table.acquire(first, &owner, 0, 100).is_ok());
+            assert_eq!(
+                table.blocked_for(second, &ag("other"), 1),
+                Some(&owner),
+                "{first} / {second}"
+            );
+        }
     }
 
     #[test]
