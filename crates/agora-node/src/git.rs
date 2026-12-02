@@ -443,13 +443,18 @@ fn dirs_contained(admin: &Path, common: &Path) -> bool {
     admin_links_free(admin) && self_contained(common)
 }
 
-/// A worktree's admin folder, its `HEAD` and its `index` are no links.
+/// A worktree's admin folder, its `HEAD`, its `index` and its own `refs/` (git reads `refs/worktree`, `refs/bisect` and
+/// `refs/rewritten` there, and a link in it would take refs from another repository) are no links.
 fn admin_links_free(admin: &Path) -> bool {
     let not_link = |p: &Path| match std::fs::symlink_metadata(p) {
         Ok(meta) => !is_link(&meta),
         Err(e) => e.kind() == std::io::ErrorKind::NotFound,
     };
-    not_link(admin) && not_link(&admin.join("HEAD")) && not_link(&admin.join("index"))
+    not_link(admin)
+        && not_link(&admin.join("HEAD"))
+        && not_link(&admin.join("index"))
+        && not_link(&admin.join("refs"))
+        && refs_without_links(&admin.join("refs"))
 }
 
 /// The Git folder a `.git` file names (`gitdir: <path>`, a relative path taken from the file's folder), plain; read once with
@@ -496,17 +501,25 @@ fn links_free(git_dir: &Path) -> bool {
     {
         return false;
     }
-    let objects_ok = match std::fs::read_dir(git_dir.join("objects")) {
-        // The entry's own type (from the directory listing, no extra call per entry; a link is a link there too).
+    // `objects/` and `objects/pack` (a pack and its index linked from another repository would serve its objects).
+    entries_free(&git_dir.join("objects"))
+        && entries_free(&git_dir.join("objects/pack"))
+        && refs_without_links(&git_dir.join("refs"))
+}
+
+/// Whether no entry directly in `dir` is a link (by the listing's own entry type: no extra call per entry, and a link is a link there
+/// too); a folder that is not there has none.
+fn entries_free(dir: &Path) -> bool {
+    match std::fs::read_dir(dir) {
         Ok(mut entries) => entries
             .all(|entry| entry.is_ok_and(|entry| entry.file_type().is_ok_and(|t| !t.is_symlink()))),
         Err(e) => e.kind() == std::io::ErrorKind::NotFound,
-    };
-    objects_ok && refs_without_links(&git_dir.join("refs"))
+    }
 }
 
-/// The most entries of `refs/` [`self_contained`] looks at.
-const MAX_REF_ENTRIES: usize = 4096;
+/// The most entries of `refs/` [`self_contained`] looks at: a large repository's many unpacked remote branches fit (a `git gc` packs
+/// them); more is refused.
+const MAX_REF_ENTRIES: usize = 65_536;
 
 /// Whether no entry anywhere below `refs` is a link, looking at no more than [`MAX_REF_ENTRIES`] (more is `false`).
 fn refs_without_links(refs: &Path) -> bool {

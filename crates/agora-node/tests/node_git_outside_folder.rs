@@ -290,6 +290,37 @@ fn a_node_made_worktree_whose_branch_ref_links_elsewhere_does_not_show_another_r
     );
 }
 
+/// Review of t-688: the worktree's own admin folder (which its agent may write) holds `refs/worktree`, which git reads: a link there
+/// into another repository's branches, with alternates in the shared folder, must not make the node's diff show that repository.
+#[test]
+fn a_node_made_worktree_whose_admin_refs_link_elsewhere_does_not_show_another_repository() {
+    let b = base("made-admin");
+    let private = repo(&b, "private", "plan.txt", "PRIVATEPLAN\n");
+    let m = repo(&b, "main", "a.txt", "x\n");
+    let wt = b.join("wt");
+    agora_node::git::create_worktree(&m, &wt, "agent", None).unwrap();
+    let shared = m.join(".git");
+    std::fs::write(
+        shared.join("objects/info/alternates"),
+        format!("{}\n", private.join(".git/objects").display()),
+    )
+    .unwrap();
+    let admin = shared.join("worktrees/wt");
+    std::fs::create_dir_all(admin.join("refs")).unwrap();
+    agora_platform::link_dir(
+        &private.join(".git/refs/heads"),
+        &admin.join("refs/worktree"),
+    )
+    .unwrap();
+    std::fs::write(admin.join("HEAD"), "ref: refs/worktree/main\n").unwrap();
+    let after = agora_node::git::diff(&wt, None);
+    let _ = std::fs::remove_dir_all(&b);
+    assert!(
+        !after.as_ref().is_ok_and(|d| d.contains("PRIVATEPLAN")),
+        "the node's diff showed another repository: {after:?}"
+    );
+}
+
 #[test]
 fn a_folder_inside_a_repository_still_shows_its_own_changes() {
     let b = base("inside");
