@@ -360,8 +360,11 @@ fn the_owner_opens_a_machine_joins_the_numbers_match_and_the_node_connects() {
     assert_eq!(out.status.code(), Some(1));
     let text =
         String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    // On a Mac that does not let `agora` search the local network (a CI runner: no one there to allow it), the search ends with the
+    // sentence that says so instead, which also names the address form.
     assert!(
-        text.contains("agora pair open") && text.contains("agora join 192.168"),
+        (text.contains("agora pair open") || text.contains("Local Network"))
+            && text.contains("agora join 192.168"),
         "{text}"
     );
     nothing_stored(&machine);
