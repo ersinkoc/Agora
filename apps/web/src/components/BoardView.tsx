@@ -9,6 +9,7 @@ import { GiveButton, useCanGive } from './GiveTask';
 import { giveTaskOf } from '../net/give';
 import { Icon, type IconName } from './Icon';
 import { Button, EmptyState, SegmentedControl, StatusPill, Tag, type Tone } from './kit';
+import { TaskAnchor } from './TaskAnchor';
 import { NoAskBadge } from './NoAskBadge';
 import { BoardHandoffs } from './BoardHandoffs';
 import { BoardReview } from './BoardReview';
@@ -33,6 +34,7 @@ function OwnerContext({ task, projectId, onNavigate }: { task: BoardTaskModel; p
   const actions = useContext(BoardTaskNavigation);
   const context = task.context;
   if (!context) return null;
+  if (context.anchor) return <TaskAnchor context={context} task={task} />;
   const buttons = CONTEXT_ACTIONS.filter(([action]) => actions[action] && canOpenTaskContext(context, action));
   return (
     <div className="grid min-w-0 gap-1 text-xs text-muted">

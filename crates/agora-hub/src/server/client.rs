@@ -292,6 +292,7 @@ pub(super) fn snapshot_for_client_marked(
                 parent_task_id: None,
                 pickup_eligible: false,
                 picked_up: None,
+                anchor: None,
             })
             .collect(),
         leases: view
@@ -337,6 +338,13 @@ pub(super) fn snapshot_for_client_marked(
             if size <= remaining {
                 remaining -= size;
                 task.parent_task_id = Some(parent.clone());
+            }
+        }
+        if let Some(anchor) = view.tasks.get(&key).and_then(|t| t.anchor.as_ref()) {
+            let size = task_field_size(task, 10, anchor.encoded_len());
+            if size <= remaining {
+                remaining -= size;
+                task.anchor = Some(anchor.clone());
             }
         }
         // ADR-0131: the pickup mark and the last pickup, when they fit (else sent after the snapshot).

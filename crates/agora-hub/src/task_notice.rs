@@ -322,6 +322,7 @@ mod tests {
                 giver_started_seq: 0,
                 attempted: false,
                 acknowledged_while_reattaching: false,
+                anchor_before: None,
             }
         )
         .is_ok());

@@ -2259,6 +2259,102 @@ mod hub_tests {
     }
 
     #[test]
+    fn an_assignment_anchor_freezes_and_replays_its_verified_context() {
+        use agora_protocol::handshake::BOARD_TASK_ANCHORS_V1;
+        use agora_protocol::v1::{
+            AgentWorkspaceBound, BoardCall, TaskOwnerContext, WorkspaceRegistered,
+        };
+        use serde_json::json;
+
+        let (hub, path) = hub_on_file("task-anchor");
+        let (_other_task, links) = stage_handoff(&hub, vec![BOARD_TASK_ANCHORS_V1.into()]);
+        emit_node_event(
+            &hub,
+            "giver",
+            2,
+            Body::WorkspaceRegistered(WorkspaceRegistered {
+                workspace_id: "directory:/private/task".into(),
+                path: "/private/task".into(),
+                node_id: "giver".into(),
+                project_id: "p".into(),
+                ..Default::default()
+            }),
+        );
+        emit_node_event(
+            &hub,
+            "giver",
+            3,
+            Body::AgentWorkspaceBound(AgentWorkspaceBound {
+                agent_id: "a".into(),
+                workspace_id: "directory:/private/task".into(),
+            }),
+        );
+        let make = |title| {
+            board_result(call_task_board(
+                &hub,
+                "giver",
+                "task_create",
+                json!({ "title": title }),
+            ))["task_id"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        let claim = |task: &str, run| {
+            board_result(hub.board_call(
+                "giver",
+                &BoardCall {
+                    project_id: "p".into(),
+                    tool: "task_claim".into(),
+                    arguments_json: json!({"task_id": task}).to_string(),
+                    from_agent: "a".into(),
+                    owner_context: Some(TaskOwnerContext {
+                        run_id: vec![run; 16],
+                        conversation_id: vec![3; 16],
+                        branch: "topic/at-assignment".into(),
+                        head: "a".repeat(40),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+                100,
+            ))
+        };
+        let task = make("Capture");
+        claim(&task, 1);
+        let wrong_run = make("Wrong run");
+        claim(&wrong_run, 99);
+        let key = format!("p/{task}");
+        let original = hub.view().0.tasks[&key].anchor.clone().unwrap();
+        let context = original.context.as_ref().unwrap();
+        assert_eq!(context.workspace_id.len(), 64);
+        assert!(!context.workspace_id.contains("/private"));
+        assert_eq!(context.branch, "topic/at-assignment");
+        assert_eq!(context.conversation_id, vec![3; 16]);
+        assert!(hub.view().0.tasks[&format!("p/{wrong_run}")]
+            .anchor
+            .as_ref()
+            .unwrap()
+            .context
+            .as_ref()
+            .unwrap()
+            .conversation_id
+            .is_empty());
+        board_result(call_task_board(
+            &hub,
+            "giver",
+            "task_complete",
+            json!({ "task_id": task, "summary": "done" }),
+        ));
+        assert_eq!(hub.view().0.tasks[&key].anchor, Some(original.clone()));
+        drop(links);
+        drop(hub);
+        let reopened = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+        assert_eq!(reopened.view().0.tasks[&key].anchor, Some(original));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn subtasks_obey_board_capability_scope_limits_and_replay() {
         use agora_mesh::mcp::SUBTASK_TOOL;
         use agora_protocol::handshake::BOARD_SUBTASKS_V1;

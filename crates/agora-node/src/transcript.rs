@@ -139,6 +139,8 @@ use crate::credentials::SecretStore;
 pub const TRANSCRIPTS_DIR: &str = "transcripts";
 /// ADR-0089 decision 4 (M3.3): the node answers `ChatHistory` from these files.
 pub const HISTORY_CAPABILITY: &str = "chat.history.v1";
+/// Keep very small configured transcript budgets for entries and their original compact header.
+pub(crate) const MIN_ANCHOR_HISTORY_BYTES: u64 = 1024;
 /// At most this many entries in one `ChatHistory` answer.
 pub const HISTORY_MAX_ENTRIES: usize = 200;
 /// At most this much of the entries' JSON in one answer; the newest entry is always sent, whatever its size.
@@ -281,6 +283,7 @@ pub enum Line {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Batch {
     pub agent: AgentId,
+    pub conversation: Option<[u8; 16]>,
     /// The highest entry id given to the agent so far.
     pub high: u64,
     pub lines: Vec<Line>,
@@ -296,6 +299,7 @@ pub struct Batch {
 pub struct Seed {
     pub entries: Vec<(ChatEntry, Side)>,
     pub high: u64,
+    pub conversation: Option<[u8; 16]>,
 }
 
 /// The transcripts folder of one node.
@@ -465,14 +469,42 @@ pub fn plain_id(agent: &str) -> bool {
     file_stem(agent).is_some()
 }
 
+#[cfg(test)]
 fn header(truncated: bool) -> Vec<u8> {
+    conversation_header(truncated, None)
+}
+
+fn conversation_header(truncated: bool, conversation: Option<[u8; 16]>) -> Vec<u8> {
     let mut v = json!({"format": FORMAT, "version": VERSION});
     if truncated {
         v["truncated"] = Value::Bool(true);
     }
+    if let Some(id) = conversation {
+        v["conversation"] = json!(id);
+    }
     let mut out = v.to_string().into_bytes();
     out.push(b'\n');
     out
+}
+
+fn conversation_id(line: &str) -> Option<[u8; 16]> {
+    let value: Value = serde_json::from_str(line).ok()?;
+    if value["format"] != FORMAT || value["version"] != VERSION {
+        return None;
+    }
+    serde_json::from_value(value["conversation"].clone()).ok()
+}
+
+fn read_conversation(file: &mut std::fs::File) -> Option<[u8; 16]> {
+    use std::io::BufRead;
+    let mut line = String::new();
+    io::BufReader::new(file.take(256))
+        .read_line(&mut line)
+        .ok()?;
+    if !line.ends_with('\n') {
+        return None;
+    }
+    conversation_id(&line)
 }
 
 /// A line that only says the highest id given (`{"n":high,"removed":[]}`): what a rotated or a new file starts with.
@@ -707,6 +739,7 @@ pub fn fold(text: &str) -> Seed {
     Seed {
         entries: by_id.into_values().collect(),
         high,
+        conversation: text.lines().next().and_then(conversation_id),
     }
 }
 
@@ -1369,8 +1402,11 @@ impl Store {
 
     /// Appends a batch to its agent's file (made private, with its header, when new), then keeps the file within its bound.
     pub fn write(&self, batch: &Batch) -> io::Result<()> {
+        let conversation = batch
+            .conversation
+            .filter(|_| self.limits.max_bytes >= MIN_ANCHOR_HISTORY_BYTES);
         if let Some(high) = batch.fresh {
-            self.move_aside(batch.agent.as_str(), high);
+            self.move_aside(batch.agent.as_str(), high, conversation)?;
         }
         if self.limits.max_bytes == 0 || batch.lines.is_empty() {
             return Ok(());
@@ -1391,19 +1427,29 @@ impl Store {
         // The file's length before this batch's lines, with the header or line break written here (F1602).
         let mut before = len;
         if len == 0 {
-            let h = header(false);
+            let h = conversation_header(false, conversation);
             f.write_all(&h)?;
             before += h.len() as u64;
-        } else if !ends_a_line(&path, len) {
-            // A write cut short (a full disk) left half a line: ended here, so the next line is whole and only the torn one is lost.
-            f.write_all(b"\n")?;
-            before += 1;
+        } else {
+            let mut reader = agora_platform::open_read_no_follow(&path)?;
+            // A failed fresh start must never append a new conversation under an identified predecessor.
+            if read_conversation(&mut reader).is_some_and(|old| Some(old) != batch.conversation) {
+                return Err(io::Error::from(io::ErrorKind::InvalidData));
+            }
+            reader.seek(SeekFrom::Start(len - 1))?;
+            let mut last = [0];
+            reader.read_exact(&mut last)?;
+            if last[0] != b'\n' {
+                // A failed append can leave a torn line. Finish it before adding whole lines.
+                f.write_all(b"\n")?;
+                before += 1;
+            }
         }
         f.write_all(&out)?;
         f.flush()?;
         if before + out.len() as u64 > self.limits.max_bytes {
             drop(f);
-            self.rotate(&path, batch.high)?;
+            self.rotate(&path, batch.high, conversation)?;
         }
         Ok(())
     }
@@ -1412,10 +1458,10 @@ impl Store {
     /// (under a bound below twice its header and mark, the bound less them, so it stays within the bound).
     /// The line after the header holds `high`, the highest id given, so the ids go on past it even when no whole entry fits (review
     /// of #1103: one entry larger than the half kept left a file with no `n` at all).
-    fn rotate(&self, path: &Path, high: u64) -> io::Result<()> {
+    fn rotate(&self, path: &Path, high: u64, conversation: Option<[u8; 16]>) -> io::Result<()> {
         let mut f = agora_platform::open_read_no_follow(path)?;
         let len = f.metadata()?.len();
-        let mut out = header(true);
+        let mut out = conversation_header(true, conversation);
         out.extend(mark(high));
         // F2120: under a bound below twice the header and the mark, the half less them, so the new file stays within the bound.
         let keep =
@@ -1511,6 +1557,43 @@ impl Store {
         })
     }
 
+    pub(crate) fn task_page(
+        &self,
+        agent: &str,
+        request: &agora_protocol::v1::TaskAnchorConversationRead,
+    ) -> Result<agora_protocol::v1::ChatHistoryResult, agora_protocol::error::ErrorCode> {
+        use agora_protocol::error::ErrorCode;
+        let wanted = <[u8; 16]>::try_from(request.conversation_id.as_slice())
+            .map_err(|_| ErrorCode::ProtocolInvalidMessage)?;
+        for path in [self.path(agent), self.earlier_path(agent)]
+            .into_iter()
+            .flatten()
+        {
+            let Ok(mut file) = agora_platform::open_read_no_follow(&path) else {
+                continue;
+            };
+            if read_conversation(&mut file) != Some(wanted) {
+                continue;
+            }
+            let mut text = String::new();
+            file.rewind()
+                .map_err(|_| ErrorCode::ChatHistoryUnavailable)?;
+            file.take(DEFAULT_MAX_BYTES + 1)
+                .read_to_string(&mut text)
+                .map_err(|_| ErrorCode::ChatHistoryUnavailable)?;
+            if text.len() as u64 > DEFAULT_MAX_BYTES {
+                return Err(ErrorCode::ChatHistoryUnavailable);
+            }
+            let (entries, more) = self.history_page(&text, request.before_entry_id, request.limit);
+            return Ok(agora_protocol::v1::ChatHistoryResult {
+                entries,
+                more,
+                archive_version: Vec::new(),
+            });
+        }
+        Err(ErrorCode::ChatHistoryUnavailable)
+    }
+
     fn history_page(&self, text: &str, before: u64, limit: u32) -> (Vec<ChatEntry>, bool) {
         let limit = match usize::try_from(limit).unwrap_or(HISTORY_MAX_ENTRIES) {
             0 => HISTORY_MAX_ENTRIES,
@@ -1544,32 +1627,23 @@ impl Store {
     /// session's (`<id>.earlier.jsonl`, replacing an older one), so the new session begins a file of its own. Only after the start
     /// succeeded: a refused one leaves the conversation where a later Resume finds it. The new file starts with `high`, the earlier
     /// session's highest id, so a node that takes the new session up before it wrote anything still numbers on after it.
-    pub fn move_aside(&self, agent: &str, high: u64) {
+    fn move_aside(&self, agent: &str, high: u64, conversation: Option<[u8; 16]>) -> io::Result<()> {
         let (Some(path), Some(earlier)) = (self.path(agent), self.earlier_path(agent)) else {
-            return;
+            return Err(io::Error::from(io::ErrorKind::InvalidInput));
         };
         if let Err(e) = std::fs::rename(&path, &earlier) {
             if e.kind() != io::ErrorKind::NotFound {
-                // Operational log, not UI text. The new session is written after the earlier one in the same file then.
-                crate::log_line!(
-                    "transcripts: {agent}: the earlier session was not moved aside: {e}"
-                );
-                return;
+                return Err(e);
             }
         }
-        if high > 0 && self.limits.max_bytes > 0 {
-            let mut out = header(false);
+        if (high > 0 || conversation.is_some()) && self.limits.max_bytes > 0 {
+            let mut out = conversation_header(false, conversation);
             out.extend(mark(high));
             // Nothing may have been written yet (a take-up with no file, then Start again): the folder is made first.
-            if let Err(e) = agora_platform::ensure_private_dir(&self.dir)
-                .and_then(|()| agora_platform::write_private(&path, &out))
-            {
-                // Operational log, not UI text. The ids still go on in this node's memory; the first batch writes them.
-                crate::log_line!(
-                    "transcripts: {agent}: the new session's file was not started: {e}"
-                );
-            }
+            agora_platform::ensure_private_dir(&self.dir)?;
+            agora_platform::write_private(&path, &out)?;
         }
+        Ok(())
     }
 
     /// ADR-0108: removes the agent's transcript and its earlier session's (`<id>.earlier.jsonl`). Fine when there is none. Called by
@@ -1695,23 +1769,13 @@ pub enum Kept {
     Unknown,
 }
 
-/// The file's last byte is a line break (or cannot be read: then a line break is written, which a reader skips as an empty line).
-fn ends_a_line(path: &Path, len: u64) -> bool {
-    let mut last = [0u8; 1];
-    agora_platform::open_read_no_follow(path)
-        .and_then(|mut f| {
-            f.seek(SeekFrom::Start(len.saturating_sub(1)))?;
-            f.read_exact(&mut last)
-        })
-        .is_ok_and(|()| last[0] == b'\n')
-}
-
 fn read_tail(path: &Path) -> io::Result<Seed> {
     let mut f = agora_platform::open_read_no_follow(path)?;
     let meta = f.metadata()?;
     if !meta.is_file() {
         return Err(io::Error::from(io::ErrorKind::InvalidInput));
     }
+    let conversation = read_conversation(&mut f);
     let start = meta.len().saturating_sub(TAIL_READ);
     // F1601: the byte before the tail too, so a tail that begins on a line start keeps that line (its break is skipped).
     let at = start.saturating_sub(1);
@@ -1726,7 +1790,9 @@ fn read_tail(path: &Path) -> io::Result<Seed> {
             .position(|b| *b == b'\n')
             .map_or(bytes.len(), |i| i + 1)
     };
-    Ok(fold(&String::from_utf8_lossy(&bytes[from..])))
+    let mut seed = fold(&String::from_utf8_lossy(&bytes[from..]));
+    seed.conversation = conversation;
+    Ok(seed)
 }
 
 /// ADR-0089 decision 3: `agora history purge`: every transcript of the node whose data folder is `data_dir`. Fine when there is none.
@@ -1943,6 +2009,7 @@ mod tests {
     fn batch(agent: &str, high: u64, lines: Vec<Line>) -> Batch {
         Batch {
             agent: AgentId::new(agent),
+            conversation: None,
             high,
             lines,
             fresh: None,
@@ -2388,7 +2455,7 @@ mod tests {
                 ],
             ))
             .unwrap();
-        store.move_aside("a", 3);
+        store.move_aside("a", 3, None).unwrap();
         store.write(&batch("a", 4, vec![text(4, "live")])).unwrap();
 
         let page = store.earlier_page("a", &req).unwrap();
@@ -2402,7 +2469,7 @@ mod tests {
         assert_eq!(next.entries[0].text, "latest");
         assert!(next.more);
 
-        store.move_aside("a", 4);
+        store.move_aside("a", 4, None).unwrap();
         assert_eq!(
             store.earlier_page("a", &req).unwrap_err(),
             ErrorCode::ChatHistoryChanged
@@ -2416,6 +2483,80 @@ mod tests {
     }
 
     #[test]
+    fn task_conversation_follows_the_matching_saved_file_only() {
+        use agora_protocol::{v1::TaskAnchorConversationRead, ErrorCode};
+
+        let dir = temp("task-anchor");
+        let store = Store::new(&dir, Limits::default(), None);
+        let write = |id, entry, fresh| {
+            let mut b = batch("a", entry, vec![text(entry, &format!("entry {entry}"))]);
+            b.conversation = Some([id; 16]);
+            b.fresh = fresh;
+            store.write(&b).unwrap();
+        };
+        let request = |id, before| TaskAnchorConversationRead {
+            agent_id: "a".into(),
+            conversation_id: vec![id; 16],
+            before_entry_id: before,
+            limit: 1,
+        };
+        write(1, 1, None);
+        write(1, 2, None);
+        assert_eq!(store.read("a").conversation, Some([1; 16]));
+        assert_eq!(
+            store.task_page("a", &request(1, 0)).unwrap().entries[0].entry_id,
+            2
+        );
+        write(2, 3, Some(2));
+        assert_eq!(
+            store.task_page("a", &request(1, 2)).unwrap().entries[0].entry_id,
+            1
+        );
+        assert_eq!(
+            store.task_page("a", &request(2, 0)).unwrap().entries[0].entry_id,
+            3
+        );
+        write(3, 4, Some(3));
+        assert_eq!(
+            store.task_page("a", &request(1, 0)).unwrap_err(),
+            ErrorCode::ChatHistoryUnavailable
+        );
+        assert_eq!(
+            store.task_page("a", &request(2, 0)).unwrap().entries[0].entry_id,
+            3
+        );
+        store.delete("a").unwrap();
+        assert_eq!(
+            store.task_page("a", &request(3, 0)).unwrap_err(),
+            ErrorCode::ChatHistoryUnavailable
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn task_anchor_conversation_uses_current_history_redaction() {
+        let dir = temp("task-anchor-redaction");
+        let store = Store::new(&dir, Limits::default(), Some(SecretStore::in_data(&dir)));
+        let secret = "value-added-to-the-node-after-writing";
+        let mut b = batch("a", 1, vec![text(1, secret)]);
+        b.conversation = Some([7; 16]);
+        store.write(&b).unwrap();
+        store.move_aside("a", 1, Some([8; 16])).unwrap();
+        SecretStore::in_data(&dir)
+            .set("TOKEN", &crate::credentials::Secret::new(secret).unwrap())
+            .unwrap();
+        store.secrets();
+        let request = agora_protocol::v1::TaskAnchorConversationRead {
+            agent_id: "a".into(),
+            conversation_id: vec![7; 16],
+            ..Default::default()
+        };
+        let page = store.task_page("a", &request).unwrap();
+        assert_eq!(page.entries[0].text, REDACTED);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn earlier_history_uses_page_bounds_and_current_redaction() {
         let dir = temp("earlier-bounds");
         let secrets = SecretStore::in_data(&dir);
@@ -2423,7 +2564,7 @@ mod tests {
         let token = "newly-known-test-token";
         let entries = (1..=201).map(|id| text(id, token)).collect();
         store.write(&batch("a", 201, entries)).unwrap();
-        store.move_aside("a", 201);
+        store.move_aside("a", 201, None).unwrap();
         secrets
             .set("TOKEN", &crate::credentials::Secret::new(token).unwrap())
             .unwrap();
@@ -2437,7 +2578,7 @@ mod tests {
         store
             .write(&batch("b", 3, (1..=3).map(|id| text(id, &body)).collect()))
             .unwrap();
-        store.move_aside("b", 3);
+        store.move_aside("b", 3, None).unwrap();
         let page = store.earlier_page("b", &req).unwrap();
         assert_eq!(page.entries.len(), 2);
         assert!(page.more);
@@ -2451,7 +2592,7 @@ mod tests {
         let dir = temp("aside-mark");
         let store = Store::new(&dir, Limits::default(), None);
         store.write(&batch("a", 9, vec![text(9, "x")])).unwrap();
-        store.move_aside("a", 9);
+        store.move_aside("a", 9, None).unwrap();
         let seed = store.read("a");
         assert!(seed.entries.is_empty());
         assert_eq!(seed.high, 9);
@@ -2473,7 +2614,7 @@ mod tests {
     fn start_again_before_any_write_still_leaves_the_highest_id() {
         let dir = temp("aside-nofolder");
         let store = Store::new(&dir, Limits::default(), None);
-        store.move_aside("a", 7);
+        store.move_aside("a", 7, None).unwrap();
         assert_eq!(store.read("a").high, 7);
     }
 
@@ -2748,7 +2889,7 @@ mod tests {
         for a in ["old", "running", "offered", "idle-long", "fresh"] {
             store.write(&batch(a, 1, vec![text(1, "x")])).unwrap();
         }
-        store.move_aside("fresh", 1);
+        store.move_aside("fresh", 1, None).unwrap();
         assert!(store.earlier_path("fresh").unwrap().exists());
         // The new session's file holds only the earlier session's highest id.
         assert!(store.read("fresh").entries.is_empty());

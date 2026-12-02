@@ -948,6 +948,14 @@ impl Router {
             Some(command_request::Command::ChatEarlierHistory(_)) => {
                 Some(agora_protocol::handshake::CHAT_EARLIER_HISTORY_V1)
             }
+            Some(command_request::Command::TaskAnchorConversationRead(_)) => {
+                Some(agora_protocol::handshake::BOARD_TASK_ANCHORS_V1)
+            }
+            Some(command_request::Command::WorkspaceQuery(ref q))
+                if q.operation == "history_at" =>
+            {
+                Some(agora_protocol::handshake::BOARD_TASK_ANCHORS_V1)
+            }
             // ADR-0019 Amendment A: an update goes only to a node that applies updates from the hub (under a supervisor that restarts
             // into one).
             Some(command_request::Command::NodeUpdate(_)) => {

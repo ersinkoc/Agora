@@ -3198,3 +3198,7 @@ agent-account-unnamed = An account of this machine
 chat-archive-open = Earlier saved session
 chat-archive-unavailable = This machine has no earlier saved session available.
 chat-archive-changed = The saved session changed. Close this view and open it again.
+
+board-anchor-machine = Machine at assignment
+board-anchor-conversation = Conversation at assignment
+board-anchor-unavailable = Saved context unavailable

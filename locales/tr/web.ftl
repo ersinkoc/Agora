@@ -3047,3 +3047,7 @@ agent-account-unnamed = Bu makinenin bir hesabı
 chat-archive-open = Önceki kayıtlı oturum
 chat-archive-unavailable = Bu makinede görüntülenebilecek önceki bir kayıtlı oturum yok.
 chat-archive-changed = Kayıtlı oturum değişti. Bu görünümü kapatıp yeniden açın.
+
+board-anchor-machine = Görev verildiğindeki makine
+board-anchor-conversation = Görev verildiğindeki konuşma
+board-anchor-unavailable = Kayıtlı bağlam kullanılamıyor

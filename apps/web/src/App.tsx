@@ -1,3 +1,4 @@
+import { TaskAnchorAccess } from './components/TaskAnchor';
 import { BoardReviewContext } from './components/BoardReview';
 import { ProjectGitHubContext } from './components/ProjectGitHub';
 import { ShowAcceptedTasks } from './components/SharedBoards';
@@ -43,7 +44,7 @@ import { idleMinutes, setIdleMinutes, watchIdle, type IdleMinutes } from './net/
 import { ScreenPasswordSettings } from './components/Locks';
 import { PublicNames, SignedInSettings } from './components/SignedIn';
 import { Console } from './components/Console';
-import type { ChatSource } from './net/chat';
+import { chatLine, type ChatSource } from './net/chat';
 import { commitsOf, type CommitItem } from './net/history';
 import type { WorkspaceFiles } from './net/files';
 import { demoSource } from './terminal/source';
@@ -628,7 +629,28 @@ export function App() {
   // ADR-0095 step 2: "Give to an agent" on a Backlog task, from its board card or the command palette (a hub window only).
   // Step 3: "Start a new agent for this task" opens the ordinary start window with the same choices and the same signed command.
   const locations = useMemo(() => live ? projectLocations(live) : [], [live]);
-  const boardList = useMemo(() => { void agentNames; return live ? boards(live) : []; }, [live, agentNames]); // a new name rebuilds the board
+  const [anchorWorkspaces, setAnchorWorkspaces] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const anchorWorkspaceKeys = useMemo(() => {
+    if (!live || ![...live.tasks.values()].some(task => task.anchor?.context?.workspaceId)) return '';
+    return JSON.stringify([...new Set([...live.workspaces.keys(), ...live.worktrees.keys()])].sort());
+  }, [live]);
+  useEffect(() => {
+    let current = true;
+    if (!anchorWorkspaceKeys || !globalThis.crypto?.subtle) {
+      setAnchorWorkspaces(new Map());
+      return;
+    }
+    const ids: string[] = JSON.parse(anchorWorkspaceKeys);
+    void Promise.all(ids.map(async id => {
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`task-workspace-v1\0${id}`));
+      const key = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+      return [key, id] as const;
+    })).then(entries => { if (current) setAnchorWorkspaces(new Map(entries)); }, () => {
+      if (current) setAnchorWorkspaces(new Map());
+    });
+    return () => { current = false; };
+  }, [anchorWorkspaceKeys]);
+  const boardList = useMemo(() => { void agentNames; return live ? boards(live, anchorWorkspaces) : []; }, [live, agentNames, anchorWorkspaces]);
   // ADR-0130 Amendment A: the accepted-task notices of each Review-enabled project, read by the owner's window alone (net/notices.ts), shown
   // as rows in Team chat; the owner chooses each project's channel on its board card.
   const noticesOwner = !!api && role === 'owner';
@@ -945,6 +967,21 @@ export function App() {
     <AcknowledgeHandoffContext.Provider value={api && ownsMachines(role) ? async (deliveryId) => {
       await api.command('', { acknowledgeTaskHandoff: { deliveryId } });
     } : undefined}>
+    <TaskAnchorAccess.Provider value={api && link === 'live' ? {
+      conversation: async (node, agentId, conversationId, beforeEntryId) => {
+        const response = await api.command(node, { taskAnchorConversationRead: { agentId, conversationId, beforeEntryId, limit: 100 } });
+        const page = response.chatHistory;
+        return { lines: (page?.entries ?? []).map(chatLine).reverse(), more: !!page?.more, archiveVersion: new Uint8Array() };
+      },
+      files: filesOf,
+      history: async (agent, head) => {
+        const w = agent.workspaceRef;
+        if (!w) return [];
+        const response = await api.command(w.node, { workspaceQuery: { workspaceId: w.id, operation: 'history_at', path: head, limit: 30 } });
+        const commits = commitsOf(response.gitLog?.commits);
+        return commits[0]?.id === head ? commits : [];
+      },
+    } : undefined}>
     <BoardReviewContext.Provider value={api ? {
       read: async (request) => {
         const response = await api.command('', { taskReviewRead: request });
@@ -1016,6 +1053,7 @@ export function App() {
     </BoardNoticesContext.Provider>
     </ShowAcceptedTasks.Provider>
     </BoardReviewContext.Provider>
+    </TaskAnchorAccess.Provider>
     </AcknowledgeHandoffContext.Provider>
     </ChatActionsContext.Provider>
     </CloseAgentContext.Provider>

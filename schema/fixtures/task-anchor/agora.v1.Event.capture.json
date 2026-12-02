@@ -1,0 +1,20 @@
+{
+  "producerId": "hub",
+  "seq": "20",
+  "atMs": "7300",
+  "taskAnchorChanged": {
+    "projectId": "project",
+    "taskId": "t-803",
+    "anchor": {
+      "agentId": "node-a/agent-1",
+      "capturedAtMs": "7300",
+      "context": {
+        "runId": "AgICAgICAgICAgICAgICAg==",
+        "conversationId": "AQIDBAUGBwgJCgsMDQ4PEA==",
+        "workspaceId": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "branch": "main",
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    }
+  }
+}

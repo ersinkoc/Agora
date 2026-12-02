@@ -118,3 +118,16 @@ its direct children. An agent can take an open child whenever its task dependenc
 The owner can open **Recently accepted** under **Projects** to see up to 50 accepted reports across
 Review-enabled shared boards, newest decision first (ADR-0127). Each entry shows the task, project and acceptance time.
 Select an entry to open its board. Open windows update when an acceptance arrives, and the list is restored on reload.
+
+### Context at assignment
+
+Shared-board cards with a recorded assignment show the machine, workspace and branch from that assignment. **Conversation**
+opens the matching saved conversation read-only. **Files** opens the recorded workspace, and **History** starts at the commit
+recorded on assignment. These actions require a reachable machine and a target it can still resolve. In the terminal client,
+select a card and press **c**, **f**, or **h**. Returning a card to Backlog keeps its last recorded assignment until another agent
+takes it.
+
+![Task assignment details in the light theme](screens/board-task-anchor-card-light.png)
+![Task assignment details in the dark theme](screens/board-task-anchor-card-dark.png)
+![The saved task conversation in the light theme](screens/board-task-anchor-chat-light.png)
+![The saved task conversation in the dark theme](screens/board-task-anchor-chat-dark.png)

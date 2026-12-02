@@ -95,3 +95,20 @@ describe('current task owner context', () => {
     expect(task(v, 'active')?.context).toBeUndefined();
   });
 });
+
+it('keeps an assignment anchor after release and only resolves its exact workspace', () => {
+  const view = snapshot();
+  const taskId = 'active';
+  const workspaceId = 'f'.repeat(64);
+  const known = new Map([[workspaceId, 'n/w']]);
+  const context = () => boards(view, known).find(board => board.projectId === projectId)?.tasks.find(task => task.taskId === taskId)?.context;
+  applyEvent(view, 2, { producerId: 'hub', body: 'taskAnchorChanged', taskAnchorChanged: {
+    projectId, taskId, anchor: { agentId: 'n/a', context: { workspaceId, branch: 'old-branch', conversationId: new Uint8Array(16) } },
+  } });
+  applyEvent(view, 3, { producerId: 'hub', body: 'taskChanged', taskChanged: { projectId, taskId, title: 'Active' } });
+  view.agentWorkspaces.set('n/a', 'n/notes');
+  expect(context()).toMatchObject({ agentId: 'n/a', path: '/repo/src', branch: 'old-branch', conversation: true });
+  view.workspaces.delete('n/w');
+  expect(context()).toMatchObject({ path: '', branch: 'old-branch' });
+  expect(context()?.anchor?.workspaceRef).toBeUndefined();
+});

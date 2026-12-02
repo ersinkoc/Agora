@@ -46,6 +46,7 @@ pub const CAPABILITIES: &[&str] = &[
     // ADR-0089 decision 4 (M3.3): older pages of a conversation from the node's transcripts (`ChatHistory`).
     crate::transcript::HISTORY_CAPABILITY,
     agora_protocol::handshake::CHAT_EARLIER_HISTORY_V1,
+    agora_protocol::handshake::BOARD_TASK_ANCHORS_V1,
     // ADR-0145 point 1: a prompt in a terminal agent's startup window waits for its ready screen (`agent.blocked` `reason`).
     "prompt.startup",
     // ADR-0058
@@ -204,15 +205,11 @@ pub struct HubLink {
 /// What the hub answered (its `CommandOk`, if any), or the error code.
 type Done = Box<dyn FnOnce(Result<Option<agora_protocol::v1::CommandOk>, String>) + Send>;
 
-/// A board tool call (ADR-0039): project, tool, arguments as JSON.
-type BoardArgs = (String, String, String);
-
 struct PostJob {
     from_agent: String,
     to: String,
     body: String,
     refs: Vec<String>,
-    board: Option<BoardArgs>,
     /// ADR-0119: a request of the node's own for the hub to carry (a helper start, its result, a follow or a release), and the
     /// envelope's `target_node`. Sent as it is, instead of a post or a board call.
     raw: Option<(command_request::Command, String)>,
@@ -229,7 +226,6 @@ impl PostJob {
         String,
         String,
         Vec<String>,
-        Option<BoardArgs>,
         Option<(command_request::Command, String)>,
         Done,
     ) {
@@ -239,7 +235,6 @@ impl PostJob {
             std::mem::take(&mut self.to),
             std::mem::take(&mut self.body),
             std::mem::take(&mut self.refs),
-            self.board.take(),
             self.raw.take(),
             done,
         )
@@ -260,11 +255,19 @@ impl Drop for PostJob {
 #[derive(Default)]
 pub struct MeshOut {
     jobs: std::sync::Mutex<Option<tokio::sync::mpsc::UnboundedSender<PostJob>>>,
+    anchor_capture: std::sync::Mutex<Option<AnchorCapture>>,
     /// ADR-0019 Amendment A (t-601): the release streams this node fetches on the current connection: the hub's frames of each go to
     /// its fetch (at most [`RELEASE_FRAMES`] waiting; a hub past the node's credit loses the stream).
     releases: std::sync::Mutex<std::collections::HashMap<u32, std::sync::mpsc::SyncSender<Frame>>>,
     /// This node's frames on those streams (its credit, its end), sent on the connection while nothing more urgent waits.
     release_out: std::sync::Mutex<Option<tokio::sync::mpsc::UnboundedSender<Frame>>>,
+}
+
+#[derive(Clone)]
+struct AnchorCapture {
+    runtime: tokio::runtime::Handle,
+    spawner: std::sync::Weak<crate::spawn::Spawner>,
+    slots: Arc<tokio::sync::Semaphore>,
 }
 
 /// The hub's frames of one release stream the node holds at most: four times its credit window in the largest chunks.
@@ -296,6 +299,10 @@ impl MeshOut {
 
     /// The connection ended: no job is taken, and every release stream ends (its fetch sees the end).
     fn disconnect(&self) {
+        *self
+            .anchor_capture
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
         *self.jobs.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *self.release_out.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.releases
@@ -507,7 +514,6 @@ impl crate::mesh_server::RemoteLink for MeshOut {
             to: to.to_string(),
             body: String::new(),
             refs: Vec::new(),
-            board: None,
             raw: Some((command, String::new())),
             done: Some(Box::new(move |r| done(r.map(|_| ())))),
         });
@@ -526,7 +532,6 @@ impl crate::mesh_server::RemoteLink for MeshOut {
             to: to.to_string(),
             body: body.to_string(),
             refs: refs.to_vec(),
-            board: None,
             raw: None,
             done: Some(Box::new(move |r| done(r.map(|_| ())))),
         });
@@ -540,29 +545,14 @@ impl crate::mesh_server::RemoteLink for MeshOut {
         arguments_json: &str,
         done: Box<dyn FnOnce(Result<crate::mesh_server::BoardReply, String>) + Send>,
     ) {
-        self.queue(PostJob {
-            from_agent: from_agent.to_string(),
-            to: String::new(),
-            body: String::new(),
-            refs: Vec::new(),
-            board: Some((
-                project.to_string(),
-                tool.to_string(),
-                arguments_json.to_string(),
-            )),
-            raw: None,
-            done: Some(Box::new(move |r| {
-                done(r.and_then(|ok| match ok.and_then(|o| o.result) {
-                    Some(agora_protocol::v1::command_ok::Result::BoardResult(b)) => {
-                        Ok(crate::mesh_server::BoardReply {
-                            shared: b.shared,
-                            result_json: b.result_json,
-                        })
-                    }
-                    _ => Err("protocol.invalid_message".to_string()),
-                }))
-            })),
-        });
+        let call = agora_protocol::v1::BoardCall {
+            project_id: project.to_owned(),
+            tool: tool.to_owned(),
+            arguments_json: arguments_json.to_owned(),
+            from_agent: from_agent.to_owned(),
+            ..Default::default()
+        };
+        self.board_request(call, done);
     }
 
     fn take_next(
@@ -583,6 +573,7 @@ impl crate::mesh_server::RemoteLink for MeshOut {
             request_seq: seq,
             dispatch_ref: Vec::new(),
             reporting_run_id: Vec::new(),
+            owner_context: None,
         };
         self.board_request(call, done);
     }
@@ -628,6 +619,7 @@ impl crate::mesh_server::RemoteLink for MeshOut {
             request_seq: 0,
             dispatch_ref: dispatch_ref.to_vec(),
             reporting_run_id: Vec::new(),
+            owner_context: None,
         };
         self.board_request(call, done);
     }
@@ -640,11 +632,27 @@ impl MeshOut {
         call: agora_protocol::v1::BoardCall,
         done: Box<dyn FnOnce(Result<crate::mesh_server::BoardReply, String>) + Send>,
     ) {
-        self.request(
-            command_request::Command::BoardCall(call),
-            "",
-            Box::new(move |r| {
-                done(r.and_then(|ok| match ok.result {
+        let candidate = match call.tool.as_str() {
+            "task_claim" => Some(call.from_agent.clone()),
+            agora_mesh::mcp::TAKE_NEXT_TOOL if call.request_seq != 0 => {
+                Some(call.from_agent.clone())
+            }
+            "handoff" => serde_json::from_str::<serde_json::Value>(&call.arguments_json)
+                .ok()
+                .and_then(|v| {
+                    v["task_id"].as_str()?;
+                    v["to"].as_str().map(str::to_owned)
+                }),
+            _ => None,
+        };
+        let job = move |call| PostJob {
+            from_agent: String::new(),
+            to: String::new(),
+            body: String::new(),
+            refs: Vec::new(),
+            raw: Some((command_request::Command::BoardCall(call), String::new())),
+            done: Some(Box::new(move |r| {
+                done(r.and_then(|ok| match ok.and_then(|o| o.result) {
                     Some(agora_protocol::v1::command_ok::Result::BoardResult(b)) => {
                         Ok(crate::mesh_server::BoardReply {
                             shared: b.shared,
@@ -653,8 +661,30 @@ impl MeshOut {
                     }
                     _ => Err("protocol.invalid_message".to_string()),
                 }))
-            }),
-        );
+            })),
+        };
+        let capture = candidate.as_ref().and_then(|_| {
+            self.anchor_capture
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone()
+        });
+        if let (Some(candidate), Some(capture)) = (candidate, capture) {
+            let tx = self.jobs.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if let (Some(tx), Ok(slot)) = (tx, capture.slots.try_acquire_owned()) {
+                capture.runtime.spawn_blocking(move || {
+                    let _slot = slot;
+                    let mut call = call;
+                    call.owner_context = capture
+                        .spawner
+                        .upgrade()
+                        .and_then(|s| s.task_owner_context(&candidate, &call.project_id));
+                    let _ = tx.send(job(call));
+                });
+                return;
+            }
+        }
+        self.queue(job(call));
     }
 
     /// ADR-0119: hands one request of the node's own to the hub (`target_node` in its envelope, for a follow or a release). `done` is
@@ -670,7 +700,6 @@ impl MeshOut {
             to: String::new(),
             body: String::new(),
             refs: Vec::new(),
-            board: None,
             raw: Some((command, target_node.to_string())),
             done: Some(Box::new(move |r| done(r.map(Option::unwrap_or_default)))),
         });
@@ -1114,6 +1143,20 @@ where
     )
     .map_err(|_| LinkError::Transport("bad welcome".into()))?;
     up.on_welcome(&welcome)?;
+    if let (Some(out), Some(spawner), true) = (
+        mesh_out,
+        spawner.as_ref(),
+        welcome
+            .capabilities
+            .iter()
+            .any(|c| c == agora_protocol::handshake::BOARD_TASK_ANCHORS_V1),
+    ) {
+        *out.anchor_capture.lock().unwrap_or_else(|e| e.into_inner()) = Some(AnchorCapture {
+            runtime: tokio::runtime::Handle::current(),
+            spawner: Arc::downgrade(spawner),
+            slots: Arc::new(tokio::sync::Semaphore::new(4)),
+        });
+    }
     let handoffs_negotiated = has_handoffs
         && welcome
             .capabilities
@@ -1231,7 +1274,7 @@ where
                 if waited.jumped(live.suspended_after) {
                     return Err(LinkError::Suspended);
                 }
-                let (from_agent, to, body, refs, board, raw, done) = job.take();
+                let (from_agent, to, body, refs, raw, done) = job.take();
                 posts.next += 1;
                 let id = format!("m{}", posts.next);
                 let (raw, target_node) = match raw {
@@ -1242,31 +1285,9 @@ where
                     request_id: id.clone(),
                     idempotency_key: String::new(),
                     target_node,
-                    command: Some(if let Some(command) = raw { command } else { match board {
-                        Some((project_id, tool, arguments_json)) => {
-                            command_request::Command::BoardCall(agora_protocol::v1::BoardCall {
-                                project_id,
-                                tool,
-                                arguments_json,
-                                origin: String::new(),
-                                from_agent,
-                                // ADR-0131: only `task_take_next` carries the run and sequence (a later step).
-                                from_run_id: Vec::new(),
-                                request_seq: 0,
-                                // ADR-0130 Amendment B: a dispatch's claim carries its reference (a later step).
-                                dispatch_ref: Vec::new(),
-                                reporting_run_id: Vec::new(),
-                            })
-                        }
-                        None => command_request::Command::MeshPost(agora_protocol::v1::MeshPost {
-                            to,
-                            body,
-                            origin: String::new(),
-                            from_agent,
-                            refs,
-                            ..Default::default()
-                        }),
-                    }}),
+                    command: Some(raw.unwrap_or_else(|| command_request::Command::MeshPost(
+                        agora_protocol::v1::MeshPost { to, body, from_agent, refs, ..Default::default() },
+                    ))),
                 };
                 posts.waiting.insert(id, (tokio::time::Instant::now(), done));
                 put(&mut conn, &frame(STREAM_COMMANDS, 0, req.encode_to_vec()), limit).await?;

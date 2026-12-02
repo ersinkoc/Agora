@@ -1,0 +1,15 @@
+{
+  "requestId": "claim",
+  "boardCall": {
+    "projectId": "project",
+    "tool": "task_claim",
+    "argumentsJson": "{\"task_id\":\"t-803\"}",
+    "fromAgent": "agent-1",
+    "ownerContext": {
+      "runId": "AgICAgICAgICAgICAgICAg==",
+      "conversationId": "AQIDBAUGBwgJCgsMDQ4PEA==",
+      "branch": "main",
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  }
+}

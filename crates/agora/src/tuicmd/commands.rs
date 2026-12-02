@@ -260,95 +260,7 @@ pub(super) fn command(
             };
             let title = agora_tui::split::agent_label(&s, &selected);
             c.notice = over_console(say, c, session, None, rx, |session, ask| {
-                use agora_tui::files;
-                let mut path = String::new();
-                let mut notice = String::new();
-                let mut view = ViewWait::new(say, ask);
-                'folder: loop {
-                    let entries = match session.files_list(&node, &place, &path) {
-                        Ok(e) => files::sorted(e),
-                        Err(code) if !path.is_empty() => {
-                            notice =
-                                say.text(key!("tui-files-failed"), &[("code", Arg::Str(code))]);
-                            path = files::parent(&path);
-                            continue;
-                        }
-                        Err(code) => {
-                            return say.text(key!("tui-files-failed"), &[("code", Arg::Str(code))])
-                        }
-                    };
-                    let mut at = 0usize;
-                    loop {
-                        let banner = view.banner.clone();
-                        let _ = ask.c.window.draw(|f| {
-                            files::draw_listing(
-                                f, &title, &path, &entries, at, &notice, &banner, &text,
-                            );
-                        });
-                        let wake = view.wait(say, ask, session);
-                        if matches!(wake, Wake::Key(_)) {
-                            notice.clear();
-                        }
-                        let count = entries.len();
-                        match wake {
-                            Wake::Key(b'j') if count > 0 => at = (at + 1).min(count - 1),
-                            Wake::Key(b'k') => at = at.saturating_sub(1),
-                            Wake::Key(b'\r' | b'\n') => {
-                                let Some(e) = entries.get(at) else { continue };
-                                // A secret file is not asked for (ADR-0080): the reason is said instead.
-                                if !files::openable(e) {
-                                    notice = say.text(key!("tui-files-secret"), &[]);
-                                    continue;
-                                }
-                                let target = files::child(&path, &e.name);
-                                if e.is_dir {
-                                    path = target;
-                                    continue 'folder;
-                                }
-                                let content = match session.files_read(&node, &place, &target) {
-                                    Ok(data) => files::content(&data),
-                                    Err(code) => {
-                                        notice = files::read_failure(&code, &text);
-                                        continue;
-                                    }
-                                };
-                                let count = match &content {
-                                    files::Content::Text(l) => l.len(),
-                                    files::Content::Binary(_) => 0,
-                                };
-                                let mut top = 0usize;
-                                loop {
-                                    let room =
-                                        usize::from(window_area().height.saturating_sub(2)).max(1);
-                                    top = top.min(count.saturating_sub(room));
-                                    let banner = view.banner.clone();
-                                    let _ = ask.c.window.draw(|f| {
-                                        files::draw_file(
-                                            f, &title, &target, &content, top, &banner, &text,
-                                        );
-                                    });
-                                    match view.wait(say, ask, session) {
-                                        Wake::Key(b'j') => top += 1,
-                                        Wake::Key(b'k') => top = top.saturating_sub(1),
-                                        Wake::Key(b' ' | b'f') => top += room,
-                                        Wake::Key(b'b') => top = top.saturating_sub(room),
-                                        Wake::Key(b'g') => top = 0,
-                                        Wake::Key(b'G') => top = count,
-                                        Wake::Key(0x7f | 0x08 | b'h' | b'q' | 0x1b) => break,
-                                        Wake::Gone | Wake::Key(3) => return String::new(),
-                                        Wake::Key(_) | Wake::Redraw => {}
-                                    }
-                                }
-                            }
-                            Wake::Key(0x7f | 0x08 | b'h') if !path.is_empty() => {
-                                path = files::parent(&path);
-                                continue 'folder;
-                            }
-                            Wake::Gone | Wake::Key(b'q' | 0x1b | 3) => return String::new(),
-                            Wake::Key(_) | Wake::Redraw => {}
-                        }
-                    }
-                }
+                browse_files(say, session, ask, &node, &place, &title)
             });
             let _ = c.window.invalidate();
             false
@@ -492,6 +404,98 @@ pub(super) fn theme_view(say: &Say, session: &mut Session, ask: &mut Over<'_>) -
     }
 }
 
+fn browse_files(
+    say: &Say,
+    session: &mut Session,
+    ask: &mut Over<'_>,
+    node: &str,
+    place: &agora_tui::client::Place,
+    title: &str,
+) -> String {
+    let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+    use agora_tui::files;
+    let mut path = String::new();
+    let mut notice = String::new();
+    let mut view = ViewWait::new(say, ask);
+    'folder: loop {
+        let entries = match session.files_list(node, place, &path) {
+            Ok(e) => files::sorted(e),
+            Err(code) if !path.is_empty() => {
+                notice = say.text(key!("tui-files-failed"), &[("code", Arg::Str(code))]);
+                path = files::parent(&path);
+                continue;
+            }
+            Err(code) => return say.text(key!("tui-files-failed"), &[("code", Arg::Str(code))]),
+        };
+        let mut at = 0usize;
+        loop {
+            let banner = view.banner.clone();
+            let _ = ask.c.window.draw(|f| {
+                files::draw_listing(f, title, &path, &entries, at, &notice, &banner, &text);
+            });
+            let wake = view.wait(say, ask, session);
+            if matches!(wake, Wake::Key(_)) {
+                notice.clear();
+            }
+            let count = entries.len();
+            match wake {
+                Wake::Key(b'j') if count > 0 => at = (at + 1).min(count - 1),
+                Wake::Key(b'k') => at = at.saturating_sub(1),
+                Wake::Key(b'\r' | b'\n') => {
+                    let Some(e) = entries.get(at) else { continue };
+                    // A secret file is not asked for (ADR-0080): the reason is said instead.
+                    if !files::openable(e) {
+                        notice = say.text(key!("tui-files-secret"), &[]);
+                        continue;
+                    }
+                    let target = files::child(&path, &e.name);
+                    if e.is_dir {
+                        path = target;
+                        continue 'folder;
+                    }
+                    let content = match session.files_read(node, place, &target) {
+                        Ok(data) => files::content(&data),
+                        Err(code) => {
+                            notice = files::read_failure(&code, &text);
+                            continue;
+                        }
+                    };
+                    let count = match &content {
+                        files::Content::Text(l) => l.len(),
+                        files::Content::Binary(_) => 0,
+                    };
+                    let mut top = 0usize;
+                    loop {
+                        let room = usize::from(window_area().height.saturating_sub(2)).max(1);
+                        top = top.min(count.saturating_sub(room));
+                        let banner = view.banner.clone();
+                        let _ = ask.c.window.draw(|f| {
+                            files::draw_file(f, title, &target, &content, top, &banner, &text);
+                        });
+                        match view.wait(say, ask, session) {
+                            Wake::Key(b'j') => top += 1,
+                            Wake::Key(b'k') => top = top.saturating_sub(1),
+                            Wake::Key(b' ' | b'f') => top += room,
+                            Wake::Key(b'b') => top = top.saturating_sub(room),
+                            Wake::Key(b'g') => top = 0,
+                            Wake::Key(b'G') => top = count,
+                            Wake::Key(0x7f | 0x08 | b'h' | b'q' | 0x1b) => break,
+                            Wake::Gone | Wake::Key(3) => return String::new(),
+                            Wake::Key(_) | Wake::Redraw => {}
+                        }
+                    }
+                }
+                Wake::Key(0x7f | 0x08 | b'h') if !path.is_empty() => {
+                    path = files::parent(&path);
+                    continue 'folder;
+                }
+                Wake::Gone | Wake::Key(b'q' | 0x1b | 3) => return String::new(),
+                Wake::Key(_) | Wake::Redraw => {}
+            }
+        }
+    }
+}
+
 /// ADR-0095: a project's board, whole-screen (Backlog, Doing, Done; the keyboard on a card), until q or Esc. Enter or `g` on a Backlog
 /// task gives it to an agent ([`give_task`]); what that came to stays in the footer. The snapshot is the console's: a task given here
 /// is shown under Doing at once, other changes when the board is opened again. Answers the line the console shows after it (none).
@@ -514,12 +518,10 @@ pub(super) fn board_view(
     // ADR-0131: tasks this board marked or unmarked for idle agents, shown so until the board is opened again.
     let mut marked: Vec<(String, bool)> = Vec::new();
     loop {
-        let Some(mut b) = ask
-            .c
-            .snapshot
-            .as_ref()
-            .map(|s| agora_tui::board::board(s, project, &given, &text))
-        else {
+        let Some(mut b) = ask.c.snapshot.as_ref().map(|s| {
+            let snapshot = session.with_task_anchors(s);
+            agora_tui::board::board(&snapshot, project, &given, &text)
+        }) else {
             return String::new();
         };
         for col in &mut b.columns {
@@ -577,6 +579,14 @@ pub(super) fn board_view(
                 Some(_) => notice = say.text(key!("tui-report-only"), &[]),
                 None => {}
             },
+            Wake::Key(action @ (b'c' | b'f' | b'h')) => {
+                let anchor = cards.get(at).and_then(|(_, card)| card.anchor.as_ref());
+                notice = match anchor {
+                    Some(anchor) => task_anchor_view(say, session, ask, anchor, action),
+                    None => say.text(key!("tui-board-anchor-unavailable"), &[]),
+                };
+                let _ = ask.c.window.invalidate();
+            }
             // ADR-0131: m offers a Backlog task to idle agents, or stops offering it (the owner's).
             Wake::Key(b'm') => match cards.get(at) {
                 Some((agora_tui::board::Column::Backlog, card)) => {
@@ -640,6 +650,98 @@ pub(super) fn board_view(
             Wake::Key(_) | Wake::Redraw => {}
         }
     }
+}
+
+fn task_anchor_view(
+    say: &Say,
+    session: &mut Session,
+    ask: &mut Over<'_>,
+    anchor: &agora_tui::board::Anchor,
+    action: u8,
+) -> String {
+    let unavailable = || say.text(key!("tui-board-anchor-unavailable"), &[]);
+    let Some((node, _)) = anchor
+        .wire
+        .agent_id
+        .split_once('/')
+        .filter(|_| anchor.online)
+    else {
+        return unavailable();
+    };
+    let Some(context) = &anchor.wire.context else {
+        return unavailable();
+    };
+    let mut view = ViewWait::new(say, ask);
+    match action {
+        b'c' if context.conversation_id.len() == 16 => {
+            use agora_tui::app::{Event, Key};
+            let mut reader = super::console_loop::EarlierSession::for_task(
+                anchor.wire.agent_id.clone(),
+                context.conversation_id.clone(),
+            );
+            reader.load(session, 0);
+            loop {
+                let area = window_area();
+                ask.show(&reader.lines(say, area));
+                let key = match view.wait(say, ask, session) {
+                    Wake::Key(b'k') => Key::Up,
+                    Wake::Key(b'j') => Key::Down,
+                    Wake::Key(b'b') => Key::PageUp,
+                    Wake::Key(b' ' | b'f') => Key::PageDown,
+                    Wake::Gone | Wake::Key(b'q' | 0x1b | 3) => break,
+                    _ => continue,
+                };
+                reader.scroll(say, session, area, &Event::Key(key));
+            }
+        }
+        b'f' => {
+            let Some(place) = &anchor.place else {
+                return unavailable();
+            };
+            return browse_files(say, session, ask, node, place, &anchor.workspace);
+        }
+        b'h' if !context.head.is_empty() => {
+            let Some(place) = &anchor.place else {
+                return unavailable();
+            };
+            let Ok(commits) = session.task_anchor_git_log(node, place, &context.head) else {
+                return unavailable();
+            };
+            if commits.is_empty() {
+                return unavailable();
+            }
+            let lines: Vec<String> = commits
+                .into_iter()
+                .map(|c| {
+                    format!(
+                        "{} · {}",
+                        agora_tui::render::plain(&c.id.chars().take(8).collect::<String>()),
+                        agora_tui::render::plain(&c.subject)
+                    )
+                })
+                .collect();
+            let title = say.text(key!("tui-board-anchor-history"), &[]);
+            let keys = say.text(key!("tui-chat-archive-keys"), &[]);
+            let mut top = 0usize;
+            loop {
+                let room = usize::from(window_area().height.saturating_sub(8)).max(1);
+                top = top.min(lines.len().saturating_sub(room));
+                let mut shown = vec![title.clone(), keys.clone()];
+                shown.extend(lines.iter().skip(top).take(room).cloned());
+                ask.show(&shown);
+                match view.wait(say, ask, session) {
+                    Wake::Key(b'j') => top += 1,
+                    Wake::Key(b'k') => top = top.saturating_sub(1),
+                    Wake::Key(b' ' | b'f') => top += room,
+                    Wake::Key(b'b') => top = top.saturating_sub(room),
+                    Wake::Gone | Wake::Key(b'q' | 0x1b | 3) => break,
+                    _ => {}
+                }
+            }
+        }
+        _ => return unavailable(),
+    }
+    String::new()
 }
 
 /// M8.9: the helper permissions of `agent_id` (ADR-0057: its own machine's grants for it; ADR-0119: the standing grants other machines

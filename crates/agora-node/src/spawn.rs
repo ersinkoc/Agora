@@ -436,6 +436,51 @@ impl Drop for Slot<'_> {
 }
 
 impl Spawner {
+    pub(crate) fn task_owner_context(
+        &self,
+        agent: &str,
+        project: &str,
+    ) -> Option<v1::TaskOwnerContext> {
+        let agent = match agent.split_once('/') {
+            Some((node, id)) if node == self.node_id => id,
+            Some(_) => return None,
+            None => agent,
+        };
+        let id = AgentId::new(agent);
+        let view = self
+            .sup
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .list()
+            .into_iter()
+            .find(|a| a.id == id && a.running && a.project == project)?;
+        let run = view.run_id?;
+        let conversation_id = if view.terminal {
+            Vec::new()
+        } else {
+            self.chat
+                .task_conversation(&id)
+                .map_or_else(Vec::new, |id| id.to_vec())
+        };
+        let (branch, head) = crate::git::task_position(&view.worktree);
+        if self
+            .sup
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .live_run_id(&id)
+            != Some(run)
+        {
+            return None;
+        }
+        Some(v1::TaskOwnerContext {
+            run_id: run.to_vec(),
+            conversation_id,
+            workspace_id: String::new(),
+            branch,
+            head,
+        })
+    }
+
     pub fn new(
         node_id: &str,
         worktree_root: &Path,

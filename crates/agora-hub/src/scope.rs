@@ -439,6 +439,7 @@ impl Scope {
             | Body::TaskReviewChanged(_)
             | Body::TaskReviewEnabled(_)
             | Body::TaskParentLinked(_)
+            | Body::TaskAnchorChanged(_)
             // ADR-0130: the owner's notices for now (a member's read with its access checked per page is a later step).
             | Body::ProjectNoticesChanged(_)
             | Body::GithubStateReported(_)
@@ -531,6 +532,7 @@ impl Scope {
             C::ChatSubscribe(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             C::ChatHistory(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             C::ChatEarlierHistory(c) => self.granted(self.agents.get(&q(&c.agent_id))),
+            C::TaskAnchorConversationRead(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             C::TerminalInput(c) => self.granted(self.terminals.get(&q(&c.terminal_id))),
             C::TerminalResize(c) => self.granted(self.terminals.get(&q(&c.terminal_id))),
             C::TerminalSubscribe(c) => self.granted(self.terminals.get(&q(&c.terminal_id))),
@@ -708,6 +710,63 @@ mod tests {
         assert!(!can_read("n1", "other"));
         assert!(!can_read("n2", "same"));
         assert!(!can_read("n1", "n2/same"));
+    }
+
+    #[test]
+    fn task_anchor_conversation_requires_owner_or_matching_member_scope() {
+        use crate::dispatch::{route, Route};
+        use crate::users::{Access, Role};
+
+        let mut allowed = scope(&["n1/mine"]);
+        let mut wrong = scope(&["n1/elsewhere"]);
+        for scope in [&mut allowed, &mut wrong] {
+            scope.admit(&agent("n1", "a", "mine"));
+            scope.admit(&agent("n2", "a", "mine"));
+        }
+        let request = |target: &str| v1::CommandRequest {
+            target_node: target.to_owned(),
+            command: Some(C::TaskAnchorConversationRead(
+                v1::TaskAnchorConversationRead {
+                    agent_id: "a".into(),
+                    conversation_id: vec![1; 16],
+                    ..Default::default()
+                },
+            )),
+            ..Default::default()
+        };
+        let access = |role, projects| Access {
+            role,
+            projects,
+            user: "person".into(),
+            session: String::new(),
+        };
+        let owner = access(Role::Owner, None);
+        let member = access(Role::Member, Some(["n1/mine".into()].into_iter().collect()));
+        let viewer = access(Role::Viewer, Some(["n1/mine".into()].into_iter().collect()));
+        assert!(matches!(
+            route(&owner, None, &request("n1")),
+            Route::Forward
+        ));
+        assert!(matches!(
+            route(&member, Some(&allowed), &request("n1")),
+            Route::Forward
+        ));
+        assert!(matches!(
+            route(&member, Some(&wrong), &request("n1")),
+            Route::Forbidden { .. }
+        ));
+        assert!(matches!(
+            route(&member, Some(&allowed), &request("n2")),
+            Route::Forbidden { .. }
+        ));
+        assert!(matches!(
+            route(&viewer, Some(&allowed), &request("n1")),
+            Route::Forbidden { .. }
+        ));
+        assert!(matches!(
+            route(&access(Role::Member, None), None, &request("n1")),
+            Route::Forbidden { .. }
+        ));
     }
 
     /// ADR-0088 Amendment A point 7: a member's window may get the preview suggestion of an agent in their projects (the connection

@@ -1054,10 +1054,11 @@ fn may_open_earlier(c: &Console, pane: Option<&ChatPane>) -> bool {
     })
 }
 
-struct EarlierSession {
+pub(super) struct EarlierSession {
     agent: String,
     entries: Vec<agora_protocol::v1::ChatEntry>,
     version: Vec<u8>,
+    task_conversation: Option<Vec<u8>>,
     older: agora_tui::chat::Older,
     back: usize,
     error: Option<String>,
@@ -1069,17 +1070,29 @@ impl EarlierSession {
             agent,
             entries: Vec::new(),
             version: Vec::new(),
+            task_conversation: None,
             older: Default::default(),
             back: 0,
             error: None,
         }
     }
 
-    fn load(&mut self, session: &mut Session, before: u64) {
+    pub(super) fn for_task(agent: String, id: Vec<u8>) -> Self {
+        Self {
+            task_conversation: Some(id),
+            ..Self::new(agent)
+        }
+    }
+
+    pub(super) fn load(&mut self, session: &mut Session, before: u64) {
         let Some((node, agent)) = self.agent.split_once('/') else {
             return;
         };
-        match session.chat_earlier_history(node, agent, before, self.version.clone()) {
+        let answer = match &self.task_conversation {
+            Some(id) => session.task_anchor_history(node, agent, id.clone(), before),
+            None => session.chat_earlier_history(node, agent, before, self.version.clone()),
+        };
+        match answer {
             Ok(page) => {
                 self.error = None;
                 self.version = page.archive_version;
@@ -1127,7 +1140,13 @@ impl EarlierSession {
         usize::from(area.height.saturating_sub(8)).max(1)
     }
 
-    fn scroll(&mut self, say: &Say, session: &mut Session, area: Area, event: &AppEvent) -> bool {
+    pub(super) fn scroll(
+        &mut self,
+        say: &Say,
+        session: &mut Session,
+        area: Area,
+        event: &AppEvent,
+    ) -> bool {
         use agora_tui::app::{Key, MouseKind};
         let room = Self::room(area);
         let (up, step) = match event {
@@ -1159,9 +1178,16 @@ impl EarlierSession {
         true
     }
 
-    fn lines(&self, say: &Say, area: Area) -> Vec<String> {
+    pub(super) fn lines(&self, say: &Say, area: Area) -> Vec<String> {
         let mut lines = vec![
-            say.text(key!("tui-chat-archive-title"), &[]),
+            say.text(
+                if self.task_conversation.is_some() {
+                    key!("tui-board-anchor-conversation")
+                } else {
+                    key!("tui-chat-archive-title")
+                },
+                &[],
+            ),
             say.text(key!("tui-chat-archive-keys"), &[]),
         ];
         if let Some(code) = self.error.as_deref() {

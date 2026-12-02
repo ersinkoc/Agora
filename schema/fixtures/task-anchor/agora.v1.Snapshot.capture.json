@@ -1,0 +1,22 @@
+{
+  "pos": "21",
+  "tasks": [
+    {
+      "taskId": "t-803",
+      "projectId": "project",
+      "title": "Task anchor",
+      "claimedByAgentId": "node-a/agent-1",
+      "anchor": {
+        "agentId": "node-a/agent-1",
+        "capturedAtMs": "7300",
+        "context": {
+          "runId": "AgICAgICAgICAgICAgICAg==",
+          "conversationId": "AQIDBAUGBwgJCgsMDQ4PEA==",
+          "workspaceId": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "branch": "main",
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    }
+  ]
+}

@@ -72,6 +72,7 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     // ADR-0019 Amendment A (t-645): the window offers "Update to X" only where the machine takes updates from its hub.
     agora_protocol::handshake::NODE_UPDATE_V1,
     agora_protocol::handshake::CHAT_EARLIER_HISTORY_V1,
+    agora_protocol::handshake::BOARD_TASK_ANCHORS_V1,
 ];
 
 /// t-606: the most pending sign-ins kept per node (as the node keeps them).
@@ -304,6 +305,7 @@ pub struct TaskView {
     pub owner: String,
     pub done: bool,
     pub(crate) parent_task_id: Option<String>,
+    pub(crate) anchor: Option<agora_protocol::v1::TaskAnchor>,
     /// ADR-0131: the owner marked the task for automatic pickup (kept until cleared), and the last pickup a rule made of it.
     pub(crate) pickup_eligible: bool,
     pub(crate) picked_up: Option<agora_protocol::v1::TaskPickedUp>,
@@ -621,6 +623,7 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         Body::TaskPickupEligible(_) => return Err("task_pickup_eligible"),
         Body::TaskPickedUp(_) => return Err("task_picked_up"),
         Body::TaskParentLinked(_) => return Err("task_parent_linked"),
+        Body::TaskAnchorChanged(_) => return Err("task_anchor_changed"),
         // ADR-0122: the hub's word on a shared item; a node speaks only for itself when it refuses one.
         Body::ShareItemChanged(_) => return Err("share_item_changed"),
         Body::ShareItemRefused(e) => &e.node_id,
@@ -946,11 +949,12 @@ impl View {
             return false;
         }
         let project = agora_core::fold_project_id(&task.project_id);
-        self.review_projects.contains(project.as_ref())
-            && self
-                .tasks
-                .get(&format!("{project}/{}", task.task_id))
-                .is_some_and(|t| t.board_revision.is_some())
+        self.tasks
+            .get(&format!("{project}/{}", task.task_id))
+            .is_some_and(|t| {
+                t.board_revision.is_some()
+                    && (self.review_projects.contains(project.as_ref()) || t.anchor.is_some())
+            })
     }
 
     pub fn apply(&mut self, ev: &Event) {
@@ -1588,6 +1592,12 @@ impl View {
                 }
             }
             Body::TaskParentLinked(_) => {}
+            Body::TaskAnchorChanged(e) if producer == RESERVED_HUB_ID => {
+                if let Some(task) = self.tasks.get_mut(&format!("{}/{}", e.project_id, e.task_id)) {
+                    task.anchor.clone_from(&e.anchor);
+                }
+            }
+            Body::TaskAnchorChanged(_) => {}
             // ADR-0142: the outcome of an install; the view keeps nothing of it yet (t-397 step 2).
             Body::AgentInstallFinished(_) => {}
             // t-606: the view keeps the pending sign-ins from the hub step on; nothing yet.
@@ -1646,6 +1656,10 @@ impl View {
                 } else {
                     self.tasks.get(&key).and_then(|task| task.board_revision)
                 };
+                let anchor = self.tasks.get(&key).and_then(|task| {
+                    let assigned = producer == RESERVED_HUB_ID && !owner.is_empty() && !t.done && task.owner != owner;
+                    if assigned { None } else { task.anchor.clone() }
+                });
                 self.tasks.insert(
                     key.clone(),
                     TaskView {
@@ -1658,6 +1672,7 @@ impl View {
                         owner,
                         done: t.done,
                         parent_task_id: self.tasks.get(&key).and_then(|task| task.parent_task_id.clone()),
+                        anchor,
                         pickup_eligible: self.tasks.get(&key).is_some_and(|task| task.pickup_eligible),
                         picked_up: self.tasks.get(&key).and_then(|task| task.picked_up.clone()),
                     },

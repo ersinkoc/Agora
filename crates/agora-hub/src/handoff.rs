@@ -37,6 +37,8 @@ pub(crate) struct Pending {
     pub attempted: bool,
     #[prost(bool, tag = "8")]
     pub acknowledged_while_reattaching: bool,
+    #[prost(message, optional, tag = "9")]
+    pub anchor_before: Option<v1::TaskAnchor>,
 }
 
 impl Pending {

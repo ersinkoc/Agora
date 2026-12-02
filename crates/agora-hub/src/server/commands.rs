@@ -642,6 +642,13 @@ pub(super) fn task_metadata_overflow(view: &View, snapshot: &v1::Snapshot) -> Ve
             }
         }
         if let Some(t) = view.tasks.get(&key) {
+            if let (None, Some(anchor)) = (&task.anchor, &t.anchor) {
+                omitted.push(crate::task_anchor::change(
+                    &task.project_id,
+                    &task.task_id,
+                    Some(anchor.clone()),
+                ));
+            }
             if t.pickup_eligible && !task.pickup_eligible {
                 omitted.push(Body::TaskPickupEligible(v1::TaskPickupEligible {
                     project_id: task.project_id.clone(),

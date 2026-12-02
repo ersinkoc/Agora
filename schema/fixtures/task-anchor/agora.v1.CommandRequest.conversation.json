@@ -1,0 +1,10 @@
+{
+  "requestId": "page",
+  "targetNode": "node-a",
+  "taskAnchorConversationRead": {
+    "agentId": "agent-1",
+    "conversationId": "AQIDBAUGBwgJCgsMDQ4PEA==",
+    "beforeEntryId": "123",
+    "limit": 100
+  }
+}

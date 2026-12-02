@@ -194,6 +194,8 @@ message CommandRequest {
     HubRecordPublish hub_record_publish = 170;
     // The current record, to a node with the capability `hub.record` (hub -> node), on connecting and on each publish.
     HubRecordOffer hub_record_offer = 171;
+    // ADR-0095: page the saved conversation identified by a task-time anchor.
+    TaskAnchorConversationRead task_anchor_conversation_read = 176;
   }
 }
 
@@ -688,6 +690,8 @@ message BoardCall {
   bytes dispatch_ref = 8;
   // ADR-0143, task_report_github only: 16-byte run id attested by the calling node.
   bytes reporting_run_id = 9;
+  // ADR-0095: supplied by the node for the assigning run, never from arguments_json.
+  TaskOwnerContext owner_context = 10;
 }
 
 // The hub's answer. `shared` is false when the project is not on two or more online nodes: nothing was done and the node
@@ -832,6 +836,13 @@ message ChatEarlierHistory {
   uint32 limit = 3;
   // Empty only on open. Subsequent requests use the opaque 32 bytes returned with the first page.
   bytes archive_version = 4;
+}
+
+message TaskAnchorConversationRead {
+  string agent_id = 1;
+  bytes conversation_id = 2;
+  uint64 before_entry_id = 3;
+  uint32 limit = 4;
 }
 
 // Newest first. `more`: older entries remain. The text was redacted as the live conversation is (ADR-0089 decision 7).
@@ -1254,7 +1265,7 @@ message AgentLaunchResult {
 // Read-only operations over registered workspaces. Results use the existing data-only result messages.
 message WorkspaceQuery {
   string workspace_id = 1;
-  // list, read, status, diff, history
+  // list, read, status, diff, history, or capability-gated history_at (path is the full commit ID)
   string operation = 2;
   string path = 3;
   uint32 limit = 4;

@@ -143,6 +143,7 @@ struct Call {
 
 #[derive(Default)]
 struct Transcript {
+    conversation: Option<[u8; 16]>,
     entries: VecDeque<ChatEntry>,
     bytes: usize,
     next_id: u64,
@@ -230,7 +231,7 @@ struct Save {
     /// `chat.history_not_saved` was said in this conversation.
     said: bool,
     /// A fresh start: the earlier session's file is moved aside (keeping this highest id) before the next batch is written.
-    fresh: Option<u64>,
+    fresh: Vec<(u64, Option<[u8; 16]>)>,
 }
 
 impl Save {
@@ -244,7 +245,7 @@ impl Save {
             bytes: 0,
             woken: false,
             said: false,
-            fresh: None,
+            fresh: Vec::new(),
         }
     }
 
@@ -264,9 +265,15 @@ fn slot<'a>(
     wake: Option<&Arc<Wake>>,
 ) -> &'a mut Transcript {
     g.entry(agent.clone()).or_insert_with(|| Transcript {
+        conversation: wake.and_then(|_| new_conversation()),
         save: wake.map(|w| Save::new(Arc::clone(w))),
         ..Default::default()
     })
+}
+
+fn new_conversation() -> Option<[u8; 16]> {
+    let mut id = [0; 16];
+    getrandom::getrandom(&mut id).ok().map(|()| id)
 }
 
 /// The transcripts of every chat agent on this node.

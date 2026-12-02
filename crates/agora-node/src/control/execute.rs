@@ -69,6 +69,25 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                 result: Some(Ok_::ChatHistory(page)),
             })
         }
+        Cmd::TaskAnchorConversationRead(h) => {
+            if h.conversation_id.len() != 16 {
+                return Err(
+                    Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "conversation_id")
+                );
+            }
+            let agent = AgentId::new(h.agent_id.clone());
+            let agents = ctx.sup().list();
+            let found = agents.iter().find(|view| view.id == agent).ok_or_else(|| {
+                Error::new(ErrorCode::AgentNotFound).with("agent_id", h.agent_id.as_str())
+            })?;
+            if found.terminal {
+                return Err(Error::new(ErrorCode::ChatHistoryUnavailable));
+            }
+            let page = ctx.chat.task_history(&agent, h).map_err(Error::new)?;
+            Ok(v1::CommandOk {
+                result: Some(Ok_::ChatHistory(page)),
+            })
+        }
         // ADR-0142: the list and a plan are read-only; an install arrives here only after its signature was verified where the hub's
         // command entered (`grants::agent_install_action`), or from the local socket, which is the owner.
         Cmd::AgentPackageList(_) | Cmd::AgentInstallPlan(_) | Cmd::AgentInstall(_) => {
@@ -320,6 +339,22 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
             })
         }
         Cmd::WorkspaceQuery(q) => {
+            if q.operation == "history_at" {
+                if !matches!(q.path.len(), 40 | 64)
+                    || !q
+                        .path
+                        .bytes()
+                        .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+                {
+                    return Err(invalid("workspace.path"));
+                }
+                let id = q
+                    .workspace_id
+                    .strip_prefix("directory:")
+                    .unwrap_or(&q.workspace_id);
+                let wt = agent_worktree(ctx, id)?;
+                return read_git_log(&wt, q.limit, Some(&q.path));
+            }
             let path = q
                 .workspace_id
                 .strip_prefix("directory:")
@@ -952,23 +987,7 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
         }
         Cmd::GitLog(g) => {
             let wt = agent_worktree(ctx, &g.worktree_id)?;
-            let limit = match g.limit {
-                0 => 30,
-                n => (n as usize).min(200),
-            };
-            let commits = git::log(&wt, limit)
-                .map_err(|e| e.to_protocol())?
-                .into_iter()
-                .map(|c| v1::GitCommit {
-                    id: c.id,
-                    subject: c.subject,
-                    author: c.author,
-                    at_ms: c.at_ms,
-                })
-                .collect();
-            Ok(v1::CommandOk {
-                result: Some(Ok_::GitLog(v1::GitLogResult { commits })),
-            })
+            read_git_log(&wt, g.limit, None)
         }
         Cmd::GitDiff(g) => {
             let wt = agent_worktree(ctx, &g.worktree_id)?;
@@ -1089,6 +1108,34 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
         | Cmd::ShareItemGet(_) => Err(capability_missing(agora_protocol::handshake::SHARE_ITEMS)),
         other => Err(capability_missing(command_name(other))),
     }
+}
+
+fn read_git_log(
+    wt: &std::path::Path,
+    limit: u32,
+    at: Option<&str>,
+) -> Result<v1::CommandOk, Error> {
+    let limit = if limit == 0 {
+        30
+    } else {
+        (limit as usize).min(200)
+    };
+    let commits = match at {
+        Some(commit) => git::log_at(wt, limit, commit),
+        None => git::log(wt, limit),
+    }
+    .map_err(|e| e.to_protocol())?
+    .into_iter()
+    .map(|c| v1::GitCommit {
+        id: c.id,
+        subject: c.subject,
+        author: c.author,
+        at_ms: c.at_ms,
+    })
+    .collect();
+    Ok(v1::CommandOk {
+        result: Some(v1::command_ok::Result::GitLog(v1::GitLogResult { commits })),
+    })
 }
 
 /// ADR-0108: the longest a forget waits for the transcript writer to remove the files (it is woken at once; it may be writing a

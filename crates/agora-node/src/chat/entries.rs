@@ -185,6 +185,7 @@ impl Transcript {
         if self.next_id > 0 || !self.entries.is_empty() {
             return false;
         }
+        self.conversation = seed.conversation.or(self.conversation);
         // Review of #1103 (N4): what the file says is held to the live path's shapes and bounds before it is kept.
         let entries: Vec<(ChatEntry, Side)> = seed
             .entries

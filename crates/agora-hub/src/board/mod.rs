@@ -40,6 +40,8 @@ pub struct Handoff {
     pub from_agent: String,
     pub body: String,
     pub refs: Vec<String>,
+    pub(crate) anchor_before: Option<agora_protocol::v1::TaskAnchor>,
+    pub(crate) anchor_revision: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1546,6 +1548,8 @@ impl Boards {
                 to_agent: to_agent.clone(),
                 from_node: node.to_string(),
                 from_agent: agent.to_string(),
+                anchor_before: None,
+                anchor_revision: None,
                 body: args
                     .get("summary")
                     .and_then(Value::as_str)

@@ -237,6 +237,10 @@ fn project_metadata_matches_additive_fixtures() {
         ("hub-record", "Snapshot", "record"),
         ("hub-record", "Hello", "epoch"),
         ("hub-record", "Welcome", "epoch"),
+        ("task-anchor", "CommandRequest", "claim"),
+        ("task-anchor", "CommandRequest", "conversation"),
+        ("task-anchor", "Event", "capture"),
+        ("task-anchor", "Snapshot", "capture"),
     ] {
         let path = dir().join("..").join(folder);
         let name = format!("agora.v1.{ty}");

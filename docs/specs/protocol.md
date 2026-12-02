@@ -2262,3 +2262,22 @@ merges, synchronization, ready-for-review and conversion to draft. A push fact r
 full ref and nonzero object ID after a provider-confirmed push. Local Git observations and ref
 deletions supply no published object. A fact is historical evidence for that repository and ref.
 The tracking poll continues to own the current PR and issue lists.
+
+### Shared-board task-time anchors (ADR-0095)
+
+A node and hub negotiate `board.task_anchors.v1`. For an assignment the node may attach `BoardCall.owner_context` (10),
+outside the agent's JSON. The hub accepts this attestation only from that run's authenticated machine in the project.
+The hub sets the workspace identity from its own projection as the lowercase SHA-256 of `task-workspace-v1`, NUL, and the
+qualified workspace or worktree key as UTF-8. `TaskAnchorChanged` (118, hub only) and `TaskSnapshot.anchor` (10) carry
+the last assignment, including through completion and return. A compensating handoff restores its predecessor. Anchor
+events commit with the corresponding board transitions. Metadata that did not fit a snapshot follows at its position.
+
+`TaskAnchorConversationRead` (176) uses the routing, agent scope, node grants, redaction and page budget of `ChatHistory`.
+The hub allows the owner and members scoped to the agent's project. The command selects the
+current or retained predecessor transcript by its node-generated 16-byte identity. It reuses `ChatHistoryResult` with
+an empty `archive_version` and returns `chat.history_unavailable` if no retained file matches. The identity remains
+stable across paging and Resume. The task record carries no transcript data, tool session ID or workspace path.
+
+A board owner may read the recorded commit and its history with `WorkspaceQuery` operation `history_at`, using the full
+commit ID in `path`. It uses the existing workspace access and read-only Git result. The request is routed only to a node
+that negotiated the capability.

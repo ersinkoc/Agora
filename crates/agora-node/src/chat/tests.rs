@@ -1455,6 +1455,7 @@ mod board_tests {
         let mut thought = e(6, ChatRole::Agent, ChatKind::Thought, "t\u{1b}[31mx".into());
         thought.output = "o".repeat(100_000);
         let seed = Seed {
+            conversation: None,
             entries: vec![
                 (bad_role, Side::default()),
                 (

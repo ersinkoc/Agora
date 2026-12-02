@@ -104,7 +104,7 @@ impl ChatBoard {
             return false;
         };
         let seed = store.read(agent.as_str());
-        if seed.high == 0 {
+        if seed.high == 0 && seed.conversation.is_none() {
             // No file (never written, purged, or the earlier node was killed before its first batch): the words that come next may
             // still continue a value the earlier node held (review of #1103, round 4).
             self.mark_taken_up(agent);
@@ -131,7 +131,7 @@ impl ChatBoard {
         if fresh {
             seed.entries.clear();
         }
-        (seed.high > 0).then_some(seed)
+        (seed.high > 0 || seed.conversation.is_some()).then_some(seed)
     }
 
     /// ADR-0060, ADR-0089 decision 5: a resume went through (called before its adapter's first words are read): the transcript is
@@ -165,7 +165,8 @@ impl ChatBoard {
         let high = high.max(t.next_id);
         if fresh {
             if let Some(s) = &mut t.save {
-                s.fresh = Some(high);
+                s.fresh.push((high, t.conversation));
+                t.conversation = new_conversation();
                 s.wake.notify();
             }
         }
@@ -244,7 +245,7 @@ impl ChatBoard {
             if s.dirty.is_empty()
                 && s.evicted.is_empty()
                 && s.removed.is_empty()
-                && s.fresh.is_none()
+                && s.fresh.is_empty()
             {
                 continue;
             }
@@ -256,7 +257,7 @@ impl ChatBoard {
             let Some(s) = &mut t.save else {
                 continue;
             };
-            let fresh = s.fresh.take();
+            let fresh = std::mem::take(&mut s.fresh);
             let dirty = std::mem::take(&mut s.dirty);
             let evicted = std::mem::take(&mut s.evicted);
             let removed = std::mem::take(&mut s.removed);
@@ -264,19 +265,21 @@ impl ChatBoard {
             // An entry of the session before a fresh start is never held: it goes to that session's file now.
             let (back, dirty): (BTreeSet<u64>, BTreeSet<u64>) = dirty
                 .into_iter()
-                .partition(|id| held.contains(id) && fresh.is_none_or(|h| *id > h));
+                .partition(|id| held.contains(id) && fresh.last().is_none_or(|(h, _)| id > h));
             s.dirty.extend(back);
             // A fresh start splits what is taken by id: up to the earlier session's highest id goes to its file before it is moved
             // aside, the rest to the new one (review of #1103, probe 5). Each part: which ids it takes, the fresh start's mark it
             // carries, and its highest id.
-            let parts: Vec<(std::ops::RangeInclusive<u64>, Option<u64>, u64)> = match fresh {
-                None => vec![(0..=u64::MAX, None, t.next_id)],
-                Some(h) => vec![
-                    (0..=h, None, h.min(t.next_id)),
-                    (h.saturating_add(1)..=u64::MAX, Some(h), t.next_id),
-                ],
-            };
-            for (ids, mark, high) in parts {
+            let mut start = 0;
+            let mut mark = None;
+            let mut parts = Vec::new();
+            for (high, conversation) in fresh {
+                parts.push((start..=high, mark, high, conversation));
+                start = high.saturating_add(1);
+                mark = Some(high);
+            }
+            parts.push((start..=u64::MAX, mark, t.next_id, t.conversation));
+            for (ids, mark, high, conversation) in parts {
                 let mine = |id: u64| ids.contains(&id);
                 let mut lines: Vec<Line> = Vec::new();
                 // The agent's words written now, in order (the ones that left the ring first), with their line.
@@ -386,6 +389,7 @@ impl ChatBoard {
                 }
                 out.push(Batch {
                     agent: agent.clone(),
+                    conversation,
                     high,
                     lines,
                     fresh: mark,
@@ -1061,6 +1065,25 @@ impl ChatBoard {
             || (Vec::new(), false),
             |s| s.page(agent.as_str(), before, limit),
         )
+    }
+
+    pub(crate) fn task_conversation(&self, agent: &AgentId) -> Option<[u8; 16]> {
+        let store = self.store.as_ref()?;
+        if store.limits().max_bytes < crate::transcript::MIN_ANCHOR_HISTORY_BYTES {
+            return None;
+        }
+        slot(&mut self.lock(), agent, self.wake.as_ref()).conversation
+    }
+
+    pub(crate) fn task_history(
+        &self,
+        agent: &AgentId,
+        request: &agora_protocol::v1::TaskAnchorConversationRead,
+    ) -> Result<agora_protocol::v1::ChatHistoryResult, agora_protocol::error::ErrorCode> {
+        self.store
+            .as_ref()
+            .ok_or(agora_protocol::error::ErrorCode::ChatHistoryUnavailable)?
+            .task_page(agent.as_str(), request)
     }
 
     /// The single saved predecessor is read independently of the live ring.

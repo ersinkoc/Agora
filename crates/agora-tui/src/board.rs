@@ -59,6 +59,88 @@ pub struct Card {
     pub handoff_history: usize,
     /// ADR-0131: the owner offered it to idle agents (an open task only).
     pub pickup: bool,
+    pub anchor: Option<Anchor>,
+}
+
+/// The recorded assignment and the workspace it can still open on this window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Anchor {
+    pub wire: agora_protocol::v1::TaskAnchor,
+    pub machine: String,
+    pub workspace: String,
+    pub place: Option<crate::client::Place>,
+    pub online: bool,
+}
+
+type AnchorPlaces<'a> =
+    std::collections::BTreeMap<String, (&'a str, &'a str, crate::client::Place)>;
+
+fn anchor_places<'a>(s: &'a Snapshot, project: &str) -> AnchorPlaces<'a> {
+    use crate::client::Place;
+    use ring::digest::{Context, SHA256};
+    let key = |id: &str| {
+        let mut hash = Context::new(&SHA256);
+        hash.update(b"task-workspace-v1\0");
+        hash.update(id.as_bytes());
+        hash.finish()
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    };
+    let mut places: AnchorPlaces<'_> = s
+        .worktrees
+        .iter()
+        .filter_map(|w| {
+            let c = s
+                .checkouts
+                .iter()
+                .find(|c| c.checkout_id == w.checkout_id && c.project_id == project)?;
+            let (node, id) = w.worktree_id.split_once('/')?;
+            (node == c.node_id).then(|| {
+                (
+                    key(&w.worktree_id),
+                    (node, w.path.as_str(), Place::Worktree(id.to_owned())),
+                )
+            })
+        })
+        .collect();
+    places.extend(s.workspaces.iter().filter_map(|w| {
+        let (node, id) = w.workspace_id.split_once('/')?;
+        (w.project_id == project && node == w.node_id).then(|| {
+            (
+                key(&w.workspace_id),
+                (node, w.path.as_str(), Place::Folder(id.to_owned())),
+            )
+        })
+    }));
+    places
+}
+
+fn anchor_of(
+    s: &Snapshot,
+    places: &AnchorPlaces<'_>,
+    a: &agora_protocol::v1::TaskAnchor,
+) -> Option<Anchor> {
+    let (node, _) = a.agent_id.split_once('/')?;
+    let machine = s.nodes.iter().find(|m| m.node_id == node);
+    let place = a
+        .context
+        .as_ref()
+        .and_then(|c| places.get(&c.workspace_id))
+        .filter(|(machine, _, _)| *machine == node);
+    Some(Anchor {
+        wire: a.clone(),
+        machine: one_line(
+            machine
+                .filter(|m| !m.hostname.is_empty())
+                .map_or(node, |m| &m.hostname),
+            NAME_MAX,
+        ),
+        workspace: place.map_or_else(String::new, |(_, path, _)| one_line(path, FULL)),
+        place: place.map(|(_, _, place)| place.clone()),
+        online: machine.is_some_and(|m| m.online),
+    })
 }
 
 /// One delivery of a task's handoff to an agent (ADR-0121).
@@ -279,6 +361,11 @@ pub fn board(s: &Snapshot, project_id: &str, given: &[(String, String)], t: Text
         .iter()
         .filter(|x| x.project_id == project_id)
         .collect();
+    let places = if tasks.iter().any(|task| task.anchor.is_some()) {
+        anchor_places(s, project_id)
+    } else {
+        AnchorPlaces::new()
+    };
     let accepted = |x: &agora_protocol::v1::TaskSnapshot| {
         x.review
             .as_ref()
@@ -345,6 +432,7 @@ pub fn board(s: &Snapshot, project_id: &str, given: &[(String, String)], t: Text
         });
         let (handoffs, handoff_history) = handoffs_of(s, project_id, &task.task_id);
         col.cards.push(Card {
+            anchor: task.anchor.as_ref().and_then(|a| anchor_of(s, &places, a)),
             pickup: task.pickup_eligible && column == Column::Backlog,
             handoffs,
             handoff_history,
@@ -518,6 +606,39 @@ pub fn board_lines(b: &Board, t: Text<'_>) -> Vec<(LineKind, String)> {
             }
             out.push((LineKind::Card(n), line));
             n += 1;
+            if let Some(a) = &card.anchor {
+                let branch = a.wire.context.as_ref().map_or("", |c| c.branch.as_str());
+                let place = if a.workspace.is_empty() {
+                    t(key!("tui-board-anchor-unavailable"), &[])
+                } else {
+                    a.workspace.clone()
+                };
+                out.push((
+                    LineKind::Quiet,
+                    format!(
+                        "  {}",
+                        t(
+                            key!("tui-board-anchor-place"),
+                            &[
+                                ("machine", Arg::Str(a.machine.clone())),
+                                ("workspace", Arg::Str(place)),
+                            ]
+                        )
+                    ),
+                ));
+                if !branch.is_empty() {
+                    out.push((
+                        LineKind::Quiet,
+                        format!(
+                            "  {}",
+                            t(
+                                key!("tui-board-anchor-branch"),
+                                &[("branch", Arg::Str(one_line(branch, NAME_MAX))),]
+                            )
+                        ),
+                    ));
+                }
+            }
             for h in &card.handoffs {
                 let name = [("name", Arg::Str(h.receiver.clone()))];
                 let id = if h.acknowledged {

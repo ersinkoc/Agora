@@ -210,6 +210,7 @@ impl Hub {
             giver_started_seq,
             attempted: false,
             acknowledged_while_reattaching: false,
+            anchor_before: h.anchor_before.clone(),
         };
         crate::handoff::reserve(&g.handoffs, &pending)?;
         Ok(Some(pending))
@@ -449,6 +450,11 @@ impl Hub {
             let before = self.boards.checkpoint(project);
             let mut events = self.boards.revert_tracked(pending, &g.view, now_ms);
             if !events.is_empty() {
+                events.push(crate::task_anchor::change(
+                    project,
+                    &pending.delivery.task_id,
+                    pending.anchor_before.clone(),
+                ));
                 events.push(status);
                 if let Err(error) = self.store_board(
                     &mut g,

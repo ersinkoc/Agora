@@ -6,7 +6,7 @@ import type { CommitItem } from '../net/history';
 import { visible } from '../net/hidden';
 
 // The commits already made in one agent's workspace, newest first. Subjects and names are text a person or model wrote: plain text only.
-export function HistoryDialog({ agent, load, onClose }: { agent: AgentTileModel; load: (a: AgentTileModel) => Promise<CommitItem[]>; onClose: () => void }) {
+export function HistoryDialog({ agent, load, onClose, returnFocus, unavailable }: { agent: AgentTileModel; load: (a: AgentTileModel) => Promise<CommitItem[]>; onClose: () => void; returnFocus?: HTMLElement; unavailable?: string }) {
   const [commits, setCommits] = useState<CommitItem[] | 'loading' | 'failed'>('loading');
   const agentRef = useRef(agent);
   agentRef.current = agent;
@@ -20,7 +20,9 @@ export function HistoryDialog({ agent, load, onClose }: { agent: AgentTileModel;
     <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
-        <Dialog.Content aria-describedby={undefined} className="fixed inset-4 z-50 flex flex-col overflow-hidden rounded-l border border-line bg-surface-1 shadow-card md:inset-x-[14vw] md:inset-y-[8vh]">
+        <Dialog.Content aria-describedby={undefined} onCloseAutoFocus={event => {
+          if (returnFocus?.isConnected) { event.preventDefault(); returnFocus.focus(); }
+        }} className="fixed inset-4 z-50 flex flex-col overflow-hidden rounded-l border border-line bg-surface-1 shadow-card md:inset-x-[14vw] md:inset-y-[8vh]">
           <header className="flex flex-none items-center justify-between gap-3 border-b border-line px-4 py-3">
             <div className="min-w-0">
               <Dialog.Title className="m-0 truncate text-base font-semibold tracking-normal text-ink normal-case">{t('history-title', { name: visible(agent.name) })}</Dialog.Title>
@@ -31,7 +33,7 @@ export function HistoryDialog({ agent, load, onClose }: { agent: AgentTileModel;
           <div className="min-h-0 flex-1 overflow-auto p-4">
             {commits === 'loading' ? <p className="muted">{t('start-loading')}</p>
               : commits === 'failed' ? <p role="alert">{t('history-failed')}</p>
-              : commits.length === 0 ? <p className="muted">{t('history-none')}</p>
+              : commits.length === 0 ? <p className="muted">{unavailable ?? t('history-none')}</p>
               : (
                 <ol className="m-0 grid list-none gap-2 p-0">
                   {commits.map((c) => (

@@ -78,8 +78,34 @@ impl Hub {
         let mut changes =
             self.board_run_changes(&g, project, BoardRuns::for_project(&g, project), now_ms);
         g.board_restarts.remove(project);
-        changes.extend(self.boards.revert_handoff(h));
+        let reverted = self.boards.revert_handoff(h);
+        let anchor = h
+            .task_id
+            .as_deref()
+            .filter(|_| !reverted.is_empty())
+            .and_then(|task| {
+                let current = g.view.tasks.get(&format!("{project}/{task}"));
+                (h.anchor_revision.is_some()
+                    && current.and_then(|t| t.board_revision) == h.anchor_revision)
+                    .then(|| crate::task_anchor::change(project, task, h.anchor_before.clone()))
+            });
+        changes.extend(reverted);
+        changes.extend(anchor);
         self.record_accepted_board_changes(&mut g, project, &key, changes, now_ms);
+    }
+
+    fn board_owner_context<'a>(
+        &self,
+        node: &'a str,
+        call: &'a agora_protocol::v1::BoardCall,
+    ) -> Option<(&'a str, &'a agora_protocol::v1::TaskOwnerContext)> {
+        call.owner_context
+            .as_ref()
+            .filter(|_| {
+                self.router
+                    .has_capability(node, agora_protocol::handshake::BOARD_TASK_ANCHORS_V1)
+            })
+            .map(|context| (node, context))
     }
 
     /// A board tool call from `node` (ADR-0039). The caller's identity is the connection's, never the call's. Events the
@@ -214,6 +240,57 @@ impl Hub {
             let mut answer = refused();
             answer.notices = a.notices;
             return answer;
+        }
+        if matches!(
+            a.verdict,
+            crate::board::Verdict::Done {
+                is_error: false,
+                ..
+            }
+        ) && matches!(tool, "task_claim" | "handoff")
+        {
+            if let Some(task_id) = serde_json::from_str::<serde_json::Value>(args)
+                .ok()
+                .and_then(|v| v["task_id"].as_str().map(str::to_owned))
+            {
+                let key = format!("{project}/{task_id}");
+                let old = g.view.tasks.get(&key);
+                let mut assignment = events.iter().enumerate().rev().find_map(|(i, event)| {
+                    let Body::TaskChanged(task) = event else {
+                        return None;
+                    };
+                    (task.task_id == task_id && !task.claimed_by_agent_id.is_empty() && !task.done)
+                        .then_some((i, task.claimed_by_agent_id.as_str()))
+                });
+                if tool == "handoff"
+                    && assignment.is_some_and(|(_, owner)| old.is_some_and(|t| t.owner == owner))
+                {
+                    assignment = None;
+                }
+                if let Some((index, owner)) = assignment {
+                    let previous = old.and_then(|t| t.anchor.clone());
+                    let event = crate::task_anchor::capture(
+                        &g.view,
+                        self.board_owner_context(node, call),
+                        project,
+                        &task_id,
+                        owner,
+                        now_ms,
+                    )
+                    .or_else(|| {
+                        previous
+                            .as_ref()
+                            .map(|_| crate::task_anchor::change(project, &task_id, None))
+                    });
+                    if let Some(event) = event {
+                        events.push(event);
+                        if let Some(handoff) = a.handoff.as_mut() {
+                            handoff.anchor_before = previous;
+                            handoff.anchor_revision = Some(g.hub_seq + index as u64 + 1);
+                        }
+                    }
+                }
+            }
         }
         let pending = match self.prepare_handoff(&g, a.handoff.as_ref(), &events, now_ms) {
             Ok(pending) => pending,
@@ -563,6 +640,16 @@ impl Hub {
         let result = result.unwrap_or_else(|| json!({"outcome": "empty", "request_seq": seq}));
         let mut bodies = kept;
         if let Some(task_id) = picked {
+            if let Some(anchor) = crate::task_anchor::capture(
+                &g.view,
+                self.board_owner_context(node, call),
+                project,
+                &task_id,
+                &caller,
+                now_ms,
+            ) {
+                bodies.push(anchor);
+            }
             bodies.push(Body::TaskPickedUp(agora_protocol::v1::TaskPickedUp {
                 project_id: project.to_string(),
                 task_id,

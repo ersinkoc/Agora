@@ -89,3 +89,14 @@ Origin: the maintainer, 2026-11-20: a kanban board per project, with tasks on it
 3. "Start a new agent for this task" through the ordinary start command; dispatch to a helper child (decision 8).
 4. **Needs its own approval:** the schema step: Review (accepted-by field), parent link, links to conversation, worktree, branch.
 5. Subtasks UI and the Review column.
+
+## Build status
+
+- Step 4–5, shared-board task-time anchors (t-803 A). A successful claim, dispatch claim, automatic pickup or ownership-changing
+  handoff captures the assigned run and machine. The node attests the branch, commit and opaque saved conversation identity from
+  its runtime and Git metadata. The hub validates the assigning run and accepts the workspace identity from its authenticated
+  projection. The board stores a digest of the workspace key without its path. A handoff without a verified receiving context
+  keeps the receiver's known run and workspace, leaving unavailable fields empty. Completion, acceptance and return keep the
+  last assignment. The next assignment replaces it, and compensation for a refused delivery restores the previous anchor.
+  A conversation identity remains through Resume and follows its transcript into the one retained predecessor after Start again.
+  Local Review, local subtasks and node-to-hub promotion are later steps.

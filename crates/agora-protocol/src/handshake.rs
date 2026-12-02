@@ -16,6 +16,7 @@ pub const TASK_HANDOFF_V1: &str = "mesh.task_handoff.v1";
 pub const FLEET_STATUS_V1: &str = "mesh.fleet_status.v1";
 /// ADR-0126: the link carries subtask creation on Review-enabled shared boards.
 pub const BOARD_SUBTASKS_V1: &str = "board.subtasks.v1";
+pub const BOARD_TASK_ANCHORS_V1: &str = "board.task_anchors.v1";
 /// ADR-0131: the link carries `BoardCall { tool: "task_take_next" }` (an idle agent's automatic pickup) with the node's run id and
 /// request sequence. Named in the schema step; no node or hub offers it until the build steps.
 pub const BOARD_TAKE_NEXT_V1: &str = "board.take_next.v1";
@@ -49,6 +50,7 @@ pub const NAMED: &[&str] = &[
     TASK_HANDOFF_V1,
     FLEET_STATUS_V1,
     BOARD_SUBTASKS_V1,
+    BOARD_TASK_ANCHORS_V1,
     BOARD_TAKE_NEXT_V1,
     TASK_DISPATCH_REF_V1,
     TASK_ACCEPTANCE_NOTICE_V1,

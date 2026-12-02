@@ -113,6 +113,11 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             // ADR-0019 Amendment A: replacing a machine's program (the one that enforces every limit) is the unscoped owner's, said
             // outright; the node refuses a device limited to projects too.
             && (!matches!(c, C::NodeUpdate(_)) || (who.role == Role::Owner && who.projects.is_none()))
+            // The assignment link is available to the owner and project-scoped members.
+            && (!matches!(c, C::TaskAnchorConversationRead(_))
+                || who.role == Role::Owner || (who.role == Role::Member && scope.is_some()))
+            && (!matches!(c, C::WorkspaceQuery(q) if q.operation == "history_at")
+                || (who.role == Role::Owner && who.projects.is_none()))
             && (who.role != Role::Viewer || viewer_may(c))
             && scope.is_none_or(|s| s.command_allowed(&req.target_node, c))
     });

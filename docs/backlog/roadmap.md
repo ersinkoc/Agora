@@ -220,7 +220,8 @@ checkpoint and retention decision.
   - [x] shared-board Review with a person accepting a report into Done or returning the task to Backlog (ADR-0125)
   - [x] shared-board subtasks and parent progress ([ADR-0126](../adr/0126-subtasks-on-the-shared-board.md))
   - [x] web shared-board cards show the current owner’s workspace and branch and open the available conversation, Files and Git history
-  - [ ] node-local Review and subtasks, and task-time conversation, workspace and branch anchors
+  - [x] shared-board task-time conversation, workspace and branch anchors (t-803 A)
+  - [ ] node-local Review and subtasks, and durable promotion to the shared board
 - [x] **M3.3 Chat history survives the node** (ADR-0089, **schema**): node writer and paging, resume and purge, pages in the window
   - [x] node writer, bounds, purge, resume (ADR-0104 C1); `chat.history` paging and the window's "Load earlier messages" (t-639, 2026-12-01)
   - [x] the "resumed" and "started again" markers in the conversation (decision 5, 2026-12-02)

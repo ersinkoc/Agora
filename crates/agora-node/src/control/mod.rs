@@ -406,7 +406,9 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         Cmd::TerminalResize(_) => "terminal.resize",
         Cmd::TerminalSubscribe(_) => "terminal.subscribe",
         Cmd::ChatSubscribe(_) => "chat.subscribe",
-        Cmd::ChatHistory(_) | Cmd::ChatEarlierHistory(_) => "chat.history",
+        Cmd::ChatHistory(_) | Cmd::ChatEarlierHistory(_) | Cmd::TaskAnchorConversationRead(_) => {
+            "chat.history"
+        }
         Cmd::FilesList(_) => "files.list",
         Cmd::FilesRead(_) => "files.read",
         Cmd::FilesWrite(_) => "files.write",

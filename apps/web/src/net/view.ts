@@ -232,7 +232,7 @@ function recordReview(v: View, key: string, row: agora.v1.TaskReview.$Properties
 }
 
 // ADR-0131: `pickupEligible` is the owner's mark for automatic pickup; `pickedUp` the last pickup a rule made (the agent's hub-wide key).
-export interface TaskV { projectId: string; title: string; ownerId: string; done: boolean; parentTaskId?: string; pickupEligible?: boolean; pickedUp?: { agentId: string; atMs: number } }
+export interface TaskV { anchor?: agora.v1.TaskAnchor.$Properties; projectId: string; title: string; ownerId: string; done: boolean; parentTaskId?: string; pickupEligible?: boolean; pickedUp?: { agentId: string; atMs: number } }
 export interface LeaseV { agentId: string; path: string; expiresAtMs: number }
 // `producer` is the machine that recorded it; `paired` marks a copy already matched with its twin (#905). `via` is the machine whose
 // word alone names the sender: a copy recorded by another machine than the sender's (a receiver's, or a forged one) that neither the
@@ -365,7 +365,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
   for (const project of s.reviewEnabledProjectIds ?? []) v.reviewProjects.add(project);
   for (const t of s.tasks ?? []) {
     const key = `${t.projectId ?? ''}/${t.taskId ?? ''}`;
-    v.tasks.set(key, { projectId: t.projectId ?? '', title: t.title ?? '', ownerId: t.claimedByAgentId ?? '', done: !!t.done, ...(t.parentTaskId ? { parentTaskId: t.parentTaskId } : {}),
+    v.tasks.set(key, { projectId: t.projectId ?? '', title: t.title ?? '', ownerId: t.claimedByAgentId ?? '', done: !!t.done, ...(t.parentTaskId ? { parentTaskId: t.parentTaskId } : {}), ...(t.anchor ? { anchor: t.anchor } : {}),
       ...(t.pickupEligible ? { pickupEligible: true } : {}), ...(t.pickedUp?.agentId ? { pickedUp: { agentId: t.pickedUp.agentId, atMs: num(t.pickedUp.atMs) } } : {}) });
     if (t.review) recordReview(v, key, t.review);
   }
@@ -447,7 +447,7 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
   // The hub sends session options and board metadata that did not fit at the snapshot's position.
   const hubMetadata = ev.producerId === 'hub' && (
     ev.body === 'taskHandoffDeliveryChanged' || ev.body === 'taskReviewChanged' || ev.body === 'taskReviewEnabled' || ev.body === 'taskParentLinked'
-    || ev.body === 'taskPickupEligible' || ev.body === 'taskPickedUp'
+    || ev.body === 'taskPickupEligible' || ev.body === 'taskPickedUp' || ev.body === 'taskAnchorChanged'
     // ADR-0130 Amendment B: the hub hands this hint to this person's windows only, at the position the window is at.
     || ev.body === 'personalNoticesChanged'
   );
@@ -831,6 +831,15 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       if (producer === 'hub' && b.review) recordReview(v, `${b.projectId ?? ''}/${b.taskId ?? ''}`, b.review);
       break;
     }
+    case 'taskAnchorChanged': {
+      const b = e.taskAnchorChanged;
+      const key = `${b.projectId ?? ''}/${b.taskId ?? ''}`;
+      const task = v.tasks.get(key);
+      if (producer !== 'hub' || !task) break;
+      const { anchor: _prior, ...rest } = task;
+      v.tasks.set(key, b.anchor ? { ...rest, anchor: b.anchor } : rest);
+      break;
+    }
     case 'taskParentLinked': {
       const b = e.taskParentLinked;
       if (producer !== 'hub' || !b.projectId || !b.taskId || !b.parentTaskId || b.taskId === b.parentTaskId) break;
@@ -861,10 +870,12 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       const b = e.taskChanged;
       const key = `${b.projectId ?? ''}/${b.taskId ?? ''}`;
       const parentTaskId = v.tasks.get(key)?.parentTaskId;
-      if (producer !== 'hub' && (parentTaskId || v.reviews.has(key))) break;
+      if (producer !== 'hub' && (parentTaskId || v.reviews.has(key) || v.tasks.get(key)?.anchor)) break;
       const before = v.tasks.get(key);
-      v.tasks.set(key, { projectId: b.projectId ?? '', title: b.title ?? '', ownerId: b.claimedByAgentId ? qb(b.claimedByAgentId) : '', done: !!b.done, ...(parentTaskId ? { parentTaskId } : {}),
-        ...(before?.pickupEligible ? { pickupEligible: true } : {}), ...(before?.pickedUp ? { pickedUp: before.pickedUp } : {}) });
+      const ownerId = b.claimedByAgentId ? qb(b.claimedByAgentId) : '';
+      const assigned = producer === 'hub' && !!ownerId && !b.done && before?.ownerId !== ownerId;
+      v.tasks.set(key, { projectId: b.projectId ?? '', title: b.title ?? '', ownerId, done: !!b.done, ...(parentTaskId ? { parentTaskId } : {}),
+        ...(!assigned && before?.anchor ? { anchor: before.anchor } : {}), ...(before?.pickupEligible ? { pickupEligible: true } : {}), ...(before?.pickedUp ? { pickedUp: before.pickedUp } : {}) });
       break;
     }
     case 'leaseGranted': {
@@ -1228,7 +1239,16 @@ export function projectChannels(v: View, projectId: string): string[] {
 interface SubtaskProgress { accepted: number; total: number }
 // ADR-0131: `pickup` is the owner's mark on the task; `pickedUp` is set only while the task's claim (or the claim it was finished
 // under) is the one a rule made: the last pickup's agent is its owner now. A pickup released and claimed again by hand is not one.
+export interface BoardAnchorContext {
+  node: string;
+  machine: string;
+  workspaceRef?: AgentTileModel['workspaceRef'];
+  head: string;
+  conversationId?: Uint8Array;
+}
+
 interface BoardTaskContext {
+  anchor?: BoardAnchorContext;
   agentId: string;
   path: string;
   branch: string;
@@ -1239,6 +1259,35 @@ export interface BoardTaskModel { pickup?: boolean; pickedUp?: { atMs: number };
 export interface BoardLeaseModel { path: string; holder: string; expiresAtMs: number }
 export interface BoardFolderModel { nodeId: string; machine: string; path: string }
 export interface BoardModel { projectId: string; project: string; reviewEnabled?: boolean; folders: BoardFolderModel[]; tasks: BoardTaskModel[]; leases: BoardLeaseModel[] }
+
+function anchoredContext(v: View, projectId: string, anchor: agora.v1.TaskAnchor.$Properties, workspaceIds: ReadonlyMap<string, string>): BoardTaskContext | undefined {
+  const agentId = anchor.agentId ?? '';
+  const i = agentId.indexOf('/');
+  if (i <= 0) return;
+  const nodeId = agentId.slice(0, i);
+  const node = v.nodes.get(nodeId);
+  const id = workspaceIds.get(anchor.context?.workspaceId ?? '') ?? '';
+  const workspace = id ? v.workspaces.get(id) : undefined;
+  const worktree = workspace || !id ? undefined : v.worktrees.get(id);
+  const location = workspace ?? (worktree && v.checkouts.get(worktree.checkoutId));
+  const path = location?.nodeId === nodeId && location.projectId === projectId ? workspace?.path ?? worktree?.path ?? '' : '';
+  const conversationId = anchor.context?.conversationId;
+  const agent = v.agents.get(agentId);
+  return {
+    agentId,
+    path,
+    branch: anchor.context?.branch ?? '',
+    online: !!node?.online && !node.forgotten,
+    conversation: !!agent && !agent.hidden && !v.forgottenAgents?.has(agentId) && conversationId?.length === 16,
+    anchor: {
+      node: nodeId,
+      machine: node?.hostname || nodeId,
+      ...(path && id.startsWith(`${nodeId}/`) ? { workspaceRef: { node: nodeId, id: id.slice(nodeId.length + 1), directory: !!workspace } } : {}),
+      head: anchor.context?.head ?? '',
+      ...(conversationId?.length === 16 ? { conversationId } : {}),
+    },
+  };
+}
 
 // A selected workspace is authoritative. If its record goes away, the worktree on the tile cannot stand in for it.
 function taskContext(v: View, projectId: string, owner: AgentTileModel | undefined): BoardTaskContext | undefined {
@@ -1266,7 +1315,7 @@ function taskContext(v: View, projectId: string, owner: AgentTileModel | undefin
 }
 
 // A project has a board even before its first task or file lock. Agent names replace ids in its rows.
-export function boards(v: View): BoardModel[] {
+export function boards(v: View, workspaceIds: ReadonlyMap<string, string> = new Map()): BoardModel[] {
   const agents = new Map(tiles(v).map((t) => [t.id, t]));
   const label = (id: string) => agents.get(id)?.name ?? id;
   // Index once by logical identity; selected subdirectories in a Git checkout describe the same project root.
@@ -1323,7 +1372,7 @@ export function boards(v: View): BoardModel[] {
   }
   for (const [id, t] of v.tasks) {
     const owner = t.ownerId ? agents.get(t.ownerId) : undefined;
-    const context = taskContext(v, t.projectId, owner);
+    const context = t.anchor ? anchoredContext(v, t.projectId, t.anchor, workspaceIds) : taskContext(v, t.projectId, owner);
     const review = v.reviews.get(id);
     const parent = t.parentTaskId ? v.tasks.get(`${t.projectId}/${t.parentTaskId}`) : undefined;
     const progress = subtasks.get(id);

@@ -248,6 +248,7 @@ fn welcome_role(f: &Frame) -> Option<PersonRole> {
 pub struct Seen {
     pub configs: Configs,
     snapshot_pos: Option<u64>,
+    anchor_overflow: std::collections::BTreeMap<(String, String), agora_protocol::v1::TaskAnchor>,
     /// A report changed an agent's options since [`Session::take_configs_changed`] (a view that shows them draws again).
     pub configs_changed: bool,
     /// ADR-0090: each agent's state as the last `AgentStateChanged` after the snapshot said it, by hub-wide id (a full-screen chat
@@ -280,6 +281,11 @@ const MAX_CONFIG_AGENTS: usize = 4096;
 const MAX_OPTIONS: usize = 64;
 
 impl Seen {
+    fn snapshot_at(&mut self, pos: u64) {
+        self.snapshot_pos = Some(pos);
+        self.anchor_overflow.clear();
+    }
+
     /// Reads one positioned event: keeps an agent's config options (each report replaces the last), and says whether the event is
     /// newer than the snapshot (a fresh snapshot is wanted for it).
     fn note(&mut self, f: &Frame) -> bool {
@@ -288,6 +294,18 @@ impl Seen {
         };
         let newer = self.snapshot_pos.is_none_or(|at| p.pos > at);
         match p.event.as_ref().map(|e| (&e.producer_id, &e.body)) {
+            Some((producer, Some(agora_protocol::v1::event::Body::TaskAnchorChanged(change))))
+                if producer == "hub"
+                    && self.snapshot_pos == Some(p.pos)
+                    && self.anchor_overflow.len() < MAX_CONFIG_AGENTS =>
+            {
+                if let Some(anchor) = &change.anchor {
+                    self.anchor_overflow.insert(
+                        (change.project_id.clone(), change.task_id.clone()),
+                        anchor.clone(),
+                    );
+                }
+            }
             Some((producer, Some(agora_protocol::v1::event::Body::AgentSessionConfig(c)))) => {
                 let id = format!("{producer}/{}", c.agent_id);
                 let options = &mut self.configs.options;
@@ -611,6 +629,25 @@ impl Session {
         self.person_role
     }
 
+    /// Metadata that did not fit in the current snapshot arrives at the same position.
+    pub fn with_task_anchors<'a>(&self, snapshot: &'a Snapshot) -> std::borrow::Cow<'a, Snapshot> {
+        use std::borrow::Cow;
+        if self.seen.snapshot_pos != Some(snapshot.pos) || self.seen.anchor_overflow.is_empty() {
+            return Cow::Borrowed(snapshot);
+        }
+        let mut snapshot = snapshot.clone();
+        for task in &mut snapshot.tasks {
+            if task.anchor.is_none() {
+                task.anchor = self
+                    .seen
+                    .anchor_overflow
+                    .get(&(task.project_id.clone(), task.task_id.clone()))
+                    .cloned();
+            }
+        }
+        Cow::Owned(snapshot)
+    }
+
     /// Waits up to `wait` for the hub to say something.
     pub fn next(&mut self, wait: Duration) -> Update {
         // A kept snapshot first. `changed` is left as it is: `set_aside` cleared it when the snapshot came, so if it is set now an
@@ -648,7 +685,7 @@ impl Session {
                 Ok(Ok(Some(f))) if f.stream_id == STREAM_EVENTS && f.kind == kinds::SNAPSHOT => {
                     match Snapshot::decode(f.payload.as_slice()) {
                         Ok(s) => {
-                            seen.snapshot_pos = Some(s.pos);
+                            seen.snapshot_at(s.pos);
                             Update::Snapshot(Box::new(s))
                         }
                         Err(_) => Update::Closed,
@@ -1052,6 +1089,57 @@ impl Session {
                 Ok(page)
             }
             _ => Err("chat.history_unavailable".into()),
+        }
+    }
+
+    pub fn task_anchor_history(
+        &mut self,
+        node: &str,
+        agent: &str,
+        conversation_id: Vec<u8>,
+        before: u64,
+    ) -> Result<agora_protocol::v1::ChatHistoryResult, String> {
+        let c = agora_protocol::v1::TaskAnchorConversationRead {
+            agent_id: agent.to_owned(),
+            conversation_id,
+            before_entry_id: before,
+            limit: crate::chat::OLDER_PAGE,
+        };
+        let ok = self.command_ok(
+            node,
+            command_request::Command::TaskAnchorConversationRead(c),
+            Duration::from_secs(10),
+        )?;
+        match ok.result {
+            Some(command_ok::Result::ChatHistory(page)) => Ok(page),
+            _ => Err("chat.history_unavailable".into()),
+        }
+    }
+
+    pub fn task_anchor_git_log(
+        &mut self,
+        node: &str,
+        place: &Place,
+        head: &str,
+    ) -> Result<Vec<agora_protocol::v1::GitCommit>, String> {
+        let id = match place {
+            Place::Folder(id) | Place::Worktree(id) => id.clone(),
+        };
+        let command =
+            command_request::Command::WorkspaceQuery(agora_protocol::v1::WorkspaceQuery {
+                workspace_id: id,
+                operation: "history_at".into(),
+                path: head.to_owned(),
+                limit: 30,
+            });
+        let ok = self.command_ok(node, command, Duration::from_secs(10))?;
+        match ok.result {
+            Some(command_ok::Result::GitLog(log))
+                if log.commits.first().is_some_and(|c| c.id == head) =>
+            {
+                Ok(log.commits)
+            }
+            _ => Err("protocol.invalid_message".into()),
         }
     }
 
@@ -2269,7 +2357,7 @@ fn set_aside(
         }
     } else if f.stream_id == STREAM_EVENTS && f.kind == kinds::SNAPSHOT {
         if let Ok(s) = Snapshot::decode(f.payload.as_slice()) {
-            seen.snapshot_pos = Some(s.pos);
+            seen.snapshot_at(s.pos);
             *kept = Some(Box::new(s));
             // The snapshot is newer than any event before it.
             *changed = false;

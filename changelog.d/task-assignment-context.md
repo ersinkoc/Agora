@@ -1,0 +1,1 @@
+- Shared task cards link to the saved conversation, workspace and Git commit recorded when the task was assigned.

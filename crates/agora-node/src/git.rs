@@ -1094,6 +1094,24 @@ fn current_branch(worktree: &Path) -> Result<Option<String>, GitError> {
     Ok(b.map(|s| s.trim().to_string()))
 }
 
+pub(crate) fn task_position(worktree: &Path) -> (String, String) {
+    with_links(worktree, || {
+        let branch = current_branch(worktree)?.unwrap_or_default();
+        let reference = if branch.is_empty() {
+            "HEAD".into()
+        } else {
+            format!("refs/heads/{branch}")
+        };
+        let head = git_refs(
+            worktree,
+            &["rev-parse", "--verify", "--end-of-options", &reference],
+        )
+        .map_or_else(|_| String::new(), |s| s.trim().to_owned());
+        Ok((branch, head))
+    })
+    .unwrap_or_default()
+}
+
 /// Commits on `branch` that no other branch or remote has.
 fn unmerged_commits(dir: &Path, branch: &str) -> Result<u32, GitError> {
     let tip = format!("refs/heads/{branch}");
@@ -2058,11 +2076,15 @@ pub struct Commit {
 
 /// The newest `limit` commits reachable from HEAD. A workspace with no commit yet has an empty log.
 pub fn log(worktree: &Path, limit: usize) -> Result<Vec<Commit>, GitError> {
-    with_links(worktree, || log_unchecked(worktree, limit))
+    with_links(worktree, || log_unchecked(worktree, limit, "HEAD"))
 }
 
-fn log_unchecked(worktree: &Path, limit: usize) -> Result<Vec<Commit>, GitError> {
-    if git_refs(worktree, &["rev-parse", "--verify", "-q", "HEAD"]).is_err() {
+pub(crate) fn log_at(worktree: &Path, limit: usize, commit: &str) -> Result<Vec<Commit>, GitError> {
+    with_links(worktree, || log_unchecked(worktree, limit, commit))
+}
+
+fn log_unchecked(worktree: &Path, limit: usize, revision: &str) -> Result<Vec<Commit>, GitError> {
+    if revision == "HEAD" && git_refs(worktree, &["rev-parse", "--verify", "-q", "HEAD"]).is_err() {
         return Ok(Vec::new());
     }
     let n = format!("-n{limit}");
@@ -2076,6 +2098,8 @@ fn log_unchecked(worktree: &Path, limit: usize) -> Result<Vec<Commit>, GitError>
             "--no-color",
             "-z",
             "--format=%H%x00%an%x00%ct%x00%s",
+            revision,
+            "--",
         ],
     )?;
     let mut fields = out.split_terminator('\0');
