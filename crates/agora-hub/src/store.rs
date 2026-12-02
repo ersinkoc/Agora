@@ -920,6 +920,158 @@ impl SqliteStore {
     }
 }
 
+/// ADR-0086 section 2, step 1 (`agora hub export`): the tables an export carries. With [`NOT_EXPORTED`] and [`SQLITE_OWN`] this names
+/// every table of the schema (a test fails when one is in none of them): a table added later is emptied in an export until someone puts
+/// it here. None of them holds a key: hashes (sessions, metrics tokens, the screen password), public keys, the event log, the audit
+/// trail and settings.
+pub const EXPORTED_TABLES: &[&str] = &[
+    "events",
+    "producers",
+    "settings",
+    "devices",
+    "users",
+    "grants",
+    "user_devices",
+    "device_endorsements",
+    "device_revocations",
+    "passkeys",
+    "sessions",
+    "audit",
+    "resyncs",
+    "metrics_tokens",
+    "plugins",
+    "plugin_grants",
+    "plugin_catalog",
+    "plugin_catalog_screenshot",
+    "theme_catalog",
+    "user_settings",
+    "user_settings_tags",
+    "shared_items",
+    "shared_item_refusals",
+    "task_review_projects",
+];
+
+/// The tables an export empties, with why.
+pub const NOT_EXPORTED: &[(&str, &str)] = &[
+    (
+        "enrollment_codes",
+        "one-time machine codes: a pending one dies with the move",
+    ),
+    (
+        "signin_codes",
+        "one-time sign-in codes: a pending one dies with the move",
+    ),
+    // The planner's statistics (written by `ANALYZE` or `PRAGMA optimize`, now or later). `sqlite_stat3` and `sqlite_stat4` keep
+    // sample keys of every index, the indexed columns' bytes, so they would carry the emptied tables' codes; `sqlite_stat1` holds only
+    // counts but nothing needs it. The importing hub's next `ANALYZE` makes them again. `sqlite_stat3`/`sqlite_stat4` exist only on a
+    // build of SQLite with them.
+    (
+        "sqlite_stat1",
+        "planner statistics: rebuilt by the next ANALYZE",
+    ),
+    (
+        "sqlite_stat3",
+        "planner samples can hold other tables' keys",
+    ),
+    (
+        "sqlite_stat4",
+        "planner samples can hold other tables' keys",
+    ),
+];
+
+/// SQLite's own tables, kept as SQLite keeps them: `sqlite_sequence` holds the next AUTOINCREMENT numbers (an event position is never
+/// given twice after an import). No data of the hub's.
+pub const SQLITE_OWN: &[&str] = &["sqlite_sequence"];
+
+/// Why a file is not imported ([`check_import`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImportRefusal {
+    /// Not a SQLite database, or damaged (its integrity check failed).
+    Invalid,
+    /// A SQLite database that is not an Agora hub's (none of its tables, or no schema version).
+    NotAHub,
+    /// A hub database from a newer Agora than this program (its schema version).
+    Newer(i64),
+}
+
+/// ADR-0086 step 1: whether `path` can be imported by this program: a healthy SQLite database with a hub's tables and a schema version
+/// this program knows or older (an older one is brought up to date by the hub's normal start). Read only.
+pub fn check_import(path: &Path) -> Result<(), ImportRefusal> {
+    let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|_| ImportRefusal::Invalid)?;
+    let check: String = conn
+        .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+        .map_err(|_| ImportRefusal::Invalid)?;
+    if check != "ok" {
+        return Err(ImportRefusal::Invalid);
+    }
+    let tables: Vec<String> = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .and_then(|mut q| q.query_map([], |r| r.get(0))?.collect())
+        .map_err(|_| ImportRefusal::Invalid)?;
+    if ["events", "producers", "settings", "devices"]
+        .iter()
+        .any(|t| !tables.iter().any(|n| n == t))
+    {
+        return Err(ImportRefusal::NotAHub);
+    }
+    let version: i64 = conn
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .map_err(|_| ImportRefusal::Invalid)?;
+    if version < 1 {
+        return Err(ImportRefusal::NotAHub);
+    }
+    if version > SCHEMA_VERSION {
+        return Err(ImportRefusal::Newer(version));
+    }
+    Ok(())
+}
+
+/// ADR-0086 step 1: whether the hub database at `path` holds state worth keeping (an event, a person or a machine). Read only; a file
+/// that cannot be read as one counts as holding state (an import does not move it aside without `--replace`).
+pub fn has_state(path: &Path) -> bool {
+    let Ok(conn) = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+    else {
+        return true;
+    };
+    ["events", "users", "devices"].iter().any(|t| {
+        conn.query_row(&format!("SELECT EXISTS (SELECT 1 FROM {t})"), [], |r| {
+            r.get::<_, bool>(0)
+        })
+        .unwrap_or(true)
+    })
+}
+
+impl SqliteStore {
+    /// ADR-0086 section 2, step 1: the export, written at `out` (a new file in a private folder of the caller's; never over an existing
+    /// one). The only input is this database, never the hub folder, so `ca.key`, `token`, `server-cert.pem` or any other file cannot
+    /// enter it. A consistent snapshot ([`Self::backup_to`], `VACUUM INTO`), in which every table that is not in [`EXPORTED_TABLES`]
+    /// (nor SQLite's own) is emptied with `secure_delete` on and the journal kept in memory, so the emptied rows are overwritten in the
+    /// file and never written to a journal beside it; then `VACUUM`, which leaves them out of the file entirely, and [`verify`]. The
+    /// copy-then-empty is the same allow-list as assembling the named tables: what is not listed leaves empty.
+    pub fn export_to(&self, out: &Path) -> Result<(), StoreError> {
+        self.backup_to(out)?;
+        let conn = Connection::open(out)?;
+        conn.pragma_update(None, "journal_mode", "MEMORY")?;
+        conn.pragma_update(None, "secure_delete", "ON")?;
+        let tables: Vec<String> = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")?
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        let tx = conn.unchecked_transaction()?;
+        for t in tables
+            .iter()
+            .filter(|t| !EXPORTED_TABLES.contains(&t.as_str()) && !SQLITE_OWN.contains(&t.as_str()))
+        {
+            tx.execute(&format!("DELETE FROM \"{}\"", t.replace('"', "\"\"")), [])?;
+        }
+        tx.commit()?;
+        conn.execute_batch("VACUUM")?;
+        drop(conn);
+        verify(out)
+    }
+}
+
 /// SQLite stores integers as i64; sequence numbers beyond that are not representable and are refused.
 fn to_i64(v: u64) -> Result<i64, StoreError> {
     i64::try_from(v).map_err(|_| StoreError(format!("{v} out of range")))
@@ -1762,5 +1914,143 @@ mod tests {
         assert!(matches!(resync, Append::Resynced { .. }));
         let next = store.append("n1", 1, 1001, b"b").unwrap();
         assert_eq!(next, Append::Duplicate);
+    }
+
+    // ---- ADR-0086 step 1: export and import ----
+
+    /// Every table SQLite lists in a hub database (its own included) is classified: exported, emptied with a reason, or SQLite's own.
+    #[test]
+    fn every_table_is_exported_emptied_or_sqlites_own() {
+        let s = SqliteStore::open_in_memory().unwrap();
+        // AUTOINCREMENT and the planner's statistics make SQLite's own tables appear.
+        s.append("n", 1, 0, b"a").unwrap();
+        let conn = s.lock().unwrap();
+        conn.execute_batch("ANALYZE").unwrap();
+        let tables: Vec<String> = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        for t in &tables {
+            let known = EXPORTED_TABLES.contains(&t.as_str())
+                || NOT_EXPORTED.iter().any(|(n, _)| n == t)
+                || SQLITE_OWN.contains(&t.as_str());
+            assert!(
+                known,
+                "table {t} is in no list: decide whether an export carries it"
+            );
+        }
+        for t in EXPORTED_TABLES
+            .iter()
+            .chain(NOT_EXPORTED.iter().map(|(n, _)| n))
+            // The statistics tables exist only when SQLite made them (`ANALYZE`, a build with STAT3/STAT4).
+            .filter(|t| !t.starts_with("sqlite_stat"))
+        {
+            assert!(
+                tables.iter().any(|n| n == t),
+                "{t} is listed but not in the schema"
+            );
+        }
+    }
+
+    /// The export keeps the listed tables as they were and leaves the one-time codes out of the file entirely (their bytes too).
+    #[test]
+    fn an_export_keeps_the_listed_tables_and_no_byte_of_the_emptied_ones() {
+        let d = tmpdir("export");
+        let s = SqliteStore::open(&d.join("hub.db")).unwrap();
+        for i in 1..=3 {
+            s.append("n", i, 0, &[i as u8]).unwrap();
+        }
+        s.set_setting("k", b"v").unwrap();
+        {
+            let c = s.lock().unwrap();
+            for t in ["enrollment_codes", "signin_codes"] {
+                c.execute(
+                    &format!("INSERT INTO {t} (code_hash, expires_ms) VALUES (?1, 9)"),
+                    [b"MARKER-ONE-TIME-CODE-1234567890".to_vec()],
+                )
+                .unwrap();
+            }
+        }
+        // The planner's samples: with STAT4 (or STAT3) in this SQLite, ANALYZE copies index keys (the codes' hashes among them)
+        // into `sqlite_stat4`; review of a596cf785.
+        let stat4 = {
+            let c = s.lock().unwrap();
+            c.execute_batch("ANALYZE").unwrap();
+            let has = |t: &str| {
+                c.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = ?1)",
+                    [t],
+                    |r| r.get::<_, bool>(0),
+                )
+                .unwrap()
+            };
+            assert!(has("sqlite_stat1"));
+            has("sqlite_stat4") || has("sqlite_stat3")
+        };
+        let out = d.join("export.db");
+        s.export_to(&out).unwrap();
+        assert!(s.export_to(&out).is_err(), "never over an existing file");
+        // No journal or write-ahead file is left beside it (looked at before anything opens it as a hub).
+        for ext in ["-journal", "-wal"] {
+            assert!(!d.join(format!("export.db{ext}")).exists(), "{ext}");
+        }
+        let bytes = std::fs::read(&out).unwrap();
+        let has = |m: &[u8]| bytes.windows(m.len()).any(|w| w == m);
+        assert!(
+            !has(b"MARKER-ONE-TIME-CODE"),
+            "an emptied row survived in the file"
+        );
+        assert!(check_import(&out).is_ok());
+        let e = SqliteStore::open(&out).unwrap();
+        assert_eq!(e.acked("n").unwrap(), 3);
+        assert_eq!(e.setting("k").unwrap().as_deref(), Some(&b"v"[..]));
+        let c = e.lock().unwrap();
+        for t in ["enrollment_codes", "signin_codes", "sqlite_stat1"]
+            .into_iter()
+            .chain(stat4.then_some("sqlite_stat4"))
+        {
+            let n: i64 = c
+                .query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |r| r.get(0))
+                .unwrap_or(0);
+            assert_eq!(n, 0, "{t}");
+        }
+        drop(c);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// An import takes a hub database of this program or an older one; refuses a newer one, another program's database and a damaged
+    /// file.
+    #[test]
+    fn an_import_takes_a_hub_database_this_program_knows() {
+        let d = tmpdir("check-import");
+        let ok = d.join("ok.db");
+        SqliteStore::open(&ok)
+            .unwrap()
+            .set_setting("k", b"v")
+            .unwrap();
+        assert_eq!(check_import(&ok), Ok(()));
+        let junk = d.join("junk.db");
+        std::fs::write(&junk, b"this is not a database at all, just some bytes").unwrap();
+        assert_eq!(check_import(&junk), Err(ImportRefusal::Invalid));
+        let foreign = d.join("foreign.db");
+        Connection::open(&foreign)
+            .unwrap()
+            .execute_batch("CREATE TABLE x (a); PRAGMA user_version = 3;")
+            .unwrap();
+        assert_eq!(check_import(&foreign), Err(ImportRefusal::NotAHub));
+        let newer = d.join("newer.db");
+        SqliteStore::open(&newer).unwrap();
+        Connection::open(&newer)
+            .unwrap()
+            .pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+            .unwrap();
+        assert_eq!(
+            check_import(&newer),
+            Err(ImportRefusal::Newer(SCHEMA_VERSION + 1))
+        );
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

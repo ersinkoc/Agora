@@ -45,6 +45,8 @@ cli-usage =
       agora hub ssh [add NAME DESTINATION [--port N]] [--hub-dir DIR]
       agora hub backup [FILE] [--keep N] [--hub-dir DIR]
       agora hub restore FILE [--hub-dir DIR]
+      agora hub export FILE [--hub-dir DIR]
+      agora hub import FILE [--replace] [--hub-dir DIR]
       agora hub machines [forget NAME | forget --old] [--refuse-return] [--yes] [--hub-dir DIR]
       agora hub devices [forget DEVICE_ID] [--hub-dir DIR]
       agora hub releases add VERSION [--channel stable|preview] [--release-url URL] [--release-key FILE] | list | remove VERSION [--hub-dir DIR]
@@ -345,6 +347,17 @@ cli-device-state-revoked = {" "}· removed
 cli-device-state-waiting = {" "}· waiting for approval
 cli-hub-backup = Backup written to { $path }.
 cli-hub-restored = Database restored from the backup into { $path }. The previous one is kept next to it as before-restore.
+cli-hub-exported = Export written to { $path }. It holds this hub's history, its people's sign-ins and the screen password (as hashes), and no key: keep it like a backup, readable by you only. `agora hub import` takes it on the new machine.
+cli-hub-export-exists = { $path } already exists; an export never writes over a file. Give another name.
+cli-hub-imported = Imported into { $path }. Start the hub as usual; the machines send it what it missed.
+cli-hub-import-kept = The database that was there is kept next to it as { $name }.
+cli-hub-import-ca-kept = This folder's certificate authority (ca.pem and ca.key) is kept as it is. If it is the old hub's, every machine keeps connecting; machines enrolled under another one join again with `agora join`.
+cli-hub-import-ca-none = This folder has no certificate authority yet: the hub makes a new one when it first starts, and then every machine joins again with `agora join`. To keep them connected, put the old hub's ca.pem and ca.key in this folder before starting it, carried by hand (see the hub guide), never through the hub and never in the export.
+cli-hub-import-has-state = { $path } already holds a hub's data. Import into a new hub folder, or pass --replace to move the current database aside (it is kept, dated).
+cli-hub-import-running = A hub is running from this folder (it answers at { $addr }). Stop it first (`agora down`, or stop `agora hub run`), then import.
+cli-hub-import-too-large = { $path } is larger than an import takes ({ $max } GiB); nothing was changed.
+cli-hub-import-invalid = { $path } is not an Agora hub database, or it is damaged; nothing was changed.
+cli-hub-import-newer = { $path } comes from a newer Agora (its database version { $version } is newer than this program knows). Update this machine's Agora first; nothing was changed.
 cli-hub-failed = The hub command failed: { $reason }
 cli-hub-not-here = This machine does not run the hub (there is no { $dir }), so there is nothing to show here. Run this command on the machine that runs the hub, or open the window.
 cli-hub-fingerprint = The hub CA fingerprint (SHA-256): { $fingerprint }

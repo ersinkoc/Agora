@@ -34,6 +34,27 @@ machines redial on their own (0.5 s, 1 s, then 1.5 s apart) and replay what the 
 maintainer, 2026-11-15):** the present is whole within 5 s of the hub starting, for machines that can reach it; history inside a
 machine's buffer is not lost. The drill fails when the present takes longer than 5 s.
 
+## Move a hub to another disk or machine (ADR-0086 step 1)
+`agora hub export FILE` writes the hub's state to one file while the hub runs: a database made from the hub's database only, the named
+tables (`agora_hub::store::EXPORTED_TABLES`), the one-time enrollment and sign-in codes and the database's planner statistics (whose samples could hold those codes) left out and
+gone from the file. It never reads
+the hub folder's other files, so it never holds `ca.key`, `token`, `server-cert.pem` or any other key. It does hold the hub's history,
+its people's sign-in sessions and the screen password, as hashes: keep it like a backup, readable by you only (it is written owner-only).
+
+On the new machine (or disk), stop any hub there and run `agora hub import FILE --hub-dir DIR` into a new hub folder. It checks the file
+first (an Agora hub database, this program's version or older; a newer one is refused) and writes only `hub.db`. Into a folder that already
+holds a hub's data it refuses unless `--replace`, which keeps the current database beside it as `hub.db.before-import-<date>`.
+
+**The certificate authority is not part of it.** Every enrolled machine trusts the hub's CA (`ca.pem`, whose private key is `ca.key`).
+To keep them all connected after the move, carry the old hub folder's `ca.pem` and `ca.key` to the new folder **by hand, before the new
+hub first starts**:
+- copy them directly from the old machine to the new one (a USB stick you keep, `scp` between your own machines), never through the hub,
+  a chat, an e-mail or a shared folder, and never inside the export;
+- on the new machine they stay readable by you only (`chmod 600` on Linux and macOS; the hub folder is owner-only already);
+- delete them from the old machine (and anything you copied them through) once the new hub runs.
+Without them the new hub makes its own CA at its first start, and every machine joins again with `agora join`. Moving every machine to a
+new CA without joining again comes with takeover (ADR-0086 step 3). `agora hub import` says which of the two cases it found.
+
 ## Implementation status
 `agora-hub::store`: `SqliteStore::backup_to` (online, consistent, refuses to overwrite), `verify` (integrity check and
 schema version) and `restore` (verifies first, keeps the replaced file as `<db>.before-restore` together with

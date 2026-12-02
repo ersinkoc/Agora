@@ -45,6 +45,8 @@ cli-usage =
       agora hub ssh [add AD HEDEF [--port N]] [--hub-dir DIR]
       agora hub backup [DOSYA] [--keep N] [--hub-dir DİZİN]
       agora hub restore DOSYA [--hub-dir DİZİN]
+      agora hub export DOSYA [--hub-dir DİZİN]
+      agora hub import DOSYA [--replace] [--hub-dir DİZİN]
       agora hub machines [forget AD | forget --old] [--refuse-return] [--yes] [--hub-dir DİZİN]
       agora hub devices [forget CİHAZ_ID] [--hub-dir DİZİN]
       agora hub releases add SÜRÜM [--channel stable|preview] [--release-url URL] [--release-key DOSYA] | list | remove SÜRÜM [--hub-dir DİZİN]
@@ -333,6 +335,17 @@ cli-device-state-revoked = {" "}· kaldırıldı
 cli-device-state-waiting = {" "}· onay bekliyor
 cli-hub-backup = Yedek { $path } dosyasına yazıldı.
 cli-hub-restored = Veritabanı yedekten { $path } konumuna geri yüklendi. Önceki veritabanı aynı klasörde before-restore adıyla saklanıyor.
+cli-hub-exported = Dışa aktarma { $path } dosyasına yazıldı. Bu hub'ın geçmişini, kişilerinin oturumlarını ve ekran parolasını (özet olarak) içerir, hiçbir anahtar içermez: bir yedek gibi, yalnızca sizin okuyabileceğiniz bir yerde saklayın. Yeni makinede `agora hub import` ile alınır.
+cli-hub-export-exists = { $path } zaten var; dışa aktarma hiçbir dosyanın üzerine yazmaz. Başka bir ad verin.
+cli-hub-imported = { $path } içine aktarıldı. Hub'ı her zamanki gibi başlatın; makineler kaçırdıklarını ona gönderir.
+cli-hub-import-kept = Orada olan veritabanı yanında { $name } olarak saklandı.
+cli-hub-import-ca-kept = Bu klasörün sertifika yetkilisi (ca.pem ve ca.key) olduğu gibi kalır. Eski hub'ınkiyse her makine bağlanmaya devam eder; başka bir yetkiliyle kaydolmuş makineler `agora join` ile yeniden katılır.
+cli-hub-import-ca-none = Bu klasörün henüz bir sertifika yetkilisi yok: hub ilk açılışında yenisini yapar ve her makine `agora join` ile yeniden katılır. Makinelerin bağlı kalması için, hub'ı başlatmadan önce eski hub'ın ca.pem ve ca.key dosyalarını bu klasöre elle taşıyın (hub kılavuzuna bakın); asla hub üzerinden ve asla dışa aktarma dosyasında değil.
+cli-hub-import-has-state = { $path } zaten bir hub'ın verisini tutuyor. Yeni bir hub klasörüne aktarın ya da mevcut veritabanını kenara almak için --replace verin (tarihli olarak saklanır).
+cli-hub-import-running = Bu klasörden bir hub çalışıyor ({ $addr } adresinde cevap veriyor). Önce durdurun (`agora down` ya da `agora hub run`ı durdurun), sonra aktarın.
+cli-hub-import-too-large = { $path }, bir aktarmanın aldığından büyük ({ $max } GiB); hiçbir şey değişmedi.
+cli-hub-import-invalid = { $path } bir Agora hub veritabanı değil ya da bozuk; hiçbir şey değişmedi.
+cli-hub-import-newer = { $path } daha yeni bir Agora'dan geliyor (veritabanı sürümü { $version }, bu programın bildiğinden yeni). Önce bu makinenin Agora'sını güncelleyin; hiçbir şey değişmedi.
 cli-hub-failed = Hub komutu başarısız oldu: { $reason }
 cli-hub-not-here = Bu makine hub çalıştırmıyor ({ $dir } yok), bu yüzden burada gösterecek bir şey yok. Bu komutu hub'ı çalıştıran makinede çalıştırın ya da pencereyi açın.
 cli-hub-fingerprint = Hub sertifika yetkilisinin (CA) parmak izi (SHA-256): { $fingerprint }

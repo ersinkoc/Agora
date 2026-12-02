@@ -2394,6 +2394,192 @@ pub fn hub_restore(say: &Say, o: &Opts) -> ExitCode {
     }
 }
 
+/// ADR-0086 step 1: the largest file `agora hub import` takes (the event log is the only large part of a hub's database).
+const MAX_IMPORT_BYTES: u64 = 64 * 1024 * 1024 * 1024;
+
+/// `agora hub export FILE [--hub-dir DIR]` (ADR-0086 section 2, step 1): this hub's state, to move it to another disk or machine. Made
+/// from the hub's database only ([`agora_hub::store::SqliteStore::export_to`]: the named tables, the one-time codes emptied and gone
+/// from the file), never from the hub folder, so `ca.key`, `token` and the other files there cannot enter it. Safe while the hub runs.
+/// Written owner-only, in a private folder beside `FILE` first, then renamed to it; never over an existing file.
+pub fn hub_export(say: &Say, o: &Opts) -> ExitCode {
+    let Some(file) = o.positional.first() else {
+        say.err(key!("cli-bad-arguments"), &[]);
+        say.err(key!("cli-usage"), &[]);
+        return ExitCode::from(2);
+    };
+    let dest = PathBuf::from(file);
+    let taken = |p: &Path| p.symlink_metadata().is_ok();
+    if taken(&dest) {
+        say.err(
+            key!("cli-hub-export-exists"),
+            &[("path", dest.display().to_string().into())],
+        );
+        return ExitCode::from(1);
+    }
+    let dir = hub_dir(o);
+    let db = dir.join("hub.db");
+    if !db.is_file() {
+        return not_here(say, o);
+    }
+    let parent = dest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let staging = parent.join(format!(
+        ".agora-export-{}-{}",
+        std::process::id(),
+        server::now_ms()
+    ));
+    let result = (|| -> Result<(), String> {
+        agora_platform::ensure_private_dir(&staging)
+            .map_err(|e| format!("{}: {e}", staging.display()))?;
+        let out = staging.join("export.db");
+        let store = SqliteStore::open(&db).map_err(|e| e.to_string())?;
+        store.export_to(&out).map_err(|e| e.to_string())?;
+        drop(store);
+        agora_platform::close_to_others(&out).map_err(|e| e.to_string())?;
+        if taken(&dest) {
+            return Err(format!("{} already exists", dest.display()));
+        }
+        std::fs::rename(&out, &dest).map_err(|e| e.to_string())
+    })();
+    // On success and on every error: the staging folder (and anything SQLite left in it) goes.
+    let _ = std::fs::remove_dir_all(&staging);
+    match result {
+        Ok(()) => {
+            say.out(
+                key!("cli-hub-exported"),
+                &[("path", dest.display().to_string().into())],
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            say.err(key!("cli-hub-failed"), &[("reason", e.into())]);
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// `yyyymmdd-hhmmss` in UTC, for a file name.
+fn stamp(ms: u64) -> String {
+    let day = utc(ms)
+        .replace(" UTC", "")
+        .replace(['-', ':'], "")
+        .replace(' ', "-");
+    format!("{day}{:02}", (ms / 1000) % 60)
+}
+
+/// `agora hub import FILE [--replace] [--hub-dir DIR]` (ADR-0086 step 1): an export (or a backup) into this hub folder. Everything is
+/// checked before anything changes: the file is an Agora hub database this program knows (an older one is brought up to date when the
+/// hub starts; a newer one is refused), at most [`MAX_IMPORT_BYTES`], no hub answers from this folder, and the folder holds no hub
+/// state unless `--replace` (the current database then moves aside, dated, never deleted). Only `hub.db` is written: `ca.key`, `ca.pem`,
+/// `token` and the other files are never touched, and what that means for the machines is said.
+pub fn hub_import(say: &Say, o: &Opts) -> ExitCode {
+    use agora_hub::store::{check_import, ImportRefusal};
+    let Some(file) = o.positional.first() else {
+        say.err(key!("cli-bad-arguments"), &[]);
+        say.err(key!("cli-usage"), &[]);
+        return ExitCode::from(2);
+    };
+    let src = Path::new(file);
+    let shown: agora_i18n::Arg = src.display().to_string().into();
+    match std::fs::metadata(src) {
+        Ok(m) if m.is_file() && m.len() > MAX_IMPORT_BYTES => {
+            say.err(
+                key!("cli-hub-import-too-large"),
+                &[
+                    ("path", shown),
+                    ("max", ((MAX_IMPORT_BYTES >> 30) as i64).into()),
+                ],
+            );
+            return ExitCode::from(1);
+        }
+        Ok(m) if m.is_file() => {}
+        _ => {
+            say.err(key!("cli-hub-import-invalid"), &[("path", shown)]);
+            return ExitCode::from(1);
+        }
+    }
+    match check_import(src) {
+        Ok(()) => {}
+        Err(ImportRefusal::Newer(v)) => {
+            say.err(
+                key!("cli-hub-import-newer"),
+                &[("path", shown), ("version", v.into())],
+            );
+            return ExitCode::from(1);
+        }
+        Err(ImportRefusal::Invalid | ImportRefusal::NotAHub) => {
+            say.err(key!("cli-hub-import-invalid"), &[("path", shown)]);
+            return ExitCode::from(1);
+        }
+    }
+    let dir = hub_dir(o);
+    // The database must not be open: a hub answering from this folder is running.
+    if let Some(addr) = own_hub_addr(&dir) {
+        let answers = addr.parse::<std::net::SocketAddr>().is_ok_and(|a| {
+            std::net::TcpStream::connect_timeout(&a, std::time::Duration::from_millis(500)).is_ok()
+        });
+        if answers {
+            say.err(key!("cli-hub-import-running"), &[("addr", addr.into())]);
+            return ExitCode::from(1);
+        }
+    }
+    let db = dir.join("hub.db");
+    if db.exists() && agora_hub::store::has_state(&db) && !o.replace {
+        say.err(
+            key!("cli-hub-import-has-state"),
+            &[("path", db.display().to_string().into())],
+        );
+        return ExitCode::from(1);
+    }
+    let result = (|| -> Result<Option<String>, String> {
+        private_hub_dir(&dir)?;
+        let io = |e: std::io::Error| e.to_string();
+        // What was there moves aside, dated (its write-ahead log with it), never deleted.
+        let kept = if db.exists() {
+            let name = format!("hub.db.before-import-{}", stamp(server::now_ms()));
+            std::fs::rename(&db, dir.join(&name)).map_err(io)?;
+            let wal = dir.join("hub.db-wal");
+            if wal.exists() {
+                std::fs::rename(&wal, dir.join(format!("{name}-wal"))).map_err(io)?;
+            }
+            let _ = std::fs::remove_file(dir.join("hub.db-shm"));
+            Some(name)
+        } else {
+            None
+        };
+        let tmp = dir.join("hub.db.importing");
+        let _ = std::fs::remove_file(&tmp);
+        std::fs::copy(src, &tmp).map_err(io)?;
+        agora_platform::close_to_others(&tmp).map_err(io)?;
+        std::fs::rename(&tmp, &db).map_err(io)?;
+        Ok(kept)
+    })();
+    match result {
+        Ok(kept) => {
+            say.out(
+                key!("cli-hub-imported"),
+                &[("path", db.display().to_string().into())],
+            );
+            if let Some(name) = kept {
+                say.out(key!("cli-hub-import-kept"), &[("name", name.into())]);
+            }
+            // Only whether the CA's files are there (never read): what the machines will do.
+            if dir.join("ca.pem").is_file() && dir.join("ca.key").is_file() {
+                say.out(key!("cli-hub-import-ca-kept"), &[]);
+            } else {
+                say.out(key!("cli-hub-import-ca-none"), &[]);
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            say.err(key!("cli-hub-failed"), &[("reason", e.into())]);
+            ExitCode::from(1)
+        }
+    }
+}
+
 /// `agora node enroll --hub URL --ca FILE|- --code CODE|- --id NAME`
 pub fn node_enroll(say: &Say, o: &Opts) -> ExitCode {
     let (Some(url), Some(ca_file), Some(code), Some(id)) = (&o.hub, &o.ca, &o.code, &o.id) else {

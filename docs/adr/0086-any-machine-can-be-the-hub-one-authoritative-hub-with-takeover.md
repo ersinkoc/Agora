@@ -265,6 +265,20 @@ Prerequisite: ADR-0085 (certificate renewal) accepted and built, because section
     and the manual takeover (steps 1 to 4) says so in `agora doctor` for Windows machines.
   - **State** reaches a Windows standby only as section 2 says (`VACUUM INTO` / backup API, never the folder; `ca.key` and `token` never carried).
 
+## Built
+Step 1 (state export and import), 2026-12-02: `agora hub export FILE` and `agora hub import FILE [--replace]` (`crates/agora/src/hubcli.rs`,
+`agora_hub::store::{export_to, check_import, has_state}`). The export is a `VACUUM INTO` snapshot of the hub's database in which every
+table not in `EXPORTED_TABLES` is emptied (with `secure_delete` on and the journal in memory, then `VACUUM`): the same allow-list as
+assembling the named tables, since a table that is not listed leaves empty, and a test classifies every table `sqlite_master` lists
+(SQLite's own included) as exported, emptied with a reason (`enrollment_codes`, `signin_codes`, and the planner's statistics
+`sqlite_stat1`/`sqlite_stat3`/`sqlite_stat4`, whose samples can hold other tables' keys; the next `ANALYZE` rebuilds them) or SQLite's own
+(`sqlite_sequence` only, kept so an event position is never given twice). It never reads the hub folder's other files; a real-process test seeds marker
+`ca.key`, `token`, `server-cert.pem` and `ca.pem` files and shows that the export holds none of them and that export and import change none
+of them. No secret is included, so no sealed form and no KDF dependency. Import refuses before any change: not a hub database, a schema
+newer than the program, larger than 64 GiB, a hub answering from the folder, or a folder with state without `--replace` (then the current
+database is kept as `hub.db.before-import-<UTC date-time>`). It never touches the CA: step 1 is the same hub moved with its `ca.pem` and
+`ca.key` carried by hand (`docs/design/backup-restore.md`); into another CA every machine joins again, and rotation is step 3.
+
 ## Amendment (2026-11-17): the Windows measurements
 After the first text, the Windows developer measured on a real Windows 11 machine (release 0.3.16, hub started non-elevated as a logon task would, 39 minutes) and reviewed section 8.
 Four changes, applied in place above and listed here so the history is visible:
