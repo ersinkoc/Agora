@@ -57,7 +57,7 @@ try {
     await page.screenshot({ path: join(out, `${prefix}-campus-${scheme}.png`) });
     await page.locator('.office-legend summary').click();
     await page.waitForTimeout(300);
-    await page.screenshot({ path: join(out, `${prefix}-legend-${scheme}.png`), clip: { x: 0, y: 36, width: 560, height: 360 } });
+    await page.screenshot({ path: join(out, `${prefix}-legend-${scheme}.png`), clip: { x: 0, y: 36, width: 560, height: 470 } });
     await page.locator('.office-legend summary').click();
     await page.locator('[data-point="[\\"laptop\\"]"]').first().click({ force: true });
     await page.waitForTimeout(1500);

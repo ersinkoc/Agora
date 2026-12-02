@@ -489,3 +489,4 @@
 .office-legend-states { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: var(--space-2) 0 0; padding: 0; list-style: none; }
 .office-legend-states .state--idle { color: var(--text-muted); }
 .office-legend-offline { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--text-muted); }
+.office-campus-of { margin-inline-start: var(--space-1); color: var(--text-muted); font-size: var(--text-12); font-weight: 500; }

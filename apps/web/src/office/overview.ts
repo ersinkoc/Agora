@@ -87,5 +87,5 @@ export function campusOverview(
     if (known) known.count++;
     else connections.set(key, { key, from: source.name, to: target.name, count: 1, latest: event });
   }
-  return { online, working, idle, needsYou, attentionByMachine, tasks, work, connections: [...connections.values()] };
+  return { online, machines: buildings.length, working, idle, needsYou, attentionByMachine, tasks, work, connections: [...connections.values()] };
 }

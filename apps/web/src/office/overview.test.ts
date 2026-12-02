@@ -35,7 +35,7 @@ describe('campus overview', () => {
     expect(project.buildings.map((building) => building.floors.map((floor) => floor.projectId))).toEqual([['p'], ['p'], ['p']]);
     expect(projects.find(({ id }) => id === 'q')?.buildings.map(({ id }) => id)).toEqual(['m1']);
     const overview = campusOverview(project.buildings, [projectBoard], [], new Map());
-    expect(overview).toMatchObject({ online: 2, working: 0, idle: 1, tasks: { open: 1, claimed: 0, review: 1 } });
+    expect(overview).toMatchObject({ online: 2, machines: 3, working: 0, idle: 1, tasks: { open: 1, claimed: 0, review: 1 } });
     expect(overview.needsYou.map(({ name }) => name)).toEqual(['Holly']);
     expect(overview.attentionByMachine.get('m1')).toBe(1);
     expect(overview.work).toEqual([{ id: 'p', name: 'Shared', count: 2, review: 1 }]);

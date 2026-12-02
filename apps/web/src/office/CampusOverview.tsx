@@ -18,7 +18,7 @@ export function CampusOverview({ overview, projects, project, route, onProject, 
   onRoute?: (route?: OfficeActivity) => void;
   onBoard: (id: string, trigger: HTMLElement) => void;
 }) {
-  const { online, working, idle, needsYou, tasks, work, connections } = overview;
+  const { online, machines, working, idle, needsYou, tasks, work, connections } = overview;
   const taskTotal = tasks.open + tasks.claimed + tasks.review;
   return <div className="office-overview">
     <section className="office-section">
@@ -32,7 +32,7 @@ export function CampusOverview({ overview, projects, project, route, onProject, 
         </label>
       </div>
       <dl className="office-campus-metrics">
-        <div><dt><Icon name="machine" />{t('office-campus-online')}</dt><dd>{online}</dd></div>
+        <div><dt><Icon name="machine" />{t('office-campus-online')}</dt><dd>{online}{online < machines && <small className="office-campus-of">{t('office-campus-of', { count: machines })}</small>}</dd></div>
         <div><dt><Icon name="play" />{t('state-working')}</dt><dd>{working}</dd></div>
         <div><dt><Icon name="sun" />{t('state-idle')}</dt><dd>{idle}</dd></div>
         <div><dt><Icon name="bell" />{t('state-needs-you')}</dt><dd>{needsYou.length}</dd></div>
