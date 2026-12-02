@@ -1,1 +1,0 @@
-- SSH installs for releases from 0.3.50 verify the release manifest and check the downloaded binary's target, size and SHA-256 before running it.

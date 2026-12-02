@@ -1,1 +1,0 @@
-- The changes view shows files from the selected folder even when that folder is inside another agent’s Git checkout. If the Git directory changes while the view loads, the node discards the result.

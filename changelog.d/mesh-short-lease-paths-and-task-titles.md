@@ -1,1 +1,0 @@
-- An agent's lease path is at most 1 KiB, the paths it holds at most 32 KiB together, and a task title at most 512 bytes, so no agent can make the hub's window snapshot too large for any window to open (G020).

@@ -1,1 +1,0 @@
-- An agent in a worktree the machine made for it shows its project's name, not the worktree's folder, so it reads as the same project as the others working on it (its own folder and branch stay on its card).

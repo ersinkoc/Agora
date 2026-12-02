@@ -1,1 +1,0 @@
-- Agents are told how the board works: claim before you start, look at who else works and lease the files you change, report with a summary and refs, what Review then means, and how to pass on a task you cannot finish; a task given from the board says the same.

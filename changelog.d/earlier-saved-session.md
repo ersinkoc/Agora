@@ -1,1 +1,0 @@
-- Open a structured agent’s earlier saved conversation from its Start again notice or the terminal client’s command palette.

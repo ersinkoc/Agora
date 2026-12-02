@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "agora"
-version = "0.3.50"
+version = "0.3.51"
 dependencies = [
  "agora-adapters",
  "agora-core",
@@ -35,7 +35,7 @@ dependencies = [
 
 [[package]]
 name = "agora-adapters"
-version = "0.3.50"
+version = "0.3.51"
 dependencies = [
  "agora-core",
  "agora-fake-agent",
@@ -54,7 +54,7 @@ dependencies = [
 
 [[package]]
 name = "agora-bench"
-version = "0.3.50"
+version = "0.3.51"
 dependencies = [
  "agora-adapters",
  "agora-core",
@@ -69,14 +69,14 @@ dependencies = [
 
 [[package]]
 name = "agora-core"
-version = "0.3.50"
+version = "0.3.51"
 dependencies = [
  "unicode-normalization",
 ]
 
 [[package]]
 name = "agora-desktop-tunnel"
-version = "0.3.50"
+version = "0.3.51"
 dependencies = [
  "agora-hub",
  "agora-platform",
@@ -88,7 +88,7 @@ dependencies = [
 
 [[package]]
 name = "agora-fake-agent"
-version = "0.3.50"
+version = "0.3.51"
 dependencies = [
  "serde",
  "serde_json",
@@ -97,7 +97,7 @@ dependencies = [
 
 [[package]]
 name = "agora-hub"
-version = "0.3.50"
+version = "0.3.51"
 dependencies = [
  "agora-core",
  "agora-i18n",
@@ -122,11 +122,11 @@ dependencies = [
 
 [[package]]
 name = "agora-i18n"
-version = "0.3.50"
+version = "0.3.51"
 
 [[package]]
 name = "agora-mesh"
-version = "0.3.50"
+version = "0.3.51"
 dependencies = [
  "agora-core",
  "agora-protocol",
@@ -135,7 +135,7 @@ dependencies = [
 
 [[package]]
 name = "agora-node"
-version = "0.3.50"
+version = "0.3.51"
 dependencies = [
  "agora-adapters",
  "agora-core",
@@ -165,7 +165,7 @@ dependencies = [
 
 [[package]]
 name = "agora-platform"
-version = "0.3.50"
+version = "0.3.51"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -173,7 +173,7 @@ dependencies = [
 
 [[package]]
 name = "agora-protocol"
-version = "0.3.50"
+version = "0.3.51"
 dependencies = [
  "futures-util",
  "prost",
@@ -189,7 +189,7 @@ dependencies = [
 
 [[package]]
 name = "agora-schema-check"
-version = "0.3.50"
+version = "0.3.51"
 dependencies = [
  "prost-types",
  "protox",
@@ -197,7 +197,7 @@ dependencies = [
 
 [[package]]
 name = "agora-tui"
-version = "0.3.50"
+version = "0.3.51"
 dependencies = [
  "agora-core",
  "agora-i18n",
@@ -217,7 +217,7 @@ dependencies = [
 
 [[package]]
 name = "agora-vt"
-version = "0.3.50"
+version = "0.3.51"
 dependencies = [
  "alacritty_terminal",
 ]

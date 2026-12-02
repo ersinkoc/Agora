@@ -1,1 +1,0 @@
-- For newly created worktrees, the node refuses Git requests if the repository’s alternate object-store settings change.

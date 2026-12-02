@@ -6,6 +6,92 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.51
+
+- On macOS, giving a task to a terminal agent no longer keeps the window waiting when the agent's program is not reading its input at that moment; the task is still claimed and its prompt arrives as soon as the program reads.
+- The 3D Office shows offline machines as closed buildings, with a padlock sign at the front, and gently pulses amber floor lights where an agent needs you.
+- `agora hub record` prints, on the hub machine, the address record the owner confirmed: its name, addresses and certificate
+  fingerprint, and the device that confirmed it (ADR-0086 step 2).
+- The owner's window asks once to confirm the address of their Agora: its name, the addresses machines reach it on, and its certificate
+  fingerprint. Confirming signs it with this device, so machines can find the Agora again at another address. The card comes back when
+  the addresses change (ADR-0086 step 2).
+- An agent's approval request keeps at most 512 bytes of its action and 4 KiB of its detail on the card, so a few very long requests can no longer push a waiting approval out of what a window receives.
+- A window always connects, however full the shared board is. Long task titles and held paths that did not fit in its first message
+  now follow right after it, so the board still shows all of them (G020).
+- An agent's lease path is at most 1 KiB, the paths it holds at most 32 KiB together, and a task title at most 512 bytes, so no agent can make the hub's window snapshot too large for any window to open (G020).
+- Activity and audit export now show separate approval decision rows, with the request kind, agent, machine, and whether it was allowed once, allowed always, or denied.
+- Machines now keep your Agora's address record once one of the owner's own devices has confirmed it, each checking it itself; when the
+  address a machine joined at stops answering, it reaches the hub at another address the record names. A machine never follows a record
+  its owner's device did not sign, of another Agora, or older than the one it keeps. `agora status` shows the record a machine keeps.
+  (Confirming the record from the window comes next.)
+- Use `agora manual board` for the project task board, dispatch, Review, and the web and terminal controls.
+- The terminal task board shows compact task context and subtask counts, expands held files on the selected task, and can filter and group by agent or machine.
+- A machine now keeps which trusted devices are its owner's own (the hub's list of the owner's devices with a yes at the machine, or one
+  added by hand), in a file beside the trusted devices so an older version still reads every device; another person's device trusted
+  with `--include-others` is never marked. `agora node trust --from-hub` offers to mark an owner's device trusted before this, or
+  approved from another device. Only marked devices will be able to confirm your Agora's address record.
+- The web task board has compact cards, parent links, subtask progress, and quick agent and machine filters. Multi-machine projects can group tasks by machine.
+- Shared task cards link to the saved conversation, workspace and Git commit recorded when the task was assigned.
+- Agents are told how the board works: claim before you start, look at who else works and lease the files you change, report with a summary and refs, what Review then means, and how to pass on a task you cannot finish; a task given from the board says the same.
+- An agent in a worktree the machine made for it shows its project's name, not the worktree's folder, so it reads as the same project as the others working on it (its own folder and branch stay on its card).
+- Open a structured agent’s earlier saved conversation from its Start again notice or the terminal client’s command palette.
+- Starting an agent from the window can choose which of the machine's accounts it uses (or the tool's own sign-in), for a kind the machine
+  keeps accounts apart for; the choice is signed with the start, and an agent's pane names the account it runs under. A resumed agent
+  keeps the account it started with.
+- The 3D Office says what it shows: building and floor labels count the agents that need you, work, or rest, an offline machine says so, floor lights turn amber where an agent needs you, desk labels say what each agent is doing, a legend explains the pictures, and a floor and an agent up close are framed so their labels can be read (ADR-0129).
+- On macOS, `agora join` says the Local Network permission is missing when the system refused its search's broadcasts even though one
+  kind of send went out, and when the system refused the connection to the hub's address, instead of saying no hub answered or that the
+  hub may not be running.
+- `agora hub export FILE` and `agora hub import FILE [--replace]` move a hub's state to another disk or machine: the database's named
+  tables only, never the CA key, the token or any other key; the import says what the machines need (the old CA carried by hand, or
+  joining again) (ADR-0086).
+- `agora join` without an address finds a hub that is open for new machines over IPv6 too (link-local multicast on each interface), and
+  offers only the hub's address on the link it heard it on; the hub's fingerprint is still what the person confirms (ADR-0065).
+- `agora join` without an address now says when the system refused its search for a hub (on macOS: allow `agora` under Privacy &
+  Security > Local Network) instead of saying that no hub answered.
+- `agora join` offers to trust the owner's devices right after the machine joins, with their fingerprints, as `agora node enroll` does
+  (`--yes --fingerprint FP` for a script), so no `agora node trust --from-hub` needs typing afterwards (ADR-0065).
+- When a machine asks to join while pairing is open, the owner's phone or chat gets a notice (ntfy or webhook): at most one a minute, with
+  how many requests wait and a link to the machines page, never the number to compare or the machine's address (ADR-0065).
+- A machine can update itself: `update.auto = stable` (or `preview`) in its policy file applies the newest signed release of the channel
+  it follows that its hub keeps, an hour after its release and at a random moment within half an hour, with the same checks as an update
+  from the window; `agora status` and the machine's card say whether it updates itself, why not when it is set, and its last update by
+  itself (ADR-0019, t-645).
+- Fixed: updating machines from the window no longer waits forever on the first machine: a machine back on the new version counts as
+  updated, the machine says when its update was put back, and a put-back said later stops the rest of a whole-fleet update (ADR-0019,
+  t-645).
+- Updating machines from the window knows which machine also runs your Agora: the whole-fleet update takes it last, and only its
+  dialog says that your Agora starts with the new version the next time it starts (ADR-0019, t-645).
+- Shared task cards show the current owner’s workspace and branch and can open the agent’s conversation, workspace files, and Git history.
+- The whole fleet can be updated from the window: **Update machines…** on the machines page lists every machine that can move with its
+  versions and the hub's, then updates them one at a time, each at its own signed decision; the next is asked only when the previous
+  runs its new version, and the first one that does not update stops the rest and says where (ADR-0019, t-645).
+- A machine can be updated from the window: **Update to X** in its **More** menu (the owner, a machine that takes updates from its
+  hub) says what will happen, signs this device's decision over exactly that release, and follows the update until the machine runs
+  the new version or says why it did not (ADR-0019, t-645).
+- A Windows node no longer answers a GitHub webhook delivery with "408 Request Timeout" when the delivery body arrives after the connection was accepted.
+- File leases treat composed and decomposed Unicode versions of the same path as one lease.
+- A browser the owner removed from their devices could never be approved again (its key stayed removed); Settings → This device now
+  says so and offers to start again with a new key, which then waits for approval like any new browser.
+- Looking at an agent's terminal on a machine that asks for a typing grant no longer asks "Allow typing?" on its own: the
+  terminal's automatic replies (focus, cursor position, device attributes) are not typing. A key you press still asks.
+- Verify existing SSH node binaries against the signed release manifest before running them. Reuse matching binaries and download verified replacements for mismatches.
+- Verify official SSH installs with the built-in release key by default. A release key pinned on the hub still takes precedence.
+- Apply the signed release manifest requirement to versions from 0.3.50 with build metadata such as `0.3.50+local`.
+- SSH installs for releases from 0.3.50 verify the release manifest and check the downloaded binary's target, size and SHA-256 before running it.
+- The changes view shows submodule updates as commit IDs, regardless of the repository’s diff format setting.
+- The GitHub webhook receiver can accept several deliveries at once and closes connections that take too long to send headers.
+- Busy GitHub webhook receivers write only the delivery being saved or forwarded, reducing journal write latency.
+- Preparing GitHub actions reuses the repository’s read token while it is valid for the current connection.
+- GitHub investigation reports from agents now reject hidden characters in the summary or draft and identify where they appear.
+- GitHub investigation reports retry briefly when the node is busy.
+- An owner can register local Git object stores so reference and shared clones work in the changes view and can create worktrees.
+- For newly created worktrees, the node refuses Git requests if the repository’s alternate object-store settings change.
+- File leases recognize alternate capitalization of the same path across machines. The board keeps the spelling supplied with the lease.
+- The changes view shows files from the selected folder even when that folder is inside another agent’s Git checkout. If the Git directory changes while the view loads, the node discards the result.
+- In `agora tui`, the review of an agent's changes can read a file the whole diff did not reach on its own: `n` and `p` pick one,
+  Enter reads it, and q comes back to the whole review.
+
 ## 0.3.50
 
 - An agent working in a folder that is its own Git repository can no longer make the changes view show files from elsewhere on your

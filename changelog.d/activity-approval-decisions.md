@@ -1,1 +1,0 @@
-- Activity and audit export now show separate approval decision rows, with the request kind, agent, machine, and whether it was allowed once, allowed always, or denied.

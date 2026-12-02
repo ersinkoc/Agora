@@ -1,1 +1,0 @@
-- Busy GitHub webhook receivers write only the delivery being saved or forwarded, reducing journal write latency.

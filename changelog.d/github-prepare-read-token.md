@@ -1,1 +1,0 @@
-- Preparing GitHub actions reuses the repository’s read token while it is valid for the current connection.
