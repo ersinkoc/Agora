@@ -417,6 +417,15 @@ already showed flood output and had not shown the completion marker when the fir
 runs. All 40 checks during a burst (20 per run) delivered the complete line in the selected pane. This closes the Linux reproduction
 follow-up. The original observation was on Windows Edge and WebView2; those browsers were outside these runs.
 
+**The same check on Windows (t-680, WHITE, Edge 158 headed and the desktop app's WebView2 158, a debug build of `4da097c1`).** Three
+Git `sh` panes in a 2×2 layout. Two of them loop `cat` of an 8 MB file while the third reads lines with echo off and appends each
+line it receives to a file. Each check clicks a flooding pane, then the reading pane, and at once types a line, with no focus wait
+(a second set waits 400 ms between the two clicks). Capture-phase listeners logged each event's pane and the focused element.
+All 70 checks delivered the whole line: 35 per browser (5 quiet, 20 with no gap, 10 with the 400 ms gap). In every one, `focusin`
+on the clicked pane's `xterm-helper-textarea` came before the first `keydown`, which went to that textarea. So t-635's lost first
+key (`or i in…`) does not reproduce on this `main`. That run typed a whole command into a shell instead of a line into a reader, and
+had the 3D Office open and six fake agents working. This run had neither; the stalls under a flood are the terminals' either way.
+
 ### Through a hub on another machine, over a LAN (M3.8 and M7.11 input, 2026-12-01, 0.3.48)
 
 The same `perf-panes.mjs` steps with the hub on another machine (t-472): a throw-away hub on blackview (release build, 0.3.48 and
