@@ -1,0 +1,1 @@
+- Verify official SSH installs with the built-in release key by default. A release key pinned on the hub still takes precedence.

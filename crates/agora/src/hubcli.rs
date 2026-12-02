@@ -2054,6 +2054,23 @@ fn hub_ssh_install(say: &Say, o: &Opts, dir: &Path, name: &str, machines: &str) 
         .clone()
         .or_else(|| read("release-url"))
         .unwrap_or_else(|| RELEASE_BASE.to_string());
+    let key_path = dir.join("release-key");
+    let release_key = match std::fs::read_to_string(&key_path) {
+        Ok(key) => Some(key.trim().to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            (!o.unsigned).then(|| agora_node::release::BUILT_IN_KEY.to_string())
+        }
+        Err(_) => {
+            say.err(
+                key!("cli-hub-ssh-install-key-unreadable"),
+                &[("path", key_path.to_string_lossy().to_string().into())],
+            );
+            return ExitCode::from(1);
+        }
+    };
+    if o.unsigned {
+        say.err(key!("cli-hub-ssh-install-unsigned-hint"), &[]);
+    }
     let version = env!("CARGO_PKG_VERSION");
     say.out(
         key!("cli-hub-ssh-install-plan"),
@@ -2096,7 +2113,7 @@ fn hub_ssh_install(say: &Say, o: &Opts, dir: &Path, name: &str, machines: &str) 
         ca_pem,
         code,
         port: machine.port,
-        release_key: read("release-key"),
+        release_key,
         asset_from_manifest: ssh_release_asset,
         unsigned: o.unsigned,
     };

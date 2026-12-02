@@ -46,16 +46,16 @@ name and the remote error; nothing is rolled back silently, and the output says 
 - Leave installation manual: still supported and documented; this only removes the typing.
 
 ## Implementation notes (2026-11-09)
-- Signature check: until the maintainer provisions the release signing key, there is nothing to verify a signature against, so the command
-  fails closed. Step 2 needs either `<hub dir>/release-key` (an `allowed_signers` file, principal `agora-release`, checked on the machine
-  with `ssh-keygen -Y verify`) or the owner's explicit `--unsigned`, which accepts the SHA-256 published with the release and nothing more.
+- The remote machine checks signatures with `ssh-keygen -Y verify` under the `agora-release` principal.
   The release workflow publishes `agora-<target>`, `.sha256` and, when the `RELEASE_SIGNING_KEY` secret exists, `.sig`.
 - Release URL: `--release-url`, or `<hub dir>/release-url`, or the project's GitHub releases. A source build has no release; point it at your own.
 
 ## Signed manifest (ADR-0019 Amendment A, t-746)
 
-From 0.3.50 the remote machine fetches the manifest and verifies its signature with the pinned release key in the
-`agora-release-manifest` namespace. The CLI reads that manifest with the same strict reader as `agora update` and selects the
+The installer uses the built-in release key shared with `agora update`. The owner's `<hub dir>/release-key` file, in
+`allowed_signers` format, takes precedence. An unreadable key file stops the command.
+
+From 0.3.50 the remote machine fetches the manifest and verifies its signature in the `agora-release-manifest` namespace. The CLI reads that manifest with the same strict reader as `agora update` and selects the
 requested version, channel and OS/architecture entry. The remote binary must match the selected size and digest before it can run
 its version check. A missing manifest stops the install. With no pin, explicit `--unsigned` accepts the manifest without requiring a
 signature and still checks its metadata and the binary. Earlier releases keep the companion checksum and signature checks.

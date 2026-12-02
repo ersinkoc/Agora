@@ -20,10 +20,11 @@ Work in `../agora-worktrees/<task-slug>`: `git worktree add ../agora-worktrees/<
 2. **The two-machine run (Phase 5, still open)**: run the hub here, enroll a node on the macOS or Windows machine
    (`agora hub code`, `agora node enroll ...`, see the README's "Try it"), start an agent there, send a mesh message between an agent on
    each machine. Report the exact steps that failed in a `result` message.
-3. **SSH-only machines**: run `agora hub ssh add NAME DESTINATION`, then `agora hub ssh install NAME`. Pin the release key in the hub
-   directory's `release-key` file. From 0.3.50, the installer requires the release manifest and checks the remote binary against its
-   version, target, size and digest before running it. The manifest signature uses the pinned key. Without a pin, explicitly passing
-   `--unsigned` accepts an unsigned manifest and still requires its binary checks.
+3. For **SSH-only machines**, run `agora hub ssh add NAME DESTINATION`, then `agora hub ssh install NAME`. Official releases are
+   verified with the built-in release key. To use your own signing key, put its public key in the hub directory's `release-key` file
+   in `allowed_signers` format under the `agora-release` principal. From 0.3.50, the installer requires the release manifest and checks
+   the remote binary against its version, target, size and digest before running it. For an unsigned release, the owner can explicitly
+   pass `--unsigned` when no key is pinned. The manifest and binary checks still apply.
 4. **Performance budgets**: `just bench`; compare with `docs/design/performance.md` before and after any hot-path change.
 5. **A real agent**: install Claude Code or Codex, write a manifest (`docs/specs/agent-manifest.md`), capture screen fixtures.
    This needs a real account, so ask the maintainer in a `request` message first.

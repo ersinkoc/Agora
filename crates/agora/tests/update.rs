@@ -592,6 +592,7 @@ case "$command" in
   'uname -s') printf '%s\n' Linux;;
   *' node enroll '*) printf '%s\n' enroll >> "$SSH_INSTALL_LOG";;
   'command -v systemctl'*) exit 1;;
+  *'cat manifest') export HOME="$SSH_INSTALL_HOME"; tee "$SSH_INSTALL_SIGNERS" | sh -c "$command";;
   *) export HOME="$SSH_INSTALL_HOME"; exec sh -c "$command";;
 esac
 "#,
@@ -630,6 +631,7 @@ if [ -n "$out" ]; then cp "$asset" "$out"; else cat "$asset"; fi
     let key = keygen(&dir, "release");
     let other = keygen(&dir, "other");
     let allowed_key = allowed(&dir, &key, "allowed-signers");
+    let pinned_signers = std::fs::read_to_string(&allowed_key).unwrap();
     let version = env!("CARGO_PKG_VERSION");
     let triple = "x86_64-unknown-linux-gnu";
     let name = format!("agora-{triple}");
@@ -654,6 +656,8 @@ if [ -n "$out" ]; then cp "$asset" "$out"; else cat "$asset"; fi
         ("unsigned", true),
         ("unsigned-missing", false),
         ("pinned-unsigned-invalid", false),
+        ("no-pin-wrong-key", false),
+        ("unreadable-pin", false),
     ];
     let mut failures = Vec::new();
     for (case, succeeds) in cases {
@@ -666,9 +670,14 @@ if [ -n "$out" ]; then cp "$asset" "$out"; else cat "$asset"; fi
         }
         let log = home.join("commands");
         std::fs::write(hub.join("ssh-machines"), "fixture local-fixture 17443\n").unwrap();
-        let no_pin = matches!(case, "unsigned" | "unsigned-missing");
-        if !no_pin {
-            std::fs::copy(&allowed_key, hub.join("release-key")).unwrap();
+        let pin = hub.join("release-key");
+        match case {
+            "unsigned" | "unsigned-missing" | "no-pin-wrong-key" => {}
+            "unreadable-pin" => std::fs::create_dir(&pin).unwrap(),
+            "valid" => std::fs::write(&pin, format!("{}  \r\n", pinned_signers.trim())).unwrap(),
+            _ => {
+                std::fs::copy(&allowed_key, &pin).unwrap();
+            }
         }
 
         let asset = assets.join(&name);
@@ -727,6 +736,7 @@ if [ -n "$out" ]; then cp "$asset" "$out"; else cat "$asset"; fi
             }
         }
 
+        let signers = home.join("signers-used");
         let mut command = Command::new(AGORA);
         command
             .args(["hub", "ssh", "install", "fixture", "--yes", "--hub-dir"])
@@ -739,15 +749,41 @@ if [ -n "$out" ]; then cp "$asset" "$out"; else cat "$asset"; fi
             .env("AGORA_LANG", "en")
             .env("SSH_INSTALL_HOME", &remote)
             .env("SSH_INSTALL_ASSETS", &assets)
-            .env("SSH_INSTALL_LOG", &log);
-        if no_pin || case == "pinned-unsigned-invalid" {
+            .env("SSH_INSTALL_LOG", &log)
+            .env("SSH_INSTALL_SIGNERS", &signers);
+        let unsigned = matches!(
+            case,
+            "unsigned" | "unsigned-missing" | "pinned-unsigned-invalid"
+        );
+        if unsigned {
             command.arg("--unsigned");
         }
         let output = command.output().unwrap();
         let installed = remote.join(".local/bin/agora").is_file();
         let stages = std::fs::read_to_string(&log).unwrap_or_default();
         let expected = if succeeds { "executed\nenroll\n" } else { "" };
-        if output.status.success() != succeeds || installed != succeeds || stages != expected {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let observed_signers = std::fs::read_to_string(&signers).ok();
+        let correct_signers = match case {
+            "valid" => observed_signers.as_deref() == Some(pinned_signers.trim()),
+            "unreadable-pin" => {
+                observed_signers.is_none() && stderr.contains("Cannot read the release key")
+            }
+            "no-pin-wrong-key" => {
+                observed_signers.as_deref() == Some(agora_node::release::BUILT_IN_KEY)
+                    && stderr.contains("update.signature")
+            }
+            "unsigned" | "unsigned-missing" => {
+                observed_signers.as_deref() == Some("")
+                    && stderr.contains("Omit --unsigned to verify official releases")
+            }
+            _ => true,
+        };
+        if output.status.success() != succeeds
+            || installed != succeeds
+            || stages != expected
+            || !correct_signers
+        {
             failures.push(format!(
                 "{case}: status {:?}, installed={installed}, stages={stages:?}\n{}{}",
                 output.status.code(),
