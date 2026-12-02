@@ -1633,6 +1633,8 @@ pub(crate) fn interface_addresses() -> io::Result<Vec<crate::InterfaceAddr>> {
                 // A random suffix is a privacy (temporary) address; a preferred lifetime of zero is a deprecated one. Only IPv6.
                 transient: family == AF_INET6
                     && (u.SuffixOrigin == IpSuffixOriginRandom || u.PreferredLifetime == 0),
+                // Not read yet on Windows (M7.5 step 3: the adapter's `Ipv6IfIndex` for IPv6, `IfIndex` for IPv4, white's part).
+                index: 0,
             });
         }
     }

@@ -3589,6 +3589,9 @@ pub struct InterfaceAddr {
     /// an address to name in a certificate. Known on Linux (`/proc/net/if_inet6`) and Windows (suffix origin and lifetime); macOS does
     /// not say through `getifaddrs`, so it is `false` there.
     pub transient: bool,
+    /// The interface's index (what an IPv6 link-local or multicast address needs as its scope: `if_nametoindex` on Linux and macOS,
+    /// the adapter's IPv6 or IPv4 interface index on Windows). 0 when the system gave none.
+    pub index: u32,
 }
 
 /// Every unicast IPv4 and IPv6 address of this machine's network interfaces, up or down (std has no way to list them). The caller

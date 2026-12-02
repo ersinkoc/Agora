@@ -7,11 +7,24 @@ fn the_machines_addresses_are_listed_or_the_refusal_says_why() {
             println!("{} interface addresses", list.len());
             for a in &list {
                 println!(
-                    "  {} {} /{} up={} loopback={}",
-                    a.name, a.ip, a.prefix_len, a.up, a.loopback
+                    "  {} {} /{} up={} loopback={} index={}",
+                    a.name, a.ip, a.prefix_len, a.up, a.loopback, a.index
                 );
                 let max = if a.ip.is_ipv4() { 32 } else { 128 };
                 assert!(a.prefix_len <= max, "{a:?}");
+            }
+            // M7.5: each address names its interface's index (an IPv6 multicast or link-local address needs it), the same for every
+            // address of one interface. (Windows reads it in its own step: 0 until then.)
+            if cfg!(unix) {
+                for a in &list {
+                    assert!(a.index > 0, "no index: {a:?}");
+                    assert!(
+                        list.iter()
+                            .filter(|b| b.name == a.name)
+                            .all(|b| b.index == a.index),
+                        "{list:?}"
+                    );
+                }
             }
             // A machine with a loopback interface (every Unix; Windows lists its loopback adapter as well) shows it.
             if cfg!(unix) {

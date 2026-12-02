@@ -1281,6 +1281,12 @@ pub(crate) fn interface_addresses() -> io::Result<Vec<crate::InterfaceAddr>> {
                 .into_owned()
         };
         let flags = ifa.ifa_flags as libc::c_int;
+        let index = if ifa.ifa_name.is_null() {
+            0
+        } else {
+            // SAFETY: `ifa_name` is a NUL-terminated string owned by the list; `if_nametoindex` only reads it (0 when unknown).
+            unsafe { libc::if_nametoindex(ifa.ifa_name) }
+        };
         out.push(crate::InterfaceAddr {
             name,
             ip,
@@ -1288,6 +1294,7 @@ pub(crate) fn interface_addresses() -> io::Result<Vec<crate::InterfaceAddr>> {
             up: flags & libc::IFF_UP != 0 && flags & libc::IFF_RUNNING != 0,
             loopback: flags & libc::IFF_LOOPBACK != 0,
             transient: false,
+            index,
         });
     }
     // SAFETY: `head` came from a successful `getifaddrs` and nothing borrowed from the list is used after this point.

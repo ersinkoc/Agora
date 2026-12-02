@@ -832,6 +832,7 @@ mod tests {
             up: true,
             loopback: false,
             transient: false,
+            index: 0,
         }
     }
 

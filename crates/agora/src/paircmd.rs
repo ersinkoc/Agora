@@ -1008,6 +1008,7 @@ mod tests {
             up,
             loopback: false,
             transient: false,
+            index: 0,
         }
     }
 
@@ -1308,6 +1309,7 @@ mod tests {
             up,
             loopback,
             transient: false,
+            index: 0,
         };
         assert_eq!(
             network_addresses(&[
