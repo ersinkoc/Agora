@@ -103,3 +103,20 @@ Apple M4 (arm64), macOS 27.2.1, target `aarch64-apple-darwin`, at 6fb490a54 in a
   both packages, so `agora-fake-agent` is never built, and the rehearsal stops at once with `missing target/debug/agora-fake-agent`
   in a fresh clone (a target folder that already holds one hides it). Here it was built by hand (`cargo build -p agora-fake-agent`)
   before the run; the script needs `--bin agora-fake-agent` as well (reported to blackview, not changed here).
+
+## The first real update: 0.3.51 on macOS (mac/agent-40, 2026-12-03, M7.8)
+
+The live mac node (launchd `agora-node`, `~/.agora-lan`, hub `wss://blackview:7444` over Tailscale) on the maintainer's word, relayed by
+agent-113. Apple M4, macOS 27.2.1.
+
+- `agora update --version 0.3.51 --release-key <docs/security/release-key.pub>` verified the signed release and printed its Local
+  Network note. The installed program's SHA-256 matched the release's `agora-aarch64-apple-darwin.sha256` (`fa6eb384…69df`).
+- One `launchctl kickstart -k gui/$UID/agora-node`. The node ran 0.3.51 and was connected 11 s later (TCP to :7444 established).
+- Both running agents (a Claude Code and a Codex session) were kept. For the first ~18 s `agora status` said "agents still running
+  without the node: 2"; then the node took them back from the holder. The Codex agent was resumed with its kind's "carry on" message.
+- **Local Network was lost again.** The hub link does not need it (Tailscale), but after the swap the new program's LAN connections
+  failed with `os error 65`, and `agora join <lan-ip>:7443` printed `join-dial-refused-macos`. Processes still running the older program
+  under the holder lost LAN access too, so macOS keyed the decision to the program's path and the swap reset it. No prompt was seen
+  for a program run by launchd. The day before, toggling the `agora` entries in Settings did not clear a stale decision. What worked
+  was removing the entries and restarting the Mac (now in `docs/getting-started.md`). Until a release is signed with a Team ID
+  (M4.2), expect this after every update of a Mac that reaches its hub or peers over the LAN.
